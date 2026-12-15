@@ -1,0 +1,236 @@
+const trays = new WeakMap();
+const limit = 3;
+const gap = 8;
+const clock = { setTimeout: (run, delay) => setTimeout(run, delay), clearTimeout: timer => clearTimeout(timer) };
+
+function positionTray(tray, doc, host) {
+  const win = doc.defaultView;
+  const local = host !== doc.body;
+  const windows = local ? null : doc.getElementById('message-windows');
+  const phone = win.matchMedia('(max-width:760px)');
+  let panel, frame;
+  const schedule = () => { frame ??= win.requestAnimationFrame(place); };
+  const sizes = new win.ResizeObserver(schedule);
+  const moves = new win.MutationObserver(schedule);
+  const children = new win.MutationObserver(schedule);
+  sizes.observe(tray);
+  if (windows) children.observe(windows, { childList: true });
+  if (local) sizes.observe(host);
+  win.addEventListener('scroll', schedule, true);
+  win.addEventListener('resize', schedule);
+
+  function place() {
+    frame = null;
+    const next = windows?.querySelector('.for-you-window');
+    if (next !== panel) {
+      if (panel) sizes.unobserve(panel);
+      moves.disconnect();
+      panel = next;
+      if (panel) {
+        sizes.observe(panel);
+        moves.observe(panel, { attributes: true, attributeFilter: ['style', 'hidden', 'data-folded'] });
+      }
+    }
+
+    const inset = parseFloat(win.getComputedStyle(doc.documentElement).fontSize) || 16;
+    const set = (name, value) => {
+      const pixels = value + 'px';
+      if (tray.style.getPropertyValue(name) !== pixels) tray.style.setProperty(name, pixels);
+    };
+    if (local) {
+      const { right, bottom, width } = host.getBoundingClientRect();
+      set('--toast-right', Math.max(inset, win.innerWidth - right + inset));
+      set('--toast-bottom', Math.max(inset, win.innerHeight - bottom + inset));
+      set('--toast-width', Math.max(0, width - inset * 2));
+      return;
+    }
+    if (!panel || panel.hidden || phone.matches) {
+      for (const name of ['--toast-right', '--toast-bottom', '--toast-width']) tray.style.removeProperty(name);
+      return;
+    }
+
+    const box = panel.getBoundingClientRect();
+    const width = Math.min(box.width, win.innerWidth - inset * 2);
+    const send = doc.getElementById('inline-send')?.getBoundingClientRect();
+    const avoidsSend = (right, bottom) => {
+      if (!send?.width || !send.height) return true;
+      const x = win.innerWidth - right, y = win.innerHeight - bottom;
+      return x <= send.left || x - tray.offsetWidth >= send.right ||
+        y <= send.top || y - tray.offsetHeight >= send.bottom;
+    };
+    const placeAt = (right, bottom) => {
+      set('--toast-right', right);
+      set('--toast-bottom', bottom);
+    };
+    const right = win.innerWidth - box.right;
+    const above = win.innerHeight - box.top + gap;
+    const beside = win.innerHeight - box.bottom;
+    set('--toast-width', width);
+    if (box.top - gap - tray.offsetHeight >= inset && avoidsSend(right, above)) {
+      placeAt(right, above);
+      return;
+    }
+    const leftRoom = box.left - gap - inset, rightRoom = win.innerWidth - box.right - gap - inset;
+    for (const [room, left] of [[leftRoom, true], [rightRoom, false]]) {
+      if (room < 120) continue;
+      set('--toast-width', Math.min(width, room));
+      const edge = left ? win.innerWidth - box.left + gap : right - gap - tray.offsetWidth;
+      const bottom = Math.min(beside, win.innerHeight - inset - tray.offsetHeight);
+      if (avoidsSend(edge, bottom)) {
+        placeAt(edge, bottom);
+        return;
+      }
+    }
+    set('--toast-width', width);
+    const below = beside - gap - tray.offsetHeight;
+    placeAt(right, below >= inset && avoidsSend(right, below) ? below : above);
+  }
+
+  schedule();
+  return () => {
+    if (frame != null) win.cancelAnimationFrame(frame);
+    win.removeEventListener('resize', schedule);
+    win.removeEventListener('scroll', schedule, true);
+    sizes.disconnect();
+    moves.disconnect();
+    children.disconnect();
+  };
+}
+
+function bucketFor(doc, host) {
+  let page = trays.get(doc);
+  if (!page) trays.set(doc, page = new Map());
+  let bucket = page.get(host);
+  if (bucket) return bucket;
+  const tray = doc.createElement('div');
+  tray.className = 'toast-tray';
+  if (host !== doc.body) tray.dataset.local = '';
+  host.append(tray);
+  const win = doc.defaultView;
+  const stop = win?.requestAnimationFrame && win.ResizeObserver && win.MutationObserver
+    ? positionTray(tray, doc, host) : null;
+  bucket = {
+    tray, shown: [], waiting: [],
+    layer() {
+      if (!tray.showPopover) return;
+      const elevated = this.shown.some(entry => entry.topLayer);
+      if (elevated && !tray.hasAttribute('popover')) {
+        tray.setAttribute('popover', 'manual');
+        tray.showPopover();
+      } else if (!elevated && tray.hasAttribute('popover')) {
+        tray.hidePopover();
+        tray.removeAttribute('popover');
+      }
+    },
+    close() {
+      stop?.();
+      tray.remove();
+      page.delete(host);
+    },
+  };
+  page.set(host, bucket);
+  return bucket;
+}
+
+export function activeToastScope(doc) {
+  return (doc.defaultView?.HTMLDialogElement && doc.activeElement?.closest?.('dialog:modal')) ?? doc.querySelector?.('dialog:modal') ?? doc.body;
+}
+
+export function mountToast(doc, notice, { duration, tone = 'done', undo = false, persistent = false,
+  topLayer = false, host = activeToastScope(doc), followClose = true, expire = () => {}, removed = () => {},
+  whenShown, now = Date.now, timers = clock } = {}) {
+  let remaining = duration, began, timer, bucket, active = true, held = false, over = false, focused = false;
+  notice.dataset.tone = tone;
+
+  const listeners = [
+    ['pointerenter', () => { over = true; updateClock(); }],
+    ['pointerleave', () => { over = false; updateClock(); }],
+    ['focusin', () => { focused = true; updateClock(); }],
+    ['focusout', event => { focused = Boolean(event.relatedTarget && notice.contains(event.relatedTarget)); updateClock(); }],
+  ];
+  for (const [event, run] of listeners) notice.addEventListener(event, run);
+
+  const entry = {
+    topLayer,
+    protected: () => undo || persistent || held || focused || over,
+    show(tray) {
+      tray.append(notice);
+      over = false;
+      focused = Boolean(doc.activeElement && notice.contains(doc.activeElement));
+      updateClock();
+      const show = whenShown;
+      whenShown = null;
+      show?.();
+    },
+    dismiss,
+  };
+  const returnToPage = () => move(doc.body);
+  function stopClock() {
+    if (timer === undefined) return;
+    timers.clearTimeout(timer);
+    timer = undefined;
+    remaining = Math.max(0, remaining - (now() - began));
+  }
+  function updateClock() {
+    if (held || over || focused || !bucket?.shown.includes(entry)) {
+      stopClock();
+      return;
+    }
+    if (!Number.isFinite(remaining) || timer !== undefined) return;
+    began = now();
+    timer = timers.setTimeout(() => {
+      dismiss();
+      expire();
+    }, remaining);
+  }
+  function leave() {
+    if (!bucket) return;
+    if (followClose && host !== doc.body) host.removeEventListener('close', returnToPage);
+    stopClock();
+    const { shown, waiting, tray } = bucket;
+    for (const rows of [shown, waiting]) {
+      const index = rows.indexOf(entry);
+      if (index >= 0) rows.splice(index, 1);
+    }
+    notice.remove();
+    if (shown.length < limit && waiting.length) {
+      const next = waiting.shift();
+      shown.push(next);
+      next.show(tray);
+    }
+    if (shown.length) bucket.layer();
+    else bucket.close();
+    bucket = null;
+  }
+  function move(nextHost) {
+    if (!active || (bucket && nextHost === host)) return;
+    leave();
+    host = nextHost;
+    bucket = bucketFor(doc, host);
+    if (followClose && host !== doc.body) host.addEventListener('close', returnToPage, { once: true });
+    if (bucket.shown.length === limit) {
+      const oldest = bucket.shown.find(row => !row.protected());
+      if (oldest) {
+        // Admit this row before dismiss promotes an older queued row.
+        bucket.waiting.unshift(entry);
+        oldest.dismiss();
+        return;
+      }
+      if (!entry.protected()) { dismiss(); return; }
+      bucket.waiting.push(entry);
+    } else {
+      bucket.shown.push(entry);
+      entry.show(bucket.tray);
+      bucket.layer();
+    }
+  }
+  function dismiss() {
+    if (!active) return;
+    active = false;
+    leave();
+    for (const [event, run] of listeners) notice.removeEventListener?.(event, run);
+    removed();
+  }
+  move(host);
+  return { dismiss, move, pause() { held = true; updateClock(); } };
+}

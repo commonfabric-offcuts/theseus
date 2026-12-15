@@ -4,7 +4,7 @@ import { wikiLinkTools } from './wiki-links.mjs';
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
 
-const noticeOptions = { duration: 6000, stack: 'wiki-undo-tray' };
+const noticeOptions = { duration: 6000 };
 
 export class WikiHeaderActions {
   constructor(frame) {
@@ -388,7 +388,7 @@ export class WikiHeaderActions {
           const words = error.code === 'REVISION_CONFLICT' ? 'This changed again. The newer change was kept.'
             : error.recorded ? error.message : 'Couldn’t confirm Undo. Check the same change.';
           showDossierUndo(this.doc, words, error.recorded ? null : () => this.send(attempt),
-            undefined, 'Check Undo', noticeOptions);
+            undefined, 'Check Undo', { ...noticeOptions, tone: 'trouble' });
         }
       } else if (active()) {
         if (error.code === 'REVISION_CONFLICT' && ['description', 'rename', 'settings'].includes(this.formKind)) {

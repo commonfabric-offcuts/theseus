@@ -2,7 +2,8 @@ import { openDossierTagPicker } from './dossier-tag-picker.mjs';
 import { pageLink, placeLink } from './links.mjs';
 import { copyText, openMessageMenu } from './message-menu.mjs';
 import { imageAddress } from './image-rail-menu.mjs';
-import { dossierNoticeWords } from './dossier-undo-notice.mjs';
+import { dossierUndoNotice } from './dossier-undo-notice.mjs';
+import { mountToast } from './toast-tray.mjs';
 
 const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
 const pageCount = count => `${count} ${count === 1 ? 'page' : 'pages'}`;
@@ -41,27 +42,23 @@ export class DossierSetMenu {
   reset() {
     this.dismiss();
     this.showing = null;
-    this.notice?.remove();
-    this.notice = null;
+    this.dismissNotice();
   }
 
-  message(words, button = null, dossierTitle) {
+  dismissNotice() {
+    this.noticeMount?.dismiss();
+    this.noticeMount = this.notice = null;
+  }
+
+  message(words, button = null, dossierTitle, tone = button?.label === 'Retry' ? 'trouble' : button ? 'done' : 'note') {
     const doc = this.host.ownerDocument;
-    this.notice?.remove();
-    this.notice = doc.createElement('div');
-    this.notice.className = 'dossier-set-notice';
-    const status = doc.createElement('span');
-    status.setAttribute('role', 'status');
-    dossierNoticeWords(status, words, dossierTitle);
-    this.notice.append(status);
-    if (button) {
-      const control = doc.createElement('button');
-      control.type = 'button';
-      control.textContent = button.label;
-      control.onclick = button.act;
-      this.notice.append(control);
-    }
-    this.host.querySelector('.things-sections').before(this.notice);
+    this.dismissNotice();
+    const undo = button?.label === 'Undo' || button?.label === 'Undo ⌘Z';
+    const notice = this.notice = dossierUndoNotice(doc, words, button?.act, button?.label, dossierTitle);
+    notice.className = 'release-toast dossier-set-notice';
+    this.noticeMount = mountToast(doc, notice, {
+      tone, undo, removed: () => { if (this.notice === notice) this.notice = null; },
+    });
   }
 
   async open(anchor, at, { status = null, tags = false, focusKey = null } = {}) {
@@ -71,8 +68,7 @@ export class DossierSetMenu {
     if (!ids.length || ids.length > limit || anchor.getAttribute('aria-selected') !== 'true') return;
     this.dismiss();
     if (!status && this.notice && !this.notice.querySelector('button')) {
-      this.notice.remove();
-      this.notice = null;
+      this.dismissNotice();
     }
     const doc = anchor.ownerDocument;
     const session = { handles, ids, anchor, at, version: this.selection.version,
@@ -94,7 +90,7 @@ export class DossierSetMenu {
       else if (session.links) this.linkMenu(session, state, status, focusKey);
       else this.menu(session, state, status, focusKey);
     } catch (error) {
-      if (current()) this.message(error.message);
+      if (current()) this.message(error.message, null, undefined, 'trouble');
     } finally {
       session.cancelOpen?.();
       session.cancelOpen = null;
@@ -114,7 +110,7 @@ export class DossierSetMenu {
       if (state.unavailable.length) return this.message(`Nothing changed. ${dossierCount(state.unavailable.length)} could not be used.`);
       await this.changeDossiers(session, state.items, key);
     } catch (error) {
-      if (current()) this.message(error.message);
+      if (current()) this.message(error.message, null, undefined, 'trouble');
     } finally {
       if (!dossierUndo.started) dossierUndo.undo?.discard?.();
     }
@@ -419,6 +415,7 @@ export class DossierSetMenu {
     }
     const rowArchive = { ...callbacks, root };
     rowArchive.undo = handles.rememberDossierUndo?.(() => {
+      rowArchive.dismissUndo?.();
       this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id: rowArchive.forward },
         args: {}, rowUndo: rowArchive, quietUndo: true });
       return false;
@@ -454,6 +451,7 @@ export class DossierSetMenu {
     const undoKind = links ? 'workspace.link_batch_undo' : notebook ? 'memory.batch_undo' : 'stack.batch_undo';
     entry.undo = handles.rememberDossierUndo?.((_at, report) => {
       entry.used = true;
+      entry.dismissNotice?.();
       const target = links ? { workspace_id: handles.workspaceId } : { topic_id: handles.topic.id };
       this.send(handles, { kind: undoKind, target: { ...target, operation_id: entry.operationId },
         args: {}, undoWords: report && entry.words, undoTitle: entry.title, quietUndo: entry.quiet, forwardNotice: entry.notice });
@@ -472,8 +470,7 @@ export class DossierSetMenu {
     if (action === 'stack.aside' || action === 'stack.trash' || action === 'unstar-kept') {
       if (moved === 0 && action !== 'unstar-kept') {
         if (this.notice && this.notice === retryNotice) {
-          this.notice.remove();
-          this.notice = null;
+          this.dismissNotice();
         }
         return;
       }
@@ -489,9 +486,11 @@ export class DossierSetMenu {
     if (shortcut?.key === 'trash') {
       const words = `Moved ${shortcut.title ? `“${shortcut.title}”` : dossierCount(count)} to Trash`;
       if (undo && handles.openDossiers) {
-        this.notice?.remove();
-        this.notice = null;
-        return handles.openDossiers.showUndo(words, undo, { dossierTitle: shortcut.title ?? '' });
+        this.dismissNotice();
+        const roster = handles.openDossiers;
+        const notice = roster.showUndo(words, undo, { dossierTitle: shortcut.title ?? '' });
+        entry.dismissNotice = () => roster.dismissUndo(notice);
+        return;
       }
       this.message(words, undo && { label: 'Undo ⌘Z', act: undo }, shortcut.title ?? '');
     } else {
@@ -555,6 +554,7 @@ export class DossierSetMenu {
       return;
     }
     this.pending.delete(scope);
+    operation.dismissRowRetry?.();
     if (!this.current(handles)) { discardUndo(); return; }
     const notebook = kind.startsWith('memory.');
     if (receipt.status !== 'committed') {
@@ -578,7 +578,7 @@ export class DossierSetMenu {
         } else this.message(`Nothing changed. ${(notebook ? pageCount : dossierCount)(refused.length)} could not be used.`);
       } else {
         if (linkRemoval && (problem?.code === 'REVISION_CONFLICT' || problem?.code?.startsWith('OUTCOME_'))) handles.menuChanged();
-        this.message(problem?.message ?? 'Nothing changed.');
+        this.message(problem?.message ?? 'Nothing changed.', null, undefined, 'trouble');
       }
       return;
     }
@@ -613,8 +613,7 @@ export class DossierSetMenu {
     } else if (kind === 'stack.batch_undo') {
       if (operation.quietUndo) {
         if (this.notice && (this.notice === operation.forwardNotice || this.notice === operation.retryNotice)) {
-          this.notice.remove();
-          this.notice = null;
+          this.dismissNotice();
         }
       } else this.message(operation.undoWords || 'Put back the dossier set.', null, operation.undoTitle ?? '');
     }
@@ -690,7 +689,14 @@ export class DossierSetMenu {
     }
     const rowAct = operation.rowArchive ?? operation.rowUndo;
     if (rowAct && this.handles()?.openDossiers) {
-      if (requested || rowAct.alive()) this.handles().openDossiers.showUndo(words, retry, { label: 'Retry', persistent: true });
+      if (!operation.dismissRowRetry && (requested || rowAct.alive())) {
+        const roster = this.handles().openDossiers;
+        const notice = roster.showUndo(words, retry, {
+          label: 'Retry', persistent: true, tone: 'trouble',
+          removed: () => { operation.dismissRowRetry = null; },
+        });
+        operation.dismissRowRetry = () => roster.dismissUndo(notice);
+      }
       return;
     }
     this.message(words, { label: 'Retry', act: retry });

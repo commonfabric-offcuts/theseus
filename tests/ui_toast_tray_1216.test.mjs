@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { mountToast } from '../web/toast-tray.mjs';
+
+function fixture() {
+  const doc = miniDocument();
+  doc.body = doc.byId('body');
+  const scheduled = new Map();
+  let time = 0, serial = 0;
+  const timers = {
+    setTimeout(run, delay) {
+      const token = ++serial;
+      scheduled.set(token, { run, at: time + delay });
+      return token;
+    },
+    clearTimeout(token) { scheduled.delete(token); },
+  };
+  return {
+    doc,
+    advance(next) {
+      time = next;
+      for (const [token, task] of scheduled) {
+        if (task.at <= time) {
+          scheduled.delete(token);
+          task.run();
+        }
+      }
+    },
+    show(name, options) {
+      const node = doc.createElement('div');
+      node.textContent = name;
+      const toast = mountToast(doc, node, { duration: 100, ...options, timers, now: () => time });
+      return { node, ...toast };
+    },
+    shown(host = doc.body) { return host.querySelector('.toast-tray')?.children.map(node => node.text) ?? []; },
+  };
+}
+
+test('a tray drops the oldest note and lets every active Undo finish its time', () => {
+  const f = fixture();
+  f.show('Archive', { undo: true });
+  f.show('Already at top', { tone: 'note' });
+  f.show('Trash', { undo: true });
+  f.show('Reply cleared', { undo: true });
+  assert.deepEqual(f.shown(), ['Archive', 'Trash', 'Reply cleared']);
+  f.advance(40);
+  let presentations = 0;
+  f.show('Done', { undo: true, whenShown: () => presentations++ });
+  f.show('Already at bottom', { tone: 'note' });
+  assert.deepEqual(f.shown(), ['Archive', 'Trash', 'Reply cleared']);
+  assert.equal(presentations, 0);
+  f.advance(100);
+  assert.deepEqual(f.shown(), ['Done']);
+  assert.equal(presentations, 1);
+  f.advance(199);
+  assert.deepEqual(f.shown(), ['Done']);
+  f.advance(200);
+  assert.deepEqual(f.shown(), []);
+  assert.equal(f.doc.body.querySelector('.toast-tray'), null);
+});
+
+test('the time left follows a toast out of a dialog and pauses under pointer and keyboard', () => {
+  const f = fixture();
+  const dialog = f.doc.createElement('dialog');
+  f.doc.body.append(dialog);
+  const toast = f.show('Undo', { host: dialog, undo: true });
+  const control = f.doc.createElement('button');
+  toast.node.append(control);
+  f.advance(30);
+  toast.node.listeners.pointerenter();
+  f.advance(300);
+  assert.deepEqual(f.shown(dialog), ['Undo']);
+  dialog.listeners.close();
+  assert.deepEqual(f.shown(dialog), []);
+  assert.deepEqual(f.shown(), ['Undo']);
+  f.advance(350);
+  toast.node.listeners.focusin();
+  f.advance(600);
+  toast.node.listeners.focusout({ relatedTarget: control });
+  assert.deepEqual(f.shown(), ['Undo']);
+  toast.node.listeners.focusout({ relatedTarget: f.doc.body });
+  f.advance(619);
+  assert.deepEqual(f.shown(), ['Undo']);
+  f.advance(620);
+  assert.deepEqual(f.shown(), []);
+});

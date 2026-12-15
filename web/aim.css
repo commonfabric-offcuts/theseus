@@ -2092,7 +2092,6 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 #onboarding-text { display: block; width: 100%; height: min(52dvh, 32rem); box-sizing: border-box; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); color: var(--ink); border: 1px solid var(--line); padding: .75rem; font: inherit; }
 #onboarding-text[hidden] { display: none; }
 #onboarding-state { overflow-wrap: anywhere; }
-.onboarding-toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 3rem); padding: .6rem 1rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); color: var(--ink); z-index: 100; }
 
 #outcome-menu { min-width: 44px; min-height: 44px; flex: none; }
 
@@ -2235,56 +2234,72 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .card-document button:not(.sent-file-tile):hover{background:var(--file-chip-hover)}
 .card-document-notice{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
 
-/*1135 one release notice, outside the writing surfaces; never takes focus. */
-.release-toast { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:flex; align-items:center; gap:.7rem; max-width:min(28rem,calc(100vw - 2rem)); padding:.35rem .7rem; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:.5rem; box-shadow:0 .25rem 1rem color-mix(in srgb,var(--ink) 12%,transparent); }
-.release-toast a { display:flex; align-items:center; min-height:2.75rem; overflow-wrap:anywhere; }
-.release-toast button { flex:none; min-width:2.75rem; min-height:2.75rem; padding:0 .5rem; }
-.connection-toast { inset:auto 1rem calc(1rem + env(safe-area-inset-bottom)) auto; margin:0; box-sizing:border-box; gap:.65rem; padding:.45rem .85rem; min-height:2.75rem; border-radius:.6rem; font-size:.875rem; line-height:1.35; }
-.connection-toast::before, .connection-toast[data-connecting]::after { content:''; border-radius:50%; }
-.connection-toast::before { flex:none; width:9px; height:9px; background:var(--accent); }
-.connection-toast[data-connecting]::after { position:absolute; left:calc(.85rem - 4px); top:calc(50% - 8.5px); width:17px; height:17px; background:color-mix(in srgb,var(--accent) 24%,transparent); animation:connection-pulse 1.6s ease-in-out infinite; pointer-events:none; }
+/* Toasts share a stack and the connection notice's panel. */
+.toast-tray {
+  position:fixed; inset:auto var(--toast-right,1rem) var(--toast-bottom,calc(1rem + env(safe-area-inset-bottom))) auto;
+  z-index:95; display:grid; grid-template-columns:minmax(0,1fr); justify-items:end; gap:.4rem;
+  width:max-content; max-width:min(20.125rem,var(--toast-width,calc(100vw - 2rem))); margin:0;
+  padding:0; border:0; background:transparent; color:var(--ink); pointer-events:none;
+}
+.toast-tray[popover]:not(:popover-open){display:none}
+.toast-tray::backdrop{pointer-events:none}
+.toast-tray > .release-toast {
+  display:flex; align-items:center; gap:.65rem; box-sizing:border-box; position:relative;
+  min-height:2.75rem; min-width:0; max-width:100%; margin:0; padding:.45rem .85rem;
+  border:1px solid var(--line); border-radius:.6rem; background:var(--panel); color:var(--ink);
+  font-size:.875rem; line-height:1.35; box-shadow:0 .25rem 1rem color-mix(in srgb,#000 28%,transparent);
+  pointer-events:auto;
+}
+.toast-tray > .release-toast::before { content:''; flex:none; width:9px; height:9px; border-radius:50%; background:var(--accent); }
+.toast-tray > .release-toast[data-tone=note]::before { background:var(--muted); }
+.toast-tray > .release-toast[data-tone=trouble]::before { background:#e6b655; }
+.toast-tray > .release-toast > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.toast-tray > .release-toast > .dossier-notice-with-title { white-space:pre; }
+.toast-tray > .release-toast[data-tone=trouble] > span,
+.toast-tray > .connection-toast > span { display:block; white-space:normal; overflow-wrap:anywhere; }
+.toast-tray button {
+  flex:none; min-height:1.9rem; min-width:0; padding:.15rem .65rem; border:1px solid var(--line); border-radius:.45rem;
+  background:transparent; color:inherit; font-weight:600; font-size:inherit; white-space:nowrap;
+}
+.toast-tray kbd { font:inherit; color:var(--muted); font-weight:500; }
+.toast-tray a { color:var(--muted); text-decoration:underline; text-underline-offset:3px; }
+.toast-tray .wiki-filing-done-notice {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; row-gap:.35rem;
+}
+.toast-tray .wiki-filing-done-notice .dossier-notice-line { grid-column:2 / -1; }
+.toast-tray .wiki-filing-done-notice button:first-of-type { grid-column:2; justify-self:end; }
+.toast-tray .connection-toast { flex-wrap:wrap; }
+.connection-copy { flex:1 1 8rem; }
+.connection-toast[data-connecting]::after {
+  content:''; border-radius:50%; position:absolute; left:calc(.85rem - 4px); top:calc(50% - 8.5px); width:17px; height:17px;
+  background:color-mix(in srgb,var(--accent) 24%,transparent); animation:connection-pulse 1.6s ease-in-out infinite; pointer-events:none;
+}
 @keyframes connection-pulse { 50% { transform:scale(1.16); opacity:.55; } }
-.connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
+.toast-tray > .connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
 .connection-toast small { color:var(--muted); font-size:inherit; }
-.connection-toast a { color:var(--muted); text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
-.connection-toast button { border:1px solid var(--line); border-radius:.45rem; background:transparent; color:inherit; font-weight:600; white-space:nowrap; }
 .connection-toast button:last-child[aria-label="Dismiss update notice"] { border-color:transparent; }
 .connection-phone-copy { display:none; }
 @media (max-width:760px) {
-  .connection-toast { gap:.5rem; padding-block:.25rem; font-size:.9375rem; }
+  .toast-tray { justify-items:stretch; }
+  .toast-tray:not([data-local]) {
+    left:1rem; right:1rem; bottom:calc(4rem + env(safe-area-inset-bottom)); width:auto; max-width:none;
+  }
+  .toast-tray > .release-toast { font-size:.9375rem; }
+  .toast-tray button { min-height:2.75rem; min-width:2.75rem; margin-left:auto; }
+  .toast-tray a { display:inline-flex; align-items:center; min-height:2.75rem; }
+  .toast-tray kbd { display:none; }
   .connection-desktop-copy { display:none; }
   .connection-phone-copy { display:inline; }
 }
 @media (prefers-reduced-motion:reduce) {
   .connection-toast[data-connecting]::after { animation:none; }
-  .connection-toast-fade { transition:none; }
+  .toast-tray > .connection-toast-fade { transition:none; }
 }
 html[data-reconnecting] :is([data-unreached], #topic-reconnecting) { display:none; }
 #updates-status[data-lagging] { background: var(--panel); color: var(--muted); border-color: var(--line); }
 #updates-status[data-lagging] .page-notice-close { display: none; }
-html:has(.connection-toast:popover-open) #updates-status[data-lagging] { display: none; }
+html:has(.toast-tray:popover-open .connection-toast) #updates-status[data-lagging] { display: none; }
 html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) { cursor:progress; }
-
-:is(.card-reply-undo-tray,.wiki-undo-tray) { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:grid; justify-items:end; gap:.4rem; }
-:is(.card-reply-undo-tray,.wiki-undo-tray) > .release-toast { position:static; }
-@media (max-width:760px) {
-  :is(.card-reply-undo-tray,.wiki-undo-tray) { bottom:calc(4rem + env(safe-area-inset-bottom)); }
-}
-@media (min-width:761px) {
-  .for-you-window:not([hidden])[data-folded="true"] { anchor-name:--for-you-folded; }
-  body:has(.for-you-window:not([hidden])[data-folded="true"]) :is(.card-reply-undo-tray,.wiki-undo-tray,.connection-toast) { bottom:calc(4rem + env(safe-area-inset-bottom)); }
-  @supports (bottom:anchor(--for-you-folded top)) and (position-try-fallbacks:--reply-undo-below-for-you) {
-    body:has(.for-you-window:not([hidden])[data-folded="true"]) :is(.card-reply-undo-tray,.wiki-undo-tray,.connection-toast) {
-      bottom:max(calc(4rem + env(safe-area-inset-bottom)), calc(anchor(--for-you-folded top) + .5rem));
-      position-try-fallbacks:--reply-undo-below-for-you;
-    }
-    @position-try --reply-undo-below-for-you {
-      top:calc(anchor(--for-you-folded bottom) + .5rem);
-      bottom:auto;
-    }
-  }
-}
-.topic-participation-undo [role=status]{min-inline-size:0;overflow-wrap:anywhere}
 
 /* Notebook card actions occupy their own column. */
 .deck-card:has(>.notebook-card-actions){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.5rem}

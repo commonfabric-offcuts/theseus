@@ -53,7 +53,7 @@ try {
     if (phone) await page.locator('#things-open').tap();
     const rail = page.locator('#things');
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
-    const notice = rail.locator('.dossier-set-notice');
+    const notice = page.locator('.toast-tray > .dossier-set-notice');
     const railUndo = () => row(marker).press('Meta+z');
     const archive = async () => {
       if (await row(trail).getAttribute('data-kept') === null) {

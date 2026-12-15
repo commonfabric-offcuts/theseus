@@ -1,3 +1,5 @@
+import { activeToastScope, mountToast } from './toast-tray.mjs';
+
 export const DOSSIER_UNDO_MS = 6500;
 
 const titleCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -34,54 +36,34 @@ export function dossierUndoNotice(doc, words, undo, label = 'Undo ⌘Z', dossier
   if (undo) {
     const button = doc.createElement('button');
     button.type = 'button';
-    button.textContent = label;
+    const shortcut = label.endsWith(' ⌘Z');
+    button.textContent = shortcut ? label.slice(0, -3) : label;
+    if (shortcut) {
+      const key = doc.createElement('kbd');
+      key.textContent = '⌘Z';
+      key.setAttribute('aria-hidden', 'true');
+      button.setAttribute('aria-keyshortcuts', 'Meta+Z');
+      button.append(' ', key);
+    }
     button.onclick = undo;
-    notice.append(' · ', button);
+    notice.append(button);
   }
   return notice;
 }
 
 export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z', { duration = DOSSIER_UNDO_MS,
-  expired = () => {}, stack, preserveFocus = false, onNotice, afterNavigation, dismissOnUndo = true } = {}) {
+  expired = () => {}, removed, preserveFocus = false, onNotice, whenShown, afterNavigation, dismissOnUndo = true,
+  tone = undo && label !== 'Open' ? 'done' : 'note' } = {}) {
   if (!doc?.body) return;
-  const containerIn = parent => {
-    if (!stack) return parent;
-    const existing = parent.querySelector(`:scope > .${stack}`);
-    if (existing) return existing;
-    const container = doc.createElement('div');
-    container.className = stack;
-    parent.append(container);
-    return container;
-  };
-  const dismiss = () => {
-    clearTimeout(timer);
-    modal?.removeEventListener('close', returnToBody);
-    const container = notice.parentElement;
-    notice.remove();
-    if (stack && container && !container.childElementCount) container.remove();
-  };
+  let toast;
   const notice = dossierUndoNotice(doc, words, undo && (() => {
-    if (dismissOnUndo) dismiss();
-    undo();
+    if (dismissOnUndo) toast.dismiss();
+    return undo();
   }), label, title);
   if (preserveFocus) notice.querySelector('button')?.addEventListener('mousedown', event => event.preventDefault());
-  const timer = setTimeout(() => { dismiss(); expired(); }, duration);
-  let modal;
-  const returnToBody = () => mount(null);
-  const mount = nextModal => {
-    if (modal === nextModal && notice.parentElement) return;
-    modal?.removeEventListener('close', returnToBody);
-    modal = nextModal;
-    const previous = notice.parentElement;
-    containerIn(modal ?? doc.body).append(notice);
-    if (stack && previous && !previous.childElementCount) previous.remove();
-    modal?.addEventListener('close', returnToBody, { once: true });
-  };
-  const currentModal = () => doc.querySelector('dialog:modal');
-  mount(currentModal());
+  toast = mountToast(doc, notice, { duration, expire: expired, removed, whenShown: () => whenShown?.(notice), tone, undo: Boolean(undo && label.endsWith('Undo')) ||
+    Boolean(undo && label === 'Undo ⌘Z') });
   onNotice?.(notice);
-  if (afterNavigation) void afterNavigation.then(() => {
-    if (notice.isConnected) mount(currentModal());
-  }, () => {});
-  return dismiss;
+  if (afterNavigation) void afterNavigation.then(() => toast.move(activeToastScope(doc)), () => {});
+  return toast.dismiss;
 }
