@@ -400,15 +400,16 @@ class WikiPages(WikiNotes, WikiFactLinks):
                 (page["id"], page["workspace_id"], *params),
             ).fetchone():
                 raise Refusal("FIELD_OCCUPIED", "This page already uses Description in another field placement")
-            added, affected = self._command_knowledge_add(db, actor, dict(
-                envelope, target={"topic_id": page["topic_id"]}, args=fact_args,
-            ))
-            saved, placed = self._command_knowledge_place(db, actor, dict(
-                envelope, target={"fact_id": added["fact_id"]},
-                expected={"fact_revision": added["fact_revision"]},
-                args={"page_id": page["id"], "field": "Description", "section": "About", "cardinality": "one"},
-            ))
-            affected.extend(placed)
+            self._topic(db, actor, page["topic_id"])
+            field, _ = self._wiki_field(db, page["topic_id"], "Description", "one")
+            fields, sources = self._knowledge_fields(db, actor, page["topic_id"], fact_args)
+            fact_id, change = self._insert_knowledge_fact(
+                db, actor, envelope["operation_id"], page["workspace_id"], page["topic_id"], fields, sources,
+                0, _now_ms(), placement=(page["id"], field, "About", None),
+            )
+            self._signal_knowledge_topic(db, page["topic_id"])
+            self._signal_wiki_page(db, page["id"], page["workspace_id"])
+            saved, affected = _knowledge_result(fact_id, 1), [change]
         description = {key: saved[key] for key in ("fact_id", "fact_revision")}
         return dict(result, description=dict(description, words=words), changed=True), affected
 

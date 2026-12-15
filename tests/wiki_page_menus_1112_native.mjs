@@ -89,9 +89,26 @@ try {
   await frame.getByLabel('The line about this page').fill(edited);
   await save();
   await subtitle.and(page.getByText(edited, { exact: true })).waitFor();
+  const attemptedUndos = [];
+  await page.route('**/api/command', async route => {
+    const request = route.request().postDataJSON();
+    if (request.kind !== 'knowledge.page_description_set' || request.args.words !== line) return route.continue();
+    attemptedUndos.push(request.operation_id);
+    if (attemptedUndos.length !== 1) return route.continue();
+    // Core records the correction, and the browser loses that first receipt.
+    const wire = await route.fetch();
+    const receipt = await wire.json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return route.abort();
+  });
   await undo();
+  await press(page.locator('.wiki-undo-tray').getByRole('button', { name: 'Check Undo', exact: true }));
   await subtitle.and(page.getByText(line, { exact: true })).waitFor();
+  await page.getByText('Undone.', { exact: true }).last().waitFor();
   assert.equal((await description()).words, line);
+  assert.equal(attemptedUndos.length, 2);
+  assert.equal(attemptedUndos[0], attemptedUndos[1]);
+  await page.unroute('**/api/command');
 
   await choose(pageActions, 'Rename…');
   await frame.getByLabel('Page name').fill('West Harbor Survey');

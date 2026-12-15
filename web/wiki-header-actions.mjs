@@ -355,16 +355,20 @@ export class WikiHeaderActions {
         : receipt?.wiki_id !== request.target.wiki_id) throw Error('The change could not be confirmed.');
     } catch (error) {
       if (error.recorded && this.pending.get(attempt.key) === attempt) this.pending.delete(attempt.key);
-      if (active()) {
-        if (error.code === 'REVISION_CONFLICT') {
+      if (attempt.isUndo) {
+        if (active()) this.say('');
+        if (this.frame.parentCurrent()) {
+          const words = error.code === 'REVISION_CONFLICT' ? 'This changed again. The newer change was kept.' : error.message;
+          showDossierUndo(this.doc, words, error.recorded ? null : () => this.send(attempt),
+            undefined, 'Check Undo', noticeOptions);
+        }
+      } else if (active()) {
+        if (error.code === 'REVISION_CONFLICT' && ['description', 'rename', 'settings'].includes(this.formKind)) {
           this.say('The Wiki changed. Your writing is still here. Cancel and reopen to see the current version.');
         } else if (error.recorded) this.say(error.message);
         else this.retryStatus(error.message);
         const save = this.form?.querySelector('[type=submit]');
         if (save) save.disabled = false;
-      } else if (attempt.isUndo && this.frame.parentCurrent()) {
-        showDossierUndo(this.doc, error.message, error.recorded ? null : () => this.send(attempt),
-          undefined, 'Check Undo', noticeOptions);
       }
       return;
     } finally {

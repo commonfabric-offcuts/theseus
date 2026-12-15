@@ -1464,7 +1464,8 @@ def main():
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         topic = {"topic_id": "t1"}
                         wiki = command("wiki.create", "wiki-frame-create", {
-                            "name": "Harbor Field Guide", "purpose": "learns", "keeps": "Life by the harbor",
+                            "name": "Harbor Field Guide", "purpose": "keeps" if request.get("records") else "learns",
+                            "keeps": "Life by the harbor",
                         }, topic)["result"]["wiki_id"]
                         name = "Harbor " + "F" * 293
                         project_name = "Restore the pier and document the harbor survey"
@@ -1629,7 +1630,7 @@ def main():
                         from aim_next.profile import write_profile
                         profile = root / "wiki-frame-agent.profile.json"
                         if not profile.exists():
-                            agent = on_team("wiki-frame-cli-reply")
+                            agent = request.get("sender") or on_team("wiki-frame-cli-reply")
                             write_profile(profile, path, instance, agent, binding=binding)
                         stdout, stderr = io.StringIO(), io.StringIO()
                         code = cli.main(["--profile", str(profile), "--json", "reply", request["parent"],

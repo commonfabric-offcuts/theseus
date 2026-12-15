@@ -226,6 +226,7 @@ export class WikiPageFrame {
       this.wiki = result.wiki;
       this.keeper.update(result.wiki, result.topic_revision, result.can_manage);
       this.headerActions.manage(result.can_manage, result.topic_revision);
+      this.discussions?.updateRecipient();
       this.newPageSheet?.setKeeperName(this.keeperName);
       this.notesTab?.setKeeperName(this.keeperName);
       this.paintTell();
@@ -1182,6 +1183,7 @@ export class WikiPageFrame {
   attachFactDiscussion(row, fact) {
     return this.discussions?.attach(row, {
       kind: 'fact', ref: fact.fact_id, topicId: fact.topic_id, label: fact.field ?? fact.subject, count: fact.thread_count,
+      workspaceId: this.page?.workspace_id,
     });
   }
 
