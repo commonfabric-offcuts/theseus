@@ -774,8 +774,9 @@ export class OpenDossiers {
   moveNotice(row, reason) {
     if (!row.isConnected || !this.readCurrent()) return;
     this.dismissMoveNotice?.();
-    this.dismissMoveNotice = reason ?
-      showDossierUndo(this.doc, reason, null, undefined, undefined, { duration: 3200 }) : null;
+    this.dismissMoveNotice = reason ? showDossierUndo(this.doc, reason, null, undefined, undefined, {
+      duration: 3200, onNotice: notice => notice.classList.add('dock-move-notice'),
+    }) : null;
     if (!row.animate) return;
     for (const motion of row.getAnimations()) if (motion.id === 'dock-move-refused') motion.cancel();
     if (!reason || this.win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
