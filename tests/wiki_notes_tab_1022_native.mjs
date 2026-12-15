@@ -44,7 +44,7 @@ try {
     assert.deepEqual(modules, []);
     assert.ok(!reads.includes('knowledge_page_note_facts'));
     await frame.getByRole('link', { name: seed.project_name + ' New ✓ done' }).click();
-    await frame.getByRole('tab', { name: 'Notes', exact: true }).waitFor();
+    await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
     const offer = frame.getByRole('button', { name: '✦ Offer records (1)', exact: true });
     await offer.waitFor();
     assert.equal(modules.length, 1);
@@ -150,15 +150,21 @@ try {
       assert.equal(await marked.count(), 0);
       await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }).click();
       await archived.waitFor({ state: 'detached' });
-      await frame.getByRole('link', { name: seed.name + ' New', exact: true }).click();
-      await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
-      await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
-      await frame.getByRole('button', { name: 'Start Notes', exact: true }).click();
-      await frame.getByText('The agent will offer records as you write', { exact: true }).waitFor();
-      await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
-      await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
     }
-    report.checks.push({ width, look, offers: 1, recordAndUndo: true });
+    const press = target => width === 390 ? target.tap() : target.click();
+    await press(frame.getByRole('link', { name: seed.name + ' New', exact: true }));
+    await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
+    const factsInNotes = frame.locator('.wiki-notes-placed');
+    const placedFact = factsInNotes.locator('.wiki-prose-sentence').filter({ hasText: /^The harbor notes were filed$/ });
+    await placedFact.waitFor();
+    await press(frame.getByRole('button', { name: 'Start Notes', exact: true }));
+    await frame.getByText('The agent will offer records as you write', { exact: true }).waitFor();
+    await factsInNotes.getByRole('heading', { name: 'Facts in Notes', exact: true }).waitFor();
+    await placedFact.waitFor();
+    await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
+    await factsInNotes.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, `started-notes-${width}-${look}.png`) });
+    report.checks.push({ width, look, offers: 1, recordAndUndo: true, factsAfterStart: true });
     await page.close();
     await stopFixture();
     stopFixture = null;

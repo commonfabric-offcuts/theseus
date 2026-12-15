@@ -1,5 +1,6 @@
 const pinReads = new WeakMap();
-const factKey = ({ thread_count, message_count, unread_count, ...fact }) => JSON.stringify(fact);
+// A linked answer can change while the question and its discussion stay in place.
+const factKey = ({ thread_count, message_count, unread_count, answer, answer_options, ...fact }) => JSON.stringify(fact);
 const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
 const figureLimit = 4;
 const shortValue = value => Boolean(value) && !/[\r\n]/u.test(value) && [...value].length <= 14;
@@ -131,7 +132,7 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
   for (const fact of facts) {
     if (readPage && fact.pinned) continue;
     let words;
-    if (inlineDiscussions && fact.answer_options) {
+    if (inlineDiscussions && (fact.answer || fact.answer_options)) {
       const question = frame.node('div', 'wiki-section-fact wiki-prose-fact');
       question.dataset.wikiPictureRow = fact.subject;
       words = frame.factWords(fact, 'wiki-question-words');
@@ -165,7 +166,7 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
 }
 
 function mountQuestion(frame, fact, parent, mode) {
-  if (!fact.answer_options) return;
+  if (!fact.answer && !fact.answer_options) return;
   let host = parent.querySelector(':scope > .wiki-question-host');
   if (!host) {
     host = frame.node('div', 'wiki-question-host');
@@ -290,7 +291,10 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt, r
   let before = retained ?? null;
   for (const fact of facts) {
     if (present.has(fact.fact_id)) {
-      if (fact.fact_id === retained?.dataset.factRow) before = null;
+      if (fact.fact_id === retained?.dataset.factRow) {
+        before = null;
+        mountQuestion(frame, fact, retained.lastElementChild, 'fields');
+      }
       frame.updateFactDiscussion(fact, countedAt);
     } else fields.insertBefore(fieldRow(frame, fact), before);
   }
@@ -416,7 +420,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       paintPinnedValue(frame, row, fact, words, figure);
       const discuss = frame.attachFactDiscussion(entry, fact);
       if (discuss) value.append(discuss);
-      if (fact.answer_options) row.classList.add('wiki-section-fact');
+      if (fact.answer || fact.answer_options) row.classList.add('wiki-section-fact');
       return row;
     });
     const figureRows = rows.filter(row => row.classList.contains('wiki-pinned-figure'));
