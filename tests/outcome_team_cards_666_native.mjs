@@ -10,6 +10,76 @@ const [output, filter = ''] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const report = [];
 
+async function actionLayout(card) {
+  return card.evaluate(card => {
+    const header = card.querySelector('.agent-card-header');
+    const name = header.querySelector('.pill-name');
+    const button = header.querySelector('.agent-card-for-you');
+    const nameChildren = [...name.childNodes];
+    const inlineSize = card.style.inlineSize;
+    try {
+      name.textContent = 'Build-master';
+      const heights = [name, button].map(node => node.getBoundingClientRect().height);
+      const title = name.closest('.person-pill');
+      const widest = Math.max(title.offsetWidth, button.offsetWidth);
+      const { paddingLeft, paddingRight, borderLeftWidth, borderRightWidth } = getComputedStyle(card);
+      const edges = [paddingLeft, paddingRight, borderLeftWidth, borderRightWidth].map(parseFloat);
+      card.style.inlineSize = Math.ceil(widest + edges.reduce((sum, edge) => sum + edge, 4)) + 'px';
+      const letters = document.createRange();
+      letters.selectNodeContents(name);
+      const wrapped = button.getBoundingClientRect();
+      return { heights, lines: letters.getClientRects().length,
+        underneath: wrapped.top >= title.getBoundingClientRect().bottom,
+        fits: wrapped.right <= header.getBoundingClientRect().right + 0.5 };
+    } finally {
+      card.style.inlineSize = inlineSize;
+      name.replaceChildren(...nameChildren);
+    }
+  });
+}
+
+async function minActionContrast(card, look) {
+  return card.evaluate((card, look) => {
+    const hues = ['green', 'blue', 'indigo', 'violet', 'rose', 'peach', 'cyan', 'olive'];
+    const colors = hues.map(hue => 'agent-' + hue);
+    const root = document.documentElement;
+    const previous = [root.getAttribute('data-look'), root.getAttribute('data-agent-colors')];
+    const originalClasses = card.className;
+    const button = card.querySelector('.agent-card-for-you');
+    const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    function luminance(color) {
+      pixel.clearRect(0, 0, 1, 1);
+      pixel.fillStyle = color;
+      pixel.fillRect(0, 0, 1, 1);
+      const rgb = [...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => {
+        const channel = value / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+    }
+    try {
+      root.dataset.look = look;
+      const ratios = ['quiet', 'vivid'].flatMap(tint => {
+        root.dataset.agentColors = tint;
+        return colors.map(color => {
+          card.classList.remove(...colors);
+          card.classList.add(color);
+          const style = getComputedStyle(button);
+          const [lower, higher] = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => a - b);
+          return (higher + 0.05) / (lower + 0.05);
+        });
+      });
+      return Math.min(...ratios);
+    } finally {
+      for (const [index, attr] of ['data-look', 'data-agent-colors'].entries()) {
+        if (previous[index] === null) root.removeAttribute(attr);
+        else root.setAttribute(attr, previous[index]);
+      }
+      card.className = originalClasses;
+    }
+  }, look);
+}
+
 for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
   const cases = [390, 1280].flatMap(width => ['light', 'dark'].map(theme => ({ width, theme })))
     .filter(({ width, theme }) => `${engine}-${width}-${theme}`.includes(filter));
@@ -81,6 +151,22 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           await card.locator('.agent-card-topic-list[aria-busy=false]').waitFor();
         }
         await builder.locator('h2').scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => [...document.styleSheets].some(sheet => sheet.href?.endsWith('/team-agent-cards.css')));
+        const height = width === 390 ? 44 : 28;
+        const layout = await actionLayout(builder);
+        assert.deepEqual(layout, { heights: [height, height], lines: 1, underneath: true, fits: true },
+          'action matches the name height and wraps beneath a one-line name in a narrow header');
+        const look = theme === 'dark' ? 'black' : 'paper';
+        if (width !== 390) await page.mouse.move(0, 0);
+        const restingContrast = await minActionContrast(builder, look);
+        let hoverContrast = null;
+        if (width !== 390) {
+          await wait.hover();
+          hoverContrast = await minActionContrast(builder, look);
+          await page.mouse.move(0, 0);
+        }
+        assert.ok(restingContrast >= 4.5, 'agent action text meets 4.5:1 across card colors');
+        if (hoverContrast !== null) assert.ok(hoverContrast >= 4.5, 'agent action hover text meets 4.5:1 across card colors');
         let cardColor = await builder.evaluate(node => getComputedStyle(node).backgroundColor);
         if (width === 390) {
           const controls = builder.locator('.agent-card-topic-link, .agent-card-location, [data-team-action=card-outputs]');
@@ -182,7 +268,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           await page.waitForURL(url => url.searchParams.get('team') === 'w1');
         }
         assert.deepEqual(errors, []);
-        report.push({ engine, width, theme, columns, conversation, focusedOldestWait: true });
+        report.push({ engine, width, theme, columns, conversation, focusedOldestWait: true, actionHeight: height, restingContrast, hoverContrast });
         console.log(id);
       } catch (error) {
         await context.pages()[0]?.screenshot({ path: join(output, `${id}-failure.png`), fullPage: true }).catch(() => {});
