@@ -300,6 +300,15 @@ human owner on its anchor outcome; a Mac invitation can anchor on an
 outcome its inviter owns or coordinates. Existing team permissions apply
 to each outcome independently.
 
+Hosted Add (`workspace.hosted_seat_add`) takes a plain display name. The New
+agent card and Core refuse Markdown delimiters in a new name. These include
+backticks, asterisks, underscores, tildes, square brackets and angle brackets.
+Core reports `NAME_MARKUP` and the card asks for a plain name in the name field.
+If an ended seat still reserves the requested name or its canonical ID, Core
+reports `SEAT_NAME_RESERVED`. The card explains that the name stays with the
+seat's history and asks for a different name. Finalized retirement still
+allows display-name reuse with a new actor ID.
+
 A Mac invitation uses `workspace.agent_invite`. The inline creation
 request includes `setup: {roles, prompt}`, enabling the setup instructions
 in its paste prompt. Its new-agent intent refuses an already held name.
