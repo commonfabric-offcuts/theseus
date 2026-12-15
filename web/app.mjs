@@ -1963,6 +1963,8 @@ function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.
   const name = attachment.name || 'Image';
   const available = () => !retired && host.isConnected && current();
   const key = JSON.stringify(['attachment', sourceRef, attachment.id, attachment.sha256]);
+  const savedSize = attachment.content_type === 'image/png' && attachment.width > 0 && attachment.height > 0
+    ? attachment : undefined;
   const paint = () => paintThumb(host, key, async () => {
     if (!available()) return null;
     try {
@@ -1974,7 +1976,7 @@ function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.
     } catch (error) { if (available()) notice(error); return null; }
   }, image => {
     host.prepend(image);
-    setInlineImageRatio(image);
+    setInlineImageRatio(image, savedSize);
   }, { alt: name, imageSource: { attachment, source_ref: sourceRef, topic_id: topicId } });
   const retry = button(`Retry ${name}`, paint);
   retry.classList.add('reader-picture-retry');
@@ -12291,13 +12293,16 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
     }
     if (!attached()) return false;
     if (wiki?.id !== route.wiki || wiki.topic_id !== route.id) throw Error('The wiki link could not be confirmed.');
-    const frame = await knowledge.openWiki(wiki, null, false, attached, false);
+    const frame = await knowledge.openWiki(wiki, null, false, attached, false, {
+      initialOverview: state !== 'deleted' && !route.wikiPage,
+    });
     if (!attached() || !frame?.active()) return false;
     if (state === 'deleted') {
       if (!await frame.showLinkNotice(route.wikiPage, attached)) return false;
     } else if (route.wikiPage) {
       if (!await frame.openPage(route.wikiPage, true, null, route.wikiSection ?? null, true, { current: attached, explicit })) return false;
-    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached, explicit })) return false;
+    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn || frame.awaitingWikiDestination) &&
+        !await frame.openOverview({ current: attached, explicit })) return false;
   }
   if (!attached()) return false;
   rememberWikiView(route, explicit);

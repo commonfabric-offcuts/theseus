@@ -192,13 +192,40 @@ test('every-put instrument rejects bytes hidden in metadata, independent of sibl
 });
 test('capture failure keeps text savable, dispatches nothing and Remove does not retry bytes', async t => {
   const f = await fixture(t); f.editor.edit({ body: 'Protected before image' }); await f.registry.edited(f.editor);
+  let readImageHeader = false;
+  f.image.slice = (...args) => { readImageHeader = true; return Blob.prototype.slice.apply(f.image, args); };
   f.backend.failCapture = true; const before = f.calls.length;
   const id = await f.u.add(f.image, { start: false });
+  assert.equal(readImageHeader, false, 'failed capture does not need preview metadata');
   assert.match(f.u.status(id), /not saved/i); assert.equal(f.calls.length, before);
   f.editor.edit({ body: 'New text after byte failure' }); await f.registry.edited(f.editor);
   assert.equal((await f.journal.own(f.editor.key)).snapshot.draft.body, f.editor.draft.body);
   assert.equal([...f.rows.values()].filter(r => r.kind === 'upload-bytes-v1').length, 0);
   await f.u.remove(id); assert.equal(f.u.pending(), false);
+});
+test('Remove releases a captured PNG while its preview size is still reading', async t => {
+  const f = await fixture(t);
+  f.u.localDraft = { current: () => true, changed: () => {} };
+  const entered = deferred(), release = deferred();
+  f.u.rememberPngSize = async () => { entered.resolve(); await release.promise; };
+  const adding = f.u.add(f.image);
+  let timeout;
+  try {
+    await Promise.race([entered.promise, adding.then(() => { throw Error('PNG sizing did not begin'); })]);
+    const [image] = f.u.current();
+    assert.equal(image.bytes_state, 'durable');
+    await Promise.race([
+      f.u.remove(image.selection_id),
+      new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('Remove waited for PNG metadata')), 5000); }),
+    ]);
+    assert.deepEqual(f.u.current(), []);
+    assert.equal([...f.rows.values()].filter(row => row.kind === 'upload-bytes-v1').length, 0);
+  } finally {
+    clearTimeout(timeout);
+    release.resolve();
+    await adding;
+  }
+  assert.ok(!f.calls.some(call => call.url === '/api/command' && JSON.parse(call.body).kind === 'media.begin'));
 });
 test('587 removing a cover file during capture leaves a readable draft', async () => {
   const editor = new Editor({ ...context, sourceRef: { kind: 'cover', id: 'source' } }, draft());

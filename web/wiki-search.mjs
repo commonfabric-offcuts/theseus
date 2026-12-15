@@ -48,6 +48,7 @@ export class WikiSearch {
 
   toggle() {
     if (this.fields.hidden) {
+      this.keepContentsOpen = this.frame.smallRecordsOverview() && this.frame.rail.hasAttribute('data-contents-open');
       this.frame.setContentsOpen(true);
       this.fields.hidden = false;
       this.toggleButton.setAttribute('aria-expanded', 'true');
@@ -55,7 +56,7 @@ export class WikiSearch {
       this.input.focus();
     } else {
       this.close();
-      this.frame.setContentsOpen(false);
+      if (!this.keepContentsOpen) this.frame.setContentsOpen(false);
       this.frame.paintContents();
     }
   }
