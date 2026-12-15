@@ -211,7 +211,6 @@ export class StackFeed {
     this.dockShortcuts = dockShortcuts;
     this.unsent = unsent;
     this.dossierNotice = dossierNotice;
-    this.dossierNotices = new Map();
     this.doneFiling = doneFiling;
     this.archiveFiling = archiveFiling;
     this.pendingEdit = pendingEdit;
@@ -854,7 +853,7 @@ export class StackFeed {
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
-    for (const dismiss of this.dossierNotices.values()) dismiss();
+    for (const dismiss of this.dossierNotices?.values() ?? []) dismiss();
     this.cancelArchiveFlights();
     this.shelf?.leave(); if (!this.doubts.size) this.deafen();
   }
@@ -2279,7 +2278,7 @@ export class StackFeed {
                            : archived || unconfirmed && !kept)) {
             dismiss = this.showDossierUndo(`${done ? 'Marked done' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
           } else if (!below) {
-            this.dossierNotices.get(root)?.();
+            this.dossierNotices?.get(root)?.();
           }
         }
         if (done && position.below && !this.gone) this.shelf?.refresh();
@@ -2383,14 +2382,15 @@ export class StackFeed {
     return Object.assign(act, { drag, horizontal: true });
   }
   showDossierUndo(words, undo, title, root, dockNotice = false, wikiOffer = null) {
-    this.dossierNotices.get(root)?.();
+    const notices = this.dossierNotices ??= new Map();
+    notices.get(root)?.();
     const whenShown = wikiOffer && this.doneFiling
       ? notice => this.doneFiling({ notice, root, title, wikiOffer, current: () => !this.gone }) : undefined;
     let dismiss;
     const clear = () => dismiss?.();
-    this.dossierNotices.set(root, clear);
+    notices.set(root, clear);
     const removed = () => {
-      if (this.dossierNotices.get(root) === clear) this.dossierNotices.delete(root);
+      if (notices.get(root) === clear) notices.delete(root);
     };
     dismiss = this.dossierNotice
       ? this.dossierNotice(words, undo, title, dockNotice, whenShown, removed)

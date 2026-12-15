@@ -2241,6 +2241,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   width:max-content; max-width:min(20.125rem,var(--toast-width,calc(100vw - 2rem))); margin:0;
   padding:0; border:0; background:transparent; color:var(--ink); pointer-events:none;
 }
+.toast-tray[data-scroll] { max-height:var(--toast-max-height); overflow-y:auto; pointer-events:auto; }
 .toast-tray[popover]:not(:popover-open){display:none}
 .toast-tray::backdrop{pointer-events:none}
 .toast-tray > .release-toast {
@@ -2282,7 +2283,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 @media (max-width:760px) {
   .toast-tray { justify-items:stretch; }
   .toast-tray:not([data-local]) {
-    left:1rem; right:1rem; bottom:calc(4rem + env(safe-area-inset-bottom)); width:auto; max-width:none;
+    left:1rem; right:1rem; bottom:max(calc(4rem + env(safe-area-inset-bottom)), var(--toast-bottom, 0px)); width:auto; max-width:none;
   }
   .toast-tray > .release-toast { font-size:.9375rem; }
   .toast-tray button { min-height:2.75rem; min-width:2.75rem; margin-left:auto; }

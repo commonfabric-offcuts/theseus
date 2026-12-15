@@ -78,6 +78,27 @@ try {
       });
       await checkPosition(phone ? 'phone' : 'above');
       await shot(phone ? 'phone' : 'folded');
+      if (phone) {
+        await page.evaluate(() => {
+          const send = document.getElementById('inline-send');
+          const marker = document.createComment('Send home');
+          send.before(marker);
+          const style = send.getAttribute('style');
+          document.body.append(send);
+          send.style.cssText = 'position:fixed;display:block;right:16px;bottom:104px;z-index:94';
+          window.toastFixture.restoreSend = () => {
+            if (style === null) send.removeAttribute('style');
+            else send.setAttribute('style', style);
+            marker.replaceWith(send);
+          };
+          window.dispatchEvent(new Event('scroll'));
+        });
+        await betweenFrames();
+        const [noticeAt, sendAt] = await Promise.all([tray.boundingBox(), page.locator('#inline-send').boundingBox()]);
+        assert.ok(noticeAt.y + noticeAt.height + 7 <= sendAt.y, JSON.stringify({ noticeAt, sendAt }));
+        await page.evaluate(() => window.toastFixture.restoreSend());
+        await checkPosition('phone');
+      }
       const undo = tray.getByRole('button', { name: 'Undo', exact: true });
       assert.equal(await undo.locator('kbd').isVisible(), !phone);
       if (phone) assert.ok((await undo.boundingBox()).height >= 44);
@@ -125,7 +146,19 @@ try {
           return before;
         });
         await checkPosition('left');
-        await panel.evaluate((node, transform) => { node.style.transform = transform; }, dragged);
+        const edited = await panel.evaluate(node => {
+          const before = node.getAttribute('style');
+          Object.assign(node.style, { transform: 'translate(12px,12px)', width: `${innerWidth - 24}px`,
+            height: `${innerHeight - 24}px` });
+          node.dataset.folded = 'false';
+          return before;
+        });
+        await checkPosition('corner');
+        await panel.evaluate((node, { edited, dragged }) => {
+          node.setAttribute('style', edited);
+          node.style.transform = dragged;
+          node.dataset.folded = 'true';
+        }, { edited, dragged });
         await panel.getByRole('button', { name: 'Close For you' }).click();
         await panel.waitFor({ state: 'hidden' });
         await checkPosition('corner');

@@ -8,6 +8,8 @@ function positionTray(tray, doc, host) {
   const local = host !== doc.body;
   const windows = local ? null : doc.getElementById('message-windows');
   const phone = win.matchMedia('(max-width:760px)');
+  const sendButton = local ? host.querySelector('.compose-send') : doc.getElementById('inline-send');
+  const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
   let panel, frame;
   const schedule = () => { frame ??= win.requestAnimationFrame(place); };
   const sizes = new win.ResizeObserver(schedule);
@@ -16,6 +18,7 @@ function positionTray(tray, doc, host) {
   sizes.observe(tray);
   if (windows) children.observe(windows, { childList: true });
   if (local) sizes.observe(host);
+  if (sendButton) sizes.observe(sendButton);
   win.addEventListener('scroll', schedule, true);
   win.addEventListener('resize', schedule);
 
@@ -37,36 +40,52 @@ function positionTray(tray, doc, host) {
       const pixels = value + 'px';
       if (tray.style.getPropertyValue(name) !== pixels) tray.style.setProperty(name, pixels);
     };
+    const height = () => Math.max(tray.scrollHeight, tray.offsetHeight);
+    const send = sendButton?.getBoundingClientRect();
+    const avoidsSend = (right, bottom) => {
+      if (!send?.width || !send.height) return true;
+      const x = win.innerWidth - right, y = win.innerHeight - bottom;
+      return x <= send.left || x - tray.offsetWidth >= send.right ||
+        y <= send.top || y - height() >= send.bottom;
+    };
+    const placeAt = (right, bottom) => {
+      set('--toast-right', right);
+      set('--toast-bottom', bottom);
+      const available = win.innerHeight - inset - bottom;
+      const scroll = height() > available;
+      tray.toggleAttribute('data-scroll', scroll);
+      if (scroll) set('--toast-max-height', Math.max(0, available));
+      else tray.style.removeProperty('--toast-max-height');
+    };
+    const clearSend = (right, bottom, floor) => {
+      if (avoidsSend(right, bottom)) return bottom;
+      const above = win.innerHeight - send.top + gap;
+      const below = win.innerHeight - send.bottom - gap - height();
+      if (above + height() <= win.innerHeight - inset || below < floor) return above;
+      return below;
+    };
     if (local) {
       const { right, bottom, width } = host.getBoundingClientRect();
-      set('--toast-right', Math.max(inset, win.innerWidth - right + inset));
-      set('--toast-bottom', Math.max(inset, win.innerHeight - bottom + inset));
+      const edge = Math.max(inset, win.innerWidth - right + inset);
+      const base = Math.max(inset, win.innerHeight - bottom + inset);
       set('--toast-width', Math.max(0, width - inset * 2));
+      placeAt(edge, clearSend(edge, base, base));
       return;
     }
     if (!panel || panel.hidden || phone.matches) {
-      for (const name of ['--toast-right', '--toast-bottom', '--toast-width']) tray.style.removeProperty(name);
+      for (const name of positionProperties) tray.style.removeProperty(name);
+      const base = parseFloat(win.getComputedStyle(tray).bottom);
+      placeAt(inset, clearSend(inset, base, base));
       return;
     }
 
     const box = panel.getBoundingClientRect();
     const width = Math.min(box.width, win.innerWidth - inset * 2);
-    const send = doc.getElementById('inline-send')?.getBoundingClientRect();
-    const avoidsSend = (right, bottom) => {
-      if (!send?.width || !send.height) return true;
-      const x = win.innerWidth - right, y = win.innerHeight - bottom;
-      return x <= send.left || x - tray.offsetWidth >= send.right ||
-        y <= send.top || y - tray.offsetHeight >= send.bottom;
-    };
-    const placeAt = (right, bottom) => {
-      set('--toast-right', right);
-      set('--toast-bottom', bottom);
-    };
     const right = win.innerWidth - box.right;
     const above = win.innerHeight - box.top + gap;
     const beside = win.innerHeight - box.bottom;
     set('--toast-width', width);
-    if (box.top - gap - tray.offsetHeight >= inset && avoidsSend(right, above)) {
+    if (box.top - gap - height() >= inset && avoidsSend(right, above)) {
       placeAt(right, above);
       return;
     }
@@ -75,15 +94,21 @@ function positionTray(tray, doc, host) {
       if (room < 120) continue;
       set('--toast-width', Math.min(width, room));
       const edge = left ? win.innerWidth - box.left + gap : right - gap - tray.offsetWidth;
-      const bottom = Math.min(beside, win.innerHeight - inset - tray.offsetHeight);
+      const bottom = Math.max(inset, Math.min(beside, win.innerHeight - inset - height()));
       if (avoidsSend(edge, bottom)) {
         placeAt(edge, bottom);
         return;
       }
     }
     set('--toast-width', width);
-    const below = beside - gap - tray.offsetHeight;
-    placeAt(right, below >= inset && avoidsSend(right, below) ? below : above);
+    const below = beside - gap - height();
+    if (below >= inset && avoidsSend(right, below)) {
+      placeAt(right, below);
+      return;
+    }
+    // A window expanded to the viewport can leave no space outside it.
+    // Keep the actions reachable in the corner until the window moves.
+    placeAt(inset, clearSend(inset, inset, inset));
   }
 
   schedule();
