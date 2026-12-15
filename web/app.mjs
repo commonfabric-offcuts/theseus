@@ -12419,9 +12419,9 @@ function fenceForYou() {
   if (chip) chip.hidden = true;
 }
 
-function phoneSheetAvailable() {
+function phoneSheetAvailable(allowLoading = false) {
   const panel = forYouWindow;
-  return panel?.available() && panel.loadedWorkspace !== undefined && !panel.fenced && !panel.readFailed &&
+  return panel?.available() && (allowLoading || panel.loadedWorkspace !== undefined) && !panel.fenced && !panel.readFailed &&
     typeof window.HTMLDialogElement?.prototype.showModal === 'function';
 }
 
@@ -12429,7 +12429,7 @@ function paintPhoneForYou() {
   const chip = $('phone-for-you');
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
-  const sheetAvailable = phoneSheetAvailable();
+  const sheetAvailable = phoneSheetAvailable(Boolean(topicAnswerCount));
   const checking = sheetAvailable && forYouWindow.hasChecking;
   chip.hidden = count === 0 && !checking && !topicAnswerCount;
   if (sheetAvailable) {
@@ -12460,8 +12460,9 @@ async function openPhoneForYou(opener) {
   if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
-  const panel = forYouWindow;
-  if (phoneSheetAvailable()) {
+  const panel = forYouWindow ?? (topicAnswerCount ? await openForYouWindow() : null);
+  if (!current()) return;
+  if (phoneSheetAvailable(Boolean(topicAnswerCount))) {
     const opened = await run(() => {
       panel.setTopic(record.id, record.title, phoneTopicWaits, topicAnswerCount);
       return panel.openTopic(opener);
@@ -12521,7 +12522,7 @@ async function openForYouWindow() {
       const args = { thumbed: true };
       const expected = { thumb_revision: source.reactions?.thumb_revision ?? 0, message_revision: item.revision };
       const receipt = reactions
-        ? await reactions.send('message.thumb', { id: item.message_id }, args, expected)
+        ? await reactions.send('message.thumb', { id: item.message_id, revision: item.revision }, args, expected)
         : await pipelineSend('message.thumb', { message_id: item.message_id }, args, expected);
       if (receipt?.status === 'committed' && topic) refreshDossierCounts();
       return receipt?.status === 'committed';

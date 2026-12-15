@@ -342,7 +342,7 @@ export class ForYouWindow {
     return { window: true, releases, ...(workspace ? { workspace_id: workspace } : {}),
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}),
       ...(answerTopic ? { answer_topic_id: answerTopic } : {}),
-      ...(this.dismissedAnswers.size ? { dismissed_answers: Object.fromEntries(this.dismissedAnswers) } : {}),
+      ...(this.dismissedAnswers?.size ? { dismissed_answers: Object.fromEntries(this.dismissedAnswers) } : {}),
       ...(cursor != null ? { cursor } : {}) };
   }
 
@@ -536,6 +536,11 @@ export class ForYouWindow {
   }
 
   replyChanged(id) {
+    const answer = this.answers?.get(id);
+    if (answer?.superseded && !answer.host.querySelector('.card-reply-composer:not([hidden])')) {
+      this.answers.delete(id);
+      this.paint();
+    }
     this.redrawAgedRows();
     if (id && [...this.rows.values()].some(row => row.superseded && waitSource(row.item) === id)) this.refresh();
   }
@@ -842,6 +847,7 @@ export class ForYouWindow {
   }
 
   paintAnswers() {
+    if (!this.answerList) return false;
     const rows = this.visibleAnswers().map(entry => entry.row);
     const wanted = new Set(rows);
     for (const child of [...this.answerList.children]) if (!wanted.has(child)) child.remove();
@@ -851,6 +857,7 @@ export class ForYouWindow {
     }
     this.answerSection.hidden = !rows.length;
     this.answerMore.hidden = this.answerCursor == null;
+    return rows.length > 0;
   }
 
   get hasChecking() {
@@ -1437,7 +1444,7 @@ export class ForYouWindow {
         this.arrivals?.rootsFor(this.topic.id).length) return;
     if (this.closed && ((!visible.length && !more && !elsewhere && !checking && !answers) ||
         visible.some(row => !this.closed.has(this.key(row.item))) ||
-        answerRows.some(row => !this.closed.has(answerKey(row.item))) ||
+        (!this.topic && answerRows.some(row => !this.closed.has(answerKey(row.item)))) ||
         (checking && [...this.checkingRows.keys()].some(id => !this.closed.has(id))))) this.closed = null;
     if ((first || elsewhere || checking || answers) && this.closed) return;
     if (!this.scope && !first && !settling && excludedCount > 0 && more && !this.autoPaging) {
@@ -1445,7 +1452,9 @@ export class ForYouWindow {
       this.wantsMore = true;
       this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });
     }
-    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope && !elsewhere && !checking && !answers) return;
+    const opensForAnswers = answers && !this.topic;
+    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope &&
+        !elsewhere && !checking && !opensForAnswers) return;
     const frame = this.frame ?? this.create();
     const folded = frame.state.folded;
     if (this.wasFolded !== folded) {
@@ -1562,8 +1571,8 @@ export class ForYouWindow {
     const sheetOpen = this.sheet?.open;
     const visibleReply = rows.some(row => (row.result || (sheetOpen && row.superseded &&
       row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
-    this.paintAnswers();
-    this.empty.hidden = Boolean(first || !this.answerSection.hidden || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
+    const answersShown = this.paintAnswers();
+    this.empty.hidden = Boolean(first || answersShown || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
     if (this.outcomeScopeButton) {
       const emptyWords = desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
       if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;

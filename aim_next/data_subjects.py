@@ -392,7 +392,7 @@ _ANSWER_ROWS = """,
               SELECT 1 FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page
               CROSS JOIN knowledge_wikis k ON k.id=member.wiki_id AND k.state='current'
               WHERE member.page_id=p.id AND """ + _WIKI_ADMITTED + """
-                AND (:topic IS NULL OR k.topic_id=:topic OR s.topic_id=:topic))
+                AND (:topic IS NULL OR k.topic_id=:topic))
         UNION ALL
         SELECT s.message_id,s.kind,s.ref,s.topic_id,(""" + _FILE_LABEL + """)
         FROM subjects s WHERE s.kind='file' AND (:topic IS NULL OR s.topic_id=:topic OR """ + _LINKED_WIKI_FILE + """)

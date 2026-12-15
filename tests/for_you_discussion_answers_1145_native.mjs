@@ -43,6 +43,7 @@ try {
   await send(setup.fact_root, first);
   await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
   await chip.click();
+  assert.equal(await chip.locator(phone ? '.for-you-chip-mark' : '.topic-header-wait-mark').isVisible(), false);
   const answer = card(first);
   await answer.waitFor();
   await panel.getByRole('heading', { name: 'ANSWERS TO YOU' }).waitFor();
@@ -93,8 +94,15 @@ try {
   await fileThread.getByRole('heading', { name: 'Field notes.txt' }).waitFor();
   await fileThread.locator('.wiki-discussion').getByText(standalone, { exact: true }).waitFor();
   await chip.waitFor({ state: 'hidden' });
+  await fileThread.getByRole('button', { name: 'Back to Knowledge', exact: true }).click();
+  const feed = 'The archive also holds an index.';
+  await send(setup.fact_root, feed);
+  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  await page.getByRole('tab', { name: /^Feed/ }).click();
+  await page.locator('#messages').getByText(feed, { exact: true }).scrollIntoViewIfNeeded();
+  await chip.waitFor({ state: 'hidden' });
   assert.deepEqual(pageErrors, []);
-  console.log(JSON.stringify({ engine, look, width, opening: true, thumb: true, dismissalLeavesWikiUnread: true }));
+  console.log(JSON.stringify({ engine, look, width, opening: true, thumb: true, dismissalLeavesWikiUnread: true, feedClears: true }));
 } finally {
   await browser?.close();
   fixture.stdin.end();

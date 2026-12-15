@@ -356,10 +356,18 @@ class DataSubjectCase(ReaderCase):
         }, {"topic_id": other}))
         self.committed(self.command("knowledge.place", {"page_id": page, "field": "Sample", "section": "Lab"},
                                     {"fact_id": fact["fact_id"]}, {"fact_revision": 1}))
-        root = self.committed(self.post([file], topic=other))["message_id"]
-        self.committed(self.post(actor="agent-a", parent=root, topic=other))
+        root = self.committed(self.command("message.post", {
+            "body": "Where are the survey files?",
+            "subjects": [file],
+        }, {"topic_id": other}))["message_id"]
+        reply = self.committed(self.post(actor="agent-a", parent=root, topic=other))["message_id"]
         counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]
         self.assertEqual(counts["knowledge_unread"], 1)
+        self.assertEqual(counts["answer_count"], 1)
+        scope = {"workspace_id": "w1", "window": True}
+        answer = self.store.view("owner", "for_you", {**scope, "answer_topic_id": "t1"})
+        self.assertEqual([(row["message_id"], row["topic_id"]) for row in answer["answers"]], [(reply, other)])
+        self.assertEqual(self.store.view("owner", "for_you", scope)["answers"], [])
         self.assertEqual(self.store.view("owner", "knowledge_wikis", {"topic_id": "t1"})["unread_counts"], {})
 
     def test_untagged_descendants_follow_the_current_join_and_visibility(self):
