@@ -27,7 +27,7 @@ try {
   for (const width of [1280, 390, 320]) {
     const height = width === 1280 ? 960 : 844;
     const scenarios = ['pointer', 'typing', 'first', 'passive', 'offscreen', 'new-above'];
-    if (width === 1280) scenarios.push('dock');
+    if (width === 1280) scenarios.push('dock', 'home');
     if (width === 390) scenarios.push('new-line-scroll', 'new-line-above');
     for (const scenario of scenarios) {
       const lineCase = scenario.startsWith('new-line');
@@ -212,6 +212,15 @@ try {
           assert.deepEqual(cleared.order.slice(0, 3), [tail, low, high], 'New above restores the saved order');
           await newAboveLanding(latest);
           assert.equal(cleared.padding, 0);
+        }
+        if (scenario === 'home') {
+          assert.ok(after.y > 0, 'the held reply arrives partway down the feed');
+          await page.keyboard.press('Home');
+          await page.waitForFunction(() => scrollY === 0);
+          // Give the off-screen hold its full settle interval after Home.
+          await page.waitForTimeout(450);
+          const atHome = observations.atHome = await measure();
+          assert.equal(atHome.y, 0, 'the topic header stays in view after Home');
         }
         if (scenario === 'passive') {
           // Scroll away and let the scroll settle, with no second message.

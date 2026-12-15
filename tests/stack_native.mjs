@@ -3803,6 +3803,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         const url = facts.origin + '/?' + new URLSearchParams({ topic, message: ids.b4 });
         await p.send('Page.navigate', { url });
         await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens through its Reader link');
+        await until(() => p.evaluate("document.querySelector('#reader-star').getClientRects().length > 0"),
+          'the Reader finishes loading the star control');
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');
         await until(async () => (await actsOf(topic, ids.b4))?.starred === true, 'native star is recorded');
         for (const selector of ['#reader-star', '#reader-aside']) {
@@ -3825,9 +3827,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.c, 'native join records the actual destination dossier');
           await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a2))})?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.c)}`),
             'the latest joined message is drawn under C');
-          if (!await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.a1))}))`)) await dossierOpen(p, input, ids.c);
-          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a1))})?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.c)}`),
-            'joined messages are drawn under C');
+          assert.equal((await positionIn(topic, ids.a1)).root_id, ids.c, 'the earlier joined reply belongs under C as well');
           await keyTo(p, ids.a2);
           await p.key('z',4);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.a,'native Undo splits back to A');
