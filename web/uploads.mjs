@@ -10,7 +10,7 @@ export class Uploads {
   constructor(session, registry, localDraft = null) {
     this.session = session; this.editor = session.editor; this.registry = registry; this.localDraft = localDraft;
     this.api = session.api; this.journal = session.journal;
-    this.memory = new Map(); this.adding = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
+    this.memory = new Map(); this.pictureSizes = new WeakMap(); this.adding = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
   }
   valid() { return !this.registry.disposed && (this.localDraft ? this.localDraft.current() : this.registry.sessions.get(this.editor.key) === this.session); }
   initialize() {
@@ -134,6 +134,10 @@ export class Uploads {
     // Selecting a file starts the writing even while it is still uploading.
     editor.startReplyWriting();
     state.entries.push(entry); state.revision++; this.memory.set(selection_id, file);
+    if (isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
+      this.rememberPictureSize(entry, bitmap.width, bitmap.height);
+      bitmap.close();
+    }).catch(() => { /* the thumbnail can still supply the size */ });
     // The first paint already owns the capture and its upload. A send may
     // arrive before the upload itself has entered the transport queue.
     const task = Promise.resolve().then(async () => {
@@ -200,6 +204,12 @@ export class Uploads {
         binding.editor_key !== this.editor.key || binding.topic_id !== item.topicId || !samePin(binding.authority, item.authority) ||
         entry.ready_descriptor?.media_id !== attachment.id || !item.snapshot.attachments.some(ref => ref.id === attachment.id)) return null;
     return entry;
+  }
+  rememberPictureSize(entry, width, height) {
+    if (width > 0 && height > 0) this.pictureSizes.set(entry, { width, height });
+  }
+  previewSubmissionSize(item, attachment) {
+    return this.pictureSizes.get(this.submissionEntry(item, attachment));
   }
   async previewSubmission(item, attachment) {
     const entry = this.submissionEntry(item, attachment);

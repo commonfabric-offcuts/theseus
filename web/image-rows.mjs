@@ -98,7 +98,12 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
       };
       opener.append(document.createElement('span')); row.append(opener); host.append(row);
       const preview = choice.file ? null : previewImage;
-      if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => row.firstElementChild.after(image));
+      if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => {
+        if (choice.rememberPictureSize) image.addEventListener('load', () => {
+          choice.rememberPictureSize(image.naturalWidth, image.naturalHeight);
+        }, { once: true });
+        row.firstElementChild.after(image);
+      });
     }
     // Repainted when its state or its choices change.
     const methods = JSON.stringify(choice.actions.map(action => action.method));

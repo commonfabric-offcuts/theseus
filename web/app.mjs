@@ -164,7 +164,7 @@ import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintEditAskTo, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
-import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
+import { cardImages, paintCardImages, layoutCardPictures, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
 import { PencilResearch } from './pencil-research.mjs';
 import { newestNew, rowFolded } from './stack-order.mjs';
@@ -1064,9 +1064,11 @@ function paintSubmittedWriting() {
     topicId: topic.id,
     current: () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending(),
     visual: (editor, item) => pendingSendVisual(editor, item, { authorKind: bootstrap.actor_kind,
-      parent: pendingSendReplyTo(item) ? feedMessages().get(pendingSendReplyTo(item)) : null }),
+      parent: pendingSendReplyTo(item) ? feedMessages().get(pendingSendReplyTo(item)) : null,
+      pictureSize: attachment => registry.sessionFor(editor).uploads.previewSubmissionSize?.(item, attachment) }),
     nameOf: displayActor, displayRules: displayRules(), end: $('new-message-sheet'),
     readImage: (editor, item, attachment) => registry.sessionFor(editor).uploads.previewSubmission(item, attachment),
+    pictureLayout: (paint, act, options) => keepListAnchor(paint, act, options),
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
     hidden: (editor, item) => editor.isSetAside?.(item.id),
     errorOf: (editor, item) => item.status === 'refused' || item.blocked?.code === 'REVISION_CONFLICT'
@@ -2532,7 +2534,7 @@ function releaseTopArrivals(absorb = false) {
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) writingPlaceScrolled();
   const preserveReading = incoming || recordReading !== null;
@@ -2540,7 +2542,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
   const mayHold = !act && !closingWriting && !anchorDepth && (!anchorActing || preserveReading);
   if (mayHold) anchorWatch?.interaction.settle();
   const interaction = mayHold ? feedInteraction(list) : null;
-  const restoreWindows = mayHold ? messageWindows?.holdReadingPlace?.() : null;
+  const restoreWindows = mayHold ? messageWindows?.holdReadingPlace?.(pictureStrip) : null;
   const paintHeld = () => {
     if (act) {
       anchorHold = null;
@@ -3377,6 +3379,7 @@ const messageCards = {
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
       paintCardImages(card, item, cardImageBytes(item.id));
+      layoutCardPictures(card, item, keepListAnchor);
       bindCardImageMenus(card, item);
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
@@ -3750,7 +3753,10 @@ function paintViews(kind, reactionId = null) {
     if (pressHold.down) { pressHold.after('design:' + id, () => paintViews(kind, id)); return; }
     const item = feedMessages().get(id), entry = messageEntries.get(id);
     const card = entry && cardIn(entry);
-    if (item && card) keepListAnchor(() => paintFeedDesign(card, item));
+    if (item && card) keepListAnchor(() => {
+      layoutCardPictures(card, item, keepListAnchor);
+      paintFeedDesign(card, item);
+    });
     return;
   }
   if (questionStates) for (const item of feedMessages().values()) questionStates.of(item);
@@ -7531,6 +7537,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       else if (cue) { cue.textContent = CUE; cue.hidden = false; }
     }
     paintCardImages(card, item, cardImageBytes(id));
+    layoutCardPictures(card, item, keepListAnchor);
     bindCardImageMenus(card, item);
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);
