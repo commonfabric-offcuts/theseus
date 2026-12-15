@@ -17,6 +17,7 @@ from tempfile import NamedTemporaryFile
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
 import config  # noqa: E402
+from core_reads import retry_busy_read  # noqa: E402
 
 EVIDENCE = {
     "ordinary": ["Whole Node suite comparison"],
@@ -100,7 +101,10 @@ class Recorder:
     def __init__(self, settings):
         self.settings = settings
         self.cli = config.cli(settings)
-        wrapper = _answer(_run([*self.cli, "binding"]))
+        result = retry_busy_read(lambda: _run([*self.cli, "binding"]))
+        wrapper = _answer(result)
+        if result.returncode:
+            raise Refused(_refusal(wrapper))
         self.binding = wrapper.get("binding")
         if wrapper.get("v") != 1 or not isinstance(self.binding, dict) or self.binding.get("actor_id") != settings["seat"]:
             raise Refused("The reading needs the configured landing seat binding")
@@ -109,7 +113,8 @@ class Recorder:
 
     def view(self, name, args):
         request = {"v": 1, "binding": self.binding, "view": {"name": name, "args": args}}
-        result = _run([*self.cli, "view", "-"], _json_bytes(request))
+        request_bytes = _json_bytes(request)
+        result = retry_busy_read(lambda: _run([*self.cli, "view", "-"], request_bytes))
         answer = _answer(result)
         if (answer.get("error") or {}).get("code") == "BINDING_MISMATCH":
             raise BindingMismatch(_refusal(answer))
