@@ -35,9 +35,12 @@ export class WikiHeaderActions {
     this.page = page;
     const action = page ? 'Page actions' : 'Wiki actions';
     this.trigger.setAttribute('aria-label', action);
-    const { tools, items } = wikiLinkTools(this.frame, this.trigger, page);
-    this.linkItems = items;
-    header.firstElementChild.after(tools);
+    if (this.links?.key !== this.key) {
+      // Keep the notice in the current header even if the clipboard answers after a repaint.
+      this.links = { key: this.key, ...wikiLinkTools(this.frame, this.trigger, page?.id,
+        () => this.page?.name ?? this.wiki.name) };
+    }
+    header.firstElementChild.after(this.links.tools);
     header.append(this.status);
     if (page) {
       const wordsNow = page.description?.words ?? '';
@@ -52,13 +55,19 @@ export class WikiHeaderActions {
   }
 
   manage(canManage, revision) {
+    const lostManagement = this.canManage && !canManage;
     this.canManage = canManage;
     this.wikiRevision = revision;
-    if (!this.page && !canManage) this.reset();
+    if (!this.page && lostManagement) {
+      this.menu?.close(false);
+      this.closeForm(false);
+      this.say('');
+    }
   }
 
   reset() {
     this.menu?.close(false);
+    this.menu = this.links = null;
     this.closeForm(false);
     this.say('');
     this.page = null;
@@ -77,10 +86,7 @@ export class WikiHeaderActions {
     }));
   }
 
-  open() {
-    if (!this.frame.active() || !this.trigger.isConnected) return;
-    if (this.menu?.root.isConnected) return this.menu.close(true);
-    if (this.canEdit && this.pending.has(this.key)) return void this.send(this.pending.get(this.key));
+  items(phone) {
     const item = (label, glyph, act) => ({ label, glyph, act });
     const page = this.page;
     const editItems = !this.canEdit ? [] : page ? [
@@ -97,10 +103,23 @@ export class WikiHeaderActions {
       item('Wiki settings…', 'settings', () => this.settings()),
       item('Archive wiki…', 'archive', () => this.confirmArchive()),
     ];
+    return [...this.links.items(phone), ...editItems];
+  }
+
+  open() {
+    if (!this.frame.active() || !this.trigger.isConnected || !this.links) return;
+    if (this.menu?.root.isConnected) return this.menu.close(true);
+    if (this.canEdit && this.pending.has(this.key)) return void this.send(this.pending.get(this.key));
     const win = this.doc.defaultView;
     const phone = win.matchMedia('(max-width: 760px), (pointer: coarse)').matches;
+    const links = this.links;
+    const items = this.items(phone).map(item => ({ ...item, act: () => {
+      if (!this.frame.active() || !this.trigger.isConnected || this.links !== links || this.key !== links.key) return;
+      // A refresh can update the page during a press. Resolve the same visible action on release.
+      return this.items(phone).find(current => current.label === item.label && current.glyph === item.glyph)?.act();
+    } }));
     this.menu = openMessageMenu({
-      anchor: this.trigger, items: [...this.linkItems(phone), ...editItems],
+      anchor: this.trigger, items,
       label: this.trigger.getAttribute('aria-label'), fit: true, selectRow: false, sheet: phone, doc: this.doc, win,
     });
     this.menu?.root.classList.add('wiki-header-menu');

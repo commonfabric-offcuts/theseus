@@ -44,10 +44,10 @@ export function paintWikiLinkNotice(host, wikiName = null, openHome = null) {
   host.replaceChildren(panel);
 }
 
-export function wikiLinkTools(frame, trigger, page) {
+export function wikiLinkTools(frame, trigger, pageId, title) {
   const doc = frame.doc, win = doc.defaultView;
-  const label = page ? 'Copy link to this page' : 'Copy link to this wiki';
-  const url = () => placeLink(topicWikiTarget(frame.wiki.topic_id, frame.wiki.id, page?.id));
+  const label = pageId ? 'Copy link to this page' : 'Copy link to this wiki';
+  const url = () => placeLink(topicWikiTarget(frame.wiki.topic_id, frame.wiki.id, pageId));
   const tools = frame.node('div', 'wiki-links-tools');
   const notice = frame.node('span', 'wiki-copy-notice');
   notice.setAttribute('role', 'status');
@@ -67,7 +67,7 @@ export function wikiLinkTools(frame, trigger, page) {
   };
   const share = async () => {
     try {
-      await win.navigator.share({ url: url(), title: page?.name ?? frame.wiki.name });
+      await win.navigator.share({ url: url(), title: title() });
     } catch (error) {
       if (error.name !== 'AbortError' && frame.active() && tools.isConnected) say('Couldn’t share the link');
     }
