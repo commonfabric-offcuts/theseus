@@ -1085,6 +1085,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   };
   const makeButton = (item, index) => {
     const button = element(doc, 'button', { type: 'button', textContent: item.label });
+    if (item.key) button.dataset.menuKey = item.key;
     button.disabled = Boolean(item.disabled);
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
     if (item.tooltip) button.title = item.tooltip;

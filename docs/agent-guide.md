@@ -19,6 +19,11 @@ with sources. Treat ordinary language about keeping track of projects,
 possessions, or research as the subject matter. Explain the result in the
 person’s own words. Use the commands in this order.
 
+Use `aim-next wiki show WIKI` to check for **Ask before recording**. If it is
+enabled, offer sourced facts, answers, and tasks with `know propose WIKI TOPIC`.
+Use `--new-page` when an offer needs a new page. The person records the offers.
+Ask them to rename or remove existing material.
+
 1. Read the original request with `aim-next read TOPIC` and run
    `aim-next wiki guide`. Identify the topic and reuse its intended Wiki if one already exists. For a new Wiki,
    use `aim-next wiki create TOPIC --name NAME --purpose keeps --asked-in MESSAGE`
@@ -27,15 +32,16 @@ person’s own words. Use the commands in this order.
    `--approve-first` when requested. If the only response is a reaction, ask
    for a short written reply. Verify creation before saving facts. If Core
    refuses, ask the topic manager for a request there.
-   For a Learns Wiki, save the starting questions with
-   `aim-next know questions WIKI --question QUESTION`. Core tells another
-   named keeper to start once those questions are on Home.
-2. Give each thing its own page with
+   For a Learns Wiki that allows direct recording, save the starting questions with
+   `aim-next know questions WIKI --question QUESTION`. If it asks first, ask the
+   person to save the starting questions. Core tells another named keeper
+   to start once those questions are on Home.
+2. If the Wiki allows direct recording, give each thing its own page with
    `aim-next page new --wiki WIKI --name NAME --kind KIND`. Verify each page
    with `aim-next wiki contents WIKI`. For a collection, use the categories
    the person gave you. For example, keep have, sold, and want separate in
    each page’s Status field. Create pages for named things as they arrive.
-3. Write one sourced claim at a time with
+3. Where direct recording is allowed, write one sourced claim at a time with
    `aim-next know add TOPIC --subject SUBJECT --sources JSON WORDS`, then
    file it with `aim-next fact place FACT --page PAGE --section SECTION --field FIELD --value VALUE --expected REVISION`.
    `--value` is the short answer a page and its tables show under the field, such as
@@ -54,8 +60,8 @@ person’s own words. Use the commands in this order.
    `know propose --task` for work the person needs to approve.
 
 To convert existing Notebook material, read the saved entry with
-`aim-next note read ITEM` and create the destination Wiki and its pages as
-above. Offer each claim with `aim-next know propose WIKI TOPIC --note ITEM
+`aim-next note read ITEM` and create the destination Wiki as above.
+Offer each claim with `aim-next know propose WIKI TOPIC --note ITEM
 --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION
 --field FIELD --why REASON`. Use an exact passage that occurs once in the
 saved entry. The offer keeps that passage and Notebook revision as its

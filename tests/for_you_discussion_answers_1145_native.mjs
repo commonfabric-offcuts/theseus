@@ -11,7 +11,7 @@ if (evidence) await mkdir(evidence, { recursive: true });
 const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
-let browser;
+let browser, releaseKnowledge;
 try {
   const { origin } = await control({ method: 'ready' });
   const { wiki, project_name: project } = await control({ method: 'wiki_frame_setup', discussions: true, records: true });
@@ -37,8 +37,19 @@ try {
     await page.getByRole('heading', { name: project, exact: true }).waitFor();
   };
   const send = (parent, body) => control({ method: 'wiki_frame_cli_reply', parent, body });
+  const isDestinationRead = request => request.url().endsWith('/api/view') && request.method() === 'POST' &&
+    request.postDataJSON().name === 'knowledge_subject_destination';
 
-  await knowledge.click();
+  const knowledgeModule = '**/topic-knowledge.mjs';
+  const knowledgeHeld = new Promise(resolve => { releaseKnowledge = resolve; });
+  const holdKnowledge = async route => {
+    await knowledgeHeld;
+    if (!page.isClosed()) await route.continue().catch(error => {
+      if (!page.isClosed() && !error.message.includes('Route is already handled')) throw error;
+    });
+  };
+  await page.route(knowledgeModule, holdKnowledge);
+  await Promise.all([page.waitForRequest(knowledgeModule), knowledge.click()]);
   await send(setup.unrelated, 'The other person is the intended reader.');
   await chip.waitFor({ state: 'hidden' });
   const first = 'The inventory sits in the archive.';
@@ -66,8 +77,16 @@ try {
   assert.equal(clash, false, 'no words run under the card\'s ✕');
   if (evidence) await page.screenshot({ path: join(evidence, engine + '-' + look + '-' + width + '-answer.png') });
 
+  const destination = page.waitForResponse(response => isDestinationRead(response.request()));
   await answer.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.locator('.wiki-discussion').getByText(first, { exact: true }).waitFor();
+  await (await destination).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const knowledgeResponse = page.waitForResponse(knowledgeModule);
+  releaseKnowledge();
+  await (await knowledgeResponse).finished();
+  await page.unroute(knowledgeModule, holdKnowledge);
+  await page.locator('.wiki-discussion').getByText(first, { exact: true })
+    .waitFor().catch(error => { throw Error('The newer answer did not open after the first Knowledge import.\n' + error.message); });
   await chip.waitFor({ state: 'hidden' });
   await knowledge.locator('.discussion-unread').waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '‹ Wikis', exact: true }).click();
@@ -108,6 +127,42 @@ try {
   await fileThread.locator('.wiki-discussion').getByText(standalone, { exact: true }).waitFor();
   await chip.waitFor({ state: 'hidden' });
   await fileThread.getByRole('button', { name: 'Back to Knowledge', exact: true }).click();
+  const lateFile = 'The drawer also has the revised field notes.';
+  await send(setup.loose_root, lateFile);
+  await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
+  if (!await panel.isVisible()) await chip.click();
+
+  let release, fulfilled;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const returned = new Promise(resolve => { fulfilled = resolve; });
+  const holdDestination = async route => {
+    if (!isDestinationRead(route.request())) return route.fallback();
+    await blocked;
+    try { await route.fulfill({ response: await route.fetch() }); }
+    finally { fulfilled(); }
+  };
+  await page.route('**/api/view', holdDestination);
+  try {
+    await Promise.all([
+      page.waitForRequest(isDestinationRead),
+      card(lateFile).getByRole('button', { name: 'Open', exact: true }).click(),
+    ]);
+    await openProject();
+    release();
+    await returned;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await fileThread.count(), 0, 'an older file notification cannot replace a Wiki page');
+    assert.equal(new URL(page.url()).searchParams.get('page'), setup.page_id);
+  } finally {
+    release();
+    await page.unroute('**/api/view', holdDestination);
+  }
+  await page.getByRole('button', { name: '‹ Wikis', exact: true }).click();
+  if (!await panel.isVisible()) await chip.click();
+  await card(lateFile).getByRole('button', { name: 'Open', exact: true }).click();
+  await fileThread.locator('.wiki-discussion').getByText(lateFile, { exact: true }).waitFor();
+  await chip.waitFor({ state: 'hidden' });
+  await fileThread.getByRole('button', { name: 'Back to Knowledge', exact: true }).click();
   const feed = 'The archive also holds an index.';
   await send(setup.fact_root, feed);
   await chip.and(page.locator('[aria-label="1 answer for you"]')).waitFor();
@@ -130,6 +185,7 @@ try {
   assert.deepEqual(pageErrors, []);
   console.log(JSON.stringify({ engine, look, width, opening: true, thumb: true, dismissalLeavesWikiUnread: true, feedClears: true, waitingCountsStaySeparate: true }));
 } finally {
+  releaseKnowledge?.();
   await browser?.close();
   fixture.stdin.end();
   const result = await exit;

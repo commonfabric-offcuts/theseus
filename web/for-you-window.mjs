@@ -302,7 +302,8 @@ export class ForYouWindow {
   switchSurface() {
     const focused = this.doc.activeElement;
     const writing = Boolean(this.list?.querySelector('.card-reply-composer:not([hidden])'));
-    const scoped = Boolean(this.scope && (this.sheet?.open || (this.frame && !this.frame.panel.hidden)));
+    const scoped = Boolean((this.scope || this.outcomeOpener) &&
+      (this.sheet?.open || (this.frame && !this.frame.panel.hidden)));
     if (this.workspace) this.resetPages();
     else this.refresh();
     if (this.phone.matches) {
@@ -474,10 +475,51 @@ export class ForYouWindow {
     if (this.scope) this.paint();
   }
 
-  openTopic(opener) {
+  openOutcome(opener) {
+    if (this.topic) return this.openTopic(opener, true);
+    if (!this.available() || !this.workspace || this.fenced) return false;
+    this.finishOutcome();
+    this.outcomeOpener = opener;
+    opener.setAttribute('aria-expanded', 'true');
+    this.closed = null;
+    this.win.clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
+    if (this.everywhere) {
+      this.everywhere = false;
+      this.resetPages();
+    }
+    if (!this.loaded) {
+      this.readFailed = false;
+      this.refresh(0);
+    }
+    if (this.phone.matches) {
+      const opened = this.openSheet(null, true);
+      if (!opened) this.finishOutcome();
+      return opened;
+    }
+    const frame = this.frame ?? this.create();
+    frame.state.folded = false;
+    this.paint(true);
+    if (frame.panel.hidden) { this.finishOutcome(); return false; }
+    frame.raise();
+    frame.title.focus({ preventScroll: true });
+    return true;
+  }
+
+  finishOutcome(restoreFocus = false) {
+    const opener = this.outcomeOpener;
+    if (!opener) return false;
+    this.outcomeOpener = null;
+    opener.setAttribute('aria-expanded', 'false');
+    if (!restoreFocus || !opener.isConnected || !opener.getClientRects().length) return false;
+    opener.focus({ preventScroll: true });
+    return true;
+  }
+
+  openTopic(opener, everywhere = false) {
     if (!this.available() || !this.topic || this.fenced) return false;
     this.finishScope();
-    this.scope = { opener, everywhere: false, searchPages: initialTopicPages };
+    this.scope = { opener, everywhere, searchPages: initialTopicPages };
     if (this.onDesktopOutcome() || this.everywhere) {
       this.everywhere = false;
       this.resetPages();
@@ -581,6 +623,7 @@ export class ForYouWindow {
         if (same() && refreshing) {
           this.readFailed = true;
           if (this.phone.matches) this.phoneAvailabilityChanged?.();
+          if (this.outcomeOpener) this.paint();
         }
         if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
         return;
@@ -1327,7 +1370,7 @@ export class ForYouWindow {
     }
     if (!this.sheet?.open) return false;
     this.hideSheet();
-    const restored = this.finishScope(true);
+    const restored = this.finishScope(true) || this.finishOutcome(true);
     if (this.everywhere) {
       this.everywhere = false;
       this.resetPages();
@@ -1498,10 +1541,13 @@ export class ForYouWindow {
       this.shown = true;
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
     }
+    const outcomeStarting = this.outcomeOpener && !this.loaded;
     const emptyOutcome = !first && !answers && elsewhere && !count;
     const titleCount = first || this.scope || elsewhere || checking ? count : more ? shownCount : 0;
     frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
-    if (first || this.scope || elsewhere || checking || answers) {
+    if (outcomeStarting) {
+      frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
+    } else if (first || this.scope || elsewhere || checking || answers) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       const peek = isNotice(first) ? noticeHeading(first)
@@ -1543,7 +1589,7 @@ export class ForYouWindow {
         topic: scopeTopic, format: value => value + ' new', folded: true,
       });
     } else this.playTitleArrival(tally, titleCount);
-    if (!this.scope && !elsewhere && !checking && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
+    if (!this.scope && !this.outcomeOpener && !elsewhere && !checking && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
       this.emptyTimer = this.win.setTimeout(() => {
         this.emptyTimer = null;
         if (this.empty.hidden || this.hasChecking || !this.frame) return;
@@ -1600,10 +1646,13 @@ export class ForYouWindow {
     const visibleReply = rows.some(row => (row.result || (sheetOpen && row.superseded &&
       row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
     const answersShown = this.paintAnswers();
-    this.empty.hidden = Boolean(first || answersShown || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
+    const outcomeStarting = this.outcomeOpener && !this.loaded;
+    this.empty.hidden = outcomeStarting ? !sheetOpen
+      : Boolean(first || answersShown || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
+    const emptyWords = outcomeStarting && sheetOpen ? (this.readFailed ? 'Could not read For you' : 'Loading…')
+      : desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
+    if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
     if (this.outcomeScopeButton) {
-      const emptyWords = desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
-      if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
       const label = desktopOutcome ? this.outcomeScopeLabel(visible, shownCount) : '';
       if (this.outcomeScopeButton.textContent !== label) this.outcomeScopeButton.textContent = label;
       if (!label && this.doc.activeElement === this.outcomeScopeButton) this.frame.title.focus({ preventScroll: true });
@@ -2323,6 +2372,7 @@ export class ForYouWindow {
     for (const row of this.answers.values()) this.closed.add(answerKey(row.item));
     this.hideWindow();
     this.finishScope(true);
+    this.finishOutcome(true);
     return true;
   }
 
@@ -2348,6 +2398,7 @@ export class ForYouWindow {
     this.thumbAnswers.clear();
     this.sourceChanged(null);
     this.finishScope();
+    this.finishOutcome();
     this.hideSheet();
     if (this.phone.matches) this.phoneAvailabilityChanged?.();
     this.hideWindow();
@@ -2360,6 +2411,7 @@ export class ForYouWindow {
     this.win.cancelAnimationFrame(this.sourceFrame);
     this.win.clearTimeout(this.sourceTimer);
     this.finishScope();
+    this.finishOutcome();
     this.stop?.();
     this.stopSourceChanges?.();
     this.win.clearTimeout(this.refreshTimer);
