@@ -277,21 +277,25 @@ try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 844 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(7500);
     const media = topicId('wide') + '-post-media-0';
-    const addSize = value => {
-      if (!value || typeof value !== 'object') return;
-      if (value.id === media && value.content_type === 'image/png') Object.assign(value, { width: 1758, height: 706 });
-      for (const child of Object.values(value)) addSize(child);
-    };
+    await page.addInitScript(({ media, topic }) => {
+      const fetchReal = window.fetch.bind(window);
+      const addSize = value => {
+        if (!value || typeof value !== 'object') return;
+        if (value.id === media && value.content_type === 'image/png') Object.assign(value, { width: 1758, height: 706 });
+        for (const child of Object.values(value)) addSize(child);
+      };
+      window.fetch = async (url, options) => {
+        const response = await fetchReal(url, options);
+        if (new URL(url, location.href).pathname !== '/api/view' || !response.ok ||
+          JSON.parse(options?.body ?? '{}').args?.topic_id !== topic) return response;
+        const result = await response.json(), headers = new Headers(response.headers);
+        addSize(result);
+        headers.delete('content-length');
+        return new Response(JSON.stringify(result), { status: response.status, headers });
+      };
+    }, { media, topic: topicId('wide') });
     let release;
     const gate = new Promise(resolve => { release = resolve; });
-    await page.route('**/api/view', async route => {
-      const { args } = route.request().postDataJSON();
-      if (args?.topic_id !== topicId('wide')) { await route.continue(); return; }
-      const response = await route.fetch();
-      const result = await response.json();
-      addSize(result);
-      await route.fulfill({ response, json: result });
-    });
     await page.route('**/api/media/read', async route => {
       if (route.request().postDataJSON().media_id !== media) { await route.continue(); return; }
       await gate;
