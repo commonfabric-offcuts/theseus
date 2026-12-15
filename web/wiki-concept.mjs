@@ -34,18 +34,18 @@ export async function loadConceptView(frame, { page, section, list, cursor, read
       disputed: true, sources: true, ...options })
     : await read('knowledge_page_sources', { page_id: page.id, ...options });
   if ((answer.page?.id ?? answer.page_id) !== page.id) throw Error('The results belong to another page.');
-  if (!await frame.canPaintWikiList(list, current)) return;
+  if (!await frame.canPaintWikiList(list, current)) return false;
   const snapshot = JSON.stringify([answer.items, answer.next_cursor]);
   if (!cursor && list.dataset.conceptSnapshot === snapshot && !list.dataset.conceptPaged &&
       list.firstElementChild?.dataset.conceptView === section) {
     status.remove();
-    return;
+    return true;
   }
   const focused = list.contains(frame.doc.activeElement);
   const opener = frame.card.cardOpener;
   let view = list.firstElementChild;
   if (!cursor || view?.dataset.conceptView !== section) {
-    if (frame.discussions?.closeIn(list) === false) { status.remove(); return; }
+    if (frame.discussions?.closeIn(list) === false) { status.remove(); return false; }
     view = frame.node('div', 'wiki-concept-view');
     view.dataset.conceptView = section;
     list.replaceChildren(view);
@@ -70,6 +70,7 @@ export async function loadConceptView(frame, { page, section, list, cursor, read
   if (focused && frame.doc.activeElement === frame.doc.body) {
     (view.querySelector('button:not(:disabled),a') ?? frame.tabs.querySelector('[aria-selected=true]'))?.focus();
   }
+  return true;
 }
 
 function appendEvidence(frame, view, items) {

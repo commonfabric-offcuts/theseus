@@ -55,7 +55,7 @@ try {
     intro = await control({ method: 'wiki_concept_move_intro', page: seeded.concept, section, intro });
     await read;
     await definition.waitFor();
-    assert.equal(await tabs.getByText('What it is', { exact: true }).getAttribute('aria-selected'), 'true');
+    assert.equal(await tabs.getByRole('tab', { name: 'What it is', exact: true }).getAttribute('aria-selected'), 'true');
   }
   await press(tabs.getByText('Evidence', { exact: true }));
   const evidence = panel.getByRole('table');

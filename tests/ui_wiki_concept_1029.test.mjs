@@ -3,6 +3,7 @@ import test from 'node:test';
 import { loadConceptView } from '../web/wiki-concept.mjs';
 import { ResearchHome } from '../web/wiki-research-home.mjs';
 import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
+import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
 
 test('a Find out update link keeps the Wiki and page in its topic route', () => {
   const route = { kind: 'topic', id: 't1', wiki: 'wiki-tides', wikiPage: 'kp-tide' };
@@ -26,6 +27,32 @@ test('a concept source refresh leaves an open discussion when its draft cannot c
     current: () => true, status: { remove: () => { statusRemoved = true; } },
   });
   assert.equal(statusRemoved, true);
+});
+
+test('a concept page stays in its opening state while the tab module loads', async () => {
+  const page = { id: 'kp-tides', kind: 'concept' };
+  let wanted = true;
+  const frame = {
+    wiki: { id: 'wiki-tides', purpose: 'learns' },
+    active: () => true,
+    contents: new Map(),
+    search: { query: 'Tides' },
+    isResearchHomePage: () => false,
+    closePage: () => {},
+    node: () => ({ setAttribute() {} }),
+    pageBody: { replaceChildren() {} },
+    view: async () => ({ page }),
+  };
+  const opening = WikiPageFrame.prototype.openPageContent.call(
+    frame, page.id, false, null, null, false, { current: () => wanted });
+  await Promise.resolve();
+  try {
+    assert.equal(frame.pageId, page.id);
+    assert.equal(frame.page, null, 'refresh cannot mistake the pending module for a mounted page');
+  } finally {
+    wanted = false;
+    assert.equal(await opening, false);
+  }
 });
 
 test('an interrupted digest jump does not report that the question was resolved', async () => {

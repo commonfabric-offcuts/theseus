@@ -893,14 +893,14 @@ export class WikiPageFrame {
           return this.focusResearchOverview(focus, read, { current: requested, explicit, retry: request?.retry }, timing);
         }
       }
-      this.homeAsPage = asPage && this.isResearchHomePage(answer.page) ? id : null;
-      this.page = answer.page;
-      this.projectStatus = answer.project_status ?? null;
-      if (this.wiki.purpose === 'learns' && this.page.kind === 'concept') {
+      if (this.wiki.purpose === 'learns' && answer.page.kind === 'concept') {
         const concept = await import('./wiki-concept.mjs');
         if (!opening()) return false;
         this.concept = concept;
       }
+      this.homeAsPage = asPage && this.isResearchHomePage(answer.page) ? id : null;
+      this.page = answer.page;
+      this.projectStatus = answer.project_status ?? null;
       this.sections = answer.items.map(section => section.name);
       this.aboutLineOnly = Boolean(answer.about_line_only);
       this.sectionUnread = receiveDiscussionMarks(this.sectionUnread, answer,
@@ -1590,11 +1590,10 @@ export class WikiPageFrame {
       const readSection = read ?? ((name, args) => this.view(name, args, controller.signal, current, undefined, timing));
       const canPaint = () => current() && !(refresh && this.discussions?.unprotected);
       if (this.concept?.hasConceptView(section, this.fieldMode)) {
-        await this.concept.loadConceptView(this, { page, section, list, cursor, read: readSection, current: canPaint, status });
-        if (canPaint()) {
-          finishPaint(timing, 'wiki_content_dom');
-          if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
-        }
+        const painted = await this.concept.loadConceptView(this,
+          { page, section, list, cursor, read: readSection, current: canPaint, status });
+        if (canPaint() && painted) finishPaint(timing, 'wiki_content_dom');
+        if (canPaint() && refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
         return;
       }
       if ((!cursor || this.sectionView) &&
