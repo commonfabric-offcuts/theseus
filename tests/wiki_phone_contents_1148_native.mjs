@@ -15,7 +15,7 @@ let browser;
 try {
   const { origin, actor } = await control({ method: 'ready' });
   const { wiki, project_name: projectName } = await control({
-    method: 'wiki_frame_setup', second_wiki: true, discussions: true,
+    method: 'wiki_frame_setup', second_wiki: true, discussions: true, records_contents: true,
   });
   const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
   const project = contents.items.find(item => item.name === projectName);
@@ -28,24 +28,67 @@ try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   if (output) await mkdir(output, { recursive: true });
 
-  const open = async (width, mobile) => {
+  const newPageAt = async (width, mobile) => {
     const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: scheme,
       hasTouch: mobile, isMobile: mobile });
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.setDefaultTimeout(12000);
+    await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+    return page;
+  };
+
+  const open = async (width, mobile, name = 'Harbor Field Guide Learns', count = 6,
+    { retry = false, firstPaintDelay = null } = {}) => {
+    const page = await newPageAt(width, mobile);
     const reads = [];
     page.on('request', request => {
       if (new URL(request.url()).pathname === '/api/view') reads.push(request.postDataJSON().name);
     });
-    page.on('pageerror', error => pageErrors.push(error.message));
-    page.setDefaultTimeout(12000);
-    await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+    let firstContentsRead = true;
+    if (retry || firstPaintDelay) await page.route(url => url.pathname === '/api/view', async route => {
+      if (!firstContentsRead || route.request().postDataJSON().name !== 'knowledge_wiki_contents') return route.continue();
+      firstContentsRead = false;
+      if (retry) {
+        return route.fulfill({ status: 503, json: { error: { code: 'UNREADABLE_CONTENTS', message: 'Contents read failed.' } } });
+      }
+      await new Promise(resolve => setTimeout(resolve, firstPaintDelay));
+      return route.continue();
+    });
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     assert.deepEqual(reads.filter(name => name.startsWith('knowledge_')), []);
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
-    await page.getByRole('button', { name: 'Harbor Field Guide Learns', exact: true }).click();
+    if (firstPaintDelay !== null) await page.evaluate(() => {
+      window.frontPaints = [];
+      function sample() {
+        const frame = document.querySelector('.wiki-page-frame');
+        const title = frame?.querySelector('.wiki-overview-header .wiki-page-title');
+        const firstRow = frame?.querySelector('.wiki-contents-row[data-page-key]:not([data-page-key=""])');
+        const state = {
+          title: title?.getClientRects().length ? Math.round(title.getBoundingClientRect().top) : null,
+          list: Boolean(firstRow?.getClientRects().length),
+          opening: frame?.querySelector('.wiki-page-body [role=status]')?.textContent === 'Opening wiki…',
+        };
+        const prior = window.frontPaints.at(-1);
+        if (!prior || prior.title !== state.title || prior.list !== state.list || prior.opening !== state.opening) {
+          window.frontPaints.push(state);
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+    await page.getByRole('button', { name, exact: true }).click();
     const frame = page.locator('.wiki-page-frame');
     const rail = frame.getByRole('complementary', { name: 'Wiki Contents' });
-    await rail.locator('.wiki-contents-count').filter({ hasText: /^6$/ }).waitFor({ state: 'attached' });
+    if (retry) {
+      const retryButton = rail.getByRole('button', { name: 'Retry Contents', exact: true });
+      await retryButton.waitFor();
+      const title = frame.getByRole('heading', { name, exact: true });
+      assert.equal(await title.evaluate(heading => heading === document.activeElement), true);
+      await retryButton.tap();
+    }
+    await rail.locator('.wiki-contents-count').filter({ hasText: new RegExp('^' + count + '$') })
+      .waitFor({ state: 'attached' });
     return { page, rail, frame, reads };
   };
 
@@ -221,9 +264,11 @@ try {
   await page.getByRole('button', { name: 'Harbor Archive', exact: true }).tap();
   await frame.getByRole('heading', { name: 'Harbor Archive', exact: true }).waitFor();
   const archiveToggle = rail.getByRole('button', { name: 'Contents · 0', exact: true });
-  assert.equal(await archiveToggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await list.isVisible(), false);
+  assert.equal(await archiveToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await list.isVisible(), true);
   const empty = rail.getByText('No pages in this wiki yet.', { exact: true });
+  assert.equal(await empty.isVisible(), true);
+  await archiveToggle.tap();
   assert.equal(await empty.isVisible(), false);
   await archiveToggle.tap();
   await empty.waitFor();
@@ -243,6 +288,121 @@ try {
   await desktop.page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await desktop.rail.getByRole('button', { name: /^Contents/ }).getAttribute('aria-expanded'), 'true');
   assert.equal(await result.isVisible(), true);
+  await desktop.page.close();
+
+  let smallRecordHref;
+  for (const width of [320, 390]) {
+    const name = 'Records with 8 pages';
+    const small = await open(width, true, name, 8);
+    const disclosure = small.rail.getByRole('button', { name: /^Contents · 8/ });
+    const smallList = small.rail.locator('.wiki-contents-list');
+    const record = small.rail.getByRole('link', { name: /^Record 1\b/ });
+    const front = small.frame.getByRole('heading', { name, exact: true });
+    const recordHeading = small.frame.getByRole('heading', { name: 'Record 1 in 8', exact: true });
+    const searchButton = small.rail.getByRole('button', { name: 'Search this wiki', exact: true });
+
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'eight-page Records front page opens');
+    await record.waitFor();
+    smallRecordHref = await record.getAttribute('href');
+    await searchButton.tap();
+    await searchButton.tap();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'dismissing search keeps Contents open');
+    if (output) await small.page.screenshot({ path: join(output, 'records-front-' + width + '.png') });
+    await record.tap();
+    await recordHeading.waitFor();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+    await smallList.waitFor({ state: 'hidden' });
+    if (output) await small.page.screenshot({ path: join(output, 'records-page-' + width + '.png') });
+    await small.page.goBack();
+    await front.waitFor();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'returning to the front reopens Contents');
+
+    await disclosure.tap();
+    await smallList.waitFor({ state: 'hidden' });
+    await searchButton.tap();
+    await searchButton.tap();
+    await smallList.waitFor({ state: 'hidden' });
+    await small.page.goForward();
+    await recordHeading.waitFor();
+    await small.page.goBack();
+    await front.waitFor();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false', 'front page remembers a manual close');
+    await smallList.waitFor({ state: 'hidden' });
+    await disclosure.tap();
+    await record.tap();
+    await recordHeading.waitFor();
+    await disclosure.tap();
+    await small.rail.getByRole('link', { name, exact: true }).tap();
+    await front.waitFor();
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true', 'manually reopening restores the front default');
+    await small.page.close();
+  }
+
+  const large = await open(390, true, 'Records with 9 pages', 9);
+  const largeToggle = large.rail.getByRole('button', { name: /^Contents · 9/ });
+  assert.equal(await largeToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await large.rail.locator('.wiki-contents-list').isVisible(), false);
+  if (output) await large.page.screenshot({ path: join(output, 'records-large-390.png') });
+  await largeToggle.tap();
+  const ninth = large.rail.getByRole('link', { name: /^Record 9 in 9/ });
+  const deletedHref = await ninth.getAttribute('href');
+  await ninth.tap();
+  await large.frame.getByRole('button', { name: 'Page actions' }).tap();
+  const menu = large.page.getByRole('menu', { name: 'Page actions', exact: true });
+  await menu.getByRole('menuitem', { name: 'Delete page…' }).tap();
+  await large.frame.getByRole('button', { name: 'Delete page', exact: true }).tap();
+  await large.frame.getByRole('heading', { name: 'Records with 9 pages', exact: true }).waitFor();
+  const reducedToggle = large.rail.getByRole('button', { name: /^Contents · 8/ });
+  await reducedToggle.waitFor();
+  assert.equal(await reducedToggle.getAttribute('aria-expanded'), 'true', 'retiring the ninth page refreshes the front default');
+  await large.page.close();
+
+  for (const [href, heading] of [[smallRecordHref, 'Record 1 in 8'], [deletedHref, 'This page was deleted']]) {
+    const direct = await newPageAt(390, true);
+    await direct.addInitScript(() => {
+      window.contentsOpenings = 0;
+      new MutationObserver(records => {
+        window.contentsOpenings += records.filter(record => record.oldValue === null).length;
+      }).observe(document, { subtree: true, attributes: true, attributeOldValue: true,
+        attributeFilter: ['data-contents-open'] });
+    });
+    await direct.goto(new URL(href, origin).href);
+    await direct.getByRole('heading', { name: heading, exact: true }).waitFor();
+    assert.equal(await direct.evaluate(() => window.contentsOpenings), 0, 'a page link never opens the overview Contents');
+    await direct.close();
+  }
+
+  const retry = await open(390, true, 'Records with 8 pages', 8, { retry: true });
+  assert.equal(await retry.rail.getByRole('button', { name: /^Contents · 8/ }).getAttribute('aria-expanded'), 'true',
+    'a successful Contents retry applies the front default');
+  await retry.page.close();
+
+  for (const firstPaintDelay of [0, 900]) {
+    const slow = await open(390, true, 'Records with 8 pages', 8, { firstPaintDelay });
+    const title = slow.frame.getByRole('heading', { name: 'Records with 8 pages', exact: true });
+    await title.waitFor();
+    const frames = await slow.page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return window.frontPaints;
+    });
+    const visibleTitle = frames.filter(state => state.title !== null);
+    assert.ok(visibleTitle.length > 0 && visibleTitle.every(state => state.list), JSON.stringify(frames));
+    assert.equal(new Set(visibleTitle.map(state => state.title)).size, 1, JSON.stringify(frames));
+    if (firstPaintDelay) assert.ok(frames.some(state => state.opening && state.title === null && !state.list));
+    assert.equal(await title.evaluate(heading => heading === document.activeElement), true);
+    console.log(engine, 'front paints', firstPaintDelay, JSON.stringify(frames));
+    await slow.page.close();
+  }
+
+  for (const [width, mobile, expanded] of [[760, false, 'true'], [761, true, 'false']]) {
+    const boundary = await open(width, mobile, 'Records with 8 pages', 8);
+    assert.equal(await boundary.rail.getByRole('button', { name: /^Contents · 8/ }).getAttribute('aria-expanded'), expanded);
+    await boundary.page.close();
+  }
+  const desktopRecords = await open(1280, false, 'Records with 8 pages', 8);
+  assert.equal(await desktopRecords.rail.getByRole('button', { name: /^Contents/ }).isVisible(), false);
+  assert.equal(await desktopRecords.rail.locator('.wiki-contents-list').isVisible(), true);
+  await desktopRecords.page.close();
   assert.deepEqual(pageErrors, []);
   console.log(engine, look, scheme, 'phone Contents and desktop rail pass');
 } finally {

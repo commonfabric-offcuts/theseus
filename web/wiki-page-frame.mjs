@@ -33,7 +33,8 @@ const kinds = {
 };
 const day = 24 * 60 * 60 * 1000;
 const styles = new WeakMap();
-const compactContentsMedia = '(max-width: 760px), (pointer: coarse)';
+const narrowContentsMedia = '(max-width: 760px)';
+const compactContentsMedia = narrowContentsMedia + ', (pointer: coarse)';
 const sharedPageTellHint = 'Tell is unavailable for pages from another topic.';
 const viewRenderers = {
   checklist: () => import('./wiki-checklist-view.mjs'),
@@ -81,11 +82,15 @@ function projectPercentage(words) {
 
 export class WikiPageFrame {
   constructor({ host, wiki, read, current, back, factCard, writing, openWiki, proposals, discussion, research,
-    beginTiming, openingTiming, beginWikiChoice, rememberPage, parentCurrent, onArchive, onRestore }) {
+    beginTiming, openingTiming, beginWikiChoice, rememberPage, parentCurrent, onArchive, onRestore, initialOverview = true }) {
     Object.assign(this, { host, wiki, read, current, back, writing, openWiki, proposals, research, beginTiming,
       beginWikiChoice, rememberPage, parentCurrent, onArchive, onRestore });
     this.doc = host.ownerDocument;
     this.contents = new Map();
+    this.frontContentsClosed = false;
+    this.awaitingWikiDestination = !initialOverview;
+    this.openingRecordsFront = initialOverview && wiki.purpose === 'keeps' &&
+      this.doc.defaultView.matchMedia(narrowContentsMedia).matches;
     this.questionRows = new Map();
     this.pageId = null;
     this.abort = new AbortController();
@@ -114,8 +119,11 @@ export class WikiPageFrame {
     newPage.append(this.node('span', 'wiki-contents-clipped', ' New page'));
     newPage.title = 'New page';
     this.newPageButton = newPage;
-    this.contentsToggle = this.button('', () => this.setContentsOpen(
-      !this.rail.hasAttribute('data-contents-open')), 'wiki-control wiki-contents-toggle');
+    this.contentsToggle = this.button('', () => {
+      const open = !this.rail.hasAttribute('data-contents-open');
+      if (this.isRecordsOverview()) this.frontContentsClosed = !open;
+      this.setContentsOpen(open);
+    }, 'wiki-control wiki-contents-toggle');
     this.contentsToggle.setAttribute('aria-expanded', 'false');
     this.contentsToggle.setAttribute('aria-controls', contentsPanel.id);
     const caret = this.node('span', 'wiki-contents-caret', '⌄');
@@ -157,7 +165,11 @@ export class WikiPageFrame {
     this.card = factCard(cardHost, () => this.active(), layout);
     this.article.append(this.pageBody, cardHost);
     host.replaceChildren(this.article, this.rail);
-    this.showOverview(openingTiming);
+    if (this.openingRecordsFront) {
+      const opening = this.node('p', 'knowledge-status', 'Opening wiki…');
+      opening.setAttribute('role', 'status');
+      this.pageBody.append(opening);
+    } else this.showOverview(openingTiming);
     this.doc.body.dataset.topicWiki = '';
   }
 
@@ -412,6 +424,8 @@ export class WikiPageFrame {
         this.paintContentsStatus(pageCount ? '' : 'No pages in this wiki yet.');
         this.paintContents();
       }
+      if (!cursor && this.smallRecordsOverview() && !this.frontContentsClosed) this.setContentsOpen(true);
+      this.finishOpeningRecordsFront();
       this.search.refresh();
       return true;
     } catch (error) {
@@ -433,6 +447,7 @@ export class WikiPageFrame {
         this.paintContentsStatus('This wiki is no longer available.', true);
       } else if (read) throw error;
       else {
+        this.finishOpeningRecordsFront();
         this.paintContentsStatus(this.button('Retry Contents', () => this.loadContents(cursor)), true);
       }
     } finally {
@@ -441,6 +456,23 @@ export class WikiPageFrame {
   }
 
   compactContents() { return this.doc.defaultView.matchMedia(compactContentsMedia).matches; }
+
+  isRecordsOverview() {
+    return !this.awaitingWikiDestination && this.wiki.purpose === 'keeps' &&
+      (this.openingRecordsFront || Boolean(this.pageBody.querySelector('.wiki-overview-header')));
+  }
+
+  smallRecordsOverview() {
+    return this.isRecordsOverview() && this.pageCount != null && this.pageCount <= 8 &&
+      this.doc.defaultView.matchMedia(narrowContentsMedia).matches;
+  }
+
+  finishOpeningRecordsFront() {
+    if (!this.openingRecordsFront) return;
+    this.openingRecordsFront = false;
+    if (!this.overviewDrawn) this.showOverview();
+    if (!this.newPageSheet) this.pageBody.querySelector('.wiki-page-title')?.focus({ preventScroll: true });
+  }
 
   paintContentsStatus(content, recovery = false) {
     this.contentsStatus.toggleAttribute('data-recovery', recovery);
@@ -561,6 +593,7 @@ export class WikiPageFrame {
   }
 
   closePage() {
+    this.openingRecordsFront = false;
     this.firstTabPreviews.clear();
     this.headerActions.reset();
     this.closeResearchHome();
@@ -713,9 +746,15 @@ export class WikiPageFrame {
     if (!request?.retry) this.search.cancelOpen();
     if (this.discussions && !await this.discussions.fold(false)) return;
     if (!this.active() || !requested()) return false;
-    if (!request?.retry) this.closePhoneContents();
     this.closePage();
+    this.awaitingWikiDestination = false;
     this.showOverview(timing);
+    if (!request?.retry) {
+      if (this.smallRecordsOverview() && !this.frontContentsClosed) {
+        if (!this.search.fields.hidden) this.search.close();
+        this.setContentsOpen(true);
+      } else this.closePhoneContents();
+    }
     if (!this.search.query) this.paintContents();
     this.pageBody.querySelector('.wiki-page-title')?.focus({ preventScroll: true });
     this.rememberPage?.(undefined, explicit);
@@ -725,6 +764,7 @@ export class WikiPageFrame {
   async showLinkNotice(pageId, requested) {
     if (this.discussions && !await this.discussions.fold(false)) return false;
     if (!this.active() || !requested()) return false;
+    if (this.smallRecordsOverview()) this.closePhoneContents();
     this.closePage();
     this.page = null;
     this.pageId = this.deletedLink = pageId;
