@@ -14,8 +14,17 @@ let browser;
 
 try {
   const { origin, actor } = await control({ method: 'ready' });
-  const { wiki } = await control({ method: 'wiki_frame_setup', second_wiki: true, discussions: true });
-  const discussion = await control({ method: 'wiki_frame_unread_start', wiki });
+  const { wiki, project_name: projectName } = await control({
+    method: 'wiki_frame_setup', second_wiki: true, discussions: true,
+  });
+  const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
+  const project = contents.items.find(item => item.name === projectName);
+  const projectFacts = await control({
+    method: 'agent_view', actor, name: 'knowledge_page',
+    args: { wiki_id: wiki, page_id: project.id, section: 'About' },
+  });
+  const discussion = await control({ method: 'wiki_frame_discuss', fact_id: projectFacts.items[0].fact_id });
+  assert.equal(discussion.status, 'committed');
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   if (output) await mkdir(output, { recursive: true });
 
@@ -85,7 +94,7 @@ try {
 
   const narrow = await open(320, true);
   const reply = 'A new project discussion reply while Contents is closed.';
-  await control({ method: 'wiki_frame_cli_reply', parent: discussion.fact_root, body: reply });
+  await control({ method: 'wiki_frame_cli_reply', parent: discussion.result.message_id, body: reply });
   for (const phone of [{ page, rail }, narrow]) {
     const summary = phone.rail.getByRole('button', { name: /^Contents · 6/ });
     const unread = summary.locator('.discussion-unread');
@@ -94,11 +103,11 @@ try {
     assert.ok(await summary.evaluate(button => button.scrollWidth <= button.clientWidth));
     assert.equal(await unread.evaluate(mark => {
       const box = mark.getBoundingClientRect();
-      return mark.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === mark.closest('button');
     }), true);
     await summary.tap();
     assert.equal(await unread.isVisible(), false);
-    const projectMark = phone.rail.locator('[data-page-key="' + discussion.page_id + '"] .discussion-unread');
+    const projectMark = phone.rail.locator('[data-page-key="' + project.id + '"] .discussion-unread');
     await projectMark.filter({ hasText: /^1 new$/ }).waitFor();
     await summary.tap();
     await unread.waitFor();
@@ -113,7 +122,6 @@ try {
   assert.equal(reads.filter(name => name === 'knowledge_wiki_contents').length, contentsReads);
   const milo = rail.getByRole('button', { name: /^Milo/ });
   assert.ok((await milo.boundingBox()).height >= 44);
-  const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
   const west = contents.items.find(item => item.name === 'West Pier');
   const refreshed = page.waitForResponse(async response => {
     const request = response.request();

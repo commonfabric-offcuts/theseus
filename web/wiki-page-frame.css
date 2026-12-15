@@ -145,7 +145,6 @@
 .wiki-contents-count { color: var(--knowledge-muted); font-variant-numeric: tabular-nums; }
 .topic-knowledge .wiki-contents-toggle { display: none; }
 .wiki-contents-toggle-proposed {
-  margin-inline-start: .55rem;
   color: var(--knowledge-accent);
   font-weight: 650;
   pointer-events: none;
@@ -599,12 +598,14 @@
     display: block;
     grid-area: 1 / 2;
     min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .wiki-contents-toggle-label { white-space: nowrap; }
+  .wiki-contents-toggle-marks { display: inline-flex; gap: .3rem; align-items: center; pointer-events: none; }
+  .wiki-contents-toggle-marks:not(:has(> :is(.wiki-contents-toggle-proposed, .wiki-contents-toggle-unread):not([hidden]))),
+  .wiki-contents-toggle[aria-expanded=true] .wiki-contents-toggle-marks:not(:has(> .wiki-contents-toggle-proposed:not([hidden]))) {
+    display: none;
   }
   .wiki-contents-toggle-count { font-variant-numeric: tabular-nums; }
-  .wiki-contents-toggle .wiki-contents-toggle-unread { margin-inline-start: .3rem; }
   .wiki-contents-toggle[aria-expanded=true] .wiki-contents-toggle-unread { display: none; }
   .wiki-contents-caret { display: inline-block; margin-inline-start: .3rem; }
   .wiki-contents-toggle[aria-expanded=true] .wiki-contents-caret { transform: rotate(180deg); }
@@ -623,7 +624,6 @@
 }
 @media (max-width: 350px) {
   .topic-knowledge .wiki-contents :is(.wiki-contents-back, .wiki-contents-toggle) { padding-inline: .3rem; font-size: .8125rem; }
-  .wiki-contents-toggle-proposed { margin-inline-start: .3rem; }
   .wiki-contents-caret { display: none; }
 }
 

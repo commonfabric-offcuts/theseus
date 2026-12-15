@@ -104,8 +104,11 @@ export class WikiPageFrame {
     this.contentsToggleProposedWords = this.node('span', 'wiki-contents-clipped');
     this.contentsToggleUnread = discussionMark(this.doc);
     this.contentsToggleUnread.classList.add('wiki-contents-toggle-unread');
-    this.contentsToggle.append('Contents', this.contentsToggleCount, this.contentsToggleProposed,
-      this.contentsToggleProposedWords, this.contentsToggleUnread, caret);
+    const contentsLabel = this.node('span', 'wiki-contents-toggle-label', 'Contents');
+    contentsLabel.append(this.contentsToggleCount, caret);
+    const contentsMarks = this.node('span', 'wiki-contents-toggle-marks');
+    contentsMarks.append(this.contentsToggleProposed, this.contentsToggleProposedWords, this.contentsToggleUnread);
+    this.contentsToggle.append(contentsLabel, ' ', contentsMarks);
     const top = this.node('div', 'wiki-contents-top');
     top.append(this.button('‹ Wikis', back, 'wiki-control wiki-contents-back'),
       this.contentsToggle, this.search.toggleButton);
