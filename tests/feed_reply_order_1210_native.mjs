@@ -201,13 +201,14 @@ try {
             assert.deepEqual(observations.errors, []);
             continue;
           }
-          const kinds = scenario === 'header-hover' ? ['new', 'below', 'new', 'below'] : ['below', 'new', 'its reply', 'its reply', 'below'];
-          let heldRoot, firstTailReply;
+          const kinds = scenario === 'header-hover' ? ['new', 'below', 'new', 'below']
+            : heldReply ? ['new', 'its reply', 'its reply', 'below'] : ['below', 'new', 'its reply', 'its reply'];
+          let heldRoot, tailReply;
           for (const [index, kind] of kinds.entries()) {
             const arrival = await post(`arrival-${index}`, 'Board update ' + index,
               kind === 'below' ? tail : kind === 'its reply' ? heldRoot : null);
             if (kind === 'new') heldRoot = arrival;
-            if (kind === 'below') firstTailReply ??= arrival;
+            if (kind === 'below') tailReply = arrival;
             count++;
             await expectHeld(arrival);
           }
@@ -221,8 +222,8 @@ try {
           } else {
             await offer(count).click();
             const released = observations.released = await measure();
-            assert.equal(released.order[0], tail, 'New above applies the saved order');
-            await newAboveLanding(firstTailReply);
+            assert.equal(released.order[0], heldReply ? tail : heldRoot, 'New above applies the saved order');
+            await newAboveLanding(heldReply ? tailReply : heldRoot);
             assert.equal(released.padding, 0);
           }
           assert.deepEqual(observations.errors, []);
