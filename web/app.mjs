@@ -12028,13 +12028,16 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
     }
     if (!attached()) return false;
     if (wiki?.id !== route.wiki || wiki.topic_id !== route.id) throw Error('The wiki link could not be confirmed.');
-    const frame = await knowledge.openWiki(wiki, null, false, attached, false);
+    const frame = await knowledge.openWiki(wiki, null, false, attached, false, {
+      initialOverview: state !== 'deleted' && !route.wikiPage,
+    });
     if (!attached() || !frame?.active()) return false;
     if (state === 'deleted') {
       if (!await frame.showLinkNotice(route.wikiPage, attached)) return false;
     } else if (route.wikiPage) {
       if (!await frame.openPage(route.wikiPage, true, null, route.wikiSection ?? null, true, { current: attached, explicit })) return false;
-    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached, explicit })) return false;
+    } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn || frame.awaitingWikiDestination) &&
+        !await frame.openOverview({ current: attached, explicit })) return false;
   }
   if (!attached()) return false;
   rememberWikiView(route, explicit);
