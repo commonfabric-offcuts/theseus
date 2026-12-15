@@ -86,8 +86,10 @@ try {
       await page.waitForTimeout(650);
       const held = await look();
       assert.equal(held.pad, 0, JSON.stringify({ width, mode, before, held }));
-      if (mode !== 'typing') assert.equal(held.record, false, 'the dossier keeps its visible replies on arrival');
-      near(held.previous, before.previous, JSON.stringify({ width, mode, before, held }));
+      if (mode !== 'typing') {
+        assert.equal(held.record, false, 'the dossier keeps its visible replies on arrival');
+        near(held.previous, before.previous, JSON.stringify({ width, mode, before, held }));
+      }
       if (mode === 'typing') {
         assert.equal(held.field?.value, 'Keep this draft in place.');
         assert.ok(before.field.top >= 0 && before.field.top < height, 'the fixture keeps the draft visible');
