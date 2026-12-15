@@ -62,7 +62,8 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
         paragraph.toggleAttribute('data-own-lines', ownLines);
         prose.insertBefore(paragraph, held);
       }
-      words = pressableWords(frame, fact, 'wiki-prose-sentence', fact.words);
+      words = frame.factWords(fact, 'wiki-prose-sentence',
+        () => pressableWords(frame, fact, 'wiki-prose-sentence', fact.words));
       words.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
       paragraph.append(words, ' ');
     }
@@ -168,6 +169,7 @@ export function resetWikiProse(frame, prose, facts, nextCursor, includePinned = 
       if (restoreFocus) talk.offPageClose.focus({ preventScroll: true });
     }
   } else if (frame.discussions?.closeIn(prose) === false) return false;
+  frame.closeNameIn(prose);
   for (const child of [...prose.children]) if (child !== held) child.remove();
   return true;
 }
@@ -177,6 +179,7 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   const fields = list.querySelector(':scope > .wiki-section-fields');
   if (!reading || reading.dataset.section !== section) {
     frame.discussions?.closeIn(list);
+    frame.closeNameIn(list);
     list.replaceChildren();
     return null;
   }
@@ -186,10 +189,13 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   const keep = fields.contains(row) && facts.some(fact => factKey(fact) === row.dataset.factKey);
   if (!keep) {
     frame.discussions?.closeIn(fields);
+    frame.closeNameIn(fields);
     fields.replaceChildren();
   } else {
     for (const child of [...fields.children]) {
-      if (child !== row) child.remove();
+      if (child === row) continue;
+      frame.closeNameIn(child);
+      child.remove();
     }
   }
   for (const child of [...list.children]) {
@@ -262,7 +268,9 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
       }
       const kept = new Set(rows);
       for (const child of [...values.children]) {
-        if (!kept.has(child)) child.remove();
+        if (kept.has(child)) continue;
+        frame.closeNameIn(child);
+        child.remove();
       }
       let next = values.firstElementChild;
       for (const row of rows) {
@@ -293,6 +301,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     }
     if (!await frame.canPaintWikiList(list, current) || !current()) return;
     if (cursor === null && frame.discussions?.closeIn(values) !== false) {
+      frame.closeNameIn(values);
       values.replaceChildren();
     }
     previous?.remove();

@@ -301,6 +301,65 @@
 .wiki-page .wiki-prose-fact > .knowledge-fact-words { line-height: 1.5; white-space: pre-wrap; }
 .wiki-question-controls { margin-block-start: .16rem; color: var(--knowledge-muted); font-size: .84rem; }
 .wiki-question-controls .wiki-control { margin-inline-start: .2rem; }
+.wiki-fact-words {
+  font: 1.0625rem/1.4 var(--knowledge-serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.topic-knowledge .wiki-fact-words .knowledge-fact-words,
+.topic-knowledge .wiki-fact-name {
+  display: inline;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  white-space: inherit;
+}
+.topic-knowledge .wiki-fact-name {
+  background: transparent;
+  color: var(--knowledge-accent);
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: .2em;
+}
+.wiki-fact-name-anchor { position: relative; }
+.wiki-fact-name-popover {
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: 0;
+  inset-block-start: 100%;
+  width: max-content;
+  max-inline-size: min(22rem, 80vw);
+  padding: .5rem .65rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 8px;
+  background: var(--knowledge-paper);
+  color: var(--knowledge-ink);
+  font: .875rem/1.4 system-ui, sans-serif;
+  white-space: normal;
+}
+.topic-knowledge .wiki-fact-name-popover button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--knowledge-accent);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+}
+.topic-knowledge .wiki-fact-name-popover button:hover { text-decoration: underline; text-underline-offset: .2em; }
+@media (max-width: 760px), (pointer: coarse) {
+  .topic-knowledge .wiki-fact-name-popover button { display: block; min-height: 44px; }
+}
+.wiki-create-links {
+  margin-block: .75rem;
+  padding: .7rem .85rem;
+  border: 1px solid var(--knowledge-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--knowledge-accent) 6%, var(--knowledge-paper));
+}
+.wiki-create-links[hidden] { display: none; }
+.wiki-create-links p { margin: 0 0 .35rem; }
 
 .wiki-page-footer {
   margin-block-start: 1.3rem;
