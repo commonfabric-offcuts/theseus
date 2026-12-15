@@ -144,9 +144,26 @@ try {
           }
           const topCard = dossier(high).locator('.message-card').first();
           if (scenario === 'header-hover') {
-            const author = topCard.locator('.message-author').first();
-            await author.hover();
-            assert.equal(await topCard.evaluate(node => node.matches(':hover')), true);
+            const point = await dossier(high).evaluate(section => {
+              const selector = '.message-card, .dossier-cover';
+              for (const card of section.querySelectorAll(selector)) {
+                const rect = card.getBoundingClientRect();
+                const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+                if (bottom - top < 12 || rect.width < 40) continue;
+                for (const x of [rect.left + 22, rect.left + rect.width / 2]) {
+                  const y = top + (bottom - top) / 3;
+                  if (document.elementFromPoint(x, y)?.closest(selector) === card) return { x, y };
+                }
+              }
+              return null;
+            });
+            assert.ok(point, 'the visible dossier has a pointer target outside its action toolbar');
+            await page.mouse.move(point.x, point.y);
+            // The feed only treats a pointer as a reading hold once it rests.
+            await page.waitForTimeout(550);
+            assert.equal(await page.evaluate(({ x, y, root }) =>
+              document.elementFromPoint(x, y)?.closest('.message-card, .dossier-cover')
+                ?.closest('.reply-stack')?.dataset.stack === root, { ...point, root: high }), true);
           } else {
             await page.mouse.move(2, 2);
           }
