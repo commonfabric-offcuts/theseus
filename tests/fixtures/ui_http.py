@@ -1320,6 +1320,7 @@ def main():
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_setup":
                         from fixtures.wiki_timeline_1012 import setup
                         answer = setup(command, path, request["day"], on_team("wiki-timeline"), actor,
+                                       plain_facts=request.get("plain_facts", False),
                                        long_rows=request.get("long_rows", False))
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_question":
                         from fixtures.wiki_timeline_1012 import add_question
@@ -1358,7 +1359,14 @@ def main():
                                          {"page_id": request["page_id"]})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_add":
                         from fixtures.wiki_timeline_1012 import add_fact
-                        answer = add_fact(command, request["page"], "permit", "Permit signed", request["day"])
+                        answer = add_fact(command, request["page"], request.get("key", "permit"),
+                                          request.get("words", "Permit signed"), request["day"],
+                                          section=request.get("section", "Milestones"))
+                    elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_row_task_add":
+                        answer = command("knowledge.task_add", "wiki-row-task-" + request["section"], {
+                            "section": request["section"], "subject": request["words"], "words": request["words"],
+                            "sources": [], "date_ms": request["day"],
+                        }, {"page_id": request["page"]})
                     elif "--wiki-timeline-fixture" in sys.argv and request["method"] == "wiki_timeline_rename":
                         answer = command("knowledge.page_rename", "timeline-rename-" + request["step"],
                                          {"name": request["name"]}, {"page_id": request["page"]})

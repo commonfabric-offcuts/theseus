@@ -340,7 +340,9 @@ export class WikiHeaderActions {
       approval.type = 'checkbox';
       approval.checked = wiki.approve_first;
       this.control(form, 'Ask before recording', approval);
-      cadence = this.select(form, 'How often', [[null, 'Unscheduled'], ['nightly', 'Nightly'],
+      // A Records wiki with no schedule saved still runs nightly, so it never says Unscheduled.
+      const learns = wiki.purpose === 'learns', nightly = [learns || wiki.cadence === 'nightly' ? 'nightly' : null, 'Nightly'];
+      cadence = this.select(form, 'How often', [...(learns ? [[null, 'Unscheduled']] : []), nightly,
         ['weekly', 'Weekly'], ['on_request', 'When I ask'], ['paused', 'Paused']], wiki.cadence);
       keeper = this.select(form, wiki.purpose === 'learns' ? 'Who researches' : 'Who keeps this Wiki',
         [[null, 'No one'], ...choices], wiki.keeper_id);
