@@ -877,10 +877,12 @@ Existing message ids resolve to their current topic through `source`.
 When a lift is available, the target view includes `new_topic` with the
 dossier's `title`, readable `messages` and `files` counts, `everyone`, and
 `followers` with `actor_id` and `reason`. Every source follower is selected
-when no agent wrote or was addressed in the dossier. Otherwise the reasons
-are `follows`, `person`, `wrote`, `asked`, `told`, `unread` or null.
-Core always includes people who follow the topic and actors who can read it
-through participation alone. Hidden whispers give no follower reason.
+when no active agent following the source wrote or was addressed in the dossier.
+Otherwise the reasons are `follows`, `person`, `wrote`, `asked`, `told`, `unread`
+or null. Core always includes people who follow the topic and actors who can
+read it through participation alone. Whispers leave follower reasons untouched.
+Leaving an optional agent out settles their unread public deliveries for the
+dossier and clears the waits on those asks as the dossier moves.
 
 ## Explicit go-ahead choice (782)
 Every `post` or `reply` with `--asks` must choose `--go-ahead` or

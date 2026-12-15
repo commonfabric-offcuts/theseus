@@ -139,23 +139,25 @@ def lift_people(db, actor, source, found):
                 named[who] = "asked"
             else:
                 named.setdefault(who, "told")
-    has_agent = db.execute(
-        "SELECT 1 FROM actors WHERE kind='agent' AND id IN (SELECT value FROM json_each(?)) LIMIT 1",
-        (_json(sorted(wrote | named.keys())),),
-    ).fetchone()
     unread = {row[0] for row in db.execute(
-        "SELECT DISTINCT d.recipient_id FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
-        "WHERE d.message_id IN (SELECT value FROM json_each(?)) AND d.state IN ('pending','held') AND g.active=1",
+        "SELECT DISTINCT d.recipient_id FROM json_each(?) ids "
+        "CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery "
+        "ON d.message_id=ids.value AND d.answer_id IS NULL "
+        "CROSS JOIN delivery_groups g ON g.id=d.group_id WHERE d.state IN ('pending','held') AND g.active=1",
         (_json(sorted(public_ids)),),
     )}
-    followers = []
+    followers, everyone = [], True
     for who, kind, on_team in db.execute(
         "SELECT p.actor_id,a.kind,p.actor_id=:owner OR EXISTS ("
         "SELECT 1 FROM workspace_members m WHERE m.workspace_id=:workspace AND m.actor_id=p.actor_id) "
         "FROM topic_participants p JOIN actors a ON a.id=p.actor_id "
-        "WHERE p.topic_id=:topic AND p.active=1 AND a.enabled=1 AND p.actor_id<>:actor ORDER BY p.actor_id",
-        {"owner": source["owner_id"], "workspace": source["workspace_id"], "topic": source["id"], "actor": actor},
+        "WHERE p.topic_id=:topic AND p.active=1 AND a.enabled=1 ORDER BY p.actor_id",
+        {"owner": source["owner_id"], "workspace": source["workspace_id"], "topic": source["id"]},
     ):
+        if kind == "agent" and (who in wrote or who in named):
+            everyone = False
+        if who == actor:
+            continue
         if not on_team:
             reason = "follows"
         elif kind == "human":
@@ -165,7 +167,7 @@ def lift_people(db, actor, source, found):
         else:
             reason = named.get(who, "unread" if who in unread else None)
         followers.append({"actor_id": who, "reason": reason})
-    return {"followers": followers, "everyone": has_agent is None}
+    return {"followers": followers, "everyone": everyone}
 
 
 def has_reply_paths(db, found, after):
@@ -276,7 +278,7 @@ class DossierMove:
         self._refresh_files_on_messages(db, ids, topics=(source["id"], destination["id"]))
         if message["private_to"] is not None:
             self._announce_message_files(db, ids, from_topic=source["id"])
-        self._move_waits(db, found, source, destination, waiting, removed)
+        self._move_waits(db, found, source, destination, waiting, removed, omitted)
         self._refresh_cover_wait_roots(db, self._cover_wait_roots(db, ids))
         # Membership retains unsent history, while shared summaries count only
         # readable public messages. Retractions remain readable original words.
@@ -375,7 +377,7 @@ class DossierMove:
             if row["state"] != "retirement_held":
                 self._change(db, "actor", row["recipient_id"], "delivery", row["id"], row["revision"])
 
-    def _move_waits(self, db, found, source, destination, waiting, removed):
+    def _move_waits(self, db, found, source, destination, waiting, removed, omitted):
         ids = {item["id"] for item in found}
         open_questions = [item for item in found if item['intent'] == 'ask' and item['id'] not in removed
                           and not self._question_closed(db, item['id']) and not self._withdrawal_value(db, item['id'])]
@@ -389,7 +391,9 @@ class DossierMove:
             original = next((item for item in open_questions if item['id'] == row['ask_message_id']), None)
             if original is not None:
                 if not any(item["id"] == original["id"] for item in candidates): candidates.append(original)
-            if candidates:
+            # Omitting a follower settles their public deliveries and their carried waits.
+            carry_wait = bool(candidates) and member not in omitted
+            if carry_wait:
                 ask = min(candidates, key=lambda item: item["seq"])
                 self._topic_ask_unthumbed(db, destination, member, ask)
             if row["ask_message_id"] in ids:
@@ -400,7 +404,7 @@ class DossierMove:
                     db.execute("UPDATE topic_waiting SET ask_message_id=NULL WHERE topic_id=? AND actor_id=?", (source["id"], member))
                 else:
                     db.execute("DELETE FROM topic_waiting WHERE topic_id=? AND actor_id=?", (source["id"], member))
-            if candidates or row["ask_message_id"] in ids:
+            if carry_wait or row["ask_message_id"] in ids:
                 for topic in (source, destination):
                     self._change(db, "actor", member, "waiting", topic["id"], topic["version"] + 1)
 

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
+from aim_next import dossier_move
+from fixtures.scale_1250 import construction_batch
 from reader_fixture import ReaderCase
 import test_topic_images
 from tests.historical_fixture import post_fields
@@ -115,7 +118,7 @@ class DossierLiftCase(ReaderCase):
         self.assertFalse(self.offer(root)["everyone"])
         self.assertEqual(self.reasons(root)["agent-b"], "wrote")
         self.participation("agent-b", False)
-        self.assertFalse(self.offer(root)["everyone"])
+        self.assertTrue(self.offer(root)["everyone"])
         self.assertNotIn("agent-b", self.reasons(root))
 
     def test_reasons_count_only_readable_current_messages_and_files(self):
@@ -200,6 +203,7 @@ class DossierLiftCase(ReaderCase):
         reply = self.post("Done", actor=scout, reply_to=root)
         self.committed(self.command("agent.retire", target={"actor_id": scout}))
         self.assertNotIn(scout, self.reasons(root))
+        self.assertTrue(self.offer(root)["everyone"])
         topic = self.lift(root)["topic_id"]
         self.assertEqual(self.sql("SELECT topic_id FROM messages WHERE id=?", (reply,)), [(topic,)])
         self.assert_counts()
@@ -250,6 +254,48 @@ class DossierLiftCase(ReaderCase):
             (root, tell, scout),
         ), [])
         self.assert_counts()
+
+    def test_omitted_ask_is_settled_without_leaving_a_wait(self):
+        scout, _ = self.crowd()
+        root = self.post("Which route?", addressees=[scout, "agent-b"], intent="ask")
+        elsewhere = self.post("Which day?", addressees=[scout], intent="ask")
+        self.assertEqual(self.reasons(root)[scout], "asked")
+        self.assertEqual(self.sql(
+            "SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id=?", (scout,),
+        ), [(root,)])
+        topic = self.lift(root, ["agent-b"], op="lift")["topic_id"]
+
+        waits = self.sql("SELECT topic_id,actor_id,ask_message_id FROM topic_waiting")
+        self.assertCountEqual(waits, [(topic, "agent-b", root), ("t1", scout, elsewhere)])
+        pending = "SELECT topic_id FROM deliveries WHERE message_id=? AND recipient_id=? AND state='pending'"
+        self.assertEqual(self.sql(pending, (root, scout)), [])
+        self.assertEqual(self.sql(pending, (root, "agent-b")), [(topic,)])
+        self.assertEqual(self.sql(pending, (elsewhere, scout)), [("t1",)])
+        self.assert_counts()
+
+    def test_lift_follower_lookup_does_not_scan_unrelated_deliveries(self):
+        root = self.post("Move this dossier")
+        lookup = dossier_move.lift_people
+
+        def measure():
+            steps = []
+
+            def measured(db, *args):
+                db.set_progress_handler(lambda: steps.append(1) or 0, 100)
+                try:
+                    return lookup(db, *args)
+                finally:
+                    db.set_progress_handler(None, 0)
+
+            with patch.object(dossier_move, "lift_people", measured):
+                self.assertEqual(self.reasons(root)["agent-a"], "unread")
+            return len(steps)
+
+        before = measure()
+        with construction_batch(self.path):
+            for index in range(150):
+                self.post(f"Unrelated dossier {index}")
+        self.assertLessEqual(measure(), before + 2)
 
     def test_person_who_only_follows_keeps_access_to_moved_dossier(self):
         self.sql("INSERT INTO topic_participants(topic_id,actor_id,active,epoch) VALUES ('t1','other-reader',1,1)")
