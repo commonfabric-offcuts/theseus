@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import sqlite3
 
 
@@ -50,7 +50,8 @@ def setup(command, path, keeper):
         ("Two bills", "Monthly bill", "$", [("2026-01-01", "$10"), ("2026-02-01", "$8")]),
         ("Mixed bills", "Monthly bill", "$", [("2026-04-30", "$20"), ("2026-05-31", "€30")]),
         ("Daily bills", "Daily bill", "$",
-         [("2026-01-11", "$10"), ("2026-01-12", "$12"), ("2026-01-13", "$13"), ("2026-01-14", "$11")]),
+         [("2026-11-28", "$10"), ("2026-12-19", "$12"), ("2026-12-31", "$13"), ("2027-01-24", "$11")]),
+        ("Plain readings", "Count", "", [("2026-04-30", "20"), ("2026-05-31", "about 30")]),
         ("Yearly bills", "Annual bill", "$",
          [("2022-12-31", "$10"), ("2024-12-31", "$12"), ("2026-12-31", "$14")]),
     ]
@@ -65,3 +66,34 @@ def setup(command, path, keeper):
         "section": "Power bill", "kind": "chart", "expected_unit": "$", "filter": {"field": "Monthly bill"},
     }, {"page_id": page}, {"view_revision": 0})
     return {"wiki": wiki, "page": page, "offer": offer}
+
+
+def seed_series(command, path, page, key, section, points):
+    first_date, first_value = points[0]
+    first = add_point(command, page, key, section, "Reading", section, first_date, first_value)
+    with sqlite3.connect(str(path)) as db:
+        db.row_factory = sqlite3.Row
+        template = dict(db.execute("SELECT * FROM knowledge_facts WHERE id=?", (first["fact_id"],)).fetchone())
+        cols = ", ".join(template)
+        values = ", ".join(f":{column}" for column in template)
+        db.executemany(f"INSERT INTO knowledge_facts ({cols}) VALUES ({values})", [
+            dict(template, id=f"k-fixture-{key}-{i}", date_ms=timestamp(iso), value=value,
+                 subject=f"{section} reading {i + 1}", words=f"{section} reading {i + 1}")
+            for i, (iso, value) in enumerate(points[1:], 1)
+        ])
+    command("knowledge.page_view_set", f"chart-setting-{key}", {
+        "section": section, "kind": "chart", "expected_unit": "$", "filter": {"field": "Reading"},
+    }, {"page_id": page}, {"view_revision": 0})
+
+
+def setup_paging(command, store, path, actor, keeper, page):
+    points = [(f"{2025 + index // 12}-{index % 12 + 1:02d}-28", f"${200 - 2 * index}") for index in range(24)]
+    seed_series(command, path, page, "two-years", "Two years", points)
+    large = [((date(2025, 1, 1) + timedelta(days=index)).isoformat(), f"${202 + index}") for index in range(501)]
+    seed_series(command, path, page, "sensor", "Sensor log", large)
+    research = command("wiki.create", "chart-research", {
+        "name": "Solar research", "purpose": "learns", "keeper_id": keeper, "cadence": "weekly",
+    }, {"topic_id": "t1"})["result"]["wiki_id"]
+    home = store().view(actor, "knowledge_research", {"wiki_id": research})["home_page_id"]
+    seed_series(command, path, home, "research-two-years", "Two years", points)
+    return {"research": research, "home": home}

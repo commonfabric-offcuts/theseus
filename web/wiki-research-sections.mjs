@@ -282,8 +282,8 @@ export class ResearchHomeSections {
     const kindArgs = today !== null ? { timeline_day_ms: today }
       : !sentences && panel.kind === 'table' ? { prefer_list: true } : {};
     let settingChanged = false;
-    const readPage = async next => {
-      const query = { ...args, ...kindArgs, ...(next ? { cursor: next } : {}) };
+    const readPage = async (next, limit) => {
+      const query = { ...args, ...kindArgs, ...(next ? { cursor: next } : {}), ...(limit ? { limit } : {}) };
       const response = sentences ? await run('knowledge_page', query)
         : await this.frame.readSectionView(run, query, current);
       const isSection = sentences ? response.page.id === args.page_id :
@@ -296,21 +296,15 @@ export class ResearchHomeSections {
       return response;
     };
     try {
-      let response = await readPage(cursor);
+      const chart = panel.kind === 'chart';
+      const response = chart ? await this.frame.readChart(readPage, current, panel.pages, cursor) : await readPage(cursor);
       if (!current()) return;
       const items = cursor && !response.chartProblem ? [...panel.items, ...response.items] : response.items;
       let next = response.next_cursor;
-      let pages = cursor ? panel.pages + 1 : 1;
-      while (!cursor && next && pages < panel.pages) {
+      let pages = response.chartPages ?? (cursor ? panel.pages + 1 : 1);
+      while (!chart && !cursor && next && pages < panel.pages) {
         const later = await readPage(next);
         if (!current()) return;
-        if (later.chartProblem) {
-          response = later;
-          items.length = 0;
-          next = null;
-          pages = 1;
-          break;
-        }
         items.push(...later.items);
         next = later.next_cursor;
         pages += 1;

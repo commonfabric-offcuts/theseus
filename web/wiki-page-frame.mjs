@@ -1166,6 +1166,15 @@ export class WikiPageFrame {
     }
   }
 
+  async readChart(readPage, current, wantedPages, cursor) {
+    const { chartPageSize, readWholeChart } = await viewRenderers.chart();
+    if (!current()) return null;
+    const read = next => readPage(next, chartPageSize);
+    const first = await read(cursor);
+    if (!current() || cursor || first.view?.kind !== 'chart' || first.chartProblem) return first;
+    return readWholeChart(first, read, current, wantedPages);
+  }
+
   openPlacedOffer(pageId, section, factId) {
     return this.openProposed({ focus: { placement: { page_id: pageId, section }, factId } });
   }
@@ -1174,47 +1183,26 @@ export class WikiPageFrame {
     const now = new Date();
     const today = (cursor ? this.sectionView?.timelineDay : null) ??
       Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today,
-      ...(cursor ? { cursor } : {}) };
-    const readPage = async query => {
-      const response = await this.readSectionView(read, query, current);
+    const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today };
+    const readPage = async (next, limit) => {
+      const response = await this.readSectionView(read, { ...args, ...(next ? { cursor: next } : {}),
+        ...(limit ? { limit } : {}) }, current);
       if (current() && (response.page_id !== page.id || response.section !== section)) {
         throw Error('The view belongs to a different section.');
       }
       return response;
     };
-    let answer = await readPage(args);
-    if (!current()) return true;
     const existing = this.sectionView;
-    if (answer.view?.kind === 'chart' && !answer.chartProblem) {
-      if (cursor) answer.chartPages = (existing?.chartPages ?? 1) + 1;
-      else if (backgroundRead && !this.fieldMode && existing?.view?.view_revision === answer.view.view_revision) {
-        const first = answer;
-        const items = [...first.items];
-        let pages = 1, next = first.next_cursor;
-        while (next && pages < existing.chartPages) {
-          let later;
-          try {
-            later = await readPage({ ...args, cursor: next });
-          } catch (error) {
-            if (!current() || error.details?.error?.code !== 'REVISION_CONFLICT') throw error;
-            answer = await readPage(args);
-            if (!current()) return true;
-            break;
-          }
-          if (!current()) return true;
-          if (later.chartProblem || later.view?.view_revision !== first.view.view_revision) {
-            answer = later;
-            break;
-          }
-          pages++;
-          items.push(...later.items);
-          next = later.next_cursor;
-        }
-        if (answer === first) {
-          answer = { ...answer, items, next_cursor: next, chartPages: pages };
-        }
-      }
+    const mountedChart = !this.fieldMode && existing?.view?.kind === 'chart';
+    let answer = mountedChart ? await this.readChart(readPage, current, existing.chartPages, cursor)
+      : await readPage(cursor);
+    if (!current()) return true;
+    if (!this.fieldMode && !mountedChart && answer.view?.kind === 'chart' && answer.next_cursor) {
+      answer = await this.readChart(readPage, current, 1, null);
+      if (!current()) return true;
+    }
+    if (cursor && answer.view?.kind === 'chart' && !answer.chartProblem) {
+      answer.chartPages = (existing?.chartPages ?? 1) + 1;
     }
     const renderer = viewRenderers[answer.view?.kind];
     if (renderer) this.sectionsWithViews.add(section);

@@ -1354,7 +1354,8 @@ cannot be parsed or has a different unit, the read returns
 `CHART_VALUE_INVALID` and names the fact before returning any points.
 The Wiki page and Research Home plot valid points by date, open a filled point's
 fact or a hollow point's offer, and show the same rows and sources in the table.
-A series of one or two points opens directly as a table.
+The line draws only after the whole series has loaded. A series of one or two
+points or more than 500 points opens directly as a table.
 
 `knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
 `cursor`. Use `settings_only: true` to read the setting and revision with

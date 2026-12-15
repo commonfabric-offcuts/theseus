@@ -10,6 +10,7 @@ const engine = process.env.AIM_ENGINE ?? 'chromium';
 const output = process.argv[2];
 const preview = process.argv.includes('--preview');
 const expectMissing = process.argv.includes('--expect-missing');
+const paging = process.argv.includes('--paging');
 const look = process.env.AIM_LOOK ?? 'black';
 const colorScheme = process.env.AIM_COLOR_SCHEME ?? 'dark';
 await mkdir(output, { recursive: true });
@@ -20,7 +21,7 @@ const reads = [];
 let browser;
 try {
   const { origin } = await control({ method: 'ready' });
-  const { page: wikiPage, offer } = await control({ method: 'wiki_chart_setup' });
+  const { page: wikiPage, offer } = await control({ method: 'wiki_chart_setup', paging });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const context = await browser.newContext({ viewport: { width: 1280, height: 920 }, colorScheme,
     timezoneId: 'America/Los_Angeles', locale: 'en-US' });
@@ -44,13 +45,57 @@ try {
   const dots = chart.locator('.wiki-chart-dot');
   const tab = name => frame.getByRole('tab', { name, exact: true });
   const section = name => frame.getByRole('heading', { name, exact: true }).locator('xpath=../..');
-  await tab('Bill change').click();
-  if (expectMissing) {
+  if (paging) {
+    const title = 'From $200 in January 2025 to $154 in December 2026';
+    const wholeRead = request => request.url().endsWith('/api/view') &&
+      request.postDataJSON().name === 'knowledge_page_view' &&
+      request.postDataJSON().args.section === 'Two years' && request.postDataJSON().args.limit === 100;
+    const release = Promise.withResolvers();
+    const delay = async route => {
+      if (wholeRead(route.request())) await release.promise;
+      await route.continue();
+    };
+    await page.route('**/api/view', delay);
+    try {
+      await Promise.all([page.waitForRequest(wholeRead), tab('Two years').click()]);
+      assert.equal(await plot.count(), 0, 'the first twenty points must not look like the whole series');
+    } finally {
+      release.resolve();
+    }
+    await chart.getByRole('heading', { name: title }).waitFor();
+    await page.unroute('**/api/view', delay);
+    assert.equal(await dots.count(), 24);
+    assert.equal(await frame.getByRole('button', { name: 'More rows', exact: true }).isVisible(), false);
+    assert.ok(reads.some(read => read.name === 'knowledge_page_view' && read.args.section === 'Two years' && read.args.limit === 100));
+    await section('Two years').screenshot({ path: join(output, 'whole-series.png'), animations: 'disabled' });
+    await tab('Sensor log').click();
+    await chart.getByRole('table').waitFor();
+    assert.equal(await chart.getByRole('row').count(), 101);
+    assert.equal(await plot.count(), 0);
+    assert.equal(await chart.getByRole('heading').count(), 0);
+    for (const count of [201, 301, 401, 501, 502]) {
+      await frame.getByRole('button', { name: 'More rows', exact: true }).click();
+      await page.waitForFunction(rows => document.querySelector('.wiki-chart-table')?.rows.length === rows, count);
+      assert.equal(await plot.count(), 0);
+    }
+    const pagedReads = reads.filter(read => read.name === 'knowledge_page_view' && read.args.section === 'Sensor log');
+    assert.ok(pagedReads.filter(read => read.args.cursor).every(read => read.args.limit === 100));
+    await frame.getByRole('button', { name: '‹ Wikis' }).click();
+    await page.getByRole('button', { name: 'Solar research Learns', exact: true }).click();
+    const home = page.locator('.research-home-section[data-section="Two years"]');
+    await home.getByRole('heading', { name: title }).waitFor();
+    assert.equal(await home.locator('.wiki-chart-dot').count(), 24);
+    assert.equal(await home.getByRole('button', { name: 'More rows', exact: true }).isVisible(), false);
+    assert.deepEqual(report.pageErrors, []);
+    report.wholeSeries = { page: 24, home: 24, large: 501 };
+  } else if (expectMissing) {
+    await tab('Bill change').click();
     await frame.getByText('Bill change 2026-03-12', { exact: true }).waitFor();
     assert.equal(await plot.count(), 0);
     assert.ok(reads.some(read => read.name === 'knowledge_page_view' && read.args.section === 'Bill change'));
     report.baseUsesFacts = true;
   } else {
+    await tab('Bill change').click();
     await plot.waitFor();
     const geometry = await dots.evaluateAll(nodes => nodes.map(dot => [parseFloat(dot.style.left), parseFloat(dot.style.top)]));
     assert.equal(geometry.length, 3);
@@ -82,6 +127,11 @@ try {
     await chart.getByText('Worked out from other facts').waitFor();
     assert.deepEqual(await chart.locator('.wiki-chart-dates:visible > span').allTextContents(), ['Jan 2026', 'Mar', 'May', 'Jul', 'Sep']);
     const billPositions = await dots.evaluateAll(nodes => nodes.map(dot => parseFloat(dot.style.left)));
+    const firstLeft = await chart.locator('.wiki-chart-value').first().evaluate(label => {
+      const dot = label.closest('.wiki-chart-plane').querySelector('.wiki-chart-dot').getBoundingClientRect();
+      return label.getBoundingClientRect().left - (dot.left + dot.width / 2);
+    });
+    assert.ok(Math.abs(firstLeft) < 1, 'the first value starts at its dot');
     assert.ok(billPositions[0] > 10 && billPositions.at(-1) < 100,
       'the January 31 and September 30 dots sit inside their calendar months');
     const toggle = chart.getByRole('button', { name: 'See as a table' });
@@ -141,18 +191,31 @@ try {
       const card = frame.getByRole('dialog', { name: 'Fact card' });
       await card.getByRole('button', { name: 'Close', exact: true }).click();
 
+      await page.setViewportSize({ width: 390, height: 850 });
       await tab('Two bills').click();
       await chart.getByRole('table').waitFor();
       assert.equal(await chart.getByRole('row').count(), 3);
       assert.equal(await plot.count(), 0);
-
+      const row = chart.getByRole('row').nth(1);
+      const sourceLink = row.getByRole('link', { name: 'Bill for 2026-01-01' });
+      assert.equal(await sourceLink.evaluate(el => getComputedStyle(el).textDecorationStyle), 'dotted');
+      const aligned = await row.evaluate(el => [...el.querySelectorAll('time, .wiki-chart-action')].map(words => {
+        const range = document.createRange();
+        range.selectNodeContents(words);
+        return range.getBoundingClientRect().top;
+      }));
+      assert.ok(Math.abs(aligned[0] - aligned[1]) < 2, `date and amount alignment: ${aligned}`);
+      await section('Two bills').screenshot({ path: join(output, 'table-390.png'), animations: 'disabled' });
+      await page.setViewportSize({ width: 1280, height: 920 });
       await tab('Mixed bills').click();
-      await chart.getByText(/Bill for May/).waitFor();
+      await chart.getByText("One value isn't in $: Bill for May.", { exact: false }).waitFor();
       assert.equal(await plot.count(), 0);
       assert.equal(await chart.getByRole('table').count(), 0);
       await chart.getByRole('button', { name: 'Open it' }).click();
       await card.getByText('Bill for May', { exact: true }).waitFor();
       await card.getByRole('button', { name: 'Close', exact: true }).click();
+      await tab('Plain readings').click();
+      await chart.getByText("One value isn't a plain number: Plain readings 2026-05-31.", { exact: false }).waitFor();
 
       const phone = await browser.newContext({ viewport: { width: 390, height: 850 }, colorScheme, hasTouch: true });
       try {
@@ -196,7 +259,7 @@ try {
         const box = mark.getBoundingClientRect();
         return { text: mark.textContent, left: box.left, right: box.right };
       }));
-      assert.deepEqual(labels.map(label => label.text), ['Jan 11 2026', 'Jan 13']);
+      assert.deepEqual(labels.map(label => label.text), ['Nov 28, 2026', 'Jan 9, 2027']);
       assert.ok(labels[0].right < labels[1].left);
       await tab('Yearly bills').click();
       await plot.waitFor();

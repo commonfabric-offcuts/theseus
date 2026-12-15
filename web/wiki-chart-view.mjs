@@ -7,10 +7,13 @@ const dates = {
   month: formatDate({ month: 'long', year: 'numeric' }),
   shortMonth: formatDate({ month: 'short' }),
   shortDay: formatDate({ month: 'short', day: 'numeric' }),
+  shortDayWithYear: formatDate({ month: 'short', day: 'numeric', year: 'numeric' }),
 };
 const axisNumber = new Intl.NumberFormat(undefined, { notation: 'compact', maximumSignificantDigits: 3 });
 const currency = /^[\p{Sc}]$/u;
 const day = 86_400_000;
+export const chartPageSize = 100;
+const plotLimit = 500;
 
 export function beforeViewPaint(doc) {
   if (styled.has(doc)) return styled.get(doc);
@@ -50,6 +53,34 @@ export async function readChartRefusal(read, args, refusal, current) {
     if (error.details?.error?.code !== 'FORBIDDEN') throw error;
   }
   return { ...answer, chartProblem: {} };
+}
+
+// A line and its endpoint title are meaningful only once the entire series is
+// available. For larger series, keep the requested pages of the ordinary table.
+export async function readWholeChart(first, readPage, current, wantedPages = 1, retried = false) {
+  const pages = [first];
+  let count = first.items.length, next = first.next_cursor;
+  while (next && current() && (count < plotLimit || pages.length < wantedPages)) {
+    let page;
+    try {
+      page = await readPage(next);
+    } catch (error) {
+      if (!current() || retried || error.details?.error?.code !== 'REVISION_CONFLICT') throw error;
+      const latest = await readPage(null);
+      if (!current() || latest.view?.kind !== 'chart' || latest.chartProblem) return latest;
+      return readWholeChart(latest, readPage, current, 1, true);
+    }
+    if (!current()) return first;
+    if (page.chartProblem || page.view?.view_revision !== first.view.view_revision) return page;
+    pages.push(page);
+    count += page.items.length;
+    next = page.next_cursor;
+  }
+  const shown = next || count > plotLimit ? pages.slice(0, wantedPages) : pages;
+  return {
+    ...first, items: shown.flatMap(page => page.items), next_cursor: shown.at(-1).next_cursor,
+    chartPages: next || count > plotLimit ? shown.length : 1,
+  };
 }
 
 function node(doc, tag, text = '', className = '') {
@@ -160,8 +191,11 @@ function renderTable(doc, items, openPoint, addSources) {
     row.insertCell().append(value);
     if (point.proposed) value.after(node(doc, 'small', 'Worked out'));
     const source = row.insertCell();
-    if (point.sources.length) addSources(source, point.sources);
-    else source.textContent = '—';
+    if (point.sources.length) {
+      const links = node(doc, 'div', '', 'wiki-timeline-sources');
+      source.append(links);
+      addSources(links, point.sources);
+    } else source.textContent = '—';
   }
   return table;
 }
@@ -172,23 +206,25 @@ function place(element, x, y) {
   return element;
 }
 
-// The endpoint labels fit in their respective halves. Use each half's whole
-// line extent, including the connecting segment at its edge, to clear the line.
+// Clear the line across the width that the endpoint label can occupy.
 function endpointLabel(doc, positions, last) {
   const endpoint = last ? positions.at(-1) : positions[0];
-  const nearby = positions.filter(({ x }) => last ? x >= 50 : x <= 50);
-  const right = positions.findIndex(({ x }) => x > 50);
+  const edge = endpoint.x + (last ? -46 : 46);
+  const nearby = positions.filter(({ x }) => last ? x >= edge : x <= edge);
+  const right = positions.findIndex(({ x }) => x > edge);
   if (right > 0) {
     const a = positions[right - 1], b = positions[right];
-    nearby.push({ y: a.y + (b.y - a.y) * (50 - a.x) / (b.x - a.x) });
+    nearby.push({ y: a.y + (b.y - a.y) * (edge - a.x) / (b.x - a.x) });
   }
   const top = Math.min(...nearby.map(({ y }) => y));
   const bottom = Math.max(...nearby.map(({ y }) => y));
-  const above = endpoint.y - top <= bottom - endpoint.y;
+  const labelsMayMeet = positions.at(-1).x - positions[0].x < 92;
+  const above = labelsMayMeet ? !last : endpoint.y - top <= bottom - endpoint.y;
   const label = node(doc, 'span', valueOf(endpoint.point), 'wiki-chart-value');
   label.toggleAttribute('data-end', last);
   label.toggleAttribute('data-above', above);
-  return place(label, null, above ? top : bottom);
+  if (last) label.style.right = 100 - endpoint.x + '%';
+  return place(label, last ? null : endpoint.x, above ? top : bottom);
 }
 
 function calendarRange(first, last) {
@@ -196,9 +232,11 @@ function calendarRange(first, last) {
     const start = Math.ceil(first / day) * day;
     return { first, last, unit: 'day', ticks(limit) {
       const span = (last - start) / day;
+      if (span < 1) return [span < 0 ? first : start];
       // A day label includes a month and the first label includes a year.
-      const step = [1, 2, 3, 7, 14, 21, 28].find(days => Math.floor(span / days) < Math.min(limit, 3));
-      return span < 0 ? [first] : Array.from({ length: Math.floor(span / step) + 1 }, (_, i) => start + i * step * day);
+      const usual = [1, 2, 3, 7, 14, 21, 28, 42, 56].find(days => Math.floor(span / days) < limit);
+      const step = Math.min(usual, Math.floor(span));
+      return Array.from({ length: Math.floor(span / step) + 1 }, (_, i) => start + i * step * day);
     } };
   }
   const monthIndex = ms => yearOf(ms) * 12 + new Date(ms).getUTCMonth();
@@ -224,13 +262,14 @@ function calendarRange(first, last) {
 function calendarAxis(doc, range, xAt, limit, compact) {
   const axis = node(doc, 'div', '', 'wiki-chart-dates');
   axis.toggleAttribute('data-compact', compact);
-  const formatter = range.unit === 'day' ? dates.shortDay : dates.shortMonth;
-  const ticks = range.ticks(limit);
+  const dayAxis = range.unit === 'day';
+  const ticks = range.ticks(dayAxis ? (compact ? 2 : 3) : limit);
   for (const [i, date] of ticks.entries()) {
     const year = yearOf(date);
-    const showYear = i === 0 || (range.unit === 'day' ? year !== yearOf(ticks[i - 1]) : new Date(date).getUTCMonth() === 0);
+    const showYear = i === 0 || (dayAxis ? year !== yearOf(ticks[i - 1]) : new Date(date).getUTCMonth() === 0);
     const label = range.unit === 'year' ? String(year)
-      : formatter.format(date) + (showYear ? ' ' + year : '');
+      : dayAxis ? (showYear ? dates.shortDayWithYear : dates.shortDay).format(date)
+      : dates.shortMonth.format(date) + (showYear ? ' ' + year : '');
     const position = xAt(date);
     const mark = node(doc, 'span', label);
     mark.dataset.date = new Date(date).toISOString();
@@ -312,7 +351,7 @@ function renderPlot(doc, points, unit, state, openPoint) {
   return { figure, detail };
 }
 
-export function renderView({ host, view, items, chartProblem, openFact, openOffer, addSources }) {
+export function renderView({ host, view, items, hasMore, chartProblem, openFact, openOffer, addSources }) {
   const doc = host.ownerDocument;
   const state = states.get(host) ?? { asTable: false, factId: null };
   states.set(host, state);
@@ -327,7 +366,7 @@ export function renderView({ host, view, items, chartProblem, openFact, openOffe
   if (chartProblem) {
     const unit = view.expected_unit;
     const message = chartProblem.subject
-      ? (unit ? 'One value isn’t a decimal in ' + unit : 'One value isn’t a unitless decimal') + ' · ' + chartProblem.subject + '.'
+      ? (unit ? "One value isn't in " + unit : "One value isn't a plain number") + ': ' + chartProblem.subject + '.'
       : 'Every value needs to be a decimal in the same unit.';
     const status = node(doc, 'p', message, 'wiki-chart-problem');
     if (chartProblem.fact_id) status.append(' ', button(doc, 'Open it', event => open(chartProblem, event.currentTarget),
@@ -337,6 +376,10 @@ export function renderView({ host, view, items, chartProblem, openFact, openOffe
   }
   if (!items.length) {
     section.append(node(doc, 'p', 'No facts in this section.', 'knowledge-status'));
+    return;
+  }
+  if (hasMore || items.length > plotLimit) {
+    section.append(renderTable(doc, items, open, addSources));
     return;
   }
   const points = [...items].sort((a, b) => a.date_ms - b.date_ms || a.fact_id.localeCompare(b.fact_id));

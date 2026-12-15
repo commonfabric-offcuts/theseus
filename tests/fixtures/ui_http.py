@@ -1304,8 +1304,11 @@ def main():
                         from fixtures.wiki_timeline_1012 import add_question
                         answer = add_question(command, request["wiki"], request["page"], request["keeper"])
                     elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_setup":
-                        from fixtures.wiki_chart_1110 import setup
-                        answer = setup(command, path, on_team("wiki-chart"))
+                        from fixtures.wiki_chart_1110 import setup, setup_paging
+                        keeper = on_team("wiki-chart")
+                        answer = setup(command, path, keeper)
+                        if request.get("paging"):
+                            answer.update(setup_paging(command, store, path, actor, keeper, answer["page"]))
                     elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_add":
                         from fixtures.wiki_chart_1110 import add_point
                         answer = add_point(command, request["page"], "bill-new", "Power bill", "Monthly bill",
