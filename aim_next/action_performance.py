@@ -13,13 +13,15 @@ MAX_RECORDS = 256
 MAX_PHASES = 32
 MAX_BYTES = 4096
 PREFIX = "tab_performance:"
-KINDS = {"thumb", "send", "reply_open", "idle"}
+COMPLETION_SAMPLE_KINDS = {"agents_open", "wiki_open", "fold"}
+KINDS = {"thumb", "send", "reply_open", "idle"} | COMPLETION_SAMPLE_KINDS
 OUTCOMES = {"running", "complete", "failed", "incomplete"}
 FAILURES = {None, "transport", "storage", "refused", "retired", "timeout", "unsupported", "cancelled", "unknown"}
 PHASES = {"input", "session_queue", "journal_queue", "journal_put", "journal_transaction", "api_queue",
           "fetch_dispatch", "response_headers", "response_decoded", "api_busy_wait", "journal_backend", "server_admission", "server_store",
           "thumb_pending_dom", "thumb_confirmed_dom", "send_pending_dom", "send_canonical_dom", "composer_settled",
-          "reply_focused", "frame1", "frame2", "followup_read", "action_end", "idle_gap", "resource_stall"}
+          "reply_focused", "frame1", "frame2", "followup_read", "action_end", "idle_gap", "resource_stall",
+          "module_load", "agents_grid_dom", "wiki_content_dom", "fold_dom"}
 IDENTITY = re.compile(r"[A-Za-z0-9_-]{1,100}\Z")
 BUILD = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
 
