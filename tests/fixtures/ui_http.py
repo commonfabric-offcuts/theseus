@@ -1321,7 +1321,7 @@ def main():
                         from fixtures.wiki_first_tab_1109 import setup
                         mode = request.get("mode", "standard")
                         file_source = None
-                        if mode in {"standard", "extended"}:
+                        if mode in {"standard", "extended", "sparse"}:
                             files = published("wiki-first-tab-published", [
                                 {"name": "East Harbor permit.pdf", "pdf": "%PDF-1.4\n%%EOF\n"},
                             ], actor)

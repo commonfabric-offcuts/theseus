@@ -28,11 +28,12 @@ def setup(command, keeper, *, mode="standard", file_source=None):
             command("knowledge.pin", "first-tab-pin-" + key, {"pinned": True},
                     {"fact_id": fact["fact_id"]}, {"fact_revision": placed["fact_revision"]})
 
-    if minimal:
+    if minimal or mode == "line-only":
         command("knowledge.page_description_set", "first-tab-description", {
             "fact_id": None, "words": "Dates and records for the quay.",
         }, {"wiki_id": wiki, "page_id": page}, {"fact_revision": 0})
-        record("minimal-sentence", "About", "Quay repairs", "Detail", "The east quay is open again.")
+        if minimal:
+            record("minimal-sentence", "About", "Quay repairs", "Detail", "The east quay is open again.")
     elif mode != "configured":
         record("figure", "Repairs and access", "Repair budget", "Budget", "$18,400", pinned=True)
     prose = (
@@ -48,7 +49,7 @@ def setup(command, keeper, *, mode="standard", file_source=None):
         "After the inspection, the office will take down the fences and check the handrails once more. "
         "The ferry will keep its regular schedule while the remaining work is arranged.",
     )
-    if mode not in {"minimal", "configured"}:
+    if mode not in {"minimal", "configured", "line-only"}:
         origin = command("message.post", "first-tab-question-source", {
             "body": "The reopening schedule has no date for the east gates.",
         }, topic)["result"]["message_id"]
@@ -67,9 +68,14 @@ def setup(command, keeper, *, mode="standard", file_source=None):
                    sources=[file_source] if index == 0 and file_source else [])
 
     start = (date(2026, 1, 1) - date(1970, 1, 1)).days * DAY
+    if mode == "sparse":
+        add_fact(command, page, "chart-sample", "5 m", start, section="Depth chart")
+        command("knowledge.page_view_set", "first-tab-chart-unavailable", {
+            "section": "Depth chart", "kind": "chart", "filter": {"field": "Milestone"}, "expected_unit": "m",
+        }, {"page_id": page}, {"view_revision": 0})
     milestones = ("Permit confirmed", "Piles delivered", "Railings installed", "Steps bolted down",
                   "Crew completed the survey", "Harbor office signed off")
-    for index in range(25):
+    for index in range(0 if mode == "sparse" else 25):
         words = "Work log %02d" % (index + 1) if index < 19 else milestones[index - 19]
         add_fact(command, page, "first-tab-%d" % index, words, start + 7 * index * DAY,
                  [{"kind": "url", "ref": "https://example.com/harbor", "label": "Harbor work log"}])
@@ -78,6 +84,15 @@ def setup(command, keeper, *, mode="standard", file_source=None):
     command("knowledge.page_view_set", "first-tab-timeline", {
         "section": "Milestones", "kind": "timeline", "order": "date",
     }, {"page_id": page}, {"view_revision": 0})
+
+    if mode == "sparse":
+        for key, name in (("short", "Short work log"), ("empty", "Future work")):
+            add_fact(command, page, key, "One dated event", start, section=name)
+            args = {"section": name, "kind": "timeline", "order": "date"}
+            if key == "empty":
+                args["filter"] = {"from_ms": start + DAY}
+            command("knowledge.page_view_set", "first-tab-" + key + "-view", args,
+                    {"page_id": page}, {"view_revision": 0})
 
     section = "Records we need"
     command("knowledge.page_view_set", "first-tab-table", {
@@ -94,7 +109,7 @@ def setup(command, keeper, *, mode="standard", file_source=None):
         ("Permit copy", "City", "Permission for later repairs", "Received"),
         ("Ferry access map", "Harbor office", "Passenger route", "Needs review"),
     )
-    for index, (name, *values) in enumerate(entries):
+    for index, (name, *values) in enumerate(entries[:1] if mode == "sparse" else entries):
         for column, value in zip(("From", "It settles", "Status"), values):
             record(f"table-{index}-{column}", section, name, column, value)
     if mode == "extended":

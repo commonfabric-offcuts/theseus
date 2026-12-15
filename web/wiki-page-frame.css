@@ -1911,7 +1911,10 @@ body:has(.wiki-header-menu) > .wiki-undo-tray { visibility: hidden; }
 .wiki-first-tab-preview[data-preview-kind="checklist"] { --wiki-preview-row-size: 4rem; }
 .wiki-first-tab-preview-body[aria-busy="true"] {
   min-block-size: calc(min(var(--wiki-preview-row-count, 6), var(--wiki-preview-row-limit)) *
-    var(--wiki-preview-row-size) + var(--wiki-preview-view-overhead) + var(--wiki-preview-link-size));
+    var(--wiki-preview-row-size) + var(--wiki-preview-view-overhead) + var(--wiki-preview-footer, 0rem));
+}
+.wiki-first-tab-preview-body[data-size-unknown] {
+  --wiki-preview-footer: var(--wiki-preview-link-size);
 }
 .wiki-first-tab-preview[data-preview-kind="chart"] .wiki-first-tab-preview-body[aria-busy="true"] {
   min-block-size: 17.5rem;

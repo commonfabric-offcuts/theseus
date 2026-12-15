@@ -37,6 +37,7 @@ WHERE f.workspace_id=:workspace
 """
 PROPOSED = "SELECT count(*) " + PROPOSAL_ROWS + "AND f.state='proposed'"
 SET_ASIDE = "SELECT EXISTS (SELECT 1 " + PROPOSAL_ROWS + "AND f.state='set_aside')"
+GATHERED_VIEWS = 4
 # Current and opted-in disputed facts determine visibility. The indexed placement history
 # preserves earlier use after a fact moves to another page.
 _SECTION_QUERY = """
@@ -331,8 +332,24 @@ class WikiFrameViews:
                 if status:
                     answer['project_status'] = dict(status)
 
+        # The first tab gathers up to four views, and needs their size before it reads them.
+        preview_kinds = args.get('preview_kinds', [])
+        if (type(preview_kinds) is not list or len(preview_kinds) > GATHERED_VIEWS
+                or any(kind not in ('timeline', 'table', 'checklist', 'chart') for kind in preview_kinds)):
+            raise Refusal('INVALID_ARGUMENT', 'Choose Wiki view kinds for the first-tab previews')
+        gathered = {}
+        if preview_kinds and not overview and 'cursor' not in args:
+            tabs = [row for row in rows[:limit] if row['name'] != 'Notes'
+                    and not (row['name'] == 'About' and answer.get('about_line_only'))]
+            if tabs and tabs[0]['kind'] == 'sentences':
+                gatherable = [row for row in tabs if row['kind'] in preview_kinds]
+                gathered = {
+                    row['name']: self._preview_counts(db, actor, page, args['wiki_id'], row['name'])
+                    for row in gatherable[:GATHERED_VIEWS]
+                }
+
         def project(row):
-            item = dict(row)
+            item = dict(row, **gathered.get(row['name'], {}))
             if first_overview:
                 del item['total']
             return item

@@ -798,7 +798,10 @@ export class WikiPageFrame {
     status.setAttribute('role', 'status');
     this.pageBody.replaceChildren(status);
     try {
-      const args = { wiki_id: this.wiki.id, page_id: id, disputed: true, proposed: Boolean(this.proposals) };
+      const args = {
+        wiki_id: this.wiki.id, page_id: id, disputed: true, proposed: Boolean(this.proposals),
+        preview_kinds: Object.keys(viewRenderers),
+      };
       const answer = await (read ? read('knowledge_wiki_sections', args)
         : this.view('knowledge_wiki_sections', args, controller.signal, opening, undefined, timing));
       if (!opening()) return false;
@@ -1774,7 +1777,10 @@ export class WikiPageFrame {
     const section = this.section;
     const current = () => this.active() && !pending.signal.aborted && this.pageRefresh === request;
     try {
-      const args = { wiki_id: this.wiki.id, page_id: this.pageId, disputed: true, proposed: Boolean(this.proposals) };
+      const args = {
+        wiki_id: this.wiki.id, page_id: this.pageId, disputed: true, proposed: Boolean(this.proposals),
+        preview_kinds: Object.keys(viewRenderers),
+      };
       const first = await read('knowledge_wiki_sections', args);
       if (!current() || this.discussions?.unprotected) return;
       const pages = [first];

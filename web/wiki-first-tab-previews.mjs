@@ -4,6 +4,10 @@ import { followPlainLink, routeHref, topicWikiTarget } from './topic-navigation.
 
 const previewLimit = 4;
 const phoneWidth = '(max-width: 760px)';
+
+function visibleRowLimit(frame) {
+  return frame.doc.defaultView.matchMedia(phoneWidth).matches ? 3 : 6;
+}
 function moreLabel(kind, rows, total, questions) {
   if (kind === 'chart') return total > rows ? 'Open the chart ›' : '';
   const rest = total > rows;
@@ -28,21 +32,31 @@ export class WikiFirstTabPreviews {
     this.blocks.clear();
   }
 
+  isContentTab(name) {
+    return name !== 'Notes' && !(name === 'About' && this.frame.aboutLineOnly);
+  }
+
   isFirstTab(section) {
     const frame = this.frame;
-    const first = frame.sections.find(name => name !== 'Notes' && !(frame.homeAsPage && name === 'Open questions'))
-      ?? frame.sections.find(name => name !== 'Notes');
+    const tabs = frame.sections.filter(name => this.isContentTab(name));
+    const first = tabs.find(name => !(frame.homeAsPage && name === 'Open questions')) ?? tabs[0];
     return section === first;
   }
 
   mount(reading, section) {
     const frame = this.frame;
-    if (!this.isFirstTab(section)) return;
     const sections = frame.sectionDetails ?? [];
     const selected = sections.find(item => item.name === section);
-    if (selected?.kind && selected.kind !== 'sentences') return;
-    const details = sections.filter(item => item.name !== section && item.name !== 'Notes' && Object.hasOwn(this.renderers, item.kind))
-      .slice(0, previewLimit);
+    const gathers = this.isFirstTab(section) && (!selected?.kind || selected.kind === 'sentences');
+    const details = gathers ? sections.filter(item => item.name !== section && this.isContentTab(item.name)
+      && Object.hasOwn(this.renderers, item.kind))
+      .slice(0, previewLimit)
+      .filter(({ name, row_count, questions }) => {
+        const existing = this.blocks.get(name);
+        // A mounted section may disappear only when its guarded preview paint runs.
+        return row_count !== 0 || questions > 0 || (existing && !existing.root.hidden);
+      }) : [];
+    if (!details.length && this.root?.parentElement !== reading) return;
     if (this.root?.parentElement !== reading) {
       this.clear();
       this.root = frame.node('div', 'wiki-first-tab-previews');
@@ -50,8 +64,9 @@ export class WikiFirstTabPreviews {
     }
     for (const [name, block] of this.blocks) {
       if (details.some(detail => detail.name === name && detail.kind === block.kind)) continue;
-      block.root.remove();
       this.blocks.delete(name);
+      block.root.dataset.retiring = '';
+      void this.discard(block);
     }
     for (const [index, detail] of details.entries()) {
       let block = this.blocks.get(detail.name);
@@ -59,13 +74,22 @@ export class WikiFirstTabPreviews {
         block = this.makeBlock(detail);
         this.blocks.set(detail.name, block);
       }
-      if (this.root.children[index] !== block.root) {
-        this.root.insertBefore(block.root, this.root.children[index] ?? null);
-      }
+      const sibling = [...this.root.children].filter(child => !child.hasAttribute('data-retiring'))[index];
+      if (sibling !== block.root) this.root.insertBefore(block.root, sibling ?? null);
     }
   }
 
-  makeBlock({ name, kind, row_count }) {
+  async discard(block) {
+    const frame = this.frame;
+    const signal = frame.pageAbort.signal;
+    const attached = () => frame.active() && block.root.isConnected && !signal.aborted;
+    if (!await this.canPaint(block, attached, signal)) return;
+    const restore = this.holdPosition(block);
+    block.root.remove();
+    restore?.();
+  }
+
+  makeBlock({ name, kind, row_count, questions }) {
     const frame = this.frame;
     const root = frame.node('section', 'wiki-first-tab-preview');
     root.dataset.previewKind = kind;
@@ -73,14 +97,30 @@ export class WikiFirstTabPreviews {
     heading.append(this.sectionLink(name));
     const body = frame.node('div', 'wiki-first-tab-preview-body wiki-view-body');
     body.setAttribute('aria-busy', 'true');
-    if (Number.isSafeInteger(row_count) && row_count >= 0) {
-      body.style.setProperty('--wiki-preview-row-count', String(row_count));
-    }
     const more = this.sectionLink(name, '');
     more.classList.add('wiki-first-tab-more');
-    more.hidden = true;
     root.append(heading, body, more);
-    return { name, kind, root, body, more };
+    const block = { name, kind, root, body, more, rowCount: row_count, questions };
+    this.prepareBlock(block);
+    return block;
+  }
+
+  prepareBlock(block) {
+    const { rowCount, questions, body } = block;
+    if (Number.isSafeInteger(rowCount) && rowCount >= 0) {
+      body.style.setProperty('--wiki-preview-row-count', String(rowCount));
+      body.hidden = rowCount === 0;
+      this.setMore(block, Math.min(rowCount, visibleRowLimit(this.frame)), rowCount, questions);
+    } else {
+      body.dataset.sizeUnknown = '';
+      block.more.hidden = true;
+    }
+  }
+
+  setMore(block, rows, total, questions) {
+    const label = moreLabel(block.kind, rows, total, questions);
+    block.more.hidden = !label;
+    block.more.textContent = label;
   }
 
   sectionLink(name, words = name) {
@@ -104,7 +144,9 @@ export class WikiFirstTabPreviews {
     phone.addEventListener('change', () => {
       for (const block of this.blocks.values()) {
         block.height = 0;
+        block.resized = true;
         block.root.style.removeProperty('min-block-size');
+        if (block.body.hasAttribute('aria-busy')) this.prepareBlock(block);
         void block.paint?.();
       }
     }, { signal: reads.signal });
@@ -192,8 +234,7 @@ export class WikiFirstTabPreviews {
     }
     if (block.controls?.holding()) return;
     const { total, questions = 0 } = answer;
-    const phone = frame.doc.defaultView.matchMedia(phoneWidth).matches;
-    const items = phone && kind !== 'chart' ? answer.items.slice(0, 3) : answer.items;
+    const items = kind === 'chart' ? answer.items : answer.items.slice(0, visibleRowLimit(frame));
     const snapshot = JSON.stringify([answer.view, items, total, questions, block.controls?.snapshot?.()]);
     if (snapshot === block.snapshot) return;
     const restorePosition = this.holdPosition(block);
@@ -201,7 +242,8 @@ export class WikiFirstTabPreviews {
     const focused = block.body.contains(focus) ? focus : null;
     const opener = block.body.contains(frame.card.cardOpener) ? frame.card.cardOpener : null;
     block.snapshot = snapshot;
-    this.keepRoom(block);
+    if (!block.resized) this.keepRoom(block);
+    block.resized = false;
     block.body.removeAttribute('aria-busy');
     block.root.hidden = !items.length && !total && !questions;
     const showRows = Boolean(items.length) && (kind !== 'chart' || items.length === total);
@@ -217,9 +259,7 @@ export class WikiFirstTabPreviews {
         addSources: (host, sources) => frame.card.addSources(host, sources),
       });
     }
-    const label = moreLabel(kind, items.length, total, questions);
-    block.more.hidden = !label;
-    block.more.textContent = label;
+    this.setMore(block, items.length, total, questions);
     if (showRows) this.keepRoom(block);
     else {
       block.height = 0;
