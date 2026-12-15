@@ -1276,7 +1276,7 @@ export class OpenDossiers {
     let next = list.firstElementChild;
     let displayed = page.items.values(), heldRanks;
     view.orderDeferred = false;
-    if (!releaseOrder && this.holdsRowOrder(view)) {
+    if (!releaseOrder && rows.size && this.holdsRowOrder(view)) {
       const pending = new Map(page.items), held = [];
       for (const item of list.children) {
         const id = item.querySelector(ROW)?.dataset.openDossier;
