@@ -33,7 +33,7 @@ import { finishPageNotice } from './page-notices.mjs';
 import { panes } from './panes.mjs';
 import { dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
-import { consumeMenuRoute } from './menu-route.mjs';
+import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
@@ -5892,9 +5892,11 @@ function readerAnswerCompletion(presentation) {
   };
 }
 
-function wikiTonightFollowUp(row, ordinal) {
-  if (row.default !== 'Review' || row.options?.length !== 3 || row.options[ordinal] !== 'Review' ||
-      !row.options.includes('Record all') || !row.options.includes('Skip tonight')) return;
+function wikiChoiceFollowUp(row, ordinal) {
+  const tonight = row.default === 'Review' && row.options?.length === 3 && row.options[ordinal] === 'Review' &&
+    row.options.includes('Record all') && row.options.includes('Skip tonight');
+  const contested = row.default === 'Looks good' && row.options?.[ordinal] === 'Review contested';
+  if (!tonight && !contested) return;
   const landing = landingSerial, gesture = readingGesture;
   const current = () => landingSerial === landing && readingGesture === gesture && !retired && !topicUnavailable &&
     !shell.peopleFenced && !authorityReviewPending();
@@ -5907,18 +5909,61 @@ function wikiTonightFollowUp(row, ordinal) {
       if (!current()) return;
       const ask = feed.items.find(item => item.id === messageId);
       const subject = ask?.subjects?.find(item => item.kind === 'wiki');
-      if (!subject || ask.revision !== row.revision || ask.author_kind !== 'agent' || ask.withdrawal || ask.removal) return;
+      if (!subject || ask.revision !== row.revision || ask.author_kind !== 'agent' ||
+          ask.withheld || ask.withdrawal || ask.removal) return;
       const { wiki } = await read('knowledge_wiki', { wiki_id: subject.ref });
-      if (!current() || wiki.id !== subject.ref || wiki.topic_id !== topicId || wiki.purpose !== 'keeps' || wiki.keeper_id !== ask.author_id) return;
+      if (!current() || wiki.id !== subject.ref || wiki.topic_id !== topicId ||
+          wiki.purpose !== (tonight ? 'keeps' : 'learns')) return;
+      const keeper = wiki.keeper_id ?? (contested
+        ? (await read('knowledge_wiki_setup', { topic_id: topicId })).research_agent?.id : null);
+      if (!current() || keeper !== ask.author_id) return;
+      const question = ask.subjects.find(item => item.kind === 'fact')?.ref ?? null;
       return async () => {
         if (!current() || reader?.dialog.open) return;
-        if (topic?.id === topicId) await openWikiTonight(wiki);
-        else await openDestination({ ...topicTarget(topicId), act: 'wiki-tonight', choice: wiki.id }, wiki.name);
+        if (topic?.id === topicId) {
+          if (tonight) await openWikiTonight(wiki);
+          else await openContestedWiki(topicId, wiki.id, { question, current, wiki });
+        } else {
+          const act = tonight ? 'wiki-tonight' : 'wiki-contested';
+          const choice = tonight ? wiki.id : JSON.stringify([wiki.id, question]);
+          await openDestination({ ...topicTarget(topicId), act, choice }, wiki.name);
+        }
       };
     } catch (error) {
-      if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki’s Tonight queue.');
+      if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki.');
     }
   };
+}
+
+async function openContestedWiki(topicId, wikiId, { question, current = () => true, wiki = null } = {}) {
+  const serial = landingSerial, access = listAccessEpoch;
+  const here = () => current() && landingSerial === serial && listAccessEpoch === access &&
+    topic?.id === topicId && !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
+  try {
+    if (!here()) return;
+    const { read } = knowledgeControls(here);
+    wiki ??= (await read('knowledge_wiki', { wiki_id: wikiId })).wiki;
+    if (!here()) return;
+    if (wiki?.id !== wikiId || wiki.topic_id !== topicId || wiki.purpose !== 'learns') {
+      stayedWhy('This Wiki is unavailable here.');
+      return;
+    }
+    if (reader?.dialog.open) await reader.close('parent');
+    if (!here() || reader?.dialog.open) return;
+    await showTopicKnowledge();
+    if (!here()) return;
+    const frame = await topicKnowledge?.openWiki(wiki, null, false, here, false);
+    if (!here() || !frame?.active()) return false;
+    const found = await frame.reviewContested(question, here);
+    if (!here() || !frame.active() || found === null) return false;
+    rememberWikiView(topicWikiTarget(topicId, wikiId), true);
+    if (!found) {
+      stayedWhy(question ? 'This question is no longer contested.' : 'There are no contested questions to review.');
+    }
+    return true;
+  } catch (error) {
+    if (here()) stayedWhy(error.message || 'Couldn’t open the Wiki page.');
+  }
 }
 
 async function openWikiTonight(wiki) {
@@ -9989,7 +10034,7 @@ async function initialize() {
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
     doneFiling: addDoneFiling,
-    choiceFollowUp: wikiTonightFollowUp,
+    choiceFollowUp: wikiChoiceFollowUp,
     prepareArchive: (row, group, current) => stackFeed?.prepareDoneChoice(row.ask_id, group, current),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
     refresh: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
@@ -10728,6 +10773,10 @@ async function initialize() {
     if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiTonight(wiki);
   });
   if (['wiki-page', 'wiki-deadline-fact'].includes(route.act) && consumeMenuRoute(route)) run(() => openWikiDeadline(route));
+  if (route.act === 'wiki-contested' && consumeMenuRoute(route)) {
+    const [wiki, question] = contestedWikiTarget(route.choice);
+    run(() => openContestedWiki(route.id, wiki, { question }));
+  }
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
