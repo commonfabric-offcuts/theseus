@@ -736,22 +736,39 @@ export class OpenDossiers {
     if (selected) return { reason: 'Move one dossier at a time' };
     if (this.moving) return { reason: 'A move is still saving' };
 
-    const page = this.pageFor(row), snapshot = page.items;
-    const ids = [...snapshot.keys()], at = ids.indexOf(row.dataset.openDossier), step = way === 'up' ? -1 : 1;
-    if (at < 0) return { reason: 'This dossier is unavailable' };
-    if (way === 'down' && at + 2 >= ids.length && page.cursor !== null)
-      return { reason: 'Show more dossiers to move down' };
-    const neighbor = ids[at + step];
+    const page = this.pageFor(row), root = row.dataset.openDossier, step = way === 'up' ? -1 : 1;
+    const neighbors = () => {
+      const ids = [...page.items.keys()], at = ids.indexOf(root);
+      return at < 0 ? [] : [root, ids[at + step], ids[at + 2 * step]];
+    };
+    const neighborhood = neighbors();
+    const [, neighbor, beyond] = neighborhood;
+    const needsMore = () => way === 'down' && beyond === undefined && page.cursor !== null;
+    if (!neighborhood.length) return { reason: 'This dossier is unavailable' };
+    if (needsMore()) return { reason: 'Show more dossiers to move down' };
     if (neighbor === undefined) return { reason: way === 'up' ? 'Already at top' : 'Already at bottom' };
 
-    const roots = [ids[at], neighbor, ids[at + 2 * step]].filter(id => id !== undefined);
+    const roots = neighborhood.filter(id => id !== undefined);
     const pending = () => roots.some(id => this.placements.get(id)?.pending || this.archiveFolds.has(id));
     if (pending()) return { reason: 'A dossier change is still saving' };
-    const rows = roots.map(id => this.projectPlacement(snapshot.get(id)));
+    const rows = roots.map(id => this.projectPlacement(page.items.get(id)));
     if (page.tag && rows.some(row => row.kept)) return { reason: 'Clear the Dock tag to move past closed dossiers' };
     const plan = this.planMove(rows, way);
-    return { ...plan, current: () => this.readCurrent() && this.mayMove() && row.isConnected &&
-      this.pageFor(row) === page && page.items === snapshot && !pending() };
+    const current = () => {
+      if (!this.readCurrent() || !this.mayMove() || !row.isConnected || this.pageFor(row) !== page ||
+          needsMore() || pending()) return false;
+      // A refresh can replace the page during a named placement read. Only
+      // changes to this move's neighborhood or its saved places matter.
+      const now = neighbors();
+      if (neighborhood.some((id, index) => now[index] !== id)) return false;
+      return rows.every(saved => {
+        const fresh = this.projectPlacement(page.items.get(saved.root_id));
+        return fresh.kept === saved.kept && fresh.placement?.order_key === saved.placement?.order_key &&
+          fresh.placement?.aside_revision === saved.placement?.aside_revision &&
+          fresh.placement?.place_revision === saved.placement?.place_revision;
+      });
+    };
+    return { ...plan, current };
   }
 
   moveItems(row, selectedText) {
