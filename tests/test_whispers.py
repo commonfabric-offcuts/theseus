@@ -1055,6 +1055,12 @@ VIEW_PATHS = {
     "source": "_message_access applies visible(); quotes are redacted",
     "knowledge_citation": "fact outcome membership and _acted_message check current access and visibility before an indexed citation read",
     "knowledge_page_source_facts": "page outcome membership and readable source, including exact cited Notebook revisions, before any fact is returned",
+    "knowledge_subject_counts": "topic reach and visible file carriers; counts and pending deliveries use visible thread members",
+    "knowledge_subject_messages": "topic and subject reach, then only visible current thread messages; pending belongs to the reader",
+    "knowledge_page_discussion_counts": "readable Wiki placement followed by visible thread and reader-scoped delivery counts",
+    "knowledge_wikis": "readable Wikis; unread comes from visible subject threads on readable member pages",
+    "knowledge_wiki_contents": "admitted pages in the Wiki; unread counts include only the reader's visible subject threads",
+    "knowledge_wiki_sections": "one admitted Wiki page and visible pending subject messages grouped by section",
     "knowledge_question_answers": "Wiki membership and a readable current question on that page before returning current facts in its answer slot",
     "media": "goes through _source",
     "editor_state": "the reader's own drafts; a whisper source goes through _message_access",
@@ -1128,6 +1134,10 @@ MESSAGE_READS = {
                                "writer-only source checks settle stored tag assignments and counts", 5),
     "aim_next/search.py": ("indexed search candidates are scoped by READABLE and VISIBLE before projection", 1),
     "aim_next/knowledge.py": ("dispute fan-out scopes keys to members who can read the cited message under READABLE and VISIBLE; the actor change page checks both scopes again and exposes only the admitted dossier ID", 2),
+    "aim_next/data_subjects.py": ("subject and file admission precede discussion reads; tags, reply and join ancestry, "
+                                "and counts apply VISIBLE, and reader participation walks only visible members. "
+                                "The addressed probe only tests whether the reader authored the exact parent. "
+                                "Unread begins with the reader's own active pending deliveries and returns counts or visible identities", 16),
     "aim_next/knowledge_pages.py": ("attachment metadata for a cited message already admitted by _knowledge_source and _message_access in this read; FILE_AVAILABLE filters the files and no message words are returned", 1),
     "aim_next/search_index.py": ("the derived internal index uses current message facts inside the write transaction; only the search view may return its words", 6),
     "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access", 1),

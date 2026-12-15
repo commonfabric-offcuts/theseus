@@ -9,7 +9,7 @@ from itertools import groupby
 from .changes import latest_workspace_resource_change
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size, _revision
 from .delivery import _now_ms
-from .data_subjects import fact_thread_counts
+from .data_subjects import discussion_counts, fact_thread_counts
 from .file_tags import FILE_AVAILABLE
 from .invite import name_key
 from .knowledge import (
@@ -617,7 +617,10 @@ class WikiPages(WikiNotes, WikiFactLinks):
         discussions = args.get("discussions", False)
         if type(discussions) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Wiki discussions is true or false")
-        counts = fact_thread_counts(db, actor, page["workspace_id"], [row["fact_id"] for row in rows[:limit]]) if discussions else {}
+        if discussions:
+            refs = [row["fact_id"] for row in rows[:limit]]
+            counts = fact_thread_counts(db, actor, page["workspace_id"], refs)
+            messages, unread = discussion_counts(db, actor, page["topic_id"], page["workspace_id"], "fact", refs)
 
         names = resolve_fact_names(db, page["workspace_id"], rows[:limit])
         wiki_page = "wiki_id" in args
@@ -641,6 +644,8 @@ class WikiPages(WikiNotes, WikiFactLinks):
                 item["source"] = readable[0] if readable else None
             if discussions:
                 item["thread_count"] = counts.get(row["fact_id"], 0)
+                item["message_count"] = messages.get(row["fact_id"], 0)
+                item["unread_count"] = unread.get(row["fact_id"], 0)
             return item
 
         def key(row):
@@ -750,8 +755,10 @@ class WikiPages(WikiNotes, WikiFactLinks):
             (json.dumps(refs), page["id"], page["workspace_id"]),
         )] if refs else []
         threads = fact_thread_counts(db, actor, page["workspace_id"], readable)
+        messages, unread = discussion_counts(db, actor, page["topic_id"], page["workspace_id"], "fact", readable)
         return {"instance_id": self.instance_id, "page_id": page["id"],
-                "counts": {ref: threads.get(ref, 0) for ref in readable}}
+                "counts": {ref: threads.get(ref, 0) for ref in readable},
+                "message_counts": {ref: messages.get(ref, 0) for ref in readable}, "unread_counts": unread}
 
     def _view_knowledge_question_answers(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get("wiki_id"), args.get("page_id"))

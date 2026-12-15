@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from .contract import Refusal, _bounded_page, _identifier, _page_size
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size
+from .data_subjects import contents_unread, sections_unread, wiki_unread
 from .knowledge_pages import PAGE_COLUMNS
 from .knowledge import RECALL_READABLE, _knowledge_text
 
@@ -13,6 +14,17 @@ WHERE c.wiki_id=:wiki AND (w.owner_id=:actor OR EXISTS (
     SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
 """
 PAGE_COLUMNS_WITH_POSITION = ','.join('p.' + name for name in PAGE_COLUMNS.split(',')) + ',c.position'
+# The reader needs access to both the containing Wiki and the page's origin.
+PAGE_LINK_WIKIS = """
+SELECT wiki.id, wiki.topic_id, page.name AS page_name, page.state AS page_state
+FROM knowledge_wiki_pages member
+CROSS JOIN knowledge_wikis wiki ON wiki.id=member.wiki_id
+CROSS JOIN topics t ON t.id=wiki.topic_id AND t.workspace_id=wiki.workspace_id
+CROSS JOIN workspaces w ON w.id=t.workspace_id
+CROSS JOIN knowledge_pages page ON page.id=member.page_id
+CROSS JOIN workspaces origin ON origin.id=page.workspace_id
+WHERE member.page_id=:page AND wiki.state='current' AND
+""" + RECALL_READABLE + " AND " + RECALL_READABLE.replace("w.", "origin.")
 PROPOSAL_ROWS = """
 FROM knowledge_facts f INDEXED BY knowledge_workspace_recent
 CROSS JOIN knowledge_links link ON link.fact_id=f.id
@@ -91,6 +103,33 @@ def frame_cursor(name, cursor):
         _identifier(cursor[1], 'page cursor')
 
 
+def _discussion_marks(db, counts):
+    commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
+    return {'unread_counts': counts, 'unread_commit_seq': int(commit)}
+
+
+def _unread_refs(args, *, sections=False):
+    if {'cursor', 'limit', 'disputed', 'overview'} & args.keys():
+        raise Refusal('INVALID_ARGUMENT', 'Choose either Wiki discussion references or page options')
+    value = args['unread_refs']
+    limit = LIMITS['knowledge_subject_refs']
+    if not isinstance(value, list) or len(value) > limit:
+        raise Refusal('INVALID_ARGUMENT', f'Choose up to {limit} Wiki discussion references')
+    if sections:
+        return [_knowledge_text(ref, 'Wiki section', required=True) for ref in value]
+    return [_identifier(ref, 'Wiki discussion reference') for ref in value]
+
+
+def _marks_for_refs(counts, refs):
+    return {ref: counts[ref] for ref in refs if ref in counts}
+
+
+def _pack_discussion_marks(page, field, *additional_refs):
+    refs = [*(item[field] for item in page['items']), *additional_refs]
+    page['unread_counts'] = _marks_for_refs(page['unread_counts'], refs)
+    return page
+
+
 class WikiFrameViews:
     def _signal_wiki_page(self, db, page_id, workspace_id):
         # This reuses the linked Knowledge actor key. The changes reader
@@ -101,15 +140,22 @@ class WikiFrameViews:
         topic = self._wiki_topic(db, actor, args.get('topic_id'))
         limit = _page_size(args)
         topic_id = topic['id']
+        if 'unread_refs' in args:
+            refs = _unread_refs(args)
+            unread = wiki_unread(db, actor, topic_id, refs)
+            return {'instance_id': self.instance_id, 'topic_id': topic_id,
+                    **_discussion_marks(db, _marks_for_refs(unread, refs))}
         cursor = args.get('cursor', '')
         rows = db.execute(
             "SELECT id,name,mode AS purpose FROM knowledge_wikis "
             "WHERE topic_id=? AND id>? AND state='current' ORDER BY id LIMIT ?",
             (topic_id, cursor, limit + 1),
         ).fetchall()
+        unread = wiki_unread(db, actor, topic_id, [row['id'] for row in rows[:limit]])
         return _bounded_page({'instance_id': self.instance_id, 'topic_id': topic_id,
-                              'can_create': self._wiki_may_create(db, topic, actor)},
-                             rows, limit, dict, 'id')
+                              'can_create': self._wiki_may_create(db, topic, actor),
+                              **_discussion_marks(db, unread)}, rows, limit, dict, 'id',
+                             pack=lambda page: _pack_discussion_marks(page, 'id'))
 
     def _wiki_frame_page(self, db, actor, wiki_id, page_id):
         wiki = self._wiki(db, actor, wiki_id)
@@ -121,8 +167,29 @@ class WikiFrameViews:
             raise Refusal('FORBIDDEN', 'No access to this page in the Wiki')
         return page
 
+    def _wiki_page_link_destination(self, db, actor, page_id, location, *, report_retired):
+        params = {"page": page_id, "actor": actor}
+        if location:
+            wiki_id, topic_id = location
+            params.update(wiki=wiki_id, topic=topic_id)
+            query = PAGE_LINK_WIKIS + " AND member.wiki_id=:wiki AND t.id=:topic"
+        else:
+            query = PAGE_LINK_WIKIS + " ORDER BY t.id<>page.topic_id, w.id<>page.workspace_id, wiki.id LIMIT 1"
+        wiki = db.execute(query, params).fetchone()
+        if wiki and wiki["page_state"] == "current":
+            return wiki
+        if wiki and report_retired and wiki["page_state"] == "retired":
+            raise Refusal("PAGE_RETIRED", "This Wiki page was deleted")
+        raise Refusal("FORBIDDEN", "No access to this page in a current Wiki")
+
     def _view_knowledge_wiki_contents(self, db, actor, args):
         wiki = self._wiki(db, actor, args.get('wiki_id'))
+        home_id = self._research_home(db, wiki) if wiki['mode'] == 'learns' else None
+        if 'unread_refs' in args:
+            refs = _unread_refs(args)
+            unread = contents_unread(db, actor, wiki['id'], refs)
+            return {'instance_id': self.instance_id, 'wiki': {'id': wiki['id'], 'home_page_id': home_id},
+                    **_discussion_marks(db, _marks_for_refs(unread, refs))}
         limit = _page_size(args)
         params = {'wiki': wiki['id'], 'actor': actor, 'limit': limit + 1}
         page_count = db.execute("SELECT count(*) " + MEMBERSHIP, params).fetchone()[0]
@@ -135,6 +202,10 @@ class WikiFrameViews:
             params.update(position=position, page=page)
             query += ' AND (c.position,c.page_id) > (:position,:page)'
         rows = db.execute(query + ' ORDER BY c.position,c.page_id LIMIT :limit', params).fetchall()
+        reads = [row['id'] for row in rows[:limit]]
+        if home_id:
+            reads.append(home_id)
+        unread = contents_unread(db, actor, wiki['id'], reads)
         info = {key: wiki[key] for key in ('id', 'name', 'topic_id', 'keeper_id', 'workspace_id', 'last_run_ms')}
         topic = self._topic(db, actor, wiki['topic_id'])
         keeper = self._wiki_message_keeper(db, wiki)
@@ -142,13 +213,15 @@ class WikiFrameViews:
                     keeper=dict(keeper) if keeper else None,
                     keeper_tell=self._wiki_keeper_tell_projection(db, wiki),
                     keeper_name=self._wiki_keeper_name(db, wiki['keeper_id']),
-                    home_page_id=self._research_home(db, wiki) if wiki['mode'] == 'learns' else None)
+                    home_page_id=home_id)
         return _bounded_page({'instance_id': self.instance_id, 'wiki': info,
                               'topic_revision': topic['version'], 'can_manage': self._wiki_may_create(db, topic, actor),
                               'page_count': page_count, 'proposed_count': proposed_count,
                               'has_set_aside': has_set_aside,
-                              'has_suggestions': self._has_open_wiki_suggestions(db, wiki)},
-                             rows, limit, dict, lambda row: [row['position'], row['id']])
+                              'has_suggestions': self._has_open_wiki_suggestions(db, wiki),
+                              **_discussion_marks(db, unread)},
+                             rows, limit, dict, lambda row: [row['position'], row['id']],
+                             pack=lambda page: _pack_discussion_marks(page, 'id', home_id))
 
     def _view_knowledge_wiki_sections(self, db, actor, args):
         page = self._wiki_frame_page(db, actor, args.get('wiki_id'), args.get('page_id'))
@@ -162,6 +235,11 @@ class WikiFrameViews:
                 (page['id'], page['workspace_id']),
             ).fetchone()[0]
             return {'instance_id': self.instance_id, 'page': {'id': page['id']}, 'fact_count': count}
+        if 'unread_refs' in args:
+            refs = _unread_refs(args, sections=True)
+            unread = sections_unread(db, actor, page, refs)
+            return {'instance_id': self.instance_id, 'page': {'id': page['id']},
+                    **_discussion_marks(db, _marks_for_refs(unread, refs))}
         limit = _page_size(args)
         disputed = args.get('disputed', False)
         if type(disputed) is not bool:
@@ -190,8 +268,13 @@ class WikiFrameViews:
             sql += ' WHERE (first_ms,name) > (:first,:name)'
             params.update(first=first, name=name)
         rows = db.execute(sql + ' ORDER BY first_ms,name LIMIT :limit', params).fetchall()
+        fixed_tabs = () if overview else ('Notes',)
+        unread = sections_unread(
+            db, actor, page, [*(row['name'] for row in rows[:limit]), *fixed_tabs],
+        ) if rows or 'cursor' in args else {}
         topic_title = db.execute("SELECT title FROM topics WHERE id=?", (page['topic_id'],)).fetchone()
-        answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title'])}
+        answer = {'instance_id': self.instance_id, 'page': dict(page, topic_title=topic_title['title']),
+                  **_discussion_marks(db, unread)}
         if not overview and 'cursor' not in args:
             answer['page'].update(page_revision=self._wiki_page_revision(db, page),
                                   can_edit=not self._closed(db, page['workspace_id']),
@@ -207,7 +290,8 @@ class WikiFrameViews:
         if first_overview:
             answer.update(total_sections=rows[0]['total'] if rows else 0,
                           has_notes=self._research_home_has_notes(db, actor, page, params))
-        return _bounded_page(answer, rows, limit, project, lambda row: [row['first_ms'], row['name']])
+        return _bounded_page(answer, rows, limit, project, lambda row: [row['first_ms'], row['name']],
+                             pack=lambda result: _pack_discussion_marks(result, 'name', *fixed_tabs))
 
     def _research_home_has_notes(self, db, actor, page, params):
         saved = self._readable_wiki_note(db, page, self._actor_kind(db, actor)) if page['notes_page_id'] else None
