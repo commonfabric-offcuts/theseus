@@ -38,10 +38,17 @@
    `viewport_webkit_browsers` paths in the landing configuration when
    the machine uses a separate browser installation. The existing
    release-check browser defaults apply when these paths are omitted.
-   The final ordinary preflight checks the
-   offer against the current reading and holds. A changed live base needs a new carry and
-   comparison. Development checks enter through
+   Ordinary preflight reads the landing PR's draft state from GitHub and
+   refuses a draft before backup or rehearsal. Run the `gh pr ready` command
+   printed for that PR, then rerun preflight. The final ordinary preflight
+   also checks the offer against the current reading and holds. A changed
+   live base needs a new carry and comparison. Development checks enter through
    `tools/lane_lock.py run --label LABEL -- COMMAND`.
+   Release-train comparisons and local judged replays use `run --priority`.
+   They get the next available test slots ahead of ordinary waiters. The
+   three-slot limit stays in place, active runs finish, and landings take
+   precedence over both kinds of waiter. A waiting comparison keeps its
+   priority across a landing and gives back any slot it tried to claim.
    Immediately before a deploy that restarts the runner, the kit waits up
    to 120 seconds for other hosted seats' turns to finish. It uses the
    configured landing seat and the turn identities in the runner log.
@@ -132,8 +139,9 @@ When the individual comparisons were already recorded, `compare` without
 In either case the approved sources must still be current to record a group.
 The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to
-publish the bound detached command. The ordinary worker repeats the checks
-for the chosen group. It waits for any known runner boundary before asking
+publish the bound detached command once the group PR is ready for review.
+The ordinary worker repeats the checks for the chosen group. It waits
+for any known runner boundary before asking
 Core to admit the exact group to merge. A missed cutoff at that decision
 leaves the release branch on the predecessor and the ready fix available.
 Once GitHub merges under that admission, the worker transfers both approvals

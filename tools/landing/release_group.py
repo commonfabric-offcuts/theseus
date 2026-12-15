@@ -691,7 +691,7 @@ def compare_selected(settings, folder, receipts, spec):
 
 
 def lane_command(label, tool, *args):
-    return [sys.executable, "-I", str(KIT.parent / "lane_lock.py"), "run", "--label", label, "--",
+    return [sys.executable, "-I", str(KIT.parent / "lane_lock.py"), "run", "--priority", "--label", label, "--",
             sys.executable, "-I", str(KIT / tool), *map(str, args)]
 
 
@@ -774,7 +774,7 @@ def _probe_admission(label, seat=None):
     if seat and not previous_seat:
         os.environ["THESEUS_LANE_SEAT"] = seat
     try:
-        slot, running = lane_lock.admit(directory, label, lane_lock.SLOTS, waits)
+        slot, running = lane_lock.admit(directory, label, lane_lock.SLOTS, waits, priority=True)
     finally:
         if seat and not previous_seat:
             os.environ.pop("THESEUS_LANE_SEAT", None)
@@ -984,7 +984,7 @@ def _parse_pipeline_trailer(repo, merge_body_path):
 
 
 def _require_group_pr(settings, spec):
-    """Require an OPEN pull request on the release branch bound to the exact candidate commit."""
+    """Require a ready, open pull request bound to the exact candidate commit."""
     pr_number = spec.get("pr")
     if type(pr_number) is not int or pr_number < 1:
         raise Refused("The group specification must name an open pull request bound to this exact commit before offering")
@@ -994,7 +994,7 @@ def _require_group_pr(settings, spec):
         raise Refused("Landing config must name repo and release_branch before sending a group offer")
     pr = json.loads(github_commands.read_command([
         "gh", "pr", "view", str(pr_number), "--repo", repo_slug, "--json",
-        "number,state,headRefOid,baseRefName,baseRefOid",
+        "number,state,headRefOid,baseRefName,baseRefOid,isDraft",
     ]))
     if (pr.get("number"), pr.get("state"), pr.get("headRefOid"), pr.get("baseRefName")) != (
             pr_number, "OPEN", spec["source"], branch):
@@ -1006,6 +1006,9 @@ def _require_group_pr(settings, spec):
         raise Refused(
             f"Pull request #{pr_number} targets base {pr.get('baseRefOid')}, expected {spec['base']}"
         )
+    refusal = github_commands.pr_readiness_refusal(pr, number=pr_number, repo=repo_slug)
+    if refusal:
+        raise Refused(refusal)
     return pr
 
 

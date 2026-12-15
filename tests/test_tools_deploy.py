@@ -102,6 +102,9 @@ class DeployCase(unittest.TestCase):
     def records(self):
         return sorted(path.stem for path in self.evidence.glob("*.json"))
 
+    def evidence_of(self, name):
+        return json.loads((self.evidence / (name + ".json")).read_text())
+
     def complete_measurements(self, record):
         """Read the real sidecar, its identity and exact compact projection."""
         path = self.evidence.resolve() / ("release-%d-measurements.json" % record["release"])
@@ -1638,10 +1641,6 @@ class DeployRefusesJudgedTree(KnownRedsFiles, DeployCase):
     def ran_on(self, commit, **written):
         self.summary.write_text(json.dumps(dict(summary(commit=commit), **written)))
 
-    def evidence_of(self, name):
-        # The known reds' own reader of a step's evidence, whose read tools/ci-input-reads.json already declares.
-        return DeployRefusesKnownReds.evidence_of(self, name)
-
     def refused_before_anything(self, host, words, **release):
         refusal = self.refused(host, sha=self.merged, **release)
         self.assertIn("the release check has not passed for %s: the release check ran on " % self.merged, refusal)
@@ -1820,9 +1819,6 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         """A fresh instance, evidence and files for the next subtest."""
         self.tearDown()
         self.setUp()
-
-    def evidence_of(self, name):
-        return json.loads((self.evidence / (name + ".json")).read_text())
 
     def refused_known(self, host, words, dry=False):
         """Refused at the release-check step, naming words, with nothing but the live HEAD read and nothing stopped."""
@@ -3057,6 +3053,18 @@ class OutcomeChecksConfig(DeployCase):
         self.assertEqual((config.outcome, config.reporter_profile), ("building-theseus", self.instance / "agent-b.profile.json"))
         self.assertIsNone(self.config.outcome, "without the keys the deploy measures no outcome")
 
+    def test_speed_load_wait_config_is_optional_and_finite(self):
+        self.assertEqual((self.config.speed_load_ceiling, self.config.speed_load_wait_seconds), (15, 1200))
+        self.config_path.write_text(json.dumps(dict(self.raw, speed_load_ceiling=12.5, speed_load_wait_seconds=0)))
+        config = deploy.load_config(self.config_path)
+        self.assertEqual((config.speed_load_ceiling, config.speed_load_wait_seconds), (12.5, 0))
+        for key in ("speed_load_ceiling", "speed_load_wait_seconds"):
+            for value in (-1, True, "15", float("inf"), float("nan")):
+                with self.subTest(key=key, value=value):
+                    self.config_path.write_text(json.dumps(dict(self.raw, **{key: value})))
+                    with self.assertRaisesRegex(deploy.Refused, key):
+                        deploy.load_config(self.config_path)
+
 
 class OutcomeChecksBeforeAnythingStops(DeployCase):
     """02-checks and 02-worse (items 12, 104): the candidate's readings beside the live release's, read through the live CLI."""
@@ -3068,6 +3076,9 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.config_path.write_text(json.dumps(dict(self.raw, outcome="building-theseus", reporter_profile="agent-b.profile.json")))
         self.config = deploy.load_config(self.config_path)
         self.summary.write_text(json.dumps(counted()))
+        host_load = mock.patch.object(deploy.release_speed.os, "getloadavg", return_value=(10, 11, 12))
+        host_load.start()
+        self.addCleanup(host_load.stop)
 
     def checks_read(self, host):
         return [argv for argv in host.calls if "checks" in argv and "--live" in argv]
@@ -3098,10 +3109,20 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         view = dict(live_view(), checks=[timing, other], readings={})
         host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
         self.evidence.mkdir()
+        samples = [(12, 17, 18), (19, 20, 21), (22, 23, 24), (13, 26, 27), (11, 26, 27)]
+        clock = [0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
         with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
                 mock.patch.object(deploy.release_speed, "measure", side_effect=[first, replay]) as measure, \
+                mock.patch.object(deploy.release_speed.os, "getloadavg", side_effect=samples), \
+                mock.patch.object(deploy.release_speed, "monotonic", side_effect=lambda: clock[0]), \
+                mock.patch.object(deploy.release_speed, "sleep", side_effect=advance) as sleep, \
                 mock.patch.object(deploy, "run", host):
             self.planned(host)
+        sleep.assert_called_once_with(5)
         self.assertEqual(measure.call_count, 2)
         first_dir, replay_dir = [call.args[3] for call in measure.call_args_list]
         self.assertEqual(replay_dir, first_dir / "confirmation")
@@ -3114,6 +3135,180 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.assertEqual(first_reading["detail"]["live_replay_runs"], values)
         self.assertIn("Live first 100, 110, 120 · Live replay 100, 110, 120", first_reading["words"])
         self.assertEqual(comparison["run"]["base"]["readings"][0]["detail"]["replay_runs"], values)
+        speed = self.evidence_of("02-speed")
+        loads = {"initial": {"before": [12, 17, 18], "after": [19, 20, 21]},
+                 "wait": {"status": "settled", "ceiling": 15, "budget_seconds": 1200,
+                          "waited_ms": 5000, "last_load": [13, 26, 27]},
+                 "confirmation": {"before": [13, 26, 27], "after": [11, 26, 27]}}
+        self.assertEqual(speed["gate"]["host_load"], loads)
+        self.assertEqual(first_reading["detail"]["host_load"], loads)
+        self.assertIn(speed["diagnostic"], first_reading["words"])
+        self.assertEqual(speed["diagnostic"].splitlines(), [speed["diagnostic"]])
+        self.assertIn("release speed " + speed["diagnostic"], self.printed.getvalue().splitlines())
+
+    def hard_speed_fixture(self, live, candidate):
+        check = next(check for check in speed_checks.definitions() if check["check_id"] == "speed-outcome-card")
+        view = dict(live_view(), checks=[check], readings={})
+        host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+        return check, host, self.pair({check["source"]: candidate}, {check["source"]: live})
+
+    def test_busy_host_waits_before_starting_the_initial_pair(self):
+        _, host, pair = self.hard_speed_fixture([226, 227, 228], [231, 232, 233])
+        self.config = self.config._replace(speed_load_ceiling=12, speed_load_wait_seconds=12)
+        busy, settled, after = (40.39, 20, 16), (12, 18, 16), (11.15, 17, 16)
+        clock = [0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        def measure_after_wait(*args, **kwargs):
+            self.assertEqual(clock[0], 10)
+            return pair
+
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                mock.patch.object(deploy.release_speed, "measure", side_effect=measure_after_wait) as measure, \
+                mock.patch.object(deploy.release_speed.os, "getloadavg", side_effect=[busy, OSError("one missed sample"), settled, after]), \
+                mock.patch.object(deploy.release_speed, "monotonic", side_effect=lambda: clock[0]), \
+                mock.patch.object(deploy.release_speed, "sleep", side_effect=advance):
+            self.planned(host)
+        measure.assert_called_once()
+        speed = self.evidence_of("02-speed")
+        loads = speed["gate"]["host_load"]
+        self.assertEqual(loads, {
+            "initial_wait": {"status": "settled", "waited_ms": 10000, "ceiling": 12, "budget_seconds": 12,
+                             "starting_load": list(busy), "last_load": list(settled)},
+            "initial": {"before": list(settled), "after": list(after)},
+        })
+        comparison = self.evidence_of("02-checks")
+        self.assertEqual(comparison["worse"], [])
+        self.assertEqual(comparison["run"]["readings"][0]["detail"]["host_load"], loads)
+        self.assertIn("initial wait 10s", speed["diagnostic"])
+        self.assertIn(speed["diagnostic"], comparison["run"]["readings"][0]["words"])
+
+    def test_hot_finish_or_shared_hard_limit_waits_and_confirms_once(self):
+        self.config = self.config._replace(speed_load_ceiling=12, speed_load_wait_seconds=20)
+        initial = (12, 51, 60)
+        busy, settled, after = (90, 91, 92), (12, 50, 60), (9, 44, 56)
+        for live, initial_after in (([226, 227, 228], busy), ([243, 244, 245], initial)):
+            with self.subTest(live=live):
+                check, host, first = self.hard_speed_fixture(live, [244, 245, 246])
+                calm = {check["source"]: [220, 221, 222]}
+                replay = self.pair(calm, calm)
+                clock = [0]
+
+                def advance(seconds):
+                    clock[0] += seconds
+
+                samples = [initial, initial_after, busy, OSError("one missed sample"), settled, after]
+                with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                        mock.patch.object(deploy.release_speed, "measure", side_effect=[first, replay]) as measure, \
+                        mock.patch.object(deploy.release_speed.os, "getloadavg", side_effect=samples), \
+                        mock.patch.object(deploy.release_speed, "monotonic", side_effect=lambda: clock[0]), \
+                        mock.patch.object(deploy.release_speed, "sleep", side_effect=advance) as sleep:
+                    self.planned(host)
+                self.assertEqual(sleep.call_args_list, [mock.call(5), mock.call(5)])
+                self.assertEqual(measure.call_count, 2)
+                loads = self.evidence_of("02-speed")["gate"]["host_load"]
+                self.assertEqual(loads["wait"], {"status": "settled", "waited_ms": 10000, "ceiling": 12,
+                                                "budget_seconds": 20, "last_load": list(settled)})
+                self.assertEqual(loads["confirmation"], {"before": list(settled), "after": list(after)})
+                comparison = self.evidence_of("02-checks")
+                self.assertEqual(comparison["worse"], [])
+                self.assertEqual(comparison["run"]["readings"][0]["detail"]["host_load"], loads)
+
+    def test_initial_load_timeout_refuses_before_measuring_or_recording_a_hold(self):
+        _, host, _ = self.hard_speed_fixture([226, 227, 228], [244, 245, 246])
+        self.config = self.config._replace(speed_load_wait_seconds=7)
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                mock.patch.object(deploy.release_speed, "measure") as measure, \
+                mock.patch.object(deploy.release_speed.os, "getloadavg",
+                                  side_effect=[(91, 92, 93), OSError("first miss"), OSError("last miss")]), \
+                mock.patch.object(deploy.release_speed, "monotonic", side_effect=[0, 0, 5, 7]), \
+                mock.patch.object(deploy.release_speed, "sleep") as sleep:
+            self.assertIn("host did not settle before the initial timing measurement", self.refused(host))
+        measure.assert_not_called()
+        self.assertEqual(sleep.call_args_list, [mock.call(5), mock.call(2)])
+        speed = self.evidence_of("02-speed")
+        self.assertEqual(speed["host_load"], {"initial_wait": {
+            "status": "timed-out", "waited_ms": 7000, "ceiling": 15, "budget_seconds": 7,
+            "starting_load": [91, 92, 93], "last_load": [91, 92, 93],
+        }})
+        self.assertIn("initial wait 7s", speed["diagnostic"])
+        self.assertEqual(self.kills, [])
+        self.assertEqual(host.recorded_runs, [])
+        self.assertFalse((self.evidence / "02-checks.json").exists())
+
+    def test_confirmation_load_timeout_refuses_before_recording_a_candidate_hold(self):
+        _, host, pair = self.hard_speed_fixture([243, 244, 245], [244, 245, 246])
+        self.config = self.config._replace(speed_load_wait_seconds=7)
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=pair) as measure, \
+                mock.patch.object(deploy.release_speed.os, "getloadavg",
+                                  side_effect=[(10, 11, 12), (91, 92, 93), (91, 92, 93),
+                                               OSError("one missed sample"), (90, 92, 93)]), \
+                mock.patch.object(deploy.release_speed, "monotonic", side_effect=[0, 0, 5, 7]), \
+                mock.patch.object(deploy.release_speed, "sleep") as sleep:
+            self.assertIn("host did not settle", self.refused(host))
+        measure.assert_called_once()
+        self.assertEqual(sleep.call_args_list, [mock.call(5), mock.call(2)])
+        speed = self.evidence_of("02-speed")
+        self.assertFalse(speed["gate"]["replayed"])
+        self.assertEqual(speed["gate"]["host_load"]["wait"], {"status": "timed-out", "waited_ms": 7000,
+                         "ceiling": 15, "budget_seconds": 7, "last_load": [90, 92, 93]})
+        self.assertEqual(self.kills, [])
+        self.assertEqual(host.recorded_runs, [])
+        self.assertFalse((self.evidence / "02-checks.json").exists())
+
+    def test_still_slow_confirmation_and_candidate_only_breach_hold(self):
+        for live, loads, waits in (
+            ([243, 244, 245], [(12, 50, 60)] * 2 + [(90, 90, 90)] + [(12, 50, 60)] * 2, True),
+            ([220, 221, 222], [(12, 50, 60)] * 4, False),
+        ):
+            with self.subTest(live=live):
+                _, host, pair = self.hard_speed_fixture(live, [244, 245, 246])
+                with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                        mock.patch.object(deploy.release_speed, "measure", return_value=pair) as measure, \
+                        mock.patch.object(deploy.release_speed.os, "getloadavg", side_effect=loads), \
+                        mock.patch.object(deploy.release_speed, "sleep") as sleep:
+                    self.assertIn("245 ms exceeds the hard limit of 237.5 ms", self.refused(host))
+                self.assertEqual(sleep.call_args_list, [mock.call(5)] if waits else [])
+                self.assertEqual(measure.call_count, 2)
+                self.assertEqual(self.kills, [])
+                speed = self.evidence_of("02-speed")
+                self.assertEqual("wait" in speed["gate"]["host_load"], waits)
+
+    def test_unavailable_load_keeps_the_ordinary_confirmation(self):
+        _, host, pair = self.hard_speed_fixture([243, 244, 245], [244, 245, 246])
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=pair) as measure, \
+                mock.patch.object(deploy.release_speed.os, "getloadavg", side_effect=OSError("unsupported")), \
+                mock.patch.object(deploy.release_speed, "sleep") as sleep:
+            self.assertIn("245 ms exceeds the hard limit of 237.5 ms", self.refused(host))
+        sleep.assert_not_called()
+        self.assertEqual(measure.call_count, 2)
+        speed = self.evidence_of("02-speed")
+        loads = speed["gate"]["host_load"]
+        self.assertEqual(loads["initial"], {"before": None, "after": None})
+        self.assertEqual(loads["confirmation"], {"before": None, "after": None})
+        self.assertEqual(loads["wait"]["status"], "unavailable")
+        self.assertIn("initial unavailable → unavailable", speed["diagnostic"])
+
+    def test_different_hard_limits_on_each_side_confirm_immediately(self):
+        outcome, window = [next(check for check in speed_checks.definitions() if check["check_id"] == check_id)
+                           for check_id in ("speed-outcome-card", "speed-window-card")]
+        fast, slow = [220, 221, 222], [244, 245, 246]
+        pair = self.pair({outcome["source"]: slow, window["source"]: fast},
+                         {outcome["source"]: fast, window["source"]: slow})
+        view = dict(live_view(), checks=[outcome, window], readings={})
+        host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=pair) as measure, \
+                mock.patch.object(deploy.release_speed.os, "getloadavg", return_value=(11, 12, 13)), \
+                mock.patch.object(deploy.release_speed, "sleep") as sleep:
+            self.assertIn("245 ms exceeds the hard limit of 237.5 ms", self.refused(host))
+        self.assertEqual(measure.call_count, 2)
+        sleep.assert_not_called()
+        self.assertNotIn("wait", self.evidence_of("02-speed")["gate"]["host_load"])
 
     def test_release_speed_allows_matching_runtime_trees_and_records_why(self):
         timing = speed_checks.definitions()[0]
@@ -3167,9 +3362,30 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         view = dict(live_view(), checks=[timing], readings={})
         self.evidence.mkdir()
         with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
-                mock.patch.object(deploy.release_speed, "measure", side_effect=[first, replay]):
+                mock.patch.object(deploy.release_speed, "measure", side_effect=[first, replay]), \
+                mock.patch.object(deploy.release_speed.os, "getloadavg", side_effect=[
+                    (12, 13, 14), (11, 12, 13), (10, 11, 12), (9, 10, 11)]):
             with self.assertRaisesRegex(deploy.Refused, "different tools"):
                 deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
+        evidence = self.evidence_of("02-speed")
+        self.assertEqual(evidence["host_load"], {"initial": {"before": [12, 13, 14], "after": [11, 12, 13]},
+                         "confirmation": {"before": [10, 11, 12], "after": [9, 10, 11]}})
+        self.assertIn("confirmation 10.00/11.00/12.00 → 9.00/10.00/11.00", evidence["diagnostic"])
+
+    def test_speed_load_evidence_survives_when_live_moves_after_the_pair(self):
+        check = speed_checks.definitions()[0]
+        values = {check["source"]: [100, 110, 120]}
+        pair = self.pair(values, values)
+        self.evidence.mkdir()
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=pair), \
+                mock.patch.object(deploy.release_speed.os, "getloadavg", return_value=(10, 11, 12)), \
+                mock.patch.object(deploy, "run", return_value=subprocess.CompletedProcess([], 0, SHA + "\n", "")):
+            with self.assertRaisesRegex(deploy.Refused, "live checkout changed"):
+                deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, dict(live_view(), checks=[check]))
+        evidence = self.evidence_of("02-speed")
+        self.assertEqual(evidence["live"], HEAD)
+        self.assertEqual(evidence["gate"]["host_load"]["initial"], {"before": [10, 11, 12], "after": [10, 11, 12]})
 
     def test_a_speed_check_holds_a_train_before_anything_stops(self):
         check = speed_checks.definitions()[0]
