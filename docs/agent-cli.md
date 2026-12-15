@@ -874,6 +874,14 @@ Only active agents and people keep a reply path. A whisper cannot become a
 new topic. `dossier_moves {topic_id}` reads the old topic's paged pointers.
 Existing message ids resolve to their current topic through `source`.
 
+A move or Undo carries saved private replies to the destination for readers
+of either topic. It keeps each draft's identity and words, advances its
+revision, and notifies its writer. An occupied destination slot keeps both
+drafts in place. An old tab saving a moved draft's prior revision gets a
+revision conflict. A prepared reply still names its original destination.
+If its dossier has left that topic, the send is refused and the writer can
+recover the original words from Not sent.
+
 When a lift is available, the target view includes `new_topic` with the
 dossier's `title`, readable `messages` and `files` counts, `everyone`, and
 `followers` with `actor_id` and `reason`. Every source follower is selected

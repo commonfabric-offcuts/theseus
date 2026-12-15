@@ -268,6 +268,7 @@ class DossierMove:
         db.execute("DELETE FROM dossier_order WHERE topic_id=? AND root_id IN (%s)" % marks, [source["id"]] + ids)
         public_ids = {item["id"] for item in found if item["private_to"] is None} if omitted else set()
         self._move_deliveries(db, ids, destination, omitted, public_ids)
+        self._move_reply_drafts(db, source["id"], destination["id"], ids, before)
         db.execute("UPDATE ask_cover_links SET topic_id=? WHERE ask_id IN (%s)" % marks,
                    [destination["id"]] + ids)
         # Cover waits follow their messages in this same transaction. Their
