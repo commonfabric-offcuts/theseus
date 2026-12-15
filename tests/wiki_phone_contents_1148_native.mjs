@@ -94,7 +94,26 @@ try {
 
   const narrow = await open(320, true);
   const reply = 'A new project discussion reply while Contents is closed.';
-  await control({ method: 'wiki_frame_cli_reply', parent: discussion.result.message_id, body: reply });
+  const narrowTitle = narrow.frame.locator('.wiki-page-title');
+  const narrowUnread = narrow.rail.locator('.wiki-contents-toggle-unread');
+  const unreadRefresh = narrow.page.waitForResponse(async response => {
+    const request = response.request();
+    return new URL(request.url()).pathname === '/api/view' &&
+      request.postDataJSON().name === 'knowledge_wiki_contents' &&
+      (await response.json()).unread_counts?.[project.id] === 1;
+  });
+  const heldTitle = await narrowTitle.boundingBox();
+  await narrow.page.mouse.move(heldTitle.x + heldTitle.width / 2, heldTitle.y + heldTitle.height / 2);
+  await narrow.page.mouse.down();
+  try {
+    await control({ method: 'wiki_frame_cli_reply', parent: discussion.result.message_id, body: reply });
+    await (await unreadRefresh).finished();
+    await narrow.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await narrowUnread.isVisible(), false, 'unread waits while a press is held on the page');
+    assert.deepEqual(await narrowTitle.boundingBox(), heldTitle);
+  } finally {
+    await narrow.page.mouse.up();
+  }
   for (const phone of [{ page, rail }, narrow]) {
     const summary = phone.rail.getByRole('button', { name: /^Contents · 6/ });
     const unread = summary.locator('.discussion-unread');

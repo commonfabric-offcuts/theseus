@@ -1823,7 +1823,8 @@ export class WikiPageFrame {
       try {
         for await (const marks of readDiscussionMarks(read, 'knowledge_wiki_contents', { wiki_id: wikiId }, refs, batch)) {
           if (!this.active() || marks.answer.wiki.id !== wikiId) return;
-          const host = this.compactContents() ? this.rail : this.contentsList;
+          // The closed phone row can grow when an unread mark wraps above the page.
+          const host = this.compactContents() ? this.host : this.contentsList;
           this.paintDiscussionMarksAfterPress(host, () => this.active(), () => {
             this.contentsUnread = receiveDiscussionMarks(this.contentsUnread, marks.answer, marks.refs);
             this.paintContentsToggleUnread();
