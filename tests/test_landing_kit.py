@@ -443,17 +443,34 @@ class Landing(Seat):
             "from pathlib import Path\n"
             "combined = Path(os.environ['FIXTURE_FOLDER']) / 'fixture-combined'\n"
             "(combined.parent / 'board-command-ran').touch()\n"
+            "busy = {'error': {'code': 'DATABASE_BUSY', 'retryable': True}}\n"
+            "verb = sys.argv[4]\n"
+            "if os.environ.get('FIXTURE_BUSY_READS') and verb in ('releases', 'item', 'read'):\n"
+            "    first = combined.parent / ('busy-read-' + verb)\n"
+            "    if not first.exists():\n"
+            "        first.touch()\n"
+            "        print(json.dumps(busy))\n"
+            "        sys.exit(75)\n"
             "if 'releases' in sys.argv:\n"
             "    print(json.dumps({'items': [{'release': 1, 'commit': os.environ['FIXTURE_BASE']}]}))\n"
             "elif 'item' in sys.argv:\n"
             "    stage = 'checks' if combined.exists() else 'wait'\n"
-            "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}}, "
+            "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}, "
+            "'kind': 'piece', 'items': [1300]}, "
             "'release_merge_pending': bool(os.environ.get('FIXTURE_PENDING_GROUP')), "
             "'stage': {'stage_id': stage}}}))\n"
+            "elif verb == 'read':\n"
+            "    assert sys.argv[5:] == ['t', '--after', '6', '--limit', '1']\n"
+            "    print(json.dumps({'items': [{'id': 'm-carry', 'seq': 7, 'sent_ms': 1000, 'topic_id': 't', "
+            "'author_id': 'fable', 'body': os.environ['FIXTURE_HEAD']}]}))\n"
             "elif 'combine' in sys.argv:\n"
             "    combined.touch()\n"
             "else:\n"
             "    assert 'stage-note' in sys.argv\n"
+            "    note = combined.parent / 'stage-note-attempts'\n"
+            "    with note.open('a') as log: log.write('attempt\\n')\n"
+            "    print(json.dumps(busy))\n"
+            "    sys.exit(75)\n"
         )
         git(live, 'add', '.')
         git(live, 'commit', '-qm', 'Base')
@@ -665,6 +682,16 @@ class Landing(Seat):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('Confirm the admitted group merge before another landing can merge', blocked.stdout)
         self.assertFalse((folder / 'PRE-MERGE.json').exists())
+        self.env['FIXTURE_BUSY_READS'] = '1'
+        preview = self.run_kit('land.py', folder, '--preflight')
+        del self.env['FIXTURE_BUSY_READS']
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        self.assertTrue((folder / 'busy-read-releases').exists())
+        self.assertTrue((folder / 'busy-read-item').exists())
+        self.assertEqual(preview.stderr.count('Core read returned DATABASE_BUSY'), 2)
+        self.assertFalse((folder / 'stage-note-attempts').exists())
+        (folder / 'PRE-MERGE.json').unlink()
+        (folder / 'fixture-admission-called').unlink()
         for variable, value, reason in (
             ('FIXTURE_FREE', '40000000000', 'Backup disk guard'),
             ('FIXTURE_CHROME_MISSING', '1', 'Chrome for Testing is not executable'),
@@ -729,6 +756,8 @@ class Landing(Seat):
             module.write(
                 '\nimport json, os\nfrom pathlib import Path\n'
                 'def merge_pull(*args, **kwargs):\n'
+                '    _, _, carry_read = kwargs["before_merge"](1)\n'
+                '    assert carry_read["body"] == os.environ["FIXTURE_HEAD"]\n'
                 '    pre = Path(os.environ["FIXTURE_FOLDER"]) / "PRE-MERGE.json"\n'
                 '    return {"mergeCommit": {"oid": json.loads(pre.read_text())["candidate"]}}\n'
             )
@@ -740,10 +769,17 @@ class Landing(Seat):
             "print('fixture refresh refused', file=sys.stderr)\n"
             "sys.exit(7)\n"
         )
+        spec_path.write_text(json.dumps(dict(landing_spec, carry_read={'id': 'm-carry', 'topic': 't', 'seq': 7})))
+        self.env['FIXTURE_BUSY_READS'] = '1'
         launch = self.run_kit('land_detached.py', folder)
         self.assertEqual(launch.returncode, 0, launch.stdout + launch.stderr)
         log, = folder.glob('landing-*.log')
         self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0', log.read_text())
+        self.assertTrue((folder / 'busy-read-read').exists())
+        self.assertIn('Core read returned DATABASE_BUSY', log.read_text())
+        self.assertEqual((folder / 'stage-note-attempts').read_text(), 'attempt\n')
+        refusal = json.loads((folder / 'STAGE-NOTE-REFUSED.json').read_text())
+        self.assertIn('DATABASE_BUSY', refusal['error'])
         self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
         policy_at_deploy = json.loads((folder / 'fixture-deploy.json').read_text())
         self.assertEqual(policy_at_deploy['kind'], 'restart')

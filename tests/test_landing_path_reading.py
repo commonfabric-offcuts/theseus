@@ -518,6 +518,26 @@ class LandingPathReadingCase(unittest.TestCase):
                                      ("write", second["operation_id"])])
             self.assertEqual(second["args"]["observation"]["release_count"], 13)
 
+    def test_binding_and_view_retry_without_changing_binding_or_replaying_writes(self):
+        binding = {"instance_id": "i", "actor_id": "builder"}
+        busy = {"error": {"code": "DATABASE_BUSY", "retryable": True}}
+        view = {"instance_id": "i", "items": []}
+        settings = {"seat": "builder", "coordinator": ".", "work": "."}
+        with patch.object(tool.config, "cli", return_value=["bound-cli"]), \
+                patch("core_reads.time.sleep"), patch.object(tool, "_run", side_effect=[
+                    _answer(busy, 75), _answer({"v": 1, "binding": binding}),
+                    _answer(busy, 75), _answer(busy, 75), _answer(view), _answer(busy, 75),
+                ]) as cli:
+            recorder = tool.Recorder(settings)
+            self.assertEqual(recorder.view("releases", {"limit": 1}), view)
+            self.assertEqual(recorder._send(Path("saved.json"), "operation"), busy)
+        calls = cli.call_args_list
+        self.assertEqual([entry.args[0][1] for entry in calls], ["binding"] * 2 + ["view"] * 3 + ["command"])
+        self.assertEqual(calls[2], calls[3])
+        self.assertEqual(calls[3], calls[4])
+        self.assertEqual(json.loads(calls[2].args[1])["binding"], binding)
+        self.assertEqual(calls[5].args, (["bound-cli", "command", "saved.json"],))
+
     def test_release_refresh_rereads_only_visible_pieces_with_stale_readings(self):
         recorder = object.__new__(tool.Recorder)
         recorder.settings = {"workspace": "w", "clone": "/exact/clone"}
