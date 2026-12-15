@@ -729,6 +729,7 @@ export class StackFeed {
       kind === 'stack.level' && (args.level === 'folded' || args.level === 'head');
     const timing = folding ? timingCall(this, 'beginTiming', 'fold') : null;
     const queued = timingCall(timing, 'span', 'session_queue');
+    if (kind === 'stack.place') this.state.replyPlaces.delete(item.stack_position?.root_id ?? item.id);
     const shown = shownAct(kind, args, this.viewer, this.clock());
     const shows = [[item.id, shown], ...also];
     if (!quiet && !QUIET.has(kind)) for (const [id] of shows) this.acted(id);
@@ -1280,11 +1281,11 @@ export class StackFeed {
         [...this.doubts.values()].some(({ item }) => roots.includes(item.id)))
       return { reason: 'A dossier change is still saving' };
     const load = { reason: 'Open it in the feed to move it.' };
-    if (rows.some(row => row.kept)) {
+    if (rows.some(row => row.kept) || this.state.replyPlaces.size) {
       if (rows.some(row => !Number.isFinite(row.placement?.order_key) ||
           !row.kept && (!this.dossierInFeed(row.root_id) || !drawn(this.list, row.root_id)))) return load;
-      // The Dock keeps closed rows in the same underlying personal order as
-      // the feed. Use its ranks when the feed cannot represent the pair.
+      // The Dock can use saved ranks when the feed is holding a different
+      // order or the pair includes a closed dossier. Verify those ranks by name.
       const stacks = rows.map(row => ({ id: row.root_id, orderKey: row.placement.order_key }));
       if (way === 'up') stacks.reverse();
       const changes = moveOf(stacks, stacks.findIndex(stack => stack.id === picked.root_id), way);
@@ -1304,7 +1305,7 @@ export class StackFeed {
     if (!changes) return { reason: 'These positions cannot be reordered' };
     const stacks = changes.map(change => side.stacks.find(stack => stack.id === change.id));
     return { changes, heads: stacks.map(stack => this.placeOn(stack)),
-      before: stacks.map(stack => stack.orderKey ?? stack.placed) };
+      before: stacks.map(stack => positionOf(stack)?.order_key ?? stack.orderKey ?? stack.placed) };
   }
 
   async moveFromRail(plan, way) {
@@ -1342,7 +1343,10 @@ export class StackFeed {
     const side = this.sideOf(found), changes = moveOf(side.stacks, side.index, way);
     if (!changes) { this.say(way === 'up' ? 'Already at the top' : 'Already at the bottom'); return; }
     const heads = changes.map(change => this.placeOn(side.stacks.find(stack => stack.id === change.id)));
-    const before = changes.map(change => { const stack = side.stacks.find(each => each.id === change.id); return stack.orderKey ?? stack.placed; });
+    const before = changes.map(change => {
+      const stack = side.stacks.find(each => each.id === change.id);
+      return positionOf(stack)?.order_key ?? stack.orderKey ?? stack.placed;
+    });
     changes.forEach((change, index) => this.act('stack.place', heads[index], { key: change.key }));
     this.remember(() => {
       heads.forEach((item, index) => this.act('stack.place', item, { key: before[index] }));
