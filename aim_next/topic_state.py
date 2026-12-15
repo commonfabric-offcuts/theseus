@@ -18,7 +18,7 @@ lives while either reason holds; its order time is the state's time while
 it is said, else the ask's.
 """
 
-from .contract import LIMITS, READABLE, Refusal, organises, _body, _identifier, _prefix, _revision
+from .contract import LIMITS, READABLE, Refusal, organises, _body, _identifier, _json, _prefix, _revision
 from .delivery import _now_ms
 from .for_you_checks import pending_checks
 from .whispers import VISIBLE, redact_topic
@@ -398,7 +398,7 @@ class TopicState:
         return newly
 
     def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None,
-                           skip_settled=False, with_revision=False):
+                           skip_settled=False, with_revision=False, authors=None):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -423,8 +423,10 @@ class TopicState:
             "FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
             "CROSS JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
             "WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq>:after AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE
-            + (" AND m.author_id=:author" if author is not None else "") + settled
-            + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "after": after, "author": author})
+            + (" AND m.author_id=:author" if author is not None else "")
+            + (" AND m.author_id IN (SELECT value FROM json_each(:authors))" if authors is not None else "") + settled
+            + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "after": after, "author": author,
+                                  "authors": _json(authors)})
         for row in rows:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):
                 yield row
