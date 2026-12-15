@@ -5151,7 +5151,7 @@ function openTopicPillMenu(name) {
   }
   if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy',
     act: go(() => copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED))) });
-  if (panel.manage && id !== bootstrap.actor) {
+  if (id !== bootstrap.actor && (visiting ? panel.mayAdd : panel.manage)) {
     const settled = () => {
       const fallback = name.getClientRects().length ? name : bar.more?.getClientRects().length ? bar.more : bar.feedTab;
       fallback?.focus({ preventScroll: true });
@@ -9618,8 +9618,11 @@ async function initialize() {
       place: (pills, chips, people, add) => desktopTopicBar?.place(pills, chips, people,
         dossierPaging ? dossierPaging.agentAttention ?? null : {}, add) },
     visiting: topicVisitingAgents,
-    candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
+    candidates: () => outcomeMembers
+      ? outcomeMembers.filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id }))
+      : directoryPeople,
     topicAdd: {
+      hasTeam: () => outcomeMembers !== null,
       title: () => $('workspace-name').textContent,
       showAll: opener => run(() => showTopicAgents({ opener, outside: true })),
       current: () => topic?.id === topicId && !retired && !topicUnavailable &&
@@ -10731,11 +10734,12 @@ function readyRails(workspaceId, handles = {}, options = {}) {
 function openSent(item) {
   return item.topic_readable ? openDestination({ kind: 'topic', id: item.topic.id }, item.topic.title) : openDestination({ kind: 'root' }, 'Outcomes');
 }
-// The topic's participants, which whoever organises its outcome and its creator
-// may change, and the names the composer offers.
+// The topic's participants and the names the composer offers. Readers may
+// add participants. The topic creator and outcome organisers may remove them.
 function paintParticipants(current, participants) {
   const people = participants.map(person => !person.seat_ended && actorSeatEnded(person.actor_id) ? { ...person, seat_ended: true } : person);
-  participantsPanel?.paint(people, current.kind !== 'conversation' && managesTopic(current, bootstrap.actor), current.version);
+  const mayAdd = canAddTopicParticipants(current);
+  participantsPanel?.paint(people, mayAdd && managesTopic(current, bootstrap.actor), current.version, mayAdd);
   topicAgents?.page?.paint();
   // The team's entries come first: they carry names, which participants do not.
   // A disabled person cannot be sent to, so they are not offered.
@@ -10769,13 +10773,17 @@ function actorSeatEnded(id) {
   return [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople]
     .some(person => (person.actor_id ?? person.id) === id && person.seat_ended);
 }
+function canAddTopicParticipants(current) {
+  return current.kind !== 'conversation' && Boolean(bootstrap.actor);
+}
 // Whether a message to name would reach them: they must be able to see the
 // topic. Unknown when the outcome's team could not be read.
 function recipientReach(name, topicId = topic?.id) {
   if (!topic || topicId !== topic.id || !views?.participants) return null;
-  const manage = topic.kind !== 'conversation' && managesTopic(topic, bootstrap.actor);
-  const add = manage ? () => setParticipation(name, true) : null;
   const panel = participantsPanel, present = panel?.presentPeople() ?? views.participants;
+  const add = canAddTopicParticipants(topic) ? () => {
+    if (panel === participantsPanel && topicId === topic?.id && panel?.topicAdd.current()) return setParticipation(name, true);
+  } : null;
   const known = [...present, ...outcomeMembers ?? []].find(person => person.actor_id === name);
   if (known?.enabled === false) return { reachable: false, disabled: true };
   if (present.some(person => person.actor_id === name)) return { reachable: true };
@@ -12421,7 +12429,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         state: () => ({
           people: participantsPanel?.presentPeople() ?? [],
           busy: participantsPanel?.busy,
-          manage: participantsPanel?.manage,
+          mayAdd: participantsPanel?.mayAdd,
           error: participantsPanel?.error,
         }),
         directory: () => directoryPeople,
