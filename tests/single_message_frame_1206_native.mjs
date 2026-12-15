@@ -179,6 +179,16 @@ try {
         }
         if (mode === '--neighbor') {
           const neighborText = card(recentNeighbor).locator('.message-preview .md-block').first();
+          const nearby = async () => ({
+            point: await position(neighborText),
+            layout: await stack(recentNeighbor).evaluate(node => {
+              const list = node.parentElement;
+              return { y: window.scrollY,
+                dividerTop: list.querySelector(':scope > .new-line')?.getBoundingClientRect().top,
+                padding: getComputedStyle(list).paddingTop,
+                order: [...list.querySelectorAll(':scope > .reply-stack')].map(row => row.dataset.stack) };
+            }),
+          });
           await text.evaluate(node => window.scrollBy({
             top: node.getBoundingClientRect().top - innerHeight + 18, behavior: 'instant',
           }));
@@ -186,14 +196,21 @@ try {
           const edge = await page.evaluate(() => innerHeight);
           const peeking = await position();
           assert.ok(peeking.y > edge - 24 && peeking.y < edge, JSON.stringify(peeking));
-          const before = await position(neighborText);
+          const before = await nearby();
           await post('The last ferry returns before five.', { sender: author ? secondReader : 'person', replyTo: opening });
           await page.locator(`${stackFor(opening)}[data-unframed=false]`).waitFor({ state: 'attached' });
-          const after = await position(neighborText);
-          assert.ok(Math.abs(after.y - before.y) <= 1, `Reading the nearby message moved. ${JSON.stringify({ before, after })}`);
+          const after = await nearby();
+          assert.ok(Math.abs(after.point.y - before.point.y) <= 1 && Math.abs(after.point.x - before.point.x) <= 1,
+            `A peeking reply shifted the reading position. ${JSON.stringify({ before, after })}`);
+          const line = before.layout.dividerTop;
+          if (line >= 0 && line < edge) {
+            assert.ok(Math.abs(after.layout.dividerTop - line) <= 1, 'Keep the visible New divider in place.');
+          }
+          assert.deepEqual(after.layout.order, before.layout.order);
+          assert.equal(after.layout.padding, before.layout.padding);
           assert.deepEqual(faults, []);
           report.push({ label, neighbor: true, before, after });
-          console.log(label, 'peeking dossier left the neighboring message still');
+          console.log(label, 'peeking dossier kept the feed order and reading anchor');
           continue;
         }
         const checkFrame = async (id, arrive, shown) => {
