@@ -707,6 +707,8 @@ The config is a JSON object. Paths for profiles and routes are relative to `inst
 | `outcome`, `reporter_profile` | optional, together: the outcome whose checks the deploy measures, and the profile of a member who is not its coordinator, who reads them, opens fix topics, writes the run and moves the release piece |
 | `backup_root` | optional absolute directory for the instance’s pre-merge and pre-deploy backup bundles. A path under `/Volumes` requires the named volume to be mounted. Defaults to `instance/backups`. |
 | `speed_seed_dir` | optional absolute path of an existing private directory for this instance on the SSD overflow volume. Enables retention and qualification of its routine release-speed seed. |
+| `speed_load_ceiling` | optional 1-minute host load ceiling for starting the first timing pair and waiting before confirmation. Defaults to 15. |
+| `speed_load_wait_seconds` | optional maximum wait for host load to reach that ceiling. A missing poll during a hot wait preserves the last known load and uses the same deadline. Defaults to 1200 seconds. |
 | `release_branch`, `repository` | optional; `release_branch` is the branch a verified new release fast-forwards on the live checkout's `origin` (such as `release/live73`); both keys are needed for `--train` and `tools/releases.py attach-judgment`: the branch trains merge into and GitHub's `owner/name` of the repository that branch, its runs and its checks are read from |
 
 An unknown or missing key is refused. Keep the live config beside the instance it describes, not in the repository.
@@ -782,6 +784,15 @@ apply even when the paired live reading is slower or the trees match.
 A timing over its limit triggers a confirmation run against that same
 fixed limit, and the release stops when the median of the candidate's first and
 confirmation samples together exceeds it.
+Each pair records the host's 1-, 5- and 15-minute load averages before and
+after measurement in `02-speed.json`. Deploy waits for host load to reach the
+configured ceiling before starting a busy initial pair. If timing needs
+confirmation, it also waits when the initial pair finished above the ceiling
+or both sides exceeded the same hard timing limit. The record includes any
+wait and its last load reading. If either wait expires, deploy stops before
+changing Live or recording a candidate hold. When load readings are
+unavailable, deploy records that and measures as usual. Every measured sample
+still contributes according to the existing verdict rules.
 Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one

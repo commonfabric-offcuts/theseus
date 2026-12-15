@@ -295,6 +295,7 @@ class SpeedGateCase(unittest.TestCase):
                      base=dict(commit="base", tools={"speed": "same"}, steps=[reading(22)]))
         replay = dict(first, steps=[reading(24)])
         with patch.object(release_speed, "measure", side_effect=[first, replay]) as measure, \
+                patch.object(release_speed.os, "getloadavg", return_value=(10, 11, 12)), \
                 patch.object(release_speed, "runtime_trees", return_value={"web": "same"}):
             result = release_speed.confirm(Path("."), "base", "candidate", Path("test-evidence"), [check])
         self.assertEqual(measure.call_count, 2)
