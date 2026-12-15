@@ -567,6 +567,8 @@ class HostedThread:
 
     def __init__(self, actor, config):
         self.actor, self.config = actor, config
+        self.connector_status = {}
+        self.reconciled_child = None
         self.id = config.destination["thread_id"]
         self.home = config.destination["codex_home"]
         self.bridge = None
@@ -628,6 +630,7 @@ class Host:
         self.replacing = None
         self.current = None
         self.stopping = False
+        self.verifying_transition = False
         self.inputs_closed = False
         self.stop_started = None
 
@@ -861,7 +864,7 @@ class Host:
             return self._settle(work, "unavailable", None, "child_exited")
         child.request(method, params, handler)
 
-    def _verify_mcp(self, request, thread_id, servers, ready, failed):
+    def _verify_mcp(self, request, thread_id, servers, ready, failed, observe=None):
         checks = iter(mcp_status_checks(thread_id, servers))
 
         def advance():
@@ -875,6 +878,8 @@ class Host:
                     return failed('child_exited')
                 if error is not None or not mcp_settings_applied(result, params, settings):
                     return failed('mcp_settings_not_applied')
+                if observe is not None:
+                    observe(params['serverName'], result['data'][0])
                 advance()
 
             request('mcpServerStatus/list', params, checked)
@@ -1499,14 +1504,23 @@ class Host:
         # End only reconciles native turn state. An unavailable connector must
         # not stop the operator from retiring a thread that can still resume.
         servers = None if thread.ending else config.mcp_servers
-        self._verify_mcp(child.request, thread.id, servers, ready, connectors_failed)
+        def observe(name, status):
+            tools = status.get('tools')
+            thread.connector_status[name] = (status.get('authStatus'), set(tools) if type(tools) is dict else set())
+
+        thread.connector_status.clear()
+        self._verify_mcp(child.request, thread.id, servers, ready, connectors_failed, observe)
 
     def _reconciled(self, child, thread, result, error):
         """Settle the rows a previous run left open from the thread's last turn (design §6.4)."""
         if error is GONE:
             return self._attach_failed(thread, "child_exited")
         resumed = thread.status
+        if self.verifying_transition and (error is not None or resumed not in ('idle', 'active')):
+            return self._attach_failed(thread, 'transition_native_unconfirmed')
         last = self._last_turn(thread, result) if error is None else None
+        if self.verifying_transition and resumed == 'active' and (last is None or last['status'] != 'inProgress'):
+            return self._attach_failed(thread, 'transition_native_unconfirmed')
         if thread.ending and (error is not None or resumed not in ('idle', 'active')
                 or resumed == 'active' and (last is None or last['status'] != 'inProgress')):
             return self._attach_failed(thread, 'end_native_unconfirmed')
@@ -1522,6 +1536,7 @@ class Host:
             elif not (live and last["id"] == turn_id):
                 self._end_turn(thread, turn_id, ORPHANED_IN_PROGRESS, None, observed=False)
         thread.attached, thread.attaching, thread.uncertain = True, False, False
+        thread.reconciled_child = child if error is None and resumed in ('idle', 'active') else None
         self._lifecycle_changed()
         self.log.write("resume", thread=thread.id, status=thread.status)
         waiters, thread.waiters = thread.waiters, []

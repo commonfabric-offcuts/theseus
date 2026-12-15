@@ -1,4 +1,5 @@
 from __future__ import annotations
+import ast
 import time
 import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
 from contextlib import ExitStack, nullcontext
@@ -27,6 +28,7 @@ SPEC = json.loads((OUT/'SPEC.json').read_text())
 WT = Path(SPEC['wt']); BASE = SPEC['base']; SOURCE = SPEC['source']; TREE = SPEC['tree']; PR = SPEC['pr']
 ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC.get('review')
 TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'); JUDGMENT = SPEC.get('judgment')
+EXECUTABLE_REVIEW = SPEC.get('codex_transition')
 PREFLIGHT = '--preflight' in sys.argv
 RECONCILE_GROUP = '--reconcile-group' in sys.argv
 GROUP_ORDINARY = 'source_piece_ids' in SPEC
@@ -40,6 +42,15 @@ group_offer = None
 def now(): return datetime.datetime.now().astimezone().isoformat()
 def save(name, data): (OUT/name).write_text(json.dumps(data, indent=2)+'\n')
 def git(*args): return run(['git', '-C', str(WT), *args]).strip()
+
+def codex_pin(revision):
+    path = 'aim_next/codex_broker.py'
+    if not git('ls-tree', revision, '--', path):
+        return None
+    tree = ast.parse(git('show', revision + ':' + path))
+    return next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == 'VERSION' for target in node.targets))
+
 def github_git(repo, *args):
     return github_commands.read_command(['git', '-C', str(repo), *args]).strip()
 
@@ -279,6 +290,15 @@ try:
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
          'fetch','--no-tags',str(WT),SOURCE])
     host_policy=deployment.runner_policy(deploy_config,SOURCE)
+    installed_source = (host_policy.get('source') or {}).get('revision', BASE)
+    if EXECUTABLE_REVIEW is not None and KIND != 'judged-first':
+        raise RuntimeError('A hosted executable transition requires a judged-first landing')
+    if callable(getattr(deployment, 'prepare_executable_transition', None)):
+        executable_transition = deployment.prepare_executable_transition(deploy_config, installed_source, SOURCE, EXECUTABLE_REVIEW)
+        if executable_transition is not None:
+            save('CODEX-TRANSITION-PREFLIGHT.json', executable_transition.evidence())
+    elif EXECUTABLE_REVIEW is not None or codex_pin(installed_source) != codex_pin(SOURCE):
+        raise RuntimeError('The pinned guard does not implement the reviewed Codex executable transition')
     # 987: the admission read before any boundary, merge or allocation; refuses a judged candidate while an ordinary approved head is unshipped.
     # The pre-merge admission reads the candidate's own commits for their Pipeline trailers; the carry's commits carry
     # none and the merge commit carries them, so the candidate admitted here is the exact merge this landing makes:
@@ -480,7 +500,9 @@ try:
         save('DEPLOY-START.json', deploy_start)
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
-        deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)
+        transition_options = {'executable_review': EXECUTABLE_REVIEW} if EXECUTABLE_REVIEW is not None else {}
+        deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',
+                          github=github, **transition_options)
         save('DEPLOY-END.json',{'at':now(),'exit':0,'release':RELEASE,'merge':merge});print('DEPLOY EXIT0',merge,flush=True)
     group_runner_hold.close()
     try:

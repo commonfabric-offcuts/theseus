@@ -6,6 +6,8 @@ import sqlite3
 import unittest
 from unittest import mock
 
+from aim_next.contract import Refusal
+
 import test_store as fixture
 
 
@@ -210,6 +212,49 @@ class HostedSeatCore(unittest.TestCase):
         self.assertEqual(self.sql("SELECT count(*) FROM deliveries WHERE recipient_id='release-scribe'"), [(1,)])
         original = self.add()
         self.assertEqual(original['result']['seat_request_id'], result['seat_request_id'])
+        self.assertEqual(self.sql('SELECT count(*) FROM messages'), [(1,)])
+
+    def test_executable_transition_keeps_the_original_plan_and_saved_thread(self):
+        self.added()
+        original, replacement = '/checked/old/codex', '/checked/new/codex'
+        plan = dict(self.plan(), codex_executable=original, config='/fixture/seat/route.json',
+                    model='gpt-6.2-sol', reasoning_effort='high')
+        with self.store.runner_guard('host') as guard, mock.patch.object(self, 'plan', return_value=plan):
+            token = self.store.acquire_runner(guard)['runner_token']
+            ready = self.to_stage(guard, token, 'ready')
+            saved = self.store.hosted_seat_executable_plans(original)
+            with self.assertRaises(Refusal) as running:
+                self.store.change_hosted_seat_executable(guard, original, replacement, saved)
+            self.assertEqual(running.exception.code, 'RUNNER_NOT_STOPPED')
+            self.store.stop_runner(guard, token)
+
+        self.command('workspace.hosted_seat_runtime_set', {'reasoning_effort': 'xhigh'},
+                     {'workspace_id': 'w1', 'seat_request_id': ready['id']},
+                     {'seat_revision': ready['version']}, 'owner')
+        with self.store.runner_guard('maintenance') as guard:
+            with self.assertRaises(Refusal) as stale:
+                self.store.change_hosted_seat_executable(guard, original, replacement, saved)
+            self.assertEqual(stale.exception.code, 'REVISION_CONFLICT')
+            saved = self.store.hosted_seat_executable_plans(original)
+            changed = self.store.change_hosted_seat_executable(guard, original, replacement, saved)
+        self.assertEqual(changed['plans'][0]['reasoning_effort'], 'xhigh')
+        self.assertEqual(json.loads(self.sql('SELECT plan FROM hosted_seats')[0][0]), plan)
+        self.assertEqual(self.store.hosted_seat_executable_plans(original), [])
+
+        with self.store.runner_guard('host') as guard:
+            token = self.store.acquire_runner(guard)['runner_token']
+            adopted = self.store.hosted_seat_route(guard, token, 0)['seat']
+            self.assertEqual(adopted['plan']['codex_executable'], replacement)
+            self.assertEqual(adopted['thread_id'], ready['thread_id'])
+            self.assertEqual(adopted['first_message_id'], ready['first_message_id'])
+            self.assertEqual(adopted['reasoning_effort'], 'xhigh')
+            self.store.stop_runner(guard, token)
+
+        with self.store.runner_guard('maintenance') as guard:
+            saved = self.store.hosted_seat_executable_plans(replacement)
+            restored = self.store.change_hosted_seat_executable(guard, replacement, original, saved)
+        self.assertEqual(restored['plans'][0]['thread_id'], ready['thread_id'])
+        self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key LIKE 'hosted_seat_executable.v1:%'"), [(0,)])
         self.assertEqual(self.sql('SELECT count(*) FROM messages'), [(1,)])
 
     def test_unadoptable_ready_route_is_refused_per_seat_and_retry_reuses_its_first_task(self):

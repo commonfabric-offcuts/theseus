@@ -3,6 +3,7 @@ from __future__ import annotations
 """An authorized invitation and its durable, fenced host work (1002)."""
 
 import json
+from pathlib import Path
 import re
 import uuid
 
@@ -69,6 +70,8 @@ SEAT_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra')
 TEMPLATE_KEY = 'hosted_seat_templates.v1'
 TEMPLATE_BYTES = 65536
 ROUTE_RESUME_KEY = 'hosted_seat_resume.v1'
+EXECUTABLE_KEY = 'hosted_seat_executable.v1:'
+EXECUTABLE_ACTIVATION_KEY = 'hosted_executable_activation.v1'
 STAGES = ('profile', 'thread', 'starting', 'persist', 'persisting', 'pin', 'route', 'delivery', 'ready')
 REASONS = frozenset(('host_not_configured', 'host_template_ambiguous', 'host_template_unavailable', 'host_template_requires_full',
     'profile_conflict', 'profile_write_failed', 'path_conflict', 'auth_missing', 'incompatible', 'spawn_failed',
@@ -124,7 +127,107 @@ def _record(row, *, private=False, role=True):
     return result
 
 
+def _runner_record(db, row):
+    seat = _record(row, private=True)
+    if seat['plan'] is not None:
+        selected = db.execute('SELECT value FROM metadata WHERE key=?', (EXECUTABLE_KEY + row['id'],)).fetchone()
+        if selected is not None:
+            seat['plan']['codex_executable'] = selected['value']
+    return seat
+
+
+def _executable_path(value):
+    if (not isinstance(value, str) or not Path(value).is_absolute() or
+            len(value) > 4096 or not value.isprintable() or str(Path(value)) != value):
+        raise Refusal('INVALID_ARGUMENT', 'Name an absolute hosted executable path')
+    return value
+
+
+def _executable_plans(db, executable):
+    result = []
+    rows = db.execute("SELECT s.*, m.value AS selected_executable FROM hosted_seats s "
+                      "LEFT JOIN metadata m ON m.key=?||s.id "
+                      "WHERE s.end_state IS NOT 'ended' AND s.plan IS NOT NULL ORDER BY s.id",
+                      (EXECUTABLE_KEY,))
+    for row in rows:
+        plan = json.loads(row['plan'])
+        original = _executable_path(plan['codex_executable'])
+        if executable is not None and (row['selected_executable'] or original) != executable:
+            continue
+        if row['state'] != 'ready' or row['end_state'] is not None:
+            raise Refusal('HOSTED_SEAT_BUSY', 'An affected hosted seat is still being prepared or ended')
+        result.append({'id': row['id'], 'version': row['version'], 'actor_id': row['agent_id'],
+                       'config': plan['config'], 'thread_id': row['thread_id'],
+                       'model': row['model'] or plan['model'],
+                       'reasoning_effort': row['reasoning_effort'] or plan['reasoning_effort'],
+                       'original_executable': original})
+    return result
+
+
 class HostedSeats:
+    def hosted_executable_activation(self, request_sha256):
+        if self._person_access is not None:
+            raise Refusal('FORBIDDEN', 'A hosted executable transition requires the local operator')
+        def read(db):
+            row = db.execute('SELECT value FROM metadata WHERE key=?', (EXECUTABLE_ACTIVATION_KEY,)).fetchone()
+            if row is not None:
+                activation = json.loads(row['value'])
+                if activation['request_sha256'] == request_sha256:
+                    return activation['owner']
+            return None
+        return self._passkey_read(read, noun='hosted executable activation')
+
+    def activate_hosted_executable(self, guard, token, request_sha256, owner):
+        if not isinstance(request_sha256, str) or not re.fullmatch('[0-9a-f]{64}', request_sha256):
+            raise RunnerError('INVALID_ARGUMENT', 'Name the exact hosted executable proof')
+
+        def action(db, now):
+            state = self._runner_state(db)
+            if (self._ownership(state, guard, token, now) != 'running' or
+                    owner != {'pid': state['runner_pid'], 'started_ms': state['runner_started_ms'],
+                              'version': state['version']}):
+                raise RunnerError('RUNNER_LEASE_LOST', 'The hosted executable proof belongs to another runner')
+            saved = _json(dict(request_sha256=request_sha256, owner=owner))
+            db.execute('INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                       (EXECUTABLE_ACTIVATION_KEY, saved))
+            return {'status': 'ok'}, True
+        return self._effect(guard, action, content_unchanged=True)
+
+    def hosted_seat_executable_plans(self, executable):
+        """Read the selected plans, or the full inventory for an explicit None."""
+        if executable is not None:
+            executable = _executable_path(executable)
+        if self._person_access is not None:
+            raise Refusal('FORBIDDEN', 'A hosted executable transition requires the local operator')
+        return self._passkey_read(lambda db: _executable_plans(db, executable), noun='hosted executable plans')
+
+    def change_hosted_seat_executable(self, guard, executable, replacement, expected, *, entire_inventory=False):
+        """Change effective plans as a batch under the stopped runner's guard."""
+        executable, replacement = _executable_path(executable), _executable_path(replacement)
+        if self._person_access is not None:
+            raise Refusal('FORBIDDEN', 'A hosted executable transition requires the local operator')
+        if executable == replacement or not isinstance(expected, list):
+            raise Refusal('INVALID_ARGUMENT', 'Give different executable paths and the read managed plans')
+
+        def action(db, now):
+            if self._runner_state(db)['state'] != 'stopped':
+                raise Refusal('RUNNER_NOT_STOPPED', 'The previous runner must stop cleanly before changing plans')
+            plans = _executable_plans(db, executable)
+            if (plans != expected or _executable_plans(db, replacement) or
+                    (entire_inventory and plans != _executable_plans(db, None))):
+                raise Refusal('REVISION_CONFLICT', 'The managed executable plans changed since preflight')
+            for entry in plans:
+                key = EXECUTABLE_KEY + entry['id']
+                if replacement == entry['original_executable']:
+                    db.execute('DELETE FROM metadata WHERE key=?', (key,))
+                else:
+                    db.execute('INSERT INTO metadata(key,value) VALUES (?,?) '
+                               'ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, replacement))
+                db.execute('UPDATE hosted_seats SET version=version+1 WHERE id=?', (entry['id'],))
+                self._seat_event(db, db.execute('SELECT * FROM hosted_seats WHERE id=?', (entry['id'],)).fetchone())
+            return {'status': 'changed', 'plans': _executable_plans(db, replacement)}, bool(plans)
+        return self._effect(guard, action)
+
     def _seat_publish_templates(self, db, token, options):
         """Publish safe settings inside the caller's owned transaction."""
         try:
@@ -473,7 +576,7 @@ class HostedSeats:
             if row is None:
                 return {'status': 'ok', 'seat': None}, False
             if row['state'] == 'preparing' and row['runner_token'] == token:
-                return {'status': 'ok', 'seat': _record(row, private=True)}, False
+                return {'status': 'ok', 'seat': _runner_record(db, row)}, False
             state, reason = 'preparing', None
             if row['stage'] in ('starting', 'persisting'):
                 state = 'refused'
@@ -484,7 +587,7 @@ class HostedSeats:
                        (state, reason, token, row['id']))
             row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (row['id'],)).fetchone()
             self._seat_event(db, row)
-            return {'status': 'ok', 'seat': _record(row, private=True)}, True
+            return {'status': 'ok', 'seat': _runner_record(db, row)}, True
         return self._effect(guard, action)
 
     def hosted_seat_step(self, guard, token, identity, version, stage, details=None):
@@ -512,8 +615,8 @@ class HostedSeats:
                                (_thread(details['thread_id']), identity))
                     row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (identity,)).fetchone()
                     self._seat_event(db, row)
-                    return {'status':'ok', 'seat':_record(row, private=True)}, True
-                return {'status':'ok', 'seat':_record(row, private=True)}, False
+                    return {'status':'ok', 'seat':_runner_record(db, row)}, True
+                return {'status':'ok', 'seat':_runner_record(db, row)}, False
             if row is None or row['runner_token'] != token or row['version'] != version or row['state'] != 'preparing':
                 raise RunnerError('REVISION_CONFLICT', 'The seat step or its owner changed')
             previous = row['stage']
@@ -564,7 +667,7 @@ class HostedSeats:
                        (state, previous if next_stage == 'refused' else next_stage, plan, thread, step_details.get('reason'), message, ready_seq, identity))
             row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (identity,)).fetchone()
             self._seat_event(db, row)
-            return {'status': 'ok', 'seat': _record(row, private=True)}, True
+            return {'status': 'ok', 'seat': _runner_record(db, row)}, True
         return self._effect(guard, action)
 
     def _seat_pin(self, db, row, plan, thread, now):
@@ -598,15 +701,15 @@ class HostedSeats:
                 db.execute('UPDATE hosted_seats SET thread_id=?,version=version+1 WHERE id=?', (thread, identity))
                 row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (identity,)).fetchone()
                 self._seat_event(db, row)
-                return {'status':'ok', 'seat':_record(row, private=True)}, True
+                return {'status':'ok', 'seat':_runner_record(db, row)}, True
             if (row is None or row['runner_token'] != token or row['stage'] != 'starting' or
                     row['state'] != 'refused' or row['reason'] != 'thread_start_uncertain' or
                     row['version'] != version + 1 or row['thread_id'] is not None):
-                return {'status': 'ok', 'seat': _record(row, private=True) if row else None}, False
+                return {'status': 'ok', 'seat': _runner_record(db, row) if row else None}, False
             db.execute('UPDATE hosted_seats SET thread_id=?,version=version+1 WHERE id=?', (thread, identity))
             row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (identity,)).fetchone()
             self._seat_event(db, row)
-            return {'status': 'ok', 'seat': _record(row, private=True)}, True
+            return {'status': 'ok', 'seat': _runner_record(db, row)}, True
         return self._effect(guard, action)
 
     def hosted_seat_route_refuse(self, guard, token, identity, version, reason='route_conflict', resume_generation=None):
@@ -620,13 +723,13 @@ class HostedSeats:
             row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (identity,)).fetchone()
             if row is not None and (row['end_state'] is not None or held_retirement(db, row['agent_id']) is not None
                                     or resume_generation is not None and resume_generation != self._seat_resume_generation(db)):
-                return {'status':'ok', 'seat':_record(row, private=True)}, False
+                return {'status':'ok', 'seat':_runner_record(db, row)}, False
             if row is None or row['version'] != version or row['state'] != 'ready':
                 raise RunnerError('REVISION_CONFLICT', 'The ready seat changed before route refusal')
             db.execute("UPDATE hosted_seats SET state='refused',stage='route',reason=?,version=version+1 WHERE id=?", (reason, identity))
             row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (identity,)).fetchone()
             self._seat_event(db, row)
-            return {'status': 'ok', 'seat': _record(row, private=True)}, True
+            return {'status': 'ok', 'seat': _runner_record(db, row)}, True
         return self._effect(guard, action)
 
     def _seat_first_delivery(self, db, row):
@@ -662,7 +765,7 @@ class HostedSeats:
                              "WHERE s.state='ready' AND s.end_state IS NULL AND s.ready_seq>? "
                              "AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.actor_id=s.agent_id) "
                              "ORDER BY s.ready_seq LIMIT 1", (after,)).fetchone()
-            return {'status': 'ok', 'seat': _record(row, private=True) if row else None,
+            return {'status': 'ok', 'seat': _runner_record(db, row) if row else None,
                     'resume_generation': self._seat_resume_generation(db)}, False
         return self._effect(guard, action)
 
@@ -694,7 +797,7 @@ class HostedSeats:
             rows = db.execute("SELECT * FROM hosted_seats WHERE end_state='ending' AND id>? ORDER BY id LIMIT 8", (after,)).fetchall()
             seats = []
             for row in rows:
-                seat = _record(row, private=True)
+                seat = _runner_record(db, row)
                 try:
                     proof = self._seat_drain_proof(db, row)
                     seat['end_pin'] = proof['pin']
@@ -729,7 +832,7 @@ class HostedSeats:
             if row is None:
                 raise RunnerError('NOT_FOUND', 'No such seat')
             def answer(retired, reason=None):
-                return {'status':'ok', 'seat':_record(row, private=True), 'retired':retired, 'reason':reason}
+                return {'status':'ok', 'seat':_runner_record(db, row), 'retired':retired, 'reason':reason}
             if row['end_state'] == 'ended':
                 return answer(True), False
             if row['end_state'] != 'ending' or row['version'] != version:
