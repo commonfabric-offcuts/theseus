@@ -144,6 +144,42 @@ class DossierLiftCase(ReaderCase):
         topic = self.lift(root)["topic_id"]
         self.assertEqual(self.sql("SELECT topic_id FROM messages WHERE id=?", (unsent,)), [(topic,)])
 
+    def test_edit_added_ask_selects_the_follower_after_ack(self):
+        self.crowd()
+        root = self.post("Plan the trip with @agent-a in mind")
+        self.settle("agent-a", "agent-b")
+        self.assertTrue(self.offer(root)["everyone"])
+        self.assertIsNone(self.reasons(root)["agent-a"])
+
+        self.committed(self.command(
+            "message.edit", {"body": "Plan the trip with @agent-a in mind. @agent-b can you check?", "asks": ["agent-b"]},
+            target={"message_id": root}, expected={"message_revision": 1},
+        ))
+        self.assertEqual(self.reasons(root)["agent-b"], "asked")
+        self.settle("agent-a", "agent-b")
+        self.assertFalse(self.offer(root)["everyone"])
+        self.assertEqual(self.reasons(root)["agent-b"], "asked")
+        self.assertIsNone(self.reasons(root)["agent-a"])
+        topic = self.lift(root, ["agent-b"])["topic_id"]
+        self.assertEqual(self.followers(topic), ["agent-b", "owner"])
+        added = self.source({"kind": "message", "id": root}, "agent-b")
+        self.assertEqual(added["added_edit_asks"], ["agent-b"])
+
+    def test_held_file_is_excluded_from_an_agents_lift_preview(self):
+        self.ready("held-file", "one.png")
+        self.ready("visible-file", "one.jpg", content_type="image/jpeg")
+        root = self.post("Plan", actor="agent-a")
+        held = self.post("Map under edit", reply_to=root, attachments=[{"id": "held-file"}])
+        self.post("Current map", reply_to=root, attachments=[{"id": "visible-file"}])
+        self.assertEqual(self.offer(root, "agent-a")["files"], 2)
+
+        self.committed(self.command("message.edit_open", {"holder": "fixture"}, target={"message_id": held}))
+        self.assertTrue(self.source({"kind": "message", "id": held}, "agent-a")["withheld"])
+        preview = self.offer(root, "agent-a")
+        self.assertEqual((preview["messages"], preview["files"]), (3, 1))
+        self.committed(self.command("message.edit_close", {"holder": "fixture"}, target={"message_id": held}))
+        self.assertEqual(self.offer(root, "agent-a")["files"], 2)
+
     def test_private_reply_does_not_choose_followers_or_change_hidden_counts(self):
         scout, keeper = self.crowd()
         root = self.post("Plan", actor="agent-a")

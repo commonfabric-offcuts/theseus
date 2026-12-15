@@ -7,6 +7,7 @@ import uuid
 
 from .contract import READABLE, Refusal, _identifier, _json, _page_size
 from .delivery import _now_ms
+from .message_edit import edit_ask_rows
 from .stacks import MEMBERS, StackRoots
 from .operation_records import committed_result
 from .reactions import answered_yes
@@ -139,6 +140,7 @@ def lift_people(db, actor, source, found):
                 named[who] = "asked"
             else:
                 named.setdefault(who, "told")
+    named.update((row["recipient_id"], "asked") for row in edit_ask_rows(db, sorted(public_ids)))
     unread = {row[0] for row in db.execute(
         "SELECT DISTINCT d.recipient_id FROM json_each(?) ids "
         "CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery "
@@ -419,19 +421,19 @@ class DossierMove:
             move_context={"workspace_id": source["workspace_id"], "root_id": root, "topic_id": source["id"], **fields})
         public_root = any(item["id"] == root and item["private_to"] is None for item in found)
         if len(found) <= MAX_MEMBERS and public_root:
-            seen = [item["id"] for item in found if visible(item, actor)]
-            count = db.execute(
-                "WITH readable AS MATERIALIZED ("
-                "SELECT m.attachments FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) AND "
-                + NOT_UNSENT + ") "
-                "SELECT (SELECT count(*) FROM readable), (SELECT count(*) FROM readable "
-                "CROSS JOIN json_each(readable.attachments) file WHERE NOT EXISTS ("
-                "SELECT 1 FROM attachment_removals r WHERE r.media_id=json_extract(file.value,'$.id')))",
-                (_json(seen),),
-            ).fetchone()
+            from .file_tags import file_carrier_pairs
+
+            readable = db.execute(
+                "SELECT m.id,m.attachments FROM json_each(:ids) dossier "
+                "CROSS JOIN messages m ON m.id=dossier.value WHERE " + VISIBLE,
+                {"ids": _json([item["id"] for item in found]), "actor": actor},
+            ).fetchall()
+            pairs = [(row["id"], attachment["id"])
+                     for row in readable for attachment in json.loads(row["attachments"])]
+            files = file_carrier_pairs(db, actor, pairs)
             answer["new_topic"] = {
                 "title": (self._act_value(db, root, "name", "") or {}).get("name"),
-                "messages": count[0], "files": count[1],
+                "messages": len(readable), "files": sum(pair in files for pair in pairs),
                 **lift_people(db, actor, source, found),
             }
         return answer
