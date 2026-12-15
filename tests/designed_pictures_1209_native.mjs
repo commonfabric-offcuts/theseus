@@ -153,8 +153,9 @@ try {
             }
             await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
           }
-          const words = design.locator('h3, [data-designed-words], .design-poster-word').first();
-          await words.click({ button: 'right' });
+          // Right-click the card edge. WebKit may select a word when the
+          // pointer is over selectable prose, which keeps the card menu closed.
+          await card.click({ button: 'right', position: { x: 6, y: 6 } });
           await page.getByRole('menuitem', { name: 'Open in Reader', exact: true }).press('Enter');
           await verify(page.locator('#reader[open] #source-body > .designed-card'), frame, 'reader', width);
         }
