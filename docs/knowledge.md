@@ -608,6 +608,9 @@ saves only `keeps` at the topic revision it read. The keeper picker uses
 It matches the indexed Wiki membership for each page across topics and
 outcomes. Every result checks the source outcome's current access.
 `knowledge_page` is a Wiki page search kind, separate from Notebook pages.
+In either Wiki scope, pages with an exact name match appear first. The
+comparison folds case and normalizes whitespace. Within each rank, result
+order stays newest-first. Continue with the cursor from the same Wiki search.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
 
