@@ -8,6 +8,7 @@ const count = value => value.toLocaleString();
 const pluralFacts = value => count(value) + (value === 1 ? ' fact' : ' facts');
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const states = { current: 'Current', superseded: 'Replaced', retired: 'Retired', wrong: 'Disputed' };
+const sourceLabels = { message: 'Message', page: 'Notebook page', file: 'File' };
 
 function httpUrl(words) {
   try {
@@ -312,6 +313,16 @@ export class TopicKnowledge {
           envelope: this.envelope, pendingActions: this.pendingActions },
         openWiki: (destination, id, requested) => this.openWiki(destination, id, false, requested),
         back: () => this.closeWiki(), discussion: this.discussion,
+        parentCurrent: () => this.active(),
+        onArchive: async () => {
+          if (this.wikiFrame === frame) this.closeWiki(false, true);
+          if (this.active()) await this.loadWikis();
+        },
+        onRestore: async wiki => {
+          if (!this.active()) return;
+          await this.loadWikis();
+          if (this.active()) await this.openWiki(wiki);
+        },
         proposals: { pressHold: this.pressHold, envelope: this.envelope, send: this.send, openSource: this.openSource, pendingActions: this.pendingActions,
           startWiki: this.wikiWriting && (source => this.newWiki(source)) },
         research: {
@@ -509,7 +520,7 @@ export class TopicKnowledge {
   addSources(host, sources = [], inline = false, topicId = null) {
     for (const source of sources) {
       if (inline && host.childElementCount) this.addSourceSeparator(host);
-      const label = source.label || source.ref;
+      const label = source.label || sourceLabels[source.kind] || source.ref;
       const url = source.kind === 'url' && httpUrl(source.ref);
       let chip;
       if (url) {

@@ -192,7 +192,7 @@ import { endPeopleSession, personAccount } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
-import { showLine, lineText } from './lines.mjs';
+import { showLine, showLineVisibility, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
@@ -228,6 +228,7 @@ const failed = error => { status(error); return null; };
 const run = action => { try { return Promise.resolve(action()).catch(failed); } catch (error) { return Promise.resolve(failed(error)); } };
 let healthLight = null, releaseToasts = null, offeredBuild = null;
 let api, bootstrap, journal, registry, reader, inline, cardReplies, topic, opening = 0, freshness, views, updateState, live = null, attention = null, topicState = null, waitingHost = null;
+let updatesLagging = false;
 let cardReplyRequest = 0;
 let localEffectVersion = 0;
 // The open page's outcome and its server-owned reply destination/coordinator.
@@ -5852,6 +5853,32 @@ function wikiTonightFollowUp(row, ordinal) {
   };
 }
 
+async function openWikiPageLink(topicId, wikiId, pageId) {
+  const landing = landingSerial, access = listAccessEpoch;
+  const current = () => landingSerial === landing && listAccessEpoch === access &&
+    topic?.id === topicId && !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
+  if (!current()) return false;
+  try {
+    const { read } = knowledgeControls(current);
+    const { wiki } = await read('knowledge_wiki', { wiki_id: wikiId });
+    if (!current()) return false;
+    if (wiki?.id !== wikiId || wiki.topic_id !== topicId) throw Error('This Wiki is unavailable here.');
+    // Check the requested page in the named Wiki before replacing a reading surface.
+    const { page } = await read('knowledge_wiki_sections', { wiki_id: wikiId, page_id: pageId, limit: 1 });
+    if (!current()) return false;
+    if (page?.id !== pageId) throw Error('This Wiki page is unavailable here.');
+    if (reader?.dialog.open) await reader.close('parent');
+    if (!current() || reader?.dialog.open) return false;
+    await showTopicKnowledge();
+    if (!current()) return false;
+    const frame = await topicKnowledge?.openWiki(wiki, pageId, false, current);
+    return Boolean(current() && frame?.active());
+  } catch (error) {
+    if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki page.');
+    return false;
+  }
+}
+
 async function openWikiTonight(wiki) {
   const current = () => topic?.id === wiki.topic_id && !retired && !topicUnavailable && !shell.peopleFenced;
   if (!current()) return;
@@ -8259,6 +8286,25 @@ function placeUpdateStatus(dialog) {
   repaintChoiceNotices(document);
   releaseToasts?.place();
 }
+function paintUpdateNotice() {
+  const state = updateState ?? { kind: 'current', message: '' };
+  const notice = $('updates-status');
+  const lagging = updatesLagging && ['current', 'defer', 'retry'].includes(state.kind);
+  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '' || state.unreached && Boolean(releaseToasts?.gap);
+  notice.toggleAttribute('data-lagging', lagging);
+  notice.toggleAttribute('data-unreached', lagging);
+  const words = lagging ? 'Still catching up. Updates will appear automatically.'
+    : state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
+    : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
+    : state.kind === 'forbidden' ? 'This topic is unavailable. Your private writing is kept. '
+    : state.kind === 'reconnect' ? 'Reconnecting to Theseus. Your writing is kept. '
+    : state.message + ' ';
+  const message = $('updates-message');
+  if (message.textContent !== words) message.textContent = words;
+  $('updates-retry').textContent = state.kind === 'reconnect' ? 'Reconnect' : state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
+  $('updates-retry').hidden = lagging || state.kind === 'manual';
+  showLineVisibility(notice, !quiet || lagging, { dismissible: !lagging });
+}
 function updateStatus(state) {
   if (state.kind === 'authority') {
     imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
@@ -8268,16 +8314,7 @@ function updateStatus(state) {
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
   updateState = state;
-  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '' || state.unreached && Boolean(releaseToasts?.gap);
-  $('updates-status').hidden = quiet;
-  $('updates-message').textContent = state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
-    : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
-    : state.kind === 'forbidden' ? 'This topic is unavailable. Your private writing is kept. '
-    : state.kind === 'reconnect' ? 'Reconnecting to Theseus. Your writing is kept. '
-    : state.message + ' ';
-  $('updates-retry').textContent = state.kind === 'reconnect' ? 'Reconnect' : state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
-  $('updates-retry').hidden = state.kind === 'manual';
-  finishPageNotice($('updates-status'));
+  paintUpdateNotice();
   // Updates that ran again may be retried after a later refusal.
   if (state.kind === 'current') {
     reconnectRetried = null;
@@ -8536,7 +8573,10 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
           ? [{ key: 'wiki_discussions', version: item.seq }] : []),
         ...views.keys(item),
       ];
-    }, refreshKeys, status: updateStatus, live,
+    }, refreshKeys, status: updateStatus, lagStatus: lagging => {
+      updatesLagging = lagging;
+      paintUpdateNotice();
+    }, live,
     authorityLost: (binding, failure) => {
       shell.fileChangesGap();
       return registry.parkAuthority(binding, failure.code);
@@ -10451,6 +10491,7 @@ async function initialize() {
       .read('knowledge_wiki', { wiki_id: route.choice });
     if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiTonight(wiki);
   });
+  if (route.wikiPage) run(() => openWikiPageLink(route.id, route.wiki, route.wikiPage));
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
@@ -10959,6 +11000,9 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     if (closeTopicKnowledge() === false) return false;
     return run(() => landOnTopicWait(target.message, landing));
   }
+  if (target.kind === 'topic' && target.id === topic?.id && views && target.wikiPage) {
+    return openWikiPageLink(target.id, target.wiki, target.wikiPage);
+  }
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
@@ -11034,15 +11078,17 @@ function updatedNotice(reload) {
 function recoverToast() {
   const build = shell.confirmedBuild;
   const newer = shell.build && build !== shell.build && build !== offeredBuild;
-  if (!releaseToasts.gap && !newer || shell.reloadHiddenBuild()) return;
+  const reconnecting = Boolean(releaseToasts.gap);
+  if (!reconnecting && !newer || shell.reloadHiddenBuild()) return;
   if (newer) {
     offeredBuild = build;
     void shell.prefetchBuild(build);
     updatedNotice(() => shell.leave());
   }
-  releaseToasts.recovered();
   // What failed while Theseus was away doesn't count toward a visible delay.
   if (freshness) freshness.failures = 0;
+  if (reconnecting) freshness?.restartLag();
+  releaseToasts.recovered();
   healthLight?.paint();
 }
 // painted hears the outcome rows after each read (the outcome page's "Also waiting on you" line).
