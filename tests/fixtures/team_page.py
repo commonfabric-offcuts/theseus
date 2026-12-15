@@ -194,8 +194,8 @@ class TeamPreview(TeamCase):
 
     def agent_card_messages(self):
         now = int(time.time() * 1000)
-        def ask(words, offset):
-            return self.post(words, ms=now + offset, actor="agent-a", intent="ask", addressees=["owner"],
+        def ask(words, offset, topic="t1"):
+            return self.post(words, ms=now + offset, actor="agent-a", topic=topic, intent="ask", addressees=["owner"],
                              ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
                                  "actor_id": "owner", "text": words, "options": ["Tonight", "Wait for morning"],
                                  "default": "Tonight", "reason": None,
@@ -211,7 +211,7 @@ class TeamPreview(TeamCase):
         self.committed(self.command("stack.cover", {"payload": {
             "kind": "preview", "message_id": preview, "text": "Review the draft proof",
         }}, {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
-        oldest = ask("Could you read the older note?", -5000)
+        oldest = ask("Could you read the older note?", -5000, "build-topic")
         permission = "May I take the release lock for 20 minutes?"
         other = self.post(permission, ms=now - 4000, actor="agent-a", topic="build-topic", intent="ask",
                           addressees=["owner"], go_ahead=True,

@@ -11540,7 +11540,7 @@ function agentCardMessageActions(workspace, current, topicId = null) {
     topicId, current, reply,
     openForYou: opener => run(async () => {
       const panel = await openForYouWindow({ teamWorkspace: workspace });
-      if (current() && opener.isConnected) return topicId ? panel?.openTopic(opener) : panel?.openOutcome(opener);
+      if (current() && opener.isConnected) return panel?.openOutcome(opener);
     }),
   };
 }

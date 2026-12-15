@@ -109,14 +109,14 @@ try {
   await press(more);
   await listed(ids.newest_ask).waitFor();
   await listed(ids.preview).waitFor();
-  assert.equal(await listed(ids.other_ask).filter({ visible: true }).count(), 0, 'the topic overflow stays in this topic');
+  await listed(ids.oldest_ask).waitFor();
   if (phone) await panel.getByRole('button', { name: 'Close For you', exact: true }).tap();
 
   await press(choose);
   await asks.getByRole('heading', { name: 'Asks you · 3', exact: true }).waitFor();
   assert.equal(await question(ids.newest_ask).count(), 0);
   await question(ids.oldest_ask).waitFor();
-  if (phone) await press(page.locator('#phone-for-you'));
+  if (phone) await press(asks.getByRole('button', { name: '+2 more in For you ›', exact: true }));
   await listed(ids.oldest_ask).waitFor();
   assert.equal(await listed(ids.newest_ask).count(), 0, 'the same answer clears For you');
   await press(panel.getByRole('button', { name: 'Close For you', exact: true }));
@@ -173,7 +173,7 @@ try {
   await press(link);
   await team.waitForURL(url => url.searchParams.get('topic') === 'build-topic' &&
     url.searchParams.get('message') === ids.other_latest);
-  await team.getByText(outsideTopic, { exact: true }).first().waitFor();
+  await team.getByText(outsideTopic, { exact: true }).filter({ visible: true }).first().waitFor();
   await fixture.control({ method: 'agent-card-withdraw-1185', asks: [ids.first_ask, ids.oldest_ask] });
   await press(page.getByRole('tab', { name: 'Agents', exact: true }));
   await oldWaits.getByRole('button', { name: 'Accept', exact: true }).waitFor();

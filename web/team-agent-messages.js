@@ -167,7 +167,7 @@ export class TeamCardMessages {
         article.append(meta, words, actions);
         asks.append(article);
       }
-      const more = value.more_for_you;
+      const more = value.more_for_you ?? value.asks_you.count - value.asks_you.items.length;
       if (more > 0) {
         const link = button(doc, 'agent-card-message-more', `+${more} more in For you ›`, opener => {
           if (current()) return options.openForYou(opener);

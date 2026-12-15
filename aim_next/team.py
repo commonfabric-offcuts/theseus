@@ -1026,7 +1026,7 @@ class Team(TeamOutputs):
             with record_asks_read(db):
                 self._team_card_asks(db, actor, workspace, cards)
                 if include_overflow:
-                    self._team_card_wait_overflow(db, actor, workspace, topic, cards)
+                    self._team_card_wait_overflow(db, actor, workspace, cards)
             query = CARD_MESSAGES_BY_OUTCOME if topic is None else CARD_MESSAGES_BY_TOPIC
             latest = {identity: [] for identity in cards}
             for row in db.execute(query, {"workspace": workspace, "topic": topic,
@@ -1039,7 +1039,7 @@ class Team(TeamOutputs):
                 cards[identity]["latest"] = [entry for _, entry in sorted(rows)]
         return {"instance_id": self.instance_id, "items": list(cards.values())}
 
-    def _team_card_wait_overflow(self, db, actor, workspace, topic, cards):
+    def _team_card_wait_overflow(self, db, actor, workspace, cards):
         shown = {author: {item["message_id"] for item in card["asks_you"]["items"]}
                  for author, card in cards.items() if card["asks_you"]["items"]}
         if not shown:
@@ -1048,7 +1048,7 @@ class Team(TeamOutputs):
             cards[author]["more_for_you"] = 0
         # Give the shared For you read the topic IDs so its wait traversal
         # starts in this outcome, even when the reader has waits elsewhere.
-        topics = [topic] if topic is not None else [row["id"] for row in db.execute(
+        topics = [row["id"] for row in db.execute(
             "SELECT id FROM topics INDEXED BY workspace_topic_order "
             "WHERE workspace_id=? AND archived=0 AND replaced_by IS NULL", (workspace,))]
         for _, authors, _ in self._counted_waiting_dossiers(

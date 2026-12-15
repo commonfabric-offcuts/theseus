@@ -524,9 +524,8 @@ controls. One dossier can contain multiple Asks.
 
 With `include_overflow: true`, each card showing Asks also has `more_for_you`.
 It counts the agent's other open public waits, including previews, after
-excluding the Asks shown on that card. It uses the selected topic when
-`topic_id` is given and the outcome otherwise, matching the For you list the
-link opens.
+excluding the Asks shown on that card. The overflow count and linked For you
+list cover the outcome even when `topic_id` is given.
 
 `latest` contains the two newest readable public messages in the outcome, or
 in the selected topic when `topic_id` is given. Each has `message_id`,

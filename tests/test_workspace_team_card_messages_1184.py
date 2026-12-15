@@ -77,7 +77,7 @@ class TeamCardMessagesCase(ReaderCase):
 
     def test_overflow_includes_scoped_previews_and_omits_shown_asks(self):
         self.topic("t2")
-        self.ask("An older Ask in this topic")
+        self.ask("An older Ask in the other topic", topic="t2")
         self.preview("Local preview", "Review the local preview")
         self.preview("Other preview", "Review the other preview", topic="t2")
         self.ask("Show this Ask from the other topic", topic="t2")
@@ -91,7 +91,7 @@ class TeamCardMessagesCase(ReaderCase):
         self.assertEqual(whole["asks_you"], local["asks_you"])
         self.assertEqual(whole["asks_you"]["count"], 3)
         self.assertNotIn("more_for_you", no_asks)
-        self.assertEqual([whole["more_for_you"], local["more_for_you"], other["more_for_you"]], [3, 2, 1])
+        self.assertEqual([whole["more_for_you"], local["more_for_you"], other["more_for_you"]], [3, 3, 3])
         self.assertNotIn("more_for_you", self.cards()["items"][1])
         self.assertEqual(self.cards(include_overflow=1)["error"]["code"], "INVALID_ARGUMENT")
 
