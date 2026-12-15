@@ -153,6 +153,6 @@ dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer te
     & > .who-chip { grid-column: 1; justify-self: start; max-inline-size: min(100%, 16rem); }
     & > .save-status { grid-column: 2; }
     & > .compose-actions { grid-column: 3; margin-inline-start: auto; }
-    & > :is(.review-chips, .destination-note, .visitor-addresses) { grid-column: 1 / -1; }
+    & > :is(.review-chips, .destination-note) { grid-column: 1 / -1; }
   }
 }

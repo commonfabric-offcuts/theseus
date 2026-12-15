@@ -22,10 +22,15 @@ mapping is loaded once; changing its membership requires a restart. Each claim
 gets a fresh comparison of the selected route, config and Core pin. The first
 entry selects only this checkout's `bin/aim-next-codex-broker`. Missing config
 at startup refuses the start; ordinary disappearance after startup settles
-unavailable. Post-claim binding or pin failures instead pause the runner and
-leave that claim unsettled. Recognized, rollback/close-confirmed storage busy
-retries before faulting (1038); uncertain cleanup or a possible committed mutation
-is never replayed.
+unavailable. A hosted binding refusal before handing the notice to Codex
+gets one fresh validation of the same claim and route after verifying the
+runner’s own binding. A repeated agent-route, pending-read, or work-context
+refusal settles that wake unavailable and leaves its deliveries pending.
+The scheduler can then claim due work for other agents. Invalid claim bindings,
+loss of the runner’s own binding, and uncertain cleanup still stop the runner
+with the claim unsettled. The queue-broker path still pauses on a binding or
+pin failure. Recognized, rollback/close-confirmed storage busy follows the
+existing retry policy (1038). A possible committed mutation is never replayed.
 
 One actual guard acquisition owns the entire process. The singleton lease is
 120 seconds, renewed every nine elapsed seconds or before a 20-second claim
@@ -121,8 +126,11 @@ during the pause attempt reports fatal_unsaved and exits. This is a dedicated
 process entry, not an embeddable recovery mechanism.
 
 Output consists of fixed JSON events for ownership, contention entry/recovery,
-settlements, pause failure and exit. It excludes message bodies, route paths,
-tokens and raw exception text. A `startup_failed` status carries `reason`, the
+settlements, pause failure and exit. A hosted pre-dispatch
+`route_binding_fault` event carries the check number, its failed step, a
+fixed error code, the actor ID, and the attempt ID. Invalid identifiers are
+withheld. Events exclude message bodies, route paths, tokens and raw
+exception text. A `startup_failed` status carries `reason`, the
 refusing error's own fixed code (such as `invalid_executable`), or `null`.
 Exit 0 means a graceful stop. Exit 75 means idle lease loss. Exit 3 means
 startup failed with retryable `DATABASE_BUSY` and confirmed cleanup. Exit 2
@@ -374,12 +382,12 @@ agent delivery proof, and passing these checks does not activate this runner.
 
 
 Post-claim profile reads in both parent checks preserve typed storage and
-binding faults. Authority changes and profile/guard mismatches pause with the
-claim unsettled; a busy storage read never becomes an unavailable settlement.
-Known-clean refusals are restricted to traced Core exception classes and codes.
-Coded ProfileError wrappers remain conservatively uncertain, including busy:
-the current Core view can flatten a failed setup close into a busy result.
-The runner therefore retains its watch and stops after one pause attempt.
+binding faults. The hosted recheck uses the runner's original profile, held
+guard and an explicit read of its actor in Core before settling an agent
+binding fault. Known-clean refusals are restricted to traced Core exception
+classes and codes. A busy or uncertain storage read never becomes an
+unavailable settlement. When cleanup cannot be confirmed, the runner retains
+its watch and stops after one pause attempt.
 Ordinary profile file/parse failures remain unavailable; storage-stage failures
 carry STORE_OPEN_UNCONFIRMED at startup, in the parent and in the broker child.
 
