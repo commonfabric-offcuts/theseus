@@ -1842,8 +1842,8 @@ textarea.message-edit-field:focus-visible{outline:none}
 .card-image-name{display:none}
 .card-image:not([data-coming]):not(:has(>img))>.card-image-name{display:block;padding:.3rem;font-size:.66rem;line-height:1.25;color:var(--muted);overflow-wrap:anywhere;overflow:hidden}
 
-/* Human message pictures keep their own aspect ratios. Compact surfaces and
-   designed illustrations continue to use their existing image treatment. */
+/* Human message pictures keep their own aspect ratios. Compact strips
+   keep their squares. */
 .card-images[data-whole-pictures]{--picture-minimum:160px;--picture-upright:260px;gap:.6rem;margin-top:.7rem;align-items:flex-start;width:100%}
 .card-images[data-whole-pictures]>.card-image{width:var(--picture-width,4.2rem);height:auto;min-height:var(--picture-height,4.2rem);max-width:100%;border:0;border-radius:.6rem;background:none;outline:1px solid var(--line);outline-offset:-1px}
 .card-images[data-whole-pictures]>.card-image>img.image-thumb{width:100%;height:var(--picture-height,4.2rem);object-fit:contain;border-radius:.6rem}

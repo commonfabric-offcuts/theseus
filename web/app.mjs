@@ -3429,6 +3429,7 @@ function paintFeedDesign(card, item) {
     author: displayActor(item.author_id),
     mentionPeople: designMentionPeople(item.topic_id),
     loadImage: cardImageBytes(item.id),
+    holdLayout: keepListAnchor,
     loadPlain: () => run(() => {
       const latest = feedMessages().get(item.id);
       if (latest && card.dataset.whole !== 'shown') {
@@ -3473,6 +3474,12 @@ function paintReaderDesign(host, source) {
     author: displayActor(source.author) ?? '',
     mentionPeople: designMentionPeople(source.topic_id),
     loadImage: cardImageBytes(id),
+    holdLayout: paint => {
+      const parts = host.querySelectorAll(':scope > :not(.designed-card), .designed-card :is(h3, [data-designed-words], .card-image, figcaption)');
+      const place = reader.captureVisiblePlace(parts);
+      paint();
+      reader.restoreVisiblePlace(place);
+    },
   });
 }
 
@@ -12023,7 +12030,7 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
     if (state === 'deleted') {
       if (!await frame.showLinkNotice(route.wikiPage, attached)) return false;
     } else if (route.wikiPage) {
-      if (!await frame.openPage(route.wikiPage, true, null, null, true, { current: attached, explicit })) return false;
+      if (!await frame.openPage(route.wikiPage, true, null, route.wikiSection ?? null, true, { current: attached, explicit })) return false;
     } else if ((frame.pageId || frame.proposalOpening || !frame.overviewDrawn) && !await frame.openOverview({ current: attached, explicit })) return false;
   }
   if (!attached()) return false;

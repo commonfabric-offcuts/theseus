@@ -8,6 +8,7 @@ import { Reactions } from '../web/reactions.mjs';
 import { healthLines } from '../web/health.mjs';
 import { TeamPage } from '../web/team-page.mjs';
 import { WikiPageFrame } from '../web/wiki-page-frame.mjs';
+import { WikiFirstTabPreviews } from '../web/wiki-first-tab-previews.mjs';
 import { WikiPageDocuments } from '../web/wiki-page-documents.mjs';
 import { TopicKnowledge } from '../web/topic-knowledge.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
@@ -449,6 +450,7 @@ test('a Wiki page switch times one existing pinned-facts read before painting th
     restoreFactOpener() {},
     recoverQuestionActions() {},
   });
+  frame.firstTabPreviews = new WikiFirstTabPreviews(frame, {});
   const opening = frame.openPage('page-one');
   await pinsRequested.promise;
   try {

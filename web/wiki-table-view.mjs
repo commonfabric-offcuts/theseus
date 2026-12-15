@@ -7,18 +7,22 @@ const listStatusStyles = new Map([
   ['open', 'open'], ['being built', 'building'], ['proposed', 'proposed'], ['closed', 'closed'],
 ]);
 export { createControls } from './wiki-table-controls.mjs';
-const styled = new WeakSet();
+const styled = new WeakMap();
 const recordTables = new WeakMap();
 const recordLists = new WeakMap();
 
-function loadStyle(doc) {
-  if (styled.has(doc)) return;
+export function preparePreview(doc) {
+  if (styled.has(doc)) return styled.get(doc);
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
   link.href = new URL('./wiki-table-view.css', import.meta.url).href;
-  link.onerror = () => { link.remove(); styled.delete(doc); };
+  const ready = new Promise(resolve => {
+    link.onload = resolve;
+    link.onerror = () => { link.remove(); styled.delete(doc); resolve(); };
+  });
+  styled.set(doc, ready);
   doc.head.append(link);
-  styled.add(doc);
+  return ready;
 }
 
 function node(doc, tag, text = '', className = '') {
@@ -89,7 +93,7 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
 }
 
 export function createTable(doc, label, labels) {
-  loadStyle(doc);
+  void preparePreview(doc);
   const scroller = node(doc, 'div', '', 'wiki-table-scroll');
   scroller.tabIndex = 0;
   scroller.setAttribute('role', 'region');
@@ -223,7 +227,7 @@ function renderList(host, records, items, openFact, openPage) {
 
 export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   const doc = host.ownerDocument;
-  loadStyle(doc);
+  void preparePreview(doc);
   const records = view.rows === 'records';
   if (view.layout === 'list') return renderList(host, records, items, openFact, openPage);
   recordLists.delete(host);

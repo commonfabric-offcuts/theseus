@@ -59,18 +59,18 @@ exception is added to external validation.
 Every publication path shares Core `_publish`. Missing/invalid metadata refuses
 with a correction before message, delivery or cover effects. Metadata without
 an agent Ask to humans refuses too. Humans acquire no required metadata or UI.
-CLI post/reply accept `--ask-wait JSON`. Omitting it on an
-agent's public Ask to people supplies a plain question from the last line
-ending in `?`, or the first nonempty line if there is none, of its own writing
-(at most 300 characters), skipping quote lines and
-stripping leading @names, with no choices, no default, and an explicit reason
-that none were supplied. An ask with no remaining line uses "Please respond to this
-message." Replies read the actual dossier root and cover revision. Explicit
+CLI post and reply supply a question from the agent's last authored line
+ending in `?`, or the first nonempty authored line if there is none. They skip
+quote lines and strip leading @names. An Ask with no remaining line uses
+"Please respond to this message." Give `--option` choices and a `--default`,
+use `--go-ahead` for permission, or use `--open-answer REASON` when the
+person needs to write their own answer. A bare agent Ask to a person gets
+`CHOICES_NEEDED` before uploads. Replies read the actual dossier root and cover
+revision. Explicit `--ask-wait JSON`
 metadata is preserved. A saved operation reuses its original metadata, so a
 repeat does not pick up a newer cover revision; changed writing or addressing
-under that identity still refuses. `--go-ahead`/`--no-go-ahead` remains required.
-Raw CLI commands and HTTP still require the complete Core object; this is an
-everyday-CLI convenience, not a weaker publication contract.
+under that identity still refuses. Raw CLI commands and HTTP require the
+complete Core object, including an explicit reason for an open answer.
 
 `post` and `reply` also accept `--decide PERSON` for a decision by an addressed
 person. The body starts with its question. Supply `--option` labels or
@@ -79,11 +79,10 @@ uses the same linked Ask and exact-answer settlement. If the CLI prompts for
 confirmation on a choice-shaped Tell, `--no-decision REASON` records
 `no_decision` in the `message.post` request and its committed operation receipt.
 It leaves the message's text and its Tell intent intact.
-After posting an agent Ask to a person with no options, the plain CLI suggests
-`--ask-wait` with options and a default when the final authored question contains
-the word “or”. This covers post, reply and an Ask sent by `target --ask-in`.
-The suggestion skips quoted lines and fenced code and has no effect on the
-resulting Ask or structured CLI output. It is a best-effort note on stderr.
+When an Ask with choices contains several questions or numbered items, post
+and reply give a note on stderr and still send it. The count skips quotes and
+fenced code. For `target --ask-in`, the plain CLI suggests choices when the
+final authored question has “or” and the wait has no options.
 
 For explicit choices on `post` or `reply`, `--closes TEXT` designates one
 `--option` by its exact label. For example, `--option "Looks right · Mark done"

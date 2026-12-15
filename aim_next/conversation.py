@@ -675,7 +675,13 @@ class Conversation:
             message_design.require_opening(topic["kind"],
                                            reply=parent is not None, private=private is not None,
                                            delegated=writer != actor)
-        basis = reply_passages.validate(self, db, writer, snapshot)
+        # Core can put its recovery below its own outage. Public agent replies
+        # still validate a passage or an explicit reason.
+        health_recovery = (internal_notice and topic["kind"] == "conversation" and private is None
+                           and actor == writer == HEALTH_ACTOR and parent is not None
+                           and parent["author_id"] == actor and parent["reply_to"] is None
+                           and not any(field in snapshot for field in reply_passages.FIELDS))
+        basis = None if health_recovery else reply_passages.validate(self, db, writer, snapshot)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
@@ -840,7 +846,7 @@ class Conversation:
         # still pending where it counts, is settled as reading it on screen
         # would. An agent's deliveries are its work, which it acknowledges
         # itself (delivery.ack), so its replies settle nothing.
-        if snapshot.get("reply_to") and self._actor(db, actor)["kind"] == "human":
+        if parent is not None and not health_recovery and self._actor(db, actor)["kind"] == "human":
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "
@@ -936,7 +942,7 @@ class Conversation:
             result["whisper"] = True
         # A person's reply folds the message it answers for them (Stacks._fold_answered).
         folded = []
-        if fold_answered and not question_back:
+        if fold_answered and not question_back and not health_recovery:
             folded = self._fold_answered(db, actor, snapshot["reply_to"]) if snapshot.get("reply_to") else []
             if not record_only and snapshot.get("reply_to"):
                 folded += self._fold_author_answered(db, actor, snapshot["reply_to"])

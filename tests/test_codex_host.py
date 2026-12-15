@@ -1775,6 +1775,8 @@ class FramingCase(unittest.TestCase):
         self.assertEqual(label, "ask_in_theseus")
         self.assertNotIn("result", response, "no empty result may pretend a person answered")
         self.assertIn("post TOPIC --asks PERSON", response["error"]["message"])
+        for guidance in ("--option", "--default", "Other…", "--open-answer REASON"):
+            self.assertIn(guidance, response["error"]["message"])
         expected = {
             "item/commandExecution/requestApproval": {"decision": "decline"},
             "item/fileChange/requestApproval": {"decision": "decline"},
