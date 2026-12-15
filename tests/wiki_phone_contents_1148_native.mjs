@@ -45,10 +45,10 @@ try {
     });
     if (retry) {
       let failed = false;
-      await page.route('**/api/view', route => {
+      await page.route(url => url.pathname === '/api/view', route => {
         if (failed || route.request().postDataJSON().name !== 'knowledge_wiki_contents') return route.continue();
         failed = true;
-        return route.abort('failed');
+        return route.fulfill({ status: 503, json: { error: { code: 'UNREADABLE_CONTENTS', message: 'Contents read failed.' } } });
       });
     }
     await page.goto(origin + '/?topic=t1');
