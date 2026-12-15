@@ -165,12 +165,7 @@ export class Uploads {
       selection_id: e.selection_id, created_by_writer: this.journal.writerId, metadata, blob };
     try {
       await this.journal.capture(this.editor.key, () => this.session.snapshot(), bytes, e, () => this.selected(e));
-      this.memory.delete(e.selection_id);
-      e.local_error = null;
-      if (blob.type === 'image/png' && this.selected(e))
-        await this.rememberPngSize(e, blob).catch(() => { /* the loaded thumbnail can still supply the size */ });
-      this.notify();
-      return true;
+      this.memory.delete(e.selection_id); e.local_error = null; this.notify(); return true;
     } catch (error) {
       if (!this.valid()) throw error;
       e.bytes_state = 'memory-only'; e.bytes_ref = null;
@@ -292,8 +287,12 @@ export class Uploads {
     if (['begin-unknown', 'publish-unknown'].includes(a.phase) && (!retry || !a.retry_allowed)) throw Error('Check the original image confirmation before retrying.');
     const allowed = () => !this.retired && !signal.aborted && this.selected(e) && this.pinned(e);
     try {
-      await this.prepare(e, a);
+      const blob = await this.prepare(e, a);
       if (!allowed()) return;
+      if (a.role === 'image' && e.file.type === 'image/png' && !this.pictureSizes.has(e)) {
+        await this.rememberPngSize(e, blob).catch(() => { /* the loaded thumbnail can still supply the size */ });
+        if (!allowed()) return;
+      }
       if (a.begin_response?.status !== 'committed' || a.begin_response.recorded !== true) {
         await this.transition(() => { a.phase = 'begin-unknown'; a.retry_allowed = false; });
         if (!allowed()) return;
