@@ -143,6 +143,8 @@ class HostedSeatCore(unittest.TestCase):
 
     def test_name_validation_and_role_byte_limit_are_recorded_without_partial_actor(self):
         for name, role, code in [('', 'Work', 'NAME_REQUIRED'), ('Seat', '', 'ROLE_REQUIRED'),
+                                 ('`cf-weaver-builder`', 'Work', 'NAME_MARKUP'),
+                                 ('**Editor**', 'Work', 'NAME_MARKUP'), ('[Seat]', 'Work', 'NAME_MARKUP'),
                                  ('Seat', 'Δ' * 8193, 'ROLE_TOO_LONG'), ('Seat', 'has\0null', 'ROLE_INVALID')]:
             with self.subTest(code=code):
                 denied = self.add(name=name, role=role)
@@ -150,6 +152,7 @@ class HostedSeatCore(unittest.TestCase):
                 self.assertTrue(denied.get('recorded'), denied)
         self.assertEqual(self.sql('SELECT count(*) FROM actors'), [(3,)])
         self.assertEqual(self.sql('SELECT count(*) FROM hosted_seats'), [(0,)])
+        self.assertEqual(self.added(name='cf-weaver-builder')['agent']['name'], 'cf-weaver-builder')
 
     def test_workspace_scoped_read_cannot_reveal_another_outcomes_role(self):
         result = self.added(role='Private outcome role')
