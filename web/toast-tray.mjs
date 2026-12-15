@@ -48,34 +48,36 @@ function positionTray(tray, doc, host) {
       return x <= send.left || x - tray.offsetWidth >= send.right ||
         y <= send.top || y - height() >= send.bottom;
     };
-    const placeAt = (right, bottom) => {
+    const top = local ? Math.max(inset, host.getBoundingClientRect().top + inset) : inset;
+    const placeAt = (right, bottom, available = win.innerHeight - top - bottom) => {
       set('--toast-right', right);
       set('--toast-bottom', bottom);
-      const available = win.innerHeight - inset - bottom;
       const scroll = height() > available;
       tray.toggleAttribute('data-scroll', scroll);
       if (scroll) set('--toast-max-height', Math.max(0, available));
       else tray.style.removeProperty('--toast-max-height');
     };
-    const clearSend = (right, bottom, floor) => {
-      if (avoidsSend(right, bottom)) return bottom;
+    const placeClearOfSend = (right, bottom) => {
+      if (avoidsSend(right, bottom)) return placeAt(right, bottom);
       const above = win.innerHeight - send.top + gap;
-      const below = win.innerHeight - send.bottom - gap - height();
-      if (above + height() <= win.innerHeight - inset || below < floor) return above;
-      return below;
+      const aboveRoom = win.innerHeight - top - above;
+      const belowRoom = win.innerHeight - bottom - send.bottom - gap;
+      if (height() <= aboveRoom || aboveRoom >= belowRoom) return placeAt(right, above);
+      // Keep the corner and limit the scrollport to the space under Send.
+      return placeAt(right, bottom, belowRoom);
     };
     if (local) {
       const { right, bottom, width } = host.getBoundingClientRect();
       const edge = Math.max(inset, win.innerWidth - right + inset);
       const base = Math.max(inset, win.innerHeight - bottom + inset);
       set('--toast-width', Math.max(0, width - inset * 2));
-      placeAt(edge, clearSend(edge, base, base));
+      placeClearOfSend(edge, base);
       return;
     }
     if (!panel || panel.hidden || phone.matches) {
       for (const name of positionProperties) tray.style.removeProperty(name);
       const base = parseFloat(win.getComputedStyle(tray).bottom);
-      placeAt(inset, clearSend(inset, base, base));
+      placeClearOfSend(inset, base);
       return;
     }
 
@@ -108,7 +110,7 @@ function positionTray(tray, doc, host) {
     }
     // A window expanded to the viewport can leave no space outside it.
     // Keep the actions reachable in the corner until the window moves.
-    placeAt(inset, clearSend(inset, inset, inset));
+    placeClearOfSend(inset, inset);
   }
 
   schedule();
