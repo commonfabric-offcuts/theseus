@@ -106,6 +106,27 @@ try {
         await page.keyboard.press('Meta+z');
         await recorded(reverse);
       };
+      const checkStackedUndo = async () => {
+        await menu(another.locator('.stack-head').first(), 'Archive', another);
+        await another.waitFor({ state: 'hidden' });
+        const older = notice.getByRole('status', { name: `Archived “${plainTitle}”`, exact: true });
+        const newer = notice.getByRole('status', { name: `Archived “${secondTitle}”`, exact: true });
+        await newer.waitFor();
+        await older.waitFor();
+        const reverse = receiptFor('stack.aside', second);
+        await page.locator('#open-dossiers-count').press('Meta+z');
+        await recorded(reverse);
+        await another.waitFor();
+        await newer.waitFor({ state: 'detached' });
+        assert.ok(await older.isVisible(), 'keyboard Undo only closes the newest dossier’s toast');
+      };
+      if (mode === 'stacked-only') {
+        await menu(ordinaryHead, 'Archive');
+        await ordinary.waitFor({ state: 'hidden' });
+        await checkStackedUndo();
+        console.log(`PASS ${engine} ${width}: keyboard Undo leaves the earlier Archive toast visible`);
+        continue;
+      }
       for (const attempt of [1, 2]) {
         await open();
         await row.waitFor();
@@ -164,18 +185,7 @@ try {
       await ordinary.waitFor({ state: 'hidden' });
       await checkNotice(`Archived “${plainTitle}”`, 'feed-archive-again');
 
-      await menu(another.locator('.stack-head').first(), 'Archive', another);
-      await another.waitFor({ state: 'hidden' });
-      const older = notice.getByRole('status', { name: `Archived “${plainTitle}”`, exact: true });
-      const newer = notice.getByRole('status', { name: `Archived “${secondTitle}”`, exact: true });
-      await newer.waitFor();
-      await older.waitFor();
-      const reverse = receiptFor('stack.aside', second);
-      await page.locator('#open-dossiers-count').press('Meta+z');
-      await recorded(reverse);
-      await another.waitFor();
-      await newer.waitFor({ state: 'detached' });
-      assert.ok(await older.isVisible(), 'keyboard Undo only closes the newest dossier’s toast');
+      await checkStackedUndo();
 
       const shelf = page.locator(`#things .shelf-dossier[data-id="${plain}"]`);
       const bringBack = async () => {

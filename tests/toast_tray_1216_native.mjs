@@ -26,6 +26,21 @@ try {
       page.setDefaultTimeout(8000);
       await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
       const shot = name => page.screenshot({ path: join(out, `${engine}-${width}-${look}-${name}.png`) });
+      const pinSend = css => page.evaluate(css => {
+        const send = document.getElementById('inline-send');
+        const marker = document.createComment('Send home');
+        send.before(marker);
+        const style = send.getAttribute('style');
+        document.body.append(send);
+        send.style.cssText = 'position:fixed;display:block;z-index:94;' + css;
+        window.toastFixture.restoreSend = () => {
+          if (style === null) send.removeAttribute('style');
+          else send.setAttribute('style', style);
+          marker.replaceWith(send);
+        };
+        window.dispatchEvent(new Event('scroll'));
+      }, css);
+      const restoreSend = () => page.evaluate(() => window.toastFixture.restoreSend());
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
@@ -81,24 +96,11 @@ try {
       await checkPosition(phone ? 'phone' : 'above');
       await shot(phone ? 'phone' : 'folded');
       if (phone) {
-        await page.evaluate(() => {
-          const send = document.getElementById('inline-send');
-          const marker = document.createComment('Send home');
-          send.before(marker);
-          const style = send.getAttribute('style');
-          document.body.append(send);
-          send.style.cssText = 'position:fixed;display:block;right:16px;bottom:104px;z-index:94';
-          window.toastFixture.restoreSend = () => {
-            if (style === null) send.removeAttribute('style');
-            else send.setAttribute('style', style);
-            marker.replaceWith(send);
-          };
-          window.dispatchEvent(new Event('scroll'));
-        });
+        await pinSend('right:16px;bottom:104px');
         await betweenFrames();
         const [noticeAt, sendAt] = await Promise.all([tray.boundingBox(), page.locator('#inline-send').boundingBox()]);
         assert.ok(noticeAt.y + noticeAt.height + 7 <= sendAt.y, JSON.stringify({ noticeAt, sendAt }));
-        await page.evaluate(() => window.toastFixture.restoreSend());
+        await restoreSend();
         await checkPosition('phone');
       }
       const undo = tray.getByRole('button', { name: 'Undo', exact: true });
@@ -141,7 +143,7 @@ try {
         await heading.click();
         // Put the folded window just below Send so the tray fits above
         // vertically but would cover Send without the collision check.
-        await page.locator('#inline-send').scrollIntoViewIfNeeded();
+        await pinSend('left:65vw;top:520px');
         await betweenFrames();
         const dragged = await panel.evaluate(node => {
           const before = node.style.transform;
@@ -164,6 +166,7 @@ try {
           node.style.transform = dragged;
           node.dataset.folded = 'true';
         }, { edited, dragged });
+        await restoreSend();
         await panel.getByRole('button', { name: 'Close For you' }).click();
         await panel.waitFor({ state: 'hidden' });
         await checkPosition('corner');
