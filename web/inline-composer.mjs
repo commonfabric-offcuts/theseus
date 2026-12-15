@@ -1060,7 +1060,8 @@ export class InlineComposer {
       : stillNamed ? {} : this.popSent ? chosen('tell') : unnamed;
     editor.edit({ addressees: rest, ...choice,
       ...(mentioned ? { mention_exclusions: excludeMention(editor.draft.mention_exclusions, name) } : {}) });
-    this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();
+    this.callbacks.edit(editor, p, { addressEveryone: choice === unnamed });
+    this.paintRecipients(); this.paintChoice();
   }
   addressEveryone() {
     const p = this.presentation, editor = this.editor;
@@ -1070,7 +1071,8 @@ export class InlineComposer {
     this.naming.field.value = '';
     const excluded = excludeMention(editor.draft.mention_exclusions, ...proseNames(editor.draft.body, this.members(editor)));
     editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed });
-    this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();
+    this.callbacks.edit(editor, p, { addressEveryone: true });
+    this.paintRecipients(); this.paintChoice();
     this.$('who-done').focus({ preventScroll: true });
   }
   paintImages() {
