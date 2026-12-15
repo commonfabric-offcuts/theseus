@@ -1896,8 +1896,32 @@ body:has(.wiki-header-menu) > .wiki-undo-tray { visibility: hidden; }
 .wiki-first-tab-section-link:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
+.wiki-first-tab-preview {
+  display: flow-root;
+  --wiki-preview-row-limit: 6;
+  --wiki-preview-row-size: 4.125rem;
+  --wiki-preview-view-overhead: 0rem;
+  --wiki-preview-link-size: 2.25rem;
+}
+.wiki-first-tab-preview[hidden] { display: none; }
+.wiki-first-tab-preview[data-preview-kind="table"] {
+  --wiki-preview-row-size: 4.5rem;
+  --wiki-preview-view-overhead: 2.875rem;
+}
+.wiki-first-tab-preview[data-preview-kind="checklist"] { --wiki-preview-row-size: 4rem; }
 .wiki-first-tab-preview-body[aria-busy="true"] {
-  min-block-size: calc(var(--wiki-preview-rows) * 2.75rem);
+  min-block-size: calc(min(var(--wiki-preview-row-count, 6), var(--wiki-preview-row-limit)) *
+    var(--wiki-preview-row-size) + var(--wiki-preview-view-overhead) + var(--wiki-preview-link-size));
+}
+.wiki-first-tab-preview[data-preview-kind="chart"] .wiki-first-tab-preview-body[aria-busy="true"] {
+  min-block-size: 17.5rem;
+}
+@media (max-width: 760px) {
+  .wiki-first-tab-preview { --wiki-preview-row-limit: 3; }
+  .wiki-first-tab-preview[data-preview-kind="timeline"] { --wiki-preview-row-size: 8.25rem; }
+}
+@media (pointer: coarse) {
+  .wiki-first-tab-preview { --wiki-preview-link-size: 3.25rem; }
 }
 .wiki-first-tab-preview .wiki-table-count { display: none; }
 .wiki-first-tab-preview .wiki-timeline { margin-block-end: 0; }
@@ -1911,5 +1935,6 @@ body:has(.wiki-header-menu) > .wiki-undo-tray { visibility: hidden; }
     display: inline-flex;
     align-items: center;
     min-block-size: 44px;
+    min-inline-size: 44px;
   }
 }

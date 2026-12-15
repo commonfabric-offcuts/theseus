@@ -32,6 +32,7 @@ def setup(command, keeper, *, mode="standard", file_source=None):
         command("knowledge.page_description_set", "first-tab-description", {
             "fact_id": None, "words": "Dates and records for the quay.",
         }, {"wiki_id": wiki, "page_id": page}, {"fact_revision": 0})
+        record("minimal-sentence", "About", "Quay repairs", "Detail", "The east quay is open again.")
     elif mode != "configured":
         record("figure", "Repairs and access", "Repair budget", "Budget", "$18,400", pinned=True)
     prose = (

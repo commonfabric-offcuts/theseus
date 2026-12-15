@@ -6,6 +6,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const [output, engine = 'chromium', mode = 'standard'] = process.argv.slice(2);
 const minimal = mode === 'minimal';
+const measureAtTop = mode === 'top';
 await mkdir(output, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-first-tab-fixture']);
@@ -14,7 +15,7 @@ let browser;
 const report = { engine, checks: [], pageErrors: [] };
 try {
   const { origin } = await control({ method: 'ready' });
-  const seed = await control({ method: 'wiki_first_tab_setup', mode });
+  const seed = await control({ method: 'wiki_first_tab_setup', mode: measureAtTop ? 'standard' : mode });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const looks = mode === 'extended' || mode === 'configured' ? [['black', 390]] : minimal ? [['black', 1280], ['paper', 390]] :
     [['black', 1280], ['black', 390], ['paper', 1280], ['paper', 320]];
@@ -81,9 +82,12 @@ try {
         await frame.locator('[data-wiki-open-question]').waitFor();
       }
       const position = () => firstSentence.evaluate(element => element.getBoundingClientRect().top);
-      if (!minimal) await firstSentence.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      const nextHeading = frame.getByRole('link', { name: 'Records we need', exact: true });
+      const headingPosition = () => nextHeading.evaluate(element => element.getBoundingClientRect().top);
+      if (!measureAtTop) await firstSentence.evaluate(element => element.scrollIntoView({ block: 'center' }));
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const before = minimal ? null : await position();
+      const before = measureAtTop ? await headingPosition() : await position();
+      if (measureAtTop) assert.equal(await page.evaluate(() => document.scrollingElement.scrollTop), 0);
       release();
       const dates = frame.getByRole('link', {
         name: minimal ? 'All 25 dates ›' : 'All 25 dates · 1 open question ›', exact: true,
@@ -94,7 +98,8 @@ try {
       }) });
       await records.getByRole('link', { name: 'All 8 ›', exact: true }).waitFor();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const after = minimal ? null : await position();
+      const after = measureAtTop ? await headingPosition() : await position();
+      if (measureAtTop) assert.equal(await page.evaluate(() => document.scrollingElement.scrollTop), 0);
       if (mode === 'extended') {
         const checklist = frame.locator('.wiki-first-tab-preview').filter({ has: page.getByRole('link', {
           name: 'Safety tasks', exact: true,
@@ -120,16 +125,27 @@ try {
         .getAttribute('aria-selected'), 'true');
       if (minimal) {
         assert.equal(await frame.locator('.wiki-pinned-facts:visible').count(), 0);
-        assert.equal(await firstSentence.count(), 0);
+        assert.equal(await frame.locator('.wiki-section-prose .wiki-prose-sentence').count(), 1);
+        assert.equal(await firstSentence.textContent(), 'The east quay is open again.');
       }
       const selected = page.locator('.wiki-page');
       await page.evaluate(() => document.scrollingElement.scrollTo(0, 0));
       await selected.screenshot({ path: join(output, look + '-' + width + '.png') });
-      report.checks.push({ look, width, previewCalls: calls, sentenceBefore: before, sentenceAfter: after,
+      report.checks.push({ look, width, previewCalls: calls, measured: measureAtTop ? 'table heading at top' : 'sentence after scroll',
+        before, after,
         retainedPosition: Math.abs(after - before) <= 2 });
       assert.equal(report.pageErrors.length, errorsBefore);
       assert.ok(Math.abs(after - before) <= 2, JSON.stringify(report.checks.at(-1)));
       assert.equal(await frame.locator('.wiki-first-tab-preview .wiki-table-count:visible').count(), 0);
+      if (measureAtTop && width === 1280) {
+        const facts = frame.locator('.wiki-timeline-fact');
+        await page.setViewportSize({ width: 390, height: 844 });
+        await facts.nth(3).waitFor({ state: 'detached' });
+        assert.equal(await facts.count(), 3);
+        await page.setViewportSize({ width, height: 800 });
+        await facts.nth(5).waitFor();
+        assert.deepEqual(calls, ['Milestones', 'Records we need']);
+      }
       if (!minimal) {
         const href = await dates.getAttribute('href');
         assert.equal(new URL(href, origin).searchParams.get('section'), 'Milestones');
