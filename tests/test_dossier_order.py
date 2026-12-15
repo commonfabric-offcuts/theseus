@@ -126,6 +126,39 @@ class DossierOrderCase(fixtures.AsideCase):
         self.committed(self.aside(second, revision=1))
         self.assertEqual(self.order([first, second]), [first, second])
 
+    def test_item_1187_explicit_return_preserves_the_current_rank_and_fences_moves(self):
+        neighbor, root = self.post("Neighbor"), self.post("Close this dossier")
+        target = {"message_id": root}
+        original = self.position(root)["order_key"]
+        self.committed(self.command("stack.aside", {"through": self.latest(), "keep": True},
+                                    target=target, expected={"aside_revision": 0}))
+        saved_rank = self.position(neighbor)["order_key"] - 1
+        self.committed(self.command("stack.place", {"key": saved_rank}, target=target,
+                                    expected={"place_revision": 0}))
+        dock = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
+        closed = next(row for row in dock["items"] if row["root_id"] == root)
+        self.assertTrue(closed["kept"])
+        self.assertEqual(closed["placement"]["order_key"], saved_rank)
+
+        self.rejected(self.command("stack.aside", {"through": None, "key": original},
+                                   target=target, expected={"aside_revision": 1}), "REVISION_CONFLICT")
+        self.rejected(self.command("stack.aside", {"through": None, "key": original},
+                                   target=target, expected={"aside_revision": 1, "place_revision": 1}),
+                      "REVISION_CONFLICT")
+        for revision, key in ((1, saved_rank - 1), (2, saved_rank)):
+            self.committed(self.command("stack.place", {"key": key}, target=target,
+                                        expected={"place_revision": revision}))
+        self.rejected(self.command("stack.aside", {"through": None, "key": saved_rank},
+                                   target=target, expected={"aside_revision": 1, "place_revision": 1}),
+                      "REVISION_CONFLICT")
+        self.assertTrue(self.position(root)["below"])
+        self.committed(self.command("stack.aside", {"through": None, "key": saved_rank},
+                                    target=target, expected={"aside_revision": 1, "place_revision": 3}))
+        self.assertFalse(self.position(root)["below"])
+        self.assertEqual(self.position(root)["order_key"], saved_rank)
+        self.assertEqual(self.order([neighbor, root]), [neighbor, root])
+        self.assertEqual(closed["placement"]["place_revision"], 1)
+
     def test_item_415_archive_undo_cannot_overwrite_a_concurrent_reply(self):
         for before_archive in (True, False):
             with self.subTest(before_archive=before_archive):

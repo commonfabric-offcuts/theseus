@@ -94,8 +94,9 @@
   .ol-dossier:hover{background:var(--rail-hover)}
   .ol-dossiers>button{min-height:0;height:1.5rem;padding:0 .5rem;font-size:.75rem}
 
-  /* Done and Archived: one quiet line. */
-  .ol-topics .topic-group{display:inline-block;margin:0 .6rem 0 0}
+  /* Closed lists with a separate footer control occupy no line. */
+  .ol-topics .topic-group{margin:0 .6rem 0 0}
+  .ol-topics .topic-group:not([open], .ol-topic-foot>*){display:inline-block}
   .ol-topics .topic-group[open]{display:block}
   .ol-topics .topic-group>summary{min-height:0;height:1.4rem;padding:0 0 0 1.05rem;font-size:.7rem;list-style:none}
   .ol-topics .topic-group>summary::-webkit-details-marker{display:none}

@@ -7,7 +7,7 @@ const emptyWriting = () => ({ body: '', attachments: [], quotes: [], addressees:
 const visibleDossier = item => item.sourceRef?.kind === 'topic' && Number.isSafeInteger(item.snapshot?.reply_through);
 // Writing that can move to another editor, with the values used to empty it.
 // The Wiki subject belongs to its original topic draft.
-const NO_WRITING = { body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null, caret: { start: 0, end: 0 } };
+const NO_WRITING = { mention_exclusions: null, body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null, caret: { start: 0, end: 0 } };
 export const WRITING_FIELDS = Object.freeze(Object.keys(NO_WRITING));
 const DRAFT_FIELDS = [...WRITING_FIELDS, 'wiki_subject'];
 export const noWriting = () => copy(NO_WRITING);
