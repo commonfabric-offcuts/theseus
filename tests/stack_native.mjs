@@ -919,10 +919,18 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // The topic's opening, the person's own and the oldest, is left out.
     return p.evaluate(`[...document.querySelector('#messages').children].filter(e=>(e.dataset.id||e.classList.contains('reply-stack'))&&!(e.classList.contains('own-message')&&!(${JSON.stringify(names)})[e.dataset.id])).map(e=>(${JSON.stringify(names)})[e.dataset.id??e.dataset.stack]??('?'+e.tagName+'.'+e.className))`);
   };
+  // Read-only assertions can share a fixture with a browser write.
+  const readRows = (name, args) => until(async () => {
+    const answer = await view(name, args);
+    if (answer.error?.code === 'DATABASE_BUSY') return null;
+    assert.ok(Array.isArray(answer.items), JSON.stringify(answer));
+    return answer.items;
+  }, `Core returns rows for ${name}`);
   // The acts on a message as a reader holds them in Core.
   const actsOf = async (topic, id, reader = facts.actor) => {
-    const found = reader === facts.actor ? await view('message_acts', { topic_id: topic }) : (await control({ method: 'acts_as', reader, topic_id: topic })).acts;
-    return found.items.find(item => item.message_id === id)?.acts ?? null;
+    const items = reader === facts.actor ? await readRows('message_acts', { topic_id: topic })
+      : (await control({ method: 'acts_as', reader, topic_id: topic })).acts.items;
+    return items.find(item => item.message_id === id)?.acts ?? null;
   };
   const starsOf = async reader => (reader === facts.actor ? await view('stars', {}) : (await control({ method: 'acts_as', reader, topic_id: 'none' })).stars).items.map(star => star.message_id);
   // The keys on a message, reached as a person reaches it: ↑ or ↓ until its card holds the focus. From a control in
@@ -1562,7 +1570,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   const titleStar = (p, id) => p.evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(card(id))})?.closest('.reply-stack'),row=s?.querySelector('.stack-head'),star=row?.querySelector('.stack-star');
     if(!star||!star.getClientRects().length)return {shown:false};const r=star.getBoundingClientRect(),h=row.getBoundingClientRect();
     return {shown:true,text:star.textContent,inside:r.left>=h.left-0.5&&r.right<=h.right+0.5&&r.top>=h.top-0.5&&r.bottom<=h.bottom+0.5,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-  const positionIn = async (topic, id) => (await view('stack_positions', { topic_id: topic, message_ids: [id] })).items[0].stack_position;
+  const positionIn = async (topic, id) => (await readRows('stack_positions', { topic_id: topic, message_ids: [id] }))[0].stack_position;
   // ⋯ of a message again: on a phone a tap on the message already lit opens the Reader (openReader), so another
   // message is lit first, as a person taps elsewhere before coming back to it.
   const menuAgain = async (p, device, id, elsewhere) => {
