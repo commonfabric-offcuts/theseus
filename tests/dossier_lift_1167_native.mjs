@@ -176,7 +176,9 @@ try {
         await old.locator('#reader[open] #reader-menu:enabled').waitFor();
         assert.equal(await old.locator('#writing-body').inputValue(), proof);
       } finally { await old.close(); }
-      const later = (await post('A new reply after moving', { topic_id: destination, reply_to: reply })).message_id;
+      const later = (await post('A new reply after moving', { topic_id: destination, reply_to: reply, sender: agent,
+        addressees: [actor], intent: 'tell', reply_without_quote: 'This reply checks Undo after a new participant message.',
+      })).message_id;
       await press(page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }));
       await page.waitForURL(url => url.searchParams.get('topic') === topic);
       const back = await view('source', { source_ref: sourceRef(later) });
