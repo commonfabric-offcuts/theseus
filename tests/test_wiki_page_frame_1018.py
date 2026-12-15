@@ -417,6 +417,38 @@ class WikiPageFrameCase(ReaderCase):
         other_sections = self.store.view('agent-a', 'knowledge_wiki_sections', dict(args, page_id=other))
         self.assertEqual(other_sections['items'], [{'name': 'About', 'first_ms': 5}])
 
+    def test_about_tab_needs_a_fact_other_than_the_page_line(self):
+        wiki = self.make_wiki('Harbor Field Guide')
+        page = self.make_page('t1', 'Harbor')
+        self.put_pages(wiki, [page])
+        target = {'wiki_id': wiki, 'page_id': page}
+        self.add_fact('t1', page, 'Health', 10)
+        with patch('aim_next.knowledge_pages._now_ms', return_value=20):
+            line = self.committed(self.command('knowledge.page_description_set', {
+                'fact_id': None, 'words': 'A sheltered harbor.',
+            }, target, {'fact_revision': 0}))['description']
+        self.add_fact('t1', page, 'Equipment', 30)
+
+        def assert_sections(expected):
+            for disputed in (False, True):
+                with self.subTest(disputed=disputed, expected=expected):
+                    args = dict(target, limit=1, disputed=disputed, proposed=True)
+                    answer = self.store.view('agent-a', 'knowledge_wiki_sections', args)
+                    self.assertEqual(answer['page']['description'], line)
+                    names = [answer['items'][0]['name']]
+                    while answer['next_cursor'] is not None:
+                        answer = self.store.view('agent-a', 'knowledge_wiki_sections',
+                                                 dict(args, cursor=answer['next_cursor']))
+                        names.extend(item['name'] for item in answer['items'])
+                    self.assertEqual(names, expected)
+
+        assert_sections(['Health', 'Equipment'])
+        about_fact = self.add_fact('t1', page, 'About', 40)
+        assert_sections(['Health', 'About', 'Equipment'])
+        self.committed(self.command('knowledge.retire', target={'fact_id': about_fact},
+                                    expected={'fact_revision': 2}))
+        assert_sections(['Health', 'Equipment'])
+
     def test_opening_sections_does_not_scan_another_pages_placements(self):
         wiki = self.make_wiki('Harbor Field Guide')
         page = self.make_page('t1', 'Harbor')
@@ -559,7 +591,8 @@ class WikiPageFrameCase(ReaderCase):
             check_refresh(cursor)
 
     def test_frame_queries_use_the_contents_and_facts_indexes(self):
-        params = {'wiki': 'wiki-fixture', 'actor': 'agent-a', 'page': 'page-fixture', 'workspace': 'w1'}
+        params = {'wiki': 'wiki-fixture', 'actor': 'agent-a', 'page': 'page-fixture', 'workspace': 'w1',
+                  'description_id': 'description-fixture'}
         with sqlite3.connect(self.path) as db:
             contents = db.execute('EXPLAIN QUERY PLAN SELECT p.id ' + MEMBERSHIP + ' ORDER BY c.position,c.page_id',
                                   params).fetchall()

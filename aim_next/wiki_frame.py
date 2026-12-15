@@ -37,8 +37,8 @@ WHERE f.workspace_id=:workspace
 """
 PROPOSED = "SELECT count(*) " + PROPOSAL_ROWS + "AND f.state='proposed'"
 SET_ASIDE = "SELECT EXISTS (SELECT 1 " + PROPOSAL_ROWS + "AND f.state='set_aside')"
-# Current and opted-in disputed facts determine visibility. The indexed placement history
-# preserves earlier use after a fact moves to another page.
+# Current facts other than the page line, and opted-in disputed facts, determine visibility.
+# The indexed placement history preserves earlier use after a fact moves to another page.
 _SECTION_QUERY = """
 WITH visible AS (
     SELECT coalesce(f.section,'About') AS name,min(coalesce((
@@ -50,7 +50,7 @@ WITH visible AS (
     FROM knowledge_facts f
     WHERE f.about=:page AND f.workspace_id=:workspace AND f.state IN ('current','superseded','retired','wrong')
     GROUP BY coalesce(f.section,'About')
-    HAVING {visible}
+    HAVING max(f.state='current' AND f.id IS NOT :description_id) OR ({disputed})
 ),
 earlier AS (
     SELECT json_extract(h.detail,'$.after.section') AS name,min(h.at_ms) AS first_ms
@@ -63,15 +63,13 @@ earlier AS (
 SELECT v.name,min(v.first_ms,coalesce(e.first_ms,v.first_ms)) AS first_ms
 FROM visible v LEFT JOIN earlier e ON e.name=v.name
 """
-SECTIONS = _SECTION_QUERY.format(visible="""
-    max(f.state='current') OR (
-        max(f.state='wrong' AND f.date_ms IS NOT NULL AND f.kind<>'question') AND EXISTS (
-            SELECT 1 FROM knowledge_page_views timeline
-            WHERE timeline.page_id=:page AND timeline.section=coalesce(f.section,'About') AND timeline.kind='timeline'
-        )
+SECTIONS = _SECTION_QUERY.format(disputed="""
+    max(f.state='wrong' AND f.date_ms IS NOT NULL AND f.kind<>'question') AND EXISTS (
+        SELECT 1 FROM knowledge_page_views timeline
+        WHERE timeline.page_id=:page AND timeline.section=coalesce(f.section,'About') AND timeline.kind='timeline'
     )
 """)
-DISPUTED_SECTIONS = _SECTION_QUERY.format(visible="max(f.state IN ('current','wrong'))")
+DISPUTED_SECTIONS = _SECTION_QUERY.format(disputed="max(f.state='wrong')")
 PROJECT_STATUS = """
 SELECT f.id AS fact_id,coalesce(nullif(f.value,''),f.words) AS words
 FROM knowledge_facts f INDEXED BY knowledge_page_facts
@@ -278,6 +276,8 @@ class WikiFrameViews:
         proposed = args.get('proposed', False)
         if type(proposed) is not bool:
             raise Refusal('INVALID_ARGUMENT', 'Proposed must be true or false')
+        description = self._page_description(db, page)
+        params['description_id'] = description['fact_id'] if description else None
         first_overview = overview and 'cursor' not in args
         sections = DISPUTED_SECTIONS if disputed else SECTIONS
         if proposed:
@@ -319,7 +319,7 @@ class WikiFrameViews:
         if not overview and 'cursor' not in args:
             answer['page'].update(page_revision=self._wiki_page_revision(db, page),
                                   can_edit=not self._closed(db, page['workspace_id']),
-                                  description=self._page_description(db, page))
+                                  description=description)
             answer.update(self._page_picture(db, actor, page, args['wiki_id']))
             if page['kind'].strip().casefold() == 'project':
                 status = db.execute(PROJECT_STATUS, params).fetchone()
