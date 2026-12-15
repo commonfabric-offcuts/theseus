@@ -27,6 +27,15 @@ source. Looking up a target does not acknowledge a delivery. Reply, read back
 and acknowledge remain separate acts. `--part` preserves unfinished work in an
 outcome conversation; a progress report must not falsely claim completion.
 
+In the opt-in cover check trial, a checked reply accepts `--cover-ok` or
+a cover update using `--stands`, `--now`, and `--next`. Both take
+`--cover-root` and `--cover-revision` from the cover you read. If
+the cover changed, read the new words and make the choice again. Use a new
+operation for corrected writing or cover instructions. A person's correction
+to what the cover says normally calls for updating the cover in your reply.
+The trial is managed with `cover-trial OUTCOME AGENT [on|off]`.
+See [dossier covers](dossier-covers.md#opt-in-reply-check).
+
 An agent can label a public reply with `--exchange LABEL` on `reply` or
 `post --reply-to`. The label is a single line of one to forty characters
 after trimming. `message.post` accepts the same field as `exchange` and
