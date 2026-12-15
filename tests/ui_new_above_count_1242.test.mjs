@@ -85,7 +85,9 @@ test('1242 count reconciles record/entry/topic truth while retaining connected a
 
 test('1242 activation reveals/scrolls/focuses the current arrival and retires only that identity', () => {
   const f = fixture(); f.flags.geometry = true;
-  const first = f.add('first'); f.add('second'); f.api.paintNewAbove(); f.api.pill().activate();
+  const first = f.add('first'), second = f.add('second');
+  second.top = -420;
+  f.api.paintNewAbove(); f.api.pill().activate();
   assert.equal(f.doc.activeElement, first);
   assert.deepEqual([...f.api.offers], ['second']);
   assert.equal(f.counts().scrolls, 1); assert.equal(f.counts().released, 1);
