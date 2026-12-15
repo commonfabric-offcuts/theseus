@@ -1431,6 +1431,14 @@ The keeper can offer an explicitly sourced Notes task with
 `owner_id`. Record and Undo move it between proposed and current using
 the same fact ID. Notes text alone creates no tasks.
 
+The Wiki frame loads the Checklist renderer only when someone opens a
+section with a saved Checklist view. It uses the Core order, shows the
+owners, dates and visible sources, and gives each task a checkbox and
+a fact card with completion History. The Checklist heading counts the
+open rows shown. A person can add a task from the inline field. Notes
+shows task offers separately from fact offers. The task action names
+the saved destination, and Undo returns only those tasks to Proposed.
+
 `page_links` ties an exact Notebook revision to a Wiki page. The forward
 key lets the Notebook writer record links in the same transaction as a
 save. The reverse page index supports the bounded Mentioned in lookup.

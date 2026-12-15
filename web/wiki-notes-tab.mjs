@@ -1,7 +1,7 @@
 import { WikiNoteMentions, WikiNotesEditor } from './wiki-notes-mentions.mjs';
 import { notebookSourceSpan } from './notebook-passages.mjs';
 import { drawnText, rangeOf } from './message-format.mjs';
-import { openWikiFiling } from './wiki-filing.mjs';
+import { openWikiFiling, pendingNotesFiling } from './wiki-filing.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
 import { routeHref } from './topic-navigation.mjs';
 
@@ -33,6 +33,8 @@ export class WikiNotesTab {
     this.status.setAttribute('role', 'status');
     this.offer = this.button('✦ Offer records', () => this.showOffers());
     this.offer.hidden = true;
+    this.taskOffer = this.button('', () => this.showOffers(true));
+    this.taskOffer.hidden = true;
     this.moreMarks = this.button('More recorded lines', () => this.moreRecorded());
     this.moreMarks.hidden = true;
     this.savedMarks = this.node('div', 'wiki-notes-saved');
@@ -58,7 +60,7 @@ export class WikiNotesTab {
     this.placed.append(this.node('h3', 'knowledge-small-caps', 'Facts in Notes'));
     this.placedList = this.node('div', 'wiki-notes-placed-list');
     this.placed.append(this.placedList);
-    host.replaceChildren(this.meta, this.intro, this.offer, this.strip, this.status, this.editor, this.moreMarks,
+    host.replaceChildren(this.meta, this.intro, this.offer, this.taskOffer, this.strip, this.status, this.editor, this.moreMarks,
       this.savedMarks, this.placed);
     if (createLinks) this.meta.after(createLinks);
     this.mentions = new WikiNoteMentions({
@@ -166,7 +168,11 @@ export class WikiNotesTab {
       if (!current()) return;
       if (!loaded) throw Error('Notes could not be confirmed.');
       this.showRecords(offers, facts);
-      await Promise.all([this.mentions.loadTeam(), this.mentions.load(view)]);
+      await Promise.all([
+        this.mentions.loadTeam(),
+        this.mentions.load(view),
+        this.writing.bootstrap.actor_kind === 'human' ? this.showTaskOffer(offers.task_count, view, current) : null,
+      ]);
     } catch (error) {
       if (!current()) return;
       if (first) this.status.replaceChildren(this.node('span', '', error.message), this.button('Retry Notes', () => this.update()));
@@ -204,19 +210,50 @@ export class WikiNotesTab {
     this.intro.hidden = count !== 0 || Boolean(this.note?.source?.body?.trim());
   }
 
-  showOffers() {
+  get filingBinding() {
+    const { instance_id: instanceId, actor: actorId, authority } = this.writing.bootstrap;
+    return { instanceId, actorId, authority };
+  }
+
+  async showTaskOffer(count, view, current) {
+    const pending = pendingNotesFiling(this.filingBinding, { wikiId: this.wiki.id, pageId: this.page.id, task: true });
+    this.taskOffer.hidden = !count && !pending;
+    if (pending) {
+      this.taskOffer.textContent = 'Retry adding tasks';
+      return;
+    }
+    const review = textCount(count, 'task') + ' found · Review';
+    if (count !== 1 || !this.taskProposal) this.taskProposal = null;
+    if (!this.taskProposal && this.taskOffer.textContent !== review) this.taskOffer.textContent = review;
+    if (count !== 1) return;
+    try {
+      const proposal = await view('knowledge_proposed', { ...proposalArgs(this.wiki, this.page), task: true, include_labels: true, limit: 1 });
+      if (!current() || proposal.notes_page_id !== this.page.id || proposal.wiki_id !== this.wiki.id ||
+          proposal.partial || proposal.task_count !== 1) return;
+      const fact = proposal.groups.flatMap(group => group.facts)[0];
+      this.taskProposal = fact?.section && fact.available !== false ? fact : null;
+      const label = this.taskProposal ? '1 task found · Add to ' + [
+        fact.page_id !== this.page.id && (fact.page_title || fact.new_page?.name), fact.section,
+      ].filter(Boolean).join(' › ') : review;
+      if (this.taskOffer.textContent !== label) this.taskOffer.textContent = label;
+    } catch {
+      // The Review button can retry a read without affecting the saved Notes.
+    }
+  }
+
+  showOffers(task = false) {
     if (this.sheet?.open || !this.active()) return;
-    const { api, bootstrap } = this.writing;
+    const { api } = this.writing;
     this.sheet = openWikiFiling({
-      title: this.page.name, anchor: this.offer, doc: this.doc,
+      title: this.page.name, anchor: task ? this.taskOffer : this.offer, doc: this.doc,
       notes: {
-        wikiId: this.wiki.id, pageId: this.page.id,
+        wikiId: this.wiki.id, pageId: this.page.id, task, direct: task ? this.taskProposal : null,
         keeperName: () => this.keeperName,
         currentSource: fact => this.currentSource(fact),
         savedSource: fact => this.savedSource(fact),
         highlight: fact => this.highlight(fact),
       },
-      binding: { instanceId: bootstrap.instance_id, actorId: bootstrap.actor, authority: bootstrap.authority },
+      binding: this.filingBinding,
       current: () => this.active(), read: this.read, send: command => api.command(command),
       changed: () => void this.refresh().catch(() => {}),
     });
