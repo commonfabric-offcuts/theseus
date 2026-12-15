@@ -709,6 +709,7 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             if fields:
                 item["field_many"] = cardinality == "many"
                 item["field_group"] = name_key(item["field"] or item["subject"])
+                item["field_unknown"] = bool(item["field_unknown"])
             if wiki_page and item["kind"] == "question" and item["state"] == "current":
                 if item["fact_id"] in answered:
                     item["answer"] = answered[item["fact_id"]]
@@ -720,8 +721,7 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
                 item["source"] = readable[0] if readable else None
             if fields and fields["filter"]:
                 query = fields["filter"]
-                unknown = item["kind"] == "unknown" or (item["kind"] == "question" and "answer" not in item)
-                value = "Not known yet" if unknown else item["value"] if item["value"] is not None else item["words"]
+                value = "Not known yet" if item["field_unknown"] else item["value"] if item["value"] is not None else item["words"]
                 item["field_match"] = {"label": query in item["field_group"], "value": query in name_key(value)}
                 if sources:
                     primary = item["source"]

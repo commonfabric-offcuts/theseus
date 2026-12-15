@@ -245,7 +245,7 @@ function fieldTableRow(frame, fact, filter, key) {
   row.dataset.factKey = key;
   row.setAttribute('role', 'row');
   const heading = frame.node('div', 'wiki-fields-label knowledge-small-caps', row.dataset.fieldName);
-  const notKnown = fact.kind === 'unknown' || (fact.kind === 'question' && !fact.answer);
+  const notKnown = fact.field_unknown;
   const status = fact.validation_status === 'disputed' ? 'Disputed' : notKnown ? 'Not known'
     : fact.validation_status === 'validated' ? 'Validated' : 'Not checked';
   // The dedicated status cell gives the validation words once.

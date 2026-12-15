@@ -409,6 +409,13 @@ class ResearchWikiCase(ReaderCase):
         ordinary = self.store.view("owner", "knowledge_page", {"page_id": starting["home_page_id"]})["items"][0]
         self.assertNotIn("answer", ordinary)
         self.assertNotIn("answer_options", ordinary)
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": question},
+                                    {"fact_revision": after["fact_revision"]}))
+        def fields(words):
+            return self.store.view("owner", "knowledge_page", dict(args, disputed=True, fields={"filter": words}))
+        self.assertEqual(fields("maintains")["items"], [])
+        unknown, = fields("not known")["items"]
+        self.assertEqual((unknown["fact_id"], unknown["validation_status"]), (question, "disputed"))
 
     def test_current_and_disputed_answers_page_newest_first_over_indexed_links(self):
         starting = self.committed(self.questions("Where can we moor?", "Is there a fee?"))

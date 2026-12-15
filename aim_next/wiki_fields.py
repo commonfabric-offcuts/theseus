@@ -15,7 +15,7 @@ UPDATED = """coalesce((SELECT h.at_ms FROM knowledge_history h INDEXED BY knowle
     WHERE h.target_kind='fact' AND h.target_id=f.id AND h.workspace_id=:workspace
     ORDER BY h.at_ms DESC LIMIT 1),f.created_ms)"""
 NOT_KNOWN = """(f.kind='unknown' OR (f.kind='question' AND (
-    f.field IS NOT NULL OR NOT EXISTS (
+    f.state<>'current' OR f.field IS NOT NULL OR NOT EXISTS (
         SELECT 1 FROM knowledge_links link INDEXED BY knowledge_link_target
         CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
         WHERE link.target_kind='fact' AND link.target_id=f.id AND link.rel='answers'
@@ -130,7 +130,7 @@ def read_fields(db, actor, options, cursor, params, scope, value_columns):
             SELECT * FROM matched {after}
             ORDER BY {order} LIMIT :limit
         )
-        SELECT {value_columns},{updated} AS updated_ms,json_array({keys}) AS fields_key,
+        SELECT {value_columns},{updated} AS updated_ms,json_array({keys}) AS fields_key,{NOT_KNOWN} AS field_unknown,
                totals.fact_count,totals.field_count,{total} AS total_fact_count
         FROM (SELECT count(*) AS fact_count,count(DISTINCT field_name) AS field_count FROM matched) totals
         LEFT JOIN picked ON true
