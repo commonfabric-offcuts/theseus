@@ -94,7 +94,8 @@ export function pendingSendVisual(editor, item, { authorKind = 'human', parent =
     const entry = link && editor.uploadState.entries.find(entry => entry.selection_id === link.selection_id);
     const ready = entry?.ready_descriptor;
     if (!ready || ready.media_id !== ref.id || ready.state !== 'ready' || ready.media_revision !== 2) return { ...ref };
-    return { ...ref, ...Object.fromEntries(['name', 'content_type', 'size_bytes', 'sha256', 'inline'].filter(key => ready[key] !== undefined).map(key => [key, ready[key]])) };
+    return { ...ref, ...Object.fromEntries(['name', 'content_type', 'size_bytes', 'sha256', 'inline', 'width', 'height']
+      .filter(key => ready[key] !== undefined).map(key => [key, ready[key]])) };
   });
   return { id: `local:${editor.context.instanceId}:${item.id}`, topic_id: item.topicId,
     author_id: editor.context.actor, author_kind: authorKind, body: snapshot.body, attachments,

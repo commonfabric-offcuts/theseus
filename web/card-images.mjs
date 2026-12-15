@@ -46,7 +46,8 @@ export const cardImages = item => (item?.attachments ?? []).filter(file => !file
 
 const layouts = new WeakMap();
 const dimensions = new WeakMap();
-const sizeOf = ({ width, height }) => width > 0 && height > 0 ? { width, height } : null;
+const sizeOf = ({ width, height }) => Number.isSafeInteger(width) && width > 0 &&
+  Number.isSafeInteger(height) && height > 0 ? { width, height } : null;
 
 function wholePictures(strip, withLayout) {
   const existing = layouts.get(strip);
@@ -142,7 +143,7 @@ function paintTallPicture(tile, { height, foldAt }) {
   };
   toggle.onclick = event => {
     event.stopPropagation();
-    keepTop(toggle, () => show(toggle.getAttribute('aria-expanded') !== 'true'));
+    keepTop(tile, () => show(toggle.getAttribute('aria-expanded') !== 'true'));
   };
   toggle.onkeydown = event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); };
   show(false);

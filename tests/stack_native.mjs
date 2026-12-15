@@ -7939,11 +7939,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       for(const [key,id] of Object.entries(ids)){const c=document.querySelector('#messages .message-card[data-id="'+id+'"]'),s=c?.querySelector(':scope > .card-images');
         out[key]=s&&s.getClientRects().length?[...s.children].map(h=>{const b=h.getBoundingClientRect(),i=h.querySelector(':scope > img'),cb=c.getBoundingClientRect();
           return {name:h.getAttribute('aria-label'),title:h.title,role:h.getAttribute('role'),square:Math.abs(b.width-b.height)<=${THUMB_SQUARE_PX},size:Math.abs(b.width-parseFloat(getComputedStyle(document.documentElement).fontSize)*4.2)<=${THUMB_SIZE_PX},
+            natural: Boolean(i && i.naturalWidth && Math.abs(b.width-i.naturalWidth)<1 && Math.abs(b.height-i.naturalHeight)<1),
             picture:Boolean(i&&!i.hidden&&i.naturalWidth>0),words:[...h.querySelectorAll(':scope > .card-image-name')].filter(n=>n.getClientRects().length).map(n=>n.textContent).join(''),inCard:b.left>=cb.left-${THUMB_EDGE_PX}&&b.right<=cb.right+${THUMB_EDGE_PX}}}):null}
       return {thumbs:out,rail:Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize)*4.2*10)/10,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-    const image = (name, rail, picture = true) => ({ name: `Image: ${name}`, title: name, role: 'group', square: true, size: true, picture, words: picture ? '' : name, inCard: true });
+    const image = (name, rail, picture = true, natural = false) => ({ name: `Image: ${name}`, title: name, role: 'group', square: !natural, size: !natural, natural, picture, words: picture ? '' : name, inCard: true });
     const want = (rail, refused = false) => ({ thumbs: { root: null, two: [image('palette.png', rail), image('one.jpg', rail)], plain: null, file: null, folded: null, last: null,
-      single: [image('screen.png', rail, !refused)] }, rail, sideways: false });
+      single: [image('screen.png', rail, !refused, !refused)] }, rail, sideways: false });
     for (const device of Object.keys(DEVICES)) {
       const p = await open(`${topic}-${device}`, device, topic, ids.root, READS);
       await dossierOpen(p, device, ids.root);

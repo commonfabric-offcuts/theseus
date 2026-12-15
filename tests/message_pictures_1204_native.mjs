@@ -27,7 +27,7 @@ try {
 
   const topics = ['wide', 'three', 'tall', 'icon', 'agent', 'wide-three', 'eight'];
   const topicId = name => 'pictures-1204-' + name;
-  await control({ method: 'navigation_topics', topics: topics.map(name => ({ id: topicId(name), title: name })) });
+  await control({ method: 'navigation_topics', topics: [...topics, 'delayed'].map(name => ({ id: topicId(name), title: name })) });
   const post = async (name, attachments, sender = 'person') => {
     const result = await control({ method: 'agent_message', operation_id: topicId(name) + '-post',
       topic_id: topicId(name), source: 'topic', sender, body: 'Pictures from the harbor.', attachments,
@@ -38,7 +38,7 @@ try {
   };
   const shape = (name, width, height) => ({ name: name + '.png', png: [width, height] });
   const pictures = [
-    shape('wide photo', 1350, 900), shape('square photo', 900, 900), shape('portrait photo', 825, 900),
+    shape('wide photo', 1060, 900), shape('square photo', 900, 900), shape('portrait photo', 830, 900),
   ];
   const prepared = {
     wide: await post('wide', [{ name: 'schedule.png', image: sample }]),
@@ -118,6 +118,56 @@ try {
       }
       await context.close();
     }
+  }
+
+  const delayed = await post('delayed', [shape('held screenshot', 1000, 1100)]);
+  const following = [];
+  for (let index = 0; index < 14; index++) {
+    const result = await control({ method: 'agent_message', operation_id: '1204-later-' + index,
+      topic_id: topicId('delayed'), sender: 'person', whole_topic: true,
+      body: `Keep this line in place, message ${index + 1}.` });
+    assert.equal(result.status, 'committed', JSON.stringify(result));
+    following.push(result.result.message_id);
+  }
+  const reading = await browser.newPage({ viewport: { width: 1280, height: 844 }, reducedMotion: 'reduce' });
+  let allowImage, imageRequested;
+  const gate = new Promise(resolve => { allowImage = resolve; });
+  const requested = new Promise(resolve => { imageRequested = resolve; });
+  await reading.route('**/api/media/read', async route => {
+    const request = route.request().postDataJSON();
+    if (request.media_id === topicId('delayed') + '-post-media-0') { imageRequested(); await gate; }
+    await route.continue();
+  });
+  try {
+    await reading.goto(origin + '/?topic=' + topicId('delayed'));
+    const initial = reading.locator(`.message-card[data-id="${delayed}"]:visible`);
+    await initial.scrollIntoViewIfNeeded();
+    await Promise.race([requested, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(Error('The held image was not requested.')), 8000);
+      timer.unref();
+    })]);
+    const passage = reading.locator(`.message-card[data-id="${following[8]}"]:visible .message-preview`);
+    await passage.evaluate(node => {
+      node.scrollIntoView({ block: 'center' });
+      const range = node.ownerDocument.createRange();
+      range.selectNodeContents(node);
+      const selection = node.ownerDocument.getSelection();
+      selection.removeAllRanges(); selection.addRange(range);
+    });
+    await reading.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const position = () => passage.evaluate(node => ({ text: node.ownerDocument.getSelection().toString(),
+      top: node.getBoundingClientRect().top }));
+    const before = await position();
+    assert.ok(before.text.includes('message 9'));
+    assert.ok((await initial.boundingBox()).y < 0);
+    allowImage();
+    await initial.locator('.card-image[data-picture-loaded]').waitFor();
+    const after = await position();
+    assert.equal(after.text, before.text);
+    closeEnough(after.top, before.top, 'the held image must not move the selected passage');
+  } finally {
+    allowImage();
+    await reading.close();
   }
   console.log(engine + ': whole message pictures and compact agent pictures passed for both readers at every width.');
 } finally {
