@@ -1366,7 +1366,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .wiki-overview-header:has(> .wiki-header-more:not([hidden])) { padding-inline-end: 2.85rem; }
 @media (min-width: 1181px) and (pointer: fine) {
   .wiki-page-header:not([data-long-title]):has(> .wiki-header-more:not([hidden])) > .wiki-page-headline {
-    flex-basis: min-content;
+    flex-basis: max-content;
   }
   .wiki-page-header:not([data-long-title]):has(> .wiki-header-more:not([hidden])) > .wiki-page-actions {
     max-inline-size: 55%;
