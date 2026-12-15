@@ -489,6 +489,17 @@ message stays one source even when it carries several files. It includes an
 `name`, `content_type`, and `size_bytes` for each available file. Pending
 and removed files are excluded.
 
+Pass `documents: true` to list the page’s readable files, Notebook
+citations, and cited messages with available files. A cited message
+with multiple files remains one document. Documents are ordered by
+current fact count descending, then by display name, kind and reference.
+Each item includes `document_name`. Files and messages with a readable
+carrier also include its `source_ref` and `topic_id` for file opening and
+discussion.
+The response gives `document_count` and a cursor for this order. The Wiki
+reads this list only when a page is open and fetches its supporting facts
+when the reader opens them.
+
 `knowledge_page_source_facts` takes `page_id`, `kind`, and `ref` from a
 cited source, with optional `cursor` and `limit`. It returns current facts
 on that page that cite a readable version of the source. Each item includes

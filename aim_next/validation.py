@@ -355,7 +355,7 @@ VIEWS = {
     "knowledge_page": {"page_id", "wiki_id", "section", "history", "disputed", "sources", "discussions",
                        "fact_id", "pinned", "page_subject", "cursor", "limit"},
     "knowledge_page_discussion_counts": {"wiki_id", "page_id", "refs"},
-    "knowledge_page_sources": {"page_id", "cursor", "limit"},
+    "knowledge_page_sources": {"page_id", "cursor", "limit", "documents"},
     "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
     "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
     "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only", "prefer_list",
@@ -704,7 +704,7 @@ def _view_arguments(name, args):
             frame_cursor(name, cursor)
         elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources", "knowledge_page_source_facts"):
             from .knowledge_pages import page_cursor
-            page_cursor(name, cursor)
+            page_cursor(name, cursor, documents=args.get("documents") is True)
         elif name == "knowledge_question_answers":
             if (not isinstance(cursor, list) or len(cursor) != 2
                     or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
