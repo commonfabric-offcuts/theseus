@@ -192,7 +192,7 @@ export class WikiSearch {
 
   row(page) {
     const frame = this.frame;
-    const row = frame.contentsButton({ id: page.id, name: page.title, kind: 'pages' });
+    const row = frame.contentsButton({ id: page.id, name: page.title, kind: 'pages' }, false);
     const wiki = page.wiki, elsewhere = wiki && wiki.id !== frame.wiki.id;
     row.classList.add('wiki-search-result');
     on(row, 'onclick', () => this.open(page));

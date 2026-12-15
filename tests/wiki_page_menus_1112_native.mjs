@@ -148,6 +148,14 @@ try {
   await frame.getByLabel('Page name').fill('West Harbor Survey');
   await save();
   await title('West Harbor Survey').waitFor();
+
+  if (width >= 1181) {
+    const titleSize = await title('West Harbor Survey').evaluate(node => ({
+      height: node.getBoundingClientRect().height,
+      line: parseFloat(getComputedStyle(node).lineHeight),
+    }));
+    assert.ok(titleSize.height <= titleSize.line + 1, JSON.stringify(titleSize));
+  }
   assert.equal(await subtitle.innerText(), line);
   await undo();
   await title(name).waitFor();
