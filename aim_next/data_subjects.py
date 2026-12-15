@@ -6,10 +6,11 @@ from . import message_edit, whispers
 from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .removal import ACTIVE
-from .stacks import _LATEST_STACK_JOIN
+from .stacks import _LATEST_STACK_JOIN, dossier_members
 
 
 DATA_KINDS = ("fact", "page", "file", "wiki")
+DATA_DRAFT_KINDS = ("fact", "file")
 UNREADABLE = "No readable data subject in this topic"
 
 # The topic has already been admitted. Facts, Wiki pages and Wikis also
@@ -138,10 +139,26 @@ _FACT_THREAD_COUNTS = _BATCH_THREADS.format(
              " CROSS JOIN knowledge_facts f ON f.id=hit.value AND f.workspace_id=:workspace")
 
 _MESSAGE_PAGE = (
-    "SELECT m.id AS message_id,m.seq,m.author_id,m.sent_ms," + message_edit.revision("m")
+    dossier_members("SELECT m.id" + _MATCH_FROM + _MATCH_WHERE)
+    + " SELECT m.id AS message_id,m.seq,m.author_id,m.sent_ms," + message_edit.revision("m")
     + " AS revision," + message_edit.words("m", chars=240, plain=True) + " AS excerpt"
-    + _MATCH_FROM + _MATCH_WHERE
+    + " FROM members member CROSS JOIN messages m ON m.id=member.id WHERE " + _VISIBLE_MATCH
 )
+
+
+_WIKI_DESTINATION = """
+SELECT f.id AS fact_id,p.id AS page_id,coalesce(f.section,'About') AS section,
+       k.id AS wiki_id,k.topic_id,k.name,k.mode AS purpose
+FROM {facts}
+CROSS JOIN knowledge_pages p ON p.id=f.about AND p.state='current' AND p.workspace_id=f.workspace_id
+CROSS JOIN knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page ON member.page_id=p.id
+CROSS JOIN knowledge_wikis k ON k.id=member.wiki_id AND k.state='current'
+CROSS JOIN workspaces w ON w.id=k.workspace_id
+WHERE {subject} AND f.workspace_id=:workspace AND f.topic_id=:topic AND f.state='current'
+  AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members member
+                                    WHERE member.workspace_id=w.id AND member.actor_id=:actor))
+ORDER BY (k.topic_id=:topic) DESC,k.id,f.id LIMIT 1
+"""
 
 
 def _held_after():
@@ -176,6 +193,26 @@ class DataSubjectMessages:
             counts.update(db.execute(_FILE_THREAD_COUNTS, params))
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": "file", "counts": counts}
 
+    def _view_knowledge_subject_destination(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        kind = args.get("kind")
+        if kind not in DATA_DRAFT_KINDS:
+            raise Refusal("INVALID_ARGUMENT", "A Wiki discussion names a fact or file")
+        ref = check_subject(db, actor, topic, kind, args.get("ref"))
+        if kind == "fact":
+            query = _WIKI_DESTINATION.format(facts="knowledge_facts f", subject="f.id=:ref")
+        else:
+            query = _WIKI_DESTINATION.format(
+                facts="knowledge_sources src INDEXED BY knowledge_source_ref"
+                      " CROSS JOIN knowledge_facts f ON f.id=src.fact_id",
+                subject="src.kind='file' AND src.ref=:ref")
+        row = db.execute(query, dict(actor=actor, ref=ref, topic=topic["id"], workspace=topic["workspace_id"])).fetchone()
+        destination = None
+        if row is not None:
+            destination = {key: row[key] for key in ("topic_id", "page_id", "section", "fact_id")}
+            destination["wiki"] = {"id": row["wiki_id"], "name": row["name"], "purpose": row["purpose"]}
+        return {"instance_id": self.instance_id, "destination": destination}
+
     def _view_knowledge_subject_messages(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
         kind = args.get("kind")
@@ -183,16 +220,26 @@ class DataSubjectMessages:
         limit = _page_size(args)
         before = args.get("cursor")
         params = dict(actor=actor, topic=topic["id"], workspace=topic["workspace_id"], kind=kind, ref=ref,
-                      before=before, held_after=_held_after(), limit=limit + 1)
+                      held_after=_held_after(), limit=limit + 1)
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "kind": kind, "ref": ref}
         if before is None:
             answer["thread_count"] = db.execute(_COUNT_THREADS, params).fetchone()[0]
-        continuation = " AND s.message_id<:before" if before is not None else ""
-        rows = db.execute(_MESSAGE_PAGE + continuation + " ORDER BY s.message_id DESC LIMIT :limit", params).fetchall()
+        if isinstance(before, str):
+            # A previously opened page can still finish its ID-ordered walk.
+            params["before_id"] = before
+            order = " AND m.id<:before_id ORDER BY m.id DESC"
+            cursor_key = "message_id"
+        else:
+            order = " ORDER BY m.seq DESC,m.id DESC"
+            cursor_key = lambda item: [item["seq"], item["message_id"]]
+            if before is not None:
+                params["before_seq"], params["before_id"] = before
+                order = " AND (m.seq,m.id)<(:before_seq,:before_id)" + order
+        rows = db.execute(_MESSAGE_PAGE + order + " LIMIT :limit", params).fetchall()
 
         def project(row):
             item = dict(row)
             item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], row["excerpt"])
             return item
 
-        return _bounded_page(answer, rows, limit, project, "message_id")
+        return _bounded_page(answer, rows, limit, project, cursor_key)

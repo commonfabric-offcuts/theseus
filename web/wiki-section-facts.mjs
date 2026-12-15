@@ -1,0 +1,311 @@
+const pinReads = new WeakMap();
+const factKey = ({ thread_count, ...fact }) => JSON.stringify(fact);
+const hasOpenEnd = words => !/[.!?…:;]["”’)]*$/.test(words.trim());
+
+// A button is a solid box in a line: it drops the spaces at its edges and can't wrap. Pressable text keeps both.
+function pressableWords(frame, fact, className, text) {
+  const words = frame.node('span', className, text);
+  words.tabIndex = 0;
+  words.setAttribute('role', 'button');
+  words.setAttribute('aria-controls', frame.card.card.id);
+  words.dataset.factId = fact.fact_id;
+  words.dataset.wikiPictureRow = fact.subject;
+  words.onclick = () => {
+    if (frame.doc.getSelection()?.isCollapsed !== false) frame.card.showCard(fact.fact_id, words);
+  };
+  words.onkeydown = event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    frame.card.showCard(fact.fact_id, words);
+  };
+  return words;
+}
+
+const proseThread = '.wiki-prose-thread';
+
+function attachReadDiscussion(frame, fact, words, thread) {
+  const button = frame.attachFactDiscussion(thread, fact);
+  words.after(button);
+  const { active } = frame.discussions;
+  if (!active || active.host.parentElement !== thread) return;
+  active.button = button;
+  button.setAttribute('aria-expanded', 'true');
+  if (thread.dataset.focus || frame.doc.activeElement === active.offPageClose) button.focus({ preventScroll: true });
+  active.offPageClose?.remove();
+  delete thread.dataset.focus;
+}
+
+export function appendWikiSentences(frame, prose, facts, { readPage = false, inlineDiscussions = readPage } = {}) {
+  let held = prose.querySelector(':scope > [data-held]');
+  if (held?.matches(':empty')) {
+    held.remove();
+    held = null;
+  }
+  let paragraph = held ? held.previousElementSibling : prose.lastElementChild;
+  while (paragraph?.matches(proseThread)) paragraph = paragraph.previousElementSibling;
+  for (const fact of facts) {
+    if (readPage && fact.pinned) continue;
+    let words;
+    if (inlineDiscussions && fact.answer_options) {
+      const question = frame.node('div', 'wiki-section-fact wiki-prose-fact');
+      question.dataset.wikiPictureRow = fact.subject;
+      words = frame.factWords(fact, 'wiki-question-words');
+      question.append(words);
+      if (readPage) mountQuestion(frame, fact, question, 'read');
+      prose.insertBefore(question, held);
+      paragraph = null;
+    } else {
+      const ownLines = fact.words.includes('\n');
+      if (ownLines || !paragraph?.matches('.wiki-prose-paragraph:not([data-own-lines])')) {
+        paragraph = frame.node('p', 'wiki-prose-paragraph');
+        paragraph.toggleAttribute('data-own-lines', ownLines);
+        prose.insertBefore(paragraph, held);
+      }
+      words = frame.factWords(fact, 'wiki-prose-sentence',
+        () => pressableWords(frame, fact, 'wiki-prose-sentence', fact.words));
+      words.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
+      paragraph.append(words, ' ');
+    }
+    if (!inlineDiscussions || !frame.discussions) continue;
+    let thread = held;
+    if (held?.dataset.thread === fact.fact_id) {
+      delete held.dataset.held;
+      held = null;
+    } else {
+      thread = frame.node('div', 'wiki-prose-thread');
+      thread.dataset.thread = fact.fact_id;
+      prose.insertBefore(thread, held);
+    }
+    attachReadDiscussion(frame, fact, words, thread);
+  }
+}
+
+function mountQuestion(frame, fact, parent, mode) {
+  if (!fact.answer_options) return;
+  let host = parent.querySelector(':scope > .wiki-question-host');
+  if (!host) {
+    host = frame.node('div', 'wiki-question-host');
+    host.dataset.questionFact = fact.fact_id;
+    host.dataset.questionMode = mode;
+    parent.append(host);
+  }
+  const action = frame.questionAction(fact);
+  if (action && frame.fieldMode === (mode === 'fields') && !host.contains(action)) host.append(action);
+}
+
+function fieldRow(frame, fact) {
+  const row = frame.node('div', 'wiki-section-fact wiki-field-row');
+  row.dataset.factRow = fact.fact_id;
+  row.dataset.wikiPictureRow = fact.subject;
+  row.dataset.factKey = factKey(fact);
+  const field = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
+  const entry = frame.node('dd');
+  entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
+  mountQuestion(frame, fact, entry, 'fields');
+  frame.attachFactDiscussion(entry, fact);
+  row.append(field, entry);
+  return row;
+}
+
+export function revealWikiFieldFact(frame, list, section, fact) {
+  sectionReading(frame, list, section);
+  const row = fieldRow(frame, fact);
+  list.querySelector(':scope > .wiki-section-fields').prepend(row);
+  return row;
+}
+
+function sectionReading(frame, list, section) {
+  let reading = list.querySelector(':scope > .wiki-section-reading');
+  if (!reading) {
+    reading = frame.node('div', 'wiki-section-reading');
+    reading.dataset.section = section;
+    const panel = frame.node('section', 'wiki-pinned-facts');
+    panel.setAttribute('aria-label', section + ' pinned facts');
+    panel.hidden = true;
+    const header = frame.node('header', 'wiki-pinned-header');
+    header.append(frame.node('h3', 'knowledge-small-caps', section),
+      frame.button('All fields ›', () => {
+        frame.setFields(true);
+        frame.fieldsMode.focus();
+      }, 'knowledge-link'));
+    panel.append(header, frame.node('dl', 'wiki-pinned-values'));
+    const prose = frame.node('div', 'wiki-section-prose');
+    reading.append(panel, prose);
+    list.append(reading, frame.node('dl', 'wiki-section-fields'));
+  }
+  return reading;
+}
+
+export function appendWikiSectionFacts(frame, list, section, facts, countedAt, retained) {
+  const reading = sectionReading(frame, list, section);
+  const prose = reading.querySelector('.wiki-section-prose');
+  appendWikiSentences(frame, prose, facts, { readPage: true });
+  const fields = list.querySelector(':scope > .wiki-section-fields');
+  const present = new Set([...fields.children].map(row => row.dataset.factRow));
+  let before = retained ?? null;
+  for (const fact of facts) {
+    if (present.has(fact.fact_id)) {
+      if (fact.fact_id === retained?.dataset.factRow) before = null;
+      frame.updateFactDiscussion(fact, countedAt);
+    } else fields.insertBefore(fieldRow(frame, fact), before);
+  }
+}
+
+export function resetWikiProse(frame, prose, facts, nextCursor, includePinned = false) {
+  const talk = frame.discussions?.active;
+  const open = talk?.host.closest(proseThread);
+  const present = open && facts.some(fact => (includePinned || !fact.pinned) && fact.fact_id === open.dataset.thread);
+  const held = open?.parentElement === prose && (present || nextCursor) ? open : null;
+  if (held) {
+    held.dataset.held = held.dataset.thread;
+    const restoreFocus = frame.doc.activeElement === talk.button;
+    if (present) {
+      if (restoreFocus) held.dataset.focus = 'true';
+    } else {
+      // A first-page refresh should leave the active discussion reachable while its fact is on a later page.
+      talk.offPageClose ??= frame.button('Close discussion', () => frame.discussions.fold(), 'wiki-control');
+      if (!talk.offPageClose.isConnected) talk.host.prepend(talk.offPageClose);
+      if (restoreFocus) talk.offPageClose.focus({ preventScroll: true });
+    }
+  } else if (frame.discussions?.closeIn(prose) === false) return false;
+  frame.closeNameIn(prose);
+  for (const child of [...prose.children]) if (child !== held) child.remove();
+  return true;
+}
+
+export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
+  const reading = list.querySelector(':scope > .wiki-section-reading');
+  const fields = list.querySelector(':scope > .wiki-section-fields');
+  if (!reading || reading.dataset.section !== section) {
+    frame.discussions?.closeIn(list);
+    frame.closeNameIn(list);
+    list.replaceChildren();
+    return null;
+  }
+  const prose = reading.querySelector('.wiki-section-prose');
+  resetWikiProse(frame, prose, facts, nextCursor);
+  const row = frame.discussions?.active?.button.closest('.wiki-field-row');
+  const keep = fields.contains(row) && facts.some(fact => factKey(fact) === row.dataset.factKey);
+  if (!keep) {
+    frame.discussions?.closeIn(fields);
+    frame.closeNameIn(fields);
+    fields.replaceChildren();
+  } else {
+    for (const child of [...fields.children]) {
+      if (child === row) continue;
+      frame.closeNameIn(child);
+      child.remove();
+    }
+  }
+  for (const child of [...list.children]) {
+    if (child !== reading && child !== fields) child.remove();
+  }
+  return keep ? row : null;
+}
+
+export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor = null) {
+  const panel = sectionReading(frame, list, args.section).querySelector('.wiki-pinned-facts');
+  const request = {};
+  pinReads.set(panel, request);
+  const values = panel.querySelector('.wiki-pinned-values');
+  // A refresh can interrupt this read, so ask for the next page before waiting.
+  if (cursor !== null) panel.wantedPages = (panel.pages ?? 1) + 1;
+  const previous = panel.querySelector(':scope > button');
+  if (previous && !read) previous.disabled = true;
+  const signal = frame.pageAbort.signal;
+  const current = () => frame.active() && !signal.aborted && panel.isConnected
+    && frame.section === args.section && pinReads.get(panel) === request;
+  const countedAt = frame.discussions?.nextCountRead();
+  const discussionRefresh = frame.discussionRefresh;
+  const input = { ...args, pinned: true, ...(cursor !== null && { cursor }) };
+  try {
+    const readPage = async at => {
+      const page = await (read ? read('knowledge_page', { ...input, ...(at && { cursor: at }) })
+        : frame.view('knowledge_page', { ...input, ...(at && { cursor: at }) }, signal, current));
+      if (current() && (page.page.id !== args.page_id || (at && JSON.stringify(page.next_cursor) === JSON.stringify(at)))) {
+        throw Error('Couldn’t read the requested pinned facts.');
+      }
+      return page;
+    };
+    let answer = await readPage(cursor);
+    const items = [...answer.items];
+    // A refresh reads every page the person had open.
+    let pages = cursor === null ? 1 : panel.wantedPages;
+    for (; cursor === null && pages < (panel.wantedPages ?? 1) && answer.next_cursor && current(); pages += 1) {
+      answer = await readPage(answer.next_cursor);
+      items.push(...answer.items);
+    }
+    if (!await frame.canPaintWikiList(list, current) || !current()) return;
+    if (read && frame.discussions?.unprotected) return;
+    panel.pages = pages;
+    const shown = new Map([...values.children].map(row => [row.dataset.factKey, row]));
+    const rows = items.map(fact => {
+      const signature = factKey(fact);
+      const existing = shown.get(signature);
+      if (existing) return existing;
+      const row = frame.node('div', 'wiki-pinned-row');
+      row.dataset.factKey = signature;
+      row.dataset.factRow = fact.fact_id;
+      row.dataset.wikiPictureRow = fact.subject;
+      const mark = frame.node('span', 'wiki-pin-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      const key = frame.node('dt', 'wiki-field-label knowledge-small-caps', fact.field ?? fact.subject);
+      key.prepend(mark);
+      const entry = frame.node('dd');
+      entry.append(frame.factWords({ ...fact, words: fact.value ?? fact.words }, 'wiki-value-words'));
+      frame.attachFactDiscussion(entry, fact);
+      row.append(key, entry);
+      if (fact.answer_options) row.classList.add('wiki-section-fact');
+      return row;
+    });
+    if (cursor !== null) values.append(...rows);
+    else {
+      const active = frame.discussions?.active;
+      const opener = frame.card.cardOpener;
+      if (active && values.contains(active.host) && !rows.some(row => row.contains(active.host))) {
+        frame.discussions.close();
+      }
+      const kept = new Set(rows);
+      for (const child of [...values.children]) {
+        if (kept.has(child)) continue;
+        frame.closeNameIn(child);
+        child.remove();
+      }
+      let next = values.firstElementChild;
+      for (const row of rows) {
+        if (row === next) next = next.nextElementSibling;
+        else values.insertBefore(row, next);
+      }
+      frame.restoreFactOpener(values, opener);
+    }
+    for (const [index, fact] of items.entries()) {
+      mountQuestion(frame, fact, rows[index].lastElementChild, 'read');
+      if (shown.get(rows[index].dataset.factKey) === rows[index]) frame.updateFactDiscussion(fact, countedAt);
+    }
+    if (frame.discussions && discussionRefresh !== frame.discussionRefresh && items.length) {
+      frame.discussions.controls.refreshCounts?.();
+    }
+    frame.recoverQuestionActions(list);
+    panel.hidden = !values.childElementCount && answer.next_cursor === null;
+    if (read && previous?.isConnected && !previous.disabled && JSON.stringify(panel.nextPage) === JSON.stringify(answer.next_cursor)) return;
+    previous?.remove();
+    panel.nextPage = answer.next_cursor;
+    if (answer.next_cursor !== null) panel.append(frame.button('More pinned facts',
+      () => loadWikiPinnedFacts(frame, list, args, null, answer.next_cursor), 'knowledge-link'));
+  } catch (error) {
+    if (!current()) return;
+    if (error.details?.error?.code === 'FORBIDDEN') {
+      frame.pageUnavailable();
+      return;
+    }
+    if (!await frame.canPaintWikiList(list, current) || !current()) return;
+    if (cursor === null && frame.discussions?.closeIn(values) !== false) {
+      frame.closeNameIn(values);
+      values.replaceChildren();
+    }
+    previous?.remove();
+    panel.hidden = false;
+    panel.append(frame.button('Retry pinned facts', () => loadWikiPinnedFacts(frame, list, args, null, cursor), 'knowledge-link'));
+  }
+}

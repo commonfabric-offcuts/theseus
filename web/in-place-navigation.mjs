@@ -758,6 +758,9 @@ export class Shell {
     const current = () => wanted() && !this.peopleFenced && epoch === this.peopleMoveEpoch;
     let build = null;
     for (let delay = 250; current(); delay = Math.min(delay * 2, 4000)) {
+      const back = this.connectionGate?.();
+      if (back) await back;
+      if (!current()) break;
       const ended = timing?.read('build');
       try { build = await this.served(); }
       finally { ended?.(); }

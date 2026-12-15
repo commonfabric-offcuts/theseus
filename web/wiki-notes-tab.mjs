@@ -2,7 +2,7 @@ import { NotebookPage } from './notebook-page.mjs';
 import { notebookSourceSpan } from './notebook-passages.mjs';
 import { drawnText, rangeOf } from './message-format.mjs';
 import { openWikiFiling } from './wiki-filing.mjs';
-import { wikiReceipt } from './wiki-new-page.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
 import { routeHref } from './topic-navigation.mjs';
 
 const recorded = 'wiki-notes-recorded';
@@ -21,7 +21,7 @@ function passageStart(body, fact, ref) {
 }
 
 export class WikiNotesTab {
-  constructor({ host, page, wiki, writing, read, refresh, current, createLinks, draftRevision }) {
+  constructor({ host, page, wiki, keeperName, writing, read, refresh, current, createLinks, draftRevision }) {
     Object.assign(this, { host, page, wiki, writing, read, refresh, current, draftRevision });
     this.doc = host.ownerDocument;
     this.abort = new AbortController();
@@ -36,7 +36,8 @@ export class WikiNotesTab {
     this.moreMarks = this.button('More recorded lines', () => this.moreRecorded());
     this.moreMarks.hidden = true;
     this.savedMarks = this.node('div', 'wiki-notes-saved');
-    this.intro = this.node('p', 'wiki-notes-intro', 'Archivist will offer records as you write');
+    this.intro = this.node('p', 'wiki-notes-intro');
+    this.setKeeperName(keeperName);
     this.intro.hidden = true;
     this.strip = this.button('Drop or paste images, links and files · they upload', () => this.note?.addImage.click());
     this.strip.classList.add('wiki-notes-drop');
@@ -77,6 +78,12 @@ export class WikiNotesTab {
   }
 
   active() { return this.current() && !this.abort.signal.aborted; }
+
+  setKeeperName(keeperName) {
+    if (this.keeperName === keeperName && this.intro.textContent) return;
+    this.keeperName = keeperName;
+    this.intro.textContent = `${keeperName || 'The agent'} will offer records as you write`;
+  }
 
   async open() {
     if (!this.writing) {
@@ -177,7 +184,7 @@ export class WikiNotesTab {
 
   renderOffers(count) {
     const fromDescription = this.draftRevision != null && this.source?.source_ref.revision === this.draftRevision;
-    const label = fromDescription ? (this.wiki.keeper?.name ?? 'The keeper') + ' drafted ' + textCount(count, 'fact') + ' from your description · Review'
+    const label = fromDescription ? (this.keeperName || 'The keeper') + ' drafted ' + textCount(count, 'fact') + ' from your description · Review'
       : `✦ Offer records (${count})`;
     if (this.offer.textContent !== label) this.offer.textContent = label;
     this.offer.hidden = count === 0 || this.writing.bootstrap.actor_kind !== 'human';
@@ -191,6 +198,7 @@ export class WikiNotesTab {
       title: this.page.name, anchor: this.offer, doc: this.doc,
       notes: {
         wikiId: this.wiki.id, pageId: this.page.id,
+        keeperName: () => this.keeperName,
         currentSource: fact => this.currentSource(fact),
         savedSource: fact => this.savedSource(fact),
         highlight: fact => this.highlight(fact),
