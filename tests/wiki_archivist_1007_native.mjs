@@ -35,7 +35,7 @@ try {
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => report.pageErrors.push(error.message));
   page.on('response', async response => {
-    if (!response.url().endsWith('/api/command')) return;
+    if (new URL(response.url()).pathname !== '/api/command') return;
     const kind = response.request().postDataJSON()?.kind;
     const envelope = await response.json().catch(() => null);
     report.commands.push({ kind, status: envelope?.status });
@@ -81,7 +81,7 @@ try {
     let keptWords;
     try {
       const sectionRead = page.waitForResponse(response => {
-        if (!response.url().endsWith('/api/view')) return false;
+        if (new URL(response.url()).pathname !== '/api/view') return false;
         const query = response.request().postDataJSON();
         return query.name === 'knowledge_page' && query.args.page_id === pageArgs.page_id;
       });
@@ -139,7 +139,7 @@ try {
   await field.fill('Give Sam a Travel tab with his passport, Global Entry and frequent-flyer numbers.');
   await page.screenshot({ path: join(output, 'page-subject.png'), animations: 'disabled' });
   const [sent] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON().kind === 'message.send'),
     sheet.locator('#inline-send').click({ timeout: 5000 }),
   ]).catch(async error => {
@@ -218,7 +218,7 @@ try {
   const held = await original.elementHandle();
   const box = await original.boundingBox();
   const incoming = page.waitForResponse(async response => {
-    if (!response.url().endsWith('/api/view')) return false;
+    if (new URL(response.url()).pathname !== '/api/view') return false;
     const { name, args } = response.request().postDataJSON();
     if (name !== 'knowledge_proposed' || args.request_page_id !== pageArgs.page_id) return false;
     return (await response.json()).count === 16;

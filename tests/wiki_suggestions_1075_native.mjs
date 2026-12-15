@@ -43,15 +43,18 @@ try {
     localStorage.setItem('theseus-look', 'black');
     if (!webkit) return;
     let unloading = false;
-    window.addEventListener('pagehide', () => { unloading = true; }, { capture: true });
+    window.addEventListener('pagehide', event => { if (event.isTrusted) unloading = true; }, { capture: true });
     const fetchFromPage = window.fetch;
     window.fetch = (input, options) => {
       // These fixture reloads can cancel a best-effort measurement before the old document closes.
-      if (unloading && input === '/api/command' && options?.method === 'POST' &&
-          JSON.parse(options.body).kind === 'performance.record') {
-        return Promise.resolve(new Response('{}', {
-          headers: { 'Content-Type': 'application/json' },
-        }));
+      if (unloading && input === '/api/command' && options?.method === 'POST') {
+        let kind;
+        try { kind = JSON.parse(options.body)?.kind; } catch { /* Forward unfamiliar requests. */ }
+        if (kind === 'performance.record') {
+          return Promise.resolve(new Response('{}', {
+            headers: { 'Content-Type': 'application/json' },
+          }));
+        }
       }
       return fetchFromPage(input, options);
     };
