@@ -246,7 +246,7 @@ export class ResearchHome {
         this.header.append(this.openingDiscussion);
       }
     }
-    this.openingId = id;
+    this.openingQuestion = item;
     if (item) {
       this.opening.dataset.questionId = this.opening.dataset.factRow = id;
       this.opening.dataset.questionLabel = question;
@@ -334,7 +334,7 @@ export class ResearchHome {
 
   get discussionRows() {
     const questions = this.groups.get('open_questions').rows.querySelectorAll('[data-fact-row]');
-    return this.openingId ? [this.opening, ...questions] : questions;
+    return this.openingQuestion ? [this.opening, ...questions] : questions;
   }
 
   paintGroup(key, group, countedAt) {
@@ -348,7 +348,7 @@ export class ResearchHome {
     }));
     const rows = [...group.drawn.values()].map(entry => entry.row);
     const empty = !rows.length && !group.cursor;
-    group.panel.hidden = Boolean(empty && key === 'open_questions' && this.openingId);
+    group.panel.hidden = Boolean(empty && key === 'open_questions' && this.openingQuestion);
     if (empty && !group.panel.hidden) rows.push(this.node('li', 'research-home-empty', group.empty));
     const remaining = new Set(rows);
     for (const row of [...group.rows.children]) {
@@ -488,19 +488,46 @@ export class ResearchHome {
       const next = await this.view({ wiki_id: this.wikiId, section: key, cursor });
       if (!this.active() || snapshot !== this.snapshot) return;
       for (const row of next[key]) {
-        if (key !== 'open_questions' || row.id !== this.openingId) group.items.set(row.id, row);
+        if (key !== 'open_questions' || row.id !== this.openingQuestion?.id) group.items.set(row.id, row);
       }
       group.pages++;
       const returned = next.next_cursor[key];
       group.cursor = JSON.stringify(returned) === JSON.stringify(cursor) ? null : returned;
       this.preserveFocus(() => this.paintGroup(key, group, countedAt));
       this.paintAction();
+      return true;
     } catch (error) {
       if (!this.active() || snapshot !== this.snapshot) return;
-      if (error.details?.error?.code === 'FORBIDDEN') return this.load();
+      if (error.details?.error?.code === 'FORBIDDEN') { await this.load(); return; }
       group.more.disabled = false;
       group.more.textContent = 'Retry';
     }
+  }
+
+  async reviewContested(questionId, current) {
+    const group = this.groups.get('open_questions');
+    const active = () => this.active() && current();
+    if (!active() || !this.snapshot || this.loadStatus.textContent) return null;
+    const findQuestion = () => {
+      const opening = this.openingQuestion;
+      if (opening && (questionId ? questionId === opening.id : opening.status === 'contested')) return opening;
+      return questionId ? group.items.get(questionId) : [...group.items.values()].find(item => item.status === 'contested');
+    };
+    let item = findQuestion();
+    while (!item && group.cursor && active()) {
+      const cursor = group.cursor;
+      if (!await this.more('open_questions') || cursor === group.cursor) return null;
+      item = findQuestion();
+    }
+    if (!active()) return null;
+    if (item?.status !== 'contested') return false;
+    const heading = item.id === this.openingQuestion?.id ? this.headline
+      : group.drawn.get(item.id)?.row.querySelector('.research-home-question');
+    if (!heading?.isConnected) return null;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'center' });
+    return true;
   }
 
   command(kind, target, args, expected = {}) {

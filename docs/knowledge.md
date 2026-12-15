@@ -211,6 +211,21 @@ dossier with the recorded question's ID. If the dossier step is refused,
 the question stays on Home with a Find out action. An unconfirmed step can
 retry the same operation. Drop uses `knowledge.dismiss_proposed`.
 
+Concept pages in a Learns Wiki open to What it is. Evidence shows each
+claim with its first readable source. Strength shows a dispute first,
+then a supplied Strength field value, then Checked when someone confirmed
+the claim. A dash marks an unassessed claim. Sources lists readable
+citations from the page and their usage counts. Notes opens the existing
+Notes tab.
+
+To link a concept page in a Find out update, write
+`[Page name](?topic=TOPIC&wiki=WIKI&wiki_page=PAGE)`. Use the Wiki's topic
+ID and the IDs from Wiki contents. Core checks that the page belongs to the
+Wiki and can be read by the writer and each required recipient. The reader
+opens the linked page in Knowledge. Post the update in the Find out dossier,
+with its page links on the first line, for example
+“Updated 2 pages: [No-till], [Soil organic carbon] ↗”.
+
 ### Keeper runbook
 
 1. Start each wake with `aim-next wiki mine`. Follow the cursors as
@@ -276,7 +291,11 @@ short reason for Frontier.
 Use `wiki ran WIKI` at the end of the run. Schedule your next wake one
 day later for nightly, seven days later for weekly, and leave it
 unscheduled for “When I ask.” For the weekly digest, Ask in the Wiki
-topic with `--subject wiki:WIKI_ID`. Write “N facts recorded, N new
+topic with `--subject wiki:WIKI_ID`. For a contested question, include
+its fact ID as a second subject, `wiki:WIKI_ID,fact:QUESTION_ID`. Review
+contested opens that question in Research Home if it is still contested.
+Earlier digests with only the Wiki subject open the first contested question.
+Write “N facts recorded, N new
 questions, N contested. Anything to correct?” Give the person three
 options for Looks good (default), Review contested, and Pause research.
 If they choose Pause research, edit the Wiki cadence to paused with the

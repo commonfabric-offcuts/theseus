@@ -360,7 +360,10 @@ class ResearchWikis:
         instructions = (
             f"Research this recorded question for Wiki {wiki['id']}. Reply here with sourced findings. "
             "Follow the Wiki’s approval setting when recording findings, then link the current answer "
-            f"with `know link ANSWER --answers {question['id']}`."
+            f"with `know link ANSWER --answers {question['id']}`. "
+            "After you record changes to Wiki pages, start your update with the number of updated pages "
+            "and link each one using "
+            f"`[Page name](?topic={wiki['topic_id']}&wiki={wiki['id']}&wiki_page=PAGE_ID)`."
         )
         result, affected = self._open_research_dossier(
             db, actor, envelope["operation_id"], workspace, researcher["id"], words, instructions,
