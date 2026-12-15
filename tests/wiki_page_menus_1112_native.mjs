@@ -29,10 +29,11 @@ try {
   const line = 'A short introduction to the surveys, field notes, and earlier repairs along the west side of the old harbor.';
   const edited = 'The project follows the western harbor survey.';
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width, height: 900 }, hasTouch: touch, isMobile: touch,
     colorScheme: process.env.SCHEME ?? (look === 'black' ? 'dark' : 'light'), reducedMotion: 'reduce',
   });
+  const page = await context.newPage();
   const reads = [], modules = [], pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('request', request => {
@@ -164,7 +165,7 @@ try {
   await page.waitForFunction(() => window.copiedLink);
   const link = await page.evaluate(() => window.copiedLink);
   assert.deepEqual(Object.fromEntries(new URL(link).searchParams), { topic: 't1', wiki, wiki_page: id });
-  const linkedPage = await page.context().newPage();
+  const linkedPage = await context.newPage();
   linkedPage.on('pageerror', error => pageErrors.push(error.message));
   await linkedPage.goto(link);
   await linkedPage.getByRole('heading', { name, exact: true }).waitFor();
