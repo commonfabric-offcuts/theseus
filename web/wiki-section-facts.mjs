@@ -35,8 +35,7 @@ function attachReadDiscussion(frame, fact, words, thread) {
   delete thread.dataset.focus;
 }
 
-// The page's Read view adds inline controls to the prose shared with Research Home.
-export function appendWikiSentences(frame, prose, facts, reading = false) {
+export function appendWikiSentences(frame, prose, facts, { readPage = false, inlineDiscussions = readPage } = {}) {
   let held = prose.querySelector(':scope > [data-held]');
   if (held?.matches(':empty')) {
     held.remove();
@@ -45,13 +44,13 @@ export function appendWikiSentences(frame, prose, facts, reading = false) {
   let paragraph = held ? held.previousElementSibling : prose.lastElementChild;
   while (paragraph?.matches(proseThread)) paragraph = paragraph.previousElementSibling;
   for (const fact of facts) {
-    if (reading && fact.pinned) continue;
+    if (readPage && fact.pinned) continue;
     let words;
-    if (reading && fact.answer_options) {
+    if (inlineDiscussions && fact.answer_options) {
       const question = frame.node('div', 'wiki-section-fact wiki-prose-fact');
       words = frame.factWords(fact, 'wiki-question-words');
       question.append(words);
-      mountQuestion(frame, fact, question, 'read');
+      if (readPage) mountQuestion(frame, fact, question, 'read');
       prose.insertBefore(question, held);
       paragraph = null;
     } else {
@@ -65,7 +64,7 @@ export function appendWikiSentences(frame, prose, facts, reading = false) {
       words.toggleAttribute('data-open-end', hasOpenEnd(fact.words));
       paragraph.append(words, ' ');
     }
-    if (!reading || !frame.discussions) continue;
+    if (!inlineDiscussions || !frame.discussions) continue;
     let thread = held;
     if (held?.dataset.thread === fact.fact_id) {
       delete held.dataset.held;
@@ -137,7 +136,7 @@ function sectionReading(frame, list, section) {
 export function appendWikiSectionFacts(frame, list, section, facts, countedAt, retained) {
   const reading = sectionReading(frame, list, section);
   const prose = reading.querySelector('.wiki-section-prose');
-  appendWikiSentences(frame, prose, facts, true);
+  appendWikiSentences(frame, prose, facts, { readPage: true });
   const fields = list.querySelector(':scope > .wiki-section-fields');
   const present = new Set([...fields.children].map(row => row.dataset.factRow));
   let before = retained ?? null;
@@ -149,18 +148,10 @@ export function appendWikiSectionFacts(frame, list, section, facts, countedAt, r
   }
 }
 
-export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
-  const reading = list.querySelector(':scope > .wiki-section-reading');
-  const fields = list.querySelector(':scope > .wiki-section-fields');
-  if (!reading || reading.dataset.section !== section) {
-    frame.discussions?.closeIn(list);
-    list.replaceChildren();
-    return null;
-  }
-  const prose = reading.querySelector('.wiki-section-prose');
+export function resetWikiProse(frame, prose, facts, nextCursor, includePinned = false) {
   const talk = frame.discussions?.active;
   const open = talk?.host.closest(proseThread);
-  const present = open && facts.some(fact => !fact.pinned && fact.fact_id === open.dataset.thread);
+  const present = open && facts.some(fact => (includePinned || !fact.pinned) && fact.fact_id === open.dataset.thread);
   const held = open?.parentElement === prose && (present || nextCursor) ? open : null;
   if (held) {
     held.dataset.held = held.dataset.thread;
@@ -173,8 +164,21 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
       if (!talk.offPageClose.isConnected) talk.host.prepend(talk.offPageClose);
       if (restoreFocus) talk.offPageClose.focus({ preventScroll: true });
     }
-  } else frame.discussions?.closeIn(prose);
+  } else if (frame.discussions?.closeIn(prose) === false) return false;
   for (const child of [...prose.children]) if (child !== held) child.remove();
+  return true;
+}
+
+export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
+  const reading = list.querySelector(':scope > .wiki-section-reading');
+  const fields = list.querySelector(':scope > .wiki-section-fields');
+  if (!reading || reading.dataset.section !== section) {
+    frame.discussions?.closeIn(list);
+    list.replaceChildren();
+    return null;
+  }
+  const prose = reading.querySelector('.wiki-section-prose');
+  resetWikiProse(frame, prose, facts, nextCursor);
   const row = frame.discussions?.active?.button.closest('.wiki-field-row');
   const keep = fields.contains(row) && facts.some(fact => factKey(fact) === row.dataset.factKey);
   if (!keep) {
