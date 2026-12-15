@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderer799 } from './fixtures/renderer799.mjs';
-import { arrangeStacks, entries, stackState, holdVisibleReplyPlaces, releaseReplyPlaces } from '../web/reply-stacks.mjs';
+import { arrangeStacks, entries, stackState, holdVisibleReplyPlaces, forgetSeenReplyOffers, releaseReplyPlaces } from '../web/reply-stacks.mjs';
 import { foldCard, show as showFold } from '../web/fold.mjs';
 
 // Actual renderer and reconcile; only DOM scroll/event behavior is modelled.
@@ -258,4 +258,30 @@ test('1210 an explicit jump releases even a visible New line held on its own', (
   assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), false);
   assert.equal(releaseReplyPlaces(f.list), true);
   assert.equal(state.replyLineHeld, null);
+});
+
+test('1210 a partially scrolled header keeps only unseen replies eligible for New above', () => {
+  const f = fixture();
+  f.doc.defaultView = { innerHeight: 800 };
+  f.add([message('low', 1), message('high', 2)]);
+  const state = stackState(f.list);
+  let lowTop = 790;
+  state.sections.get('low').getBoundingClientRect = () => ({ top: lowTop, bottom: lowTop + 100, height: 100 });
+  const first = message('first', 3, 'low'), second = message('second', 4, 'low');
+  for (const reply of [first, second]) {
+    holdVisibleReplyPlaces(f.list, new Set([reply.id]), new Map([...f.messages, [reply.id, reply]]), f.card, 'reader');
+    f.add([reply]);
+  }
+  lowTop = 900;
+  const offered = [];
+  const release = () => releaseReplyPlaces(f.list, { offscreen: true, offerAbove: id => offered.push(id) });
+  assert.equal(release(), false);
+  assert.deepEqual(offered.splice(0), ['first', 'second']);
+  forgetSeenReplyOffers(f.list, new Set(['first']));
+  assert.equal(release(), false);
+  assert.deepEqual(offered, ['second']);
+  assert.equal(order(f).at(-1), 'low');
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), true);
+  f.draw();
+  assert.equal(order(f)[0], 'low');
 });

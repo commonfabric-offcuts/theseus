@@ -163,7 +163,7 @@ import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintEditAskTo, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
-import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply, holdVisibleReplyPlaces, releaseReplyPlaces } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply, holdVisibleReplyPlaces, forgetSeenReplyOffers, releaseReplyPlaces } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, layoutCardPictures, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
 import { PencilResearch } from './pencil-research.mjs';
@@ -1492,6 +1492,7 @@ function noteRead() {
   if (!shown.size) return;
   for (const [from, through] of seenRanges([...views.messages.values()], seq => shown.has(seq), id => views.runOf(id), bootstrap.actor))
     views.sighted(from, through, reportVisibleReading(from, through, arrivals));
+  if (arrivals.size) forgetSeenReplyOffers($('messages'), arrivals);
   let aboveChanged = false;
   for (const id of arrivals) aboveChanged = newAbove.delete(id) || aboveChanged;
   if (aboveChanged) { paintNewAbove(); paintNewBelow(); }
@@ -2656,7 +2657,7 @@ function paintNewAbove() {
     const entry = messageEntries.get(id), item = views.messages.get(id);
     // Count retained arrival offers, not an estimate of current visibility.
     // Only activation measures its chosen card; passive paints need no scan.
-    if (trashed?.has(id) || !entry?.isConnected || entry.dataset.id !== id || !item || item.id !== id ||
+    if (trashed?.has(id) || !entry?.isConnected || entry.dataset.id !== id || !item || item.id !== id || item.removal ||
         item.topic_id !== topic?.id || item.author_id === bootstrap.actor) newAbove.delete(id);
   }
   if (!newAboveButton && newAbove.size) {
@@ -2690,7 +2691,7 @@ function paintNewAboveLabel() {
 function jumpToNewAbove(list, entry) {
   if (!entry || retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
   const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
-  if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
+  if (!message || message.removal || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
   if (topicAgents && !closeTopicAgents(false)) return;
   const state = stackState(list);
   const holdsReleased = Boolean(state.replyPlaces?.size || state.replyLineHeld);
@@ -2737,8 +2738,21 @@ let newArrivalSightTimer = null;
 let newBelowButton = null, recordFoldEnd = null, newBelowJump = null;
 let newBelowRoom = 0, newBelowTail = 0;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
+function topicHeaderInView() {
+  const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
+  const bottom = top + (viewport?.height ?? innerHeight);
+  const bar = desktopTopicBar?.bar;
+  const headerParts = [$('main').querySelector(':scope > .topic-header'), $('topic-target'),
+    bar?.hasAttribute('data-pinned') ? null : bar];
+  return headerParts.some(node => {
+    if (!node || node.hidden) return false;
+    const box = node.getBoundingClientRect();
+    return box.height > 0 && box.bottom > top && box.top < bottom;
+  });
+}
 const canFollowRecord = () => !topicAgents && !topicKnowledgeHost && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
-  !typingField(document.activeElement) && !activeWritingPlace();
+  !typingField(document.activeElement) && !activeWritingPlace() &&
+  (!stackState($('messages')).replyPlaces?.size || !topicHeaderInView());
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const canJumpNew = list => !retired && !topicUnavailable && !authorityReviewPending() && list.isConnected &&
   !list.hidden && !list.inert && document.scrollingElement && !document.querySelector('dialog[open]');
@@ -3173,25 +3187,13 @@ function watchListAnchor() {
     },
   });
   let observedFrame = 0, replyOrderRest = null;
-  const headerInView = () => {
-    const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
-    const bottom = top + (viewport?.height ?? innerHeight);
-    const bar = desktopTopicBar?.bar;
-    const headerParts = [main.querySelector(':scope > .topic-header'), $('topic-target'),
-      bar?.hasAttribute('data-pinned') ? null : bar];
-    return headerParts.some(node => {
-      if (!node || node.hidden) return false;
-      const box = node.getBoundingClientRect();
-      return box.height > 0 && box.bottom > top && box.top < bottom;
-    });
-  };
   const settleReplyOrder = () => {
     replyOrderRest = null;
     if (retired || topicUnavailable || authorityReviewPending() || list.hidden || list.inert) return;
     if (pressHold.down || anchorDepth || anchorActing) { scheduleReplyOrder(); return; }
     // The header or cover owns the reading position while it is visible.
     // Offer the arrivals in their held dossiers without compensating the page.
-    if (headerInView()) {
+    if (topicHeaderInView()) {
       let changed = false;
       releaseReplyPlaces(list, { offscreen: true, offerAbove: id => {
         const item = views.messages.get(id);
@@ -3309,6 +3311,8 @@ function watchListAnchor() {
   const resized = () => { acted(); scheduleReplyOrder(); };
   window.addEventListener('resize', resized);
   window.visualViewport?.addEventListener('resize', writingViewportResized);
+  window.visualViewport?.addEventListener('resize', scheduleReplyOrder);
+  window.visualViewport?.addEventListener('scroll', scheduleReplyOrder, { passive: true });
   document.addEventListener('load', settleWritingPlace, true);
   anchorWatch = { interaction, mutations, observe, stop: () => {
     recordFoldEnd?.(); recordFoldEnd = null;
@@ -3337,6 +3341,8 @@ function watchListAnchor() {
     for (const kind of acts) document.removeEventListener(kind, acted, true);
     window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', resized);
     window.visualViewport?.removeEventListener('resize', writingViewportResized);
+    window.visualViewport?.removeEventListener('resize', scheduleReplyOrder);
+    window.visualViewport?.removeEventListener('scroll', scheduleReplyOrder);
     document.removeEventListener('load', settleWritingPlace, true);
     main.removeEventListener('scroll', scrolled, true);
   } };

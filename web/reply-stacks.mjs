@@ -92,6 +92,9 @@ export function forgetStackMessages(list, retained) {
     const map = state[name]; if (map) for (const id of map.keys()) if (!retained.has(id)) map.delete(id);
   }
   for (const [head, reply] of state.sentRows) if (!retained.has(head) || !retained.has(reply)) state.sentRows.delete(head);
+  for (const hold of state.replyPlaces.values()) {
+    for (const id of hold.arrivals) if (!retained.has(id)) hold.arrivals.delete(id);
+  }
   for (const [root, fold] of state.arrivalFolds) {
     if (!retained.has(root)) state.arrivalFolds.delete(root);
     else for (const set of [fold.ids, fold.shown]) for (const id of set) if (!retained.has(id)) set.delete(id);
@@ -2883,6 +2886,16 @@ function replyPlaceVisible(list, node) {
   const box = node.getBoundingClientRect(), { visualViewport, innerHeight } = list.ownerDocument.defaultView;
   const top = visualViewport?.offsetTop ?? 0;
   return box.height > 0 && box.bottom > top && box.top < top + (visualViewport?.height ?? innerHeight);
+}
+
+export function forgetSeenReplyOffers(list, ids) {
+  const state = states.get(list);
+  if (!state?.replyPlaces.size) return;
+  const index = drawnIndexes.get(state);
+  for (const id of ids) {
+    const root = index.get(id)?.stack.dossier;
+    state.replyPlaces.get(root)?.arrivals.delete(id);
+  }
 }
 
 // Removing a hold only selects a new feed order. Core and the Dock keep

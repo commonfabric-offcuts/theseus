@@ -169,3 +169,14 @@ test('716 a counted revision clears only after one sustained second of qualified
   assert.equal(retained('arrival'), false);
   assert.ok(retained('another'), 'the unobserved identity stays counted');
 });
+
+test('1210 a held dossier keeps a near-bottom arrival from following past the topic header', () => {
+  const page = nearBottom();
+  const { context } = page;
+  context.stackState = () => ({ replyPlaces: new Map([['dossier', {}]]) });
+  const element = context.$;
+  context.$ = id => id === 'main'
+    ? { querySelector: () => ({ getBoundingClientRect: () => ({ top: -20, bottom: 40, height: 60 }) }) }
+    : element(id);
+  assert.equal(vm.runInContext('canFollowRecord()', context), false);
+});

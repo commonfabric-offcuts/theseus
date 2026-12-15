@@ -87,6 +87,8 @@ try {
         await dossier(high).waitFor();
         await dossier(low).waitFor();
         if (scenario === 'top-dossier') {
+          await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+          await page.waitForFunction(() => scrollY === 0);
           const before = observations.before = await measure();
           const latest = await post('new-dossier', 'A new dossier at the top of the feed.');
           const offer = page.getByRole('button', { name: 'Read 1 new message above' });
@@ -230,8 +232,8 @@ try {
         }
         if (scenario.startsWith('home-')) {
           assert.ok(after.y > 0, 'the held reply arrives partway down the feed');
-          if (width === 1280) await page.keyboard.press('Home');
-          else await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+          if (width === 1280 && engine === 'chromium') await page.keyboard.press('Home');
+          else await page.getByRole('button', { name: 'Back to top: Station transfer' }).click();
           const offer = page.getByRole('button', { name: 'Read 1 new message above' });
           await page.waitForFunction(() => scrollY === 0);
           await offer.waitFor();

@@ -41,7 +41,7 @@ function fixture() {
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
     button: (text, activate) => { const control = doc.createElement('button'); control.textContent = text; control.style = {}; control.activate = activate; return control; },
-    releaseTopArrivals: () => { released++; }, reveal() {}, opened: entry => entry,
+    releaseTopArrivals: () => { released++; }, reveal() {}, opened: entry => entry, forgetSeenReplyOffers() {},
     lightWaitingCard: () => {}, floatingReadingPanels: () => [], innerWidth: 1280,
     rememberListAnchor: () => { remembered++; }, readWitness: () => { noteReads++; },
     $: id => ({ messages: list, main })[id], entries: () => list.children,
@@ -233,4 +233,17 @@ test('747 the pinned bar keeps a covered arrival out of the read report', () => 
   visible(intersection);
   assert.equal(f.api.offers.has('covered'), false);
   assert.deepEqual(f.reports, [['topic', 1, 1, [], new Map([[1, { id: 'covered', revision: 1 }]])]]);
+});
+
+test('1210 a retracted reply leaves New above even while its entry is connected', () => {
+  const f = fixture();
+  const entry = f.add('reply');
+  f.api.paintNewAbove();
+  assert.equal(f.api.pill().hidden, false);
+  f.records.get('reply').removal = { kind: 'retracted' };
+  f.api.pill().activate();
+  assert.equal(f.counts().released, 0, 'a stale button cannot activate the retracted reply');
+  f.api.paintNewAbove();
+  assert.equal(entry.isConnected, true);
+  assert.equal(f.api.pill().hidden, true);
 });
