@@ -114,7 +114,7 @@ try {
   await badge(3).waitFor();
   await collapsedAside.waitFor({ state: 'hidden' });
 
-  const pageName = rail.getByRole('button', { name: /^Sam Rivera/ });
+  const pageName = rail.getByRole('link', { name: /^Sam Rivera/ });
   const routePattern = '**/api/command';
   const allow = Promise.withResolvers();
   const resumed = Promise.withResolvers();
@@ -137,7 +137,7 @@ try {
         request.postDataJSON().kind === 'knowledge.record_proposed'),
       queue.getByRole('button', { name: 'Record selected', exact: true }).click(),
     ]);
-    await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+    await rail.getByRole('link', { name: 'Rivera household', exact: true }).click();
     await queue.waitFor({ state: 'detached' });
     await badge(3).click();
     await queue.getByText('Saving…', { exact: true }).waitFor();
@@ -247,7 +247,7 @@ try {
     await retry.waitFor();
     const unnumbered = rail.getByRole('button', { name: '✦ Proposed', exact: true });
     await unnumbered.waitFor();
-    await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+    await rail.getByRole('link', { name: 'Rivera household', exact: true }).click();
     await queue.waitFor({ state: 'detached' });
     await unnumbered.click();
     await retry.click();

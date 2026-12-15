@@ -414,7 +414,7 @@ export class DeckPage {
   // Escape belongs to the focused editor, Ask, or card selection before it
   // belongs to the sheet that hosts the deck.
   escapeAction(target) {
-    if (this.host.hidden || target?.closest?.('.fence-copy, [data-card-image-control]')) return null;
+    if (this.host.hidden || target?.closest?.('.fence-copy, [data-card-image-control], [data-deck-read-control]')) return null;
     let action;
     if (this.editing) {
       if (target !== this.editing.field) return null;
@@ -442,7 +442,7 @@ export class DeckPage {
   // and keyCode 229.
   key(event) {
     if (this.host.hidden || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    if (event.target.closest?.('.fence-copy, [data-card-image-control]')) return;
+    if (event.target.closest?.('.fence-copy, [data-card-image-control], [data-deck-read-control]')) return;
     const command = event.metaKey || event.ctrlKey, up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
     if (event.key === 'Escape' && this.handleEscape(event.target, !command && !event.altKey)) {
       event.preventDefault();
@@ -1253,9 +1253,11 @@ export class DeckPage {
       // A click opens the card in its box with the cursor where it fell. ⌘-click and ⇧-click select, never selecting
       // the page's text, and finish a card being written first, so a click and then a ⌘-click select both cards. A
       // link or a button keeps its own click, and words a drag selected stay selected.
-      const selecting = event => (event.metaKey || event.ctrlKey || event.shiftKey) && !event.target.closest('a, button');
+      const selecting = event => (event.metaKey || event.ctrlKey || event.shiftKey) &&
+        !event.target.closest('a, button, [data-deck-read-control]');
       row.addEventListener('mousedown', event => { if (selecting(event)) event.preventDefault(); });
       row.addEventListener('click', event => {
+        if (event.target.closest('[data-deck-read-control]')) return;
         const text = cardText(card), writing = Boolean(this.editing);
         if (!selecting(event) && !event.target.closest('a, button') && this.doc.getSelection()?.isCollapsed !== false) {
           this.editAt(text, index, this.placeOf(event, card, words, title, shownWords));
