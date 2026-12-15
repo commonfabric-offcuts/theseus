@@ -88,7 +88,7 @@ try {
       const box = id => scope.locator(`.ol-folder[data-folder-id="${id}"]`);
       const name = id => box(id).locator(':scope > .ol-folder-name');
       const row = (area, id = 'folder-topic-918') => area.locator(`a[data-topic-id="${id}"]`);
-      const group = (id, label) => box(id).locator(':scope > .ol-folder-body > .ol-folder-topics .ol-folder-foot summary').filter({ hasText: label });
+      const group = (id, name) => box(id).locator(`:scope > .ol-folder-body > .ol-folder-topics .ol-folder-foot [aria-label^="${name},"]`);
       const settleViewReads = async () => {
         const until = performance.now() + 8000;
         while (inFlight.size || performance.now() - lastViewEvent < 200) {
@@ -187,24 +187,24 @@ try {
       record.step = 'done';
       await state({ state: 'done' });
       await row(box(alias)).waitFor({ state: 'hidden' });
-      try { await group(home, 'Done (1)').waitFor(); }
+      try { await group(home, 'Done').waitFor(); }
       catch (error) { record.outline = await scope.innerText(); throw error; }
-      assert.equal(await group(home, 'Archived (0)').isVisible(), false);
-      const rootDone = scope.locator('.ol-own > .ol-topic-foot summary').filter({ hasText: 'Done (1)' });
+      assert.equal(await group(home, 'Archived').isVisible(), false);
+      const rootDone = scope.locator('.ol-own > .ol-topic-foot [aria-label="Done, 1 topic"]');
       assert.equal(await rootDone.count(), 0);
       // A state write can drive several list reads. Complete that wave
       // before pressing a summary whose text it can still repaint.
       await settleViewReads();
-      await act(group(home, 'Done (1)'));
+      await act(group(home, 'Done'));
       await row(box(home)).waitFor();
       assert.ok(record.reads.some(read => read.args?.folder_id === home && read.args.done));
 
       record.step = 'archived';
       if (!phone) await page.mouse.move(900, 250);
       await state({ state: 'active', archived: true });
-      await group(home, 'Archived (1)').waitFor();
+      await group(home, 'Archived').waitFor();
       await settleViewReads();
-      await act(group(home, 'Archived (1)'));
+      await act(group(home, 'Archived'));
       await row(box(home)).waitFor();
       assert.ok(record.reads.some(read => read.args?.folder_id === home && read.args.archived));
       if (!phone) await page.mouse.move(900, 250);
@@ -236,13 +236,13 @@ try {
       record.step = 'closed-card';
       if (!phone) await page.mouse.move(900, 250);
       await state({ state: 'done' });
-      const done = group(home, 'Done (1)');
+      const done = group(home, 'Done');
       await done.waitFor();
       if (!await done.evaluate(node => node.parentElement.open)) await act(done);
       await row(box(home)).waitFor();
       assert.equal(await filedCard.count(), 0);
       assert.equal(await page.locator('.outcome-topic-cards').getByRole('button', { name: 'Done (1)', exact: true }).count(), 0);
-      assert.equal(await scope.locator('.ol-own > .ol-topic-foot summary').filter({ hasText: 'Done (1)' }).count(), 0);
+      assert.equal(await scope.locator('.ol-own > .ol-topic-foot [aria-label="Done, 1 topic"]').count(), 0);
       assert.ok(record.reads.some(read => read.step === 'closed-card' && read.name === 'workspace_topics' &&
         read.args.done && read.args.folder_id === home));
       await state({ state: 'active' });

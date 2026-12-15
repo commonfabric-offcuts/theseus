@@ -26,6 +26,7 @@ import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnU
 import { bindImageTile } from './image-window-links.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
+import { unreached } from './api.mjs';
 import { readFailure } from './freshness.mjs';
 import { pipelineHref } from './pipeline.mjs';
 import { refreshesContent, reloader } from './live.mjs';
@@ -869,7 +870,7 @@ export class ThingsRail {
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.lastFound = null;
-    this.otherReadFailed = false;
+    this.otherReadFailed = this.onlyUnreached = false;
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
@@ -926,12 +927,16 @@ export class ThingsRail {
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
     this.otherReadFailed = failed.length > 0;
+    this.onlyUnreached = failed.every(read => unreached(read.error));
     this.paintReadStatus();
     return !this.otherReadFailed;
   }
   paintReadStatus() {
-    const failed = this.otherReadFailed || Boolean(this.handles?.sharedLinks?.error);
-    this.message.hidden = this.retry.hidden = !failed;
+    const linksError = this.handles?.sharedLinks?.error;
+    const failed = this.otherReadFailed || Boolean(linksError);
+    const covered = this.message.ownerDocument.documentElement.hasAttribute('data-reconnecting') &&
+      (this.onlyUnreached || !this.otherReadFailed) && (!linksError || linksError.unreached);
+    this.message.hidden = this.retry.hidden = !failed || covered;
     if (failed) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
   }
 

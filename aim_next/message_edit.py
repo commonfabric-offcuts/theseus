@@ -38,6 +38,7 @@ or closes the edit, or the hold lapses.
 import contextvars
 import json
 import re
+import uuid
 
 from .contract import Refusal, _body, _identifier, _revision
 
@@ -383,6 +384,45 @@ def current_words(db, message_id, shape=None, plain=False):
         return (None, None, None)
     text = row[0] if shape is None else shape(row[0])
     return (text if plain else mark(message_id, row[1], text), row[1], row[2])
+
+
+def edit_ask_fields(db, items, actor):
+    """Project the addressed agents added by edits, using the ordinary delivery index."""
+    edited_items = {
+        item["id"] if "id" in item else item["source_ref"]["id"]: item for item in items
+        if item["revision"] > 1 and item["author_kind"] == "human"
+        and not (item.get("withheld") or item.get("whisper") or item.get("removal"))
+    }
+    if not edited_items:
+        return
+    rows = db.execute(
+        "SELECT d.message_id,d.recipient_id,h.closed FROM json_each(?) wanted "
+        "CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery "
+        "ON d.message_id=wanted.value AND d.revision=1 AND d.answer_id IS NULL "
+        "CROSS JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='addressed' "
+        "JOIN messages m ON m.id=d.message_id "
+        "JOIN message_addressees a ON a.topic_id=m.topic_id AND a.actor_id=d.recipient_id AND a.seq=m.seq "
+        "LEFT JOIN health_watches h ON h.source_id=d.message_id AND h.agent_id=d.recipient_id "
+        "ORDER BY d.recipient_id", (json.dumps(list(edited_items)),),
+    )
+    for row in rows:
+        item = edited_items[row["message_id"]]
+        agent = row["recipient_id"]
+        if agent in item["addressees"]:
+            continue
+        item.setdefault("added_edit_asks", []).append(agent)
+        if item.get("author_id") == actor and row["closed"] == 0:
+            item["awaiting_edit_ask"] = True
+
+
+def asked_in_edit(db, message_id, agent):
+    """Whether this agent was added to the message's original addressees."""
+    return db.execute(
+        "SELECT 1 FROM messages m JOIN message_addressees added "
+        "ON added.topic_id=m.topic_id AND added.actor_id=?1 AND added.seq=m.seq "
+        "WHERE m.id=?2 AND NOT EXISTS (SELECT 1 FROM json_each(m.addressees) original WHERE original.value=?1)",
+        (agent, message_id),
+    ).fetchone() is not None
 
 
 def words_at(db, message_id, number, shape=None, plain=False):
@@ -794,7 +834,7 @@ class MessageEdit:
 
     def _command_message_edit(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments"}:
+        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments", "asks"}:
             raise Refusal("INVALID_ARGUMENT", EDIT_ARGUMENTS)
         body = _body(args["body"])
         holder = _identifier(args["holder"], "holder") if "holder" in args else None
@@ -815,6 +855,7 @@ class MessageEdit:
         if body == now_words:
             if not added_images:
                 raise Refusal("INVALID_ARGUMENT", UNCHANGED)
+        asked = self._asked_by_edit(db, actor, message, now_words, body, args["asks"]) if "asks" in args else []
         if added_images:
             self._append_message_images(db, message, attachments, added_images)
         from . import delivery
@@ -852,6 +893,13 @@ class MessageEdit:
                                 db.execute("SELECT coalesce(max(seq),0) FROM message_edit_horizon").fetchone()[0], _agent_from(db))
         exposed = [agent for agent in reader_agents if below or db.execute(
             "SELECT 1 FROM message_exposures WHERE actor_id=? AND message_id=?", (agent, message["id"])).fetchone()]
+        for agent in asked:
+            # One delivery carries the new words and the question, so it replaces any correction.
+            for row in self._pending_corrections(db, agent, message["id"]):
+                self._acknowledge(db, agent, row)
+            self._settle_held_corrections(db, agent, message["id"])
+            self._ask_from_edit(db, message, agent, edited_ms)
+        exposed = [agent for agent in exposed if agent not in asked]
         for agent in exposed:
             # A newer correction settles the agent's older one, pending or held.
             for row in self._pending_corrections(db, agent, message["id"]):
@@ -887,10 +935,69 @@ class MessageEdit:
             topic = db.execute("SELECT * FROM topics WHERE id=?", (message["topic_id"],)).fetchone()
             if topic is not None:
                 review_verdict_advance(self, db, actor, topic, message["id"], edited_ms)
+        if asked:
+            result["asked"] = asked
         return (dict(result, corrections=len(exposed), unread_again=unread_again),
                 [{"kind": "message", "id": message["id"], "version": number}] +
                 linked_cover +
                 ([{"kind": "acts", "id": message["topic_id"], "version": refresh_version}] if refresh_version else []))
+
+    def _asked_by_edit(self, db, actor, message, before, after, names):
+        """Validate the page's choices against the saved words and current recipients."""
+        from . import addressing
+        from .contract import LIMITS
+
+        if self._actor_kind(db, actor) != "human" or message["private_to"] is not None:
+            raise Refusal("INVALID_ARGUMENT", "Only a person's public message can ask someone new when it is edited")
+        if not isinstance(names, list) or len(names) > LIMITS["recipients"]:
+            raise Refusal("INVALID_ARGUMENT", "Name the agents this edit asks")
+        names = list(dict.fromkeys(_identifier(name, "agent_id") for name in names))
+        if not names:
+            return []
+        members = addressing.topic_members(db, message["topic_id"], actor)
+        added = set(addressing.prose_names(after, members)) - set(addressing.prose_names(before, members))
+        for name in names:
+            if name not in added or self._actor_kind(db, name) != "agent":
+                raise Refusal("INVALID_ARGUMENT", "An edit asks only agents whose name it adds")
+        original = db.execute("SELECT addressees FROM messages WHERE id=?", (message["id"],)).fetchone()
+        sent = {row[0] for row in db.execute(
+            "SELECT d.recipient_id FROM deliveries d INDEXED BY ordinary_message_delivery CROSS JOIN delivery_reasons r ON r.delivery_id=d.id "
+            "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL AND r.reason='addressed'", (message["id"],))}
+        sent.update(json.loads(original["addressees"]))
+        return [name for name in names if name not in sent]
+
+    def _ask_from_edit(self, db, message, agent, now):
+        """Send the message to the agent by name. It stays a delivery of the first revision, which shows the latest words:
+        a later one is a correction, and an agent is told a correction is not a question."""
+        seq = db.execute("SELECT seq FROM messages WHERE id=?", (message["id"],)).fetchone()[0]
+        db.execute("INSERT OR IGNORE INTO message_addressees VALUES (?,?,?)", (message["topic_id"], agent, seq))
+        row = db.execute("SELECT d.*,g.active FROM deliveries d INDEXED BY ordinary_message_delivery JOIN delivery_groups g ON g.id=d.group_id "
+                         "WHERE d.message_id=? AND d.recipient_id=? AND d.revision=1 AND d.answer_id IS NULL", (message["id"], agent)).fetchone()
+        if row is None:
+            delivery_id = self._queue_delivery(db, message["id"], agent, message["topic_id"], {"addressed": None})
+        else:
+            # Keep the delivery row and its order. A new identity prevents a late ack
+            # of the subscription or retirement copy from settling this new ask.
+            delivery_id = "d-" + uuid.uuid4().hex
+            if row["state"] == "pending" and row["active"]:
+                self._acknowledge(db, agent, row)
+            db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'direct','',0) ON CONFLICT DO NOTHING", (agent,))
+            group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='direct' AND topic_id='' AND participant_epoch=0", (agent,)).fetchone()[0]
+            held = holding(db, message["id"])
+            db.execute("DELETE FROM delivery_reasons WHERE delivery_id=?", (row["id"],))
+            db.execute("UPDATE deliveries SET id=?,group_id=?,state=?,retirement_id=NULL WHERE id=?",
+                       (delivery_id, group, "held" if held else "pending", row["id"]))
+            db.execute("INSERT INTO delivery_reasons VALUES (?,'addressed',?,NULL)", (delivery_id, message["topic_id"]))
+            self._ensure_recipient_schedule(db, agent)
+            if not held:
+                db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=min(coalesce(first_pending_seq,?),?) WHERE id=?",
+                           (row["seq"], row["seq"], group))
+                self._eligibility_changed(db, agent, 1, row["seq"])
+                self._rearm_released_deliveries(db, agent, row["seq"], now)
+        if not holding(db, message["id"]):
+            self._change(db, "actor", agent, "delivery", delivery_id, 1)
+        from .health_watchers import watch_edit
+        watch_edit(db, message["id"], agent, now)
 
     def _unread_again(self, db, message, readers, revision):
         """For each person among the readers who had read the message when its agent author edited it (item 614):
@@ -992,9 +1099,17 @@ class MessageEdit:
         self._session_change(db, message, revision)
         row = db.execute("SELECT * FROM message_edit_sessions WHERE message_id=?", (message["id"],)).fetchone()
         base_words = words_at(db, message["id"], row["base_revision"], plain=True)[0]
+        from .addressing import topic_members
+        original = db.execute("SELECT addressees FROM messages WHERE id=?", (message["id"],)).fetchone()
+        display = {"id": message["id"], "revision": current, "author_kind": "human",
+                   "addressees": json.loads(original["addressees"]), "whisper": message["private_to"] is not None}
+        edit_ask_fields(db, [display], actor)
+        members = [{"id": member, "name": name, "kind": kind}
+                   for member, name, kind in topic_members(db, message["topic_id"], actor, with_kind=True)]
         return {"message_id": message["id"], "session_revision": revision, "holder": holder, "taken": taken,
                 "base_revision": row["base_revision"], "base_words": base_words, "draft": row["draft"], "revision": current,
-                "words": words_now, "renewed_ms": now, "hold_ms": _hold_ms()}, []
+                "words": words_now, "renewed_ms": now, "hold_ms": _hold_ms(), "mention_members": members,
+                "added_edit_asks": display.get("added_edit_asks", [])}, []
 
     def _command_message_edit_draft(self, db, actor, envelope):
         """Keep the edit's draft in Core; each save renews the hold, and one after a released lapse holds again."""
@@ -1080,7 +1195,7 @@ class MessageEdit:
             if row["active"]:
                 db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=min(coalesce(first_pending_seq,?),?) WHERE id=?",
                            (row["seq"], row["seq"], row["group_id"]))
-                self._eligibility_changed(db, row["recipient_id"], 1)
+                self._eligibility_changed(db, row["recipient_id"], 1, row["seq"])
                 lowest[row["recipient_id"]] = min(row["seq"], lowest.get(row["recipient_id"], row["seq"]))
             self._change(db, "actor", row["recipient_id"], "delivery", row["id"], 1)
         for recipient, seq in sorted(lowest.items()):

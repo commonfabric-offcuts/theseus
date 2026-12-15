@@ -15,6 +15,7 @@ from .search_index import INSERT as SEARCH_INSERT
 from .search_query import MAX_QUERY_CHARACTERS, match_expression
 from .stacks import StackRoots
 from .whispers import VISIBLE
+from .wiki_recording import require_page_recording
 from .workspace_links import canonical_url, unsafe_text
 
 RESEARCH_AGENT_KEY = "research_agent.v1:"
@@ -714,6 +715,7 @@ class Knowledge:
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
         workspace, topic_id = fact["workspace_id"], fact["topic_id"]
         fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
+        require_page_recording(db, actor, fact["about"], fact_ids=(fact["id"],))
         checks_value_slot = fields[1] != "question" and (fact["state"] == "wrong" or fact["kind"] == "question")
         renamed_value = fields[1] != "question" and fields[2] != fact["subject"]
         if fact["about"] is not None and (checks_value_slot or renamed_value):
@@ -729,7 +731,8 @@ class Knowledge:
                        "WHERE id=?) WHERE id=?", (fact["id"], new_id))
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
-                       "AND rel='task_owner' AND target_kind='actor'", (new_id, fact["id"]))
+                       "AND ((rel='task_owner' AND target_kind='actor') OR "
+                       "(rel='task_from' AND target_kind='name'))", (new_id, fact["id"]))
         if fact["kind"] == fields[1] == "question":
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
@@ -776,6 +779,7 @@ class Knowledge:
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong", "retired"))
         if fact["state"] == "retired":
             return _knowledge_result(fact["id"], fact["revision"], False), []
+        require_page_recording(db, actor, fact["about"], fact_ids=(fact["id"],), removing=True)
         db.execute("UPDATE knowledge_facts SET state='retired',revision=revision+1 WHERE id=?", (fact["id"],))
         result, changes = self._change_knowledge_fact(
             db, actor, envelope, fact, "retired",
@@ -930,6 +934,7 @@ class Knowledge:
                 raise Refusal("FORBIDDEN", "An answer and its question must be in the same outcome")
             if fact["kind"] == "question" or target["kind"] != "question":
                 raise Refusal("INVALID_ARGUMENT", "Link an answer to a question")
+            require_page_recording(db, actor, target["about"], removing=not linked)
             was_closed = self._question_closed_by_answer(db, target)
             if linked and target["state"] != "current" and not was_closed:
                 raise Refusal("FACT_STATE", "An answer needs a current question")
@@ -1078,13 +1083,14 @@ class Knowledge:
                     if anchor is None or anchor["deleted"] or (actor_kind == "agent" and anchor["draft"]):
                         return None
             elif kind == "file":
+                # Name the message that carries the file for its uploader too. A preview needs it.
+                carrier = visible_file_carrier(db, actor, None, ref)
+                if carrier is not None:
+                    return dict(visible, source_ref={"kind": "message", "id": carrier["id"]})
                 owned = db.execute("SELECT 1 FROM media_intents i WHERE i.id=? AND i.actor_id=? AND "
                                    + FILE_AVAILABLE, (ref, actor)).fetchone()
                 if not owned:
-                    carrier = visible_file_carrier(db, actor, None, ref)
-                    if carrier is None:
-                        return None
-                    return dict(visible, source_ref={"kind": "message", "id": carrier["id"]})
+                    return None
         except Refusal:
             return None
         return visible if kind in SOURCE_KINDS else None

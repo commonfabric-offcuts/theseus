@@ -4,8 +4,9 @@ import sqlite3
 from unittest.mock import patch
 
 from aim_next.contract import LIMITS, Refusal
+from aim_next.data_subjects import _FACT_THREAD_COUNTS
 from aim_next.research_wikis import (
-    FRONTIER, FRONTIER_AFTER, HOME_PAGE, OPEN_QUESTIONS, OPEN_QUESTIONS_AFTER, READING_FIELDS,
+    FRONTIER, FRONTIER_AFTER, HOME_PAGE, OPENING_QUESTION, OPEN_QUESTIONS, OPEN_QUESTIONS_AFTER, READING_FIELDS,
     RECORDED_BY_KEEPER, RESEARCH_PAGES,
 )
 from reader_fixture import ReaderCase
@@ -70,6 +71,68 @@ class ResearchWikiCase(ReaderCase):
         self.assertEqual(self.sql("SELECT kind,state,about,section FROM knowledge_facts"),
                          [("question", "current", home, "Open questions")] * 3)
         self.assertEqual(self.sql("SELECT count(*) FROM knowledge_history WHERE act='added'"), [(3,)])
+
+    def test_opening_question_keeps_its_first_saved_slot_through_rewording(self):
+        self.assertIsNone(self.home()["opening_question"])
+        with patch("aim_next.research_wikis._now_ms", return_value=1000):
+            ids = [item["fact_id"] for item in self.committed(
+                self.questions(*(f"Question {i}?" for i in range(6))))["facts"]]
+        self.assertEqual(self.home()["opening_question"]["id"], ids[0])
+        first = ids[0]
+        for now, words in ((2000, "Where exactly?"), (3000, "Where by the pier?")):
+            with patch("aim_next.knowledge._now_ms", return_value=now):
+                first = self.committed(self.command("knowledge.supersede", {
+                    "subject": words, "words": words, "sources": [],
+                }, {"fact_id": first}, {"fact_revision": 1}))["fact_id"]
+            self.assertEqual(self.home()["opening_question"]["id"], first)
+        self.committed(self.command("knowledge.pin", {"pinned": True}, {"fact_id": ids[5]}, {"fact_revision": 1}))
+        self.assertEqual(self.home()["opening_question"]["id"], ids[5])
+        self.committed(self.command("knowledge.pin", {"pinned": False}, {"fact_id": ids[5]}, {"fact_revision": 2}))
+        self.assertEqual(self.home()["opening_question"]["id"], first)
+
+    def test_opening_answer_uses_its_record_time_and_keeps_readable_sources(self):
+        started = self.committed(self.questions("When does the pier reopen?"))
+        question = started["facts"][0]["fact_id"]
+        with patch("aim_next.wiki_proposals._now_ms", return_value=2000):
+            proposal = self.committed(self.command("knowledge.propose", {
+                "kind": "fact", "subject": "Pier reopening", "words": "The pier reopens in spring.",
+                "why": "The schedule is posted.", "source": {"kind": "message", "ref": self.opening["id"]},
+                "placement": {"page_id": started["home_page_id"], "section": "About", "field": "Opening"},
+                "answers": {"fact_id": question},
+            }, {"wiki_id": self.wiki, "topic_id": "t1"}, actor="agent-b"))["fact_id"]
+        self.assertIsNone(self.home()["opening_question"]["answer"])
+        with patch("aim_next.wiki_proposals._now_ms", return_value=3000):
+            self.committed(self.command("knowledge.record_proposed", {
+                "facts": [{"fact_id": proposal, "fact_revision": 1}],
+            }, {"wiki_id": self.wiki}))
+        response = self.home()
+        current = response["opening_question"]
+        self.assertEqual(current["status"], "answered")
+        self.assertEqual(current["answer"]["id"], proposal)
+        self.assertEqual(current["answer"]["recorded_ms"], 3000)
+        self.assertEqual(current["answer"]["sources"][0]["ref"], self.opening["id"])
+        self.assertNotIn("recorded_ms", response["open_questions"][0]["answer"])
+
+    def test_opening_answer_uses_the_link_time_for_its_question(self):
+        with patch("aim_next.research_wikis._now_ms", return_value=1000):
+            questions = self.committed(self.questions("When does it open?", "What changed?"))["facts"]
+        opening, other = (question["fact_id"] for question in questions)
+        with patch("aim_next.knowledge._now_ms", return_value=500):
+            answer = self.add_answer()
+        with patch("aim_next.knowledge._now_ms", return_value=9000):
+            self.committed(self.link(answer, opening))
+        with patch("aim_next.knowledge._now_ms", return_value=10000):
+            self.committed(self.link(answer, other, revision=2))
+        self.assertEqual(self.home()["opening_question"]["answer"]["recorded_ms"], 9000)
+
+        with patch("aim_next.knowledge._now_ms", return_value=11000):
+            revised = self.committed(self.command("knowledge.supersede", {
+                "subject": "When does the pier open?", "words": "When does the pier open?", "sources": [],
+            }, {"fact_id": opening}, {"fact_revision": 1}))["fact_id"]
+        current = self.home()["opening_question"]
+        self.assertEqual(current["id"], revised)
+        self.assertEqual(current["answer"]["id"], answer)
+        self.assertEqual(current["answer"]["recorded_ms"], 9000)
 
     def test_frontier_is_for_the_wiki_researcher_and_uses_record_dismiss(self):
         self.rejected(self.propose(actor="agent-a"), "FORBIDDEN")
@@ -411,28 +474,49 @@ class ResearchWikiCase(ReaderCase):
         self.assertIsNone(self.home("agent-a")["open_questions"][0]["find_out"])
         self.rejected(self.store.view("outsider", "knowledge_research", {"wiki_id": self.wiki}), "FORBIDDEN")
 
+    def test_open_questions_report_scoped_discussion_counts(self):
+        first, second = [row["fact_id"] for row in self.committed(self.questions("Why?", "Where?"))["facts"]]
+        subjects = [{"kind": "fact", "ref": first}]
+        opening = self.committed(self.command("message.post", {
+            "body": "What evidence supports that answer?", "subjects": subjects,
+        }, {"topic_id": "t1"}))["message_id"]
+        self.committed(self.command("message.post", {
+            "body": "The survey explains it.", "subjects": subjects, "reply_to": opening,
+        }, {"topic_id": "t1"}))
+        for args in ({}, {"section": "open_questions"}):
+            rows = {item["id"]: item for item in self.home(**args)["open_questions"]}
+            self.assertEqual((rows[first]["topic_id"], rows[first]["thread_count"]), ("t1", 1))
+            self.assertEqual(rows[second]["thread_count"], 0)
+
     def test_sections_stay_bounded_and_read_through_existing_indexes(self):
-        with sqlite3.connect(self.path) as db:
-            db.row_factory = sqlite3.Row
-            no_home = []
-            db.set_trace_callback(no_home.append)
-            self.store._view_knowledge_research(db, "owner", {"wiki_id": self.wiki})
+        def count_reads():
+            with sqlite3.connect(self.path) as db:
+                db.row_factory = sqlite3.Row
+                reads = []
+                db.set_trace_callback(reads.append)
+                result = self.store._view_knowledge_research(db, "owner", {"wiki_id": self.wiki})
+                return result, reads
+
+        _, no_home = count_reads()
         home = self.committed(self.questions("What changed?"))["home_page_id"]
+        _, one = count_reads()
         self.committed(self.questions(*(f"Question {index}?" for index in range(100))))
+        research, many = count_reads()
+        self.assertEqual(len(one), len(no_home) + 2, "Research Home adds the opening read and one discussion batch")
+        self.assertEqual(len(many), len(one), "Adding more questions does not add individual reads")
+        self.assertEqual(sum("ancestors(ref,id,parent)" in sql for sql in many), 1)
+        self.assertLessEqual(len(research["open_questions"]), 100)
+        self.assertTrue(research["partial"]["open_questions"])
         with sqlite3.connect(self.path) as db:
             db.row_factory = sqlite3.Row
-            many = []
-            db.set_trace_callback(many.append)
-            research = self.store._view_knowledge_research(db, "owner", {"wiki_id": self.wiki})
-            self.assertEqual(len(many), len(no_home))
-            self.assertLessEqual(len(research["open_questions"]), 100)
-            self.assertTrue(research["partial"]["open_questions"])
             args = {"actor": "owner", "agent": False, "home": home, "section": "Open questions", "workspace": "w1",
                     "limit": 101, "wiki": self.wiki, "kind": "concept", "keeper": "agent-b", "since": 0, "hold_since": 0,
                     "after": 2**63 - 1, "after_id": "continue-after"}
             for query, parameters, indexes in (
                 (HOME_PAGE, (self.wiki, "w1"), ["knowledge_wiki_contents"]),
                 (OPEN_QUESTIONS, args, ["knowledge_page_facts", "knowledge_link_target"]),
+                (OPENING_QUESTION, args, ["knowledge_page_facts", "knowledge_link_target", "knowledge_history_target",
+                                          r"opening USING INDEX sqlite_autoindex_knowledge_facts_1 \(id=\?\)"]),
                 (FRONTIER, args, ["knowledge_page_facts"]),
                 (OPEN_QUESTIONS_AFTER, args, [r"knowledge_page_facts .*created_ms=\? AND id>\?"]),
                 (FRONTIER_AFTER, args, [r"knowledge_page_facts .*created_ms=\? AND id>\?"]),
@@ -440,11 +524,19 @@ class ResearchWikiCase(ReaderCase):
                 ("SELECT p.id," + READING_FIELDS + RESEARCH_PAGES, {**args, "kind": "source"},
                  ["knowledge_wiki_contents", "knowledge_page_facts"]),
                 (RECORDED_BY_KEEPER, args, ["knowledge_history_actor"]),
+                (_FACT_THREAD_COUNTS, {**args, "kind": "fact", "refs": '["question"]', "held_after": None},
+                 ["message_data_subject_ref"]),
             ):
                 with self.subTest(query=query[:80]):
                     details = "\n".join(row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + query, parameters))
+                    if query == OPENING_QUESTION:
+                        # The final detail projection scans the one-row questions CTE as q.
+                        self.assertNotRegex(details, r"(?m)^SCAN (?:q USING|fact\b|opening\b|a\b|answer\b|knowledge_facts\b)",
+                                            details)
                     for index in indexes:
                         self.assertRegex(details, r"SEARCH .*" + index, details)
+                    if query == _FACT_THREAD_COUNTS:
+                        self.assertNotRegex(details, r"SCAN (?:f|s|m|p|h)\b", details)
 
     def test_byte_and_row_cuts_keep_every_question_in_key_order(self):
         seeded = self.committed(self.questions(*(f"Question {idx}?" for idx in range(100))))["facts"]
@@ -464,7 +556,13 @@ class ResearchWikiCase(ReaderCase):
         expected = [fact for fact, in self.sql(
             "SELECT id FROM knowledge_facts WHERE kind='question' ORDER BY created_ms DESC,id")]
         key = "open_questions"
+        self.committed(self.command("message.post", {
+            "body": "What supports the first answer?", "subjects": [{"kind": "fact", "ref": ids[0]}],
+        }, {"topic_id": "t1"}))
         page = self.home()
+        self.assertEqual(page["opening_question"]["id"], ids[0])
+        self.assertEqual(page["opening_question"]["thread_count"], 1)
+        self.assertNotIn(ids[0], {question["id"] for question in page[key]})
         self.assertTrue(page["partial"][key])
         self.assertLess(len(page[key]), 100)
         first_cursor = page["next_cursor"][key]
@@ -480,6 +578,7 @@ class ResearchWikiCase(ReaderCase):
             self.assertTrue(page[key], "A continuation must make progress")
             self.assertNotIn("frontier", page)
             self.assertNotIn("header", page)
+            self.assertNotIn("opening_question", page)
             self.assertLessEqual(self.json_size(page), LIMITS["summary_utf8_bytes"])
             for question in page[key]:
                 self.assertEqual(len(question["answer"]["sources"]), 3)

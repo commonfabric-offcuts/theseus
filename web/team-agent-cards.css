@@ -593,10 +593,13 @@ dialog.agent-calendar-dialog {
 }
 [data-card-look="agent"] .agent-card-header {
   display: flex;
+  flex-wrap: wrap;
   gap: .36rem;
   align-items: center;
 }
 [data-card-look="agent"] .agent-card-header .person-pill {
+  flex: none;
+  max-width: 100%;
   margin: 0;
   min-width: 0;
   min-height: 28px;
@@ -612,7 +615,23 @@ dialog.agent-calendar-dialog {
   [data-card-look="agent"] .person-pill .pill-name { min-height: 44px; min-width: 44px; }
 }
 [data-card-look="agent"] .agent-card-gear { margin-inline-start: auto; flex: none; }
-[data-card-look="agent"] .agent-card-for-you { flex: none; color: var(--accent); background: var(--soft); }
+/* Match the name tag's size and border with a fill between the card and the tag. */
+[data-card-look="agent"] .agent-card-for-you {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 .8rem;
+  border: 1px solid var(--agent-tag, var(--line));
+  border-radius: .45rem;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--agent-tag, var(--soft)) 45%, var(--agent-card, var(--panel)));
+  font: 600 .82rem / 1.2 ui-sans-serif, -apple-system, system-ui, "Segoe UI", sans-serif;
+}
+[data-card-look="agent"] .agent-card-for-you:hover { background: var(--agent-tag, var(--soft)); }
+@media (any-pointer: coarse) {
+  [data-card-look="agent"] .agent-card-for-you { min-height: 44px; }
+}
 [data-card-look="agent"] .agent-card-where {
   flex-wrap: wrap;
   align-items: baseline;

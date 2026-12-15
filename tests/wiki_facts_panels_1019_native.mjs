@@ -317,7 +317,7 @@ try {
       await frame.getByRole('textbox', { name: 'Reply about Radio…' }).waitFor();
       await press(pinDiscussion);
       await frame.getByRole('textbox', { name: 'Reply about Radio…' }).waitFor({ state: 'hidden' });
-      assert.equal(await prose.locator('.wiki-discussion-button').count(), 0);
+      assert.equal(await prose.locator('.wiki-discussion-button:visible').count(), 0, 'the text has no marks until a fact has messages');
 
       const namedSentence = prose.getByRole('button', { name: 'Lena Grove arrives tomorrow.', exact: true });
       await pressThrough(namedSentence, 'named-sentence', 'A new fact arrived during the named sentence press.');

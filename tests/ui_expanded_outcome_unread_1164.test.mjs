@@ -1,3 +1,4 @@
+import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
@@ -23,6 +24,7 @@ function fixture(t, { phone = false, expanded = true, items = null } = {}) {
   doc.body = doc.createElement('body'); doc.body.root = true;
   doc.defaultView = { matchMedia: () => ({ matches: phone }) };
   doc.getElementById = id => doc.body.querySelector('#' + id);
+  withReaderArchive(doc);
   doc.addEventListener = () => {};
   globalThis.document = doc; t.after(() => { globalThis.document = previous; });
   const node = (tag = 'div') => doc.createElement(tag), host = node('aside'); doc.body.append(host);
@@ -162,22 +164,29 @@ test('1164 New filter retains an outcome whose only unread is in Build topics', 
 
 test('1164 child Topic Conversation and dossier unread nodes survive outcome repaint and folding', async t => {
   const f = fixture(t), topic = { id: 't-child', workspace_id: 'w1', title: 'Child Topic', list_position: 2, unread: 3, addressed: 1 };
-  const conversation = { id: 't-conversation', workspace_id: 'w1', title: 'Conversation', list_position: 1, unread: 2, addressed: 0 };
+  const conversation = { id: 't-conversation', workspace_id: 'w1', title: 'Conversation', kind: 'conversation', list_position: 1, unread: 2, addressed: 0 };
   const owner = f.rail.ownRail(f.outcome);
-  owner.pages.accept({ instance_id: '1164-fixture', items: [topic, conversation], next_cursor: null }); owner.paint();
-  const child = owner.links.get(topic.id), chat = owner.links.get(conversation.id);
+  owner.pages.accept({ instance_id: '1164-fixture', items: [topic], conversation_topic: conversation, next_cursor: null }); owner.paint();
+  const child = owner.links.get(topic.id), { control: chat, badge: chatBadge } = f.outcome.conversationControl;
+  assert.equal(owner.links.has(conversation.id), false, 'Conversation is outside the topic list');
+  assert.equal(chat.getAttribute('aria-label'), 'Conversation, 2 new');
+  assert.equal(owner.unreadDestination().topic.id, topic.id, 'the first unread topic precedes the footer');
   const dossier = f.node('a'); dossier.className = 'dossier-row'; dossier.textContent = 'Kept dossier';
   paintUnread(dossier, { unread: 5, addressed: 1 }); f.outcome.topics.append(dossier);
-  const childBadge = child.querySelector('.unread-count'), chatBadge = chat.querySelector('.unread-count'), dossierBadge = dossier.querySelector('.unread-count');
+  const childBadge = child.querySelector('.unread-count'), dossierBadge = dossier.querySelector('.unread-count');
   const facts = JSON.stringify(owner.pages.items);
   f.rail.paint(); noOutcomeUnread(f.outcome); f.rail.setOpen(f.outcome, false); f.rail.setOpen(f.outcome, true); await settle();
   noOutcomeUnread(f.outcome);
   assert.equal(owner instanceof TopicRail, true); assert.equal(owner.pages instanceof TopicPages, true);
   assert.equal(f.outcome.rail === owner, true); assert.equal(owner.links.get(topic.id) === child, true);
   assert.equal(child.querySelector('.unread-count') === childBadge, true); assert.equal(childBadge.textContent, '3');
-  assert.equal(chat.querySelector('.unread-count') === chatBadge, true); assert.equal(chatBadge.textContent, '2');
+  assert.equal(chat.contains(chatBadge), true); assert.equal(chatBadge.textContent, '2');
   assert.equal(dossier.querySelector('.unread-count') === dossierBadge, true); assert.equal(dossierBadge.textContent, '5');
   assert.equal(JSON.stringify(owner.pages.items), facts, 'outcome paint never consumes child unread facts');
+  owner.pages.accept({ instance_id: '1164-fixture', items: [{ ...topic, unread: 0 }],
+    conversation_topic: conversation, next_cursor: null });
+  owner.paint();
+  assert.equal(owner.unreadDestination().topic.id, conversation.id, 'the footer remains an unread destination');
 });
 
 test('1164 disclosure preserves focused outcome name navigation and its pencil', async t => {

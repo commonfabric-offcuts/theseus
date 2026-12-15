@@ -72,6 +72,10 @@ try {
     const cost = figures.first();
     await figures.nth(3).waitFor();
     assert.equal(await figures.count(), labels.length);
+    assert.equal(await cost.evaluate(async button => {
+      const { findWikiPictureRow } = await import('/wiki-picture.mjs');
+      return findWikiPictureRow(button.closest('.wiki-page-frame'), 'Cost') === button;
+    }), true, 'a picture pin finds the visible pinned figure');
     assert.deepEqual(await figures.locator('.wiki-figure-label').allTextContents(), labels);
     assert.deepEqual(await figures.locator('.wiki-figure-value').allTextContents(), ['$18,400', '≈ $530', 'April 24, 2026', '2036']);
     assert.deepEqual(await figures.locator('.wiki-figure-source').allTextContents(),
