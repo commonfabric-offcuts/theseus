@@ -1118,8 +1118,9 @@ export class WikiPageFrame {
     }
 
     const { section, row } = target;
-    if (home && await home.findPictureRow(section, row, current)) return true;
-    if (!current()) return false;
+    const inOrigin = () => current() && (!home || this.researchHome === home);
+    if (home && await home.findPictureRow(section, row, inOrigin)) return inOrigin();
+    if (!inOrigin()) return false;
     const pageId = home?.homePageId ?? this.pageId;
     if (!pageId) return false;
     if (home || !this.sections.includes(section)) await this.openPage(pageId, false, null, section, Boolean(home) || undefined);

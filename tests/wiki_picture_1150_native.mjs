@@ -9,7 +9,7 @@ const engine = process.env.AIM_ENGINE ?? 'chromium';
 const { [engine]: browserType } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-picture-fixture']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-picture-fixture', '--wiki-research-home-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
 const firstAlt = 'Map of the fictional estuary';
 const nextAlt = 'A more recent plan of the fictional estuary';
@@ -169,6 +169,49 @@ try {
   await picture.getByRole('button', { name: '9, Did the inlet change?' }).press('Enter');
   await home.locator('.wiki-picture-target[data-wiki-picture-row="Did the inlet change?"]').waitFor();
   console.log('Both touch presses reached the nearest row, and live refresh preserved a held picture press and its media.');
+
+  const added = await control({ method: 'wiki_research_home_questions', wiki: seed.wiki, batch: 1150, count: 100 });
+  assert.equal(added.status, 'committed');
+  const race = await browser.newPage({ viewport: { width: 390, height: 900 }, isMobile: true, hasTouch: true });
+  await openHome(race, origin);
+  await race.getByRole('button', { name: 'More open questions', exact: true }).waitFor();
+  assert.equal(await race.getByText('Did the inlet change?', { exact: true }).count(), 0);
+  const isPageRead = (request, name) => request.method() === 'POST' &&
+    new URL(request.url()).pathname === '/api/view' && request.postDataJSON().name === name;
+  const isNextQuestions = request => isPageRead(request, 'knowledge_research') &&
+    request.postDataJSON().args.section === 'open_questions' && request.postDataJSON().args.cursor != null;
+  const { promise: releaseRowRead, resolve: releaseRead } = Promise.withResolvers();
+  const holdRead = async route => {
+    if (isNextQuestions(route.request())) await releaseRowRead;
+    await route.continue().catch(error => {
+      if (!isNextQuestions(route.request())) throw error;
+    });
+  };
+  await race.route('**/api/view', holdRead);
+  const rowRead = race.waitForRequest(isNextQuestions);
+  let reopenedHome = false;
+  const { promise: reopening, resolve: onReopen } = Promise.withResolvers();
+  try {
+    await race.getByRole('button', { name: '9, Did the inlet change?' }).press('Enter');
+    await rowRead;
+    race.on('request', request => {
+      if (isPageRead(request, 'knowledge_wiki_sections') && request.postDataJSON().args.page_id === seed.home) {
+        reopenedHome = true;
+        onReopen();
+      }
+    });
+    await race.locator('.wiki-contents-name').getByText('Tidal flow', { exact: true }).click();
+  } finally {
+    releaseRead();
+    await race.unroute('**/api/view', holdRead);
+  }
+  const chosenPage = race.getByRole('heading', { name: 'Tidal flow', exact: true });
+  await Promise.race([chosenPage.waitFor(), reopening]);
+  await race.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(reopenedHome, false, 'a pending pin read must not reopen Home after the reader chooses another page');
+  assert.equal(await chosenPage.isVisible(), true);
+  await race.close();
+  console.log('A pending Home pin read leaves the newer Wiki page open.');
 
   await offer('newer', nextAlt);
   await loaded(waiting.getByRole('img', { name: nextAlt }));
