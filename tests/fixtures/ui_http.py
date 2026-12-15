@@ -745,6 +745,14 @@ def main():
                 attached.append({"id": media_id})
             return attached
 
+        def wiki_document_fact(key, page, title, sources):
+            fact = command("knowledge.add", key + "-fact", {
+                "subject": title, "words": title, "sources": sources,
+            }, {"topic_id": "t1"})["result"]
+            return command("knowledge.place", key + "-place", {
+                "page_id": page, "field": title, "section": "About",
+            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+
         def agent_message(request):
             operation = request["operation_id"]
             # The person may write one too, so their own message is drawn, or
@@ -1024,6 +1032,90 @@ def main():
                             "why": "Outside Keeps", "source": {"kind": "message", "ref": request["source"]},
                             "new_wiki": {"name": "Shorebirds"},
                         }, {"wiki_id": request["wiki"], "topic_id": "t1"}, sender="fixture-notebook-agent")["result"]
+                    elif "--wiki-questions-fixture" in sys.argv and request["method"] == "wiki_answered_setup":
+                        topic = {"topic_id": "t1"}
+
+                        def recorded(kind, suffix, args, target, expected=None):
+                            receipt = command(kind, "answered-1141-" + suffix, args, target, expected or {})
+                            assert receipt["status"] == "committed", receipt
+                            return receipt["result"]
+
+                        wiki = recorded("wiki.create", "wiki", {
+                            "name": "Pier Survey", "purpose": "learns",
+                        }, topic)["wiki_id"]
+                        starting = recorded("knowledge.wiki_questions", "questions", {"questions": [
+                            "Which gate is open?", "Who checked the pier?", "What is still unknown?",
+                        ]}, {"wiki_id": wiki})
+                        single, multiple, pending = (fact["fact_id"] for fact in starting["facts"])
+                        question_page = recorded("knowledge.page_create", "question-page", {
+                            "name": "Pier Questions", "kind": "Record",
+                        }, topic)["page_id"]
+                        with sqlite3.connect(str(path)) as fixture_db:
+                            # Exercise the ordinary Wiki page renderer even when a
+                            # Learns Wiki has a dedicated research Home renderer.
+                            fixture_db.execute(
+                                "INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,1)",
+                                (wiki, question_page),
+                            )
+                            fixture_db.execute(
+                                "UPDATE knowledge_facts SET about=? WHERE id IN (?,?,?)",
+                                (question_page, single, multiple, pending),
+                            )
+
+                            fixture_db.execute(
+                                "INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES (?,'w1',?,?,1)",
+                                ("answered-survey", "Survey observations", actor),
+                            )
+                        survey = {"topic_id": "answered-survey"}
+
+                        def write_answer(key, words, question, source_topic=topic):
+                            fact = recorded("knowledge.add", key, {"subject": key, "words": words, "sources": []}, source_topic)
+                            return recorded("knowledge.link", key + "-link", {
+                                "rel": "answers", "target_kind": "fact", "target_id": question,
+                            }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+
+                        east = write_answer("east", (
+                            "The east gate is open. Follow the waterfront footpath from the ferry landing, "
+                            "and turn toward the pier at the first public noticeboard. The wider path "
+                            "continues past the storehouse and stays clear of the loading area. The gate "
+                            "opens toward the shore, so leave room for people arriving from the other "
+                            "direction. A harbor keeper checks the route on each morning round and "
+                            "updates the noticeboard when the tide or dock work interrupts access. "
+                            "The next check is on Thursday after the first ferry arrives."
+                        ), single)
+                        old = write_answer("older", "The keeper checked on Monday.", multiple, survey)
+                        other_page = recorded("knowledge.page_create", "other-page", {
+                            "name": "Observations", "kind": "Record",
+                        }, survey)["page_id"]
+                        placed = recorded("knowledge.place", "blank-value", {
+                            "page_id": other_page, "field": "Survey", "section": "About", "value": " ",
+                        }, {"fact_id": old["fact_id"]}, {"fact_revision": old["fact_revision"]})
+                        newest = write_answer("newest", "The survey team checked on Tuesday.", multiple)
+                        recorded("knowledge.mark_wrong", "contest", {}, {"fact_id": newest["fact_id"]},
+                                 {"fact_revision": newest["fact_revision"]})
+                        recorded("message.post", "discussion", {
+                            "body": "Yesterday’s survey is in the log.", "subjects": [{"kind": "fact", "ref": single}],
+                            "divergence_reason": "An isolated Wiki question discussion.",
+                        }, topic)
+                        recorded("message.post", "pending-discussion", {
+                            "body": "The estimate is still open.",
+                            "subjects": [{"kind": "fact", "ref": pending}],
+                        }, topic)
+                        answer = {"wiki": wiki, "page": question_page, "single": single, "multiple": multiple,
+                                  "pending": pending, "east": east["fact_id"], "old": old["fact_id"],
+                                  "newest": newest["fact_id"], "old_revision": placed["fact_revision"],
+                                  "east_revision": east["fact_revision"]}
+                    elif "--wiki-questions-fixture" in sys.argv and request["method"] == "wiki_answered_first_link":
+                        fact = command("knowledge.add", "answered-1141-late-answer", {
+                            "subject": "Harbor survey", "words": "The estimate is 20 meters.", "sources": [],
+                        }, {"topic_id": "t1"})["result"]
+                        answer = command("knowledge.link", "answered-1141-late-link", {
+                            "rel": "answers", "target_kind": "fact", "target_id": request["question"],
+                        }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+                    elif "--wiki-questions-fixture" in sys.argv and request["method"] == "wiki_answered_dispute":
+                        fact_id = request["fact_id"]
+                        answer = command("knowledge.mark_wrong", "answered-1141-contest-" + fact_id, {},
+                                         {"fact_id": fact_id}, {"fact_revision": request["revision"]})
                     elif "--wiki-questions-fixture" in sys.argv and request["method"] == "wiki_questions_setup":
                         agent = on_team("wiki-questions")
                         topic = {"topic_id": "t1"}
@@ -1797,6 +1889,39 @@ def main():
                                           unplaced_mention=extra["fact_id"])
                         if request.get("project_status"):
                             answer.update(project_page=pages["Project"], plant_page=pages["Plant"])
+                        if request.get("documents"):
+                            page = pages["Project"]
+                            files = published("wiki-documents", [
+                                {"name": "Signed quote.pdf", "pdf": "%PDF-1.4\n%%EOF\n"},
+                                {"name": "January bill.png", "png": [120, 60]},
+                                {"name": "February bill.txt", "text": "February bill summary."},
+                                {"name": "City permit for the shore installation and inspection with every survey record.pdf",
+                                 "pdf": "%PDF-1.4\n%%EOF\n"},
+                                {"name": "Installation.zip", "text": "archive"},
+                                {"name": "Meter photo.png", "png": [120, 60]},
+                                {"name": "Warranty.pdf", "pdf": "%PDF-1.4\n%%EOF\n"},
+                                {"name": "Live survey.txt", "text": "Live survey observation."},
+                                {"name": "Z archive.txt", "text": "An archived survey observation."},
+                            ], actor)
+                            grouped = command("message.post", "wiki-documents-bills", {
+                                "body": "Two monthly bills.", "attachments": files[1:3],
+                            }, source)["result"]["message_id"]
+                            command("message.post", "wiki-documents-carrier", {
+                                "body": "Direct document citations.", "attachments": files[:1] + files[3:8],
+                            }, source)
+                            command("message.post", "wiki-documents-archive", {
+                                "body": "An archived document.", "attachments": files[8:],
+                            }, topic)
+                            note = command("knowledge.page_notes_open", "wiki-documents-notebook",
+                                           {}, {"page_id": pages["Place"]})["result"]["item_id"]
+                            quote = {"kind": "file", "ref": files[0]["id"]}
+                            bills = {"kind": "message", "ref": grouped, "label": "Power bills"}
+                            other_citations = [{"kind": "file", "ref": files[index]["id"]} for index in (3, 4, 5, 6, 8)]
+                            initial = [quote, bills, *other_citations, {"kind": "page", "ref": note, "label": "Field notebook"}]
+                            wiki_document_fact("wiki-document-recorded", page, "14 panels were signed for", initial)
+                            wiki_document_fact("wiki-document-signed", page, "Signed quote includes a meter", [quote])
+                            answer.update(documents_page=page, quote=quote["ref"], live_file=files[7]["id"],
+                                          archive_file=files[8]["id"], grouped_file=files[2]["id"])
                         if request.get("notes"):
                             agent = on_team("wiki-notes-tab")
                             page = pages["Project"]
@@ -1981,6 +2106,14 @@ def main():
                             }, {"topic_id": "t1"}, sender=worker)
                             assert asked["status"] == "committed", asked
                         answer = {"ok": True}
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_cite":
+                        answer = wiki_document_fact("wiki-document-live", request["page"], "A new survey is recorded",
+                                                    [{"kind": "file", "ref": ref} for ref in request["files"]])
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_remove":
+                        from aim_next import media_removal
+                        fixture = store()
+                        record = media_removal.plan(fixture, actor, {"media_ids": [request["file"]]})
+                        answer = media_removal.remove(fixture, actor, dict(record, operation_id=request["operation"]))
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
                         answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
                             "body": "Another participant added a discussion.",
