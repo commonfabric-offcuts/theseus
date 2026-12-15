@@ -1171,6 +1171,14 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .wiki-page-header, .wiki-overview-header { position: relative; }
 .wiki-page-header:has(> .wiki-header-more:not([hidden])),
 .wiki-overview-header:has(> .wiki-header-more:not([hidden])) { padding-inline-end: 2.85rem; }
+@media (min-width: 1181px) and (pointer: fine) {
+  .wiki-page-header:not([data-long-title]):has(> .wiki-header-more:not([hidden])) > .wiki-page-headline {
+    flex-basis: min-content;
+  }
+  .wiki-page-header:not([data-long-title]):has(> .wiki-header-more:not([hidden])) > .wiki-page-actions {
+    max-inline-size: 55%;
+  }
+}
 .wiki-page-frame .wiki-header-more {
   position: absolute;
   inset: 0 0 auto auto;

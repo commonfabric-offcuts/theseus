@@ -397,6 +397,7 @@ class WikiPages(WikiNotes, WikiFactLinks):
                 envelope, target={"fact_id": fact_id}, args=fact_args,
             ))
         else:
+            require_page_recording(db, actor, page["id"])
             sections = wiki_record_sections(db, page["id"])
             condition, params = wiki_value_condition(sections, page["name"], ())
             if db.execute(

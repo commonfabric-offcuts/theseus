@@ -71,6 +71,26 @@ class WikiApprovalCase(ReaderCase):
                 self.checked_write("knowledge.page_retire", {}, page, protected=protected, removing=True)
                 self.committed(self.command("wiki.ran", {}, {"wiki_id": wiki}, actor="agent-a"))
 
+    def test_page_line_follows_the_recording_policy_for_each_change(self):
+        for protected in (False, True):
+            with self.subTest(protected=protected):
+                wiki = self.wiki(f"Descriptions {protected}", protected=protected)
+                page = self.committed(self.command("knowledge.wiki_page_create", self.page_args("Station"),
+                                                  {"wiki_id": wiki}))["page_id"]
+                target = {"wiki_id": wiki, "page_id": page}
+                original = self.checked_write("knowledge.page_description_set",
+                                              {"fact_id": None, "words": "By the river."}, target,
+                                              {"fact_revision": 0}, protected=protected)["description"]
+                changed = self.checked_write("knowledge.page_description_set",
+                                             {"fact_id": original["fact_id"], "words": "By the pier."}, target,
+                                             {"fact_revision": original["fact_revision"]},
+                                             protected=protected)["description"]
+                cleared = self.checked_write("knowledge.page_description_set",
+                                             {"fact_id": changed["fact_id"], "words": ""}, target,
+                                             {"fact_revision": changed["fact_revision"]},
+                                             protected=protected, removing=True)
+                self.assertIsNone(cleared["description"])
+
     def test_starting_questions_and_answer_changes_use_the_questions_wiki(self):
         for protected in (False, True):
             with self.subTest(protected=protected):
