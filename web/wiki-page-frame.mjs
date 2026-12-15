@@ -646,8 +646,10 @@ export class WikiPageFrame {
     const keepSection = this.sectionList?.parentElement === this.pageBody &&
       (this.section !== 'Notes' || this.notesTab?.page.notes_page_id === page.notes_page_id);
     // A renderer's rows and paging control stay with the section list during refresh.
-    if (!keepSection) this.clearSectionView();
-    else if (this.sectionView) this.sectionView.page = page;
+    if (!keepSection) {
+      this.clearSectionView();
+      this.sectionSnapshot = null;
+    } else if (this.sectionView) this.sectionView.page = page;
     const header = this.node('header', 'wiki-page-header');
     header.toggleAttribute('data-long-title', [...page.name].length > 48);
     const avatar = this.node('span', 'wiki-avatar wiki-page-avatar', wikiInitials(page.name));
