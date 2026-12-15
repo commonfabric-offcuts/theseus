@@ -5853,6 +5853,32 @@ function wikiTonightFollowUp(row, ordinal) {
   };
 }
 
+async function openWikiPageLink(topicId, wikiId, pageId) {
+  const landing = landingSerial, access = listAccessEpoch;
+  const current = () => landingSerial === landing && listAccessEpoch === access &&
+    topic?.id === topicId && !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
+  if (!current()) return false;
+  try {
+    const { read } = knowledgeControls(current);
+    const { wiki } = await read('knowledge_wiki', { wiki_id: wikiId });
+    if (!current()) return false;
+    if (wiki?.id !== wikiId || wiki.topic_id !== topicId) throw Error('This Wiki is unavailable here.');
+    // Check the requested page in the named Wiki before replacing a reading surface.
+    const { page } = await read('knowledge_wiki_sections', { wiki_id: wikiId, page_id: pageId, limit: 1 });
+    if (!current()) return false;
+    if (page?.id !== pageId) throw Error('This Wiki page is unavailable here.');
+    if (reader?.dialog.open) await reader.close('parent');
+    if (!current() || reader?.dialog.open) return false;
+    await showTopicKnowledge();
+    if (!current()) return false;
+    const frame = await topicKnowledge?.openWiki(wiki, pageId, false, current);
+    return Boolean(current() && frame?.active());
+  } catch (error) {
+    if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki page.');
+    return false;
+  }
+}
+
 async function openWikiTonight(wiki) {
   const current = () => topic?.id === wiki.topic_id && !retired && !topicUnavailable && !shell.peopleFenced;
   if (!current()) return;
@@ -10465,6 +10491,7 @@ async function initialize() {
       .read('knowledge_wiki', { wiki_id: route.choice });
     if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiTonight(wiki);
   });
+  if (route.wikiPage) run(() => openWikiPageLink(route.id, route.wiki, route.wikiPage));
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
@@ -10972,6 +10999,9 @@ async function openDestination(target, title, from = null, writtenQuery = false,
       (target.at === 'waiting' || target.land === 'waiting')) {
     if (closeTopicKnowledge() === false) return false;
     return run(() => landOnTopicWait(target.message, landing));
+  }
+  if (target.kind === 'topic' && target.id === topic?.id && views && target.wikiPage) {
+    return openWikiPageLink(target.id, target.wiki, target.wikiPage);
   }
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {

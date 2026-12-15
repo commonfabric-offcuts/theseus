@@ -43,6 +43,7 @@ COMMANDS = {
     "knowledge.page_retire": "_command_knowledge_page_retire",
     "knowledge.page_restore": "_command_knowledge_page_restore",
     "knowledge.page_done": "_command_knowledge_page_done",
+    "knowledge.page_description_set": "_command_knowledge_page_description_set",
     "knowledge.page_link": "_command_knowledge_page_link",
     "knowledge.page_link_undo": "_command_knowledge_page_link_undo",
     "knowledge.page_view_set": "_command_knowledge_page_view_set",
@@ -314,7 +315,10 @@ for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.w
              "knowledge.dismiss_wiki_suggestion", "knowledge.undo_wiki_suggestion_dismiss",
              "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
+for kind in ("knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done"):
+    EXPECTED[kind] = {"page_revision"}
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
+             "knowledge.page_description_set",
              "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place",
              "knowledge.dismiss_proposed", "knowledge.keep_set_aside", "knowledge.task_done_set"):
     EXPECTED[kind] = {"fact_revision"}
@@ -375,7 +379,7 @@ VIEWS = {
     "knowledge_wiki_suggestions": {"wiki_id", "cursor"},
     "knowledge_wikis": {"topic_id", "cursor", "limit"},
     "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
-    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "overview", "cursor", "limit"},
+    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "overview", "delete_preview", "cursor", "limit"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
     "knowledge_kept": {"section", "cursor", "limit"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
