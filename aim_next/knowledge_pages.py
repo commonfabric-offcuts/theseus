@@ -74,14 +74,16 @@ ANSWER_VALUES = """
     FROM knowledge_facts f INDEXED BY knowledge_page_facts
     WHERE f.about=? AND f.state='current' AND f.workspace_id=? AND f.kind<>'question'
 """
-ANSWERED_QUESTIONS = """
-    SELECT DISTINCT wanted.value
-    FROM json_each(:questions) wanted
+WIKI_ANSWER = """
     CROSS JOIN knowledge_links link INDEXED BY knowledge_link_target
     CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
-    WHERE link.target_kind='fact' AND link.target_id=wanted.value AND link.rel='answers'
+    WHERE link.target_kind='fact' AND link.target_id={question} AND link.rel='answers'
       AND answer.workspace_id=:workspace AND answer.kind<>'question' AND answer.state IN ('current','wrong')
 """
+ANSWERED_QUESTIONS = (
+    "SELECT DISTINCT wanted.value FROM json_each(:questions) wanted "
+    + WIKI_ANSWER.format(question="wanted.value")
+)
 
 
 def _label(value, title):

@@ -7,11 +7,13 @@ const emptyField = 'No facts in this field yet';
 const undoDuration = 6000;
 
 export class WikiQuestionRow {
-  constructor(frame, question) {
+  constructor(frame, question, timeline = false, page = frame.page) {
     this.frame = frame;
+    this.page = page;
+    this.timeline = timeline;
     this.doc = frame.doc;
     this.key = JSON.stringify([frame.proposalKey, question.fact_id, 'question-action']);
-    this.scope = { wiki: frame.wiki.id, page: frame.pageId };
+    this.scope = { wiki: frame.wiki.id, page: page?.id ?? frame.pageId };
     this.pending = frame.proposals.pendingActions;
     this.root = frame.node('div', 'wiki-question-controls');
     this.bar = frame.node('div', 'wiki-question-tools');
@@ -21,22 +23,24 @@ export class WikiQuestionRow {
     this.update(question, false);
   }
 
-  get hasWriting() { return Boolean(this.editor?.value || this.pending.has(this.key)); }
+  get hasWriting() { return Boolean(this.editor?.value || this.dateField?.value || this.pending.has(this.key)); }
 
-  update(question, unlisted = this.unlisted) {
+  update(question, unlisted = this.unlisted, timeline = this.timeline) {
     this.question = question;
     this.unlisted = unlisted;
+    this.timeline = timeline;
     const { keeper, workspace_id } = this.frame.wiki;
     const available = keeper && keeper.id !== this.frame.writing?.bootstrap.actor;
-    const canAsk = available && workspace_id === this.frame.page?.workspace_id;
+    const canAsk = available && workspace_id === this.page?.workspace_id;
     const pending = this.pending.get(this.key);
     const snapshot = JSON.stringify([question.fact_revision, question.answer_options, keeper?.id, keeper?.name, canAsk, unlisted,
-      pending?.request.operation_id, pending?.sending]);
+      timeline, pending?.request.operation_id, pending?.sending]);
     if (snapshot === this.snapshot) return;
     this.snapshot = snapshot;
     this.menu?.close(false);
     this.menu = null;
-    const nodes = [this.frame.node('span', 'wiki-question-unknown', unlisted ? 'Answer for ' + question.words : 'Not known yet')];
+    const nodes = timeline && !unlisted ? []
+      : [this.frame.node('span', 'wiki-question-unknown', unlisted ? 'Answer for ' + question.words : 'Not known yet')];
     if (pending) {
       if (pending.result) {
         this.bar.replaceChildren(...nodes);
@@ -85,13 +89,15 @@ export class WikiQuestionRow {
       separator.setAttribute('aria-hidden', 'true');
       return separator;
     };
-    this.bar.replaceChildren(...nodes, dot(), answer, dot(), this.ask, more);
+    if (nodes.length) nodes.push(dot());
+    this.bar.replaceChildren(...nodes, answer, dot(), this.ask, more);
     this.setEditorLocked(false);
   }
 
   setEditorLocked(locked) {
     if (!this.editor) return;
     this.editor.readOnly = locked;
+    if (this.dateField) this.dateField.readOnly = locked;
     const stale = this.editorBasis.fact_revision !== this.question.fact_revision;
     this.save.disabled = locked || stale || this.unlisted || !this.question.answer_options.inline;
     this.cancel.disabled = locked;
@@ -102,7 +108,7 @@ export class WikiQuestionRow {
 
   closePanel() {
     this.panel?.remove();
-    this.panel = this.editor = this.editorBasis = this.save = this.cancel = null;
+    this.panel = this.editor = this.dateField = this.editorBasis = this.save = this.cancel = null;
   }
 
   openEditor() {
@@ -124,16 +130,26 @@ export class WikiQuestionRow {
     this.save.type = 'submit';
     const actions = this.frame.node('div', 'wiki-question-save');
     actions.append(this.cancel, this.save);
-    form.append(input, actions);
+    form.append(input);
+    if (this.timeline) {
+      const label = this.frame.node('label', 'wiki-question-date', 'Date');
+      const date = this.dateField = this.frame.node('input');
+      date.type = 'date';
+      date.min = '1970-01-01';
+      label.append(date);
+      form.append(label);
+    }
+    form.append(actions);
     this.root.append(form);
     const basis = this.editorBasis = this.question;
     form.onsubmit = event => {
       event.preventDefault();
       const words = input.value.trim();
       if (!words || this.save.disabled) return;
-      this.start(this.frame.card.command('supersede', basis, {
-        kind: 'fact', subject: basis.subject, words, sources: [],
-      }), 'Retry answer', 'retire');
+      const date = this.dateField?.value;
+      const args = { kind: 'fact', subject: basis.subject, words, sources: [],
+        ...(date && { date_ms: Date.parse(date) }) };
+      this.start(this.frame.card.command('supersede', basis, args), 'Retry answer', 'retire');
     };
     input.focus();
   }
@@ -151,7 +167,7 @@ export class WikiQuestionRow {
   }
 
   openPicker() {
-    if (this.editor?.value) {
+    if (this.editor?.value || this.dateField?.value) {
       this.status.textContent = 'Finish or cancel your answer first.';
       return;
     }
@@ -171,7 +187,7 @@ export class WikiQuestionRow {
       status.textContent = 'Loading facts…';
       try {
         const answer = await this.frame.view('knowledge_question_answers', {
-          wiki_id: this.frame.wiki.id, page_id: this.frame.pageId, fact_id: questionId,
+          wiki_id: this.frame.wiki.id, page_id: this.scope.page, fact_id: questionId,
           ...(cursor ? { cursor } : {}),
         });
         if (this.panel !== panel || !this.root.isConnected) return;
@@ -192,9 +208,10 @@ export class WikiQuestionRow {
   }
 
   askKeeper(keeper) {
-    const { id, topic_id } = this.frame.wiki;
+    const { id, topic_id, keeper: currentKeeper } = this.frame.wiki;
+    if (currentKeeper?.id !== keeper.id) return;
     const { fact_id, words, topic_id: questionTopic } = this.question;
-    const page = this.frame.page;
+    const page = this.page;
     const pageContext = page.topic_id === topic_id ? ' for ' + page.name.replace(/\s+/g, ' ').trim() : '';
     // A question from this topic is asked in its own words. One from another topic is named by its ID alone.
     const ask = questionTopic === topic_id
