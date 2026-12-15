@@ -1054,6 +1054,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   padding-inline: .8rem;
   font: 500 .9rem system-ui, sans-serif;
 }
+.wiki-header-destructive { background: color-mix(in srgb, var(--knowledge-amber) 20%, var(--knowledge-paper)); }
 @media (max-width: 760px), (pointer: coarse) {
   .wiki-page-frame .wiki-header-more { width: 44px; height: 44px; }
   .wiki-page-header:has(> .wiki-header-more:not([hidden])),

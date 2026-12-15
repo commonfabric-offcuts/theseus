@@ -132,10 +132,11 @@ try {
   await page.goto(link);
   await title(name).waitFor();
   assert.equal(await subtitle.innerText(), line);
+  assert.equal(await frame.locator('.wiki-section-prose').getByText(line, { exact: true }).count(), 0);
 
   await choose(pageActions, 'Delete page…');
   const form = frame.getByRole('form', { name: 'Delete ' + name });
-  await form.getByText('Its 1 fact stays in Knowledge.', { exact: true }).waitFor();
+  await form.getByText('Its one fact stays in Knowledge.', { exact: true }).waitFor();
   await page.screenshot({ path: join(output, 'delete-confirmation.png') });
   await press(form.getByRole('button', { name: 'Delete page' }));
   await page.getByText(name + ' deleted. Its facts stay in Knowledge.', { exact: true }).waitFor();

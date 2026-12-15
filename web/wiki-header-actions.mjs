@@ -113,6 +113,7 @@ export class WikiHeaderActions {
     const actions = this.frame.node('div', 'wiki-header-form-actions');
     const save = this.frame.button(button, () => {}, 'wiki-header-save');
     save.type = 'submit';
+    save.classList.toggle('wiki-header-destructive', kind === 'archive' || kind === 'delete');
     actions.append(save, this.frame.button('Cancel', () => this.closeForm(true)));
     form.append(actions);
     form.onsubmit = event => {
@@ -246,8 +247,8 @@ export class WikiHeaderActions {
         throw Error('Could not check the facts that stay.');
       }
       const count = answer.fact_count;
-      words.textContent = count ? `Its ${count.toLocaleString()} ${count === 1 ? 'fact stays' : 'facts stay'} in Knowledge.`
-        : 'Any facts you added stay in Knowledge.';
+      words.textContent = count === 1 ? 'Its one fact stays in Knowledge.'
+        : count ? `Its ${count.toLocaleString()} facts stay in Knowledge.` : 'Any facts you added stay in Knowledge.';
       if (page.photo_ref) words.textContent += ' Its picture stays with its source.';
       submit.disabled = false;
     } catch (error) {
@@ -358,7 +359,8 @@ export class WikiHeaderActions {
       if (attempt.isUndo) {
         if (active()) this.say('');
         if (this.frame.parentCurrent()) {
-          const words = error.code === 'REVISION_CONFLICT' ? 'This changed again. The newer change was kept.' : error.message;
+          const words = error.code === 'REVISION_CONFLICT' ? 'This changed again. The newer change was kept.'
+            : error.recorded ? error.message : 'Couldn’t confirm Undo. Check the same change.';
           showDossierUndo(this.doc, words, error.recorded ? null : () => this.send(attempt),
             undefined, 'Check Undo', noticeOptions);
         }
