@@ -145,8 +145,15 @@ try {
   await choose(pageActions, 'Mark open');
   await page.getByText('Marked open.', { exact: true }).waitFor();
   assert.equal((await view('knowledge_wiki_sections', linkArgs)).page.done_ms, null);
-  await undo();
-  await page.getByText('Undone.', { exact: true }).last().waitFor();
+  const [doneUndo] = await Promise.all([
+    page.waitForResponse(response => {
+      if (new URL(response.url()).pathname !== '/api/command') return false;
+      const request = response.request().postDataJSON();
+      return request.kind === 'knowledge.page_done' && request.target.page_id === id && request.args.done === true;
+    }),
+    undo(),
+  ]);
+  assert.equal((await doneUndo.json()).status, 'committed');
   assert.notEqual((await view('knowledge_wiki_sections', linkArgs)).page.done_ms, null);
 
   await choose(pageActions, 'Copy link');
