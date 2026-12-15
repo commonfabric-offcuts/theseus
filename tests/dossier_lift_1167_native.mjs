@@ -163,14 +163,18 @@ try {
       await card(reply).waitFor();
       assert.deepEqual(writes, [writes[0], writes[0]], 'Retry sends the exact same operation');
       await page.unroute('**/api/command', dropOnce);
-      const kept = await view('editor_state', { source_ref: sourceRef(reply), topic_id: topic });
-      assert.equal(kept.draft.body, proof, 'the original reply slot retains the saved draft');
+      const kept = await view('editor_state', { source_ref: sourceRef(reply), topic_id: destination });
+      assert.equal(kept.draft?.body, proof, 'the new topic opens the same saved reply draft');
+      const original = await view('editor_state', { source_ref: sourceRef(reply), topic_id: topic });
+      assert.equal(original.draft, null, 'the draft has one destination');
       // An old URL from before the move resolves to the exact reply in the new topic.
       const old = await page.context().newPage();
       try {
         await old.goto(`${origin}/?topic=${topic}${oldLink}`);
         await old.waitForURL(url => url.searchParams.get('topic') === destination);
         await old.locator('#source-body').filter({ hasText: 'Draft reply target' }).waitFor();
+        await old.locator('#reader[open] #reader-menu:enabled').waitFor();
+        assert.equal(await old.locator('#writing-body').inputValue(), proof);
       } finally { await old.close(); }
       const later = (await post('A new reply after moving', { topic_id: destination, reply_to: reply })).message_id;
       await press(page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }));

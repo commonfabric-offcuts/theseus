@@ -172,11 +172,11 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
     showLine(status, 'Moving dossier…');
     controls();
     try {
+      await keepWriting();
+      if (!active()) return;
       if (!attempt) {
         const selected = [...choices].filter(([, box]) => box === null || box.checked).map(([id]) => id);
         const newTopic = { title: title.value.trim(), followers: selected };
-        await keepWriting();
-        if (!active()) return;
         const request = moveEnvelope({ ...binding, root: info.root_id, source: info.topic_id,
           revision: info.move_revision, operationId: doc.defaultView.crypto.randomUUID(), args: { new_topic: newTopic } });
         attempt = { info, request };
@@ -204,8 +204,8 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
       if (active()) showLine(status, error);
     } finally {
       busy = false;
+      cancel.disabled = false;
       if (active()) {
-        cancel.disabled = false;
         controls();
         if (!retry.hidden) retry.focus();
       }
