@@ -59,7 +59,7 @@ from .query_links import query_link
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
-from . import codex_quota, health_watchers, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
+from . import codex_quota, health_watchers, hosted_connector_health, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
 from .agent_roles import ROLE_MASK_SQL, audit_holders, role_holders, roles_in_mask
 
 
@@ -718,6 +718,8 @@ class Health:
                     reds["parked:" + agent] = fact
         for key in health_watchers.red_groups(db, asks, now):
             reds[key] = {"kind": key, "posted": False}
+        if hosted_connector_health.active(db).fetchone():
+            reds["connector_sign_in"] = {"kind": "connector_sign_in", "posted": False}
         return reds
 
     @staticmethod
@@ -1210,6 +1212,8 @@ class Health:
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db)}
+        if "connector_sign_in" in reds:
+            answer["connector_sign_in"] = hosted_connector_health.visible(db, actor)
         seats_by_home = collections.defaultdict(list)
         for agent in agents:
             seat = agent["actor_id"]
@@ -1289,6 +1293,7 @@ def report_lines(answer, at):
                 retry = _count(retrying, "message", "messages") + " will try again"
                 uncertain = f", and {unconfirmed:,} may not have arrived" if unconfirmed else ""
                 problems.append(f"Signal to {person['name']}: {retry}{uncertain}.")
+    problems.extend(answer.get("connector_sign_in", ()))
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
         if failing:
