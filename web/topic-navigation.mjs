@@ -26,7 +26,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','wiki','wikiPage'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
@@ -41,6 +41,9 @@ export function routeKey(route) {
   // Landing links name a message. A waiting landing may need its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
+  if (route.wiki || route.wikiPage) {
+    if (!route.wiki || !route.wikiPage || optional.length !== 2) badRoute();
+  }
   if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
   if (route.wait && !route.member) badRoute();
   if (route.person && (route.page || route.act)) badRoute();
@@ -61,6 +64,8 @@ export function routeHref(route) {
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
     ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) });
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
+  if (route.kind === 'topic' && route.wikiPage)
+    return '?' + new URLSearchParams({ topic: route.id, wiki: route.wiki, page: route.wikiPage });
   const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} :
     route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
     route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
@@ -88,6 +93,8 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
+  else if (keys.length===3 && p.has('topic') && p.has('wiki') && (p.has('page') || p.has('wiki_page')))
+    route={kind:'topic',id:p.get('topic'),wiki:p.get('wiki'),wikiPage:p.get('page') ?? p.get('wiki_page')};
   else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question'].includes(p.get('land')))
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
@@ -378,6 +385,16 @@ function recoveredCard({ editor, attempts }) {
     !uploadWork(editor) && !currentImages(editor).length && !imageBarrier(editor);
 }
 
+// An image Theseus already holds (one the draft names, retained from it) loses nothing when the page leaves,
+// even while this page is still checking it; only an image still on its way to Theseus holds the press.
+export function writingImagesAttached(editors) {
+  return editors.every(editor =>
+    currentImages(editor).every(image =>
+      image.origin === 'retained-ref' ? editor.draft.attachments.some(ref => ref.id === image.retained_ref?.id) :
+      image.ready_descriptor && image.association?.cycle_id === editor.clientCycleId &&
+      editor.draft.attachments.some(ref => ref.id === image.association.media_id)));
+}
+
 export class TopicNavigation {
   constructor({ registry, topicId, current = topicId ? {kind:'topic',id:topicId} : {kind:'root'}, navigate, navigateTarget, beforeLeave, sending }) {
     Object.assign(this, { registry, topicId, current, navigate, navigateTarget, beforeLeave, sending }); this.serial = 0;
@@ -414,12 +431,7 @@ export class TopicNavigation {
     const sendGuard = () => {
       if (registry.hasInFlightSend || this.sending?.()) throw Error('Wait for the send to finish before changing topics.');
     };
-    // An image Theseus already holds (one the draft names, retained from it) loses nothing when the page leaves,
-    // even while this page is still checking it; only an image still on its way to Theseus holds the press.
-    const imagesAttached = () => editors.every(editor => currentImages(editor).every(image =>
-      image.origin === 'retained-ref' ? editor.draft.attachments.some(ref => ref.id === image.retained_ref?.id) :
-      image.ready_descriptor && image.association?.cycle_id === editor.clientCycleId &&
-      editor.draft.attachments.some(ref => ref.id === image.association.media_id)));
+    const imagesAttached = () => writingImagesAttached(editors);
     try {
       sendGuard();
       if (!imagesAttached()) throw Error('Stayed here: finish, retry, or remove the selected image before changing topics.');

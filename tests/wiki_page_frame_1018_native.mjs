@@ -121,10 +121,10 @@ try {
     const controls = header.querySelector('.wiki-page-actions').getBoundingClientRect();
     const subtitle = header.querySelector('.wiki-page-subtitle');
     return { title: title.toJSON(), controls: controls.toJSON(),
-      subtitleClipped: subtitle.scrollWidth > subtitle.clientWidth };
+      subtitleHidden: subtitle.hidden };
   });
   assert.ok(shortHeader.controls.top < shortHeader.title.bottom &&
-    shortHeader.controls.left >= shortHeader.title.right - 1 && shortHeader.subtitleClipped, JSON.stringify(shortHeader));
+    shortHeader.controls.left >= shortHeader.title.right - 1 && shortHeader.subtitleHidden, JSON.stringify(shortHeader));
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: join(output, 'wiki-desktop-black.png') });
   await rail.getByRole('button', { name: name + ' New', exact: true }).click();

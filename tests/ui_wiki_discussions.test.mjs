@@ -181,7 +181,10 @@ test('a discussion reports unread messages only when their cards intersect the v
   const discussion = new WikiDiscussions({ doc }, {
     seen: (topic, item) => { controls.push([topic, item.id]); },
   });
-  const messages = new Map(['first', 'later'].map(id => [id, { id }]));
+  const messages = new Map([
+    ['first', { id: 'first' }],
+    ['later', { id: 'later', topic_id: 'moved-topic' }],
+  ]);
   const cards = new Map([...messages.keys()].map(id => [id, { node: { isConnected: true } }]));
   const active = { subject: { topicId: 't1' }, messages, cards, current: () => true, abort: new AbortController() };
   const first = cards.get('first').node, later = cards.get('later').node;
@@ -207,7 +210,7 @@ test('a discussion reports unread messages only when their cards intersect the v
   modal = null;
   intersect([entry(later, true)]);
   await Promise.resolve();
-  assert.deepEqual(controls, [['t1', 'first'], ['t1', 'later']]);
+  assert.deepEqual(controls, [['t1', 'first'], ['moved-topic', 'later']]);
   assert.equal(observed.size, 0);
 });
 
@@ -266,6 +269,46 @@ test('a live discussion refresh keeps loaded pages and renders only the verified
   await discussion.refresh();
   assert.deepEqual([...list.querySelectorAll('article')].map(card => card.textContent), ['3', '4', '5']);
   assert.equal(active.button.textContent, '💬 1');
+});
+
+test('a fact discussion retries a named read when a dossier moves between the two reads', async () => {
+  const doc = miniDocument();
+  const list = doc.createElement('div');
+  const reads = [];
+  let destination = 't2';
+  const discussion = new WikiDiscussions({
+    view: async (name, args) => {
+      if (name === 'knowledge_subject_messages') {
+        reads.push('index');
+        return {
+          topic_id: 't1', kind: 'fact', ref: 'fact-1', thread_count: 2,
+          items: [
+            { message_id: 'moved', seq: 4, topic_id: destination },
+            { message_id: 'local', seq: 3, topic_id: 't1' },
+          ],
+        };
+      }
+      reads.push(args.topic_id);
+      if (args.topic_id === 't2') {
+        destination = 't3';
+        throw Object.assign(Error('Messages must be in the named topic'), { code: 'INVALID_ARGUMENT' });
+      }
+      return { items: args.message_ids.map(id => ({
+        id, seq: id === 'moved' ? 4 : 3, topic_id: args.topic_id,
+      })) };
+    },
+  }, {
+    message: item => Object.assign(doc.createElement('article'), { textContent: item.id }),
+  });
+  const active = {
+    subject: { ref: 'fact-1', kind: 'fact', topicId: 't1', label: 'Survey' },
+    button: doc.createElement('button'), abort: new AbortController(), current: () => true, status: {}, list,
+  };
+  discussion.active = active;
+  await discussion.load(active);
+  assert.deepEqual(reads, ['index', 't2', 't1', 'index', 't3', 't1']);
+  assert.deepEqual([...list.querySelectorAll('article')].map(card => card.textContent), ['local', 'moved']);
+  assert.equal(active.button.textContent, '💬 2');
 });
 
 test('a live refresh leaves older messages behind More even when its boundary moves off the first page', async () => {
