@@ -5,6 +5,7 @@ import { presentImage } from './image-window-links.mjs';
 import { shownTime } from './times.mjs';
 import { keepTop, revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
+import { pngPicture, shownSize } from './card-picture-layout.mjs';
 
 const node = (doc, tag, text, className) => {
   const el = doc.createElement(tag);
@@ -65,8 +66,9 @@ function letGo() {
   }
   if (!pictures.size) { watcher?.disconnect(); watcher = null; }
 }
-function keep(key, blob) {
-  pictures.set(key, { url: URL.createObjectURL(blob), images: new Set() });
+function keep(key, blob, png) {
+  const size = png && !png.exif ? shownSize(png.width, png.height, png.scale) : null;
+  pictures.set(key, { url: URL.createObjectURL(blob), images: new Set(), scale: png?.scale ?? 1, png: Boolean(png), size });
   const doc = globalThis.document;
   if (watcher || typeof globalThis.MutationObserver !== 'function' || !doc) return;
   watcher = new globalThis.MutationObserver(() => letGo());
@@ -82,9 +84,20 @@ export function openThumbnail(image, event) {
   return true;
 }
 
-export function setInlineImageRatio(image) {
+export const pictureSize = image => shownSize(image.naturalWidth, image.naturalHeight, Number(image.dataset.pictureScale) || 1);
+
+function setInlinePictureSize(image, { width, height }) {
+  image.dataset.inlinePictureSize = '';
+  image.style.setProperty('--inline-image-width', width + 'px');
+  image.style.setProperty('--inline-image-ratio', width / height);
+}
+
+export function setInlineImageRatio(image, initialSize) {
+  if (initialSize) setInlinePictureSize(image, initialSize);
   const setRatio = () => {
-    if (image.naturalHeight) image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
+    if (!image.naturalHeight) return;
+    if (image.dataset.inlinePng === '') setInlinePictureSize(image, pictureSize(image));
+    else image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
   };
   if (image.naturalHeight) setRatio();
   else image.addEventListener('load', setRatio, { once: true });
@@ -142,7 +155,11 @@ function inlineCardImage(row, image, name) {
 }
 
 const show = (image, picture, row, inlineName, alt, decorative) => {
-  picture.images.add(image); image.src = picture.url; image.hidden = false;
+  picture.images.add(image);
+  image.dataset.pictureScale = picture.scale;
+  if (picture.png) image.dataset.inlinePng = '';
+  if (picture.size) setInlinePictureSize(image, picture.size);
+  image.src = picture.url; image.hidden = false;
   if (decorative) return;
   image.tabIndex = 0; image.setAttribute('role', 'link');
   image.alt = alt ?? 'Open image in a new tab';
@@ -190,11 +207,12 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   place(image);
   if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt, decorative); return; }
   const shown = image;
-  readInTurn(() => (shown.isConnected ? load() : null), { later }).catch(() => null).then(blob => {
+  readInTurn(() => (shown.isConnected ? load() : null), { later }).catch(() => null).then(async blob => {
+    const png = blob ? await pngPicture(blob) : null;
     if (!shown.isConnected) { shown.remove(); return; }
     if (!blob) { shown.remove(); onUnavailable?.(); return; }
     letGo();
-    if (!pictures.has(key)) keep(key, blob);
+    if (!pictures.has(key)) keep(key, blob, png);
     placed.add(shown); show(shown, pictures.get(key), row, inlineName, alt, decorative);
   });
 }

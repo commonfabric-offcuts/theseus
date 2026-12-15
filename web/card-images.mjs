@@ -4,7 +4,7 @@
 // the composer's and right rail's reads, once it comes near the viewport.
 // The strip reserves room as it waits. An unavailable picture leaves its
 // file name, and a loaded picture opens the viewer on press.
-import { paintThumb } from './image-pick.mjs';
+import { paintThumb, pictureSize } from './image-pick.mjs';
 import { isPictureAttachment } from './api.mjs';
 import { pictureRows } from './card-picture-layout.mjs';
 import { keepTop } from './reveal.mjs';
@@ -75,6 +75,8 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
       width: rowWidth, height: Math.min(.8 * win.innerHeight, 46 * rem), gap, minimum, upright, tallWidth: 26 * rem,
     });
     withLayout(() => {
+      // A picture smaller than its place: a Design look gives it room (designed-card.css).
+      strip.toggleAttribute('data-picture-small', tiles.length === 1 && rows[0][0].width < rowWidth - 2);
       let index = 0;
       for (const row of rows) {
         const unused = Math.max(0, rowWidth - row.reduce((total, entry) => total + entry.width, 0) - gap * (row.length - 1));
@@ -97,7 +99,7 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
       image.remove();
     } else {
       unavailable.delete(tile);
-      dimensions.set(tile, { width: image.naturalWidth, height: image.naturalHeight });
+      dimensions.set(tile, pictureSize(image));
     }
     schedule();
   };
@@ -113,6 +115,7 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
     strip.removeEventListener('load', loaded, true);
     strip.removeEventListener('error', loaded, true);
     delete strip.dataset.wholePictures;
+    delete strip.dataset.pictureSmall;
     for (const tile of strip.children) {
       tile.style.removeProperty('--picture-width');
       tile.style.removeProperty('--picture-height');
@@ -125,7 +128,7 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
   for (const tile of strip.querySelectorAll(':scope > .card-image')) {
     const image = tile.querySelector('img.image-thumb');
     if (image?.complete && image.naturalWidth)
-      dimensions.set(tile, { width: image.naturalWidth, height: image.naturalHeight });
+      dimensions.set(tile, pictureSize(image));
   }
   schedule();
 }

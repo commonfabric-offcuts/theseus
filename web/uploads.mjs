@@ -1,4 +1,5 @@
 import { waitForRead } from './api.mjs';
+import { pngPicture, shownSize } from './card-picture-layout.mjs';
 import { currentImages, fileAttachmentType, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
 export const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -134,14 +135,24 @@ export class Uploads {
     // Selecting a file starts the writing even while it is still uploading.
     editor.startReplyWriting();
     state.entries.push(entry); state.revision++; this.memory.set(selection_id, file);
-    if (isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
+    const pngSize = file.type === 'image/png' ? pngPicture(file).then(async picture => {
+      if (!picture) return;
+      // A decoder supplies the displayed axes when PNG EXIF can orient them.
+      const basis = picture.exif ? await globalThis.createImageBitmap?.(file) : picture;
+      if (!basis) return;
+      const { width, height } = shownSize(basis.width, basis.height, picture.scale);
+      this.rememberPictureSize(entry, width, height);
+      if (picture.exif) basis.close();
+    }).catch(() => { /* the loaded thumbnail can still supply the size */ }) : null;
+    if (!pngSize && isImage && typeof createImageBitmap === 'function') void createImageBitmap(file).then(bitmap => {
       this.rememberPictureSize(entry, bitmap.width, bitmap.height);
       bitmap.close();
     }).catch(() => { /* the thumbnail can still supply the size */ });
     // The first paint already owns the capture and its upload. A send may
     // arrive before the upload itself has entered the transport queue.
     const task = Promise.resolve().then(async () => {
-      if (await this.capture(entry) && start && entry.choice !== null && this.selected(entry)) await this.run(entry);
+      const [captured] = await Promise.all([this.capture(entry), pngSize]);
+      if (captured && start && entry.choice !== null && this.selected(entry)) await this.run(entry);
     }).finally(() => {
       this.adding.delete(selection_id);
       this.notify();
