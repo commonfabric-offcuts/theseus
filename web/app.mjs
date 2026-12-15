@@ -3212,9 +3212,14 @@ function deferRecordFolds(saved) {
 
 function deferredRecordRoots(list, { offscreen = false } = {}) {
   const state = stackState(list);
-  return [...state.deferredArrivalFolds?.keys() ?? []].filter(root => {
+  const roots = [...state.deferredArrivalFolds?.keys() ?? []];
+  if (!offscreen || !roots.length) return roots;
+  // Text can remain selected after its dossier leaves the viewport.
+  const selection = list.ownerDocument.getSelection();
+  return roots.filter(root => {
     const section = state.sections.get(root);
-    return !offscreen || !replyPlaceVisible(list, section);
+    return !replyPlaceVisible(list, section) &&
+      !(section && selection?.isCollapsed === false && selection.containsNode(section, true));
   });
 }
 
