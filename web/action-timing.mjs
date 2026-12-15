@@ -222,6 +222,7 @@ class ActionTrace {
     });
   }
   requestId() { return this.owner.uuid(); }
+  wantsResourceTag() { return !terminalSamples.has(this.row.kind); }
   observedMark(name, at, fields) {
     this.mark(name, { at_ms: finite(at - this.start), ...fields });
   }

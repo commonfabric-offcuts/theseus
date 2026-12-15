@@ -272,11 +272,11 @@ test('Team opening times a shared read even when diagnostics arrive after it sta
 });
 
 test('a Wiki page switch times its existing section and fact reads through content paint', async () => {
-  const f = fixture(), reads = [];
+  const f = fixture(), reads = [], urls = [];
   const doc = miniDocument(), pageBody = doc.byId('page');
   const api = new Api('secret', async (url, options) => {
     const { name, args } = JSON.parse(options.body);
-    reads.push(name);
+    reads.push(name); urls.push(url);
     const page = { id: args.page_id };
     return new Response(JSON.stringify({
       page, page_id: args.page_id, section: args.section,
@@ -296,6 +296,7 @@ test('a Wiki page switch times its existing section and fact reads through conte
   await frame.openPage('page-one');
   assert.equal(frame.sectionList.text, 'No facts in this section.');
   assert.deepEqual(reads, ['knowledge_wiki_sections', 'knowledge_page_view', 'knowledge_page']);
+  assert.deepEqual(urls, ['/api/view', '/api/view', '/api/view']);
   f.advance(22); f.frame(); f.frame();
   await f.owner.flush();
   assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
@@ -306,7 +307,7 @@ test('a saved card fold records one command and its paint despite a failed repor
   const f = fixture({ report: () => { reporting++; throw Error('offline'); } });
   const operations = [];
   const api = new Api('secret', async (url, options) => {
-    operations.push({ path: new URL(url, 'https://fixture.test').pathname, payload: JSON.parse(options.body) });
+    operations.push({ path: url, payload: JSON.parse(options.body) });
     return new Response(JSON.stringify({ status: 'committed', result: { folded: true, fold_revision: 1 } }),
       { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
   });

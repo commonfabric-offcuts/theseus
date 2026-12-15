@@ -502,7 +502,8 @@ export class Api {
     timingCall(timing, 'count', 'requests');
     const fields = { request: request ?? null, operation };
     // Only this opaque identity may match a ResourceTiming entry. No URL is recorded.
-    const url = request ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
+    const tagged = request && timingCall(timing, 'wantsResourceTag') !== false;
+    const url = tagged ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
     if (path === '/api/view') timingCall(timing, 'mark', 'followup_read', fields);
     timingCall(timing, 'mark', 'fetch_dispatch', fields);
     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
@@ -534,7 +535,7 @@ export class Api {
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
     try {
-      const exact = request && globalThis.performance?.getEntriesByName?.(new URL(url, globalThis.location?.href).href, 'resource');
+      const exact = tagged && globalThis.performance?.getEntriesByName?.(new URL(url, globalThis.location?.href).href, 'resource');
       if (exact?.length === 1 && exact[0].requestStart > 0 && exact[0].fetchStart > 0)
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }

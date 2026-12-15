@@ -556,7 +556,9 @@ grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
 paint. The report includes the real existing request's browser phases and the
 server's admission and store durations when supplied. Missing timings remain
-absent. The same bounded action schema and own-tab Health view apply.
+absent. These actions use the ordinary request URLs and keep request
+identifiers in the sample. The same bounded action schema and own-tab
+Health view apply.
 
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.
