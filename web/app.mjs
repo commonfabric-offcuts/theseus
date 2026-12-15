@@ -162,8 +162,8 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintEditAskTo, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
-import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply, holdVisibleReplyPlaces, releaseReplyPlaces } from './reply-stacks.mjs';
+import { captureRecordFolds, recordFoldAnchor, animateRecordFolds } from './fold-motion.mjs';
+import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply, holdVisibleReplyPlaces, releaseReplyPlaces, dossierInViewport } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
 import { PencilResearch } from './pencil-research.mjs';
@@ -2672,7 +2672,11 @@ function jumpToNewAbove(list, entry) {
   const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
   if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
   if (topicAgents && !closeTopicAgents(false)) return;
-  if (stackState(list).replyPlaces?.size) {
+  const state = stackState(list);
+  const recordRoots = state.deferredArrivalFolds?.size ? deferredRecordRoots(list) : [];
+  if (recordRoots.length || state.replyPlaces?.size) {
+    recordFoldEnd?.(); recordFoldEnd = null;
+    applyDeferredRecordFolds(list, recordRoots);
     releaseTopArrivals(false, true);
     roomy?.(); roomy = null;
     anchorHold = listEndHold = null;
@@ -3057,25 +3061,94 @@ function beforeRecordArrival(ids, interaction = null) {
     if (item?.stack_position?.root_id) roots.add(item.stack_position.root_id);
   }
   let before = null;
-  if (!interaction) {
+  const visible = new Map();
+  if (!interaction?.writing && !activeWritingPlace()) {
+    for (const root of roots) {
+      const section = state.sections?.get(root);
+      if (!section || !dossierInViewport(list, section) || state.deferredArrivalFolds.has(root)) continue;
+      const { top } = section.getBoundingClientRect();
+      const stack = state.stacks.find(stack => stack.id === root);
+      if (!stack) continue;
+      visible.set(root, {
+        top,
+        arrival: state.arrivalFolds.get(root),
+        runs: state.openRuns.get(root),
+        exchanges: state.exchangeViews.get(root),
+        recordOpen: state.recordOpen.has(root),
+        peeks: [stack.head, ...stack.replies].map(item => item.id).filter(id => state.peeked.has(id)),
+      });
+    }
+  }
+  if (!interaction || visible.size) {
     const candidates = [...list.querySelectorAll('[data-id][data-seq], .dossier-cover, .stack-earlier')]
       .filter(node => !node.closest('[hidden], .record-fold-space') &&
         (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
-    before = captureRecordFolds(list, entries(list), candidates, roots);
+    before = captureRecordFolds(list, entries(list), candidates, roots, { motion: !interaction });
   }
-  return { ids, before, roots, source, gesture, nearBottom: !interaction && feedDistance() <= 120,
+  return { ids, before, visible, interaction, top: interaction?.node.getBoundingClientRect().top,
+    roots, source, gesture, nearBottom: !interaction && feedDistance() <= 120,
     prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
 }
 
+function newlyFoldedRecord(saved, state) {
+  const folded = new Set();
+  for (const root of saved.roots) for (const id of state.arrivalFolds.get(root)?.ids ?? []) {
+    if (!saved.prior.has(id)) folded.add(id);
+  }
+  return folded;
+}
+
+function deferRecordFolds(saved) {
+  if (!saved.before || !saved.visible.size) return;
+  const { list } = saved.before, state = stackState(list);
+  const folded = newlyFoldedRecord(saved, state);
+  if (!folded.size) return;
+  const anchor = saved.interaction ? { node: saved.interaction.node, top: saved.top } : recordFoldAnchor(saved.before, folded);
+  if (anchor?.node.getClientRects().length &&
+      window.scrollY + anchor.node.getBoundingClientRect().top >= anchor.top - .5) return;
+
+  // Try the natural layout inside the anchored paint. Roll back a visible
+  // fold that would run out of scroll range before the browser can draw it.
+  const restore = (map, root, value) => value === undefined ? map.delete(root) : map.set(root, value);
+  let changed = false;
+  for (const [root, previous] of saved.visible) {
+    if (anchor && previous.top > anchor.top) continue;
+    const fold = state.arrivalFolds.get(root);
+    if (!fold || ![...fold.ids].some(id => folded.has(id))) continue;
+    state.deferredArrivalFolds.set(root, fold);
+    restore(state.arrivalFolds, root, previous.arrival);
+    restore(state.openRuns, root, previous.runs);
+    restore(state.exchangeViews, root, previous.exchanges);
+    if (previous.recordOpen) state.recordOpen.add(root);
+    for (const id of previous.peeks) state.peeked.add(id);
+    changed = true;
+  }
+  if (changed) feedOf().arrange();
+}
+
+function deferredRecordRoots(list, { offscreen = false } = {}) {
+  const state = stackState(list);
+  return [...state.deferredArrivalFolds?.keys() ?? []].filter(root => {
+    const section = state.sections.get(root);
+    return !offscreen || !dossierInViewport(list, section);
+  });
+}
+
+function applyDeferredRecordFolds(list, roots) {
+  const state = stackState(list);
+  for (const root of roots) {
+    const fold = state.deferredArrivalFolds.get(root);
+    state.deferredArrivalFolds.delete(root);
+    if (state.sections.has(root)) state.arrivalFolds.set(root, fold);
+  }
+}
+
 function afterRecordArrival(saved) {
-  const list = $('messages'), state = stackState(list), folded = new Set();
+  const list = $('messages'), folded = newlyFoldedRecord(saved, stackState(list));
   const current = () => !retired && list.isConnected && !list.hidden && !topicUnavailable &&
     !authorityReviewPending() && views === saved.source;
   const interrupted = () => readingGesture !== saved.gesture;
   const untouched = () => current() && !interrupted();
-  for (const root of saved.roots) for (const id of state.arrivalFolds.get(root)?.ids ?? []) {
-    if (!saved.prior.has(id)) folded.add(id);
-  }
   const feedArrivals = [];
   for (const id of saved.ids) {
     const item = views.messages.get(id), entry = messageEntries.get(id);
@@ -3109,7 +3182,7 @@ function afterRecordArrival(saved) {
       paintNewBelow();
     } else offerBelow();
   };
-  if (folded.size && saved.before) {
+  if (folded.size && saved.before && !saved.interaction) {
     anchorHold = null;
     recordFoldEnd = animateRecordFolds(saved.before, folded, (node, top) => {
       const writing = activeWritingPlace();
@@ -3117,9 +3190,8 @@ function afterRecordArrival(saved) {
         settleWritingPlace();
         return;
       }
-      const delta = holdRoom(list, node, top);
+      const delta = node.getBoundingClientRect().top - top;
       if (Math.abs(delta) >= .5) window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
-      if (roomy) roomy.scrollY = window.scrollY;
     }, current, interrupted, completed => {
       recordFoldEnd = null;
       if (follow) finishArrival(completed);
@@ -3142,27 +3214,32 @@ function watchListAnchor() {
       if (roomy) roomy.scrollY = window.scrollY;
     },
   });
-  let observedFrame = 0, replyOrderRest = null;
-  const settleReplyOrder = () => {
-    replyOrderRest = null;
-    if (retired || topicUnavailable || authorityReviewPending() || list.hidden || list.inert) return;
-    if (pressHold.down || anchorDepth || anchorActing) { scheduleReplyOrder(); return; }
-    if (!releaseReplyPlaces(list, { offscreen: true })) return;
+  let observedFrame = 0, feedHoldRest = null;
+  const settleFeedHolds = () => {
+    feedHoldRest = null;
+    if (!canJumpNew(list)) return;
+    if (pressHold.down || anchorDepth || anchorActing) { scheduleFeedHolds(); return; }
+    const recordRoots = deferredRecordRoots(list, { offscreen: true });
+    const replyOrderChanged = releaseReplyPlaces(list, { offscreen: true });
+    if (!recordRoots.length && !replyOrderChanged) return;
     const saved = captureListAnchor({ interaction: feedInteraction(list) });
     saved.baseline = true;
     anchorHold = listEndHold = null;
     anchorDepth++;
-    try { feedOf().arrange(); }
-    finally {
+    try {
+      applyDeferredRecordFolds(list, recordRoots);
+      feedOf().arrange();
+    } finally {
       anchorDepth--;
       restoreListAnchor(saved, { painted: true });
       rememberListAnchor(true);
     }
   };
-  const scheduleReplyOrder = () => {
-    if (!stackState(list).replyPlaces?.size) return;
-    window.clearTimeout(replyOrderRest);
-    replyOrderRest = window.setTimeout(settleReplyOrder, 150);
+  const scheduleFeedHolds = () => {
+    const state = stackState(list);
+    if (!state.replyPlaces?.size && !state.deferredArrivalFolds?.size) return;
+    window.clearTimeout(feedHoldRest);
+    feedHoldRest = window.setTimeout(settleFeedHolds, 150);
   };
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
@@ -3180,7 +3257,7 @@ function watchListAnchor() {
     trimWritingRooms();
     settleWritingPlace();
     paintNewBelow();
-    if (replyOrderRest === null) scheduleReplyOrder();
+    if (feedHoldRest === null) scheduleFeedHolds();
   };
   const observedLayout = () => {
     if (!topicAgents) return settle();
@@ -3221,7 +3298,7 @@ function watchListAnchor() {
     writingPlaceScrolled(event?.target);
     if (!nested) {
       clearScrolledRoom();
-      scheduleReplyOrder();
+      scheduleFeedHolds();
     }
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
@@ -3245,7 +3322,7 @@ function watchListAnchor() {
   for (const kind of acts) document.addEventListener(kind, acted, true);
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
-  const resized = () => { acted(); scheduleReplyOrder(); };
+  const resized = () => { acted(); scheduleFeedHolds(); };
   window.addEventListener('resize', resized);
   window.visualViewport?.addEventListener('resize', writingViewportResized);
   document.addEventListener('load', settleWritingPlace, true);
@@ -3265,8 +3342,9 @@ function watchListAnchor() {
     interaction.stop(); stopFlowSizes(); mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
     if (observedFrame) cancelAnimationFrame(observedFrame);
-    if (replyOrderRest !== null) window.clearTimeout(replyOrderRest);
+    if (feedHoldRest !== null) window.clearTimeout(feedHoldRest);
     stackState(list).replyPlaces?.clear();
+    stackState(list).deferredArrivalFolds?.clear();
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);
@@ -3980,6 +4058,7 @@ function paintViews(kind, reactionId = null) {
     const items = [...views.messages.values()];
     feedOf().arrived(delayedReplies.size ? items.filter(item => !delayedReplies.has(item.id)) : items,
       reading, firstEntries, arrivals);
+    if (recordArrival) deferRecordFolds(recordArrival);
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);

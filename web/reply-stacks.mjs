@@ -90,9 +90,11 @@ export function forgetStackMessages(list, retained) {
     const map = state[name]; if (map) for (const id of map.keys()) if (!retained.has(id)) map.delete(id);
   }
   for (const [head, reply] of state.sentRows) if (!retained.has(head) || !retained.has(reply)) state.sentRows.delete(head);
-  for (const [root, fold] of state.arrivalFolds) {
-    if (!retained.has(root)) state.arrivalFolds.delete(root);
-    else for (const set of [fold.ids, fold.shown]) for (const id of set) if (!retained.has(id)) set.delete(id);
+  for (const folds of [state.arrivalFolds, state.deferredArrivalFolds]) {
+    for (const [root, fold] of folds) {
+      if (!retained.has(root)) folds.delete(root);
+      else for (const set of [fold.ids, fold.shown]) for (const id of set) if (!retained.has(id)) set.delete(id);
+    }
   }
   for (const view of state.openRuns.values()) for (const set of [view.kept, view.opened, view.shown]) {
     for (const id of set) if (!retained.has(id)) set.delete(id);
@@ -276,6 +278,7 @@ export function stackState(list) {
     const state = { scrolled, replyPlaces: new Map(), levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), landingPeeks: new Set(), pendingPeeks: new Set(), replySources: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), waitingMembers: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(), exchangeViews: new Map(), arrivalFolds: new Map(),
+      deferredArrivalFolds: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
     indexedStacks(state, state.stacks);
     states.set(list, state);
@@ -2209,8 +2212,12 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
     },
   });
   if (ids) {
-    for (const id of ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
-    state.arrivalFolds.set(stack.id, { ids, shown: new Set() });
+    const fold = { ids, shown: new Set() };
+    if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
+    else {
+      for (const id of ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
+      state.arrivalFolds.set(stack.id, fold);
+    }
   }
   const fold = state.arrivalFolds.get(stack.id);
   if (!fold) return null;
@@ -2838,14 +2845,14 @@ export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewe
   for (const stack of state.stacks) {
     const root = stack.dossier;
     if (!roots.has(root) || state.apart.has(stack.id) || state.replyPlaces.has(root) ||
-        !replyPlaceVisible(list, state.sections.get(stack.id) ?? entryFor(stack.id))) continue;
+        !dossierInViewport(list, state.sections.get(stack.id) ?? entryFor(stack.id))) continue;
     const position = positionOf(stack);
     state.replyPlaces.set(root, { orderKey: keyOf(stack), orderTie: stack.orderTie ?? stack.lifted,
       placeRevision: position?.place_revision ?? 0, asideRevision: position?.aside_revision ?? 0 });
   }
 }
 
-function replyPlaceVisible(list, node) {
+export function dossierInViewport(list, node) {
   if (!node || node.hidden || node.parentElement !== list) return false;
   const box = node.getBoundingClientRect(), { visualViewport, innerHeight } = list.ownerDocument.defaultView;
   const top = visualViewport?.offsetTop ?? 0;
@@ -2859,7 +2866,7 @@ export function releaseReplyPlaces(list, { offscreen = false } = {}) {
   if (!state.replyPlaces.size) return false;
   if (!offscreen) { state.replyPlaces.clear(); return true; }
   const visible = new Set(state.stacks.filter(stack => state.replyPlaces.has(stack.dossier) &&
-    !state.apart.has(stack.id) && replyPlaceVisible(list, state.sections.get(stack.id))).map(stack => stack.dossier));
+    !state.apart.has(stack.id) && dossierInViewport(list, state.sections.get(stack.id))).map(stack => stack.dossier));
   let released = false;
   for (const root of state.replyPlaces.keys()) {
     if (!visible.has(root)) { state.replyPlaces.delete(root); released = true; }
