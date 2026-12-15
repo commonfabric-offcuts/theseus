@@ -179,7 +179,7 @@ try {
       const later = (await post('A new reply after moving', { topic_id: destination, reply_to: reply, sender: agent,
         addressees: [actor], intent: 'tell', reply_without_quote: 'This reply checks Undo after a new participant message.',
       })).message_id;
-      const destinationWriting = card(reply).locator('.card-reply-composer textarea');
+      const destinationWriting = card(reply).locator('.card-reply-composer textarea[id$="-writing-body"]');
       if (!await destinationWriting.isVisible()) {
         await feedMenu(reply);
         await press(palette.getByRole('menuitem', { name: 'Reply', exact: true }));
