@@ -15,7 +15,7 @@ def add_fact(command, page, key, words, date, sources=(), *, topic_id='t1', sect
     }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
 
 
-def setup(command, path, day, keeper, actor, *, long_rows=False):
+def setup(command, path, day, keeper, actor, *, plain_facts=False, long_rows=False):
     wiki = command("wiki.create", "timeline-wiki", {
         "name": "Harbor Plan", "purpose": "keeps", "keeper_id": keeper,
     }, {"topic_id": "t1"})["result"]["wiki_id"]
@@ -42,6 +42,10 @@ def setup(command, path, day, keeper, actor, *, long_rows=False):
         "section": "Milestones", "date_ms": day + DAY,
     }, {"page_id": page})
     add_fact(command, page, "undated", "Undated item", None)
+    if plain_facts:
+        for number in range(24):
+            add_fact(command, page, "plain-%d" % number, "Inspection %02d" % number, None,
+                     section="Inspections")
     command("knowledge.page_view_set", "timeline-setting", {
         "section": "Milestones", "kind": "timeline", "order": "date",
     }, {"page_id": page}, {"view_revision": 0})
