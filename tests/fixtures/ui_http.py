@@ -1867,6 +1867,10 @@ def main():
                         from fixtures.wiki_frame import setup
                         answer = setup(request, command=command, store=store, path=path, actor=actor,
                                        published=published, on_team=on_team, wiki_document_fact=wiki_document_fact)
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_photos":
+                        from fixtures.wiki_photos import photos_fixture
+                        answer = photos_fixture(request, command=command, actor=actor, published=published,
+                                                wiki_document_fact=wiki_document_fact)
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_refresh_name_row":
                         fact = command("knowledge.add", "wiki-create-refresh-fact", {
                             "subject": "Routine", "words": "Milo usually naps in the morning.", "sources": [],
