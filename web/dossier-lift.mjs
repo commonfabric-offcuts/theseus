@@ -79,6 +79,10 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
   let info, busy = false, terminal = false;
   const choices = new Map();
   const active = () => dialog.open && current();
+  const retryWith = message => {
+    retry.hidden = false;
+    showLine(status, [message, retry]);
+  };
   const close = () => {
     if (!dialog.open) return;
     dialog.close();
@@ -149,13 +153,12 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
       info = answer;
       paint(info.new_topic, saved?.request.args.new_topic);
       if (saved) {
-        retry.hidden = false;
-        showLine(status, ['The move was not confirmed.', retry]);
+        retryWith('The move was not confirmed.');
       } else {
         showLine(status, '');
       }
     } catch (error) {
-      if (active()) { retry.hidden = false; showLine(status, [error, retry]); }
+      if (active()) retryWith(error);
     } finally {
       busy = false;
       if (active()) {
@@ -197,11 +200,13 @@ export function openDossierLift({ anchor, messageId, rootId, topicId, oldTitle, 
         terminal = true;
         showLine(status, receipt.error ?? 'This dossier could not be moved.');
       } else if (active()) {
-        retry.hidden = false;
-        showLine(status, [Error('The move was not confirmed.', { cause: failure }), retry]);
+        retryWith(Error('The move was not confirmed.', { cause: failure }));
       }
     } catch (error) {
-      if (active()) showLine(status, error);
+      if (active()) {
+        if (attempts.has(key)) retryWith(error);
+        else showLine(status, error);
+      }
     } finally {
       busy = false;
       cancel.disabled = false;
