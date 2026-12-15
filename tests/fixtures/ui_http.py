@@ -1237,6 +1237,64 @@ def main():
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "timeline-clear-keeper", {"keeper_id": None},
                                          {"wiki_id": request["wiki"]}, {"topic_revision": topic["version"]})
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_setup":
+                        private_actor = "fixture-notebook-agent"
+                        private_topic = command("workspace.create", "wiki-links-private-workspace", {
+                            "id": "wiki-links-private", "title": "Private survey", "team": [],
+                        }, sender=private_actor)["result"]["conversation_id"]
+
+                        def wiki_of(topic, key, title, sender=None):
+                            made = command("wiki.create", "wiki-links-" + key, {"name": title, "purpose": "keeps"},
+                                           {"topic_id": topic}, sender=sender)
+                            assert made["status"] == "committed", made
+                            return made["result"]["wiki_id"]
+
+                        def page_in(wiki, key, title, sender=None):
+                            made = command("knowledge.wiki_page_create", "wiki-links-" + key, {
+                                "name": title, "kind": "Place", "allow_duplicate": False, "instructions": "",
+                                "attachments": [], "photo_ref": None,
+                            }, {"wiki_id": wiki}, sender=sender)
+                            assert made["status"] == "committed", made
+                            return made["result"]["page_id"]
+
+                        wiki = wiki_of("t1", "public", "Harbor records")
+                        other = wiki_of("t1", "other", "Harbor surveys")
+                        page = page_in(wiki, "pier", "Outer Pier")
+                        next_page = page_in(wiki, "beacon", "Beacon Point")
+                        other_page = page_in(other, "survey", "East Pier Survey")
+                        opening = {"opening_id": "wiki-links-foreign-opening"}
+                        foreign_topic = "wiki-links-foreign-topic"
+                        draft = command("opening.save", "wiki-links-foreign-save", {
+                            "workspace_id": "w1", "topic_id": foreign_topic, "title": "Field notes",
+                            "participants": [], "body": "", "attachments": [],
+                        }, opening, {"opening_revision": 0})
+                        assert draft["status"] == "committed", draft
+                        published = command("opening.publish", "wiki-links-foreign-publish", {}, opening,
+                                            {"opening_revision": 1})
+                        assert published["status"] == "committed", published
+                        foreign_wiki = wiki_of(foreign_topic, "foreign", "Field guide")
+                        foreign_page = page_in(foreign_wiki, "foreign-page", "Far Pier Survey")
+                        secret_wiki = wiki_of(private_topic, "private", "Private Guide", private_actor)
+                        secret_page = page_in(secret_wiki, "secret", "Restricted Survey", private_actor)
+                        posted = command("message.post", "wiki-links-from-feed", {
+                            "body": f"Read the [pier records](?topic=t1&wiki={wiki}&page={page}).",
+                        }, {"topic_id": "t1"})
+                        assert posted["status"] == "committed", posted
+                        answer = {"wiki": wiki, "page": page, "next_page": next_page, "other_wiki": other,
+                                  "other_page": other_page, "foreign_topic": foreign_topic,
+                                  "foreign_wiki": foreign_wiki, "foreign_page": foreign_page,
+                                  "message": posted["result"]["message_id"], "private_topic": private_topic,
+                                  "private_wiki": secret_wiki, "private_page": secret_page}
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_delete":
+                        key = "wiki-links-delete-" + request["step"]
+                        answer = command("knowledge.page_retire", key, {}, {"page_id": request["page"]})
+                        assert answer["status"] == "committed", answer
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_undo":
+                        key = "wiki-links-undo-" + request["step"]
+                        answer = command("knowledge.page_restore", key, {}, {
+                            "page_id": request["page"], "operation_id": request["operation_id"],
+                        }, {"page_revision": request["page_revision"]})
+                        assert answer["status"] == "committed", answer
                     elif "--wiki-panels-fixture" in sys.argv and request["method"] == "wiki_panels_setup":
                         from unittest.mock import patch
                         topic = {"topic_id": "t1"}
@@ -1821,7 +1879,8 @@ def main():
                         subjects = [{"kind": "fact", "ref": fact["fact_id"]},
                                     {"kind": "file", "ref": file[0]["id"]}]
                         roots = [command("message.post", "wiki-unread-root-" + str(index), {
-                            "body": "A topic discussion about " + subject["kind"] + ".",
+                            "body": ("What does the project say about the " + subject["kind"] + "?"
+                                     if request.get("questions") else "A topic discussion about " + subject["kind"] + "."),
                             "subjects": [subject],
                         }, topic) for index, subject in enumerate(subjects)]
                         assert all(root["status"] == "committed" for root in roots), roots
@@ -1836,6 +1895,32 @@ def main():
                                   "fact_root": roots[0]["result"]["message_id"],
                                   "file_root": roots[1]["result"]["message_id"],
                                   "unrelated": unrelated["result"]["message_id"]}
+                        if request.get("questions"):
+                            loose = published("wiki-unread-standalone", [{"name": "Field notes.txt", "text": "Survey notes."}], actor)
+                            loose_carrier = command("message.post", "wiki-unread-loose-carrier", {
+                                "body": "The separate field notes.", "attachments": loose,
+                            }, topic)
+                            assert loose_carrier["status"] == "committed", loose_carrier
+                            loose_question = command("message.post", "wiki-unread-loose-question", {
+                                "body": "Where are the field notes kept?",
+                                "subjects": [{"kind": "file", "ref": loose[0]["id"]}],
+                            }, topic)
+                            assert loose_question["status"] == "committed", loose_question
+                            answer["loose_root"] = loose_question["result"]["message_id"]
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_for_you_waits":
+                        worker = on_team("wiki-for-you-waits")
+                        for index in range(2):
+                            text = "When can you review the survey " + str(index + 1) + "?"
+                            asked = command("message.post", "wiki-for-you-wait-" + str(index), {
+                                "body": text, "intent": "ask", "addressees": [actor],
+                                "divergence_reason": "This question has its own survey.",
+                                "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [
+                                    {"actor_id": actor, "text": text, "options": ["Now", "Tomorrow"],
+                                     "default": "Tomorrow", "reason": None},
+                                ]},
+                            }, {"topic_id": "t1"}, sender=worker)
+                            assert asked["status"] == "committed", asked
+                        answer = {"ok": True}
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_discuss":
                         answer = command("message.post", "wiki-paged-reply-" + request["fact_id"], {
                             "body": "Another participant added a discussion.",

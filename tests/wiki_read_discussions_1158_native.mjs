@@ -65,7 +65,7 @@ try {
     await press(page.getByRole('tab', { name: /^Knowledge/ }));
     await press(page.getByRole('button', { name: 'Harbor Field Guide Learns' }));
     const frame = page.locator('.wiki-page-frame');
-    await press(frame.getByRole('button', { name: new RegExp('^' + seeded.project_name) }).first());
+    await press(frame.getByRole('link', { name: new RegExp('^' + seeded.project_name) }).first());
     await frame.getByRole('tab', { name: 'About', exact: true }).waitFor();
 
     const field = 'Project observation ' + round;

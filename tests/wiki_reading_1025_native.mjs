@@ -91,7 +91,7 @@ try {
   assert.equal(commands.filter(kind => kind === 'message.choose').length, 1);
   report.checks.push('Review opens the matched Wiki’s Tonight queue with the banner and total count of six suggestions');
 
-  await reviewPage.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('button', { name: 'Rivera household' }).click();
+  await reviewPage.getByRole('complementary', { name: 'Wiki Contents' }).getByRole('link', { name: 'Rivera household' }).click();
   const keeps = reviewPage.locator('.wiki-keeps');
   const edit = keeps.getByRole('button', { name: 'Edit Keeps' });
   await edit.click();

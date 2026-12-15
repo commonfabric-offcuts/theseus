@@ -37,7 +37,7 @@ try {
   await page.getByRole('button', { name: 'Pier project', exact: true }).click();
   const frame = page.locator('.wiki-page-frame');
   assert.ok(!report.reads.some(read => read.name === 'knowledge_page_view' || read.args.page_subject));
-  await frame.getByRole('button', { name: /^Supplier comparison/ }).click();
+  await frame.getByRole('link', { name: /^Supplier comparison/ }).click();
   await frame.getByRole('tab', { name: setup.section }).click();
 
   const table = frame.getByRole('table');
