@@ -226,8 +226,14 @@ class WikiPages(WikiNotes, WikiFactLinks):
                    "ORDER BY position DESC LIMIT 1),-1)+1)",
                    (wiki["id"], page_id, int(wiki["mode"] == "learns"), wiki["id"]))
         page, affected = self._wiki_page_change(db, workspace, page_id)
+        description_requested = False
+        if args["instructions"].strip() or any(image["id"] != photo for image in args["attachments"]):
+            told, notices = self._tell_keeper_of_description(db, actor, wiki, topic, page_id, notes_id, notes["revision"])
+            description_requested = bool(told)
+            affected.extend(notices)
         return dict(page, wiki_id=wiki["id"], name=name, kind=kind, notes_page_id=notes_id,
-                    notes_revision=notes["revision"], photo_ref=photo), changed + affected
+                    notes_revision=notes["revision"], photo_ref=photo,
+                    description_requested=description_requested), changed + affected
 
     def _command_knowledge_wiki_page_create_undo(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
