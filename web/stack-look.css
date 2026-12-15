@@ -505,6 +505,9 @@
 .message-card[data-folded=true]>.message-folded>.folded-author{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]>.message-folded:not(.stack-record-row)>.folded-author{flex-shrink:0;max-inline-size:60%}
 .folded-words{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+:is(.message-folded,.message-earlier,.stack-record-preview):has(>.fold-picture)>.folded-words{flex:none}
+.fold-picture{display:inline-block;flex:none;vertical-align:middle;width:1.4rem;height:1.4rem;margin-inline:.35rem}
+.fold-picture>.image-thumb{width:100%;height:100%;object-fit:contain;border-radius:.2rem;pointer-events:none}
 .folded-edit-wait{display:flex;flex:0 1 auto;align-items:baseline;gap:.35rem;min-width:0}
 .folded-edit-wait>.stack-pending-recipients{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .folded-thumb{flex:none;align-self:center;padding:0 .4rem;border-radius:1rem;line-height:1.5rem;color:var(--muted);cursor:pointer}

@@ -182,7 +182,10 @@ try {
     const rail = page.locator('#things');
     const row = id => rail.locator('button[data-open-dossier="' + id + '"]');
     const section = id => page.locator('#messages > .reply-stack[data-stack="' + id + '"]');
-    const order = () => rail.locator('button[data-open-dossier]').evaluateAll(rows => rows.map(row => row.dataset.openDossier));
+    const rows = '#things button[data-open-dossier]';
+    const order = () => page.locator(rows).evaluateAll(buttons => buttons.map(button => button.dataset.openDossier));
+    const railAt = (id, index) => page.waitForFunction(([selector, root, at]) =>
+      document.querySelectorAll(selector)[at]?.dataset.openDossier === root, [rows, id, index]);
     const place = request => new URL(request.url()).pathname === '/api/command' && request.postDataJSON()?.kind === 'stack.place';
     const writes = [], neighborReads = [];
     page.on('request', request => {
@@ -197,10 +200,41 @@ try {
       return receipt;
     };
     const [near, target, after, earlier] = dossiers.slice().reverse();
-    const notice = page.getByRole('status');
-    const emptyMove = async id => {
-      await row(id).press('Meta+ArrowDown');
-      await notice.filter({ hasText: /^Open it in the feed to move it\.$/ }).waitFor();
+    const moveUnloadedAndUndo = async (id, topic, way, menu = false) => {
+      const before = await order(), from = before.indexOf(id);
+      const to = from + (way === 'up' ? -1 : 1);
+      assert.ok(from >= 0 && to >= 0 && to < before.length);
+      const expected = before.slice();
+      [expected[from], expected[to]] = [expected[to], expected[from]];
+      const positions = async () => {
+        const view = await control({ method: 'agent_view', actor, name: 'topic_open_dossiers',
+          args: { topic_id: topic, limit: 40 } });
+        return view.items.map(item => item.root_id);
+      };
+      const says = text => page.locator('#stack-said').getByText(text, { exact: true }).waitFor();
+      const focused = () => row(id).evaluate(element => element === document.activeElement);
+      const settled = replyToPlace(id);
+      const unloadedRefusal = page.getByRole('status').filter({ hasText: /^Open it in the feed to move it\.$/ })
+        .waitFor().then(() => { throw Error('The Dock refused to move an unloaded dossier.'); });
+      unloadedRefusal.catch(() => {});
+      if (menu) {
+        await row(id).click({ button: 'right' });
+        await page.getByRole('menuitem', { name: new RegExp('^Move ' + way) }).click();
+      } else await row(id).press(way === 'up' ? 'Meta+ArrowUp' : 'Meta+ArrowDown');
+      assert.equal((await Promise.race([settled, unloadedRefusal])).status, 'committed');
+      await says('Moved ' + way + ', placed here by you');
+      await railAt(id, to);
+      assert.deepEqual(await order(), expected);
+      assert.deepEqual(await positions(), expected);
+      assert.equal(await focused(), true);
+      const reversed = replyToPlace(id);
+      await row(id).press('Meta+z');
+      assert.equal((await reversed).status, 'committed');
+      await says('Put back');
+      await railAt(id, from);
+      assert.deepEqual(await order(), before);
+      assert.deepEqual(await positions(), before);
+      assert.equal(await focused(), true);
     };
     await page.goto(origin + '/?topic=' + topic_id);
     await page.locator('body[data-ready=true]').waitFor();
@@ -261,16 +295,14 @@ try {
     const oldest = dossiers[0];
     await row(oldest).waitFor();
     assert.equal(await section(oldest).count(), 0);
-    const reads = neighborReads.length;
-    await emptyMove(oldest);
-    assert.equal(writes.length, 2);
-    assert.equal(neighborReads.length, reads, 'the shortcut never loads an older dossier');
     const shown = await page.locator('#messages > .reply-stack').evaluateAll(sections => sections.map(el => el.dataset.stack));
     const edge = shown.at(-1);
     assert.ok(edge && (await order()).indexOf(edge) < (await order()).indexOf(oldest));
-    await emptyMove(edge);
-    assert.equal(writes.length, 2, 'the shortcut will not move across an unloaded neighbor');
-    assert.equal(neighborReads.length, reads);
+    const reads = neighborReads.length;
+    await moveUnloadedAndUndo(oldest, topic_id, 'up');
+    await moveUnloadedAndUndo(edge, topic_id, 'down', true);
+    assert.equal(await section(oldest).count(), 0, 'the Dock does not have to open the dossier');
+    assert.equal(neighborReads.slice(reads).some(read => read.args.message_ids?.includes(oldest)), false);
 
     const forward = Promise.withResolvers();
     const holdStale = async route => {
@@ -383,6 +415,31 @@ try {
       assert.equal(writes.at(-1).expected.place_revision, firstMove.results[0].result.place_revision);
       assert.deepEqual(await swapKeys(), [8, 9, 7]);
     }
+    const longTopic = topic_id + '-long';
+    await control({ method: 'navigation_topics', topics: [{ id: longTopic, title: 'Long Dock' }] });
+    const longDossiers = [];
+    for (let i = 0; i < 20; i++) longDossiers.push((await post('Survey dossier ' + i, i === 0, longTopic)).message_id);
+    const appendReply = (root, index) => commit({ topic_id: longTopic, method: 'agent_message', sender: agent,
+      body: 'Field report ' + index + '. ' + 'Notes from the survey. '.repeat(12), reply_to: root,
+      reply_without_quote: 'The report concerns the entire dossier.' });
+    for (const root of longDossiers.slice(-5)) {
+      for (let i = 0; i < 26; i++) await appendReply(root, i);
+    }
+    await page.goto(origin + '/?topic=' + longTopic);
+    await page.locator('body[data-ready=true]').waitFor();
+    if (phone) await page.locator('#things-open').tap();
+    const distant = longDossiers[4];
+    await row(distant).waitFor();
+    assert.ok((await order()).length >= 20);
+    assert.equal(await section(distant).count(), 0);
+    await moveUnloadedAndUndo(distant, longTopic, 'up');
+    await moveUnloadedAndUndo(distant, longTopic, 'down');
+    await appendReply(longDossiers.at(-1), 26);
+    await appendReply(distant, 27);
+    await railAt(distant, 0);
+    const stillUnloaded = longDossiers[1];
+    assert.equal(await section(stillUnloaded).count(), 0);
+    await moveUnloadedAndUndo(stillUnloaded, longTopic, 'down', true);
     await page.close();
     console.log(engine + ' ' + width + ' ' + colorScheme + ': rail move, focus, unloaded rows and both one- and two-write Undo passed');
   }

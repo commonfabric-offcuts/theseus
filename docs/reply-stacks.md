@@ -914,8 +914,14 @@ their acts.
   heading's #s) or emphasis marks. A reply that begins by quoting what it
   answers shows the words after the quote. A message that is only quotes
   shows its first quoted line inside quote marks (“…”), so it reads as a
-  quote and not as the author's words; one with only attachments says
-  "Attached:" and their names; an empty one shows nothing. The line is never
+  quote and not as the author's words. An unnamed dossier whose opening is
+  only pictures shows the sender's first name and the time in the reader's
+  time zone, for example “Tony, 7:09 AM” today or “Tony, Dec 12, 7:09 AM” on
+  another day. It uses the sender's full name when that first name is shared
+  in the outcome. Core sends the sender label and timestamp with the
+  attachment-title projection. A wordless file uses its filename. A folded
+  picture-only message shows “Picture” or the picture count and a thumbnail.
+  An empty message shows nothing. The line is never
   cut at a colon or a full stop: the row's ellipsis shortens a line too long
   for it, and a line over 200 characters (a short name's limit) ends at a
   word with "…". The message itself is unchanged, and a pipeline item's

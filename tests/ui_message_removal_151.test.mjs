@@ -128,7 +128,7 @@ test('late removal updates only its source and keeps newer private writing', () 
   const start = app.indexOf('function learnMessageRemoval('), end = app.indexOf('// Who may edit', start);
   assert.ok(start >= 0 && end > start);
   const source = { source_ref: { kind: 'message', id: 'other' }, body: 'Other source' };
-  const writing = { body: 'My newer private reply' }, previewEvents = [];
+  const writing = { body: 'My newer private reply' }, previewEvents = [], titles = [];
   const registry = { current: { source, editors: { reply: writing } }, cancelOpen: () => previewEvents.push('cancelled') };
   const reader = { paintOrigin: item => painted.push(item),
     finishClose() { this.pendingSource = null; previewEvents.push('closed'); } };
@@ -140,6 +140,7 @@ test('late removal updates only its source and keeps newer private writing', () 
     clearVisitNew() {}, registry, menu: { paint() {} }, reader,
     status: words => previewEvents.push(words),
     paintReaderThumb$: () => decisions.push(source.source_ref.id),
+    paintReaderTitle: () => titles.push(source.source_ref.id),
   });
   const removalValue = { kind: 'retracted', by: 'owner', at_ms: 123 };
   learned({ message_id: 'message', removal: removalValue });
@@ -147,10 +148,12 @@ test('late removal updates only its source and keeps newer private writing', () 
   assert.equal(questionStates.removed.has('message'), true, 'the real page owner retires stale question controls before repaint');
   assert.equal(source.removal, undefined); assert.deepEqual(painted, []);
   assert.deepEqual(decisions, []);
+  assert.deepEqual(titles, []);
   assert.equal(writing.body, 'My newer private reply');
   source.source_ref.id = 'message'; learned({ message_id: 'message', removal: removalValue });
   assert.deepEqual(source.removal, removalValue); assert.deepEqual(painted, [source]);
   assert.deepEqual(decisions, ['message'], 'the current Reader immediately removes its old decision buttons');
+  assert.deepEqual(titles, ['message'], 'the current Reader also drops its old attachment title');
   assert.equal(writing.body, 'My newer private reply');
 
   reader.pendingSource = { source: { source_ref: { kind: 'message', id: 'pending' } } };
