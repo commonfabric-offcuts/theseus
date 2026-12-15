@@ -42,7 +42,7 @@ try {
   await page.locator('body[data-ready=true]').waitFor();
   assert.deepEqual(reads, [], 'opening a topic leaves agent message reads idle');
   await press(page.getByRole('tab', { name: 'Agents', exact: true }));
-  await asks.getByRole('heading', { name: 'Asks you · 3', exact: true }).waitFor();
+  await asks.getByRole('heading', { name: 'Asks you · 4', exact: true }).waitFor();
   await latest.getByText(inTopic, { exact: true }).waitFor();
   assert.equal(await latest.getByText(outsideTopic, { exact: true }).count(), 0);
   assert.deepEqual(await asks.locator('[data-agent-card-ask]').evaluateAll(rows => rows.map(row => row.dataset.agentCardAsk)),
@@ -89,19 +89,24 @@ try {
   await press(page.locator('#reader-close'));
   await page.locator('#reader').waitFor({ state: 'hidden' });
 
-  const more = asks.getByRole('button', { name: '+1 more in For you ›', exact: true });
+  const more = asks.getByRole('button', { name: '+2 more in For you ›', exact: true });
   await press(more);
   await listed(ids.newest_ask).waitFor();
   await listed(ids.other_ask).waitFor();
   if (phone) await panel.getByRole('button', { name: 'Close For you', exact: true }).tap();
 
   await press(choose);
-  await asks.getByRole('heading', { name: 'Asks you · 2', exact: true }).waitFor();
+  await asks.getByRole('heading', { name: 'Asks you · 3', exact: true }).waitFor();
   assert.equal(await question(ids.newest_ask).count(), 0);
   await question(ids.oldest_ask).waitFor();
   if (phone) await press(page.locator('#phone-for-you'));
   await listed(ids.oldest_ask).waitFor();
   assert.equal(await listed(ids.newest_ask).count(), 0, 'the same answer clears For you');
+  await press(panel.getByRole('button', { name: 'Close For you', exact: true }));
+  assert.equal(await latest.getByRole('link').count(), 2);
+  await page.evaluate(() => { window.agentCardVisit = true; });
+  await press(latest.getByRole('link').filter({ hasText: inTopic }));
+  await page.waitForFunction(id => window.agentCardVisit && document.activeElement?.dataset.id === id, ids.latest);
   assert.deepEqual(errors, []);
 
   const team = activePage = await context.newPage();
@@ -120,8 +125,30 @@ try {
   assert.equal(teamActors.filter(id => id === 'agent-a').length, 1, JSON.stringify(teamReads));
   if (!phone) assert.ok(teamReads[0].actor_ids.length >= 2, JSON.stringify(teamReads));
   const teamAsks = teamCard.getByRole('region', { name: 'Asks you' });
-  await press(teamAsks.getByRole('button', { name: /Go ahead/ }));
-  await teamAsks.getByRole('heading', { name: 'Asks you · 1', exact: true }).waitFor();
+  const teamMore = teamAsks.getByRole('button', { name: '+1 more in For you ›', exact: true });
+  const teamPanel = team.locator(phone ? '#for-you-sheet' : '.for-you-window');
+  let allowForYou;
+  const forYouGate = new Promise(resolve => { allowForYou = resolve; });
+  await team.route('**/api/view', async route => {
+    if (route.request().postDataJSON()?.name === 'for_you') await forYouGate;
+    await route.continue();
+  });
+  await press(teamMore);
+  await teamPanel.getByText(/Loading…/).filter({ visible: true }).waitFor();
+  assert.equal(await teamPanel.getByText(/Nothing.*needs you/).filter({ visible: true }).count(), 0);
+  allowForYou();
+  await teamPanel.locator(`.for-you-list-row[data-dossier="${ids.other_ask}"]`).waitFor();
+  await press(teamPanel.getByRole('button', { name: 'Close For you', exact: true }));
+  await team.waitForFunction(() => document.activeElement?.textContent === '+1 more in For you ›');
+
+  const goAhead = teamAsks.getByRole('button', { name: /Go ahead/ });
+  await goAhead.focus();
+  await goAhead.evaluate(node => { window.previousAgentAskControl = node; });
+  await fixture.control({ method: 'agent-day-refresh' });
+  await team.waitForFunction(() => !window.previousAgentAskControl.isConnected);
+  assert.ok(await goAhead.evaluate(node => document.activeElement === node), 'the Ask button keeps focus through a card repaint');
+  await press(goAhead);
+  await teamAsks.getByRole('heading', { name: 'Asks you · 2', exact: true }).waitFor();
   assert.equal(await teamAsks.locator(`[data-agent-card-ask="${ids.other_ask}"]`).count(), 0);
   const link = teamLatest.getByRole('link').filter({ hasText: outsideTopic });
   assert.ok((await link.getAttribute('href')).includes('message=' + ids.other_latest));

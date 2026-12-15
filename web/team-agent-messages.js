@@ -1,7 +1,8 @@
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
-import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { linkNode } from './links.mjs';
+import { topicTarget } from './topic-navigation.mjs';
 import { shownTime } from './times.mjs';
 
 const MAX_BATCH = 32;
@@ -22,10 +23,9 @@ function button(doc, classes, words, act) {
 }
 
 function messageLink(doc, row, classes, words, question = false) {
-  const link = element(doc, 'a', classes, words);
-  const target = topicTarget(row.topic_id, row.message_id);
-  if (question) target.land = 'question';
-  link.href = routeHref(target);
+  const route = { ...topicTarget(row.topic_id, row.message_id), land: question ? 'question' : true };
+  const link = linkNode(doc, words, { route, written: true });
+  link.className = classes;
   return link;
 }
 
@@ -106,6 +106,17 @@ export class TeamCardMessages {
     }
   }
 
+  focusTarget(host, previous) {
+    if (!host) return null;
+    const key = previous.dataset.agentCardFocus;
+    const exact = [...host.querySelectorAll('[data-agent-card-focus]')]
+      .find(node => node.dataset.agentCardFocus === key && !node.disabled);
+    const askId = previous.closest('[data-agent-card-ask]')?.dataset.agentCardAsk;
+    const sameAsk = askId && [...host.querySelectorAll('[data-agent-card-ask]')]
+      .find(node => node.dataset.agentCardAsk === askId);
+    return exact || sameAsk?.querySelector('a') || host.querySelector('h3[tabindex]');
+  }
+
   paint(entry, value) {
     const { doc, options, reader } = this;
     const { page, row, host } = entry;
@@ -114,8 +125,6 @@ export class TeamCardMessages {
     entry.key = key;
     const active = doc.activeElement;
     const focused = host.contains(active);
-    const activeKey = focused ? active.closest('[data-agent-card-focus]')?.dataset.agentCardFocus : null;
-    const askRow = focused ? active.closest('[data-agent-card-ask]') : null;
     const current = () => this.current() && host.isConnected && entry.key === key;
     const cardNow = () => this.invalidate(row.actor_id);
     const sections = [];
@@ -150,6 +159,10 @@ export class TeamCardMessages {
         if (!controls?.querySelector('.ask-choice-other')) {
           actions.append(button(doc, 'ask-choice-chip ask-choice-other', 'Reply…', opener => reply(wait, opener)));
         }
+        for (const [ordinal, control] of [...actions.querySelectorAll('button')].entries()) {
+          const action = control.classList.contains('ask-choice-other') ? 'reply' : control.dataset.answer ?? ordinal;
+          control.dataset.agentCardFocus = `ask:${wait.ask_id}:${action}`;
+        }
         article.append(meta, words, actions);
         asks.append(article);
       }
@@ -179,7 +192,9 @@ export class TeamCardMessages {
     if (value?.latest?.length) {
       const latest = element(doc, 'section', 'agent-card-message-section');
       latest.setAttribute('aria-label', 'Latest');
-      latest.append(element(doc, 'h3', 'agent-card-label', 'Latest'));
+      const heading = element(doc, 'h3', 'agent-card-label', 'Latest');
+      heading.tabIndex = -1;
+      latest.append(heading);
       for (const item of value.latest) {
         const link = messageLink(doc, item, 'agent-card-latest-message');
         link.dataset.agentCardFocus = 'latest:' + item.message_id;
@@ -187,24 +202,12 @@ export class TeamCardMessages {
           element(doc, 'span', 'agent-card-latest-words', item.excerpt));
         latest.append(link);
       }
-      const openAgent = page.topicAgents?.openAgent ?? page.openAgentDay;
-      if (openAgent) {
-        const all = button(doc, 'agent-card-message-more', 'All its messages ›', opener => {
-          if (current()) return openAgent(row, { opener });
-        });
-        all.dataset.agentCardFocus = 'latest-more';
-        latest.append(all);
-      }
       sections.push(latest);
     }
     host.replaceChildren(...sections);
     host.hidden = !sections.length;
     if (focused) {
-      const exact = [...host.querySelectorAll('[data-agent-card-focus]')].find(node => node.dataset.agentCardFocus === activeKey);
-      const sameAsk = askRow && [...host.querySelectorAll('[data-agent-card-ask]')]
-        .find(node => node.dataset.agentCardAsk === askRow.dataset.agentCardAsk);
-      (exact || sameAsk?.querySelector('a') || host.querySelector('h3[tabindex]') ||
-        page.buttons.get(row.actor_id)?.get('agent'))?.focus({ preventScroll: true });
+      (this.focusTarget(host, active) || page.buttons.get(row.actor_id)?.get('agent'))?.focus({ preventScroll: true });
     }
   }
 

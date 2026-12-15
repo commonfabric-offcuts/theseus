@@ -11535,7 +11535,7 @@ async function initializePeopleAdminPage({ person }) {
 function agentCardMessageActions(workspace, current, topicId = null) {
   const reply = (item, opener, answered) => run(() => item.topic_id === topic?.id
     ? replyToChoice(item.wait, opener, answered)
-    : openDestination(topicTarget(item.topic_id, item.message_id), item.topic_title, opener));
+    : openDestination({ ...topicTarget(item.topic_id, item.message_id), land: 'question' }, item.topic_title, opener));
   return {
     topicId, current, reply,
     openForYou: opener => run(async () => {
@@ -12635,7 +12635,7 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   stopForYouActivation = null;
   if (topic) forYouWindow.setTopic(topic.id, topic.title, phoneTopicWaits);
   forYouWindow.setCurrent(openDossiers?.current);
-  forYouWindow.refresh(0);
+  if (!team) forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
   return forYouWindow;
 }

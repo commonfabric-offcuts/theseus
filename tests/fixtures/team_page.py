@@ -200,6 +200,7 @@ class TeamPreview(TeamCase):
                                  "actor_id": "owner", "text": words, "options": ["Tonight", "Wait for morning"],
                                  "default": "Tonight", "reason": None,
                              }]})
+        ask("Could you check the first update?", -6000)
         oldest = ask("Could you read the older note?", -5000)
         permission = "May I take the release lock for 20 minutes?"
         other = self.post(permission, ms=now - 4000, actor="agent-a", topic="build-topic", intent="ask",

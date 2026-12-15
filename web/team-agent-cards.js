@@ -473,6 +473,10 @@ export class TeamCardViews {
   focusTarget(actor, previous) {
     const view = this.nodes.get(actor);
     if (!view?.card.isConnected) return null;
+    if (previous.closest('.agent-card-messages')) {
+      return this.messages?.focusTarget(view.card.querySelector('.agent-card-messages'), previous) ||
+        this.mounts.get(actor)?.buttons.get('agent');
+    }
     const exact = matchingCardControl(previous,
       [...view.card.querySelectorAll('[data-agent-card-focus]')].filter(node => !node.disabled));
     if (exact) return exact;
