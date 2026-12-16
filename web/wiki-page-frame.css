@@ -1148,23 +1148,22 @@
   color: var(--knowledge-muted);
   font-size: .85rem;
 }
-.wiki-notes-drop {
-  display: block;
-  width: 100%;
-  margin: .75rem 0;
-  text-align: start;
-  color: var(--knowledge-muted);
-  border-style: dashed;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .wiki-notes-editor {
   max-width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.wiki-notes-editor .deck-keys { display: none; }
-.wiki-notes-editor .notebook-images > button { display: none; }
+.wiki-notes-editor > .notebook-sheet {
+  height: auto;
+  border-radius: var(--stack-r-sheet);
+  box-shadow: var(--stack-cover-inset);
+}
+.wiki-notes-editor .notebook-sheet-pages { border-radius: 0 0 var(--stack-r-sheet) var(--stack-r-sheet); }
+.wiki-notes-found:not(:has(button:not([hidden]))) { display: none; }
+.wiki-notes-found > button { margin-inline-end: .35rem; }
+@media (max-width: 760px), (pointer: coarse) {
+  .wiki-notes-editor .notebook-sheet-pop { display: none; }
+}
 .wiki-notes-editor .deck-status:empty,
 .wiki-notes-editor .notebook-page-notice:empty { display: none; }
 .wiki-notes-mention-row {
