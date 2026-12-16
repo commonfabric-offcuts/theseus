@@ -306,8 +306,15 @@ delivery, with its latest words.
 
 Use `aim-next wiki show WIKI` to see if it has **Ask before recording** enabled.
 For those Wikis, use `aim-next know propose WIKI TOPIC` to offer a sourced
-change for the person to record. Use `aim-next wiki check WIKI` to check the
-first line of a Research Wiki's opening answer against its 160-character limit.
+change for the person to record. Use `aim-next wiki check PAGE` to count page-quality
+findings in the current facts. It flags values longer than 120 characters, dates
+and amounts in prose, fields used once, and unconfirmed claims without an unchecked
+note. These are text checks for the author to review. On a Research Wiki, the
+check skips one-use fields and counts subjects named for the Wiki or carrying
+conflicting undisputed Status values. On Research Home it checks every opening
+question for an answer with a first line of at most 160 characters. Give
+`--wiki WIKI` to select a Wiki when checking a linked page. The
+`aim-next wiki check WIKI` form reports the first opening answer as before.
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
 topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
 [--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
@@ -338,8 +345,9 @@ one-value field. `--value VALUE` supplies its short display value, and
 `know propose` accepts the same date flag or `--date-ms`.
 
 `page view PAGE --section SECTION` reads the saved view setting. Use
-`--kind timeline|table|checklist` to set it and read it back, with
-`--expected REVISION` when changing an existing setting. A table accepts
+`--kind timeline|table|checklist|chart` to set it and read it back, with
+`--expected REVISION` when changing an existing setting. A Chart takes
+`--field FIELD --expected-unit UNIT`. Pass `--expected-unit ''` for unitless values. A table accepts
 `--rows records` to group the section by subject and a repeatable
 `--column FIELD`. Give `--wiki WIKI` to read rows, with optional `--limit N`
 or the returned `--cursor`.
