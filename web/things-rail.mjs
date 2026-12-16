@@ -951,6 +951,8 @@ export class ThingsRail {
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.lastFound = null;
     this.keptKnowledgeFiles = null;
+    this.knowledgeFilesWant = 1;
+    this.filesFrom = null;
     this.otherReadFailed = this.onlyUnreached = false;
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
@@ -1004,7 +1006,8 @@ export class ThingsRail {
     const [pipe, notes, toolsRead, linksRead, ...found] = await Promise.all([pipeline, notebook, tools, links, ...reads]);
     if (serial !== this.serial || handles !== this.handles) return true;
     const failed = [pipe, notes, toolsRead, linksRead, ...found].filter(read => read.error && !denied(read.error));
-    if (!readable(topicId) || denied(toolsRead.error)) {
+    if (!readable(topicId) || denied(toolsRead.error) ||
+        this.knowledgeResources && denied(found[0]?.error)) {
       this.kept.delete(topicId); this.clear(); return true;
     }
     const messages = found.flatMap(read => read.value ? read.value.messages.map(message => ({ ...message, place: read.value.place })) : []);
@@ -1015,6 +1018,7 @@ export class ThingsRail {
       messages, images: found[0]?.error ? undefined : images,
       imagesNext: found[0]?.value?.imagesNext ?? null,
       filesCount: found[0]?.value?.filesCount ?? null,
+      filesPages: found[0]?.value?.pages ?? 0,
       tools: toolsRead.value === null ? [] : toolsRead.value ?? (toolsRead.error ? undefined : []) });
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
@@ -1118,83 +1122,77 @@ export class ThingsRail {
       filesCount: cursor === null ? { exact, count, label: exact ? String(count) : `${count}+` } : null };
   }
   async readKnowledgeFileShelf(view, place, topicAccess) {
-    const serial = this.serial, kept = this.keptKnowledgeFiles;
+    const serial = this.serial, kept = this.keptKnowledgeFiles, want = this.knowledgeFilesWant;
+    const current = () => serial === this.serial && this.handles?.readable?.() !== false;
     const covered = () => this.handles?.fileChangesCovered?.() ?? true;
+    let shelf = null;
     if (kept?.place.id === place.id && place.version !== undefined && kept.place.version === place.version) {
       if (!covered()) await this.handles?.awaitFileChanges?.();
       const accessError = (await topicAccess)?.error;
       if (accessError && readFailure(accessError).kind !== 'retry') throw accessError;
-      if (serial !== this.serial) throw Error('The Files read was superseded.');
-      if (!accessError && covered() && this.keptKnowledgeFiles === kept) return kept;
+      if (!current()) throw Error('The Files read was superseded.');
+      if (!accessError && covered() && this.keptKnowledgeFiles === kept) shelf = kept;
     }
+    if (shelf && (shelf.pages >= want || shelf.imagesNext === null)) return shelf;
     const pending = this.pendingMessages = new Set();
     try {
-      const page = await this.readKnowledgeFiles(view, place);
-      if (serial !== this.serial) throw Error('The Files read was superseded.');
-      if (page.images.some(image => pending.has(image.source_ref.id))) {
+      if (!shelf) {
+        const page = await this.readKnowledgeFiles(view, place);
+        shelf = { ...page, pages: 1 };
+      }
+      const images = [...shelf.images];
+      const ids = new Set(images.map(image => image.attachment.id));
+      let { imagesNext, filesCount, pages } = shelf;
+      // Count cursor reads so a page with only text still records progress.
+      while (imagesNext !== null && pages < want) {
+        const read = () => this.readKnowledgeFiles(view, place, imagesNext);
+        const page = await read().catch(error => {
+          if (!current() || readFailure(error).kind !== 'retry') throw error;
+          return read();
+        });
+        for (const image of page.images) {
+          const id = image.attachment.id;
+          if (ids.has(id)) continue;
+          ids.add(id);
+          images.push(image);
+        }
+        imagesNext = page.imagesNext;
+        pages += 1;
+      }
+      if (!current()) throw Error('The Files read was superseded.');
+      const changed = imagesNext === null &&
+        (filesCount.exact ? images.length !== filesCount.count : images.length < filesCount.count);
+      if (changed || images.some(image => pending.has(image.source_ref.id))) {
         this.filesChanged(place.id);
         throw Error('The Files read was superseded.');
       }
-      if (this.handles?.fileChangesTracked?.() !== false) this.keptKnowledgeFiles = page;
-      return page;
-    } finally {
-      if (this.pendingMessages === pending) this.pendingMessages = null;
-    }
-  }
-  async moreKnowledgeFiles(button) {
-    const handles = this.handles, serial = this.serial, cursor = this.lastFound?.imagesNext;
-    if (!this.knowledgeResources || !cursor) return;
-    const current = () => this.handles === handles && this.serial === serial &&
-      this.lastFound?.imagesNext === cursor && handles.readable?.() !== false;
-    const hadFocus = this.doc.activeElement === button;
-    const pending = this.pendingMessages = new Set();
-    button.disabled = true;
-    try {
-      const place = this.topicPlace(handles);
-      const read = () => this.readKnowledgeFiles((name, args) => handles.view(name, args, 'foreground', current), place, cursor);
-      const page = await read().catch(error => {
-        if (!current() || readFailure(error).kind !== 'retry') throw error;
-        return read();
-      });
-      if (!current()) return;
-      if (page.images.some(image => pending.has(image.source_ref.id))) {
-        this.filesChanged(page.place.id);
-        return;
-      }
-      const found = this.lastFound;
-      const ids = new Set(found.images.map(image => image.attachment.id));
-      const added = page.images.filter(image => !ids.has(image.attachment.id));
-      const images = [...found.images, ...added], imagesNext = page.imagesNext;
-      let filesCount = found.filesCount;
-      // An exhausted list that contradicts its first count crossed a change.
-      if (imagesNext === null && (filesCount.exact ? images.length !== filesCount.count : images.length < filesCount.count)) {
-        this.filesChanged(place.id);
-        return;
-      }
-      if (hadFocus && added.length) this.filesFrom = found.images.length;
       if (!filesCount.exact) {
         const exact = imagesNext === null;
         const count = exact ? images.length : Math.max(filesCount.count, images.length);
         filesCount = { exact, count, label: exact ? String(count) : `${count}+` };
       }
-      if (this.keptKnowledgeFiles?.imagesNext === cursor)
-        this.keptKnowledgeFiles = { ...this.keptKnowledgeFiles, images, imagesNext, filesCount };
-      this.paint({ ...found, images, imagesNext, filesCount });
-      if (hadFocus && !added.length) {
+      shelf = { ...shelf, images, imagesNext, filesCount, pages };
+      if (this.handles?.fileChangesTracked?.() !== false) this.keptKnowledgeFiles = shelf;
+      return shelf;
+    } finally {
+      if (this.pendingMessages === pending) this.pendingMessages = null;
+    }
+  }
+  async moreKnowledgeFiles(button, pages, imageCount) {
+    if (!this.knowledgeResources || button.disabled) return;
+    this.knowledgeFilesWant = pages + 1;
+    this.filesFrom = this.doc.activeElement === button ? imageCount : null;
+    button.disabled = true;
+    try {
+      await this.reload();
+      if (this.filesFrom !== null && this.lastFound?.filesPages >= pages + 1) {
+        this.filesFrom = null;
         const part = this.sections.get('images');
-        (part.body.querySelector('.knowledge-files-next') ?? part.body.querySelector('.knowledge-resource-more'))?.focus();
-      }
-      this.paintReadStatus();
-    } catch (error) {
-      if (!current()) return;
-      if (denied(error)) this.filesChanged();
-      else {
-        setWords(this.message, 'More files could not be read. Try Show more files again.');
-        this.message.hidden = false;
+        if (this.doc.activeElement === this.doc.body)
+          (part.body.querySelector('.knowledge-files-next') ?? part.body.querySelector('.knowledge-resource-more'))?.focus();
       }
     } finally {
       button.disabled = false;
-      if (this.pendingMessages === pending) this.pendingMessages = null;
     }
   }
   // The Notebook's pages from its first, as many as the person has asked for
@@ -1327,7 +1325,8 @@ export class ThingsRail {
         : found.notebook, found),
       previews: this.links ? this.links.section(found.tag ? [] : previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
       prs: this.linkSection(prs, nowMs, reader, pr => pr.href, 'Whether each is open or merged is not recorded here.'),
-      images: found.images === undefined ? undefined : this.imageSection(found.images, reader, found.imagesNext, found.filesCount),
+      images: found.images === undefined ? undefined :
+        this.imageSection(found.images, reader, found.imagesNext, found.filesCount, found.filesPages),
       tools: found.tools === undefined ? undefined : this.toolSection(found.tools),
     };
     const focusedImage = this.doc.activeElement?.matches?.('img.image-thumb')
@@ -1573,7 +1572,7 @@ export class ThingsRail {
     };
     return link;
   }
-  imageSection(images, reader, next = null, filesCount = null) {
+  imageSection(images, reader, next = null, filesCount = null, filesPages = 0) {
     const doc = this.doc, handles = this.handles, { api, bootstrap, inTurn } = handles;
     if (!images.length && (!filesCount || next === null)) return this.files?.available()
       ? { sum: '', key: filesCount ? 'files-none-knowledge' : 'files-none',
@@ -1638,7 +1637,7 @@ export class ThingsRail {
       }));
       return link;
     }));
-    const key = JSON.stringify(['img', next, filesCount, images.map(image =>
+    const key = JSON.stringify(['img', next, filesCount, filesPages, images.map(image =>
       [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.tags ?? image.file_tag_labels])]);
     return { sum: `${images.length}${next === null ? '' : '+'}`, key, node: () => {
       const tiles = grid();
@@ -1646,7 +1645,7 @@ export class ThingsRail {
       const more = element(doc, 'button', { type: 'button', className: 'things-more', textContent: 'Show more files' });
       if (filesCount) {
         more.classList.add('knowledge-files-next');
-        more.onclick = () => this.moreKnowledgeFiles(more);
+        more.onclick = () => this.moreKnowledgeFiles(more, filesPages, images.length);
         return element(doc, 'div', {}, tiles, more);
       }
       more.onclick = () => {
