@@ -194,6 +194,7 @@ export class OutsideAgentInvite {
     // The key shows once, so only Done or Escape may put it away.
     this.stopOutsideClick();
     const doc = this.doc, key = this.key = node(doc, 'code', token);
+    const validity = 'Works once, until ' + expiry(expires) + '.';
     key.className = 'outside-invite-key';
     const copy = button(doc, 'Copy');
     copy.className = 'outside-invite-primary';
@@ -204,17 +205,18 @@ export class OutsideAgentInvite {
     copy.onclick = async () => {
       if (!key.isConnected || !this.current()) return;
       try {
-        await doc.defaultView.navigator.clipboard.writeText(key.textContent);
+        const invitation = `Here’s the one-time key for your agent to join this Theseus topic.\n\n${key.textContent}\n\n${validity}`;
+        await doc.defaultView.navigator.clipboard.writeText(invitation);
         if (status.isConnected) status.textContent = 'Copied.';
       } catch {
-        if (status.isConnected) status.textContent = 'Select and copy the key.';
+        if (status.isConnected) status.textContent = 'Select and copy the key and expiry.';
       }
     };
     const actions = node(doc, 'div');
     actions.className = 'outside-invite-actions';
     actions.append(copy, done);
     this.dialog.replaceChildren(node(doc, 'h2', 'One-time key'),
-      node(doc, 'p', 'Works once, until ' + expiry(expires) + '.'), key, actions, status);
+      node(doc, 'p', validity), key, actions, status);
     copy.focus();
     this.place();
   }

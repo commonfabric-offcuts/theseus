@@ -28,7 +28,7 @@ try {
       localStorage.setItem('theseus-look', look === 'bookends' ? '' : look);
       // Observe the Copy action without putting fixture credentials on the Mac's clipboard.
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => {
-        window.copiedFixtureKey = Boolean(text);
+        window.copiedFixtureInvitation = text;
         return Promise.resolve();
       } } });
     }, look);
@@ -48,6 +48,18 @@ try {
     const make = sheet.getByRole('button', { name: 'Make a one-time key', exact: true });
     const newKey = sheet.getByRole('button', { name: 'Make a new key', exact: true });
     const key = sheet.locator('.outside-invite-key');
+    const checkCopiedInvitation = async () => {
+      await press(sheet.getByRole('button', { name: 'Copy' }));
+      await sheet.getByText('Copied.', { exact: true }).waitFor();
+      const copied = await sheet.evaluate(dialog => {
+        const token = dialog.querySelector('.outside-invite-key').textContent;
+        const expiry = [...dialog.querySelectorAll('p')].find(p => p.textContent.startsWith('Works once, until '));
+        const text = window.copiedFixtureInvitation;
+        delete window.copiedFixtureInvitation;
+        return typeof text === 'string' && Boolean(expiry) && text.includes(token) && text.includes(expiry.textContent);
+      });
+      assert.ok(copied, 'Copy must include the revealed key and its displayed expiry');
+    };
     const sent = [];
     let dropInvite = false;
     let phase = 'opening';
@@ -113,9 +125,8 @@ try {
       await outsidePress();
       assert.ok(await sheet.isVisible(), 'An outside press dismissed the one-time key');
       assert.ok(await key.textContent() === issued, 'An outside press changed the one-time key');
-      await press(sheet.getByRole('button', { name: 'Copy' }));
-      await sheet.getByText('Copied.', { exact: true }).waitFor();
-      assert.equal(await page.evaluate(() => window.copiedFixtureKey), true);
+      phase = 'copy recovered key and expiry';
+      await checkCopiedInvitation();
       await page.screenshot({ path: join(output, scenario + '-key.png'), mask: [key], maskColor: '#777777' });
       await page.keyboard.press('Escape');
       await sheet.waitFor({ state: 'detached' });
@@ -157,6 +168,17 @@ try {
       await sheet.waitFor({ state: 'detached' });
       assert.ok(await keyErased(corrected), 'Done left the key in the page or browser storage');
       assert.equal(await control({ method: 'invite_exchange', token: corrected, login: 'THIRD@example.test' }), 'morgan-agent');
+      if (look === 'black' && appearance === 'dark') {
+        phase = 'copy fresh invite and expiry';
+        await press(add(page));
+        await press(entry(page));
+        await name.fill('Avery');
+        await email.fill('avery@example.test');
+        await press(make);
+        await key.waitFor();
+        await checkCopiedInvitation();
+        await press(sheet.getByRole('button', { name: 'Done' }));
+      }
       if (scenario === '1440-black-dark') {
         phase = 'recovery preserves a newer login';
         await press(add(page));
