@@ -67,7 +67,7 @@ SETTINGS_SCHEMA = ["ALTER TABLE hosted_seats ADD COLUMN model TEXT",
 SETTINGS_DOWN = ["ALTER TABLE hosted_seats DROP COLUMN reasoning_effort",
                  "ALTER TABLE hosted_seats DROP COLUMN model"]
 SETTINGS_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM hosted_seats WHERE model IS NOT NULL OR reasoning_effort IS NOT NULL)"
-SEAT_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra')
+SEAT_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.3-astra')
 TEMPLATE_KEY = 'hosted_seat_templates.v1'
 TEMPLATE_BYTES = 65536
 ROUTE_RESUME_KEY = 'hosted_seat_resume.v1'
@@ -345,7 +345,7 @@ class HostedSeats:
         if 'template_id' in args:
             _template_id(args['template_id'])
         if 'model' in args and args['model'] not in SEAT_MODELS:
-            raise Refusal('INVALID_ARGUMENT', 'Choose GPT-6.2 Sol or GPT-6.1 Terra')
+            raise Refusal('INVALID_ARGUMENT', 'Choose a supported hosted model')
         if 'reasoning_effort' in args:
             from .broker_routes import HOSTED_EFFORTS
             if args['reasoning_effort'] not in HOSTED_EFFORTS:
