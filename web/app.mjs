@@ -4701,10 +4701,19 @@ function registerOneDossierWorkflow(view) {
     if (root === replyRoot) return;
     const previous = replyRoot, opening = replyOpening = {};
     replyRoot = root;
+    const afterFirstPaint = Boolean(previous && root);
     if (previous) {
-      const previousReply = replies.surface(owner.cards.get(previous));
-      if (previousReply?.root.closest('#inline-center-dossier-reply'))
-        void replies.close(previous, { focus: false, releaseHost: true }).catch(status);
+      const presentation = owner.cards.get(previous), previousReply = replies.surface(presentation);
+      if (previousReply?.root.closest('#inline-center-dossier-reply')) {
+        const previousOpening = previousReply.opening;
+        const close = () => {
+          if (target() && owner.cards.get(previous) === presentation &&
+              replies.surface(presentation) === previousReply && previousReply.opening === previousOpening)
+            void replies.close(previous, { focus: false, releaseHost: true }).catch(status);
+        };
+        if (afterFirstPaint) afterPaint(window, () => close);
+        else close();
+      }
     }
     async function show(host) {
       if (!opening.mount) {
@@ -4735,7 +4744,7 @@ function registerOneDossierWorkflow(view) {
     composer.setDossierReply(root && {
       root, show,
       focusWhenReady() { opening.focus = document.activeElement; },
-    });
+    }, { afterFirstPaint });
   }
 
   const workflow = new OneDossierWorkflow({

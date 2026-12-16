@@ -175,7 +175,8 @@ export class CardReplies {
       const waited = timingCall(timing, 'span', 'session_queue');
       try { row = await load; } finally { waited?.(); }
     }
-    if (!row || this.disposed || this.registry.disposed) return null;
+    // A shared load can finish after this particular caller's host left.
+    if (!row || !card.isConnected || this.disposed || this.registry.disposed) return null;
     if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
     if (row.keepOpen && !keepOpen) {
       if (focus && row.ui.field.getClientRects().length && !this.registry.current) {
