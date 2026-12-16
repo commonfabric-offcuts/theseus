@@ -116,11 +116,12 @@ export class OneDossierWorkflow {
       }
       if (!current()) return true;
       const { next } = this.choices();
-      if (!archived) this.leaving(root, departure);
       if (next) {
         await view.open(next.root_id);
-        if (!this.disposed && view.enabled && view.root === next.root_id) this.arrived(departure);
+        if (this.disposed || !view.enabled || view.root !== next.root_id) return true;
+        this.arrived(departure);
       } else view.clear();
+      if (!archived) this.leaving(root, departure);
       return true;
     } catch (error) {
       if (current()) this.failed(error);

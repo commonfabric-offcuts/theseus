@@ -245,9 +245,9 @@ try {
     assert.match(await reply.getAttribute('placeholder'), /Which trail opens first/);
     const replyBox = page.locator('#inline-center-dossier-reply');
     const whoChip = replyBox.locator('.who-chip');
-    const plusButton = replyBox.locator('.plus-button');
+    const plusButton = replyBox.locator('button[id$="-plus-button"]');
     const whoPanel = replyBox.locator('.who-panel');
-    const plusPanel = replyBox.locator('.plus-panel');
+    const plusPanel = replyBox.locator('[id$="-plus-panel"]');
     await press(whoChip);
     await whoPanel.waitFor();
     const namingField = replyBox.locator('input[id$="-recipient-input"]');
