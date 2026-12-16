@@ -1,6 +1,6 @@
 import { FloatingWindow, clamp, raiseWindowGroup, windowDrag } from './floating-window.mjs';
 import { wheelDeltas } from './window-scroll.mjs';
-import { imageWindowHref } from './image-window-links.mjs';
+import { imageTabGesture, imageWindowHref, openImageTab } from './image-window-links.mjs';
 import { verifiedImage } from './image-rail-menu.mjs';
 import { messageWriter } from './message-attribution.mjs';
 import { openMessageMenu } from './message-menu.mjs';
@@ -32,6 +32,43 @@ class ImageWindow {
     this.image = doc.createElement('img');
     this.image.draggable = false;
     this.image.hidden = true;
+    let press;
+    this.image.addEventListener('pointerdown', event => {
+      press = { id: event.pointerId, x: event.clientX, y: event.clientY, panEnded: this.panEnded, down: true };
+    });
+    const noteMovement = event => {
+      if (press?.down && press.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 6)
+        press.moved = true;
+    };
+    this.image.addEventListener('pointermove', noteMovement);
+    for (const type of ['pointerleave', 'pointercancel']) {
+      this.image.addEventListener(type, event => {
+        if (press?.down && press.id === event.pointerId) press.moved = true;
+      });
+    }
+    const openPicture = () => {
+      if (!this.media || this.image.hidden || press?.openedTab || press?.moved ||
+          (this.justPanned() && press?.panEnded !== this.panEnded)) return;
+      if (press) press.openedTab = true;
+      openImageTab(this.ref, this.image);
+    };
+    this.image.addEventListener('pointerup', event => {
+      if (!press?.down || press.id !== event.pointerId) return;
+      noteMovement(event);
+      press.down = false;
+      if (press.contextMenu) openPicture();
+    });
+    for (const type of ['click', 'auxclick', 'contextmenu']) {
+      this.image.addEventListener(type, event => {
+        if (!imageTabGesture(event) || !this.media || this.image.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        // Control-click can send a context menu event before release and a
+        // click afterward. Treat them as one press and give drags time to move.
+        if (type === 'contextmenu' && press?.down) press.contextMenu = true;
+        else openPicture();
+      });
+    }
     this.status = doc.createElement('span');
     this.status.setAttribute('role', 'status');
     this.status.textContent = 'Opening image…';
@@ -55,7 +92,7 @@ class ImageWindow {
     frame.footer.append(this.link, this.dimensions, this.toggle);
     frame.layout = () => this.layout();
     frame.body.ondblclick = event => {
-      if (this.panEnded && win.performance.now() - this.panEnded < 350) return;
+      if (!plainClick(event) || this.justPanned()) return;
       const box = frame.body.getBoundingClientRect();
       this.zoom(event.clientX - box.left, event.clientY - box.top);
     };
@@ -67,7 +104,7 @@ class ImageWindow {
       this.layout();
     }, { passive: true });
     let panX, panY;
-    windowDrag(frame.body, () => this.actual && this.image.naturalWidth > 0, {
+    windowDrag(frame.body, event => plainClick(event) && this.actual && this.image.naturalWidth > 0, {
       start: () => {
         panX = this.x;
         panY = this.y;
@@ -95,6 +132,8 @@ class ImageWindow {
     };
     this.image.onerror = () => { if (this.url) this.unavailable(); };
   }
+
+  justPanned() { return this.panEnded != null && this.owner.win.performance.now() - this.panEnded < 350; }
 
   async load() {
     const serial = ++this.serial;

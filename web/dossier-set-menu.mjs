@@ -239,7 +239,7 @@ export class DossierSetMenu {
 
   menu(session, state, status, focusKey) {
     const { handles, ids, anchor, at } = session, size = ids.length;
-    const kept = handles.topic.kind === 'topic' ? state.items.filter(item => item.starred).length : 0;
+    const kept = state.items.filter(item => item.starred).length;
     const archived = size - kept;
     const archiveLabel = kept === 0 ? `Archive ${size}` :
       archived === 0 ? `Close ${kept}` : `Archive ${archived}, close ${kept}`;
@@ -635,7 +635,7 @@ export class DossierSetMenu {
         operationId: request.operation_id, words: undoWords, title: names, quiet: !fileArchive && args.act === 'stack.aside',
       });
       let moved = count;
-      if ((action === 'stack.aside' && handles.topic.kind === 'topic') || action === 'unstar-kept') {
+      if (action === 'stack.aside' || action === 'unstar-kept') {
         const { changes } = receipt.result;
         const positions = await this.readPositions(handles, changes.map(change => change.message_id));
         if (!this.current(handles) || this.showing !== operation || this.pending.has(scope)) return receipt.result;
