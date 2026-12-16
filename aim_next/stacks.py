@@ -340,6 +340,11 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
                         acts["answered_choices_at_ms"] = row["at_ms"]
         elif kind in ("cover_refresh", "message_refresh"):
             acts[kind] = json.loads(row["value"])
+        elif kind == "place":
+            if "place_floor" not in context:
+                context["place_floor"] = dossier_order.place_floor(db, actor)
+            if row["id"] > context["place_floor"]:
+                acts.update(_shown(kind, row))
         else:
             acts.update(_shown(kind, row))
         acts[kind + "_revision"] = row["revision"]
@@ -930,13 +935,15 @@ def _seen_acts(db, actor, topic):
     return max(message_act, last_seen_act(db, actor, topic))
 
 
-def _reader_places(db, actor, topic):
+def _reader_places(db, actor, topic, *, after=None):
     """The reader's own places in the topic, on messages they can see, each (message id, its place, the place's
     revision, when it was set), the most recently set first."""
     return db.execute("SELECT a.message_id,json_extract(a.value,'$.key') AS placed,a.revision,a.at_ms FROM message_acts a INDEXED BY topic_acts "
                       "JOIN messages m ON m.id=a.message_id WHERE a.topic_id=:topic AND a.kind='place' AND a.owner=:actor AND " + VISIBLE +
                       " AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind='place' AND b.owner=:actor)"
-                      " AND json_extract(a.value,'$.key') IS NOT NULL ORDER BY a.at_ms DESC,a.id DESC", {"topic": topic, "actor": actor}).fetchall()
+                      " AND a.id>:after AND json_extract(a.value,'$.key') IS NOT NULL ORDER BY a.at_ms DESC,a.id DESC",
+                      {"topic": topic, "actor": actor,
+                       "after": dossier_order.place_floor(db, actor) if after is None else after}).fetchall()
 
 
 def stack_positions(db, actor, items, *, context=None):
@@ -965,7 +972,9 @@ def stack_positions(db, actor, items, *, context=None):
             if topic not in acts_at:
                 acts_at[topic] = _seen_acts(db, actor, topic)
             stars[topic] = topic_stars(db, actor, topic, context)
-            for row in _reader_places(db, actor, topic):
+            if "place_floor" not in context:
+                context["place_floor"] = dossier_order.place_floor(db, actor)
+            for row in _reader_places(db, actor, topic, after=context["place_floor"]):
                 places.setdefault(roots.root(row["message_id"]), []).append(
                     {"message_id": row["message_id"], "placed": row["placed"], "place_revision": row["revision"], "at_ms": row["at_ms"]})
         root = root_ids[item['id']]
@@ -1158,6 +1167,22 @@ class Stacks:
             if roots.root(row["id"]) == message["id"] and self._clear_mark(db, actor, row) is not None:
                 marks += reportable(row, row["id"])
         return {"through": through, "deliveries": deliveries, "marks": marks}
+
+    def _command_stack_clear_new(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can clear their own dossier's New marks")
+        args = envelope["args"]
+        if set(args) != {"through_message_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name the last observed message of this dossier")
+        if not dossier_order.steady_order(db, actor)["enabled"]:
+            raise Refusal("INVALID_ARGUMENT", "Enable One dossier at a time to clear a dossier's New marks")
+        root, topic = self._acted_message(db, actor, envelope["target"])
+        through, _ = self._acted_message(db, actor, {"message_id": args["through_message_id"]}, topic=topic)
+        roots = StackRoots(db, actor)
+        if roots.root(root["id"]) != root["id"] or roots.root(through["id"]) != root["id"]:
+            raise Refusal("STACK_CHANGED", "Read the dossier again to clear its New marks")
+        cleared = self._clear_archive_new(db, actor, root, through["seq"])
+        return {"message_id": root["id"], "topic_id": topic["id"], "cleared_new": cleared}, []
 
     def _command_stack_archive_for(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
