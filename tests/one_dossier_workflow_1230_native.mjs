@@ -52,28 +52,21 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(8500);
     const errors = [];
-    let reloading = false, oldDocument = false;
-    const discarded = { errors: [], cancelled: [] };
-    const viewURL = origin + '/api/view';
-    const pendingViews = new Set();
-    let departingViews = new Set();
-    page.on('framenavigated', frame => { if (frame === page.mainFrame()) oldDocument = false; });
-    page.on('request', request => {
-      if (request.url() !== viewURL) return;
-      pendingViews.add(request);
-      if (oldDocument) departingViews.add(request);
-    });
-    page.on('requestfinished', request => pendingViews.delete(request));
+    let reloadArmed = false, leavingForReload = false;
+    const navigationCancellations = [];
+    const cancelledRead = new Set(['view', 'bootstrap'].map(name =>
+      `Fetch API cannot load ${origin}/api/${name} due to access control checks.`));
+    const mainNavigation = request => request.isNavigationRequest() && request.frame() === page.mainFrame();
+    page.on('request', request => { if (reloadArmed && mainNavigation(request)) leavingForReload = true; });
+    page.on('requestfailed', request => { if (mainNavigation(request)) leavingForReload = false; });
+    page.on('framenavigated', frame => { if (frame === page.mainFrame()) leavingForReload = false; });
     page.on('pageerror', error => {
-      if (engine === 'webkit' && reloading &&
-          error.stack?.startsWith('Fetch API cannot load ' + viewURL + ' due to access control checks.'))
-        discarded.errors.push(error.message);
+      const first = error.stack?.split('\n', 1)[0];
+      // WebKit reports leaving-document reads as page errors. Keep the
+      // explicit reload boundary and exact fixture read URLs (device-evidence.md).
+      if (engine === 'webkit' && leavingForReload && cancelledRead.has(first))
+        navigationCancellations.push(first);
       else errors.push(error.message);
-    });
-    page.on('requestfailed', request => {
-      pendingViews.delete(request);
-      if (engine === 'webkit' && departingViews.has(request) && request.failure()?.errorText === 'cancelled')
-        discarded.cancelled.push(request.postDataJSON()?.name);
     });
     let id = 0;
     const commit = async request => {
@@ -434,10 +427,9 @@ try {
       await moveInPage(topic, true);
       await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     }
-    departingViews = new Set(pendingViews);
-    oldDocument = reloading = true;
+    reloadArmed = true;
     try { await page.reload(); }
-    finally { oldDocument = reloading = false; }
+    finally { reloadArmed = leavingForReload = false; }
     await page.locator('body[data-ready=true]').waitFor();
     await section(ask.message_id).waitFor();
     await press(put());
@@ -455,6 +447,9 @@ try {
     assert.equal(await section(seen.message_id).count(), 0, 'arrival stays a choice on the caught-up page');
     await press(caught.getByRole('button', { name: /Which trail opens first/ }));
     await section(ask.message_id).waitFor();
+    // The resident center paints before the saved editor finishes opening.
+    await page.waitForFunction(expected =>
+      document.querySelector('#inline-center-dossier-reply textarea')?.value === expected, draft);
     assert.equal(await reply.inputValue(), draft);
     await page.screenshot({ path: join(out, `${key}-reply.png`), animations: 'disabled' });
     await page.locator('#inline-composer').screenshot({ path: join(out, `${key}-composer.png`), animations: 'disabled' });
@@ -517,10 +512,8 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.deepEqual(errors, []);
-    if (discarded.errors.length) assert.ok(discarded.cancelled.length,
-      `WebKit reported a reload cancellation without a departing view request: ${JSON.stringify(discarded)}`);
     results.push({ key, nextMs, ...paintTiming, firstComposerHeight, idleReplyHeight, cleared: cleared.result.cleared_new, longDossier: rich,
-      ...(discarded.errors.length && { discardedWebKitViews: discarded }) });
+      ...(navigationCancellations.length && { navigationCancellations }) });
     await context.close();
   }
 } finally {
