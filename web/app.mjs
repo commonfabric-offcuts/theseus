@@ -2513,8 +2513,12 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     const position = section ? undefined : interaction?.position ?? (line ? () => line.range.getBoundingClientRect().top
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
     const top = section ? landing.offset : interaction?.top ?? (line ? line.top : tops.get(anchor));
+    const folding = afterAct?.mark.folding;
+    const foldDelta = folding ? hold.getBoundingClientRect().top - top : 0;
+    const atNaturalLimit = folding && (afterAct.mark.foldedFromAbove || window.scrollY + foldDelta < 0);
     const previousRoom = roomy;
-    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction), Boolean(section || interaction || foldRoom));
+    const delta = atNaturalLimit ? foldDelta
+      : holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction), Boolean(section || interaction || foldRoom));
     if (roomy && roomy !== previousRoom && afterAct?.mark.folding) roomy.folding = afterAct.mark;
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
@@ -2529,6 +2533,9 @@ function restoreListAnchor(saved, { painted = false } = {}) {
         listEndHold = { anchor, views, y: window.scrollY, top: tops.get(anchor), point: line, gesture: readingGesture };
       }
     }
+    // The natural end of the page can stop short of the header. Keep the
+    // visible landing that fits instead of filling the view with padding.
+    if (atNaturalLimit) afterAct.mark.top = hold.getBoundingClientRect().top;
     if (section) landing.y = window.scrollY;
     retainArrivalAnchor(saved, section || anchor);
   } else if (anchorHold === saved) anchorHold = null;
@@ -2630,8 +2637,12 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
           entry.getBoundingClientRect().height === 0),
         dossier: stackState(list).stacks.find(stack => stack.id === entry.closest('.reply-stack')?.dataset.stack)?.dossier } : null;
       const captured = actedListCard(listActAnchor);
-      if (captured && inView(captured.node)) listActAnchor.top = captured.node.getBoundingClientRect().top;
-      else listActAnchor = null;
+      if (captured && inView(captured.node)) {
+        const top = captured.node.getBoundingClientRect().top;
+        const viewTop = act.folding ? feedViewportTop() : top;
+        listActAnchor.foldedFromAbove = top < viewTop;
+        listActAnchor.top = Math.max(top, viewTop);
+      } else listActAnchor = null;
     }
 
     // Nested stack arrangements belong to the same repaint and the same hold.

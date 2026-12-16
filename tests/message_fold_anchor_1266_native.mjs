@@ -76,8 +76,12 @@ try {
         const read = id => card(id).evaluate(node => {
           const visible = node.hidden ? node.parentElement : node;
           const { top, height } = visible.getBoundingClientRect();
+          const offset = window.visualViewport?.offsetTop ?? 0;
+          const viewTop = offset + (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0);
           return { top, height, y: scrollY, end: document.scrollingElement.scrollHeight - innerHeight,
+            viewTop, viewBottom: offset + (window.visualViewport?.height ?? innerHeight),
             room: document.querySelector('#messages').style.paddingBottom,
+            roomAbove: document.querySelector('#messages').style.paddingTop,
             focused: visible.contains(document.activeElement),
             ghost: [...document.querySelectorAll('.fold-ghost')].map(ghost => ghost.getBoundingClientRect().top) };
         });
@@ -96,8 +100,10 @@ try {
           }
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         };
-        const actions = phone ? [[middle, 'touch']]
-          : [[middle, 'header'], [middle, 'menu'], ...(mode === 'feed' ? [[middle, 'wheel']] : []), [last, 'keyboard']];
+        const actions = phone ? [[middle, 'touch']] : [
+          [middle, 'header'], [middle, 'menu'], ...(mode === 'feed' ? [[middle, 'wheel']] : []),
+          [last, 'keyboard-above'], [last, 'keyboard-visible'],
+        ];
         for (const [id, action] of actions) {
           try {
             const row = card(id).locator('.message-folded');
@@ -108,23 +114,29 @@ try {
               await header(id).waitFor();
               assert.equal((await (await unfolded).json()).status, 'committed');
             }
+            const keyboard = action.startsWith('keyboard');
             const target = action === 'wheel' || action === 'touch' ? -90 : 205;
-            if (action === 'keyboard') {
+            if (keyboard) {
               // Bring in the long endpoint after the middle-card cases.
               await header(id).scrollIntoViewIfNeeded();
               await card(id).getByText('Last paragraph 60 from the workshop.', { exact: true }).waitFor();
               await card(id).evaluate(node => node.focus({ preventScroll: true }));
               // Loading the full endpoint can repaint the dossier while it is
               // being positioned. Wait for its lower part to enter the viewport.
-              await page.waitForFunction(id => {
+              await page.waitForFunction(({ id, action, target }) => {
                 const node = document.querySelector(`#messages .message-card[data-id="${id}"]`);
                 if (!node) return false;
                 const { top, bottom } = node.getBoundingClientRect();
                 const end = document.scrollingElement.scrollHeight - innerHeight;
-                if (top < 0 && bottom > 0 && end - scrollY < innerHeight / 2) return true;
-                scrollTo({ top: Math.min(end, bottom + scrollY - 160), behavior: 'instant' });
+                if (action === 'keyboard-above') {
+                  if (top < 0 && bottom > 0 && end - scrollY < innerHeight / 2) return true;
+                  scrollTo({ top: Math.min(end, bottom + scrollY - 160), behavior: 'instant' });
+                } else {
+                  if (Math.abs(top - target) <= 1) return true;
+                  scrollBy({ top: top - target, behavior: 'instant' });
+                }
                 return false;
-              }, id);
+              }, { id, action, target });
             } else {
               await placeAt(id, target);
               if (action === 'menu') {
@@ -137,7 +149,7 @@ try {
               }
             }
             const before = await read(id);
-            if (action === 'keyboard') {
+            if (action === 'keyboard-above') {
               assert.ok(before.end - before.y < page.viewportSize().height / 2, JSON.stringify(before));
               assert.ok(before.top < 0 && before.top + before.height > 0, JSON.stringify(before));
             } else {
@@ -148,7 +160,7 @@ try {
             if (action === 'menu') await page.locator('.message-menu-list [data-menu-label="Fold"]').click();
             if (action === 'wheel') await page.mouse.wheel(-150, 0);
             if (action === 'touch') await touchRight(id);
-            if (action === 'keyboard') await page.keyboard.press('x');
+            if (keyboard) await page.keyboard.press('x');
             await row.waitFor();
             const painted = await read(id);
             assert.equal((await (await saved).json()).status, 'committed');
@@ -161,12 +173,28 @@ try {
             const evidence = { mode, width, reducedMotion, action, before, painted, after };
             observations.push(evidence);
             assert.ok(painted.height < before.height, JSON.stringify(evidence));
-            assert.ok(Math.abs(painted.top - before.top) <= 1 && Math.abs(after.top - before.top) <= 1, JSON.stringify(evidence));
-            if (action === 'keyboard') assert.ok(painted.focused && after.focused, JSON.stringify(evidence));
+            for (const reading of [painted, after]) {
+              assert.ok(reading.top >= reading.viewTop - 1 &&
+                reading.top + reading.height <= reading.viewBottom + 1, JSON.stringify(evidence));
+              if (before.top < before.viewTop) {
+                assert.equal(reading.room, '', JSON.stringify(evidence));
+                assert.equal(reading.roomAbove, '', JSON.stringify(evidence));
+                assert.ok(Math.abs(reading.top - reading.viewTop) <= 1 ||
+                  Math.abs(reading.y - reading.end) <= 1, JSON.stringify(evidence));
+              } else {
+                assert.ok(Math.abs(reading.top - before.top) <= 1, JSON.stringify(evidence));
+              }
+            }
+            if (keyboard) assert.ok(painted.focused && after.focused, JSON.stringify(evidence));
             if (reducedMotion === 'reduce') assert.deepEqual(painted.ghost, []);
-            else if (action === 'header' || action === 'keyboard') {
+            else if (action === 'header' || keyboard) {
               assert.equal(painted.ghost.length, 1, JSON.stringify(evidence));
               assert.ok(Math.abs(painted.ghost[0] - before.top) <= 1, JSON.stringify(evidence));
+            }
+            if (action === 'keyboard-visible' && after.room) {
+              await page.mouse.move(width / 2, 300);
+              await page.mouse.wheel(0, -160);
+              await page.waitForFunction(() => !document.querySelector('#messages').style.paddingBottom);
             }
           } catch (error) {
             failures.push(`${topic} ${action}: ${error.message}`);
