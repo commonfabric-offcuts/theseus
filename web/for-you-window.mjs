@@ -2216,6 +2216,8 @@ export class ForYouWindow {
     place.append(node(doc, 'span', 'for-you-agent for-you-release-badge', 'Comment deadline'),
       node(doc, 'span', 'for-you-topic', item.title));
     const card = forYouRow(doc, { kind: 'release', text: noticeHeading(item) }, null, place);
+    const words = deadline.words?.trim();
+    if (words) card.append(node(doc, 'p', 'for-you-context for-you-deadline-words', words));
     const actions = node(doc, 'div', 'agent-card-wait-actions');
     const thumb = node(doc, 'button', 'cover-answer cover-accept', '👍');
     thumb.setAttribute('aria-label', 'Acknowledge comment deadline');
