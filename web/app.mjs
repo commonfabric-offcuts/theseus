@@ -4707,14 +4707,16 @@ function registerOneDossierWorkflow(view) {
       const current = () => target() && view.root === root && replyOpening === opening && opening.mount.isConnected;
       const open = () => replies.open(root, opening.mount, { focus: false, inlineHost: true, keepOpen: true });
       opening.loading = true;
+      let resting = false;
       try {
         let p = await open();
         // Returning to a dossier before its previous pending editor finished
         // can share that read. Its original mount has already been replaced.
         if (!p && current()) p = await open();
         if (!p || !current()) return;
-        const field = replies.surface(p)?.field;
+        const reply = replies.surface(p), field = reply?.field;
         if (!field) return;
+        resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         field.placeholder = `Reply in ${title}…`;
         field.setAttribute('aria-label', field.placeholder);
         if (opening.focus === document.activeElement && !host.hidden) field.focus({ preventScroll: true });
@@ -4722,7 +4724,7 @@ function registerOneDossierWorkflow(view) {
         if (current()) status(error);
       } finally {
         opening.loading = false;
-        if (current()) composer.dossierReplyReady();
+        if (current()) composer.dossierReplyReady(resting);
       }
     }
     composer.setDossierReply(root && {
@@ -4759,7 +4761,8 @@ function registerOneDossierWorkflow(view) {
         const entry = place?.id && messageEntries.get(place.id);
         const stop = entry && section.contains(entry) && entry.getClientRects().length ? cardIn(entry) ?? title : title;
         return () => {
-          if (!still() || !stop.isConnected) return;
+          if (!still() || !stop.isConnected ||
+              document.activeElement?.closest('input, textarea, select, [contenteditable]')) return;
           title.tabIndex = -1;
           stop.focus({ preventScroll: true });
         };

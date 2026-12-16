@@ -395,6 +395,9 @@ export class InlineComposer {
       tab.remove();
       this.kinds = this.kinds.filter(kind => kind !== 'dossier-reply');
     }
+    const width = afterFirstPaint ? this.root.offsetWidth : 0;
+    const heldHeight = width && (this.replyFootprint?.width === width
+      ? this.replyFootprint.height : this.root.offsetHeight);
     const host = this.$('center-dossier-reply');
     if (host) {
       host.hidden = true;
@@ -413,16 +416,18 @@ export class InlineComposer {
       // Switch the writing surface immediately. Its editor can follow the card.
       this.root.dataset.kind = this.mode;
       // The box keeps its height until then, so it doesn't fold and spring back.
-      if (this.replyHeight) this.root.style.minBlockSize = this.replyHeight + 'px';
+      if (heldHeight) this.root.style.minBlockSize = heldHeight + 'px';
       afterPaint(this.root.ownerDocument.defaultView, () => () => {
         if (!this.disposed && this.dossierReply === target) this.paintStatus();
       });
     }
   }
-  dossierReplyReady() {
+  dossierReplyReady(resting) {
     this.root.style.minBlockSize = '';
-    // A grown draft's height is not the next dossier's.
-    if (this.hostedReplyField?.value === '') this.replyHeight = this.root.offsetHeight;
+    // Seed the next reservation from an empty box. A first restored draft
+    // can hold its current height until another box is ready.
+    if (resting && this.hostedReplyField)
+      this.replyFootprint = { width: this.root.offsetWidth, height: this.root.offsetHeight };
   }
   mainField() {
     if (this.mode === 'search') return this.search.input;

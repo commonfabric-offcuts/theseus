@@ -29,6 +29,8 @@ try {
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
     const rich = !hidden && width === 1024 && look === 'black' && colorScheme === 'light';
+    const restoredDraft = rich || phone && look === 'paper' && colorScheme === 'dark';
+    const draft = 'A draft that stays with the first dossier. '.repeat(12).trim();
     if ((flags.includes('--rich-only') && !rich) || (flags.includes('--skip-rich') && rich)) continue;
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme,
       reducedMotion: width === 1024 ? 'no-preference' : 'reduce', hasTouch: phone, isMobile: phone });
@@ -123,6 +125,8 @@ try {
     for (let n = 0; n < (hidden ? 2 : 59); ++n) await post(`Quiet dossier ${n + 1}`);
     if (ask) await control({ method: 'mark', operation_id: `${key}-new-on-old`,
       message_ids: [nextAtDepth.message_id, folded.message_id, table, picture, middle].filter(Boolean), marked: true });
+    if (ask && restoredDraft) await commit({ method: 'private_writing', kind: 'reply', message_id: ask.message_id,
+      topic_id: topic, body: draft });
     const section = root => page.locator(`#messages .reply-stack[data-dossier="${root}"]:visible`);
     const center = page.locator('#messages .reply-stack:visible');
     const put = () => page.getByRole('button', { name: 'Put this dossier away' });
@@ -276,8 +280,8 @@ try {
     assert.equal(await plusButton.getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Escape');
     await plusPanel.waitFor({ state: 'hidden' });
+    if (restoredDraft) assert.equal(await reply.inputValue(), draft);
     const idleReplyHeight = await page.locator('#inline-composer').evaluate(el => el.offsetHeight);
-    const draft = 'A draft that stays with the first dossier. '.repeat(12).trim();
     await reply.fill(draft);
     assert.ok(await reply.evaluate(field => {
       const style = getComputedStyle(field);
