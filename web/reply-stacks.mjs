@@ -27,6 +27,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
+import { revealDossierFrame } from './fold-motion.mjs';
 import { afterPaint } from './after-paint.mjs';
 import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
@@ -244,6 +245,15 @@ export function entryOf(list, target) {
     if (stack?.classList.contains('reply-stack') && stack.parentElement === list) return at;
   }
   return null;
+}
+
+export function dossierHandle(section) {
+  if (section?.dataset.unframed === 'true') {
+    const entry = section.querySelector(':scope > [data-id]');
+    const card = cardIn(entry);
+    return card?.hidden ? entry.querySelector(':scope > .fold-line') : card?.querySelector(':scope > .message-author');
+  }
+  return section?.querySelector('.stack-head');
 }
 
 // The list's own child that holds entry: its stack, or the entry itself.
@@ -874,7 +884,7 @@ export function toggleDossierArchive(state, stack) {
   return state.on?.aside?.(stack, !positionOf(stack)?.below);
 }
 
-function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
+function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet, unframed) {
   const reply = tools.querySelector('[data-tool=reply]'), keep = tools.querySelector('[data-tool=keep]'),
     menu = tools.querySelector('[data-tool=menu]'), dossierReply = tools.querySelector('[data-tool=dossier-reply]');
   const target = firstCoverTarget(stack), key = JSON.stringify([target, target?.refresh?.recipient ? nameOf(target.refresh.recipient) : null]);
@@ -953,7 +963,12 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
     const label = replyLabel();
-    state.on?.menu?.(stack, menu, folded ? [{ label, glyph: canAsk() ? 'waits' : latestReply.glyph, act: replyAction }] : []);
+    const shortcuts = folded ? [{ label, glyph: canAsk() ? 'waits' : latestReply.glyph, act: replyAction }] : [];
+    if (unframed && state.on?.popUnframed && !stack.head.withheld && !stack.head.removal && !stack.head.withdrawal &&
+        !tools.querySelector(':scope > .message-pop-out')?.getClientRects().length) {
+      shortcuts.push({ label: 'Pop out dossier', glyph: 'openpage', act: () => state.on.popUnframed(stack.head) });
+    }
+    state.on?.menu?.(stack, menu, shortcuts);
   };
 }
 
@@ -2221,7 +2236,7 @@ function paintExchange(section, row, view, { state, doc, nameOf }) {
   return shell;
 }
 
-function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
+function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening) {
   if (!state.headerUnread || state.only || level === 'head' || stack.id !== stack.dossier || !stack.replies.length) return null;
   const selection = arrivals && doc.getSelection?.();
   const ranges = selection && !selection.isCollapsed
@@ -2230,7 +2245,8 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
     // A folded visit keeps its new replies whole after reading and through later arrivals.
     if (level === 'folded' && state.unreadKept.has(item.id)) return true;
     const entry = byId.get(item.id);
-    return item.id === state.heldReply || state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
+    return item.id === stack.id && keepOpening ||
+      item.id === state.heldReply || state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
       item.yours?.note === true || item.acts?.starred === true;
   };
   const ids = arrivals && foldReadOnArrival(stack, arrivals, {
@@ -2263,19 +2279,35 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
 function paintStack(section, stack, byId, context) {
   const { state, keep, unread, nameOf, colorOf, doc, moved } = context;
   const p = parts.get(section), head = exchangeEntryOf(byId, stack.head, true, context), single = !stack.replies.length;
+  const center = stack.dossier === state.singleDossierRoot;
+  const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
+  const dossierCover = stackCover(stack, { alone: true, provenance: true });
+  const poppedHead = Boolean(head.dataset.windowReference);
+  const unframed = !center && single && stack.id === stack.dossier && !stack.sourceStack && !earlierReplies &&
+    !poppedHead && stack.head.author_kind === 'human' && !dossierCover && !stackName(stack)?.text;
+  const framing = section.dataset.unframed === 'true' && !unframed;
+  if (framing && !single && cardIn(head).dataset.folded !== 'true') {
+    // An arrival may file a read opening message into the Record. Keep the
+    // same face in this visit until the reader explicitly folds it.
+    state.peeked.add(stack.id);
+    p.keepOpening = true;
+    if (levelOf(state, stack.id) !== 'open') {
+      state.sentRows.delete(stack.id);
+      state.levels.set(stack.id, 'open');
+    }
+  }
+  p.keepOpening = Boolean(p.keepOpening && state.peeked.has(stack.id));
   const active = doc.activeElement;
   const focusedRun = active && (active.classList.contains('stack-run') || active.classList.contains('stack-run-more')) && p.replies.contains(active) ? active : null;
   const focusedRunIndex = focusedRun ? [...p.replies.children].filter(line => line.classList.contains('stack-run')).indexOf(focusedRun) : -1;
-  const center = stack.dossier === state.singleDossierRoot;
   const level = single || center ? 'open' : levelOf(state, stack.id);
   const sent = center ? null : sentRow(state, stack, level);
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
-  const arrival = center ? null : arrivalRecord(stack, byId, level, context);
+  const arrival = center ? null : arrivalRecord(stack, byId, level, context, p.keepOpening);
   const arrivalOpen = Boolean(arrival && state.recordOpen.has(stack.id));
   const groupExchanges = (arrival ? arrivalOpen : drawnOpen) && state.headerUnread && !state.only && stack.dossier === stack.id;
-  const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const exchangeView = state.exchangeViews.get(stack.id);
   const historyReplies = arrival ? stack.replies.filter(item => arrival.ids.has(item.id)) : stack.replies;
   const grouped = groupExchanges && (arrival || exchangeView !== null && !earlierReplies)
@@ -2317,10 +2349,9 @@ function paintStack(section, stack, byId, context) {
   };
   head.hidden = false;
   if (!single) opened(head);
-  const poppedHead = Boolean(head.dataset.windowReference);
   const separate = center || single || Boolean(state.only) || poppedHead;
   if (separate) unhead(head);
-  const cover = state.apart.has(stack.id) ? null : stackCover(stack, { alone: true, provenance: true });
+  const cover = state.apart.has(stack.id) ? null : dossierCover;
   const rootId = dossierOf(stack);
   const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId, namer: cover && stackName(stack)?.by,
     privateRoot: stack.head.id === rootId && stack.head.whisper === true };
@@ -2711,7 +2742,8 @@ function paintStack(section, stack, byId, context) {
   }
   if (p.placed) p.free.onclick = () => state.on?.unplace?.(stack);
   const rename = renameField(section, stack, shown, context);
-  paintTools(p.tools, stack, shown, context, p.cover);
+  if (framing) p.tools.querySelector('[data-tool=thumb]')?.remove();
+  paintTools(p.tools, stack, shown, context, p.cover, unframed);
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
@@ -2734,7 +2766,7 @@ function paintStack(section, stack, byId, context) {
   if (rename) p.tools.remove();
   if (stack.placed === null) p.placed?.remove();
   Object.assign(section.dataset, { seq: String(stack.newest), fold: level, headOpen: String(whole || record === true), placed: String(stack.placed !== null),
-    single: String(single), dossier: stack.dossier, empty: String(Boolean(state.only && ![stack.head, ...stack.replies].some(state.only))),
+    single: String(single), unframed: String(unframed), dossier: stack.dossier, empty: String(Boolean(state.only && ![stack.head, ...stack.replies].some(state.only))),
     renaming: String(state.renaming === stack.id), covered: String(Boolean(p.cover)) });
   const first = (single || drawnOpen || record === true) && headVisible && stack.id === rootId ? stack.id : '';
   // The newest reply can stay visible when the rest of the dossier is folded.
@@ -2745,6 +2777,8 @@ function paintStack(section, stack, byId, context) {
   section.dataset.fullLatest = latest;
   section.setAttribute('aria-label', `Dossier: ${shown.name}`);
   section.toggleAttribute('data-center-dossier', center);
+  if (framing) revealDossierFrame([p.header.querySelector('.stack-head'), cardIn(head).querySelector(':scope > .stack-head'),
+    p.toggle, coverSlot, p.replies]);
 }
 
 // Gathers the list's entries into stacks and draws them, on every topic page

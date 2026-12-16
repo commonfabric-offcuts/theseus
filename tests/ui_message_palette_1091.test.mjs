@@ -119,3 +119,19 @@ test('1091 other-label menus retain flat item order, glyphs, checkbox and reques
     assert.equal(menu.root.children[1].getAttribute('aria-checked'),'true');assert.equal(doc.activeElement,menu.root.children[1]);menu.close(false);
   }
 });
+test('1206 the menu offers Rename when the message has no visible dossier tab', t => {
+  const { doc, anchor, win } = page();
+  const section = doc.createElement('section');
+  section.className = 'reply-stack';
+  section.dataset.unframed = 'true';
+  doc.body.append(section);
+  section.append(anchor);
+  let renames = 0;
+  const menu = openMessageMenu({ doc, anchor, win, label: 'This message',
+    items: [item('rename', 'Rename', 'pencil', { act: () => renames++ })] });
+  t.after(() => menu?.close(false));
+  const rename = buttons(menu.root).find(button => button.getAttribute('aria-label') === 'Rename');
+  assert.ok(rename);
+  press(rename);
+  assert.equal(renames, 1);
+});
