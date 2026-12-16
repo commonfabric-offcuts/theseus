@@ -154,9 +154,9 @@ export function pencilKey(event, composer) {
     }
     return true;
   }
-  if (composer.mode === 'search' || event.target === composer.$?.('kind-search')) return false;
-  if (composer.dossierPencilOpen && (composer.$('kind').contains(event.target) ||
-      composer.$('center-dossier-reply').contains(event.target))) return false;
+  if (composer.mode === 'search' || composer.mode === 'dossier-reply' || event.target === composer.$?.('kind-search')) return false;
+  if (composer.dossierPencilOpen && composer.$('kind').contains(event.target)) return false;
+  if (composer.$?.('center-dossier-reply')?.contains?.(event.target)) return false;
   if (composer.$?.('conversation-feedback')?.contains?.(event.target) ||
       composer.$?.('sheet-dossier')?.contains?.(event.target)) return false;
   if (event.target?.closest?.('.taller-field, .pencil-post-destination, .pencil-post-options')) return false;

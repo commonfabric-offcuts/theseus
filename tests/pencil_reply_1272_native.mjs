@@ -166,17 +166,42 @@ try {
       }
       await tab('Reply').click();
       await checkEnd(field, 'Reply after Dossier');
+      if (phone || viewport.height === 1100) {
+        const panels = [
+          [':scope > .compose-head .who-chip', ':scope > .who-panel'],
+          [':scope > .plus-button', ':scope > .plus-panel'],
+        ];
+        for (const [trigger, panel] of panels) {
+          await reply.locator(trigger).click();
+          const open = reply.locator(panel);
+          await open.waitFor();
+          if (phone) {
+            const box = await open.boundingBox();
+            const words = await field.boundingBox();
+            assert(box.x >= geometry.outer.x && box.x + box.width <= geometry.outer.right + 1,
+              'Phone panel stays within the sheet');
+            assert(box.height < 240 && box.y + box.height <= words.y + 1,
+              'Phone panel fits its controls above the field');
+          }
+          await open.getByRole('button', { name: 'Close', exact: true }).click();
+        }
+      }
       if (viewport.height === 1100) {
-        const who = reply.locator(':scope > .compose-head .who-chip');
-        await who.click();
-        const audience = reply.locator(':scope > .who-panel');
-        await audience.waitFor();
-        await audience.getByRole('button', { name: 'Close', exact: true }).click();
-        const plus = reply.locator(':scope > .plus-button');
-        await plus.click();
-        const files = reply.locator(':scope > .plus-panel');
-        await files.getByRole('button', { name: 'Add file' }).waitFor();
-        await files.getByRole('button', { name: 'Close', exact: true }).click();
+        await sheet.locator('#new-message-close').press('Enter');
+        await sheet.waitFor({ state: 'hidden' });
+        const restingReply = page.locator('#new-message-sheet:not([open]) #inline-center-dossier-reply .card-reply-composer');
+        for (const [trigger, selector] of [
+          [':scope > .compose-head .who-chip', ':scope > .who-panel'],
+          [':scope > .plus-button', ':scope > .plus-panel'],
+        ]) {
+          await restingReply.locator(trigger).press('Enter');
+          const panel = restingReply.locator(selector);
+          await panel.waitFor();
+          await panel.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+          await panel.waitFor({ state: 'hidden' });
+        }
+        await pencil.click();
+        await checkEnd(field, 'Reply on reopening the pencil');
       }
       await field.evaluate(input => input.setSelectionRange(3, 3));
       assert.equal((await arrival('The late reading arrived.')).status, 'committed');
