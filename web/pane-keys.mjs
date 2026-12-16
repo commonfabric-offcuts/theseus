@@ -118,6 +118,9 @@ export function visibleFeedSelection(doc, host, shown) {
 // Plain Return uses the visible outline, or this page's pencil when none is
 // drawn. Writing and a control showing its focus ring keep their own Return. ⌘ is the Command key, on a Mac and on an
 // iPad's keyboard alike; Control and Option with an arrow mean nothing here.
+export const archiveDossierKey = event => event.key === 'ArrowRight' && event.metaKey && event.altKey &&
+  !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
+
 export function keyAction(event) {
   if (!event || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || writing(event.target)) return null;
   const command = Boolean(event.metaKey);
@@ -146,6 +149,7 @@ export const MESSAGE_KEY_WORDS = [
   ['⌘↓', 'move the message\'s stack down; your order is yours, kept wherever you sign in'],
   ['⌘→', 'close a dossier into the Dock from its chevron or one of its messages'],
   ['⇧⌘→', 'mark the dossier done from a focused card or cover'],
+  ['⌥⌘→', 'archive the dossier from a focused card, cover or title'],
   ['⌘⌫', 'move a dossier to Trash from its chevron or one of its messages'],
   ['⇧↓', 'after clicking or tapping a row in the right rail’s Dock, press this on its feed title to select that row and the next'],
   ['→', 'shows every message in a stack, then goes to the visible right rail'],

@@ -194,13 +194,12 @@
    whether a press finds them (clip-path, below), and their room, --stack-tools-room, which the tab's cap and an
    agent-only dossier's quiet row leave them. The tab's cap leaves its curved corner and that room: in a wide window
    the tab's own reach (--stack-tab-max, 70%) leaves more, so nothing moves; on a phone the tab, at 85% of the folder
-   at rest, gives the room back once Reply and ⋯ show, so they stand on the folder,
+   at rest, gives the room back when the controls show, so they stand on the folder,
    inside its right edge, never past it in the page's margin. A dossier being renamed has no glyphs (reply-stacks.mjs
    takes them out), so neither number is 1 there. */
-.reply-stack{--stack-cover-tools:0;--stack-base-tools:3;--stack-tool-gap:.25rem;
-  --stack-tools-w:calc((var(--stack-base-tools) + var(--stack-cover-tools)) * var(--stack-tool-size) + (var(--stack-base-tools) + var(--stack-cover-tools) - 1) * var(--stack-tool-gap) + .1rem);
+.reply-stack{--stack-tool-gap:.25rem;
+  --stack-tools-w:calc(4 * var(--stack-tool-size) + 3 * var(--stack-tool-gap) + .1rem);
   --stack-tools-shown:0;--stack-tools-held:var(--stack-tools-shown);--stack-tools-room:calc(var(--stack-tools-held) * var(--stack-tools-w))}
-.reply-stack[data-ask-cover=true]{--stack-cover-tools:1}
 .reply-stack:has(>.stack-tools):is(:focus-within,:has(.lit),:has(>.stack-tools [aria-expanded=true])){--stack-tools-shown:1}
 @media(hover:hover){
   .reply-stack:has(>.stack-tools){--stack-tools-held:1}
@@ -222,23 +221,8 @@
 .stack-tool[aria-expanded=true]{background:var(--row-current);color:var(--ink)}
 .stack-tool:focus-visible{outline:2px solid var(--stack-ring);outline-offset:1px}
 .stack-tool .glyph{width:1.1rem;height:1.1rem}
-.stack-cover-request{position:relative;flex:none;width:var(--stack-tool-size);height:var(--stack-tool-size)}
-.stack-cover-request>.cover-refresh-glyph{width:var(--stack-tool-size);min-width:var(--stack-tool-size);height:var(--stack-tool-size);min-height:var(--stack-tool-size);padding:0;color:var(--stack-meta-ink)}
-.stack-cover-request>.cover-refresh-status:not(:empty){position:absolute;right:0;top:100%;width:max-content;max-width:min(18rem,80vw);padding:.25rem;background:var(--stack-sheet);border:1px solid var(--line)}
-.reply-stack:has(>.stack-tools .cover-refresh-status:not(:empty)){--stack-tools-shown:1;--stack-tools-held:1}
-.stack-cover-request:has(.cover-refresh-status:not(:empty)){clip-path:none}
-/* Pending activity stays visible independently; sibling tools retain their rest rule. */
-.reply-stack:has(>.stack-tools .cover-refresh-glyph[data-pending=true]){--stack-tools-room:var(--stack-tools-w)}
-.stack-cover-request:has(.cover-refresh-glyph[data-pending=true]){opacity:1;clip-path:none}
 /* By touch each glyph is 44px square. */
 @media(pointer:coarse){:root{--stack-tool-size:2.75rem}.reply-stack{--stack-tool-gap:0rem}}
-.reply-stack>.stack-tools>.stack-tool[data-tool=dossier-reply]{display:none}
-/* The narrow title bar keeps two independent hit areas. Close stays in ⋯. */
-@media(max-width:760px){
-  .reply-stack{--stack-base-tools:2}
-  .reply-stack>.stack-tools>.stack-tool:is([data-tool=reply],[data-tool=keep]){display:none}
-  .reply-stack>.stack-tools>.stack-tool[data-tool=dossier-reply]:not([hidden]){display:grid}
-}
 
 /* A person's original message has its face and byline tools before the
    dossier acquires a reply, name or cover. Keep the words at the same inset. */
@@ -273,7 +257,6 @@
   height:2.25rem;
   gap:.15rem;
 }
-.reply-stack[data-unframed=true] > .stack-tools > [data-tool=cover],
 .reply-stack[data-unframed=true]:not(:hover,:focus-within,:has(>.lit)) > .stack-tools > :not([data-tool=reply],[data-tool=menu]) { display:none; }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb] .reaction-ungiven-emoji { filter:grayscale(1) brightness(.65); }
 .reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb][aria-pressed=true] .reaction-ungiven-emoji { filter:none; }
@@ -1807,16 +1790,12 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-window-tools{display:none}
 @media(min-width:761px) and (hover:hover) and (pointer:fine){
   :is(.message-author,[data-cover-window-handle]){cursor:grab}
-  html:not([data-touch-card-tools]) .reply-stack:has(>.stack-tools>.message-pop-out){--stack-base-tools:4}
   .cover-window-tools{display:flex;gap:.25rem;opacity:0;pointer-events:none}
   .cover-window-tools .stack-tool{color:inherit}
   .cover-window-tools .stack-tool:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
   .dossier-cover:is(:hover,:focus-within) .cover-window-tools{opacity:1;pointer-events:auto}
 }
-@media(max-width:760px),(hover:none),(pointer:coarse){
-  .stack-tools>.message-pop-out{display:none}
-}
-[data-touch-card-tools] :is(.stack-tools>.message-pop-out,.cover-window-tools>.cover-pop-out){display:none}
+[data-touch-card-tools] .cover-window-tools>.cover-pop-out{display:none}
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
 /* Contain at the surface edge. Clipped text inside a window must pass the
    wheel up to its scrollable body. The inline Reader belongs to the feed. */

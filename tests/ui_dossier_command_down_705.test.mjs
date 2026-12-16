@@ -41,8 +41,19 @@ test('705 1037 Command Up retains reorder-up and Control/Option Right do not arc
   const f = fixture(), at = cardIn(f.feed.entryFor('child'));
   f.key(at, { key: 'ArrowUp' }); assert.deepEqual(f.acts, [['place', 'child', 'up']]);
   f.acts.length = 0;
-  for (const more of [{ metaKey: false, ctrlKey: true }, { altKey: true }, { defaultPrevented: true }, { isComposing: true }]) f.key(at, more);
+  for (const more of [{ metaKey: false, ctrlKey: true }, { altKey: true, metaKey: false }, { defaultPrevented: true }, { isComposing: true }]) f.key(at, more);
   assert.deepEqual(f.acts, []);
+});
+test('1278 Option-Command-Right archives the containing dossier once', () => {
+  const f = fixture();
+  const position = { root_id: 'root', below: false, through: null, aside_revision: 1, at: { messages: 2, acts: 1 } };
+  for (const item of f.messages.values()) item.stack_position = position;
+  f.feed.arrange();
+  const at = cardIn(f.feed.entryFor('child'));
+  at.getClientRects = () => [{}];
+  assert.equal(f.key(at, { altKey: true }), true);
+  assert.equal(f.key(at, { altKey: true, repeat: true }), true);
+  assert.deepEqual(f.acts, [['aside', 'root', true]]);
 });
 for (const below of [false, true]) test('705 menu shortcut belongs to Archive only, below='+below, () => {
   const menu = stackMenuItems({ position: true, found: true, below }, () => {}), all = [...menu.first, ...menu.last];

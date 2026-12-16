@@ -2,6 +2,8 @@
 // Unknown arrangement is offered; its actual owner checks again after a choice.
 export const STARRED_FOLD_REASON = 'Starred messages stay in view; unstar it to fold.';
 export const CLOSE_IN_DOCK = 'Close · it stays in the Dock';
+export const PUT_AWAY = 'Put away';
+export const ARCHIVE_KEYS = '⌥⌘→';
 export function dossierArchiveLabel(below, keepOnArchive) {
   return below ? 'Bring back' : keepOnArchive ? CLOSE_IN_DOCK : 'Archive';
 }
@@ -24,15 +26,18 @@ export function stackMenuItems(s, act) {
     s.below ? 'back' : closes ? 'close' : 'archive', [!s.below],
     { keys: !s.below && !s.reader && !s.dockShortcuts ? '⌘→' : '', showLabel: closes || Boolean(canMarkDone && !s.below) }));
   if (s.trash) items.push(choice('trash', 'Move to Trash', 'trash', [], { keys: s.reader ? '' : '⌘⌫' }));
-  if (s.folded) items.push(choice('fold', 'Unfold', 'unfold', [false]));
-  else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) }));
+  if (!s.single) {
+    if (s.folded) items.push(choice('fold', 'Unfold', 'unfold', [false]));
+    else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) }));
+  }
   if (s.reader || !s.found) return { first: items, last: [] };
-  if (s.head && s.hasReplies) {
+  if (!s.single && s.head && s.hasReplies) {
     const close = s.hasRecord ? 'Close dossier' : 'Show latest and unread replies';
     items.push(choice('level', s.open ? close : 'Show all messages', s.open ? 'latest' : 'all', [s.open ? 'folded' : 'open']));
   }
   if (s.joined) items.push(choice('split', 'Split back out', 'split'));
   if (s.splitSources) items.push(choice('split-sources', 'Split back out…', 'split'));
+  if (s.single) return { first: items, last: [] };
   const moves = [...(s.dockMoves ? [] : [
     choice('move-up', 'Move its stack up', 'up', ['up'], { keys: '⌘↑' }),
     choice('move-down', 'Move its stack down', 'down', ['down'], { keys: '⌘↓' }),

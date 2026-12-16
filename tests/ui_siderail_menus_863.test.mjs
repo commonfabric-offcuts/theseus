@@ -31,6 +31,8 @@ function headerFixture() {
   const menus = [], choices = [{ label: 'the existing menu', act() {} }];
   const env = { $: () => r.list, entryOf, cardIn, views: { messages: r.messages },
     window: { getSelection: () => ({ isCollapsed: true }) }, menu: null, retired: false,
+    stackFeed: { stackFor: id => ({ id }) },
+    openCenterDossierMenu: (stack, anchor, at) => menus.push({ stack, anchor, at }),
     messageMenuItems: item => { assert.equal(item.id, 'm-root'); return choices; },
     openMessageMenu: options => menus.push(options) };
   const make = overrides => new Function(...Object.keys({ ...env, ...overrides }), contextCode + ';return messageContextMenu;')(...Object.values({ ...env, ...overrides }));
@@ -45,7 +47,7 @@ for (const selector of ['.stack-head', '.stack-name', '.reply-stack']) {
     const e = f.event(target); f.make()(e);
     assert.equal(e.prevented, true);
     assert.equal(f.menus.length, 1);
-    assert.equal(f.menus[0].items, f.choices);
+    assert.equal(f.menus[0].stack.id, 'm-root');
     assert.deepEqual(f.menus[0].at, { x: 73, y: 91 });
   });
 }

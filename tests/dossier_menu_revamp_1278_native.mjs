@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+await mkdir(out, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [];
+let browser;
+try {
+  const { origin, actor, agent, token, instance_id } = await control({ method: 'ready' });
+  const headers = { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' };
+  let operation = 0;
+  const commit = async request => {
+    const receipt = await control({ ...request, operation_id: 'menus-1278-' + ++operation });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt.result.message_id;
+  };
+  async function setOneDossier(enabled) {
+    const { authority, steady_dossier_order } = await (await fetch(origin + '/api/bootstrap', { headers })).json();
+    if (steady_dossier_order.enabled === enabled) return;
+    const { authority_id, authority_epoch } = authority;
+    const receipt = await (await fetch(origin + '/api/command', { method: 'POST', headers, body: JSON.stringify({
+      v: 1, instance_id, operation_id: 'menus-1278-' + ++operation, kind: 'dossier_order.set',
+      target: {}, expected: { authority: { authority_id, authority_epoch }, order_revision: steady_dossier_order.revision },
+      args: { enabled },
+    }) })).json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  }
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const single of [false, true]) {
+    await setOneDossier(single);
+    for (const width of [1440, 390]) {
+      for (const look of ['black', 'paper']) {
+        const phone = width === 390, key = [single ? 'one' : 'full', width, look].join('-');
+        const topic = 'dossier-menu-' + key;
+        await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field work', participants: [agent] }] });
+        const post = (sender, body, root) => commit({
+          method: 'agent_message', topic_id: topic, sender, source: 'topic', body,
+          ...(sender === agent ? { intent: 'tell', addressees: [actor] } : {}),
+          ...(root ? { reply_to: root, reply_without_quote: 'A reply in the fixture.' } :
+            { divergence_reason: 'A separate fixture dossier.' }),
+        });
+        const own = await post('person', 'My survey notes');
+        await post(agent, 'A reply to my survey notes', own);
+        const other = await post(agent, 'The field report');
+        await post('person', 'A reply to the field report', other);
+        await commit({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: other,
+          args: { nature: 'Tracking', stands: 'Field work under way', waiting: [] } });
+        const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone,
+          reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
+        await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+        const page = await context.newPage();
+        page.setDefaultTimeout(8000);
+        const result = { key, checks: [], errors: [] };
+        results.push(result);
+        page.on('pageerror', error => result.errors.push(error.message));
+        const activate = locator => phone ? locator.tap() : locator.click();
+        const frame = id => page.locator('#messages > .reply-stack[data-dossier="' + id + '"]:visible').first();
+        const bar = id => frame(id).locator(':scope > .stack-tools');
+        const more = id => bar(id).locator('[data-tool=menu]');
+        const menu = page.getByRole('menu', { name: 'This dossier', exact: true });
+        const choice = name => menu.getByRole('menuitem', { name, exact: true });
+        function command(kind, id) {
+          return page.waitForResponse(response => {
+            if (response.url() !== origin + '/api/command') return false;
+            const request = response.request().postDataJSON();
+            return request.kind === kind && request.target.message_id === id;
+          });
+        }
+        async function load(id) {
+          await page.goto(origin + '/?topic=' + topic + '&message=' + id + '&land=dossier');
+          await page.locator('body[data-ready=true]').waitFor();
+          await frame(id).waitFor();
+          assert.equal(await page.locator('html').getAttribute('data-look'), look);
+          assert.equal(await frame(id).evaluate(node => node.hasAttribute('data-center-dossier')), single);
+        }
+        async function open(id) {
+          if (phone) {
+            const card = frame(id).locator('.dossier-cover:visible, .message-card:visible').first();
+            await card.focus();
+          } else await more(id).focus();
+          await activate(more(id));
+          await menu.waitFor();
+        }
+        async function check(id, mine) {
+          await load(id);
+          await open(id);
+          assert.deepEqual(await bar(id).locator('button:visible').evaluateAll(nodes =>
+            nodes.map(node => [node.dataset.tool, node.getAttribute('aria-label'), node.hasAttribute('title')])), [
+            ['reply', 'Reply', false], ['archive', 'Archive', false],
+            ['menu', 'More for this dossier', false], ['keep', single ? 'Put away' : 'Close · it stays in the Dock', false],
+          ]);
+          assert.deepEqual(await menu.locator('.palette-marks button').evaluateAll(nodes => nodes.map(node => node.dataset.menuKey)),
+            mine ? ['star', 'cover-refresh', 'Edit', 'Copy Link', 'Copy text'] :
+              ['star', 'Mark unread', 'cover-refresh', 'Copy Link', 'Copy text']);
+          assert.equal(await choice('Retract').count() + await choice('Unsend').count(), Number(mine));
+          assert.equal(await menu.locator('.palette-retract svg[data-glyph=trash]').count(), Number(mine));
+          assert.equal(await menu.locator('button[title]').count(), 0);
+          const labels = await menu.locator('button').evaluateAll(nodes => nodes.map(node => node.dataset.menuLabel));
+          const ordered = ['Reply', 'Star for me', 'Copy Link', 'Copy text', 'Floating window', 'Tab', 'Window',
+            single ? 'Put away · stays in the Dock' : 'Close · stays in the Dock', 'Mark done', 'Archive',
+            'Move to Trash', 'File to wiki…', 'Tags…', 'Start a new dossier',
+            'Start a topic from this', 'Move dossier to a new topic', 'Move to topic…', 'Split back out…'];
+          let prior = -1;
+          for (const label of ordered) {
+            const next = labels.indexOf(label);
+            assert.ok(next > prior, label + ' order in ' + labels.join(' | '));
+            prior = next;
+          }
+          assert.equal(await menu.locator('.palette-keys').count(), Number(!single));
+          assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌥⌘→');
+          assert.equal(await menu.locator('[data-menu-key="File to wiki…"] svg[data-glyph=knowledge]').count(), 1);
+          assert.equal(await choice('Open in Reader').count(), 0);
+          const geometry = await menu.evaluate(node => ({
+            scroll: node.scrollHeight - node.clientHeight, top: node.getBoundingClientRect().top,
+            bottom: node.getBoundingClientRect().bottom,
+          }));
+          assert.ok(geometry.top >= 0 && geometry.bottom <= 900.5, JSON.stringify(geometry));
+          if (single) assert.ok(geometry.scroll <= 1, 'The one-dossier menu fits: ' + JSON.stringify(geometry));
+          result.checks.push({ mine, geometry, labels });
+          await page.screenshot({ path: join(out, key + (mine ? '-own' : '-other') + '.png') });
+          if (!phone && mine) {
+            await page.keyboard.press('Escape');
+            await page.screenshot({ path: join(out, key + '-bar.png') });
+            await open(id);
+          }
+        }
+        try {
+          await check(own, true);
+          await page.keyboard.press('Escape');
+          await check(other, false);
+          if (!phone && look === 'black') {
+            for (const name of ['Tab', 'Window']) {
+              const [opened] = await Promise.all([context.waitForEvent('page'), activate(choice(name))]);
+              await opened.waitForURL(origin + '/?topic=' + topic + '&message=' + other + '&land=dossier');
+              result.checks.push({ [name]: opened.url() });
+              await opened.close();
+              await open(other);
+            }
+            await activate(choice('Floating window'));
+            await page.locator('#message-windows .message-window:visible').waitFor();
+            result.checks.push('Floating window');
+            await load(other);
+            await open(other);
+            const [refresh] = await Promise.all([command('stack.cover_refresh', other),
+              activate(choice('Ask for update'))]);
+            assert.equal((await refresh.json()).status, 'committed');
+            await open(other);
+            const [archived] = await Promise.all([command('stack.aside', other), page.keyboard.press('Alt+Meta+ArrowRight')]);
+            assert.equal((await archived.json()).status, 'committed');
+            assert.equal(Boolean(archived.request().postDataJSON().args.keep), false);
+            result.checks.push('Cover refresh and Archive shortcut');
+            await load(own);
+            if (single) {
+              await bar(own).locator('[data-tool=keep]').focus();
+              await activate(bar(own).locator('[data-tool=keep]'));
+              await frame(own).waitFor({ state: 'hidden' });
+            } else {
+              await open(own);
+              const [kept] = await Promise.all([command('stack.aside', own),
+                activate(choice('Close · stays in the Dock'))]);
+              assert.equal((await kept.json()).status, 'committed');
+              assert.equal(kept.request().postDataJSON().args.keep, true);
+            }
+            result.checks.push(single ? 'Put away advances the center' : 'Close saves a kept dossier');
+          }
+          assert.deepEqual(result.errors, []);
+        } catch (error) {
+          result.failure = String(error);
+          await page.screenshot({ path: join(out, key + '-failure.png') }).catch(() => {});
+          throw error;
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.equal((await exit).code, 0, errors());
+  await writeFile(join(out, 'results.json'), JSON.stringify({ engine, results }, null, 2) + '\n');
+}

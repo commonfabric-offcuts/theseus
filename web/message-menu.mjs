@@ -28,7 +28,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
+import { archiveDossierKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
@@ -43,6 +43,7 @@ import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
 import { glyph } from './glyphs.mjs';
 import {renderMessagePalette} from './message-palette.mjs';
+import { ARCHIVE_KEYS, CLOSE_IN_DOCK, PUT_AWAY } from './stack-menu-items.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
@@ -416,7 +417,7 @@ export class MessageMenu {
       reply: make('reply', '', 'Reply'),
       update: make('update', '', 'Ask for update'),
       more: make('more', '⋯', 'More for this message'),
-      keep: make('keep', '', 'Close dossier · it stays in the Dock'),
+      keep: make('keep', '', CLOSE_IN_DOCK),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
     showGlyph(this.buttons.keep, 'close', doc);
@@ -557,7 +558,10 @@ export class MessageMenu {
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no, update } = this.buttons;
     const choice = this.updateChoice?.(item, card);
-    const keep = Boolean(this.keepChoice && this.host.contains(card) && this.keepChoice(item));
+    const keepChoice = this.host.contains(card) && this.keepChoice?.(item);
+    const keep = Boolean(keepChoice);
+    this.buttons.keep.setAttribute('aria-label', keepChoice?.putAway ? PUT_AWAY : CLOSE_IN_DOCK);
+    this.buttons.keep.removeAttribute('title');
     const canUpdate = Boolean(choice);
     if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep) {
       this.barActions = { update: canUpdate, keep };
@@ -828,7 +832,7 @@ export class MessageMenu {
     const item = entry && this.item(entry.dataset.id);
     if (!item) return;
     const card = cardIn(entry);
-    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.();
+    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.act();
     if (name === 'edit') {
       const choice = this.editChoice?.(item, card);
       if (!choice) { this.paintBar(); return; }
@@ -1160,7 +1164,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     bindAction(button, item);
     return button;
   };
-  const palette = label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton,
+  const dossier = label === 'This dossier';
+  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier,
     glyphFor: item => glyphs[items.indexOf(item)], showRename: Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
@@ -1198,6 +1203,14 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     .map(focusTarget).find(Boolean);
   const keys = event => {
     event.stopPropagation();
+    if (dossier && archiveDossierKey(event)) {
+      const archive = buttons.find(button => button.dataset.menuKeys === ARCHIVE_KEYS);
+      if (archive) {
+        event.preventDefault();
+        if (!event.repeat) archive.click();
+      }
+      return;
+    }
     if (foot && (event.key === ' ' || event.key === 'Enter')) {
       // Native button activation can span confirmation. Keep the key held
       // while muted from activating on repeat or on release.
