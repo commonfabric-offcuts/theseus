@@ -1148,6 +1148,11 @@
   color: var(--knowledge-muted);
   font-size: .85rem;
 }
+.wiki-notes-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .wiki-notes-editor {
   max-width: 100%;
   min-width: 0;
