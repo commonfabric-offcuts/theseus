@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { OneDossierQueue } from '../web/one-dossier-workflow.mjs';
+import { OneDossierQueue, OneDossierWorkflow } from '../web/one-dossier-workflow.mjs';
 
 function row(root, { unread = 0, questions = 0, through = 1, kept = false } = {}) {
   return { root_id: root, unread, wait_counts: { questions }, placement: { observed_through: through }, kept };
@@ -35,4 +35,39 @@ test('put-away suppresses already observed unread and remembers skipped question
   undo();
   assert.equal(queue.choose('here', [first, second]).next, first);
   assert.deepEqual(queue.choose('here', [first]).passed, []);
+});
+
+test('put-away clears the last displayed message, advances, and returns via Undo', async () => {
+  const calls = [];
+  let undo;
+  const roots = [row('root', { questions: 1, unread: 18, through: 40 }), row('next', { unread: 1, through: 49 })];
+  const view = {
+    root: 'root',
+    enabled: true,
+    rows: () => roots,
+    lastMessage: () => 'last-loaded-reply',
+    registerWorkflow({ changed }) { this.changed = changed; },
+    preload(root) { calls.push(['preload', root]); },
+    open(root, options) { calls.push(['open', root, options]); this.root = root; },
+    clear() { this.root = null; },
+  };
+  const flow = new OneDossierWorkflow({
+    view, topic: 'here', queue: new OneDossierQueue(),
+    clearNew: async (...args) => { calls.push(['clear', ...args]); return 40; },
+    archive: () => assert.fail('ordinary put-away must not archive'),
+    undo: callback => { undo = callback; },
+    leaving: root => calls.push(['flight', root]),
+    onChange: () => {},
+    failed: assert.fail,
+  });
+  flow.start();
+  view.changed();
+  assert.equal(await flow.putAway(), true);
+  assert.deepEqual(calls, [
+    ['preload', 'next'], ['clear', 'root', 'last-loaded-reply'], ['flight', 'root'], ['open', 'next', undefined],
+  ]);
+  assert.equal(flow.choices().next, null);
+  assert.equal(flow.choices().passed[0].root_id, 'root');
+  undo();
+  assert.equal(view.root, 'root');
 });

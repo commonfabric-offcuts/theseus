@@ -65,6 +65,21 @@ placement and open asks alone. New in other dossiers or after the boundary
 is preserved. The transaction publishes the ordinary private delivery and
 mark changes.
 
+### Single-dossier workflow (1230)
+
+The center and Dock view provide the active root, the newest message displayed
+there, and the full ordered Dock. The workflow registers on the view before
+the initial feed is admitted. The setting control becomes available when
+the view and the workflow are both present.
+
+A swipe right, ⌘→ from the center, or the dossier’s close button puts it away
+through the newest displayed message. Hold ⌘ during a desktop swipe for the
+existing Archive action. The page remembers passed-over questions across
+topic switches until reload. It looks for the next open question first and
+then New, across the full Dock. The caught-up page offers newly arrived
+dossiers for the reader to open. Reply uses the active dossier’s saved reply
+editor, and Dossier uses the regular topic draft.
+
 The exact unmodified LIVE94 public Build is frozen in
 `tests/fixtures/item_731_original_web.{json,tar.gz}`. Native comparisons run it
 on the isolated candidate Core records, then restore every candidate public

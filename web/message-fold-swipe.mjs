@@ -55,7 +55,7 @@ export function finishRailWheel(surface, accept = true, caughtOnly = false) {
   return true;
 }
 
-export function wheelSwipe(surface, event, prepare, accepts = () => true, { release = false, strictVertical = false } = {}) {
+export function wheelSwipe(surface, event, prepare, accepts = () => true, { release = false, strictVertical = false, allowMeta = false } = {}) {
   const doc = surface.ownerDocument;
   const unitX = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientWidth : 1;
   const unitY = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? doc.defaultView.innerHeight : 1;
@@ -67,7 +67,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
     bursts.delete(doc);
     burst = null;
   }
-  if (event.ctrlKey || event.metaKey) {
+  if (event.ctrlKey || (event.metaKey && !allowMeta)) {
     finishRailWheel(surface, false);
     return;
   }
@@ -114,6 +114,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
   if (release && !draws(burst.x)) burst.x = 0;
   burst.y += y;
   if (!burst.act) return;
+  if (allowMeta) burst.drag?.modifier?.(event.metaKey);
   const across = draws(burst.x) && Math.abs(burst.x) > Math.abs(burst.y);
   const ready = across && Math.abs(burst.x) >= (burst.act.threshold ?? ACROSS);
   burst.ready = ready;

@@ -49,6 +49,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { caughtUpDossierPage, OneDossierQueue, OneDossierWorkflow } from './one-dossier-workflow.mjs';
 import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
@@ -4638,6 +4639,126 @@ function paintDossierSourceStatus() {
   }
   for (const line of stale) line.remove();
 }
+let oneDossierQueue, oneDossierOwner;
+
+function registerOneDossierWorkflow(view) {
+  const feed = feedOf(), owner = registry, composer = inline, replies = cardReplies, topicId = topic.id;
+  const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority.authority_epoch]);
+  if (identity !== oneDossierOwner) {
+    oneDossierOwner = identity;
+    oneDossierQueue = new OneDossierQueue();
+  }
+  const target = () => !retired && registry === owner && topic?.id === topicId &&
+    !owner.disposed && !topicUnavailable && !authorityReviewPending();
+  const pendingClears = new Map();
+  const clearNew = async (root, through) => {
+    if (!target()) return null;
+    const authority = owner.runtime.current;
+    const key = JSON.stringify([root, through, authority]);
+    let envelope = pendingClears.get(key);
+    if (!envelope) {
+      envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+        kind: 'stack.clear_new', target: { message_id: root }, expected: { authority },
+        args: { through_message_id: through } };
+      pendingClears.set(key, envelope);
+    }
+    const receipt = await api.command(envelope);
+    if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) pendingClears.delete(key);
+    if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
+        receipt.result?.topic_id !== topicId || receipt.result?.message_id !== root)
+      throw Error(receipt?.error?.message || 'Putting this dossier away was not confirmed. Try again.');
+    if (target()) {
+      attention?.refresh();
+      openDossiers?.invalidate();
+      freshness?.request();
+    }
+    return receipt.result.cleared_new?.through;
+  };
+
+  let replyRoot = null, replyOpening = null, closeControl, caught, caughtKey;
+  function syncReply(root, title) {
+    if (root === replyRoot) return;
+    const previous = replyRoot, opening = replyOpening = {};
+    replyRoot = root;
+    if (previous) {
+      const previousReply = replies.surface(owner.cards.get(previous));
+      if (previousReply?.root.closest('#inline-center-dossier-reply'))
+        void replies.close(previous, { focus: false }).catch(status);
+    }
+    composer.setDossierReply(root && {
+      root,
+      show(host) {
+        const mount = document.createElement('div');
+        host.replaceChildren(mount);
+        void replies.open(root, mount, { focus: false, inlineHost: true, keepOpen: true }).then(p => {
+          if (!p || !target() || view.root !== root || replyOpening !== opening || !mount.isConnected) return;
+          const field = replies.surface(p)?.field;
+          if (!field) return;
+          field.placeholder = `Reply in ${title}…`;
+          field.setAttribute('aria-label', field.placeholder);
+          if (opening.focus === document.activeElement && !host.hidden) field.focus({ preventScroll: true });
+        }).catch(error => { if (target() && view.root === root) status(error); });
+      },
+      focusWhenReady() { opening.focus = document.activeElement; },
+    });
+  }
+
+  const workflow = new OneDossierWorkflow({
+    view, topic: topicId, queue: oneDossierQueue, clearNew,
+    archive: root => target() && feed.archiveSingleDossier(root),
+    undo: restore => feed.remember(() => {
+      if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
+    }),
+    leaving: (root, departure) => {
+      const node = view.flightTarget(root);
+      if (node) feed.archiveShelf()?.fly(departure, root, node, null,
+        { dock: () => target() && view.enabled && view.flightTarget(root) === node, viewport: true });
+    },
+    onChange: choices => {
+      if (!target()) return;
+      const root = view.enabled ? view.root : null;
+      const rows = view.enabled ? view.rows() : [];
+      const title = rows.find(row => row.root_id === root)?.title ?? (root && openDossiers?.titleOf(root)) ?? 'this dossier';
+      syncReply(root, title);
+      const section = root && view.section();
+      if (!section?.contains(closeControl)) {
+        closeControl?.remove();
+        closeControl = null;
+      }
+      if (section && !closeControl) {
+        const close = closeControl = document.createElement('button');
+        close.type = 'button';
+        close.className = 'one-dossier-put-away';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Put this dossier away');
+        close.title = 'Put away ⌘→';
+        close.addEventListener('click', () => {
+          if (view.root === root) void workflow.putAway({ departure: feed.departSingleDossier(section) });
+        });
+        (section.querySelector('.stack-frame-head') ?? section).append(close);
+      }
+      if (!choices || root) {
+        caught?.remove();
+        caught = null;
+        return;
+      }
+      const key = JSON.stringify([topic.title, rows.length, choices.next, choices.passed]);
+      if (key === caughtKey && caught?.isConnected) return;
+      caughtKey = key;
+      const page = caughtUpDossierPage(document, {
+        title: topic.title, count: rows.length, choices,
+        open: id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); },
+      });
+      if (caught?.isConnected) caught.replaceWith(page);
+      else $('messages').insertBefore(page, $('new-message-sheet'));
+      caught = page;
+    },
+    failed: status,
+  });
+  feed.singleDossierWorkflow = workflow;
+  workflow.start();
+}
+
 // The page's reply stacks and what the person does to them, made with the first messages.
 async function readRecordCover(view, args) {
   const paging = views?.dossierPaging, access = listAccessEpoch, sourceViews = views;
@@ -10067,11 +10188,14 @@ async function initialize() {
       presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, timing: beginTiming('send'),
     }),
     pending: (_p, _editor, item) => {
-      if (!pendingSendCard(item.id)?.getClientRects().length) return false;
+      const single = stackFeed?.singleDossierWorkflow?.view;
+      if (!single?.enabled && !pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic') {
         const gesture = readingGesture;
         dossierSends.set(item, (id, current) => {
           if (!current() || readingGesture !== gesture) return;
+          const single = stackFeed?.singleDossierWorkflow?.view;
+          if (single?.enabled) { void single.open(id, { restore: false }); return; }
           const entry = messageEntries.get(id);
           if (!entry || !$('messages').contains(entry)) return;
           revealLanding(cardIn(entry));
