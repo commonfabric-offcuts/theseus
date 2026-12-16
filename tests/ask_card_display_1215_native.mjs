@@ -57,9 +57,8 @@ try {
   const ids = {
     repeated: await post('repeated', repeated, ['', repeated, ...paragraphs].join('\n\n'),
       { options: ['Morning schedule', 'Afternoon schedule'], fallback: 'Morning schedule' }),
-    quoted: await post('quoted', repeated, [`> ${quoted}`, repeated, ...paragraphs].join('\n\n'), { reason: explicit }),
     different: await post('different', different, [distinctOpening, different].join('\n\n'), { reason: explicit }),
-    fallback: await post('fallback', repeated, repeated,
+    fallback: await post('fallback', repeated, [`> ${quoted}`, repeated, ...paragraphs].join('\n\n'),
       { options: ['Morning schedule', 'Afternoon schedule'], fallback: 'Next week' }),
     permission: await post('permission', 'Can we send it?', 'Can we send it?', { reason: permission, goAhead: true }),
     legacyDefault: await post('legacy-default', 'Which day works?', 'Which day works?',
@@ -105,10 +104,10 @@ try {
       if (role === 'asked') {
         assert.equal(await question.locator('.cover-wait-question').innerText(), repeated);
         assert.deepEqual(await question.locator('.cover-choice-message .md-block').allInnerTexts(), paragraphs);
-        const quotedAsk = wait(ids.quoted);
-        assert.equal(await quotedAsk.locator('.cover-wait-question').innerText(), repeated);
-        assert.equal(await quotedAsk.locator('.cover-choice-message .md-quote').innerText(), quoted);
-        assert.doesNotMatch(await quotedAsk.locator('.cover-choice-message').innerText(), /Which schedule should we send\?/u);
+        assert.equal(await literalFallback.locator('.cover-wait-question').innerText(), repeated);
+        const quoteContext = literalFallback.locator('.cover-choice-message');
+        assert.deepEqual(await quoteContext.locator(':scope > .md-block').allInnerTexts(), [quoted, ...paragraphs]);
+        assert.equal(await quoteContext.locator('.md-quote').innerText(), quoted);
         assert.deepEqual(await withReason.locator('.cover-choice-message .md-block').allInnerTexts(), [distinctOpening, different]);
         assert.deepEqual(await withReason.locator(':scope > .cover-wait-question, :scope > .cover-open-answer-reason, :scope > .cover-wait-reply').allInnerTexts(),
           [different, explicit, 'Reply']);
