@@ -13,6 +13,7 @@ const fence = '\x60'.repeat(3);
 const script = 'npm test -- --grep fence';
 const linkedCode = 'npm test';
 const linkedBody = '[`npm test`](/?topic=t1)\n\n[Run `npm test` now](/?topic=t1)';
+const twoChips = '[`npm test` and `npm lint`](/?topic=t1)';
 const block = 'blocks';
 const multiple = 'cd ~/theseus/designer\n./an inbox\n./an watch --once';
 const body = [
@@ -47,7 +48,7 @@ for (const [name, words] of Object.entries({ plain: body, designed: body, own: t
   fixtures[name] = { topic, id: sent.result.message_id };
 }
 await control({ method: 'outcome_reference', operation_id: 'code-copy-notebook', item_id: 'code-copy-notebook',
-  title: 'Notebook code', body: '## Command\n' + body + '\n\n' + linkedBody });
+  title: 'Notebook code', body: '## Command\n' + body + '\n\n' + linkedBody + '\n\n' + twoChips });
 
 const chip = (host, words = script) => host.locator('code.md-code').filter({ hasText: words }).first();
 const cardOf = (p, { id }) => p.locator('#messages .message-card[data-id="' + id + '"]');
@@ -276,6 +277,11 @@ try {
       const notebookCard = notebook.locator('.deck-card:not(.deck-writing)').first();
       await verifyFences(notebook, notebookCard);
       await verifyLinkedCode(notebook, notebookCard, true);
+      const twoCodeLink = notebookCard.getByRole('link', { name: 'npm test and npm lint', exact: true });
+      if (!notebook.phone) await twoCodeLink.hover();
+      const twoControls = twoCodeLink.locator('xpath=following-sibling::*[1]').getByRole('button', { name: 'Copy' });
+      await copy(notebook, twoControls.first(), 'npm test');
+      await copy(notebook, twoControls.last(), 'npm lint');
       await verifyEditing(notebook, notebookCard, script, notebook.locator('.deck-editor'));
       assert.deepEqual(notebook.errors, []);
       await notebook.close();
@@ -313,6 +319,14 @@ try {
         assert.deepEqual(page.errors, []);
         await page.close();
       }
+      const linked = fixtures.linked, linkedReader = await open(context, '/?topic=' + linked.topic + '&message=' + linked.id);
+      const linkedSource = linkedReader.locator('#source-body');
+      await verifyLinkedCode(linkedReader, linkedSource, false);
+      const readOnlyButtons = linkedSource.locator('.linked-code-controls > .inline-code-copy');
+      assert.equal(await readOnlyButtons.first().evaluate(button => getComputedStyle(button).opacity), '0');
+      assert.equal(await readOnlyButtons.first().evaluate(button => button.parentElement.getBoundingClientRect().width), 0);
+      assert.deepEqual(linkedReader.errors, []);
+      await linkedReader.close();
       results.push({ width, look, passed: true });
       console.log(engine, name, 'passed');
     } catch (error) {

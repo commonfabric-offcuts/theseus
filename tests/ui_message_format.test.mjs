@@ -966,19 +966,22 @@ test('a Copy button inside inline code leaves both backticks in the quoted range
 
 test('linked code has Copy outside its link and keeps one atomic source range', () => {
   const href = 'https://example.test/task';
-  const label = '[Run `npm test`](' + href + ')';
+  const label = '[Run `npm test` and `npm lint`](' + href + ')';
   const body = 'Before ' + label + ' after.';
   for (const editableCode of [false, true]) {
     const host = render(body, { copyFences: true, editableCode });
-    const [link] = byTag(host, 'a'), [code] = byClass(link, 'md-code');
+    const [link] = byTag(host, 'a'), codes = byClass(link, 'md-code');
     assert.equal(link.href, href);
-    assert.equal(code.classList.contains('inline-code-click'), !editableCode);
+    assert.deepEqual(texts(codes), ['npm test', 'npm lint']);
+    assert.ok(codes.every(code => code.classList.contains('inline-code-click') === !editableCode));
     assert.equal(byTag(link, 'button').length, 0);
-    const [button] = byClass(host, 'inline-code-copy');
-    assert.equal(button.attributes['aria-label'], 'Copy');
-    assert.equal(link.nextSibling, button.parentNode);
-    const words = code.childNodes[0];
-    assert.equal(body.slice(format.sourcePosition(words, 1), format.sourcePosition(words, 2, true)), label);
+    const buttons = byClass(host, 'inline-code-copy');
+    assert.equal(buttons.length, 2);
+    assert.ok(buttons.every(button => button.attributes['aria-label'] === 'Copy' && button.parentNode === link.nextSibling));
+    for (const code of codes) {
+      const words = code.childNodes[0];
+      assert.equal(body.slice(format.sourcePosition(words, 1), format.sourcePosition(words, 2, true)), label);
+    }
     assert.equal(format.sourcePosition(link.nextSibling, 0), body.indexOf(label) + label.length);
   }
 });

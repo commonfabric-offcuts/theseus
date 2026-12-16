@@ -9,6 +9,14 @@ const COPY = 'M8 8h12v12H8z M16 8V4H4v12h4';
 const DONE = 'M5 12l4 4L19 6';
 const FAILED = 'M12 4v10 M12 18v2';
 
+function chipCaret(doc, code, { clientX, clientY }) {
+  const caret = doc.caretPositionFromPoint?.(clientX, clientY);
+  const range = caret ? null : doc.caretRangeFromPoint?.(clientX, clientY);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  const offset = caret?.offset ?? range?.startOffset;
+  return node?.nodeType === 3 && code.contains(node) ? { node, offset } : null;
+}
+
 function stateOf(doc) {
   let state = documents.get(doc);
   if (state) return state;
@@ -52,8 +60,12 @@ function stateOf(doc) {
     state.dismissAfterTouch = null;
     const button = event.target.closest?.('.fence-copy, .inline-code-copy');
     const code = !button && event.target.closest?.('.inline-code-click');
-    if (event.isPrimary) state.inlinePress = code && event.button === 0
-      ? { code, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
+    if (event.isPrimary) {
+      const linkedMouse = event.pointerType === 'mouse' && code && code.closest('a[href]') &&
+        !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+      state.inlinePress = code && event.button === 0 ? { code, id: event.pointerId, x: event.clientX, y: event.clientY,
+        dragged: false, anchor: linkedMouse ? chipCaret(doc, code, event) : null } : null;
+    }
     // Removing an inline message here would move the words under a finger
     // before the browser selects them on a long press.
     if (!button && !state.feedbackFence?.contains(event.target)) {
@@ -70,7 +82,16 @@ function stateOf(doc) {
   }, true);
   const inlineTravel = event => {
     const press = state.inlinePress;
-    if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press.dragged = true;
+    if (!press || press.id !== event.pointerId || Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 4) return;
+    press.dragged = true;
+    // WebKit may leave a drag from inside an active link unselected.
+    if (!press.anchor?.node.isConnected || event.buttons !== 1) return;
+    const selection = doc.getSelection();
+    if (!selection?.setBaseAndExtent || (!selection.isCollapsed && !press.selecting)) return;
+    const focus = chipCaret(doc, press.code, event);
+    if (!focus) return;
+    press.selecting = true;
+    selection.setBaseAndExtent(press.anchor.node, press.anchor.offset, focus.node, focus.offset);
   };
   add(doc, 'pointermove', inlineTravel, { capture: true, passive: true });
   add(doc, 'pointerup', event => {

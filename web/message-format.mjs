@@ -1243,7 +1243,7 @@ function addFenceCopy(doc, wrap, code, external) {
 
 export function wireCodeWords(host, { doc = host.ownerDocument, editable = false, external = false, designed = false } = {}) {
   const visit = (node, linked = null) => {
-    for (const child of node.childNodes ?? []) {
+    for (const child of [...(node.childNodes ?? [])]) {
       if (child.nodeType !== 1) continue;
       const span = SOURCE.get(child);
       if ((span || linked) && child.classList.contains('md-code')) {
