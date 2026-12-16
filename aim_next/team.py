@@ -291,9 +291,13 @@ WRITE_CANDIDATES = """
     ORDER BY recorded_ms DESC,rowid DESC
 """
 
+HIDDEN_DELIVERY = """d.state IN ('pending','acknowledged','held','cancelled')
+                  AND (m.id IS NULL OR d.answer_id IS NOT NULL OR m.private_to IS NOT NULL OR NOT """ + READABLE + """)"""
 # Hosted provenance names the public topics of each hand. The delivery
 # bounds also fence mixed hands, since provenance by itself omits whispers.
 # Unknown or unreadable origins are deliberately indistinguishable from no turn.
+# For hands without a starting sequence, the earliest hidden delivery is
+# the same for this reader and member across all turns in the lookup.
 VISIBLE_TURN = """
     SELECT h.turn_id, h.handed_ms, h.finished_ms
     FROM hosted_turns h INDEXED BY {index}
@@ -316,10 +320,15 @@ VISIBLE_TURN = """
                 SELECT 1 FROM deliveries d INDEXED BY recipient_deliveries
                 LEFT JOIN messages m ON m.id=d.message_id
                 LEFT JOIN topics t ON t.id=m.topic_id LEFT JOIN workspaces w ON w.id=t.workspace_id
-                WHERE d.recipient_id=:member AND d.seq>coalesce(claim.handed_seq,0)
+                WHERE d.recipient_id=:member AND d.seq>claim.handed_seq
                   AND d.seq<=max(claim.captured_seq,hand.announced_seq)
-                  AND d.state IN ('pending','acknowledged','held','cancelled')
-                  AND (m.id IS NULL OR d.answer_id IS NOT NULL OR m.private_to IS NOT NULL OR NOT """ + READABLE + """)
+                  AND """ + HIDDEN_DELIVERY + """
+            )
+            OR claim.handed_seq IS NULL AND max(claim.captured_seq,hand.announced_seq)>=(
+                SELECT min(d.seq) FROM deliveries d INDEXED BY recipient_deliveries
+                LEFT JOIN messages m ON m.id=d.message_id
+                LEFT JOIN topics t ON t.id=m.topic_id LEFT JOIN workspaces w ON w.id=t.workspace_id
+                WHERE d.recipient_id=:member AND d.seq>0 AND """ + HIDDEN_DELIVERY + """
             )
           )
       )
