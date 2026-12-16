@@ -48,21 +48,31 @@ try {
       const phone = width === 390;
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: phone,
         hasTouch: phone, colorScheme, reducedMotion: 'reduce' });
-      const page = await context.newPage();
       const sample = { key, pageErrors: [], previewRequests: 0 };
       report.cases.push(sample);
-      page.setDefaultTimeout(8000);
-      page.on('pageerror', error => sample.pageErrors.push(error.message));
-      page.on('request', request => {
-        try { if (request.postDataJSON()?.name === 'dossier_wake_audience') sample.previewRequests++; } catch {}
-      });
-      await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+      await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       const press = locator => phone ? locator.tap() : locator.click();
+      let page;
+      const open = async url => {
+        assert.deepEqual(sample.pageErrors, []);
+        const previous = page, opened = await context.newPage();
+        page = opened;
+        // Reopen with the same stored writing. The retiring page's pending
+        // background reads belong to its old document.
+        await previous?.close();
+        opened.setDefaultTimeout(8000);
+        opened.on('pageerror', error => { if (page === opened) sample.pageErrors.push(error.message); });
+        opened.on('request', request => {
+          try { if (request.postDataJSON()?.name === 'dossier_wake_audience') sample.previewRequests++; } catch {}
+        });
+        await opened.goto(url);
+        await opened.locator('body[data-ready=true]').waitFor();
+      };
       try {
-        await page.goto(origin + '/?topic=' + topic);
-        await page.locator('body[data-ready=true]').waitFor();
+        const topicUrl = origin + '/?topic=' + topic;
+        await open(topicUrl);
         await press(page.locator('#new-message'));
-        const field = page.locator('#inline-writing-body');
+        let field = page.locator('#inline-writing-body');
         const chip = page.locator('#inline-who-chip');
         await field.waitFor();
         if (enabled) {
@@ -101,8 +111,8 @@ try {
             await field.fill('@everyone Kept as a draft.');
             const kept = await (await save).json();
             assert.equal(kept.status, 'committed', JSON.stringify(kept));
-            await page.reload();
-            await page.locator('body[data-ready=true]').waitFor();
+            await open(topicUrl);
+            field = page.locator('#inline-writing-body');
             if (!await field.isVisible()) await press(page.locator('#new-message'));
             await page.getByRole('button', { name: /Tell everyone here.*this once/ }).waitFor();
             assert.equal(await field.inputValue(), '@everyone Kept as a draft.');
@@ -134,7 +144,7 @@ try {
             operation_id: 'dossier-participant-' + key, body: 'An agent wrote publicly in the first dossier.',
             post_args: { reply_to: root, reply_without_quote: 'Synthetic dossier membership.' } });
           assert.equal(member.status, 'committed', JSON.stringify(member));
-          await page.goto(origin + '/?topic=' + topic + '&message=' + root);
+          await open(topicUrl + '&message=' + root);
           const reply = page.locator('#reader[open] #writing-body');
           await reply.fill('A reply in the existing dossier.');
           await page.getByRole('button', { name: `To ${longName} · in this dossier` }).waitFor();
@@ -147,7 +157,7 @@ try {
         sample.pass = true;
       } catch (error) {
         sample.error = error.stack;
-        await page.screenshot({ path: join(out, key + '-failure.png') }).catch(() => {});
+        await page?.screenshot({ path: join(out, key + '-failure.png') }).catch(() => {});
       } finally {
         await context.close();
       }
