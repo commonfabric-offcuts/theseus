@@ -309,8 +309,8 @@ try {
           await press(row(id));
           await row(id).and(roster.locator('[data-kept]')).waitFor();
         }
-        await row(shown).click({ modifiers: ['Shift'] });
-        await row(starred).click({ modifiers: ['Meta'] });
+        await row(shown).click({ modifiers: ['Meta', 'Shift'] });
+        await row(starred).press('Space');
         assert.equal(await roster.locator('[aria-selected=true]').count(), 2);
         await row(starred).press('Shift+F10');
         const selected = page.getByRole('menu', { name: '2 dossiers selected', exact: true });

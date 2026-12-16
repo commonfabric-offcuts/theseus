@@ -152,8 +152,10 @@ try {
     await undo(() => page.keyboard.press('Meta+z'), `Took “${trashName}” out of Trash`);
     await row(creek).waitFor();
 
-    await row(creek).click({ modifiers: ['Shift'] });
-    await row(trail).click({ modifiers: ['Meta'] });
+    // The first click sets the range anchor. The next selects only that row.
+    await row(creek).click({ modifiers: ['Meta', 'Shift'] });
+    await row(creek).click({ modifiers: ['Meta', 'Shift'] });
+    await row(trail).press('Space');
     const openBefore = await section.locator('button[data-open-dossier]').evaluateAll(rows =>
       rows.map(button => button.dataset.openDossier));
     const trailAt = openBefore.indexOf(trail.message_id);
