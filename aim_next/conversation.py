@@ -797,12 +797,15 @@ class Conversation:
                               "Recipient %s cannot reply in this topic; nobody was sent this message" % recipient)
             audience.setdefault(recipient, {})["addressed"] = None
         audience.pop(actor, None)
-        if private is None and not internal_notice and not record_only and dossier_wakes.enabled(db, topic["workspace_id"]):
+        dossier = None
+        if private is None and dossier_wakes.enabled(db, topic["workspace_id"]):
+            dossier = dossier_wakes.DossierAudience(db, topic["workspace_id"], parent["id"] if parent else None)
+        if dossier is not None and not internal_notice and not record_only:
             if addressing.broadcasts(authored) and actor not in outside_subscribers and outside_record(db, writer) is None:
                 for recipient in outside_subscribers - set(addressees):
                     audience.pop(recipient, None)
             else:
-                agents, coordinator = dossier_wakes.public_audience(db, actor, topic, parent["id"] if parent else None)
+                agents, coordinator = dossier_wakes.public_audience(db, actor, topic, dossier.people)
                 if not addressees and coordinator is not None:
                     agents.add(coordinator)
                 for recipient in subscribed_agents - agents - set(addressees):
@@ -848,6 +851,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if dossier is not None:
+            dossier.record_post(db, message_id, actor, snapshot["addressees"])
         if design is not None:
             message_design.append(db, message_id, 1, actor, stored_op, design, sent_ms)
         from .message_links import write_message_links

@@ -941,8 +941,9 @@ class MessageEdit:
                 if public_and_released:
                     review_verdict_advance(self, db, actor, topic, message["id"], edited_ms)
                 if asked:
-                    from .dossier_wakes import enabled
-                    if enabled(db, topic["workspace_id"]):
+                    from . import dossier_wakes
+                    if dossier_wakes.enabled(db, topic["workspace_id"]):
+                        dossier_wakes.record_edit(db, topic["workspace_id"], message["id"], asked)
                         version = self._touch_topic(db, topic)
                         topic_affected.append({"kind": "topic", "id": topic["id"], "version": version})
         if asked:

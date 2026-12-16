@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from unittest.mock import patch
 
+from aim_next import Store
 from test_agent_verbs import AgentVerbCase
 
 
@@ -36,8 +38,8 @@ class DossierWakesTest(AgentVerbCase):
                         "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL ORDER BY 1,2",
                         (result["message_id"],))
 
-    def preview(self, parent=None, actor="owner"):
-        return self.store.view(actor, "dossier_wake_audience", {"topic_id": "t1", **({"reply_to": parent} if parent else {})})
+    def preview(self, parent=None, actor="owner", topic="t1"):
+        return self.store.view(actor, "dossier_wake_audience", {"topic_id": topic, **({"reply_to": parent} if parent else {})})
 
     def test_flag_permissions_and_immediate_restore(self):
         self.assertFalse(self.preview(self.root)["enabled"])
@@ -124,6 +126,7 @@ class DossierWakesTest(AgentVerbCase):
 
     def test_public_edit_can_name_an_agent_in_the_dossier(self):
         self.committed(self.setting())
+        self.committed(self.post("Warm this dossier's audience.", self.root))
         topic_args = {"topic_id": "t1"}
         prior = self.store.view("owner", "topic", topic_args)["topic"]["version"]
         self.committed(self.command("message.edit", {"body": "Opening. @agent-a can you check?", "asks": ["agent-a"]},
@@ -133,6 +136,85 @@ class DossierWakesTest(AgentVerbCase):
         self.assertEqual(self.preview(self.root)["agents"], ["agent-a"])
         self.assertEqual(self.delivery_reasons(self.committed(self.post("Next step.", self.root))),
                          [("agent-a", "subscription"), ("other-reader", "subscription")])
+
+    def test_turning_back_on_includes_public_replies_written_while_off(self):
+        self.committed(self.setting())
+        self.committed(self.post("Nobody named.", self.root))
+        self.committed(self.setting(False))
+        self.committed(self.post("While off.", self.root, by="agent-a"))
+        self.committed(self.setting())
+        self.assertEqual(self.preview(self.root)["agents"], ["agent-a"])
+        self.committed(self.post("Now on.", self.root))
+        self.assertEqual(self.preview(self.root)["agents"], ["agent-a"])
+
+    def test_join_split_and_move_update_the_public_audience(self):
+        self.committed(self.setting())
+        self.committed(self.post("Warm the first dossier.", self.root))
+        branch = self.committed(self.post("Separate dossier.", by="agent-a"))["message_id"]
+        self.assertEqual(self.preview(branch)["agents"], ["agent-a"])
+        self.committed(self.command("stack.join", {"into": self.root},
+                                    {"message_id": branch}, {"join_revision": 0}))
+        self.committed(self.post("For our second agent too.", branch, intent="tell", addressees=["agent-b"]))
+        self.assertEqual(self.preview(self.root)["agents"], ["agent-a", "agent-b"])
+        self.committed(self.command("stack.join", {"into": None},
+                                    {"message_id": branch}, {"join_revision": 1}))
+        self.assertEqual(self.preview(self.root)["agents"], [])
+        self.assertEqual(self.preview(branch)["agents"], ["agent-a", "agent-b"])
+
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "destination", "title": "Destination",
+            "participants": [], "body": "", "attachments": [],
+        }, {"opening_id": "move-opening"}, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target={"opening_id": "move-opening"},
+                                    expected={"opening_revision": 1}))
+        self.committed(self.command("stack.move", {"topic_id": "destination"},
+                                    {"message_id": branch}, {"source_topic_id": "t1", "move_revision": 0}))
+        self.assertEqual(self.preview(branch, topic="destination")["agents"], ["agent-a", "agent-b"])
+        move_reply = self.committed(self.post("After the move.", branch, topic="destination"))
+        self.assertEqual(self.delivery_reasons(move_reply), [("agent-a", "dossier"), ("agent-b", "dossier")])
+
+    def test_unsend_takes_a_sole_public_name_out_of_the_audience(self):
+        self.committed(self.setting())
+        self.committed(self.post("Warm without a name.", self.root))
+        name = self.committed(self.post("For the agent.", self.root, intent="tell", addressees=["agent-a"]))
+        self.assertEqual(self.preview(self.root)["agents"], ["agent-a"])
+        self.committed(self.command("message.unsend", target={"message_id": name["message_id"]}))
+        self.assertEqual(self.preview(self.root)["agents"], [])
+
+    def test_repeated_send_does_not_walk_the_dossier_history(self):
+        self.committed(self.setting())
+        original_publish = Store._publish
+        steps = 0
+
+        def count_step():
+            nonlocal steps
+            steps += 1
+            return 0
+
+        def count_publish(store, db, *args, **kwargs):
+            db.set_progress_handler(count_step, 1)
+            try:
+                return original_publish(store, db, *args, **kwargs)
+            finally:
+                db.set_progress_handler(None, 0)
+
+        def send_steps():
+            nonlocal steps
+            steps = 0
+            with patch.object(Store, "_publish", count_publish):
+                self.committed(self.post("Measured public reply.", self.root))
+            return steps
+
+        self.committed(self.post("Public author.", self.root, by="agent-a"))
+        small = min(send_steps(), send_steps())
+        with sqlite3.connect(str(self.path)) as db:
+            db.executemany(
+                "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,operation_id) "
+                "VALUES (?,'t1','agent-a','Earlier reply.','[]','[]','[]',?,?)",
+                [(f"history-{i}", self.root, f"history-op-{i}") for i in range(1000)],
+            )
+        large = min(send_steps(), send_steps())
+        self.assertLess(large, small + 5_000, (small, large))
 
     def test_prepared_broadcast_does_not_resolve_to_an_actor_with_an_alias_name(self):
         self.committed(self.setting())

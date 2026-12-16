@@ -9,6 +9,7 @@ from .stacks import MEMBERS, StackRoots
 
 
 KEY = "dossier_wake.v1:"
+AUDIENCE_KEY = "dossier_wake_audience.v1:"
 SUBSCRIBERS = (
     "SELECT p.actor_id,p.epoch,a.enabled,a.kind,x.value IS NOT NULL AS outside,"
     "json_extract(x.value,'$.revoked_at') AS revoked_at FROM topic_participants p "
@@ -28,22 +29,83 @@ def enabled(db, workspace_id):
     return row is not None and row[0] == 1
 
 
-def public_audience(db, actor, topic, reply_to):
+def _audience_prefix(workspace_id):
+    return AUDIENCE_KEY + _json(workspace_id) + ":"
+
+
+def _saved_audience(db, key):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    return None if row is None else set(json.loads(row[0]))
+
+
+def _save_audience(db, key, people):
+    db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (key, _json(sorted(people))))
+
+
+def _public_history(db, root):
+    return {row[0] for row in db.execute(
+        MEMBERS + " SELECT m.author_id FROM members p CROSS JOIN messages m ON m.id=p.id "
+        "WHERE m.private_to IS NULL "
+        "UNION SELECT named.value FROM members p CROSS JOIN messages m ON m.id=p.id "
+        "CROSS JOIN json_each(m.addressees) named WHERE m.private_to IS NULL "
+        "UNION SELECT d.recipient_id FROM members p CROSS JOIN messages m ON m.id=p.id "
+        "CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery ON d.message_id=m.id "
+        "CROSS JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='addressed' "
+        "WHERE m.private_to IS NULL AND EXISTS(SELECT 1 FROM message_revisions WHERE message_id=m.id) "
+        "AND d.revision=1 AND d.answer_id IS NULL",
+        {"root": root, "actor": ""})}
+
+
+class DossierAudience:
+    """Public names by stable root. A topic move keeps the root and its members."""
+
+    def __init__(self, db, workspace_id, reply_to):
+        self.prefix = _audience_prefix(workspace_id)
+        self.key = None
+        self.saved = None
+        self.people = set()
+        if reply_to is not None:
+            root = StackRoots(db, "").root(reply_to)
+            self.key = self.prefix + root
+            self.saved = _saved_audience(db, self.key)
+            self.people = _public_history(db, root) if self.saved is None else self.saved
+
+    def record_post(self, db, message_id, author, addressees):
+        # The first public send to an older dossier seeds its history. The
+        # remaining sends only add authors and explicitly named recipients.
+        people = self.people | {author} | set(addressees)
+        if people != self.saved:
+            _save_audience(db, self.key or self.prefix + message_id, people)
+
+
+def record_edit(db, workspace_id, message_id, asked):
+    audience = DossierAudience(db, workspace_id, message_id)
+    people = audience.people | set(asked)
+    if people != audience.saved:
+        _save_audience(db, audience.key, people)
+
+
+def public_root(db, workspace_id, message):
+    if message["private_to"] is not None or not enabled(db, workspace_id):
+        return None
+    return StackRoots(db, "").root(message["id"])
+
+
+def refresh_public_dossiers(db, workspace_id, former_root, current_root, changed):
+    """Rebuild only dossiers touched by a join, split or unsend."""
+    if former_root is None:
+        return
+    prefix = _audience_prefix(workspace_id)
+    if current_root != changed:
+        db.execute("DELETE FROM metadata WHERE key=?", (prefix + changed,))
+    for root in {former_root, current_root} - {None}:
+        if root != changed or root == current_root:
+            _save_audience(db, prefix + root, _public_history(db, root))
+
+
+def public_audience(db, actor, topic, people):
     """Eligible public dossier agents and the fallback for an unnamed send."""
-    people = set()
-    if reply_to is not None:
-        root = StackRoots(db, "").root(reply_to)
-        people.update(row[0] for row in db.execute(
-            MEMBERS + " SELECT m.author_id FROM members p CROSS JOIN messages m ON m.id=p.id "
-            "WHERE m.private_to IS NULL "
-            "UNION SELECT named.value FROM members p CROSS JOIN messages m ON m.id=p.id "
-            "CROSS JOIN json_each(m.addressees) named WHERE m.private_to IS NULL "
-            "UNION SELECT d.recipient_id FROM members p CROSS JOIN messages m ON m.id=p.id "
-            "CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery ON d.message_id=m.id "
-            "CROSS JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='addressed' "
-            "WHERE m.private_to IS NULL AND EXISTS(SELECT 1 FROM message_revisions WHERE message_id=m.id) "
-            "AND d.revision=1 AND d.answer_id IS NULL",
-            {"root": root, "actor": ""}))
     coordinator = topic["coordinator_id"]
     candidates = (people | {coordinator}) - {None, actor}
     if not candidates:
@@ -100,6 +162,9 @@ class DossierWakes:
         current = dict(enabled=args["enabled"], at_ms=_now_ms(), by=actor)
         db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (KEY + workspace_id, _json(current)))
+        if not args["enabled"]:
+            prefix = _audience_prefix(workspace_id)
+            db.execute("DELETE FROM metadata WHERE key>=? AND key<?", (prefix, prefix[:-1] + ";"))
         revision = workspace["version"] + 1
         db.execute("UPDATE workspaces SET version=? WHERE id=?", (revision, workspace_id))
         self._outcome_change(db, workspace_id, revision)
@@ -123,7 +188,10 @@ class DossierWakes:
             if parent["private_to"] is not None:
                 reply_to = None
         active = enabled(db, topic["workspace_id"])
-        agents, coordinator = public_audience(db, actor, topic, reply_to) if active else ((), None)
+        agents, coordinator = ((), None)
+        if active:
+            dossier = DossierAudience(db, topic["workspace_id"], reply_to)
+            agents, coordinator = public_audience(db, actor, topic, dossier.people)
         recipients = (set(agents) | named | ({coordinator} if coordinator and not named else set())) - {actor}
         readers = {
             row[0] for row in db.execute(

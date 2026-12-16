@@ -1366,7 +1366,15 @@ class Stacks:
                 # explicit placement. The revision and order fences above still apply.
                 dossier_order.restore_rank(db, actor, topic_id, mid, hide_undo["order"])
                 update_order = False
+        former_root = None
+        if kind == "join":
+            from . import dossier_wakes
+            former_root = dossier_wakes.public_root(db, topic["workspace_id"], message)
         version = self._record_act(db, kind, message, owner, actor, recorded, revision, order=update_order)
+        if former_root is not None:
+            current_root = StackRoots(db, "").root(message["id"])
+            if former_root != current_root:
+                dossier_wakes.refresh_public_dossiers(db, topic["workspace_id"], former_root, current_root, message["id"])
         if kind in ("join", "trash"):
             self._refresh_dossier_tags(db, [message["id"]], actor=actor if kind == "trash" else None, version=version)
         affected = [{"kind": "acts", "id": message["topic_id"], "version": version}]
