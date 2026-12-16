@@ -44,15 +44,15 @@ test('705 1037 Command Up retains reorder-up and Control/Option Right do not arc
   for (const more of [{ metaKey: false, ctrlKey: true }, { altKey: true, metaKey: false }, { defaultPrevented: true }, { isComposing: true }]) f.key(at, more);
   assert.deepEqual(f.acts, []);
 });
-test('1278 Option-Command-Right archives the containing dossier once', () => {
+test('1278 Control-Command-Right archives the containing dossier once', () => {
   const f = fixture();
   const position = { root_id: 'root', below: false, through: null, aside_revision: 1, at: { messages: 2, acts: 1 } };
   for (const item of f.messages.values()) item.stack_position = position;
   f.feed.arrange();
   const at = cardIn(f.feed.entryFor('child'));
   at.getClientRects = () => [{}];
-  assert.equal(f.key(at, { altKey: true }), true);
-  assert.equal(f.key(at, { altKey: true, repeat: true }), true);
+  assert.equal(f.key(at, { ctrlKey: true }), true);
+  assert.equal(f.key(at, { ctrlKey: true, repeat: true }), true);
   assert.deepEqual(f.acts, [['aside', 'root', true]]);
 });
 for (const below of [false, true]) test('705 menu shortcut belongs to Archive only, below='+below, () => {

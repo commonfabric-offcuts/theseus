@@ -119,7 +119,7 @@ try {
           assert.equal(await menu.locator('.palette-retract svg[data-glyph=trash]').count(), Number(mine));
           assert.equal(await menu.locator('button[title]').count(), 0);
           const labels = await menu.locator('button').evaluateAll(nodes => nodes.map(node => node.dataset.menuLabel));
-          const ordered = ['Reply', 'Star for me', 'Copy Link', 'Copy text', 'Floating window', 'Tab', 'Window',
+          const ordered = ['Reply', 'Star for me', 'Copy Link', 'Copy text', ...(phone ? [] : ['Floating window']), 'Tab', 'Window',
             single ? 'Put away · stays in the Dock' : 'Close · stays in the Dock', 'Mark done', 'Archive',
             'Move to Trash', 'File to wiki…', 'Tags…', 'Start a new dossier',
             'Start a topic from this', 'Move dossier to a new topic', 'Move to topic…', 'Split back out…'];
@@ -130,9 +130,10 @@ try {
             prior = next;
           }
           assert.equal(await menu.locator('.palette-keys').count(), Number(!single));
-          assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌥⌘→');
+          assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌃⌘→');
           assert.equal(await menu.locator('[data-menu-key="File to wiki…"] svg[data-glyph=knowledge]').count(), 1);
           assert.equal(await choice('Open in Reader').count(), 0);
+          assert.equal(await choice('Floating window').count(), Number(!phone));
           const geometry = await menu.evaluate(node => ({
             scroll: node.scrollHeight - node.clientHeight, top: node.getBoundingClientRect().top,
             bottom: node.getBoundingClientRect().bottom,
@@ -171,7 +172,7 @@ try {
               activate(choice('Ask for update'))]);
             assert.equal((await refresh.json()).status, 'committed');
             await open(other);
-            const [archived] = await Promise.all([command('stack.aside', other), page.keyboard.press('Alt+Meta+ArrowRight')]);
+            const [archived] = await Promise.all([command('stack.aside', other), page.keyboard.press('Control+Meta+ArrowRight')]);
             assert.equal((await archived.json()).status, 'committed');
             assert.equal(Boolean(archived.request().postDataJSON().args.keep), false);
             result.checks.push('Cover refresh and Archive shortcut');

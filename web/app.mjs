@@ -5165,11 +5165,12 @@ function openCenterDossierMenu(item, anchor, first = [], at = null) {
     if (latest) choices.push({ ...latest, key: 'reply' });
   }
   if (!item.withheld && !item.removal && !item.withdrawal) {
-    const canFloat = messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools') &&
-      (cover || messageWindows.hasDossierWindow(item.id) || messageWindows.canOpenLoadedDossier(item.id));
+    if (messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools')) {
+      const canFloat = cover || messageWindows.hasDossierWindow(item.id) || messageWindows.canOpenLoadedDossier(item.id);
+      choices.push({ key: 'floating-window', label: 'Floating window', glyph: 'openpage', disabled: !canFloat,
+        act: () => messageWindows.openDossierFromDock(item.id, undefined, anchor) });
+    }
     choices.push(
-      { key: 'floating-window', label: 'Floating window', glyph: 'openpage', disabled: !canFloat,
-        act: () => messageWindows?.openDossierFromDock(item.id, undefined, anchor) },
       { key: 'open-tab', label: 'Tab', glyph: 'openpage', act: () => window.open(target.href, '_blank', 'noopener,noreferrer') },
       { key: 'open-window', label: 'Window', glyph: 'openpage', act: () => window.open(target.href, '_blank', 'popup,noopener,noreferrer') },
     );

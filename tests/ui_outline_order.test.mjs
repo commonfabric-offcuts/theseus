@@ -199,7 +199,7 @@ test('each key means one thing in the panes: arrows move, ⌘ arrows open, fold 
   assert.deepEqual(KEY_WORDS.map(([keys]) => keys), ['↑ ↓', 'Return', '⌘→ ⌘←', '⇧⌘→ ⇧⌘←', '→ ←', '⌘Return', 'Option-D · Option-N · Option-S · Option-C · Option-M', '⌘↑ ⌘↓', '⌥-click · ⇧⌥-click', '⌘Z'], 'the legend names every key');
   assert.ok(KEY_WORDS.length >= 5 && KEY_WORDS.every(([keys, words]) => keys && /^[a-z]/.test(words) && !/\b[tw]-[0-9a-f]{6}/.test(words)), 'the legend is plain words');
   // The two legends include shortcuts owned by their individual panes.
-  assert.deepEqual(MESSAGE_KEY_WORDS.map(([keys]) => keys), ['↑ ↓', '⌘↑', '⌘↓', '⌘→', '⇧⌘→', '⌥⌘→', '⌘⌫', '⇧↓', '→', '←', '⇧⌘↑ ⇧⌘↓', 'x', '⌘Z']);
+  assert.deepEqual(MESSAGE_KEY_WORDS.map(([keys]) => keys), ['↑ ↓', '⌘↑', '⌘↓', '⌘→', '⇧⌘→', '⌃⌘→', '⌘⌫', '⇧↓', '→', '←', '⇧⌘↑ ⇧⌘↓', 'x', '⌘Z']);
   assert.equal(new Map(MESSAGE_KEY_WORDS).get('⇧⌘→'), 'mark the dossier done from a focused card or cover');
   assert.deepEqual(DOSSIER_RAIL_KEY_WORDS.map(([keys]) => keys), ['⌘↑ ⌘↓', '⇧↑ ⇧↓', '⌘→', '⌘⌫', '⌘Z']);
   const withCommand = (key, more = {}) => keyAction({ key, metaKey: true, ...more });

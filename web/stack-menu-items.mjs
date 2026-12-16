@@ -3,7 +3,7 @@
 export const STARRED_FOLD_REASON = 'Starred messages stay in view; unstar it to fold.';
 export const CLOSE_IN_DOCK = 'Close · it stays in the Dock';
 export const PUT_AWAY = 'Put away';
-export const ARCHIVE_KEYS = '⌥⌘→';
+export const ARCHIVE_KEYS = '⌃⌘→';
 export const COVER_REQUEST_KEY = 'cover-refresh';
 export function dossierArchiveLabel(below, keepOnArchive) {
   return below ? 'Bring back' : keepOnArchive ? CLOSE_IN_DOCK : 'Archive';
