@@ -347,9 +347,9 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   and End go to the first and last; ↑ from the first outcome lands on the
   heading's pencil. Return opens a topic, opens an outcome's Conversation
   from its balloon, or opens a pencil's title line. Return on an outcome
-  name folds or unfolds its topics, as does a click or tap. The drawer and
-  current page stay in place. A click or tap also keeps the focus ring on
-  the row. ⌘→ opens the focused
+  name opens its page and unfolds its topics, as does a click or tap. On
+  that page, the same action folds or unfolds the topics in place. The phone
+  drawer closes when navigating and stays open for a fold. ⌘→ opens the focused
   outcome (or a focused topic's outcome) and ⌘← folds it, with the keys on its
   row. → opens a folded outcome and shows its topics. The next → lands on its
   balloon, then its topic and folder pencils. On Done (N) or Archived (N)
