@@ -79,7 +79,9 @@ export async function topicCloseFlows({browser,control,facts,result,out,engine,c
      };
     }), value);
     const notice = target => target.locator('#topic-close-notice');
-    await act();
+    await press(page.locator('#topic-menu'));
+    await press(page.getByRole('menuitem', { name: 'Topic settings…', exact: true }));
+    await press(page.locator('#topic-state button[data-state="done"]'));
     await assertOutcome(page);
     const confirmed = await savedNotice(row => row.phase === 'committed');
     await writeLegacyNotice({ ...confirmed, error: 'Sign in with a passkey.' });
