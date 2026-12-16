@@ -143,13 +143,26 @@ try {
         authorAccessible && !geometry.authorTitle && authorFits && geometry.controlsFit;
       const passed = Math.abs(geometry.width - target) <= 1 && geometry.scrollWidth <= geometry.clientWidth &&
         (geometry.widest?.right ?? 0) <= geometry.right + 1 && coverContentFits && feedInk === windowInk;
-      rows.push({ kind: label, theme, target, ...geometry, authorAccessible, feedInk, windowInk, passed });
+      const measurement = { ...geometry, authorAccessible, feedInk, windowInk, passed };
+      // The viewport reader takes one row per kind and width. A cover stays
+      // incomplete until both author measurements have passed at that width.
+      if (kind === 'message') rows.push({ kind, theme, target, ...measurement });
+      else {
+        let cover = rows.find(row => row.kind === kind && row.target === target);
+        if (!cover) {
+          cover = { kind, theme, target };
+          rows.push(cover);
+        }
+        cover[author === shortName ? 'shortAuthor' : 'longAuthor'] = measurement;
+        cover.passed = cover.longAuthor?.passed === true && cover.shortAuthor?.passed === true;
+      }
       console.log(`${passed ? 'PASS' : 'FAIL'} ${label} ${target}px: ${JSON.stringify(geometry)}`);
       await panel.screenshot({ path: join(output, `${label}-${Math.round(target)}-${theme}.png`) });
     }
     await panel.getByRole('button', { name: /^(Close|Bring back) \(Esc\)$/ }).click();
   }
   assert.deepEqual(pageErrors, []);
+  assert.equal(rows.length, 6, 'Each width needs one message and one cover result.');
   assert.ok(rows.every(row => row.passed), 'A pop-out window did not fit its long content.');
 } finally {
   await writeFile(join(output, 'result.json'), JSON.stringify(rows, null, 2) + '\n');
