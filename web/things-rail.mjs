@@ -63,6 +63,7 @@ export const SECTIONS = [
   ['waiting', 'Waiting for…'], ['previews', 'Links'], ['tools', 'Skills and tools'], ['pipeline', 'Pipeline'],
 ];
 const DOCK_SECTION = ['dossiers', 'Dock'];
+const KNOWLEDGE_SECTIONS = [['notebook', 'Pages'], ['images', 'FILES · recent'], ['previews', 'Links']];
 function railImageLabel(resource) {
   return resource?.tags.length ? `Open image in a new tab, tags: ${railTileTagNames(resource.tags)}` : 'Open image in a new tab';
 }
@@ -294,10 +295,10 @@ export class ThingsRail {
     // Thumbnail grids answer their plain arrows before the tree's linear step (1007).
     // The shelf is a sibling of the sections: the whole rail is one cursor
     // owner, including replicas that its own scroller currently hides.
-    this.dossierSelection = new DossierSelection(this.host, () => this.tree, {
+    this.dossierSelection = new DossierSelection(this.host, () => this.knowledgeSelectionTree ?? this.tree, {
       changed: () => this.dossierSetMenu.dismiss(),
       offeredLimit: () => this.handles?.bootstrap?.limits?.dossier_batch_targets,
-      phone: () => this.isOpen() && this.win.matchMedia?.('(max-width: 760px)').matches,
+      phone: () => (this.knowledgeResources || this.isOpen()) && this.win.matchMedia?.('(max-width: 760px)').matches,
       paintPhone: words => {
         if (this.selectionBar.hidden !== !words) this.selectionBar.hidden = !words;
         if (this.selectionCount.textContent !== words) this.selectionCount.textContent = words;
@@ -306,13 +307,7 @@ export class ThingsRail {
     this.dossierSetMenu = new DossierSetMenu({
       host: this.host, selection: this.dossierSelection, handles: () => this.handles, linksMayWrite: () => this.links.mayWrite,
     });
-    this.host.addEventListener('dossier-set-menu', event => {
-      if (!this.dossierSelection.dossierSet && !['notebook', 'images', 'previews'].includes(this.dossierSelection.section)) return;
-      event.preventDefault();
-      this.dossierSetMenu.open(event.target, event.detail.at);
-    });
-    this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
-    this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
+    this.listenForSelection(this.host);
     this.host.addEventListener('pointermove', event => {
       this.dossierSelection.sweep(event, this.handles?.openDossiers?.pointerMovement === event);
     }, true);
@@ -322,7 +317,8 @@ export class ThingsRail {
       if (this.tagShortcut(event)) return;
       if (!this.dossierShortcut(event) && !this.dossierSelection.key(event)) this.gridKey(event);
     }, true);
-    this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(false), syncRows: rows => this.dossierSelection?.sync(rows),
+    this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(false),
+      syncRows: rows => { if (!this.knowledgeResources) this.dossierSelection.sync(rows); },
       fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
@@ -348,6 +344,15 @@ export class ThingsRail {
       if (this.stale && this.shows()) this.reload();
     });
   }
+  listenForSelection(host, signal) {
+    host.addEventListener('dossier-set-menu', event => {
+      if (!this.dossierSelection.section) return;
+      event.preventDefault();
+      this.dossierSetMenu.open(event.target, event.detail.at);
+    }, { signal });
+    host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), { capture: true, signal });
+    host.addEventListener('click', event => this.dossierSelection.click(event), { capture: true, signal });
+  }
   build() {
     const doc = this.doc;
     this.heading = element(doc, 'h2', { id: 'things-heading', textContent: 'In this topic' });
@@ -357,8 +362,9 @@ export class ThingsRail {
     this.selectionCount = element(doc, 'span', { className: 'things-selection-count' });
     const done = element(doc, 'button', { type: 'button', textContent: 'Done', className: 'quiet things-selection-done' });
     done.onclick = () => {
+      const selected = this.knowledgeResources && this.dossierSelection.rowFor([...this.dossierSelection.ids][0]);
       this.dossierSelection.clear();
-      this.closer.focus({ preventScroll: true });
+      (selected || this.closer).focus({ preventScroll: true });
     };
     this.selectionBar = element(doc, 'div', { className: 'things-selection-bar', hidden: true }, this.selectionCount, done);
     this.tagName = element(doc, 'span', { className: 'rail-tag-name' });
@@ -397,18 +403,25 @@ export class ThingsRail {
         disclosure.setAttribute('aria-label', `${details.open ? 'Fold' : 'Open'} ${label}`);
       };
       const part = { details, summary, disclosure, sum, body, drawn: null, paintDisclosure };
+      part.name = name;
+      part.label = label;
+      summary.addEventListener('click', event => {
+        if (this.knowledgeResources?.contains(details) && !event.target.closest?.('button, input')) event.preventDefault();
+      });
       disclosure.onclick = event => {
         if (!plainClick(event)) return;
         event.preventDefault(); event.stopPropagation();
         details.open = !details.open; paintDisclosure();
       };
       disclosure.onkeydown = event => this.sectionKey(event, part);
-      summary.onkeydown = event => { if (keyAction(event) === 'left') this.sectionKey(event, part); };
+      summary.onkeydown = event => {
+        if (!this.knowledgeResources?.contains(details) && keyAction(event) === 'left') this.sectionKey(event, part);
+      };
       paintDisclosure();
       // What the person folds or opens is kept; the rail sets a fold only as its section appears (paint).
       details.addEventListener('toggle', () => {
         paintDisclosure();
-        if (this.folds && !this.handles?.pickedTag?.()) this.folds.set(key, details.open);
+        if (this.folds && !this.knowledgeResources?.contains(details) && !this.handles?.pickedTag?.()) this.folds.set(key, details.open);
         if (key === 'dossiers') this.handles?.openDossiers?.shown();
       });
       holder.append(details);
@@ -603,12 +616,12 @@ export class ThingsRail {
       .filter(row => !open || row.key.startsWith(prefix)).map(row => present.get(row.key)).find(Boolean) ?? heading ?? null;
   }
   // Each section shown, and under an open one what can be pressed in it.
-  treeRows(syncSelection = true) {
+  sectionRows(holder) {
     const rows = [];
     for (const [key, part] of this.sections) {
-      if (part.details.hidden) continue;
+      if (part.details.hidden || !holder.contains(part.details)) continue;
       const summary = part.details.querySelector(':scope > summary');
-      rows.push({ el: summary, level: 1, set: this.holder, key: 'section:' + key, parent: null, expanded: part.details.open });
+      rows.push({ el: summary, level: 1, set: holder, key: 'section:' + key, parent: null, expanded: part.details.open });
       if (!part.details.open) continue;
       for (const el of part.body.querySelectorAll('a[href], button')) {
         if (Object.hasOwn(el.dataset, 'linkMenu')) continue;
@@ -621,6 +634,10 @@ export class ThingsRail {
         rows.push({ el, level: 2, set: part.details, key: `section:${key}|${identity}`, parent: summary });
       }
     }
+    return rows;
+  }
+  treeRows(syncSelection = true) {
+    const rows = this.sectionRows(this.holder);
     const tags = this.host.querySelector('.tag-shelf');
     if (this.drawnOnce && tags && !tags.hidden) {
       tagPanelRows(tags.querySelector('.tag-switches'), rows);
@@ -645,7 +662,7 @@ export class ThingsRail {
         }
       }
     }
-    if (syncSelection) this.dossierSelection?.sync(rows);
+    if (syncSelection && !this.knowledgeResources) this.dossierSelection?.sync(rows);
     return rows;
   }
   act(action, row, rows) {
@@ -674,9 +691,9 @@ export class ThingsRail {
   focus() { return this.tree.focus(); }
   isOpen() { return this.doc.documentElement.hasAttribute('data-things-open'); }
   // Whether the rail is on screen: beside the page, or open as a sheet or panel.
-  shows() { return !this.host.hidden && (this.wide?.matches || this.isOpen()); }
+  shows() { return !this.host.hidden && !this.doc.body?.hasAttribute('data-topic-knowledge') && (this.wide?.matches || this.isOpen()); }
   open() {
-    if (this.host.hidden) return;
+    if (this.host.hidden || this.doc.body?.hasAttribute('data-topic-knowledge')) return;
     this.doc.documentElement.setAttribute('data-things-open', '');
     this.backdrop.hidden = false;
     this.cover(!this.wide?.matches);
@@ -703,11 +720,79 @@ export class ThingsRail {
   // The keys leave the rail (panes.mjs): open over the page, it closes first.
   leave() { this.close(false); }
   control() { return this.doc.getElementById('things-open'); }
+  knowledgeResourceExpansion() {
+    if (!this.knowledgeResources) return [];
+    return KNOWLEDGE_SECTIONS.map(([key]) => key)
+      .filter(key => this.sections.get(key).details.hasAttribute('data-resource-expanded'));
+  }
+  mountKnowledgeResources(host, status, expanded = []) {
+    // A late Links update can repaint the last rail snapshot. The shelves
+    // need their own read before they can show a whole Notebook count.
+    this.serial++;
+    this.lastFound = null;
+    this.knowledgeResources = host;
+    this.knowledgeResourceKeys = new AbortController();
+    const signal = this.knowledgeResourceKeys.signal;
+    this.dossierSelection.moveTo(host);
+    const announcement = element(this.doc, 'span', { className: 'sr-only' });
+    announcement.setAttribute('role', 'status');
+    this.knowledgeSelectionTree = {
+      list: () => this.sectionRows(host).filter(({ el }) => el.getClientRects().length),
+      go: ({ el }) => { el.focus({ preventScroll: true }); revealSelection(el); },
+      say: words => setWords(announcement, words),
+    };
+    this.selectionBarOrigin = this.selectionBar.parentElement;
+    host.before(this.selectionBar);
+    this.listenForSelection(host, signal);
+    host.addEventListener('keydown', event => {
+      if (!this.tagShortcut(event)) this.dossierSelection.key(event);
+    }, { capture: true, signal });
+    for (const [key, label] of KNOWLEDGE_SECTIONS) {
+      const part = this.sections.get(key);
+      part.name.firstChild.textContent = label;
+      part.summary.tabIndex = -1;
+      part.details.open = true;
+      part.details.hidden = true;
+      part.details.toggleAttribute('data-resource-expanded', expanded.includes(key));
+      part.drawn = null;
+      host.append(part.details);
+    }
+    status.append(this.message, this.retry, announcement);
+    this.stale = true;
+    return this.reload('initial');
+  }
+  unmountKnowledgeResources() {
+    if (!this.knowledgeResources) return;
+    this.knowledgeResourceKeys.abort();
+    this.dossierSelection.moveTo(this.host);
+    this.knowledgeSelectionTree = null;
+    this.selectionBarOrigin.append(this.selectionBar);
+    this.selectionBarOrigin = null;
+    this.knowledgeResources = null;
+    this.imageMenus.reset();
+    this.notebookMenus.reset();
+    this.links.close(false);
+    for (const [key] of KNOWLEDGE_SECTIONS) {
+      const part = this.sections.get(key);
+      this.holder.append(part.details);
+      part.name.firstChild.textContent = part.label;
+      part.summary.removeAttribute('tabindex');
+      delete part.details.dataset.resourceExpanded;
+    }
+    this.host.append(this.message, this.retry);
+    this.serial++;
+    this.lastFound = null;
+    this.stale = true;
+    if (!this.handles?.pickedTag?.()) for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
+  }
+  readingVisible() { return this.shows() || this.knowledgeResources?.isConnected; }
   // A run starts: on a topic or a Conversation the rail shows, and the page's
   // header gets the button that opens it where it is not beside the page.
   begin(feed, route = null) {
     this.notebookPage = null;
+    this.unmountKnowledgeResources();
     this.close(false);
+    this.host.toggleAttribute('data-topic-dock', route?.kind === 'topic');
     const shown = feed && route?.kind !== 'workspace';
     this.host.hidden = !shown;
     this.unlisten?.(); this.unlisten = null; this.handles = null;
@@ -754,7 +839,7 @@ export class ThingsRail {
     if (make) this.creators.set('topic', make(details, { kind: 'topic', id: handles.topic.id }));
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.stale = true;
-    if (this.shows()) this.reload();
+    if (this.readingVisible()) this.reload();
   }
   clearPickedTag() {
     const key = this.handles?.pickedTag?.()?.key;
@@ -798,7 +883,7 @@ export class ThingsRail {
   }
   changed(openingTrigger = 'recorded') {
     this.stale = true;
-    if (this.shows() && this.doc.visibilityState === 'visible') this.reload(openingTrigger);
+    if (this.readingVisible() && this.doc.visibilityState === 'visible') this.reload(openingTrigger);
   }
   // The page has read its topic again, or can no longer read it. A topic it
   // can no longer read is hidden at once, as the page hides its messages:
@@ -846,7 +931,7 @@ export class ThingsRail {
     }
     if (this.handles?.workspaceId === workspaceId) this.filesChanged(this.topicId);
   }
-  shown() { if (this.handles && this.stale && this.shows()) this.reload(); }
+  shown() { if (this.handles && this.stale && this.readingVisible()) this.reload(); }
   // Nothing of the topic before stays on screen: every section goes,
   // with its words, until this one's read lands.
   clear() {
@@ -880,7 +965,7 @@ export class ThingsRail {
     const view = (name, args) => {
       const next = tail.then(() => {
         if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
-        const readClass = this.shows() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
+        const readClass = this.readingVisible() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
         return handles.view(name, args, readClass, current, openingTrigger);
       });
       tail = next.catch(() => {});
@@ -889,12 +974,21 @@ export class ThingsRail {
     this.stale = false;
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;
-    const tag = handles.pickedTag?.();
-    const pipeline = settle(tag ? Promise.resolve(null) : this.readPipeline(view, workspace));
+    const tag = this.knowledgeResources ? null : handles.pickedTag?.();
+    if (this.host.getAttribute('data-topic-dock') !== null && !tag && !this.knowledgeResources) {
+      for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
+      this.lastFound = null;
+      this.holder.removeAttribute('aria-busy');
+      this.nothing.hidden = this.message.hidden = this.retry.hidden = true;
+      this.drawnOnce = true;
+      return true;
+    }
+    const pipeline = settle(tag || this.knowledgeResources ? Promise.resolve(null) : this.readPipeline(view, workspace));
     const tools = tag || !readable(topicId) ? settle(Promise.resolve(null))
       : settle(view('topic_tools', { topic_id: topicId }).then(answer => answer.linked.map(tool => ({ ...tool, home: tool.home_workspace_id }))));
     const notebook = !readable(topicId) ? settle(Promise.resolve(null)) :
-      settle(this.readNotebook(view, { kind: 'topic', id: topicId }, this.notebookWant, openingNotebook, tag));
+      settle(this.readNotebook(view, { kind: 'topic', id: topicId },
+        this.knowledgeResources ? Infinity : this.notebookWant, openingNotebook, tag));
     const links = this.links ? settle(readable(topicId) ? this.links.read(handles, view, tag) : Promise.resolve(null)) : settle(Promise.resolve(undefined));
     const places = [this.topicPlace(handles)].filter(place => readable(place.id));
     if (serial !== this.serial || handles !== this.handles) return true;
@@ -910,7 +1004,7 @@ export class ThingsRail {
     this.paint({ topicId, tag, pipeline: pipe.value ?? (pipe.error ? undefined : null), notebook: notes.value === null ? null : notes.value?.items ?? (notes.error ? undefined : []),
       links: linksRead.value ?? (linksRead.error && denied(linksRead.error) ? null : undefined),
       notebookMayWrite: notes.value?.reader_may_write === true, notebookNext: notes.value?.next ?? null,
-      messages, images: tag && found[0]?.error && !denied(found[0].error) ? undefined : images,
+      messages, images: found[0]?.error ? undefined : images,
       imagesNext: found[0]?.value?.imagesNext ?? null,
       tools: toolsRead.value === null ? [] : toolsRead.value ?? (toolsRead.error ? undefined : []) });
     this.drawnOnce = true;
@@ -1097,7 +1191,7 @@ export class ThingsRail {
   // and focus stay where they were. A section takes its kept fold as it
   // appears, and is left as the person has it after that.
   sharedLinksChanged(source) {
-    if (this.shows() && this.handles?.sharedLinks === source && this.lastFound?.topicId === this.topicId) {
+    if (this.readingVisible() && this.handles?.sharedLinks === source && this.lastFound?.topicId === this.topicId) {
       this.paint(this.lastFound);
       this.paintReadStatus();
     }
@@ -1120,7 +1214,9 @@ export class ThingsRail {
     const shown = {
       pipeline: found.pipeline === undefined ? undefined : this.pipelineSection(items, found, nowMs),
       waiting: items ? this.waitingSection(waitingFor({ reader, now: items.now, next: items.next, topic: found.topicId }), nowMs) : null,
-      notebook: found.notebook === undefined ? undefined : this.notebookSection(found.notebook, found),
+      notebook: found.notebook === undefined ? undefined : this.notebookSection(this.knowledgeResources && found.notebook
+        ? [...found.notebook].sort((a, b) => (b.seq ?? Number.MAX_SAFE_INTEGER) - (a.seq ?? Number.MAX_SAFE_INTEGER))
+        : found.notebook, found),
       previews: this.links ? this.links.section(found.tag ? [] : previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
       prs: this.linkSection(prs, nowMs, reader, pr => pr.href, 'Whether each is open or merged is not recorded here.'),
       images: found.images === undefined ? undefined : this.imageSection(found.images, reader, found.imagesNext),
@@ -1142,6 +1238,13 @@ export class ThingsRail {
         section = { sum: '0', key: 'tag-empty:' + found.tag.key,
           node: () => element(this.doc, 'p', { className: 'things-quiet', textContent: noTagMatches(found.tag) }) };
       }
+      const resource = this.knowledgeResources?.contains(part.details);
+      if (resource && !section && section !== undefined && (key !== 'notebook' || found.notebook !== null) &&
+          (key !== 'previews' || found.links !== null)) {
+        const empty = { notebook: 'No pages yet', images: 'No recent files', previews: 'No links yet' };
+        section = { sum: '0', key: 'empty-knowledge:' + key,
+          node: () => element(this.doc, 'p', { className: 'things-quiet', textContent: empty[key] }) };
+      }
       if (section === undefined) {
         any ||= !part.details.hidden && part.drawn !== 'note-none';
         continue;
@@ -1156,12 +1259,13 @@ export class ThingsRail {
       }
       // An empty Notebook kept for its pencil is not something the place refers to.
       if (section.key !== 'note-none') any = true;
-      setWords(part.sum, section.sum);
+      setWords(part.sum, resource ? key === 'images' ? '' : section.sum || '0' : section.sum);
       if (part.drawn !== section.key) {
         part.drawn = section.key;
         part.body.replaceChildren(section.node());
+        if (resource) this.paintResourceMore(key, part);
       }
-      if (appears) part.details.open = Boolean(found.tag) || this.folds.isOpen(key);
+      if (appears) part.details.open = resource || Boolean(found.tag) || this.folds.isOpen(key);
     }
     // More pages and More topics, pressed with the focus on them, hand the focus to the first row they brought once they have gone.
     const brought = this.notebookFrom === null ? null : this.sections.get('notebook').body.querySelectorAll('.things-list a.row')[this.notebookFrom];
@@ -1186,8 +1290,36 @@ export class ThingsRail {
       (row?.querySelector('img.image-thumb:not([hidden])') ?? row)?.focus({ preventScroll: true });
     }
     this.links?.restoreFocus(linkFocus);
+    if (this.knowledgeSelectionTree) this.dossierSelection.sync(this.knowledgeSelectionTree.list());
     if (this.nothing.hidden !== any) this.nothing.hidden = any;
     setWords(this.nothing, 'This topic refers to nothing yet.');
+  }
+  paintResourceMore(key, part) {
+    if (key === 'images') {
+      const empty = part.body.querySelector('.things-quiet');
+      if (empty?.textContent === 'No files yet.') empty.textContent = 'No recent files';
+    }
+    const list = part.body.querySelector('.things-list, .things-thumbs');
+    if (!list || list.childElementCount <= 3) {
+      delete part.details.dataset.resourceExpanded;
+      return;
+    }
+    const more = element(this.doc, 'button', { type: 'button', className: 'things-more knowledge-resource-more' });
+    const label = key === 'images' ? 'More recent files ›' : `All ${part.sum.textContent} ›`;
+    list.id = part.body.id + '-rows';
+    more.setAttribute('aria-controls', list.id);
+    const paint = () => {
+      const expanded = part.details.hasAttribute('data-resource-expanded');
+      more.textContent = expanded ? 'Show fewer' : label;
+      more.setAttribute('aria-expanded', String(expanded));
+    };
+    more.onclick = () => {
+      part.details.toggleAttribute('data-resource-expanded');
+      paint();
+      if (this.dossierSelection.ids.size) this.dossierSelection.sync(this.knowledgeSelectionTree.list());
+    };
+    paint();
+    part.body.append(more);
   }
   pipelineRows({ now, next, builds }, saved = []) {
     const titles = new Map((now.items ?? []).map(item => [item.number, item.title]));
@@ -1261,12 +1393,16 @@ export class ThingsRail {
   notebookSection(items, found) {
     if (!items?.length) {
       // An empty Notebook keeps its heading and New page control.
-      return items && this.creators.get('topic')?.available ? { sum: '', key: 'note-none', node: () => this.doc.createTextNode('') } : null;
+      return items && this.creators.get('topic')?.available && !this.knowledgeResources
+        ? { sum: '', key: 'note-none', node: () => this.doc.createTextNode('') } : null;
     }
     const doc = this.doc, scope = { kind: 'topic', id: found.topicId }, more = found.notebookNext !== null;
     return { sum: `${items.length}${more ? '+' : ''}`, key: JSON.stringify(['note', scope, more, items.map(item => [item.id, item.title, item.revision, item.read_revision, item.draft === true, item.tags])]), node: () => {
       const list = element(doc, 'ul', { className: 'things-list' }, ...items.map(item => {
-        const link = this.placeLink({ ...scope, page: item.id }, this.notebookName(item));
+        const name = this.notebookName(item);
+        const link = this.placeLink({ ...scope, page: item.id }, name);
+        const title = this.knowledgeResources ? element(doc, 'span', { className: 'knowledge-page-title' }, name) : link;
+        if (title !== link) link.replaceChildren(glyph('knowledge', doc, 14), title);
         link.classList.add('ol-page'); link.dataset.pageId = item.id;
         if (this.newNotebookRows?.delete(item.id)) {
           link.classList.add('notebook-row-new');
@@ -1274,9 +1410,8 @@ export class ThingsRail {
         }
         if (item.id === this.notebookPage) link.setAttribute('aria-current', 'page');
         link.pageTarget = { ...scope, page: item.id }; link.notebookScope = scope;
-        paintChanged(link, item, { hoverHints: false });
-        // A page shows its own first words under its title, so it reads as a page rather than a link.
-        const words = openingWords(item.body, this.notebookName(item));
+        paintChanged(title, item, { hoverHints: false });
+        const words = openingWords(item.body, name);
         if (words) link.append(element(doc, 'span', { className: 'things-opening', textContent: words }));
         if (Array.isArray(item.tags)) {
           link.railTagResource = { target: { page_id: item.id, topic_id: found.topicId },
@@ -1352,7 +1487,7 @@ export class ThingsRail {
         const name = attachment.name;
         const link = paintFileTile(doc, element(doc, 'a', {
           href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }),
-        }), { name, kind: 'PDF', words: name.replace(/\.pdf$/i, ''), hoverHint: false });
+        }), { name, kind: this.knowledgeResources ? '' : 'PDF', words: this.knowledgeResources ? name : name.replace(/\.pdf$/i, ''), hoverHint: false });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1374,7 +1509,7 @@ export class ThingsRail {
         const link = paintFileTile(doc, element(doc, 'a', {
           href: routeHref({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
         }),
-          { name, kind: 'FILE', hoverHint: false });
+          { name, kind: this.knowledgeResources ? '' : 'FILE', hoverHint: false });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1392,6 +1527,9 @@ export class ThingsRail {
       paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
         () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
         undefined, { linkModifiers: true, alt: railImageLabel(link.railTagResource) });
+      if (this.knowledgeResources) link.append(element(doc, 'span', {
+        className: 'file-name', textContent: attachment.name ?? 'Image',
+      }));
       return link;
     }));
     const key = JSON.stringify(['img', next, images.map(image =>
