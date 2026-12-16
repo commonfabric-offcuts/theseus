@@ -9,6 +9,7 @@ assert.ok(out);
 const hidden = flags.includes('--hidden');
 const quick = flags.includes('--quick');
 const onlyWidth = Number(flags.find(flag => flag.startsWith('--width='))?.slice('--width='.length));
+const onlyLook = flags.find(flag => flag.startsWith('--look='))?.slice('--look='.length);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
@@ -22,7 +23,7 @@ try {
     [390, 1024, 1440].flatMap(width => ['black', 'paper'].flatMap(look =>
       ['light', 'dark'].map(theme => [width, look, theme])));
   for (const [width, look, colorScheme] of cells) {
-    if (onlyWidth && onlyWidth !== width) continue;
+    if ((onlyWidth && onlyWidth !== width) || (onlyLook && onlyLook !== look)) continue;
     const key = `one-${width}-${look}-${colorScheme}`;
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
@@ -224,8 +225,14 @@ try {
       continue;
     }
     await exposeDock(on);
-    await press(on);
+    const switchResult = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+      response.request().postDataJSON()?.kind === 'dossier_order.set', { timeout: 7000 }).then(response => response.json());
+    switchResult.catch(() => {});
     try {
+      await press(on);
+      const receipt = await switchResult;
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      assert.equal(receipt.result.enabled, true);
       await section(ask.message_id).waitFor({ timeout: 20000 });
     } catch (error) {
       const state = await page.evaluate(() => ({
@@ -234,6 +241,7 @@ try {
         ]),
         center: document.querySelector('#messages [data-center-dossier]')?.dataset.dossier,
         caughtUp: document.querySelector('.one-dossier-caught-up')?.textContent,
+        status: document.querySelector('#app-status')?.textContent,
       }));
       throw new Error(`Could not open the waiting dossier. ${JSON.stringify({ state, errors })}`, { cause: error });
     }
