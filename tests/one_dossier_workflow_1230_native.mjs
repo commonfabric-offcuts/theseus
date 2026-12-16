@@ -187,6 +187,27 @@ try {
     }
     const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
+    receipt.catch(() => {});
+    await page.evaluate(({ root, swiping }) => {
+      let start;
+      const tick = () => {
+        const section = document.querySelector(`#messages [data-center-dossier][data-dossier="${root}"]`);
+        if (section?.getClientRects().length) window.nextDossierMs = performance.now() - start;
+        else if (performance.now() - start < 3000) requestAnimationFrame(tick);
+      };
+      if (swiping) document.addEventListener('wheel', event => {
+        if (event.target.closest('#messages .reply-stack') && event.deltaX < 0) {
+          if (start === undefined) requestAnimationFrame(tick);
+          start = performance.now();
+        }
+      }, { capture: true });
+      else document.addEventListener('click', event => {
+        if (start === undefined && event.target.closest('[data-center-put-away]')) {
+          start = performance.now();
+          requestAnimationFrame(tick);
+        }
+      }, { capture: true });
+    }, { root: nextAtDepth.message_id, swiping: rich });
     const started = performance.now();
     if (rich) await swipeRight(section(ask.message_id).locator(`[data-id="${middle}"] .message-preview`).first());
     else await press(put());
@@ -194,6 +215,8 @@ try {
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
     await section(nextAtDepth.message_id).waitFor();
     const nextMs = performance.now() - started;
+    await page.waitForFunction(() => Number.isFinite(window.nextDossierMs));
+    const centerPaintMs = await page.evaluate(() => window.nextDossierMs);
     assert.equal(cleared.result.message_id, ask.message_id);
     assert.ok(cleared.result.cleared_new.through > 0);
     const anchor = await control({ method: 'agent_view', actor, name: 'topic_messages',
@@ -213,6 +236,7 @@ try {
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.kept-dossier-toast').count(), 0, 'put-away does not show a toast');
+    await page.screenshot({ path: join(out, `${key}-caught.png`), animations: 'disabled' });
     await page.keyboard.press('Meta+z');
     await section(nextAtDepth.message_id).waitFor();
     await press(put());
@@ -270,6 +294,7 @@ try {
         const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Archived' });
         const undo = notice.getByRole('button', { name: 'Undo' });
         await undo.waitFor();
+        await page.screenshot({ path: join(out, `${key}-archive.png`), animations: 'disabled' });
         const restore = page.waitForResponse(response => response.url().endsWith('/api/command') &&
           response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
         restore.catch(() => {});
@@ -295,7 +320,7 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.deepEqual(errors, []);
-    results.push({ key, nextMs, cleared: cleared.result.cleared_new });
+    results.push({ key, nextMs, centerPaintMs, cleared: cleared.result.cleared_new, longDossier: rich });
     await context.close();
   }
   await writeFile(join(out, 'report.json'), JSON.stringify({ engine, browser: browser.version(), results }, null, 2));
