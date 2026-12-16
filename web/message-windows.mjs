@@ -31,8 +31,7 @@ function element(doc, tag, className, words = '') {
 
 export function insideReplyActions(doc, own, { thumb, reply: openReply }) {
   const reply = element(doc, 'button', 'message-window-reply');
-  reply.title = 'Reply';
-  reply.setAttribute('aria-label', reply.title);
+  reply.setAttribute('aria-label', 'Reply');
   reply.append(glyph('reply', doc, 18));
   const footerActions = element(doc, 'div', 'message-window-footer-actions');
   reply.hidden = footerActions.hidden = own;
@@ -439,7 +438,7 @@ export class MessageWindows {
       this.coverTearouts.set(id, dossier);
     }
     const { actions, footer } = index;
-    actions.prepend(this.moreButton(id, index));
+    actions.prepend(this.moreButton(id));
     const history = element(this.doc, 'button', 'message-window-history', 'Earlier replies');
     const { footerActions, thumbs } = this.replyActions(id);
     footer.append(history, footerActions);
@@ -526,14 +525,17 @@ export class MessageWindows {
     return true;
   }
 
-  moreButton(id, index = null) {
+  closeForMenu(anchor) {
+    const key = anchor.closest('.message-window')?.dataset.windowKey;
+    const index = this.windows.get(key);
+    return index && (() => { if (this.windows.get(key) === index) this.close(key); });
+  }
+
+  moreButton(id) {
     const more = element(this.doc, 'button', 'message-window-more', '⋯');
-    more.setAttribute('aria-label', 'More for this message');
+    more.setAttribute('aria-label', 'More for this dossier');
     more.setAttribute('aria-haspopup', 'menu');
-    more.onclick = () => this.more(id, more, index && {
-      folded: index.folded,
-      cover: index.cover?.cover,
-    });
+    more.onclick = () => this.more(id, more);
     return more;
   }
 
@@ -556,8 +558,7 @@ export class MessageWindows {
     title.append(cue, byline, preview, fresh);
     const actions = element(doc, 'div', 'message-window-actions');
     const close = element(doc, 'button', 'message-window-close', '✕');
-    close.title = 'Close (Esc)';
-    close.setAttribute('aria-label', close.title);
+    close.setAttribute('aria-label', 'Close (Esc)');
     actions.append(close);
     const controls = element(doc, 'div', 'message-window-controls');
     const foldCue = element(doc, 'span', 'message-window-fold-cue', '›');
@@ -737,7 +738,7 @@ export class MessageWindows {
       for (const id of saved.tornOut) if (typeof id === 'string' && id !== rootId) this.coverTearouts.set(id, rootId);
     }
     const { actions, body } = index, doc = this.doc;
-    index.more = this.moreButton(rootId, index);
+    index.more = this.moreButton(rootId);
     actions.prepend(index.more);
     this.setupDossierRecord(index, saved);
     const line = element(doc, 'div', 'message-window-reference');
@@ -799,7 +800,7 @@ export class MessageWindows {
     index.star.onclick = () => {
       if (this.current()) this.starMessage(root);
     };
-    index.actions.prepend(index.star, this.moreButton(root, index));
+    index.actions.prepend(index.star, this.moreButton(root));
     if (Array.isArray(saved?.tornOut)) {
       for (const id of saved.tornOut) if (typeof id === 'string' && id !== root) this.coverTearouts.set(id, root);
     }
@@ -862,8 +863,7 @@ export class MessageWindows {
   paintCoverMore(button, rootId) {
     if (!button) return;
     button.disabled = !this.messages().has(rootId);
-    button.title = button.disabled ? 'First message not shown' : 'More for this cover';
-    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-label', button.disabled ? 'First message not shown' : 'More for this cover');
   }
 
   paintCover(index) {
@@ -1429,7 +1429,6 @@ export class MessageWindows {
       const starred = this.messageStarred(item);
       const starLabel = starred ? 'Unstar' : 'Star for me';
       index.star.textContent = starred ? '★' : '☆';
-      index.star.title = starLabel;
       index.star.setAttribute('aria-label', starLabel);
       index.star.setAttribute('aria-pressed', String(starred));
       this.paintDossierNewest(index, index.coverReplies.at(-1));

@@ -42,8 +42,8 @@ and Core refuses new or changed choices for them.
   pipeline, as a sheet from the bottom on a phone), which a right-click on the
   message also opens. The bar is only as wide as its buttons (one taking more
   than half its card, as on a phone, sits flush with the card's end), and never
-  wider than the window less 8px each side. The ⋯ menu also offers Fold and
-  Show full message where available. The bar keeps clear of
+  wider than the window less 8px each side. The ⋯ menu offers Open in Reader
+  and Show full message where available. The bar keeps clear of
   the reply arrow beside the card's time (docs/topic-reading.md): where it
   would, it sits above that line, or below it at the window's top. ↑ and ↓
   move the light; Tab onto a message lights it, and Tab again goes through

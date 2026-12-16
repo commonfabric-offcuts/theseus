@@ -16,7 +16,7 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
 ]) };
 
 const open = { label: 'Open in', glyph: 'layout', choices: new Map([
-  ['floating-window', '⧉'], ['open-tab', 'Tab'], ['open-window', 'Window'],
+  ['floating-window', '⧉'], ['open-tab', 'Tab'], ['open-window', 'Window'], ['open-reader', 'Reader'],
 ]) };
 
 function groupRows(rows, families) {
@@ -29,6 +29,24 @@ function groupRows(rows, families) {
     const entries = [...group.choices.keys()].flatMap(choice => rows.filter(row => keyOf(row) === choice));
     return [{ group, entries }];
   });
+}
+
+// A card and a dossier share the arrangement, but never the scope of an act.
+// Only the joined message itself has a direct split. The picker is a dossier act.
+export function cardPaletteParts(items) {
+  const byKey = new Map(items.map(item => [keyOf(item), item]));
+  const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
+  return {
+    leading: pick(['reply']),
+    retract: byKey.get('retract-message'),
+    marks: pick(['star', 'Mark unread', 'Mark read', 'Ask for update', 'Edit', 'Copy Link', 'Copy text']),
+    sections: [
+      groupRows(pick(['open-reader']), [open]),
+      groupRows(pick(['File to wiki…', ...quote.choices.keys(), 'split']), [quote]),
+      pick(['Show full message', 'Discarded reply drafts', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
+    ],
+    keys: [], link: null, danger: [],
+  };
 }
 
 function dossierPaletteParts(items, showRename) {
@@ -74,14 +92,17 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
     rows: groupRows(rows, [quote, move])};
 }
 
-export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false}) {
-  const parts=dossier?dossierPaletteParts(items,showRename):messagePaletteParts(items,{showRename}),element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
+export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false}) {
+  const arranged = dossier || card;
+  const parts = card ? cardPaletteParts(items) : dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(items, { showRename });
+  const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
     button.setAttribute('aria-label',item.label);
-    if(item.description)button.setAttribute('aria-description',item.description);
-    if (dossier) button.removeAttribute('title');
+    const description = item.description || (arranged && item.tooltip);
+    if (description) button.setAttribute('aria-description', description);
+    if (arranged || ['split', 'split-sources'].includes(keyOf(item))) button.removeAttribute('title');
     else button.title=item.tooltip??item.label;
     return button;
   };
@@ -89,7 +110,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
     const button=buttonFor(item),on=pressed.has(item.label),name=item.label+(item.keys?' '+item.keys:'');
     button.classList.add('palette-icon');
-    if (!dossier || ['star', 'Mark read', 'Mark unread'].includes(keyOf(item))) {
+    if (!arranged || ['star', 'Mark read', 'Mark unread'].includes(keyOf(item))) {
       button.setAttribute('role','menuitemcheckbox');
       button.setAttribute('aria-pressed',String(on));button.setAttribute('aria-checked',String(on));
     }
@@ -97,7 +118,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       button.classList.add('palette-link');
       button.setAttribute('aria-label', 'Copy link');
     } else button.setAttribute('aria-label',name);
-    if (!dossier) button.title=name;
+    if (!arranged) button.title=name;
     button.replaceChildren(glyphFor(item));return button;
   });
   marksRow.append(...markButtons);const linkButtons=[];
@@ -109,7 +130,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   const rowButtons=[],rows=element('div','palette-rows');
   for (const section of parts.sections ?? [parts.rows]) {
     if (!section.length) continue;
-    if (dossier && (rows.children.length || marksRow.children.length)) rows.append(separator());
+    if (arranged && (rows.children.length || marksRow.children.length)) rows.append(separator());
     for (const entry of section) {
       if (!entry.group) {
         const button = buttonFor(entry);
@@ -144,7 +165,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     foot.append(span);
   }
   root.classList.add('menu-palette');
-  root.classList.toggle('dossier-palette', dossier);
+  root.classList.toggle('dossier-palette', arranged);
   const leadingButtons=parts.leading.map(buttonFor);
   if (parts.retract) {
     const retract = buttonFor(parts.retract);
@@ -153,12 +174,12 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     leadingButtons.push(retract);
   }
   if(leadingButtons.length){
-    const overflow=element('div',dossier?'palette-reply-row':'palette-rows');
+    const overflow=element('div',arranged?'palette-reply-row':'palette-rows');
     overflow.append(...leadingButtons);
     root.append(overflow,separator());
   }
   if(markButtons.length||linkButtons.length)root.append(marksRow);
-  if(rowButtons.length){if(root.children.length && !dossier)root.append(separator());root.append(rows);}
+  if(rowButtons.length){if(root.children.length && !arranged)root.append(separator());root.append(rows);}
   if(dangerButtons.length){if(root.children.length)root.append(separator());root.append(...dangerButtons);}
   if(keyButtons.length){if(root.children.length)root.append(separator());root.append(foot);}
   const buttons=[...leadingButtons,...markButtons,...linkButtons,...rowButtons,...dangerButtons,...keyButtons];

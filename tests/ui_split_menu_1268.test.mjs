@@ -13,7 +13,7 @@ for (const phone of [false, true]) test(`1268 header and reply menu reach unload
 
 function fixture({ state = 'unloaded', loaded = false } = {}) {
   const r = renderer799('reader'), position = { root_id: 'destination', name: { text: 'Destination' }, name_revision: 1,
-    placed: 8, place_revision: 2, cover: { stands: 'Kept destination cover' }, through: state === 'archive' ? 4 : null,
+    joined_source_id: 'source', placed: 8, place_revision: 2, cover: { stands: 'Kept destination cover' }, through: state === 'archive' ? 4 : null,
     below: state === 'archive', at: { acts: 8, messages: 4 } };
   const destination = { id: 'destination', seq: 1, topic_id: 'topic', author_id: 'reader', acts: {}, stack_position: position };
   const source = { id: 'source', seq: 2, topic_id: 'topic', author_id: 'reader', body: 'Source words',
@@ -104,4 +104,20 @@ test('1268 missing feed/Reader context does not add the discovery action', () =>
     const menu = stackMenuItems({ ...flags, splitSources: true }, () => {});
     assert.ok(!menu.first.some(item => item.key === 'split-sources'));
   }
+});
+
+test('1279 direct split checks the message act, including a torn-out source without a feed entry', async () => {
+  const f = fixture();
+  const actions = item => f.feed.menuItems(item, { messageOnly: true }).first;
+  const keys = item => actions(item).map(action => action.key);
+  assert.deepEqual(keys(f.source), ['star', 'split']);
+  assert.deepEqual(keys(f.messages.get('reply')), ['star']);
+  assert.deepEqual(keys({ ...f.source, withheld: true }), ['star']);
+  assert.deepEqual(keys({ ...f.source, removal: { kind: 'retracted' } }), ['star']);
+  f.feed.pending.set('source', [{ joined: null }]);
+  assert.deepEqual(keys(f.source), ['star']);
+  f.feed.pending.delete('source');
+  actions(f.source).find(action => action.key === 'split').act();
+  await f.feed.chain;
+  assert.deepEqual(f.calls.map(call => [call.kind, call.target.message_id, call.args.into]), [['stack.join', 'source', null]]);
 });

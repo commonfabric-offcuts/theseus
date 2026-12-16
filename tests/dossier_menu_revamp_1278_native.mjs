@@ -125,7 +125,8 @@ try {
           const ordered = ['Reply', 'Star for me', 'Copy Link', 'Copy text', ...(phone ? [] : ['Floating window']), 'Tab', 'Window',
             single ? 'Put away · stays in the Dock' : 'Close · stays in the Dock', 'Mark done', 'Archive',
             'Move to Trash', 'File to wiki…', 'Tags…', 'Start a new dossier',
-            'Start a topic from this', 'Move dossier to a new topic', 'Move to topic…', 'Split back out…'];
+            'Start a topic from this', 'Move dossier to a new topic', 'Move to topic…'];
+          assert.ok(!labels.includes('Split back out…'), 'a reply by itself is not a join');
           let prior = -1;
           for (const label of ordered) {
             const next = labels.indexOf(label);

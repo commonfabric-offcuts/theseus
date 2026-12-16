@@ -96,7 +96,7 @@ try {
       assert.equal(reads.slice(startReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
 
       const more = popup.locator('.message-window-actions > .message-window-more');
-      const coverMenu = page.getByRole('menu', { name: 'This cover' });
+      const coverMenu = page.getByRole('menu', { name: 'This dossier' });
       const otherCard = page.locator(`#messages .message-card[data-id="${other}"]`);
       await more.click();
       await coverMenu.waitFor();

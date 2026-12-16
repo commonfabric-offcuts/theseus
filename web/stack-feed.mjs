@@ -2768,11 +2768,13 @@ export class StackFeed {
   // same and each item's glyph (glyphs.mjs, items 602 and 601); on a phone,
   // the stack's moves and joins sit behind "Move or join…".
   // first: what the message offers; last: its stack's moves and joins.
-  menuItems(item, { phone = false, single = false, more = () => {}, reader = false, readerView = null, at = null, sourceAnchor = null, rename = act => act() } = {}) {
-    const entry = this.entryFor(item.id), found = entry && stackOf(this.list, entry);
+  menuItems(item, { phone = false, single = false, messageOnly = false, more = () => {}, reader = false, readerView = null, at = null, sourceAnchor = null, rename = act => act() } = {}) {
+    // A card can be torn out or shown under a supplemental opening. Its own
+    // star and join are still authoritative even without a rendered stack.
+    const entry = !messageOnly && this.entryFor(item.id), found = entry && stackOf(this.list, entry);
     const stack = found?.stack, level = stack && levelOf(this.state, stack.id), position = stack && positionOf(stack);
     const line = () => at ?? lineOf(this.entryFor(item.id) && cardIn(this.entryFor(item.id)));
-    const dossierStarred = found?.head && positionOf(stack)?.starred?.length > 0;
+    const dossierStarred = found?.head && position?.starred?.length > 0;
     const acts = this.actsOf(item.id, item);
     const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id));
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
@@ -2783,8 +2785,12 @@ export class StackFeed {
       head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
       asideDone: position?.aside_done, trashed: position?.trashed,
       hasRecord: Boolean(stack && hasDossierRecord(this.state, stack)),
-      found: Boolean(found), reader, phone, single, open: level === 'open', joined: stack?.joins.has(item.id), placed: stack?.placed != null,
-      splitSources: Boolean(found && this.readNamed),
+      found: Boolean(found), reader, phone, single, messageOnly, open: level === 'open', placed: stack?.placed != null,
+      joined: messageOnly ? !item.withheld && !item.removal && acts.joined?.into : stack?.joins.has(item.id),
+      // The position also sees older sources. The loaded map reflects a local
+      // join immediately, before its refreshed position arrives.
+      splitSources: Boolean(this.readNamed && (position?.joined_source_id || stack?.joins.size &&
+        stack.replies.some(row => stack.joins.has(row.id) && !row.withheld && !row.removal))),
       undo: this.undos.length > 0, foldable: stack && foldStep({ level }, 'fold'), openable: stack && foldStep({ level }, 'open'),
       cover: found?.head && firstCoverMenuItem(this.list.ownerDocument, stack) }, (key, value) => {
       if (key === 'star') return dossierStarred ? this.unstarDossier(item, stack) : this.star(item);
