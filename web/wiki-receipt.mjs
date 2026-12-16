@@ -14,7 +14,7 @@ export async function wikiReceipt(send, request) {
         words = 'The wiki changed while you were editing. Your words are still here; press Save again.';
       }
     }
-    throw Object.assign(Error(words), { recorded: true, code });
+    throw Object.assign(Error(words), { recorded: true, code, refusal: receipt.error?.details });
   }
   throw Error(receipt.error?.message ?? 'The change could not be confirmed. Retry to check the same change.');
 }

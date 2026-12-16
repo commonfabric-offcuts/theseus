@@ -52,6 +52,7 @@ COMMANDS = {
     "knowledge.page_picture_decide": "_command_knowledge_page_picture_decide",
     "knowledge.page_picture_undo": "_command_knowledge_page_picture_undo",
     "knowledge.task_add": "_command_knowledge_task_add",
+    "knowledge.field_add": "_command_knowledge_field_add",
     "knowledge.task_done_set": "_command_knowledge_task_done_set",
     "knowledge.place": "_command_knowledge_place",
     "wiki.create": "_command_wiki_create",
@@ -323,7 +324,7 @@ for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.w
              "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
              "knowledge.dismiss_wiki_suggestion", "knowledge.undo_wiki_suggestion_dismiss",
-             "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
+             "knowledge.research_agent", "knowledge.task_add", "knowledge.field_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
 for kind in ("knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done"):
     EXPECTED[kind] = {"page_revision"}

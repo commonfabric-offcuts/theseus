@@ -163,7 +163,7 @@ try {
     if (phone) await disputed.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, `${look}-${width}-disputed.png`), animations: 'disabled' });
     await press(frame.getByRole('button', { name: 'Fields', exact: true }));
-    await frame.locator('.wiki-section-fields [data-wiki-validation=disputed]').waitFor();
+    await frame.locator('.wiki-section-fields [data-status=disputed]').waitFor();
 
     await press(frame.getByRole('tab', { name: 'Offers', exact: true }));
     await press(frame.getByRole('button', { name: 'More inline proposals', exact: true }));
