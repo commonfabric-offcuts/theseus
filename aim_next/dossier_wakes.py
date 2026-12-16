@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .contract import LIMITS, READABLE, Refusal, _identifier, _json
+from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .outside_agents import PREFIX as OUTSIDE_PREFIX
 from .stacks import MEMBERS, StackRoots
@@ -33,7 +33,8 @@ def enabled(db, workspace_id):
 def team_revision(db, workspace_id):
     """An opaque key for composer scopes which don't watch this outcome's team."""
     rows = db.execute(
-        "SELECT a.id,a.enabled,json_extract(x.value,'$.revoked_at') FROM workspace_members w "
+        "SELECT a.id,a.enabled,a.name," + ACTOR_SEAT_ENDED + ",json_extract(x.value,'$.revoked_at') "
+        "FROM workspace_members w "
         "JOIN actors a ON a.id=w.actor_id LEFT JOIN metadata x ON x.key=?||a.id "
         "WHERE w.workspace_id=? ORDER BY a.id",
         (OUTSIDE_PREFIX, workspace_id))

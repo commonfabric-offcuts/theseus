@@ -1255,10 +1255,13 @@ class Conversation:
         topic = dict(whispers.redact_topic(db, actor, topic), archived=bool(topic["archived"]), waiting_on=waiting_on, asks=asks, work=work_by_topic(db, waits, actor)[topic["id"]],
                      reader_may_say=self._may_say(db, topic, actor), build=topic["id"] in self._build_topics(db, topic["workspace_id"]))
         topic["dossier_wake"] = dossier_wakes.enabled(db, topic["workspace_id"])
-        if topic["dossier_wake"]:
+        if topic["dossier_wake"] and self._outside_access is None:
             _, fallback = dossier_wakes.public_audience(db, actor, topic, set())
             topic["dossier_wake_coordinator"] = fallback
-            topic["dossier_wake_team"] = dossier_wakes.team_revision(db, topic["workspace_id"])
+            if actor == topic["owner_id"] or db.execute(
+                    "SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?",
+                    (topic["workspace_id"], actor)).fetchone():
+                topic["dossier_wake_team"] = dossier_wakes.team_revision(db, topic["workspace_id"])
         retired_revision = self._retired_label_revision(db, topic)
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision

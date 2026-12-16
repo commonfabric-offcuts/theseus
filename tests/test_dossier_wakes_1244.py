@@ -165,6 +165,13 @@ class DossierWakesTest(AgentVerbCase):
         self.assertEqual(before["version"], after["version"])
         self.assertNotEqual(before["dossier_wake_team"], after["dossier_wake_team"])
 
+    def test_topic_only_reader_does_not_get_the_team_fingerprint(self):
+        self.committed(self.setting())
+        self.team("other-reader", False)
+        topic = self.store.view("other-reader", "topic", {"topic_id": "t1"})["topic"]
+        self.assertTrue(topic["dossier_wake"])
+        self.assertNotIn("dossier_wake_team", topic)
+
     def test_join_split_and_move_update_the_public_audience(self):
         self.committed(self.setting())
         self.committed(self.post("Warm the first dossier.", self.root))
