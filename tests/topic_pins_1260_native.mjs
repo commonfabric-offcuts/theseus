@@ -88,7 +88,7 @@ try {
       const { authority_id, authority_epoch } = authority;
       const command = async (kind, target, args, expected = {}) => {
         const reply = await page.request.post(facts.origin + '/api/command', {
-          headers: { Authorization: 'Bearer ' + facts.token },
+          headers: { Authorization: 'Bearer ' + facts.token, Origin: facts.origin },
           data: { v: 1, operation_id: kind + '-' + Math.random(), instance_id: facts.instance_id, kind, target, args,
                   expected: { authority: { authority_id, authority_epoch }, ...expected } },
         });
