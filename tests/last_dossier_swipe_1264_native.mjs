@@ -73,6 +73,7 @@ try {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
       const page = await context.newPage();
       page.setDefaultTimeout(5500);
+      page.setDefaultNavigationTimeout(20000);
       const errors = [];
       const dockRead = Promise.withResolvers();
       page.on('pageerror', error => errors.push(error.message));
@@ -135,6 +136,14 @@ try {
         if (state === 'ask' && !archived) await caught.getByText('One question still waits for you.').waitFor();
         await page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
         if (archived) {
+          if (state === 'ask') {
+            // Let this Archive stand while the Dock catches up. The other
+            // archive cases exercise Undo while the read is still held.
+            dockRead.resolve();
+            await row.waitFor({ state: 'hidden' });
+            await caught.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
+            await page.screenshot({ path: join(out, name + '-dock-settled.png'), animations: 'disabled' });
+          }
           const restore = waitForAct('stack.aside');
           await page.getByRole('button', { name: 'Undo', exact: true }).click();
           const undone = await restore;

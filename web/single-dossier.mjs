@@ -4,10 +4,33 @@ export function dossierOrderPreference(value) {
   return { enabled: value.enabled, revision: value.revision };
 }
 
+function currentDockRow(row, record) {
+  const { placement } = row;
+  const { stack_position: position, acts } = record ?? {};
+  if (!placement || position?.root_id !== row.root_id) return row;
+  // The feed can know the confirmed Archive or Undo before the Dock does.
+  // A committed act survives even if the follow-up position read failed.
+  const fromAct = acts?.aside_revision > position.aside_revision;
+  const observed = fromAct ? acts : position;
+  if (!(observed.aside_revision > placement.aside_revision)) return row;
+  const below = fromAct ? acts.aside !== null : position.below;
+  if (!below) {
+    const { kept, ...reopened } = row;
+    return kept ? reopened : row;
+  }
+  const through = fromAct ? acts.aside : position.at?.messages;
+  const latest = fromAct ? Math.max(placement.observed_through, position.at?.messages ?? 0)
+    : placement.observed_through;
+  if (!Number.isSafeInteger(through) || !(through >= latest)) return row;
+  if (!observed.aside_done?.ask_id && (observed.aside_keep || position.starred?.length))
+    return row.kept ? row : { ...row, kept: true };
+  return null;
+}
+
 // The view remains behind the workflow registration until the whole switch ships.
 export class SingleDossierView {
-  constructor({ dock, preference, paint, open, preload, position, section, dossierPosition = () => null }) {
-    Object.assign(this, { dock, paint, open, preload, position, section, dossierPosition });
+  constructor({ dock, preference, paint, open, preload, position, section, dossierRecord = () => null }) {
+    Object.assign(this, { dock, paint, open, preload, position, section, dossierRecord });
     this.preference = dossierOrderPreference(preference);
     this.root = null;
     this.positions = new Map();
@@ -39,15 +62,8 @@ export class SingleDossierView {
   rows() {
     const rows = [];
     for (const row of this.dock.fullRows()) {
-      const { root_id: root, placement } = row;
-      const position = this.dossierPosition(root);
-      // The feed learns the confirmed position before the Dock read returns.
-      // Keep a newer Dock placement or a row that already knows of a later reply.
-      if (!placement || position?.root_id !== root || !position.below ||
-          position.aside_revision <= placement.aside_revision ||
-          position.at.messages < placement.observed_through) rows.push(row);
-      else if (!position.aside_done?.ask_id && (position.aside_keep || position.starred?.length))
-        rows.push({ ...row, kept: true });
+      const current = currentDockRow(row, this.dossierRecord(row.root_id));
+      if (current) rows.push(current);
     }
     return rows;
   }

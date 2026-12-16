@@ -72,7 +72,7 @@ test('center choices respect the last confirmed archive even while the Dock read
     ['arrived', { ...basePosition, root_id: 'arrived' }],
   ]);
   const view = new SingleDossierView({
-    dock: { fullRows: () => [row, newer] }, dossierPosition: root => positions.get(root),
+    dock: { fullRows: () => [row, newer] }, dossierRecord: root => ({ stack_position: positions.get(root) }),
   });
   assert.deepEqual(view.rows(), [newer], 'a newer Dock placement remains eligible');
   positions.set('first', { ...positions.get('first'), starred: ['first'] });
@@ -81,4 +81,31 @@ test('center choices respect the last confirmed archive even while the Dock read
   assert.deepEqual(view.rows(), [row, newer], 'undo restores the dossier before the next Dock read');
   positions.set('arrived', { ...positions.get('arrived'), aside_revision: 3 });
   assert.deepEqual(view.rows(), [row, newer], 'a Dock row with a later message remains eligible');
+});
+
+test('Undo reopens a starred dossier while the Dock still says it is kept', () => {
+  const row = { root_id: 'first', kept: true, unread: 1, placement: { aside_revision: 1, observed_through: 5 } };
+  const position = { root_id: 'first', below: true, aside_revision: 1, at: { messages: 5 }, starred: ['first'] };
+  const record = { stack_position: position, acts: { aside: null, aside_revision: 2 } };
+  const view = new SingleDossierView({ dock: { fullRows: () => [row] }, dossierRecord: () => record });
+  const [open] = view.rows();
+  assert.equal(open.kept, undefined, 'the Undo receipt outranks the stale kept bit');
+  record.stack_position = { ...position, aside_revision: 2, below: false };
+  assert.deepEqual(view.rows(), [open], 'the position read confirms the same reopened projection');
+  assert.equal(row.kept, true, 'the original Dock row remains intact');
+});
+
+test('a committed Archive covers a stale Dock row even if the position refresh failed', () => {
+  const row = { root_id: 'first', unread: 1, placement: { aside_revision: 0, observed_through: 5 } };
+  const position = { root_id: 'first', below: false, aside_revision: 0, at: { messages: 5 } };
+  const record = { stack_position: position, acts: { aside: 5, aside_revision: 1 } };
+  const view = new SingleDossierView({ dock: { fullRows: () => [row] }, dossierRecord: () => record });
+  assert.deepEqual(view.rows(), []);
+  row.placement.observed_through = 6;
+  assert.deepEqual(view.rows(), [row], 'a later reply in the Dock stays eligible');
+  row.placement.observed_through = 5;
+  record.stack_position = { ...position, at: { messages: 6 } };
+  assert.deepEqual(view.rows(), [row], 'later feed knowledge outranks the archive boundary');
+  record.stack_position = { ...position, below: true, aside_revision: 1, at: {} };
+  assert.deepEqual(view.rows(), [row], 'a position without an observed boundary cannot hide the row');
 });
