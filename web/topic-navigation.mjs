@@ -678,12 +678,9 @@ export class TopicRail {
           title.append(more);
         }
       } else link.textContent = item.title;
-      paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
-      // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
-      const seen = link.title;
+      paintMarks(link, item, this.reader, this.nameOf, showWaitBadge, { hoverHints: false });
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
-      link.title = [alias ?? item.title, seen, aliasesTruncated ? 'Also in more folders than the rail lists.' : ''].filter(Boolean).join(' · ');
     }
     if (this.selectTopic) link.draggable = hasPlacement(item);
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
@@ -1029,15 +1026,16 @@ export const landsOnUnread = (target, event = null) => Boolean(target?.closest?.
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
 export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state[data-lands]'));
 export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
-export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
+export function paintMarks(host, item, reader, nameOf, showWaitBadge = false, { hoverHints = true } = {}) {
   const count = paintUnread(host, item);
   if (count) {
-    count.dataset.lands = 'unread'; count.title = UNREAD_TIP;
+    count.dataset.lands = 'unread';
+    if (hoverHints) count.title = UNREAD_TIP;
     const keys = document.createElement('span'); keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message'; host.append(keys);
   }
-  paintState(host, item, reader, nameOf, showWaitBadge);
-  paintWork(host, item, reader, nameOf);
+  paintState(host, item, reader, nameOf, showWaitBadge, hoverHints);
+  paintWork(host, item, reader, nameOf, hoverHints);
 }
 // The count, or null when nothing waits unread.
 export function paintUnread(host, item) {
@@ -1056,12 +1054,13 @@ export function changedSince(item) {
 // revisions as a topic wears its unread count, until the reader opens it; a
 // draft page wears a light "draft" after it (docs/notebook-pages.md, "A draft page").
 export const DRAFT_TIP = 'A draft: agents do not read this page until the mark is cleared';
-export function paintChanged(host, item) {
+export function paintChanged(host, item, { hoverHints = true } = {}) {
   const since = changedSince(item);
   if (since) paintCount(host, since, 'unread-count changed', `, changed since you read it, ${since} new revision${since === 1 ? '' : 's'}`);
   if (item.draft === true) {
     const mark = document.createElement('span');
-    mark.className = 'draft-mark'; mark.textContent = 'draft'; mark.title = DRAFT_TIP;
+    mark.className = 'draft-mark'; mark.textContent = 'draft';
+    if (hoverHints) mark.title = DRAFT_TIP;
     host.append(mark);
   }
 }

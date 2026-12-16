@@ -50,7 +50,7 @@ try{
     let a,b;
     const watch=page=>{page.setDefaultTimeout(12000);page.on('pageerror',e=>result.errors.push(String(e)));page.on('request',r=>{if(r.url().endsWith('/api/command')){try{const e=r.postDataJSON();if(e.kind==='rail.dimming_set')cell.requests.push(e);}catch{}}});};
     const visit=async(page,drawer=false)=>{watch(page);await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();if(drawer)await page.locator('#rail-open').tap();await page.locator('#outline a[data-topic-id=t1004a]').waitFor({state:'visible'});};
-    const saved=page=>page.waitForFunction(()=>document.querySelector('.rail-dim')?.title.includes('kept in Core'));
+    const saved=page=>page.waitForFunction(()=>document.querySelector('.rail-dim')?.getAttribute('aria-description')?.includes('kept in Core'));
     const selected=(page,n)=>page.waitForFunction(n=>document.querySelector(`.rail-dim [data-dim-set="${n}"]`)?.getAttribute('aria-pressed')==='true',n);
     const dimmed=(page,id,on)=>page.waitForFunction(({id,on})=>document.querySelector(`#outline a[data-topic-id="${id}"]`)?.dataset.dimmed===String(on),{id,on});
     const choose=async(page,n,touch=false)=>{const button=page.locator(`.rail-dim [data-dim-set="${n}"]`);if(touch)await button.tap();else await button.click();await selected(page,n);await saved(page);};
@@ -92,7 +92,7 @@ try{
     }catch(error){
       cell.failure=error.stack;
       if(a&&!a.isClosed()){
-        cell.failureDOM=await a.evaluate(()=>({title:document.querySelector('.rail-dim')?.title,text:document.querySelector('.rail-dim')?.textContent,locks:Boolean(navigator.locks?.request),keys:Object.keys(localStorage),notices:[...document.querySelectorAll('[role=alert]')].map(n=>n.textContent)}));
+        cell.failureDOM=await a.evaluate(()=>({description:document.querySelector('.rail-dim')?.getAttribute('aria-description'),text:document.querySelector('.rail-dim')?.textContent,locks:Boolean(navigator.locks?.request),keys:Object.keys(localStorage),notices:[...document.querySelectorAll('[role=alert]')].map(n=>n.textContent)}));
         await a.screenshot({path:`${out}/failure.png`,fullPage:true});
       }
       try{cell.failureCore=await coreView();}catch(coreError){cell.failureCoreError=String(coreError);}throw error;

@@ -627,7 +627,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
   current = () => true, replyAfterEdit = false, answering, committing, defaultFirst = false, otherReply, review,
-  otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
+  otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true, hoverHints = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -653,14 +653,16 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     const choiceWords = done ? option.replace(/\s*·[\s\u00a0]*Mark done$/iu, '') || option : option;
     const words = selected ? '✓ ' + option : option;
     const label = text(doc, done ? choiceWords : words, 'ask-choice-label');
-    chip.title = option;
+    if (hoverHints) chip.title = option;
+    else chip.dataset.option = option;
     if (done) {
       const check = glyph('seat-done', doc, 15);
       label.prepend(check);
       chip.dataset.marksDone = '';
       const action = choiceWords === option ? '' : ', and mark this dossier done';
-      chip.title = choiceWords + action;
-      if (actionable) chip.setAttribute('aria-label', chip.title);
+      const accessibleChoice = choiceWords + action;
+      if (hoverHints) chip.title = accessibleChoice;
+      if (actionable) chip.setAttribute('aria-label', accessibleChoice);
       else {
         if (selected) label.prepend(text(doc, 'Chosen option. ', 'sr-only'));
         if (action) label.append(text(doc, action, 'sr-only'));
@@ -719,7 +721,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   if (canClose) {
     close = staleButton(doc, '×', 'ask-choice-close');
     close.setAttribute('aria-label', 'Close as stale');
-    close.title = 'Close as stale';
+    if (hoverHints) close.title = 'Close as stale';
     close.onclick = event => {
       event.stopPropagation();
       if (current()) return owner.changeStale(row, group, () => showUpdate(doc, key));

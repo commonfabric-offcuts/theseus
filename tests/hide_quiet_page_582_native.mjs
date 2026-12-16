@@ -96,7 +96,7 @@ try {
       }
       const count = page.locator('#open-dossiers-count');
       assert.match(await count.getAttribute('aria-label'), /^Dock, \d+ dossiers$/);
-      assert.equal(await count.getAttribute('title'), await count.getAttribute('aria-label'));
+      assert.equal(await count.getAttribute('title'), null);
       const assertDockHeading = async heading => {
         assert.equal(await heading.textContent(), 'Dock');
         const folder = heading.locator(':scope > svg[data-glyph=dossier]');
