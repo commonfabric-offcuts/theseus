@@ -921,7 +921,7 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
       cue.setAttribute('role', 'note');
       cue.setAttribute('aria-label', 'Open message to copy');
       wrap.append(placed(cue, { start: span.end, end: span.end }));
-    } else if (copyFences !== 'designed') addFenceCopy(wrap, code, copyFences === 'feed');
+    } else if (copyFences !== 'designed') addFenceCopy(doc, wrap, code, copyFences === 'feed');
     return wrap;
   }
   if (block.kind === 'quote') {
@@ -1232,8 +1232,8 @@ export function formatDesignedWords(text, { doc, partial = false, concealed = []
   return { prose, links };
 }
 
-function addFenceCopy(wrap, code, external) {
-  const control = fenceCopyButton(wrap.ownerDocument, code.textContent);
+function addFenceCopy(doc, wrap, code, external) {
+  const control = fenceCopyButton(doc, code.textContent);
   if (external && wrap.style?.setProperty) pairFeedFence(wrap, control);
   else {
     const end = SOURCE.get(wrap).end;
@@ -1241,20 +1241,25 @@ function addFenceCopy(wrap, code, external) {
   }
 }
 
-export function wireCodeWords(host, { editable = false, external = false, designed = false } = {}) {
-  if (designed) {
-    // The code text has been filtered to the words shown by the design.
-    for (const wrap of host.querySelectorAll('.md-fence')) {
-      if (!wrap.querySelector('.fence-copy-unavailable')) addFenceCopy(wrap, wrap.firstChild, external);
+export function wireCodeWords(host, { doc = host.ownerDocument, editable = false, external = false, designed = false } = {}) {
+  const visit = node => {
+    for (const child of node.childNodes ?? []) {
+      if (child.nodeType !== 1) continue;
+      const span = SOURCE.get(child);
+      if (span && child.classList.contains('md-code')) {
+        const button = wireInlineCode(doc, child, { editable, external });
+        if (button) child.append(placed(button, { start: span.end, end: span.end }));
+      } else {
+        // A designed fence can copy the visible text after mentions are filtered.
+        if (designed && span && child.classList.contains('md-fence') && child.childNodes.length === 1 &&
+            child.childNodes[0].classList?.contains('md-pre')) {
+          addFenceCopy(doc, child, child.childNodes[0], external);
+        }
+        visit(child);
+      }
     }
-  }
-  for (const code of host.querySelectorAll?.('.md-code') ?? []) {
-    const button = wireInlineCode(code, { editable, external });
-    if (button) {
-      const end = SOURCE.get(code).end;
-      code.append(placed(button, { start: end, end }));
-    }
-  }
+  };
+  visit(host);
 }
 
 // A Notebook revision opened in place shows its source verbatim, with links.
@@ -1316,7 +1321,7 @@ export function formatWords(host, text, options = {}) {
   });
   host.classList.toggle('edit-plain-flow', plainFlow);
   host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
-  if (options.copyFences) wireCodeWords(host, { editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
+  if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
   if (options.broadcastWords) paintBroadcastWords(host, text, doc);
   if (marker) placeInlineReplyMarker(host, marker);
   if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
@@ -1488,7 +1493,7 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
     if (!SOURCE.has(node)) placed(node, { start, end });
     host.append(node);
   });
-  if (copyFences) wireCodeWords(host, { editable: editablePlain });
+  if (copyFences) wireCodeWords(host, { doc, editable: editablePlain });
   if (broadcastWords) paintBroadcastWords(host, body, doc);
   if (showChanges) { strike(host, struck); mark(host, struck?.added); }
   DRAWN.set(host, body);

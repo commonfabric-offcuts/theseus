@@ -32,7 +32,9 @@ function stateOf(doc) {
     const paints = [...state.paints]; state.paints.clear();
     for (const [host, paint] of paints) if (host.isConnected) paint();
   };
-  const add = (target, name, fn, options) => { if (target instanceof EventTarget) listen(target, name, fn, options); };
+  const add = (target, name, fn, options) => {
+    if (typeof EventTarget === 'function' && target instanceof EventTarget) listen(target, name, fn, options);
+  };
   shell.follow({ begin() { ++state.release; state.held = null; state.inlinePress = null; state.paints.clear(); ++state.serial; clearNotice(); } });
   const release = afterClick => {
     if (!state.held) return;
@@ -215,8 +217,8 @@ export function fenceCopyButton(doc, text) {
   return button;
 }
 
-export function wireInlineCode(code, { editable, external }) {
-  const doc = code.ownerDocument, text = code.textContent;
+export function wireInlineCode(doc, code, { editable, external }) {
+  const text = code.textContent;
   if (!text) return;
   const state = stateOf(doc);
   let timer;

@@ -105,7 +105,7 @@ function designedText(doc, item, concealed, people, context) {
       const host = text(doc, 'div', className);
       host.append(...prose);
       composeFormattedWords(host, item.body ?? '', revisionOf(item), []);
-      wireCodeWords(host, { designed: true, editable: context.editableCode, external: !context.reader });
+      wireCodeWords(host, { doc, designed: true, editable: context.editableCode, external: !context.reader });
       host.setAttribute('data-designed-words', '');
       return [host];
     },
