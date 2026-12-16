@@ -49,7 +49,7 @@ test('Team previews retain unchanged links when the cursor or other section chan
 
   preview.outputs[0].title = 'Revised report';
   await cards.load([actor.actor_id]);
-  assert.equal(section.querySelector('.file-tile').title, 'Revised report');
+  assert.equal(section.querySelector('.file-tile').getAttribute('aria-label'), 'Revised report');
   assert.ok(updatedRelease.isConnected, 'changing outputs leaves the release link in place');
 });
 

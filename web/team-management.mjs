@@ -48,7 +48,7 @@ export class TeamManagement {
     this.answer = answer;
     this.add.hidden = !answer;
     this.add.disabled = !this.createAgent || answer?.can_add_agent !== true;
-    this.add.title = this.add.disabled && answer ? "You can't add an agent here" : '';
+    this.add.setAttribute('aria-description', this.add.disabled && answer ? "You can't add an agent here" : '');
     if (!answer && this.sheet.open && !this.sending && !this.pending && this.close.textContent !== 'Done')
       this.sheet.close();
     for (const [identity, control] of this.undoControls) {

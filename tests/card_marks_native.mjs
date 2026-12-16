@@ -2,7 +2,7 @@
 // in Chrome for Testing and Safari's engine (Playwright's WebKit), against the
 // isolated fixture: a quiet glyph beside the card's time for an image, for the
 // person's own private note and for a reply they saved and have not sent; none
-// for another reader's note or draft; each named and titled in words, none a
+// for another reader's note or draft; each named in words, none a
 // control, each on the time's line and inside its card, in light and dark at
 // 320, 375 and 390 points with touch and on a laptop. Then the marks follow
 // the person's writing: a note saved and a reply saved in the Reader mark the
@@ -258,7 +258,7 @@ const linesOf = parts => parts.map(part => Math.round(part.box.top)).filter((top
 const VIEWS = [[320, false], [320, true], [375, false], [375, true], [390, false], [390, true], [1280, false], [1280, true]];
 const THEMES = ['light', 'dark'];
 
-async function run() {
+async function run(agent) {
   const m = ids[engine], topic = `/?topic=marks-${engine}`;
   for (const [width, dark] of VIEWS) {
     const label = `${width}px ${dark ? 'dark' : 'light'}`;
@@ -284,7 +284,7 @@ async function run() {
         assert.ok(seen.held, `${name}: the marks are held to the time`);
         for (const mark of seen.marks) {
           const words = mark.kind === 'image' && name === 'all' ? 'Has 2 images' : WORDS[mark.kind];
-          assert.deepEqual([mark.label, mark.title, mark.role], [words, words, 'img'], `${name} ${mark.kind}: named and titled in words`);
+          assert.deepEqual([mark.label, mark.title, mark.role], [words, '', 'img'], `${name} ${mark.kind}: named in words`);
           assert.ok(mark.box.width >= 12 && mark.box.height >= 12 && mark.masked && mark.opaque, `${name} ${mark.kind}: a visible glyph`);
           assert.ok(mark.contrast >= 3, `${name} ${mark.kind}: the glyph stands out from the card's face (${mark.contrast.toFixed(2)}:1)`);
           assert.ok(mark.box.left >= seen.card.left && mark.box.right <= seen.card.right, `${name} ${mark.kind}: inside its card`);
@@ -385,7 +385,7 @@ async function run() {
 
   // The head row is a tab two lines high: the short name, then one run that never wraps to a third, whatever the head
   // carries and whatever state it is in. What gives way, in order: the count and who replied, then the marks (whole
-  // glyphs, dropped from the end), then who began it (cut short, its whole name in its tooltip).
+  // glyphs, dropped from the end), then who began it (cut short, its whole name in the row text).
   for (const [index, [width, dark]] of VIEWS.entries()) {
     const label = `${width}px ${dark ? 'dark' : 'light'}`;
     await check(`head rows at ${label}: a starred or folded new head with every mark, one with an image alone and one with none stay two lines inside the tab, each showing its reply count`, async () => {
@@ -401,9 +401,10 @@ async function run() {
         const shown = seen.marks.filter(mark => mark.box.left >= seen.held.left - 0.5 && mark.box.right <= seen.held.right + 0.5 && mark.box.bottom <= seen.held.bottom + 0.5 && mark.box.top >= seen.held.top - 0.5);
         for (const mark of seen.marks) if (!shown.includes(mark)) assert.ok(mark.box.top >= seen.held.bottom - 0.5 || mark.box.left >= seen.held.right - 0.5 || mark.box.right <= seen.held.left + 0.5, `${where}: the ${mark.kind} mark shows whole or not at all`);
         for (const mark of shown) assert.ok(mark.box.width >= 12 && mark.box.height >= 12, `${where}: the ${mark.kind} mark a visible glyph`);
-        // Who began it gives way last, and its whole name stays in its tooltip.
+        // Who began it gives way last and the whole name remains in the row text.
         if (seen.who.cut) assert.equal(shown.length, 0, `${where}: the marks give way before who began it`);
-        assert.equal(seen.who.title, seen.who.text, `${where}: who began it is titled in full`);
+        assert.ok(seen.who.text.trim(), `${where}: who began it has a name in the row`);
+        assert.equal(seen.who.title, '', `${where}: the author has no tooltip`);
         // The reply count always shows, as it did before the marks: they give way before it.
         assert.ok(seen.count?.whole, `${where}: the reply count (${seen.count?.text}) reads whole`);
         return { seen, shown };
@@ -415,7 +416,7 @@ async function run() {
       assert.ok(!folded.seen.parts.some(part => part.part === 'stack-folded'), 'the folded head\'s title row says nothing of the fold');
       // Where there is room, a phone's tab shows the marks too: at 390 an image alone beside the whole name, New and the
       // count. At 375 the count leaves less room than a glyph, and the mark gives way before it; at 320 the 22
-      // characters of the name give way to the count too, cut short (its whole name in its tooltip).
+      // characters of the name give way to the count too, visually cut short.
       const one = await inTab('one', 'an image alone');
       assert.deepEqual(one.shown.map(mark => mark.kind), width >= 390 ? ['image'] : [], `the image alone shows whole where it fits (${one.seen.shape})`);
       if (width >= 375) assert.equal(one.seen.who.cut, false, 'beside one mark, who began it reads whole');
@@ -444,7 +445,7 @@ async function run() {
 
   // Item 473: the title bar's glyphs take their room from the paper past the tab's curved corner, never from the tab.
   // At 390 a dossier whose first message carries a picture alone shows its image mark beside the whole name of who
-  // began it, at rest and once a tap selects it and its title bar shows ⋯: ⋯ is 44px, named with its tooltip, inside
+  // began it, at rest and once a tap selects it and its title bar shows ⋯: ⋯ is 44px, with an accessible name, inside
   // the window, beside the tab and clear of its corner, on the tab's line, and a press at its centre lands on it.
   for (const theme of THEMES) {
     await check(`picture-only head row at 390px ${theme}: selected by touch, the dossier keeps its image mark and who began it whole while its title bar's ⋯ stands beside the tab, past its corner`, async () => {
@@ -478,7 +479,7 @@ async function run() {
       await p.locator(`${selector} > .stack-head .stack-who`).tap();
       await until(p, sel => (t => t && getComputedStyle(t).opacity === '1')(document.querySelector(sel).closest('.reply-stack').querySelector(':scope > .stack-tools')), 'the tap selects the dossier and its title bar shows ⋯', selector);
       const seen = await row('selected'), t = await tools(), where = JSON.stringify(t);
-      assert.deepEqual([t.menu.label, t.menu.title, t.menu.text, t.others], ['More for this dossier', 'More for this dossier', '⋯', 0], `⋯ alone, named with its tooltip: ${where}`);
+      assert.deepEqual([t.menu.label, t.menu.title, t.menu.text, t.others], ['More for this dossier', '', '⋯', 0], `⋯ alone, with an accessible name: ${where}`);
       assert.ok(t.menu.width >= 44 && t.menu.height >= 44, `⋯ is 44px to touch: ${where}`);
       assert.ok(t.menu.left >= t.tab.right + t.corner - 0.5, `⋯ stands beside the tab, past its curved corner: ${where}`);
       assert.ok(t.menu.right <= t.width + 0.5 && t.menu.top >= t.tab.top - 0.5 && t.menu.bottom <= t.tab.bottom + 0.5, `⋯ is inside the window, on the tab's line: ${where}`);
@@ -556,15 +557,36 @@ async function run() {
     assert.deepEqual(p.errors, []);
     await picture(p, 'elsewhere-390-dark');
   });
+
+  await check('full stack author stays in the head row text', async () => {
+    for (const width of [320, 1280]) {
+      const index = VIEWS.findIndex(([viewWidth, dark]) => viewWidth === width && !dark);
+      const p = await open(`/?topic=heads-${engine}-${index}`, { width });
+      const who = p.locator(card(headIds[engine][index].starred) + ' > .stack-head .stack-who');
+      await who.waitFor({ state: 'attached' });
+      assert.equal((await who.textContent()).trim(), agent, `${width}px: the row keeps the full first author's name`);
+      assert.equal(await who.getAttribute('title'), null);
+    }
+  });
+
+  await check('card thumbnail has its accessible filename', async () => {
+    const p = await open(topic);
+    const thumbnail = p.locator(card(m.image) + ' .card-image');
+    await thumbnail.waitFor();
+    assert.equal(await thumbnail.getAttribute('aria-label'), 'Image: screen.png', 'the card thumbnail exposes the full filename');
+    assert.equal(await thumbnail.getAttribute('title'), null);
+    assert.equal(await p.locator(card(m.image)).getByRole('group', { name: 'Image: screen.png', exact: true }).count(), 1);
+  });
 }
 
 let harnessCompleted = false, browserClosed = true;
 try {
-  origin = (await seed()).origin;
+  const facts = await seed();
+  origin = facts.origin;
   for (engine of ENGINES) {
     browserClosed = false;
     browser = engine === 'chromium' ? await playwright.chromium.launch({ executablePath: chrome, headless: true }) : await playwright.webkit.launch({ headless: true });
-    try { await run(); } finally { for (const ctx of contexts.splice(0)) await ctx.close(); await browser.close(); browserClosed = true; }
+    try { await run(facts.agent); } finally { for (const ctx of contexts.splice(0)) await ctx.close(); await browser.close(); browserClosed = true; }
   }
   harnessCompleted = true;
 } finally {

@@ -70,85 +70,14 @@ export async function lightChecks({ check, page, until, control, view, facts, sh
     await small.close();
   });
 
-  await check('light the peek opens by real pointer, touches its row, holds from the row onto it and back, and closes on leaving both or Escape', async () => {
-    await ensure('light-peek', 'Peek outcome', { id: 'light-peek-topic', title: 'Peek topic' });
-    await ensure('light-later', 'Later outcome');
-    const p = await page('light-peek', null, true, { url: facts.origin + '/' });
+  await check('light hovering an outcome keeps its row and opens no card', async () => {
+    await ensure('light-peek', 'Outcome preview check', { id: 'light-peek-topic', title: 'Outcome preview topic' });
+    const p = await page('light-no-peek', null, true, { url: facts.origin + '/' });
     const row = rowOf('light-peek');
-    await until(async () => (await standing(p, 'light-peek'))?.light === 'built', 'the sidebar lists the outcome with its light');
+    await until(async () => (await standing(p, 'light-peek'))?.light === 'built', 'the outcome still shows activity');
     await p.evaluate(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center'})`);
-    const tip = () => p.evaluate(`(()=>{const t=document.querySelector('#light-tip');if(t.hidden)return null;const b=t.getBoundingClientRect();
-      return {x:b.x,y:b.y,right:b.right,bottom:b.bottom,name:t.querySelector('strong')?.textContent,last:t.querySelector('.standing-last')?.textContent??null,
-        links:t.querySelectorAll('a').length,text:t.textContent,events:getComputedStyle(t).pointerEvents}})()`);
-    const rect = selector => p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:b.x,y:b.y,right:b.right,bottom:b.bottom}})()`);
-    let at = { x: 1400, y: 880 };
-    // A hand's move: small steps from where the pointer is to the point.
-    const glide = async (x, y) => {
-      const steps = Math.max(1, Math.ceil(Math.hypot(x - at.x, y - at.y) / 4));
-      for (let n = 1; n <= steps; n++) await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x + (x - at.x) * n / steps, y: at.y + (y - at.y) * n / steps });
-      at = { x, y };
-    };
-    const inside = (x, y, selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${x},${y}))`);
-    await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
-    assert.equal(await tip(), null, 'no row hovered, no peek');
-    const r = await rect(row);
-    const centre = { x: r.x + (r.right - r.x) / 2, y: r.y + (r.bottom - r.y) / 2 };
-    await glide(centre.x, centre.y);
-    const opened = await until(async () => { const t = await tip(); return t?.last && t; }, 'hovering the row opens its peek, read from the server');
-    // The peek says what the card says: the name with its time, and the Last line in plain words; nothing more.
-    assert.match(opened.name, /^Worked on at \d{1,2}:\d{2}\s[AP]M$/, 'the peek is the hovered row\'s');
-    assert.equal(opened.last, 'Last: fixture-notebook-agent in “Peek topic”');
-    assert.equal(opened.text, opened.name + opened.last, 'a state and a time, and one Last line');
-    assert.equal(opened.links, 0, 'no link in the peek: the row is the way in');
-    assert.notEqual(opened.events, 'none', 'the peek takes the pointer like any panel');
-    // (1) It touches its row.
-    assert.ok(opened.x <= r.right && opened.right >= r.x && opened.y <= r.bottom && opened.bottom >= r.y, `the peek touches its row: ${JSON.stringify([opened, r])}`);
-    // (2) From the row straight onto the peek: still open, and the pointer is on it.
-    const onto = { x: Math.min(opened.right - 10, opened.x + 24), y: centre.y };
-    await glide(onto.x, onto.y);
-    assert.ok(await tip(), 'still open on the peek');
-    assert.equal(await inside(onto.x, onto.y, '#light-tip'), true, 'the element under the pointer is in the peek');
-    // (3) Back onto its row: still open.
-    await glide(centre.x, centre.y);
-    assert.ok(await tip(), 'still open back on the row');
-    // (4) Leaving both closes the peek.
-    const empty = { x: 8, y: 8 };
-    await glide(empty.x, empty.y);
-    await until(async () => (await tip()) === null, 'leaving both closes the peek');
-    // (5) Open again, press Escape: closed.
-    await glide(centre.x, centre.y);
-    await until(() => tip(), 'the peek opens again');
-    await p.key('Escape');
-    assert.equal(await tip(), null, 'Escape closes it');
-    await glide(empty.x, empty.y);
-    // (6) Another row hovered shows its own light, never the first row's.
-    await p.evaluate(`document.querySelector(${JSON.stringify(rowOf('light-later'))}).scrollIntoView({block:'center'})`);
-    const later = await rect(rowOf('light-later'));
-    await glide(later.x + 20, later.y + (later.bottom - later.y) / 2);
-    const other = await until(async () => { const t = await tip(); return t?.last && t; }, 'the other row\'s peek');
-    assert.equal(other.name, 'No topics yet');
-    assert.match(other.last, new RegExp(`^Started by ${facts.actor} at \\d{1,2}:\\d{2} (AM|PM)\\.$`), 'with no topic, who started it and when, from its start record (D22)');
-    // A topic opened by another member while the peek is open changes it, without a reload.
-    await control({ method: 'light_outcome', outcome: 'light-later', exists: true, topic: { id: 'light-later-topic', title: 'Later topic' } });
-    await until(async () => { const t = await tip(); return /^Worked on at /.test(t?.name ?? '') && t.last === 'Last: fixture-notebook-agent in “Later topic”'; }, 'the open peek follows the commit');
-    // The row repaints from its own read of the list, which may land after the peek's.
-    await until(async () => (await p.evaluate(`document.querySelector(${JSON.stringify(rowOf('light-later') + ' small.standing')}).dataset.light`)) === 'built', 'and so does its row');
-    await shot(p, 'light-peek');
-    await glide(empty.x, empty.y);
-    await until(async () => (await tip()) === null, 'closed');
-    // By keyboard: focusing a row by Tab opens its peek; leaving it closes it.
-    // The row Tab reaches may sit below the rail's fold: taking focus scrolls it into view, and its peek holds.
-    await p.evaluate(`(()=>{document.activeElement?.blur?.();})()`);
-    let focused = null;
-    for (let n = 0; n < 60 && !focused; n++) {
-      await p.key('Tab');
-      focused = await p.evaluate(`document.activeElement?.closest?.('#workspaces a')?.dataset.workspaceId ?? null`);
-    }
-    assert.ok(focused, 'Tab reaches an outcome row');
-    const byKey = await until(() => tip(), 'focus by Tab opens the peek');
-    assert.ok(byKey.name.length > 0);
-    await p.key('Escape');
-    assert.equal(await tip(), null);
+    await p.point(row, 'move');
+    assert.equal(await p.evaluate("document.querySelector('[role=tooltip]')"), null);
     assert.deepEqual(p.errors, []);
     await p.close();
   });

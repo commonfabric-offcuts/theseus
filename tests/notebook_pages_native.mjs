@@ -558,8 +558,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       let p = await opened('nb-draft-sheet-' + label, `${facts.origin}/?topic=t1&page=${id}`, phone);
       await sheetShows(p, 'Plan in progress');
       await until(async () => (await asks(p)) === 2, 'each card offers its speech bubble');
-      const control0 = await p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(TOGGLE)}),r=b.getBoundingClientRect();return {name:b.textContent,pressed:b.getAttribute('aria-pressed'),title:b.title,height:r.height,width:r.width}})()`);
-      assert.equal(control0.name, 'Draft'); assert.equal(control0.pressed, 'false'); assert.match(control0.title, /^Mark as a draft/);
+      const control0 = await p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(TOGGLE)}),r=b.getBoundingClientRect();return {name:b.textContent,pressed:b.getAttribute('aria-pressed'),description:b.getAttribute('aria-description'),height:r.height,width:r.width}})()`);
+      assert.equal(control0.name, 'Draft'); assert.equal(control0.pressed, 'false'); assert.match(control0.description, /^Mark as a draft/);
       if (phone) assert.ok(Math.round(control0.height) >= 44 && Math.round(control0.width) >= 44, 'the toggle is 44 points on a phone: ' + JSON.stringify(control0));
       await press(p, TOGGLE, phone);
       await until(async () => (await core()).draft === true, 'the mark is saved in Core');
@@ -567,7 +567,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       const withheld = await agent();
       assert.deepEqual([withheld.title, withheld.draft, withheld.withheld, withheld.body], ['Plan in progress', true, true, ''], 'an agent gets the title and the mark, never the words');
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(TOGGLE)}).getAttribute('aria-pressed')==='true'`), 'the toggle shows the mark');
-      assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(TOGGLE)}).title`), /agents do not read this page until the mark is cleared/);
+      assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(TOGGLE)}).getAttribute('aria-description')`), /agents do not read this page until the mark is cleared/);
       await until(async () => (await asks(p)) === 0, 'a draft page\'s cards offer no speech bubble');
       for (const scheme of ['light', 'dark']) {
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
@@ -657,7 +657,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await sheetShows(p, 'Final plan');
       await until(() => p.evaluate("document.querySelector('#new-message-sheet .notebook-sheet-status').textContent==='To read' && Boolean(document.querySelector('#new-message-sheet .notebook-image'))"), 'the page opens to read, its image listed');
       const reads = p => p.evaluate(`(()=>{const v=e=>Boolean(e?.checkVisibility()),q=s=>document.querySelector(s),note=q('#new-message-sheet .notebook-sheet-views .notebook-draft-note');
-        return {toggle:v(q('#new-message-sheet .notebook-draft-toggle')),note:[v(note),note?.textContent,note?.title],
+        return {toggle:v(q('#new-message-sheet .notebook-draft-toggle')),note:[v(note),note?.textContent,note?.getAttribute('aria-description')],
           images:document.querySelectorAll(${JSON.stringify(SHEET_PAGE + ' .notebook-image')}).length,
           remove:[...document.querySelectorAll(${JSON.stringify(SHEET_PAGE + ' .notebook-image button')})].filter(v).map(b=>b.textContent),
           add:v(q(${JSON.stringify(SHEET_PAGE + ' .notebook-images>button')})),writable:!q(${JSON.stringify(SHEET_PAGE + ' .notebook-text')}).readOnly}})()`);

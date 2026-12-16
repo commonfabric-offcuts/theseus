@@ -1493,7 +1493,7 @@ export class ThingsRail {
         if (!this.wide?.matches) this.close(false);
         this.handles.open(target, row.title, link);
       };
-      if (row.item) paintMarks(link, row.item, reader, undefined, false, { hoverHints: false });
+      if (row.item) paintMarks(link, row.item, reader, undefined, false);
       if (sub) link.append(sub);
       if (row.topic === here) link.setAttribute('aria-current', 'page');
       return link;
@@ -1546,7 +1546,7 @@ export class ThingsRail {
         }
         if (item.id === this.notebookPage) link.setAttribute('aria-current', 'page');
         link.pageTarget = { ...scope, page: item.id }; link.notebookScope = scope;
-        paintChanged(title, item, { hoverHints: false });
+        paintChanged(title, item);
         const words = openingWords(item.body, name);
         if (words) link.append(element(doc, 'span', { className: 'things-opening', textContent: words }));
         if (Array.isArray(item.tags)) {
@@ -1624,7 +1624,7 @@ export class ThingsRail {
         const name = attachment.name;
         const link = paintFileTile(doc, element(doc, 'a', {
           href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }),
-        }), { name, kind: this.knowledgeResources ? '' : 'PDF', words: this.knowledgeResources ? name : name.replace(/\.pdf$/i, ''), hoverHint: false });
+        }), { name, kind: this.knowledgeResources ? '' : 'PDF', words: this.knowledgeResources ? name : name.replace(/\.pdf$/i, '') });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1646,7 +1646,7 @@ export class ThingsRail {
         const link = paintFileTile(doc, element(doc, 'a', {
           href: routeHref({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
         }),
-          { name, kind: this.knowledgeResources ? '' : 'FILE', hoverHint: false });
+          { name, kind: this.knowledgeResources ? '' : 'FILE' });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&

@@ -158,7 +158,7 @@ test('1249 original submission links choose A images instead of current B',t=>{
     {selection_id:'A',ready_descriptor:{...image,media_id:image.id,media_revision:2,state:'ready'}},
     {selection_id:'B',selected:true,ready_descriptor:{...image,media_id:'image-B',name:'B.png',media_revision:2,state:'ready'}}]};
   assert.ok(pending.pendingSendVisual);const visual=pending.pendingSendVisual(f.editor,f.item);assert.deepEqual(visual.attachments,[image]);
-  f.paint();assert.equal(f.card().querySelectorAll('.card-image').length,1);assert.equal(f.card().querySelector('.card-image').title,'A.png');
+  f.paint();assert.equal(f.card().querySelectorAll('.card-image').length,1);assert.equal(f.card().querySelector('.card-image').getAttribute('aria-label'),'Image: A.png');
   assert.equal(f.editor.uploadState.entries[1].selected,true);assert.equal(f.item.snapshot.attachments[0].id,image.id);
 });
 

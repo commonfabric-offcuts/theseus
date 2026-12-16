@@ -383,7 +383,7 @@ test('a marked card keeps the whole name together and puts Unread beside the tim
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, true);
   assert.deepEqual(shape(), [['author-name', 'agent-👨‍👩‍👧'], ['message-time', ['unread-mark', 'Unread', 'true'], ['sr-only', ', marked unread', null], ' · ', [undefined, '3:04 PM', null]]]);
   const time = author.children[1].children[3];
-  assert.deepEqual([time.tag, time.title, time.dataset.ms], ['time', '3:04 PM Thu Nov 5', String(sent)], 'sent today: the time alone, its title dated');
+  assert.deepEqual([time.tag, time.dateTime, time.dataset.ms], ['time', new Date(sent).toISOString(), String(sent)], 'sent today with an ISO timestamp');
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, false);
   assert.deepEqual(shape(), [['author-name', 'agent-👨‍👩‍👧'], ['message-time', ' · ', [undefined, '3:04 PM', null]]]);
   // Painted again the next day, the same card says it was yesterday.
@@ -440,7 +440,7 @@ test('item 649: only your saved note offers a named corner and repaint keeps its
   paint({ id: 'm', yours: { note: true }, body: 'Public message' });
   const corner = card.querySelector('.note-corner');
   assert.equal(corner.getAttribute('role'), 'button'); assert.equal(corner.tabIndex, 0);
-  assert.equal(corner.getAttribute('aria-label'), 'Open your private note'); assert.equal(corner.title, 'Open your private note');
+  assert.equal(corner.getAttribute('aria-label'), 'Open your private note'); assert.equal(corner.getAttribute('title'), null);
   paint({ id: 'm', yours: { note: true, version: 2 } });
   assert.equal(card.querySelector('.note-corner'), corner);
   const event = key => ({ key, preventDefault() {}, stopPropagation() {} });
