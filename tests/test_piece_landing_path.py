@@ -224,6 +224,20 @@ class LandingPathCase(PipelineCase):
         self.verdict("hold", head=carry)
         self.assertIsNone(self.view_reading()["release_group_source"])
 
+    def test_withdrawn_ask_cannot_supply_the_exact_carry_verdict(self):
+        self.offer_fixture()
+        self.verdict("ship")
+        carry = "d" * 40
+        self.committed(self.record(carry_commit=carry))
+        asked = self.post(f"(codex) ship item {self.number}, round 1 at {carry}",
+                          actor="agent-b", topic="landing-piece", intent="ask", addressees=["agent-a"],
+                          go_ahead=False, divergence_reason="Independently reviewed commit")
+        self.assertEqual(self.view_reading()["release_group_source"]["carry_audit"]["message_id"], asked)
+        self.committed(self.command("message.withdraw", target={"message_id": asked}, actor="agent-b"))
+        self.assertNotIn("carry_audit", self.view_reading()["release_group_source"])
+        approved = self.verdict("ship", head=carry)
+        self.assertEqual(self.view_reading()["release_group_source"]["carry_audit"]["message_id"], approved)
+
     def pair_offer_fixture(self, carry="b" * 40):
         self.build_topic("landing-pair")
         first = self.add("Switch on scoped tags", section="now", size="small")

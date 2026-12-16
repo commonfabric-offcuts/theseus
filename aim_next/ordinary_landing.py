@@ -16,6 +16,7 @@ from .message_edit import current_words, is_held
 from .queue_wake import _record
 from .release_options import current_merge_gate, group_status, read_plan, source_snapshot
 from .removal import value as removal_value
+from .withdrawal import withdrawn
 
 
 VERDICT = re.compile(
@@ -105,6 +106,8 @@ def _audit_verdict(db, piece, members, freeze, carry, authors, approval, *, visi
         if head not in heads or round_number != review["round"] or not numbers <= wanted:
             continue
         if visible_at is not None and (is_held(db, row["id"], visible_at) or removal_value(db, row["id"]) is not None):
+            continue
+        if exact_head is not None and withdrawn(db, row["id"]) is not None:
             continue
         audit = {"message_id": row["id"], "revision": revision}
         if len(members) == 1:
