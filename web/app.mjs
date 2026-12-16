@@ -13274,6 +13274,7 @@ function knowledgeControls(current) {
     current, pressHold, beginTiming, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
     wikiWriting: {
       api, bootstrap,
+      notebookSheet: wikiNotebookSheet,
       tell: (wiki, page, options) => {
         if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
           inline?.popWikiMessage(wiki, page, options);
@@ -14999,10 +15000,11 @@ function shellOwnsActorChanges() {
 function observeOpenNotebookStars(stars) {
   void notebookWindows?.observeMemoryStars(stars);
   void notebookSheet?.observeMemoryStars(stars);
+  for (const sheet of wikiNotebookSheets?.values() ?? []) void sheet.observeMemoryStars(stars);
 }
 
 function openedNotebook(id) {
-  return notebookWindows?.windows.get(id)?.page ??
+  return wikiNotebookSheets?.get(id)?.current ?? notebookWindows?.windows.get(id)?.page ??
     (notebookSheet?.current?.item === id && !notebookSheet.current.writing?.closed ? notebookSheet.current : null);
 }
 
@@ -15014,7 +15016,7 @@ function notebookWindowsOf() {
     current: imageWindowsCurrent,
     currentTopic: () => topic?.id,
     externalStarChanges: shellOwnsActorChanges,
-    sheetOwns: id => notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id),
+    sheetOwns: id => Boolean(wikiNotebookSheets?.get(id)?.current || notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id)),
     make: (id, host, header, mode, closeDeleted) => new NotebookPage({
       host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend,
       askIn: scope => notebookAskIn(scope, { reuseCurrentTopic: true }), api, bootstrap,
@@ -15047,10 +15049,25 @@ function notebookWindowsOf() {
 
 async function keepNotebookRenames() {
   await notebookSheet?.keepRenames();
+  for (const sheet of wikiNotebookSheets?.values() ?? []) await sheet.keepRenames();
   await notebookWindows?.keepRenames();
 }
 
 async function openNotebook(id, options = {}) {
+  const retiring = wikiNotebookLeaving?.get(id);
+  if (retiring) await retiring;
+  const inline = wikiNotebookSheets?.get(id);
+  if (inline?.current) {
+    const page = inline.current;
+    if (page.openingLoad) await page.openingLoad;
+    if (inline.current !== page || !inline.showing) return false;
+    if (options.mode) page.switchView(options.mode);
+    if (options.card) page.pickCardId(options.card);
+    if (options.write === 'first') page.focusAfterRename();
+    else if (options.write === 'new' && page.base && !page.base.body && !page.readOnly && !page.editing) page.start();
+    else inline.focus(page, false);
+    return true;
+  }
   const windows = notebookWindowsOf();
   if (!windows.current()) return false;
   if (!windows.desktop.matches) {
@@ -15121,19 +15138,95 @@ function floatStarredDossier({ id: topicId, message: root }, opener) {
   return true;
 }
 
-async function floatNotebook(id, options) {
+async function floatNotebook(id, options, source = wikiNotebookSheets?.get(id)) {
+  const retiring = wikiNotebookLeaving?.get(id);
+  if (retiring) await retiring;
   const windows = notebookWindowsOf();
   if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
   if (reader?.dialog.open) await reader.close('parent');
   const leaving = windows.leaving.get(id);
   if (leaving) await leaving.settle;
   if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
-  const sheet = notebookSheet;
+  const sheet = source?.current ? source : notebookSheet;
   if (sheet?.leaving.has(id)) await sheet.release(id);
   if (!windows.canOpen(id)) return false;
   const page = sheet?.current;
   if (page?.item === id && sheet.detach(page)) options = { ...options, adopted: page };
   return windows.open(id, options);
+}
+
+let wikiNotebookSheets, wikiNotebookLeaving;
+function wikiNotebookSheet(id, host, { make, prepareAdopt, current, onMove, opener }) {
+  if (!wikiNotebookSheets) {
+    wikiNotebookSheets = new Map();
+    wikiNotebookLeaving = new Map();
+    shell.guard(() => [...wikiNotebookSheets.values()].some(sheet => sheet.holds()));
+  }
+  const sheets = wikiNotebookSheets;
+  let notes;
+  const sheet = new NotebookSheet({
+    inlineHost: host, inlineDetached: onMove, make, read: pipelineView, bootstrap, dockable: true,
+    externalStarChanges: shellOwnsActorChanges,
+    fullHref: (page, mode) => routeHref({ kind: 'cards', id: page, ...(mode === 'text' && { view: mode }) }),
+    goBack: address => openDestination(parseRoute(new URL(address, location.href)), 'the Notebook page'),
+    reads: () => pageReads ?? pageHere?.reads ?? null,
+    source: ref => pipelineView('source', ref),
+    dockInline: page => run(async () => {
+      const windows = notebookWindowsOf();
+      if (windows.draft?.dockedDraft) windows.draft.requestClose();
+      if (windows.draft?.dockedDraft) return;
+      const rail = notebookSheetOf();
+      if (!current() || !sheet.canDock() || !sheet.detach(page)) return;
+      return rail.open(id, { opener, beside: true, adopted: page });
+    }),
+    popOut: page => run(async () => {
+      if (!current() || !page) return;
+      return floatNotebook(id, { opener, bottomRight: true }, sheet);
+    }),
+  });
+  sheets.set(id, sheet);
+  return {
+    options: {
+      viewPreference: notebookViewsOf(), deleteUI: notebookDeleting, askIn: notebookAskIn,
+      startNotebook: options => notebookStartsOf().show(options),
+      place: async scope => ({ href: routeHref({ ...scope, page: id }), title: '' }),
+      passages: notebookPassagesOf(),
+    },
+    async show() {
+      if (sheet.current) return sheet.current;
+      await wikiNotebookLeaving.get(id);
+      if (!current()) return null;
+      const windows = notebookWindowsOf();
+      const entry = windows.windows.get(id);
+      if (entry) await entry.loading;
+      if (!current()) return null;
+      const rail = notebookSheet?.current?.item === id ? notebookSheet : null;
+      if (entry?.page && (entry.page === notes || prepareAdopt(entry.page))) {
+        const adopted = windows.detach(entry);
+        if (adopted) return notes = sheet.attachInline(id, adopted);
+      }
+      const railPage = rail?.current;
+      if (railPage && (railPage === notes || prepareAdopt(railPage)) && rail.detach(railPage)) {
+        return notes = sheet.attachInline(id, railPage);
+      }
+      await Promise.all([windows.close(entry), rail?.release(id) ?? notebookSheet?.release(id)]);
+      await windows.leaving.get(id)?.settle;
+      if (!current()) return null;
+      return notes = sheet.attachInline(id);
+    },
+    owns: page => sheet.current === page,
+    ready: page => sheet.restoreInline(page),
+    dispose: () => {
+      if (sheets.get(id) === sheet) sheets.delete(id);
+      const owned = Boolean(sheet.current);
+      const pending = sheet.retire();
+      if (!owned) return;
+      wikiNotebookLeaving.set(id, pending);
+      void pending.then(() => {
+        if (wikiNotebookLeaving.get(id) === pending) wikiNotebookLeaving.delete(id);
+      });
+    },
+  };
 }
 
 // An outcome's Notebook page opening in place, on a page of the outcome's with no
