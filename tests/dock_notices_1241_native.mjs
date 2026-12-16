@@ -62,9 +62,9 @@ try {
     const notices = dock.locator('button[data-open-notices]');
     const header = page.locator('#messages .notices-page-heading');
     const cards = page.locator('#messages > [data-notice-card]:visible');
-    async function openDock(single = false) {
+    async function openDock() {
       if (await dock.evaluate(el => el.open)) return;
-      if (phone) await page.locator(single ? '.pinned-dock-button' : '#open-dossiers-count').click();
+      if (phone) await page.locator('.pinned-dock-button:visible, #open-dossiers-count:visible').tap();
       else await dock.locator('.things-disclosure').click();
     }
     await page.goto(origin + '/?topic=' + key);
@@ -105,7 +105,7 @@ try {
     await openDock();
     await dock.locator(`[data-open-dossier="${second}"]`).waitFor();
     await notices.getByText('49 posts, no replies').waitFor();
-    if (phone) await page.locator('#open-dossiers-count').click();
+    if (phone) await page.keyboard.press('Escape');
     const [putAway] = await Promise.all([
       page.waitForResponse(response => response.request().postDataJSON()?.args?.act === 'stack.clear_new'),
       header.getByRole('button', { name: 'Put away' }).click(),
@@ -117,7 +117,7 @@ try {
     await openDock();
     await dock.locator('button[data-view=one]').click();
     await page.locator('#messages[data-single-dossier-view]').waitFor();
-    await openDock(true);
+    await openDock();
     await notices.getByText('49 posts, no replies').waitFor();
     await notices.click();
     await header.getByRole('heading', { name: 'Notices' }).waitFor();
@@ -146,6 +146,9 @@ try {
     assert.equal((await dockRows()).filter(row => row.notice).length, 49);
     assert.deepEqual(cell.errors, []);
     cell.checked = { group: 50, promotion: 1, read: 49, archived: 49, undo: 49 };
+    await openDock();
+    await dock.locator('button[data-view=feed]').click();
+    await page.locator('#messages[data-single-dossier-view]').waitFor({ state: 'detached' });
     await context.close();
   }
 } finally {
