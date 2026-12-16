@@ -125,16 +125,25 @@ try {
             assert.match(await chip.textContent(), /^About Rivera household records/);
             await chip.click();
             await chip.waitFor({ state: 'hidden' });
+            await page.locator('#new-message-close').click();
+            await page.locator('#new-message-sheet').waitFor({ state: 'hidden' });
             await page.getByRole('tab', { name: 'Feed' }).click();
             const link = page.getByRole('link', { name: 'Open the Harbor policy fact' });
             await link.click();
             await page.locator('#topic-knowledge .knowledge-facts-back:not([hidden])').waitFor();
             await assertCardFits(page.getByRole('complementary', { name: 'Fact card' }), seed.sources);
 
-            const blank = await showKnowledge(page, origin, seed.blank_topic);
+            async function openOtherTopic(topic) {
+              const other = await context.newPage();
+              other.setDefaultTimeout(15000);
+              other.on('pageerror', error => pageErrors.push(error.message));
+              return showKnowledge(other, origin, topic);
+            }
+
+            const blank = await openOtherTopic(seed.blank_topic);
             await blank.getByRole('button', { name: /New wiki/ }).waitFor();
             await blank.getByText('The paper copy is in the drawer.', { exact: true }).waitFor();
-            const shared = await showKnowledge(page, origin, seed.shared_topic);
+            const shared = await openOtherTopic(seed.shared_topic);
             await shared.getByRole('button', { name: 'Shared records', exact: true }).waitFor();
             assert.equal(await shared.getByRole('button', { name: /New wiki/ }).count(), 0);
             assert.deepEqual(pageErrors, []);
