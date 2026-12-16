@@ -27,7 +27,7 @@ try {
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
     const rich = !hidden && width === 1024 && look === 'black' && colorScheme === 'light';
-    if (flags.includes('--rich-only') && !rich || flags.includes('--skip-rich') && rich) continue;
+    if ((flags.includes('--rich-only') && !rich) || (flags.includes('--skip-rich') && rich)) continue;
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme,
       reducedMotion: width === 1024 ? 'no-preference' : 'reduce', hasTouch: phone, isMobile: phone });
     await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
@@ -143,8 +143,24 @@ try {
         await page.mouse.wheel(-91, 0);
         return;
       }
+      await page.evaluate(() => {
+        document.addEventListener('wheel', event => {
+          const identify = element => [element?.tagName, element?.id, element?.getAttribute('class')];
+          window.lastArchiveWheel = {
+            x: event.deltaX, y: event.deltaY, target: identify(event.target),
+            root: event.target.closest('[data-center-dossier]')?.dataset.dossier,
+            active: identify(document.activeElement),
+            selecting: !getSelection()?.isCollapsed,
+          };
+        }, { capture: true, once: true });
+      });
       await page.mouse.wheel(-45, 0);
-      assert.match(await swipeBand.textContent(), /Dock/);
+      try {
+        assert.match(await swipeBand.textContent(), /Dock/);
+      } catch (error) {
+        await page.screenshot({ path: join(out, `${key}-archive-input.png`), animations: 'disabled' });
+        throw new Error(`Archive gesture did not start. ${JSON.stringify(await page.evaluate(() => window.lastArchiveWheel))}`, { cause: error });
+      }
       if (archive) {
         await page.keyboard.down('Meta');
         assert.match(await swipeBand.textContent(), /Archive/);
