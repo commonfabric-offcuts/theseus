@@ -392,10 +392,10 @@ try {
     assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.kept-dossier-toast').count(), 0, 'put-away does not show a toast');
     await page.screenshot({ path: join(out, `${key}-caught.png`), animations: 'disabled' });
-    const pageFocus = async () => {
-      await page.evaluate(() => document.activeElement?.blur());
-      assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
-    };
+    const pageFocus = () => page.waitForFunction(() => {
+      document.activeElement?.blur();
+      return document.activeElement === document.body;
+    });
     if (phone) await page.locator('.pinned-dock-button').focus();
     else await pageFocus();
     await page.keyboard.press('Meta+z');
