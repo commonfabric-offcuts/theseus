@@ -45,7 +45,7 @@ def _key(text):
 def page_quality_counts(facts, wiki, questions):
     counts = dict.fromkeys(FINDINGS, 0)
     fields, named_for_wiki, statuses = Counter(), set(), defaultdict(set)
-    learns = wiki is not None and wiki["purpose"] == "learns"
+    learns = wiki["purpose"] == "learns"
     wiki_name = _key(wiki["name"]) if learns else None
     for fact in facts:
         if fact["kind"] == "question":
@@ -81,6 +81,9 @@ def page_quality_counts(facts, wiki, questions):
     counts["subjects_with_conflicting_status"] = sum(len(values) > 1 for values in statuses.values())
     for question in questions:
         answer = question["answer"]
-        if answer is None or len(answer["words"].replace("\r", "\n").partition("\n")[0]) > OPENING_LINE_LIMIT:
-            counts["opening_questions_without_short_answer"] += 1
+        if answer is not None and answer["state"] == "current":
+            first_line = answer["words"].replace("\r", "\n").partition("\n")[0]
+            if first_line.strip() and len(first_line) <= OPENING_LINE_LIMIT:
+                continue
+        counts["opening_questions_without_short_answer"] += 1
     return counts

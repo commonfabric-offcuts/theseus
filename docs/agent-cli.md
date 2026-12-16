@@ -312,7 +312,8 @@ and amounts in prose, fields used once, and unconfirmed claims without an unchec
 note. These are text checks for the author to review. On a Research Wiki, the
 check skips one-use fields and counts subjects named for the Wiki or carrying
 conflicting undisputed Status values. On Research Home it checks every opening
-question for an answer with a first line of at most 160 characters. Give
+question for a current answer whose first line contains text and fits within
+160 characters. The page must belong to a Wiki. Give
 `--wiki WIKI` to select a Wiki when checking a linked page. The
 `aim-next wiki check WIKI` form reports the first opening answer as before.
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a

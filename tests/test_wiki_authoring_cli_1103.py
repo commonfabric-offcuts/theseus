@@ -255,3 +255,38 @@ class WikiAuthoringCLICase(AgentVerbCase):
         with patch("aim_next.research_wikis.HOME_LIMIT", 1):
             shaped = self.read("wiki", "check", page)["counts"]
         self.assertEqual(set(shaped.values()), {0})
+
+    def test_research_wiki_check_requires_text_on_the_first_line(self):
+        wiki = self.act("wiki", "create", "t1", "--name", "Station research", "--purpose", "learns")["wiki_id"]
+        opening = self.act("know", "questions", wiki, "--question", "When do doors open?",
+                           "--question", "When do gates open?")
+        for question, words in zip(opening["facts"], ("\nThe doors open Monday.", "   \nThe gates open Tuesday.")):
+            answer = self.act("know", "add", "t1", "--subject", "Opening hours", words)
+            self.act("know", "link", answer["fact_id"], "--answers", question["fact_id"])
+
+        result = self.read("wiki", "check", opening["home_page_id"])
+        self.assertEqual(result["counts"]["opening_questions_without_short_answer"], 2)
+
+    def test_research_wiki_check_counts_a_contested_opening_answer(self):
+        wiki = self.act("wiki", "create", "t1", "--name", "Station research", "--purpose", "learns")["wiki_id"]
+        opening = self.act("know", "questions", wiki, "--question", "When does it open?")
+        answer = self.act("know", "add", "t1", "--subject", "Opening hours", "The doors open Monday.")
+        linked = self.act("know", "link", answer["fact_id"], "--answers", opening["facts"][0]["fact_id"])
+        page = opening["home_page_id"]
+        count_key = "opening_questions_without_short_answer"
+        self.assertEqual(self.read("wiki", "check", page)["counts"][count_key], 0)
+
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": answer["fact_id"]},
+                                    {"fact_revision": linked["fact_revision"]}))
+        self.assertEqual(self.read("wiki", "check", page)["counts"][count_key], 1)
+
+    def test_wiki_check_requires_a_wiki_page(self):
+        self.make_wiki()
+        page = self.act("page", "new", "t1", "--name", "Unfiled page", "--kind", "Bike")["page_id"]
+        self.place_quality_fact(page, "A bicycle", "The weight is not confirmed.", "Weight", "25 kg",
+                                unchecked="Waiting for the scale record")
+        code, output, _ = self.run_cli("--json", "wiki", "check", page)
+        self.assertEqual(code, 2)
+        error = json.loads(output)["error"]
+        self.assertEqual(error["code"], "INVALID_ARGUMENT")
+        self.assertIn("belongs to a Wiki", error["message"])

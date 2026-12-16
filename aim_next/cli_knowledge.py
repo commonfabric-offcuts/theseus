@@ -279,14 +279,15 @@ class KnowledgeVerbs:
         page = header["page"]
         wiki = (self.view("knowledge_wiki_contents", {"wiki_id": wiki_id, "limit": 1}, emit=False)["wiki"]
                 if wiki_id is not None else self._wiki_for_check(page))
-        if wiki is not None:
-            target["wiki_id"] = wiki["id"]
+        if wiki is None:
+            self.refuse("INVALID_ARGUMENT", "Choose a page that belongs to a Wiki, or give --wiki WIKI for a linked page.")
+        target["wiki_id"] = wiki["id"]
         facts = self.pages("knowledge_page", target, emit=False)
         questions = (self._wiki_opening_questions(wiki["id"])
-                     if wiki and wiki["purpose"] == "learns" and wiki["home_page_id"] == page_id else ())
+                     if wiki["purpose"] == "learns" and wiki["home_page_id"] == page_id else ())
         counts = page_quality_counts(facts, wiki, questions)
         self.out.raw({"instance_id": header["instance_id"], "page_id": page_id,
-                      "wiki_id": wiki["id"] if wiki else None, "counts": counts})
+                      "wiki_id": wiki["id"], "counts": counts})
         self.out.plain(f"{page['name']} · {page_id}")
         for key, count in counts.items():
             self.out.plain(f"{FINDINGS[key]} · {count}")
