@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { dossierOrderPreference, SingleDossierView } from '../web/single-dossier.mjs';
 
 test('dossier order preference requires a boolean and a nonnegative integer revision', () => {
@@ -61,4 +63,35 @@ test('the full Dock replays a cursor after a move crosses the page boundary', as
   assert.equal(requests, 4);
   assert.deepEqual(rows, reordered);
   assert.deepEqual(seen, [reordered.map(row => row.root_id)]);
+});
+
+test('1267 a missing cached dossier gets one retry while the selection is current', async () => {
+  const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const start = app.indexOf('function ensureSingleDossier('), end = app.indexOf('async function openSingleDossier(', start);
+  assert.ok(start >= 0 && end > start);
+  const seen = [], center = {};
+  let visible = false, current = true, changeOnRead = false;
+  const ensure = runInNewContext(app.slice(start, end) + '\nensureSingleDossier', {
+    selectSingleDossier(root) { seen.push(['select', root]); return visible ? center : null; },
+    async loadDossierMembers(root, cursor, wanted, still, options) {
+      seen.push(['read', root, cursor, wanted, options.keepPage]);
+      assert.equal(still(), true);
+      visible = !changeOnRead;
+      if (changeOnRead) current = false;
+      return true;
+    },
+  });
+  const still = () => current;
+  assert.equal(ensure('fresh', still, false), null);
+  assert.deepEqual(seen.splice(0), [['select', 'fresh']]);
+  assert.equal(await ensure('cached', still, true), center);
+  assert.deepEqual(seen.splice(0), [['select', 'cached'], ['read', 'cached', null, null, true], ['select', 'cached']]);
+  assert.equal(ensure('drawn', still, true), center);
+  assert.deepEqual(seen.splice(0), [['select', 'drawn']]);
+  visible = false;
+  changeOnRead = true;
+  assert.equal(await ensure('departing', still, true), null);
+  assert.deepEqual(seen.splice(0), [['select', 'departing'], ['read', 'departing', null, null, true]]);
+  assert.equal(ensure('stale', still, true), null);
+  assert.deepEqual(seen, []);
 });
