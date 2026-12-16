@@ -71,7 +71,8 @@ export async function prepareDetachedDone({ api, instanceId, authority, current,
         if (current() && result) refresh(row.ask_id);
       } catch (error) {
         if (current()) {
-          showDossierUndo(doc, error.message || 'The dossier could not be put back.');
+          showDossierUndo(doc, error.message || 'The dossier could not be put back.',
+            null, undefined, undefined, { tone: 'trouble' });
           refresh(row.ask_id);
         }
       }

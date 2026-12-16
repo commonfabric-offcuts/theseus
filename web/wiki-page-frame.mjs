@@ -260,7 +260,7 @@ export class WikiPageFrame {
   }
 
   offerUndo(words, page, request, confirm, refresh) {
-    const noticeOptions = { duration: 6000, stack: 'wiki-undo-tray' };
+    const noticeOptions = { duration: 6000 };
     const operation = request.operation_id;
     this.undoOperation = operation;
     const { api } = this.writing;
@@ -286,7 +286,7 @@ export class WikiPageFrame {
           return;
         }
         this.undoNotice = showDossierUndo(this.doc, message, error.recorded ? null : undo,
-          undefined, 'Check Undo', noticeOptions);
+          undefined, 'Check Undo', { ...noticeOptions, tone: 'trouble' });
       }
     };
     this.undoNotice?.();
@@ -706,7 +706,7 @@ export class WikiPageFrame {
               if (!current()) return;
               await this.refreshAfterProposalChange();
               if (!current()) return;
-              showDossierUndo(this.doc, 'Created “' + wiki.name + '”', () => this.openWiki(wiki), undefined, 'Open');
+              showDossierUndo(this.doc, 'Created “' + wiki.name + '”', () => this.openWiki(wiki), undefined, 'Open', { tone: 'done' });
             } })),
         countChanged: count => this.setProposedCount(count),
         changed: () => this.refreshAfterProposalChange(),

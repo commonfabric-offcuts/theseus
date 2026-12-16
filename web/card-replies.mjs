@@ -236,7 +236,7 @@ export class CardReplies {
         if (!this.registry.current && !this.registry.pendingOpen) await this.open(id, row.card, { opener: row.opener });
       } catch (error) { report(error); }
       finally { await undo.expire().catch(report); }
-    }, undefined, 'Undo', { duration: 6000, stack: 'card-reply-undo-tray', expired: () => undo.expire().catch(report) });
+    }, undefined, 'Undo', { duration: 6000, expired: () => undo.expire().catch(report) });
     return true;
   }
   hide(id, row, { focus = true } = {}) {

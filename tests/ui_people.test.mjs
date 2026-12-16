@@ -26,7 +26,9 @@ class Element {
     this.style = new Map();
     this.style.setProperty = this.style.set.bind(this.style);
   }
+  get ownerDocument() { return globalThis.document; }
   getBoundingClientRect() { return { width: 300 }; }
+  addEventListener() {}
   // A node has one parent, as in a browser: putting it somewhere takes it from where it was.
   append(...nodes) { for (const node of nodes) { if (node instanceof Element) { node.detach(); node.parentNode = this; } this.children.push(node); } }
   detach() { if (this.parentNode) { const list = this.parentNode.children; list.splice(list.indexOf(this), 1); this.parentNode = null; } }
@@ -55,7 +57,7 @@ function dom(t) {
   const previous = globalThis.document;
   const listeners = new Map();
   let pointerTarget;
-  globalThis.document = { createElement: tag => new Element(tag),
+  globalThis.document = { body: new Element('body'), createElement: tag => new Element(tag),
     elementFromPoint: () => pointerTarget,
     addEventListener: (name, fn) => { const group = listeners.get(name) ?? []; group.push(fn); listeners.set(name, group); },
     emit: (name, event) => { if (name === 'pointerup') pointerTarget = event.target; for (const fn of listeners.get(name) ?? []) fn(event); } };
@@ -933,9 +935,10 @@ test('Undo pressed during a second topic add applies to the first add when the s
   panel.paint([], true, 1);
   await panel.changeTopic(first, true);
   const adding = panel.changeTopic(second, true);
-  await panel.topicUndo.notice.children[1].onclick();
-  assert.equal(panel.topicUndo.notice.children[0].textContent, 'Undoing…');
-  assert.equal(panel.topicUndo.notice.children[1].textContent, 'Undo');
+  const toast = () => document.body.find(node => node.className === 'release-toast topic-participation-undo');
+  await toast().children[1].onclick();
+  assert.equal(toast().children[0].textContent, 'Undoing…');
+  assert.equal(toast().children[1].textContent, 'Undo');
   assert.equal(requests.length, 2);
   completeAdd({ status: 'committed', result: { version: 3 } });
   await adding;
@@ -946,5 +949,5 @@ test('Undo pressed during a second topic add applies to the first add when the s
     { id: first.id, present: false, revision: 3 },
   ]);
   assert.deepEqual(panel.presentPeople().map(person => person.actor_id), [second.id]);
-  assert.equal(panel.topicUndo.notice.children[0].textContent, 'Added Scribe');
+  assert.equal(toast().children[0].textContent, 'Added Scribe');
 });

@@ -1679,10 +1679,16 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   --cover-wait-tag:var(--soft);--cover-wait-tag-ink:var(--ink);--cover-wait-tag-note:var(--muted)
 }
 .cover-reader-waits .cover-wait-tagged{
-  --cover-wait-tag:var(--agent-tag);--cover-wait-tag-ink:#26312e;--cover-wait-tag-note:#465550
+  --cover-wait-tag:var(--agent-tag);--cover-wait-tag-ink:#f3f8f6;--cover-wait-tag-note:#d9e0de
 }
-@media(prefers-color-scheme:dark){
-  .cover-reader-waits .cover-wait-tagged{--cover-wait-tag-ink:#f3f8f6;--cover-wait-tag-note:#d9e0de}
+:root[data-agent-colors=vivid] .cover-reader-waits .cover-wait-tagged{
+  --cover-wait-tag-hover-mix:black
+}
+/* Black keeps dark agent tags even when the system appearance is Light. */
+@media(prefers-color-scheme:light){
+  :root:not([data-look=black]) .cover-reader-waits .cover-wait-tagged{
+    --cover-wait-tag-ink:#26312e;--cover-wait-tag-note:#465550;--cover-wait-tag-hover-mix:initial
+  }
 }
 .cover-reader-waits .cover-payload{grid-template-columns:minmax(0,1fr)}
 .cover-reader-waits .cover-payload > *{grid-area:auto;justify-self:start;max-width:100%;min-width:0}
@@ -1717,6 +1723,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   border-color:var(--line);background:var(--cover-wait-tag);color:var(--cover-wait-tag-ink)
 }
 .cover-reader-wait button.ask-choice-chip .ask-choice-suffix{color:var(--cover-wait-tag-note)}
+:root[data-agent-colors=vivid] .cover-reader-wait.cover-wait-tagged button.ask-choice-chip .ask-choice-suffix,
+.cover-reader-wait.cover-wait-tagged button.ask-choice-chip:not(:disabled):hover .ask-choice-suffix{color:inherit}
 :root[data-look=black] .cover-wait-tagged .ask-choice-group:has(button[data-marks-done]) button.ask-choice-chip{
   --cover-wait-tag-ink:var(--ink);--cover-wait-tag-hover-mix:black
 }
