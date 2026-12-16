@@ -362,7 +362,6 @@ function figureButton(frame, fact, label, words) {
   const from = frame.node('span', 'wiki-figure-source', review || sourceName || 'No source shown');
   from.id = 'wiki-figure-source-' + fact.fact_id;
   from.toggleAttribute('data-review', Boolean(review));
-  from.title = from.textContent;
   button.setAttribute('aria-label', label + ' ' + words);
   button.setAttribute('aria-describedby', from.id);
   // The row uses display: contents. Picture pins land on the visible fact control.

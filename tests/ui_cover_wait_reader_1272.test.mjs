@@ -57,7 +57,7 @@ test('1272 generic note performs no identity lookup or mutation', () => {
   }
 });
 
-test('1272 actual sheet and hover tooltip use the current awaited reader', () => {
+test('1272 actual sheet uses the current awaited reader', () => {
   const doc = miniDocument(), value = cover([wait]), before = JSON.stringify(value);
   const reader = coverSheet(doc, value, context('owner'));
   assert.equal(reader.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
@@ -66,8 +66,8 @@ test('1272 actual sheet and hover tooltip use the current awaited reader', () =>
   assert.equal(other.querySelector('.cover-note').text, generic);
   assert.equal(other.querySelector('.topic-state').text, 'Waits on Casey');
   assert.match(other.querySelector('.topic-state').href, /message=ask/);
-  assert.equal(coverPills(doc, value, context('owner')).querySelector('.pill-waits').title, wait.text + ' ' + mine);
-  assert.equal(coverPills(doc, value, context('other')).querySelector('.pill-waits').title, wait.text + ' ' + generic);
+  assert.equal(waitWords(wait, context('owner')), mine);
+  assert.equal(coverPills(doc, value, context('other')).querySelector('.pill-waits').getAttribute('title'), null);
   assert.equal(JSON.stringify(value), before);
 });
 

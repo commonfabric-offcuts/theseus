@@ -44,7 +44,7 @@ test('840 bare original has a cover-plus control before the existing title tools
   const f = fixture(t), tools = f.tools(), control = tools.querySelector('.cover-refresh-glyph');
   assert.ok(control, 'bare original offers Ask for a cover');
   assert.equal(control.getAttribute('aria-label'), 'Ask for a cover');
-  assert.equal(control.title, 'Ask for a cover');
+  assert.equal(control.getAttribute('aria-label'), 'Ask for a cover');
   assert.equal(tools.children[0].dataset.tool, 'cover');
   assert.deepEqual(tools.children.slice(1).map(node => node.dataset.tool), ['reply', 'dossier-reply', 'menu', 'keep']);
   assert.equal(f.section().dataset.askCover, 'true');
@@ -88,7 +88,7 @@ test('840 title and phone menu share exact interrupted retry, pending dots and c
   const link = f.tools().querySelector('.cover-refresh-glyph');
   assert.equal(link.tag, 'a'); assert.match(link.href, /message=request/);
   assert.match(link.getAttribute('aria-label'), /Asked writer to write a cover/);
-  assert.equal(link.title, link.getAttribute('aria-label'));
+  assert.equal(link.getAttribute('title'), null);
   assert.equal(f.tools().querySelector('.cover-refresh-status').text, '');
   assert.ok(!f.tools().text.includes('Asked writer'), 'no visible progress sentence');
   const count = f.sent.length, openRequest = f.menu(false).first.find(row => row.label === 'Open the cover request');

@@ -140,7 +140,7 @@ test('every writer of the page\'s lines hands a failure over as the error itself
   // The writers this redraw routed, so the scan cannot pass by finding nothing.
   const calls = all.map(call => `${call.file}: ${call.call}`);
   for (const expected of ['web/app.mjs: status(error)', 'web/app.mjs: .notice(error)', 'web/app.mjs: .fail(error)', 'web/app.mjs: notice(error)',
-    'web/app.mjs: showLine(notice, said(false))', 'web/reader.mjs: .notice(error)', 'web/inline-composer.mjs: .notice(error, p, editor)']) {
+    'web/app.mjs: showLine(notice, said())', 'web/reader.mjs: .notice(error)', 'web/inline-composer.mjs: .notice(error, p, editor)']) {
     assert.ok(calls.includes(expected), `the scan finds ${expected}`);
   }
   assert.match(source('web/app.mjs'), /function stayedWhy\(error, said = \(\) => error\)/,

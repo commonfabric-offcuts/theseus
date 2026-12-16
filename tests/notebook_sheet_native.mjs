@@ -408,11 +408,11 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         close:[q('.notebook-sheet-close').getAttribute('aria-label'),q('.notebook-sheet-close').title],
         views:[...d.querySelectorAll('.notebook-sheet-views button')].map(b=>[b.textContent,b.getAttribute('aria-pressed')]),
         saving:Boolean(q('.notebook-sheet-status .deck-status')),inline:q('#inline-composer').hidden,
-        keys:{words:keys.textContent,fits:keys.scrollWidth<=keys.clientWidth+1,long:keys.title.length}}})()`);
-    assert.deepEqual({ ...head, full: [head.full[0].replace(/^.*\?/, '?'), head.full[1], head.full[2]], keys: { ...head.keys, long: head.keys.long > 100 } }, {
-      full: [`?cards=${plan}`, 'Open as a full page', 'Open as a full page'], close: ['Close, keeping your writing', 'Close, keeping your writing'],
+        keys:{words:keys.textContent,fits:keys.scrollWidth<=keys.clientWidth+1,title:keys.title}}})()`);
+    assert.deepEqual({ ...head, full: [head.full[0].replace(/^.*\?/, '?'), head.full[1], head.full[2]] }, {
+      full: [`?cards=${plan}`, 'Open as a full page', ''], close: ['Close, keeping your writing', ''],
       views: [['Text', 'false'], ['Cards', 'true'], ['Draft', 'false']], saving: true, inline: true,
-      keys: { words: '↑ ↓ pick · Return new card · ⌘Return edit', fits: true, long: true } }, 'the sheet\'s head, and its keys in one short line with the full page\'s line as its tooltip');
+      keys: { words: '↑ ↓ pick · Return new card · ⌘Return edit', fits: true, title: '' } }, 'the sheet\'s head, and its keys in one short line throughout the sheet');
     // Text and Cards switch in place, writing nothing.
     const revision = (await view('memory_current', { item_id: plan })).source_ref.revision;
     await p.point(`${SHEET} .notebook-sheet-views button:first-child`);
@@ -818,7 +818,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.point(`${await cardOf(p, 'Plan')} a.deck-bubble`);
     await until(() => p.evaluate(`document.querySelector('#reader').open && document.querySelector('#source-body').textContent.includes('The stack about the plan, here.')`), 'the stack opens in the Reader');
     assert.deepEqual(await p.evaluate(`(()=>{const b=document.querySelector('#reader .notebook-back');return {back:b&&!b.hidden?[b.textContent,b.getAttribute('aria-label'),b.title]:null,sheet:document.querySelector(${JSON.stringify(SHEET)}).open,topic:document.querySelector('#reader-parent').hidden}})()`),
-      { back: ['← Sheet stacks', 'Back to the Notebook page Sheet stacks', 'Back to Sheet stacks, as you left it'], sheet: false, topic: true }, 'the Reader\'s header has the way back to the page, in place of its way to the topic');
+      { back: ['← Sheet stacks', 'Back to the Notebook page Sheet stacks', ''], sheet: false, topic: true }, 'the Reader\'s header has the way back to the page, in place of its way to the topic');
     await shot(p, 'notebook-sheet-stack-reader');
     await p.point('#reader .notebook-back');
     await waitFor(p, s => s.open && !s.reader && s.box?.focused && s.box.words === 'Notes\nDan reviews. Mine.', { open: true, reader: false, box: { words: 'Notes\nDan reviews. Mine.', focused: true } },
@@ -935,7 +935,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await sheetWaitFor(s => s.box?.words === 'Only\nOne card.', { box: { words: 'Only\nOne card.' } }, '⌘Return opens the card to write');
     const shortHint = await p.evaluate(`({short:document.querySelector('${PAGE} .deck-keys').children[1].textContent, title:document.querySelector('${PAGE} .deck-keys').children[1].title})`);
     assert.equal(shortHint.short, 'Escape done · ⌘Return next card', 'the sheet keeps its compact writing line');
-    assert.equal(shortHint.title, writingHint, 'the sheet tooltip carries the same current writing help');
+    assert.equal(shortHint.title, '', 'the sheet uses its visible compact writing help');
     await p.key('Enter', 4);
     await sheetWaitFor(s => s.box?.focused && s.box.words === '', { box: { words: '', focused: true } }, '⌘Return opens a new card below');
     await p.send('Input.insertText', { text: 'Over the feed\nNo message.' });

@@ -1532,7 +1532,7 @@ export function strike(host, changes) {
     const del = doc.createElement('del');
     placed(del, { start: at, end: at, changeDecoration: true });
     del.className = 'struck-words';
-    del.title = 'Words you read before the author changed them';
+    del.setAttribute('aria-description', 'Words you read before the author changed them');
     if (!Array.isArray(changes)) del.append(changeLabel(doc, 'removed: ', at));
     del.append(placed(doc.createTextNode(words), { start: at, end: at }));
     const gap = () => placed(doc.createTextNode(' '), { start: at, end: at });

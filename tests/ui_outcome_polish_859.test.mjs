@@ -60,12 +60,12 @@ test('859 dismissing a pending invitation keeps its request and shows its comple
  f.invite.dispose();f.panel.toggle(true);assert.equal(f.panel.choices.contains(f.invite.opener),false);
  assert.equal(f.panel.row.contains(f.invite.line),false);assert.equal(f.panel.extraChoice,null);
 });
-test('859 a long Notebook title retains its tooltip, accessible full name and adjacent count',async t=>{
+test('859 a long Notebook title retains its accessible full name and adjacent count',async t=>{
  const f=fixture(t),list=f.node(),title='A long Notebook title that should occupy only two lines in its icon cell';
  const refs=new OutcomeReferences({scope:'w',host:f.node(),list,more:f.node(),message:Object.assign(f.node(),{hidden:true}),viewPreference:{get:()=> 'cards',listen(){}},
  read:async()=>({items:[{id:'p',seq:1,title,revision:3,read_revision:1,owner_scope:{kind:'workspace',id:'w'},source_ref:{kind:'memory',id:'p',revision:3}}],next_cursor:null}),open(){},denied:()=>false});
  await refs.load();const row=list.children[0],label=row.querySelector('.notebook-document-title');
- assert.equal(label.title,title);assert.equal(label.textContent,title);assert.equal(row.getAttribute('aria-label'),title+', Cards, 2 new revisions');
+ assert.equal(label.getAttribute('title'),null);assert.equal(label.textContent,title);assert.equal(row.getAttribute('aria-label'),title+', Cards, 2 new revisions');
  assert.equal(label.parent.children[1].textContent,'2');
  const css=source('aim.css');assert.match(css,/\.notebook-document-title\{[^}]*-webkit-line-clamp:2/);
  assert.match(css,/\.notebook-document-title\{[^}]*min-width:0/);

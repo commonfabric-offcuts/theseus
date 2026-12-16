@@ -150,12 +150,12 @@ test('908 designed cover leads and closed previews share the first sentence', ()
   assert.equal(sheet({ ...cover, birth: { nature: 'Research' } }).querySelector('.cover-heading').querySelector('.cover-label').textContent, 'Finding');
 });
 
-test('908 a long first sentence has a bounded preview and its full text on hover', () => {
+test('908 a long first sentence has a bounded preview and no title attribute', () => {
   const lead = 'Map ' + '🌲'.repeat(310) + '.';
   const cover = { ...base, stands: lead + ' The crew is ready.' };
   const doc = miniDocument();
   const preview = coverPreview(doc, cover, context).querySelector('.stack-cover-lead');
-  assert.equal(preview.title, lead);
+  assert.equal(preview.getAttribute('title'), null);
   assert.equal([...preview.textContent].length, 160);
   assert.ok(preview.textContent.endsWith('🌲…'));
 

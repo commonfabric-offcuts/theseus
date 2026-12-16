@@ -146,7 +146,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await press(p, choice);
       await until(async () => (await membership()).includes(candidate), 'the native pill press adds its actor');
       assert.equal(await shown(p), true); assert.equal(await word(p), 'Done');
-      await until(() => p.evaluate(`Boolean(document.querySelector('#participants .person-pill .pill-name[title="Change ${candidate}’s color"]'))||!document.querySelector('#participants .people-chips button[data-id="${candidate}"]')`), 'the chosen agent leaves the choices');
+      await until(() => p.evaluate(`!document.querySelector('#participants .people-chips button[data-id="${candidate}"]')`), 'the chosen agent leaves the choices');
       const calls = p.calls.filter(c => c.payload?.kind === 'participation.set' && c.payload.args.actor_id === candidate && c.payload.args.present);
       assert.equal(calls.length, 1, 'a pill adds once');
       await until(() => p.evaluate(`Boolean(document.querySelector('#participants .team-card-arrival'))`), 'the new participant gets the landing outline');

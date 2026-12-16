@@ -1,6 +1,6 @@
 import { discussionMark, paintDiscussionMark } from './discussion-mark.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
-import { waitTotal, waitWords } from './dossier-waits.mjs';
+import { waitTotal } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 import { arrange, followPlainLink } from './topic-navigation.mjs';
 import { activeAskFor } from './topic-state.mjs';
@@ -364,7 +364,6 @@ export class TopicHeaderBar {
       this.team.removeAttribute('role');
       this.team.removeAttribute('aria-selected');
       this.team.removeAttribute('tabindex');
-      if (this.title.getAttribute('title') !== null) this.title.removeAttribute('title');
     }
     if (!movingFocus) return;
 
@@ -467,11 +466,9 @@ export class TopicHeaderBar {
   paintTopic(topic, canDone, attention, waiting = waitTotal(topic.wait_counts)) {
     this.topic = topic;
     if (!this.active) return;
-    if (this.title.title !== topic.title) this.title.title = topic.title;
     if (this.compact.textContent !== topic.title) {
       this.compact.textContent = topic.title;
       this.compact.setAttribute('aria-label', `Back to top: ${topic.title}`);
-      this.compact.title = topic.title;
     }
     if (attention?.first_ask_id !== undefined) {
       this.askTarget = attention.first_ask_id;
@@ -500,8 +497,6 @@ export class TopicHeaderBar {
       if (this.waitCount.textContent !== (waiting ? waitingText : '')) this.waitCount.textContent = waiting ? waitingText : '';
       if (this.waitAnswers.textContent !== answerWords) this.waitAnswers.textContent = answerWords;
       if (this.wait.getAttribute('aria-label') !== waitWordsText) this.wait.setAttribute('aria-label', waitWordsText);
-      const waitTitle = !answers && waiting === waitTotal(topic.wait_counts) ? waitWords(topic.wait_counts) : waitWordsText;
-      if (this.wait.title !== waitTitle) this.wait.title = waitTitle;
     }
     if (this.review.hidden !== reviewHidden) this.review.hidden = reviewHidden;
     if (this.actions.hidden !== actionsHidden) this.actions.hidden = actionsHidden;

@@ -78,7 +78,7 @@ export class MentionNotices {
       else if(person.added)row.append(element(doc,'p',`Added to ${entry.scope.kind} · not resent`));
       else if(entry.scope.may_add && person.may_add!==false) {
         const add=button(`Add ${target} to ${entry.scope.kind}`,()=>this.add(entry,person,add,target));
-        add.title=`Add to ${entry.scope.kind} for future ${entry.scope.kind==='outcome' && person.kind==='agent'?'addressing':'messages'}. This message will not be resent.`;row.append(add);
+        add.setAttribute('aria-description', `Add to ${entry.scope.kind} for future ${entry.scope.kind==='outcome' && person.kind==='agent'?'addressing':'messages'}. This message will not be resent.`);row.append(add);
       }
     }
     finishPageNotice(entry.node,()=>{entry.dismissed=true;entry.node.remove();});
@@ -112,7 +112,7 @@ export class MentionNotices {
         throw Error('The add could not be confirmed.');
       }
     } catch(error) {
-      if(this.live(entry) && !entry.dismissed){button.textContent=person.request?`Check add ${target}`:`Try add ${target} again`;button.title=error.message;}
+      if(this.live(entry) && !entry.dismissed){button.textContent=person.request?`Check add ${target}`:`Try add ${target} again`;button.setAttribute('aria-description', error.message);}
     } finally {person.busy=false;if(this.live(entry) && !entry.dismissed)button.disabled=Boolean(person.added || person.refused);}
   }
   dispose(){this.disposed=true;for(const entry of this.entries.values()){

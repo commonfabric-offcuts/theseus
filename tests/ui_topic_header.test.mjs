@@ -64,7 +64,7 @@ test('the state word stands before the note, with a real space, only when the to
   const done = paint(topic({ state: 'done', state_note: 'Shipped: the server owns topic openings.' }));
   assert.equal(done.text, 'Done Shipped: the server owns topic openings.', 'a screen reader says "Done, Shipped…", not "DoneShipped"');
   const word = done.children[0];
-  assert.deepEqual([word.tag, word.className, word.dataset.state, word.title], ['strong', 'topic-state', 'done', 'Done']);
+  assert.deepEqual([word.tag, word.className, word.dataset.state, word.textContent], ['strong', 'topic-state', 'done', 'Done']);
   const mine = paint(topic({ state: 'waiting', waiting_on: ['tony', 'fable'], state_note: ONGOING }));
   assert.equal(mine.text, 'Waiting on you, fable ' + ONGOING);
   assert.deepEqual([mine.children[0].className, mine.children[0].dataset.state], ['topic-state mine', 'waiting']);
@@ -90,8 +90,8 @@ test('a topic Ready for review shows ✅ Done after its state to a reader who ma
   const review = paint(topic({ state: 'review', state_note: 'Live in release 43 since 9:05 AM Tue Nov 10' }));
   assert.equal(review.text, 'Ready for review ✅ Done Live in release 43 since 9:05 AM Tue Nov 10', 'state, ✅ Done, then the note, each a real space apart');
   const shown = button(review);
-  assert.deepEqual([shown.tag, shown.type, shown.attributes['aria-label'], shown.title, shown.children[0].attributes['aria-hidden']],
-    ['button', 'button', 'Mark done', 'Mark this topic done', 'true'], 'a real button named for what it does; the glyph is not read out');
+  assert.deepEqual([shown.tag, shown.type, shown.attributes['aria-label'], shown.getAttribute('title'), shown.children[0].attributes['aria-hidden']],
+    ['button', 'button', 'Mark done', null, 'true'], 'a real button named for what it does; the glyph is not read out');
   shown.onclick();
   assert.deepEqual(marked, ['done']);
   for (const state of ['active', 'waiting', 'done']) assert.equal(button(paint(topic({ state, state_note: 'A note' }))), undefined, `${state} shows no ✅`);
