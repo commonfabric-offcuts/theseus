@@ -10,7 +10,6 @@ import { unstarDossier } from './dossier-unstar.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { openSplitSources } from './dossier-splits.mjs';
 import { openDossierJoin } from './dossier-join.mjs';
-import { dismissMenuIn } from './message-menu.mjs';
 // What a person does to reply stacks on a topic page or a Conversation
 // (docs/reply-stacks.md), and the keys and menu items that do it: star a
 // message, fold a message to one line and unfold it, rename a stack, move it,
@@ -525,8 +524,7 @@ export class StackFeed {
         if (this.state.shelved) this.state.moreOpen = false;
         this.moreChanged();
       },
-      menu: (stack, anchor) => this.menu(stack, anchor),
-      dismissMenu: dismissMenuIn,
+      menu: (stack, anchor, first) => { const item = this.messages().get(stack.id); if (item) this.menu(item, anchor, first); },
       landedBelow: (id, mark) => this.landedBelow(id, mark),
     } });
     if (keepAnchor) this.hold(paint, null, { openingActs: true });

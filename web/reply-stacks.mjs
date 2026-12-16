@@ -892,8 +892,9 @@ function paintTools(tools, stack, shown, { state, doc, prepareCenter }, sheet) {
   const original = stack.id === stack.dossier, position = positionOf(stack);
   const canReplyToOpening = original && !stack.head.withheld && !stack.head.removal && !stack.head.withdrawal;
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
-  nameTool(reply, 'Reply');
-  showGlyph(reply, 'reply', doc);
+  const latestReply = { label: 'Reply', glyph: 'reply', act: () => state.on?.reply?.(stack) };
+  nameTool(reply, latestReply.label);
+  showGlyph(reply, latestReply.glyph, doc);
   reply.onclick = () => {
     const coverAsk = !state.only && sheet?.querySelector('.cover-ask-field');
     if (coverAsk && !coverAsk.disabled && !coverAsk.hidden && !coverAsk.parentElement?.hidden &&
@@ -908,7 +909,7 @@ function paintTools(tools, stack, shown, { state, doc, prepareCenter }, sheet) {
     }
     if (canReplyToOpening && state.on?.replyToDossier && doc.defaultView?.matchMedia?.('(max-width: 760px)').matches)
       return state.on.replyToDossier(stack, reply);
-    return state.on?.reply?.(stack);
+    return latestReply.act();
   };
   archive.hidden = !position || position.trashed || !state.on?.aside;
   nameTool(archive, position?.below ? 'Bring back' : 'Archive');
@@ -923,7 +924,7 @@ function paintTools(tools, stack, shown, { state, doc, prepareCenter }, sheet) {
   menu.disabled = !original;
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
-  menu.onclick = () => state.on?.menu?.(stack, menu);
+  menu.onclick = () => state.on?.menu?.(stack, menu, [latestReply]);
 }
 
 // A dossier's folder and title bar wear the colour of the agent who posted its

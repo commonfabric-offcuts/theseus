@@ -5121,9 +5121,9 @@ function feedOf() {
 function exchangeDestination(summary) {
   return { ...topicTarget(summary.continues_topic ?? topic.id, summary.continues_in), land: 'dossier' };
 }
-function openCenterDossierMenu(stack, anchor, at = null) {
-  const item = feedMessages().get(stack.id);
-  if (!item || stack.dossier !== item.id) return;
+function openCenterDossierMenu(item, anchor, first = [], at = null) {
+  const stack = stackFeed?.stackFor(item.id);
+  if (!stack || stack.dossier !== item.id) return;
   const putAway = singleDossier?.enabled && singleDossier.root === stack.dossier;
   const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
   const items = sharedMessageMenuItems(item, { anchor, dossier: true });
@@ -5151,6 +5151,10 @@ function openCenterDossierMenu(stack, anchor, at = null) {
     choices.push({ ...refresh, key: 'cover-refresh', awaiting: pending || busy });
   }
   if (copy) choices.push(copy);
+  if (!topicUnavailable && !outcomeReached && !topic?.archived && !choices.some(choice => choice.key === 'reply')) {
+    const latest = first.find(choice => choice.label === 'Reply');
+    if (latest) choices.push({ ...latest, key: 'reply' });
+  }
   if (!item.withheld && !item.removal && !item.withdrawal) {
     const canFloat = messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools') &&
       (cover || messageWindows.hasDossierWindow(item.id) || messageWindows.canOpenLoadedDossier(item.id));
@@ -7758,10 +7762,7 @@ function messageContextMenu(event) {
   event.preventDefault();
   const card = cardIn(entry), shown = !card.hidden, anchor = cover ?? (shown ? card : entry.querySelector('.fold-line') ?? entry);
   const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
-  if (header && stackFeed) {
-    const stack = stackFeed.stackFor(item.id);
-    if (stack) return openCenterDossierMenu(stack, anchor, at);
-  }
+  if (header) return openCenterDossierMenu(item, anchor, [], at);
   const copy = menu?.copyChoice?.(item, { cover });
   openMessageMenu({ anchor, at, items: messageMenuItems(item, menu?.moreFor(entry) ?? null, anchor, copy ? [copy] : []), label: 'This message', sheet: true });
 }

@@ -157,7 +157,10 @@ try {
               await open(other);
             }
             await activate(choice('Floating window'));
-            await page.locator('#message-windows .message-window:visible').waitFor();
+            const floating = page.locator('#message-windows .message-window:visible');
+            await floating.waitFor();
+            await activate(floating.locator('.message-window-close'));
+            await floating.waitFor({ state: 'hidden' });
             result.checks.push('Floating window');
             await load(other);
             await open(other);
