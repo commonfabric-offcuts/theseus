@@ -614,7 +614,8 @@ export class MessageMenu {
   // (gone from the page, or folded away in its stack) has no box to sit
   // over: its light goes, so no bar is left over the stack's fold line.
   place() {
-    if (this.lit && (preparedDossierOf(this.lit) || !this.lit.getClientRects().length)) { this.light(null); return; }
+    if (preparedDossierOf(this.lit)) { this.light(null); return; }
+    if (this.lit && !this.lit.getClientRects().length) { this.light(null); return; }
     if (this.bar.hidden || !this.lit) return;
     const body = this.lit.closest('.message-window-body');
     const clip = body?.getBoundingClientRect();
@@ -1004,8 +1005,8 @@ export class MessageMenu {
   // feature's drawing at that event). Writing, a pop-up or no lit message also
   // leave the key alone. Whether it took the key.
   copies(event) {
-    if (event.defaultPrevented || event.isComposing || !copyKey(event, this.mac) ||
-        !this.lit?.isConnected || preparedDossierOf(this.lit)) return false;
+    if (event.defaultPrevented || event.isComposing || !copyKey(event, this.mac) || !this.lit?.isConnected) return false;
+    if (preparedDossierOf(this.lit)) return false;
     if (this.doc.querySelector('dialog[open]:not([data-card-reply])') || this.host.closest('[inert]') || writing(this.doc.activeElement)) return false;
     if (this.doc.getSelection?.()?.isCollapsed === false) return false;
     const item = this.item(this.lit.dataset.id);
