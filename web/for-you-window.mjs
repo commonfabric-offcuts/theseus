@@ -446,8 +446,8 @@ export class ForYouWindow {
   }
 
   keepRowReply(row) {
-    return isNotice(row.item) || ((this.openRow(row.item) || this.poppedRow(row.item))
-      && !row.element.querySelector('.card-reply-composer:not([hidden])'))
+    // A reply for the same Ask can be hosted in the feed or a popped-out dossier.
+    return !row.element.querySelector('.card-reply-composer:not([hidden])')
       || this.keepReply(row.item);
   }
 
@@ -2044,7 +2044,7 @@ export class ForYouWindow {
       status.textContent = '';
       let settled = false;
       try {
-        if (!await this.keepReply(item) || !context.current()) return;
+        if (!await this.keepRowReply(entry) || !context.current()) return;
         const checked = await this.checkAsk(wait.ask_id, entry.checkOperation ??= crypto.randomUUID());
         if (checked) {
           settled = true;
