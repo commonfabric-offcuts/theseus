@@ -259,7 +259,7 @@ class DeployGroup(TrainCase):
         exact = self.train(merge, [frozen, second], ordinary_group=True, carry_audits=[proof])
         self.trained(self.host(), exact, merge, self.hub())
         stored = self.evidence_of("02-release")["record"]["measurements"]["train"]
-        self.assertEqual(stored["carry_audits"], [proof])
+        self.assertEqual(stored.get("carry_audits"), [proof])
         self.assertEqual(stored["items"][0]["review"], "m-review-0")
 
     def test_group_refuses_missing_extra_or_inconsistent_claims_before_stopping(self):
