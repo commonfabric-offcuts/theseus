@@ -54,7 +54,8 @@ export class OneDossierQueue {
 }
 
 export class OneDossierWorkflow {
-  constructor({ view, topic, queue, clearNew, archive, undo, leaving, arrived = () => {}, onChange, failed }) {
+  constructor({ view, topic, queue, clearNew, archive, undo, leaving, arrived = () => {},
+    preloaded = () => false, sameInteraction = () => () => true, onChange, failed }) {
     this.view = view;
     this.topic = topic;
     this.queue = queue;
@@ -63,6 +64,8 @@ export class OneDossierWorkflow {
     this.undo = undo;
     this.leaving = leaving;
     this.arrived = arrived;
+    this.preloaded = preloaded;
+    this.sameInteraction = sameInteraction;
     this.onChange = onChange;
     this.failed = failed;
   }
@@ -96,35 +99,67 @@ export class OneDossierWorkflow {
     this.onChange(choices);
   }
 
+  centered(root) {
+    return !this.disposed && this.view.enabled && this.view.root === root;
+  }
+
+  async advance(root, next, departure, archived) {
+    await this.view.open(next, { focus: false });
+    if (!this.centered(next)) return;
+    this.arrived(departure);
+    if (!archived) this.leaving(root, departure);
+  }
+
   async putAway({ archived = false, departure = null } = {}) {
     const { view } = this;
     const root = view.root, through = view.lastMessage();
-    if (this.disposed || !view.enabled || !root || !through || this.pending) return false;
-    const current = () => !this.disposed && view.enabled && view.root === root;
+    if (!root || !through || !this.centered(root) || this.pending) return false;
     this.pending = true;
+    let preview, previewing, stillPreviewing;
     try {
       if (archived) {
         if (!await this.archive(root, departure)) return false;
       } else {
-        const observed = await this.clearNew(root, through);
-        if (!Number.isSafeInteger(observed) || observed < 1) return false;
+        const saving = this.clearNew(root, through);
+        const next = this.choices().next?.root_id;
+        if (next && this.preloaded(next)) {
+          // A resident next dossier can paint while the observed New clear
+          // is in flight. Only its receipt changes the queue and creates Undo.
+          preview = next;
+          previewing = this.advance(root, preview, departure, false);
+          stillPreviewing = this.sameInteraction();
+          previewing.catch(() => {});
+        }
+        const observed = await saving;
+        if (!Number.isSafeInteger(observed) || observed < 1)
+          throw Error('Putting this dossier away was not confirmed. Try again.');
         const restore = this.queue.putAway(this.topic, root, observed);
-        if (current()) this.undo(() => {
+        if (this.centered(root) || preview && this.centered(preview)) this.undo(() => {
           restore();
           return view.open(root);
         });
+        if (previewing) {
+          await previewing;
+          if (this.centered(preview)) {
+            this.changed();
+            return true;
+          }
+        }
       }
-      if (!current()) return true;
+      if (!this.centered(root)) return true;
       const { next } = this.choices();
-      if (next) {
-        await view.open(next.root_id, { focus: false });
-        if (this.disposed || !view.enabled || view.root !== next.root_id) return true;
-        this.arrived(departure);
-      } else view.clear();
-      if (!archived) this.leaving(root, departure);
+      if (next) await this.advance(root, next.root_id, departure, archived);
+      else {
+        view.clear();
+        if (!archived) this.leaving(root, departure);
+      }
       return true;
     } catch (error) {
-      if (current()) this.failed(error);
+      if (preview && this.centered(preview) && stillPreviewing()) {
+        try { await view.open(root, { focus: false }); }
+        catch { /* The failed clear still needs its own notice. */ }
+      }
+      if (!this.disposed && view.enabled) this.failed(error);
       return false;
     } finally {
       this.pending = false;

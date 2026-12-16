@@ -1,7 +1,6 @@
 import { glyph } from './glyphs.mjs';
 
 const SPRING = 'cubic-bezier(.2,.8,.3,1)';
-const WHEEL_RELEASE_MS = 64;
 
 export function oneDossierSwipe(section, { current, capture, putAway, desktop }) {
   const doc = section.ownerDocument, view = doc.defaultView;
@@ -82,6 +81,6 @@ export function oneDossierSwipe(section, { current, capture, putAway, desktop })
     clear();
     putAway({ archived, departure });
   };
-  return Object.assign(act, { horizontal: true, threshold: 80, idle: WHEEL_RELEASE_MS,
+  return Object.assign(act, { horizontal: true, threshold: 80,
     drag: { end, move, modifier, stopPreview: end } });
 }

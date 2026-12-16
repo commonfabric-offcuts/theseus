@@ -83,3 +83,61 @@ test('a new topic run restores the same page queue and each tab starts fresh', (
   assert.equal(oneDossierQueueFor({}, binding).choose('here', [first]).next, first);
   assert.equal(oneDossierQueueFor(page, { ...binding, actor: 'another' }).choose('here', [first]).next, first);
 });
+
+test('a resident next dossier opens before Core answers, with Undo added only on receipt', async () => {
+  const saving = Promise.withResolvers();
+  const queue = new OneDossierQueue();
+  const first = row('first', { questions: 1, through: 12 });
+  const next = row('next', { unread: 1, through: 13 });
+  const view = {
+    enabled: true, root: 'first', rows: () => [first, next], lastMessage: () => 'last-shown',
+    open(root) { this.root = root; },
+    preload() {},
+  };
+  let undo;
+  const flow = new OneDossierWorkflow({
+    view, topic: 'here', queue, preloaded: id => id === 'next',
+    clearNew: (root, through) => {
+      assert.deepEqual([root, through], ['first', 'last-shown']);
+      return saving.promise;
+    },
+    undo: restore => { undo = restore; },
+    leaving: () => {}, onChange: () => {}, failed: assert.fail,
+  });
+  const moving = flow.putAway();
+  assert.equal(view.root, 'next');
+  assert.deepEqual(queue.choose('here', [first, next]).passed, []);
+  assert.equal(undo, undefined);
+  saving.resolve(12);
+  assert.equal(await moving, true);
+  assert.deepEqual(queue.choose('here', [first, next]).passed, [first]);
+  undo();
+  assert.equal(view.root, 'first');
+});
+
+test('a refused clear restores the prior center unless a later gesture owns the reading place', async () => {
+  for (const laterGesture of [false, true]) {
+    const saving = Promise.withResolvers(), errors = [];
+    const queue = new OneDossierQueue();
+    const first = row('first', { questions: 1 }), next = row('next', { unread: 1 });
+    const view = {
+      enabled: true, root: 'first', rows: () => [first, next], lastMessage: () => 'last-shown',
+      open(root) { this.root = root; },
+    };
+    let readingGesture = false;
+    const flow = new OneDossierWorkflow({
+      view, topic: 'here', queue, preloaded: () => true, sameInteraction: () => () => !readingGesture,
+      clearNew: () => saving.promise, undo: assert.fail,
+      leaving: () => {}, onChange: () => {}, failed: error => errors.push(error),
+    });
+    const moving = flow.putAway();
+    assert.equal(view.root, 'next');
+    const refused = Error('Core refused the clear.');
+    readingGesture = laterGesture;
+    saving.reject(refused);
+    assert.equal(await moving, false);
+    assert.deepEqual(errors, [refused]);
+    assert.equal(view.root, laterGesture ? 'next' : 'first');
+    assert.equal(queue.choose('here', [first, next]).next, first);
+  }
+});

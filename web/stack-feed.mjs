@@ -2494,8 +2494,11 @@ export class StackFeed {
   // A wheel gesture can fold the feed card where it began.
   wheeled(event) {
     if (this.singleDossierWorkflow?.view.enabled) {
-      wheelSwipe(this.list, event, target => scrollsSideways(target, this.list) ? null : this.singleDossierSwipe(target, true),
-        across => across < 0, { release: true, strictVertical: true, allowMeta: true });
+      // In the center the gesture commits at its threshold. Wheel momentum
+      // remains consumed by wheelSwipe after the next dossier replaces it.
+      wheelSwipe(this.list, event, (target, across) =>
+        across < 0 && !scrollsSideways(target, this.list) ? this.singleDossierSwipe(target, true) : null,
+      across => across < 0, { strictVertical: true, allowMeta: true });
       return;
     }
     wheelSwipe(this.list, event, target => {

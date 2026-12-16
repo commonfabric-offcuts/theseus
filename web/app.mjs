@@ -4735,6 +4735,15 @@ function registerOneDossierWorkflow(view) {
 
   const workflow = new OneDossierWorkflow({
     view, topic: topicId, queue: oneDossierQueueFor(document, bootstrap), clearNew,
+    preloaded: root => {
+      const place = view.positions.get(root);
+      return views.messages.has(root) && views.dossierPaging.replies.has(root) &&
+        (!place?.id || views.messages.has(place.id));
+    },
+    sameInteraction: () => {
+      const gesture = readingGesture, serial = landingSerial;
+      return () => target() && readingGesture === gesture && landingSerial === serial;
+    },
     archive: root => target() && feed.archiveSingleDossier(root),
     undo: restore => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
