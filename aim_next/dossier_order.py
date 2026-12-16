@@ -16,6 +16,24 @@ ORDER_SCHEMA = [
 ORDER_DOWN = ("DROP TABLE dossier_order",)
 ORDER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM dossier_order)"
 
+STEADY_ORDER = "steady_dossier_order"
+_STEADY_KEY = STEADY_ORDER + ":"
+
+
+def steady_order(db, actor):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (_STEADY_KEY + actor,)).fetchone()
+    revision = int(row[0]) if row else 0
+    return {"enabled": bool(revision % 2), "revision": revision}
+
+
+def set_steady_order(db, actor, enabled, revision):
+    # Each actual toggle advances once; odd revisions are enabled.
+    db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (_STEADY_KEY + actor, str(revision)))
+    if enabled:
+        # Without a saved rank, each canonical root uses its opening sequence.
+        db.execute("DELETE FROM dossier_order WHERE actor_id=?", (actor,))
+
 
 def stored_rank(db, actor, topic, root):
     row = db.execute("SELECT key,entry_key,tie FROM dossier_order WHERE actor_id=? AND topic_id=? AND root_id=?",
@@ -100,11 +118,23 @@ def published(db, readers, message):
             continue
         if message['author_id'] == actor:
             continue
-        trashed = db.execute(
-            "SELECT json_extract(value,'$.trashed') FROM message_acts "
-            "WHERE message_id=? AND kind='trash' AND owner=? ORDER BY revision DESC LIMIT 1",
-            (root, actor)).fetchone()
-        if not trashed or not trashed[0]:
+        trashed, steady = db.execute(
+            "SELECT (SELECT json_extract(value,'$.trashed') FROM message_acts "
+            "WHERE message_id=? AND kind='trash' AND owner=? ORDER BY revision DESC LIMIT 1),"
+            " (SELECT CAST(value AS INTEGER) % 2 FROM metadata WHERE key=?)",
+            (root, actor, _STEADY_KEY + actor)).fetchone()
+        if not trashed:
+            if steady:
+                if actor not in addressees and actor != answers:
+                    continue
+                prior = db.execute(
+                    "SELECT json_extract(value,'$.through') FROM message_acts "
+                    "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1",
+                    (root, actor)).fetchone()
+                if prior is not None and prior[0] is not None and seq > prior[0] and _archived(
+                        db, actor, topic, root, prior[0], {"roots": roots, "human_reader": True}, before=seq):
+                    raise_to_top(db, actor, topic, root, seq)
+                continue
             if actor not in addressees and actor != answers:
                 below = db.execute(
                     "SELECT (SELECT json_extract(value,'$.through') FROM message_acts "

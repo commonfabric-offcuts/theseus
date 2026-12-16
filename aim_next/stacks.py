@@ -656,13 +656,14 @@ def human_reader(db, actor, context):
     return context["human_reader"]
 
 
-def _dossier_totals(db, actor, root, *, return_after=None):
+def _dossier_totals(db, actor, root, *, return_after=None, before=None):
     latest_other = "max(CASE WHEN m.author_id<>:actor THEN m.seq END)"
     if return_after is not None:
         latest_other = "max(CASE WHEN " + ARCHIVE_RETURN + " THEN m.seq END)"
     return db.execute(MEMBERS + " SELECT max(m.seq), " + latest_other + ", count(*)"
-                      " FROM members p CROSS JOIN messages m ON m.id=p.id",
-                      {"root": root, "actor": actor, "through": return_after}).fetchone()
+                      " FROM members p CROSS JOIN messages m ON m.id=p.id" +
+                      (" WHERE m.seq<:before" if before is not None else ""),
+                      {"root": root, "actor": actor, "through": return_after, "before": before}).fetchone()
 
 
 def _position_dossier(db, actor, root, acts, roots, context):
@@ -1158,6 +1159,22 @@ class Stacks:
             if roots.root(row["id"]) == message["id"] and self._clear_mark(db, actor, row) is not None:
                 marks += reportable(row, row["id"])
         return {"through": through, "deliveries": deliveries, "marks": marks}
+
+    def _command_stack_clear_new(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can clear their own dossier's New marks")
+        args = envelope["args"]
+        if set(args) != {"through_message_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name the last observed message of this dossier")
+        if not dossier_order.steady_order(db, actor)["enabled"]:
+            raise Refusal("INVALID_ARGUMENT", "Enable One dossier at a time to clear a dossier's New marks")
+        root, topic = self._acted_message(db, actor, envelope["target"])
+        through, _ = self._acted_message(db, actor, {"message_id": args["through_message_id"]}, topic=topic)
+        roots = StackRoots(db, actor)
+        if roots.root(root["id"]) != root["id"] or roots.root(through["id"]) != root["id"]:
+            raise Refusal("STACK_CHANGED", "Read the dossier again to clear its New marks")
+        cleared = self._clear_archive_new(db, actor, root, through["seq"])
+        return {"message_id": root["id"], "topic_id": topic["id"], "cleared_new": cleared}, []
 
     def _command_stack_archive_for(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]

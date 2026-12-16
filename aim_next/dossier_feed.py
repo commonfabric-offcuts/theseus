@@ -82,16 +82,17 @@ def window_scope(value):
     return {_identifier(root, "root_id") for root in roots}, cursor_key(value["through"])
 
 
-def _archive_window(db, actor, topic, context):
+def _archive_window(db, actor, topic, context, before):
     if "archive_window" not in context:
         # Resolve a shared recent window once. If it reaches the saved
         # boundary, earlier members cannot reopen any of those dossiers.
         limit = 64
+        cutoff = " AND m.seq<:before" if before is not None else ""
         rows = db.execute(
             "SELECT m.id,m.seq,(" + ARCHIVE_RETURN + ") AS returns "
-            "FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
+            "FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE + cutoff +
             " ORDER BY m.seq DESC LIMIT :limit",
-            {"actor": actor, "topic": topic, "through": 0, "limit": limit}).fetchall()
+            {"actor": actor, "topic": topic, "through": 0, "limit": limit, "before": before}).fetchall()
         roots = context.setdefault("roots", StackRoots(db, actor))
         latest, returns = {}, {}
         floor = rows[-1]["seq"] if len(rows) == limit else 0
@@ -111,11 +112,11 @@ def _archive_window(db, actor, topic, context):
     return context["archive_window"]
 
 
-def _archived(db, actor, topic, root, through, context):
+def _archived(db, actor, topic, root, through, context, *, before=None):
     if through is None:
         return False
     human = human_reader(db, actor, context)
-    window = _archive_window(db, actor, topic, context) if human else None
+    window = _archive_window(db, actor, topic, context, before) if human else None
     if window is not None:
         floor, latest_by_root, returns_by_root = window
         returned = returns_by_root.get(root, 0)
@@ -123,7 +124,8 @@ def _archived(db, actor, topic, root, through, context):
             if root in latest_by_root:
                 context.setdefault("dossiers", {})[root] = (latest_by_root[root], returned or None)
             return returned <= through
-    latest, newest_other, _ = _dossier_totals(db, actor, root, return_after=through if human else None)
+    latest, newest_other, _ = _dossier_totals(
+        db, actor, root, return_after=through if human else None, before=before)
     if human:
         context.setdefault("dossiers", {})[root] = (latest, newest_other)
     return newest_other is None or newest_other <= through
