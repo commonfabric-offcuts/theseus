@@ -96,10 +96,10 @@ try {
     };
   }
 
-  async function trialContext(width, colorScheme, look) {
+  async function trialContext(width, colorScheme, look, touch) {
     const narrow = width === 390;
     const context = await browser.newContext({ viewport: { width, height: narrow ? 844 : 900 }, colorScheme,
-      isMobile: narrow, hasTouch: narrow, reducedMotion: 'reduce' });
+      isMobile: narrow, hasTouch: touch, reducedMotion: 'reduce' });
     await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
     // Exercise the shipping code with a minimal stand-in for Part C registering.
     await context.route('**/b/*/app.mjs', async route => {
@@ -136,7 +136,8 @@ try {
       const icon = control.querySelector('[data-view=feed] .dock-view-icon');
       const cards = [null, '::before', '::after'].map(part => {
         const style = getComputedStyle(icon, part);
-        return { height: parseFloat(style.height), border: parseFloat(style.borderTopWidth), content: style.content };
+        return { height: parseFloat(style.height), border: parseFloat(style.borderTopWidth), content: style.content,
+          background: style.backgroundColor, offset: parseFloat(style.insetBlockStart) };
       });
       const { bottom } = control.getBoundingClientRect();
       const heading = control.parentElement;
@@ -145,6 +146,7 @@ try {
     });
     cell.switch = layout;
     assert.equal(layout.buttons.length, 2);
+    assert.equal(layout.compact, !cell.touch && cell.width > 760);
     if (layout.compact) {
       assert.ok(layout.buttons.every(({ height }) => height < 44));
       if (cell.width === 1440) assert.ok(layout.spaceAboveRule >= 0, 'Keep the switch above the Dock heading rule');
@@ -153,6 +155,9 @@ try {
     }
     assert.ok(layout.cards.every(({ height, border }) => height >= 4 && border > 0));
     assert.ok(layout.cards.slice(1).every(({ content }) => content === '""'));
+    const [middle, above, below] = layout.cards;
+    assert.ok(above.offset + above.height + middle.border < 0 && below.offset + middle.border > middle.height);
+    assert.ok(layout.cards.every(({ background }) => background === 'rgba(0, 0, 0, 0)'));
   }
 
   async function openRow(page, width, root) {
@@ -180,16 +185,17 @@ try {
   const matrix = process.env.AIM_SINGLE_DOSSIER_SMOKE ? [[1440, 'light', 'paper', 60]]
     : [390, 1024, 1440].flatMap(width => ['light', 'dark'].flatMap(theme =>
       ['paper', 'black'].map(look => [width, theme, look, 60])))
-      .concat([[390, 'dark', 'black', 1], [1024, 'light', 'paper', 2], [1440, 'dark', 'paper', 15]]);
+      .concat([[390, 'dark', 'black', 1], [1024, 'light', 'paper', 2], [1440, 'dark', 'paper', 15],
+        [1024, 'light', 'paper', 2, true]]);
   const requestedSize = Number(process.env.AIM_SINGLE_DOSSIER_CASE);
   let run = 0;
-  for (const [width, colorScheme, look, size] of matrix) {
+  for (const [width, colorScheme, look, size, touch = width === 390] of matrix) {
     if (requestedSize && requestedSize !== size) continue;
     if (process.env.AIM_SINGLE_DOSSIER_WIDTH && Number(process.env.AIM_SINGLE_DOSSIER_WIDTH) !== width) continue;
     if (process.env.AIM_SINGLE_DOSSIER_LOOK && process.env.AIM_SINGLE_DOSSIER_LOOK !== look) continue;
-    const cell = { width, colorScheme, look, size, errors: [] };
+    const cell = { width, colorScheme, look, size, touch, errors: [] };
     report.cases.push(cell);
-    const context = await trialContext(width, colorScheme, look);
+    const context = await trialContext(width, colorScheme, look, touch);
     try {
       const page = await context.newPage();
       const reload = watch(page, cell, 'page');
@@ -204,7 +210,7 @@ try {
       const originalDock = await dock(page, width, false);
       await checkSwitch(originalDock, cell);
       const enable = originalDock.getByRole('button', { name: 'One dossier at a time', exact: true });
-      const mirrorContext = await trialContext(width, colorScheme, look);
+      const mirrorContext = await trialContext(width, colorScheme, look, touch);
       try {
         const mirror = await mirrorContext.newPage();
         watch(mirror, cell, 'mirror');
