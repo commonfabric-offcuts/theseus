@@ -5675,7 +5675,7 @@ test('835 legacy conversation links resolve to the ordinary topic with its actua
   assert.equal(f.get('conversation-row').children.length,0);
 });
 
-test('847, 852 and 879 legacy outcome home keeps Team, Notebook and pencil without a right rail; topic context remains',async()=>{
+test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a right rail; topic context remains',async()=>{
   const thumbnails=[], live=stream(); let denied=false;
   const f=fixture('https://fixture/?workspace=w1',{paintThumb:(_host,_key,load)=>thumbnails.push(load), listen:(target,type,fn)=>target.addEventListener(type,fn), KeyTree:class {constructor(){} refresh(){} }}), original=f.api.view;
   f.topic.list_position=0;
@@ -5687,6 +5687,7 @@ test('847, 852 and 879 legacy outcome home keeps Team, Notebook and pencil witho
     if(name==='workspace'){if(denied)throw Object.assign(Error('No access'),{code:'FORBIDDEN'});return {instance_id:'fixture',workspace:{id:'w1',title:'Launch',purpose:'Ship',owner_id:'owner'}};}
     if(name==='topic_tools')return {instance_id:'fixture',linked:[]};
     if(name==='pipeline')return {instance_id:'fixture',pipeline:null,items:[],next_cursor:null};
+    // This fixture exercises the cards page for an outcome that predates Conversations.
     if(name==='conversation')return {instance_id:'fixture',conversation:null};
     if(name==='stars')return {instance_id:'fixture',items:[{workspace_id:'w1',topic_id:'t1',message_id:'retained835',author_id:'fixture-person',excerpt:'Keep this reference',star_revision:1}]};
     if(name==='topic_messages')return {instance_id:'fixture',items:[{id:'retained835',topic_id:'t1',author_id:'fixture-person',body:'Current messages',item:{state:'new',takes:[]}}],next_cursor:null};
