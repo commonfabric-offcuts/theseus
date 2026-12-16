@@ -34,6 +34,23 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(self.run_cli("link", "t-topic-link"),
                          (0, "[Named \\[topic\\]](?topic=t-topic-link)\n", ""))
 
+    def test_fact_link_opens_its_own_topic_and_checks_recipient_access(self):
+        self.limited_destination(["agent-a"])
+        fact = self.committed(self.command("knowledge.add", {
+            "subject": "Harbor finding", "words": "The pier reopened.", "sources": [],
+        }, {"topic_id": "t-shared-link"}))["fact_id"]
+        link = f"?topic=t-shared-link#act=wiki-fact&choice={fact}"
+        self.assertEqual(self.run_cli("link", fact), (0, f"[Harbor finding]({link})\n", ""))
+        code, _, error = self.post(f"[Read finding]({link})")
+        self.assertEqual(code, 0, error)
+        self.assertEqual(self.latest()[3], f"[Read finding]({link})")
+        code, _, error = self.post(f"[Read finding]({link.replace('t-shared-link', 't1')})")
+        self.assertEqual(code, 2, error)
+        self.assertIn("That fact is not in the named topic", error)
+        code, _, error = self.post(f"[Read finding]({link})", "--tells", "agent-b")
+        self.assertEqual(code, 2, error)
+        self.assertIn("Recipient agent-b cannot open", error)
+
     def test_resolves_page_payload_and_normalizes_its_slash_link(self):
         self.committed(self.memory(item="n-draft-plan", title="A [plan]"))
         self.assertEqual(self.run_cli("note", "link", "n-draft-plan"),

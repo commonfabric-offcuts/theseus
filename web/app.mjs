@@ -3931,18 +3931,18 @@ async function openWikiDiscussion(subject, opener) {
   if (current()) stayedWhy('This discussion is no longer available.');
 }
 
-async function openWikiDeadline(route, explicit = false) {
+async function openWikiAction(route, explicit = false) {
   const arriving = beginWikiChoice();
   const current = () => arriving() && topic?.id === route.id;
   if (!current()) return;
-  if (route.act === 'wiki-deadline-fact') {
+  if (route.act === 'wiki-deadline-fact' || route.act === 'wiki-fact') {
     await showTopicKnowledge();
     if (!current()) return;
     if (!topicKnowledge && !topicKnowledgeOpening) await showTopicKnowledge();
     const knowledge = topicKnowledge;
     if (!current() || !knowledge?.closeWiki(false) || !await knowledge.closeFileDiscussion()) return;
     if (current() && knowledge.active()) {
-      await knowledge.showCard(route.choice, $('main'), false, null, { requireCurrent: true });
+      await knowledge.showCard(route.choice, $('main'), false, null, { requireCurrent: route.act === 'wiki-deadline-fact' });
     }
     return;
   }
@@ -10029,7 +10029,16 @@ async function initialize() {
   }
   if (route.kind === 'conversation') {
     const found = validate(await api.view('conversation', { workspace_id: route.id })).conversation;
-    if (!found) throw Error('This outcome has no conversation yet.');
+    if (retired) return;
+    if (!found) {
+      route = { kind: 'workspace', id: route.id };
+      shell.rename(route, location.hash);
+      openingBackground?.release(); openingBackground = null;
+      void refreshDirectory();
+      await initializeOutcomePage(route);
+      run(() => initializeUnfinished(route));
+      return;
+    }
     topicId = found.topic_id;
     route = { kind: 'topic', id: topicId };
     if (!teamAgentArrival) shell.rename(route, location.hash);
@@ -11395,7 +11404,7 @@ async function initialize() {
       .read('knowledge_wiki', { wiki_id: route.choice });
     if (wiki.id === route.choice && wiki.topic_id === route.id && wiki.purpose === 'keeps') await openWikiTonight(wiki);
   });
-  if (['wiki-page', 'wiki-deadline-fact'].includes(route.act) && consumeMenuRoute(route)) run(() => openWikiDeadline(route));
+  if (['wiki-page', 'wiki-deadline-fact', 'wiki-fact'].includes(route.act) && consumeMenuRoute(route)) run(() => openWikiAction(route));
   if (route.act === 'wiki-contested' && consumeMenuRoute(route)) {
     const [wiki, question] = contestedWikiTarget(route.choice);
     run(() => openContestedWiki(route.id, wiki, { question }));
@@ -12003,8 +12012,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
       return run(async () => pageHere.open(await pageSource(page), from?.isConnected ? from : document.activeElement));
     }
   }
-  if (target.kind === 'topic' && target.id === topic?.id && ['wiki-page', 'wiki-deadline-fact'].includes(target.act)) {
-    return run(() => openWikiDeadline(target, !popped));
+  if (target.kind === 'topic' && target.id === topic?.id && ['wiki-page', 'wiki-deadline-fact', 'wiki-fact'].includes(target.act)) {
+    return run(() => openWikiAction(target, !popped));
   }
   // A page whose start failed has no navigation; leave it for the destination.
   if (!topicNavigation) { shell.leave(routeHref(target)); return; }
@@ -12726,6 +12735,9 @@ function knowledgeControls(current) {
         if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
           inline?.popWikiMessage(wiki, page, options);
         }
+      },
+      tellTopicKeeper: (keeper, opener) => {
+        if (current() && !outcomeReached && !authorityReviewPending()) inline?.popAddressed(keeper.id, 'tell', opener);
       },
       watchNoteTopic: (id, changed) => live?.listen(event => {
         if (topic?.id !== id && refreshesContent(event)) changed();

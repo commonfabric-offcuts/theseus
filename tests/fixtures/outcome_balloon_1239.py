@@ -1,0 +1,102 @@
+"""Small Core fixture for the outcome rail, including a pre-Conversation outcome."""
+
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import threading
+
+from outside_agent_1226 import OWNER, OutsideFixture, TOPIC
+from aim_next.contract import Refusal
+from aim_next.host_work import owned_scratch_directory
+
+
+AGENT = "fixture-agent"
+LONG_TITLE = "The outcome title remains readable while the balloon stays beside it. ".ljust(100, "X")
+
+
+class BalloonFixture(OutsideFixture):
+    def __init__(self, root):
+        super().__init__(root)
+        wide = self.command("workspace.create", "wide", {
+            "id": "wide", "title": LONG_TITLE, "team": [OWNER], "coordinator": AGENT,
+        }, sender=AGENT)
+        empty = self.command("workspace.create", "empty", {"id": "empty", "title": "Empty outcome", "team": []})
+        short = self.command("workspace.create", "short", {
+            "id": "short", "title": "Theseus Design", "team": [OWNER], "coordinator": AGENT,
+        }, sender=AGENT)
+        self.short_conversation = short["conversation_id"]
+        self.conversation = wide["conversation_id"]
+        self.empty_conversation = empty["conversation_id"]
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO workspaces(id,owner_id,title,purpose,version) VALUES ('legacy',?,'Legacy outcome','',1)", (OWNER,))
+            db.execute("INSERT INTO workspace_members VALUES ('legacy',?)", (OWNER,))
+
+        self.command("opening.save", "wide-save", {
+            "workspace_id": "wide", "topic_id": "wide-topic", "title": "Other topic",
+            "body": "A topic separate from the Conversation.", "participants": [OWNER], "attachments": [],
+        }, {"opening_id": "wide-opening"}, {"opening_revision": 0}, sender=AGENT)
+        self.command("opening.publish", "wide-publish", {}, {"opening_id": "wide-opening"},
+                     {"opening_revision": 1}, sender=AGENT)
+
+    def request(self, request):
+        method = request["method"]
+        if method == "ready":
+            return {"origin": self.server.origin, "title": LONG_TITLE,
+                    "conversation": self.conversation, "empty_conversation": self.empty_conversation}
+        if method == "asks":
+            for topic, unread in ((self.short_conversation, 12), (self.conversation, 100 if request.get("wideUnread") else 0)):
+                for number in range(unread):
+                    self.command("message.post", f"unread-{topic}-{number}", {
+                        "body": f"New conversation message {number + 1}.",
+                        "intent": "tell", "addressees": [OWNER],
+                        "divergence_reason": "Separate fixture message",
+                    }, {"topic_id": topic}, sender=AGENT)
+            outcomes = self.store().view(OWNER, "workspaces", {"limit": 20})["items"]
+            assert next(row["unread"] for row in outcomes if row["id"] == "short") == 12
+            for topic, body in ((self.conversation, "Check the Conversation"), ("wide-topic", "Check the other topic")):
+                self.command("message.post", "ask-" + topic, {
+                    "body": body, "intent": "ask", "addressees": [OWNER],
+                    "divergence_reason": "Separate fixture question",
+                    "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
+                        "actor_id": OWNER, "text": body, "options": [], "default": None,
+                        "reason": "An open-ended fixture question.",
+                    }]},
+                }, {"topic_id": topic}, sender=AGENT)
+            return {}
+        if method == "outside_isolation":
+            agent = super().request({"method": "outside_invite", "serial": 1})
+            super().request({"method": "outside_connect", "agent_id": agent["id"]})
+            store, access = self.store().for_outside_key(self.key, None)
+            scoped_actor = access["actor_id"]
+            out = {"shared_topic": store.view(scoped_actor, "topic", {"topic_id": TOPIC})["topic"]["id"]}
+            for view, args in (("workspaces", {}), ("workspace_topics", {"workspace_id": "w1"}),
+                               ("conversation", {"workspace_id": "w1"})):
+                answer = store.view(scoped_actor, view, args)
+                out[view] = answer["error"]["code"]
+            return out
+        return super().request(request)
+
+
+def main():
+    with owned_scratch_directory(prefix="outcome-balloon-") as directory:
+        fixture = BalloonFixture(Path(directory).resolve())
+        server = fixture.server
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            for line in sys.stdin:
+                request = json.loads(line)
+                try:
+                    response = {"answer": fixture.request(request)}
+                except (AssertionError, KeyError, Refusal, ValueError) as error:
+                    response = {"failure": str(error)}
+                print(json.dumps(dict(response, id=request["id"])), flush=True)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
+if __name__ == "__main__":
+    main()
