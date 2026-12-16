@@ -120,6 +120,10 @@ try {
       await page.screenshot({ path: join(output, `${width}-coordination.png`) });
       await select(active);
       await check(active, active, 'return to active');
+      await press(page.getByRole('tab', { name: 'Agents', exact: true }));
+      await page.locator('#messages').waitFor({ state: 'hidden' });
+      await press(page.getByRole('tab', { name: 'Feed', exact: true }));
+      await check(active, active, 'return from Agents');
       const { message_id: moving } = await post('Survey report to move');
       await select(moving);
       await check(moving, moving, 'before a live move');

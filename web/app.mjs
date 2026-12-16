@@ -4878,14 +4878,14 @@ function registerOneDossierWorkflow(view) {
       }
     }
     async function show(host) {
-      if (!view.section()) return;
+      if (!feed.list.hidden && !view.section()) return;
       if (!opening.mount) {
         opening.mount = document.createElement('div');
         host.replaceChildren(opening.mount);
       }
       if (opening.loading) return;
       const current = () => target() && view.root === root && replyOpening === opening &&
-        opening.mount.isConnected && Boolean(view.section());
+        opening.mount.isConnected && (feed.list.hidden || Boolean(view.section()));
       const open = () => replies.open(root, opening.mount, { focus: false, inlineHost: true, keepOpen: true });
       opening.loading = true;
       let resting = false;
@@ -4972,6 +4972,7 @@ function registerOneDossierWorkflow(view) {
         openDossiers?.paint();
         openDossiers?.invalidate();
       }
+      if (view.enabled && feed.list.hidden) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
       if (choices && view.enabled && view.root && !root && !feed.noticePage && !workflow.pending) {
