@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { routeHref, parseRoute } from '../web/topic-navigation.mjs';
+import { imageTabGesture, openImageTab } from '../web/image-window-links.mjs';
 import { imageAddress, verifiedImage, ImageArchive, writeImage } from '../web/image-rail-menu.mjs';
 const image={topic_id:'t1',source_ref:{kind:'message',id:'m1'},attachment:{id:'img1',name:'one.png',inline:true,content_type:'image/png',sha256:'abc'}};
 const saved = (e, revision = 4) => ({status:'committed',recorded:true,operation_id:e.operation_id,result:{message_id:e.target.message_id,topic_id:'t1',aside_revision:revision,through:e.args.through,...(e.args.clear_new?{cleared_new:{through:e.args.through,deliveries:1,marks:0}}:{})}});
@@ -83,4 +84,22 @@ test('1119 image Archive with an unconfirmed reading receipt retains the operati
  await assert.rejects(owner.perform(h,await owner.prepare(h,image,()=>true),()=>true),/not confirmed/);
  const retry=await owner.prepare(h,image,()=>true);assert.match(retry.label,/Retry Archive/);
  assert.equal(retry.request.operation_id,sent[0].operation_id);assert.equal(reads,0);
+});
+
+
+test('1257 floating image tab gestures use the source-bound image route', () => {
+  for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey'])
+    assert.equal(imageTabGesture({ type: 'click', button: 0, [modifier]: true }), true);
+  assert.equal(imageTabGesture({ type: 'auxclick', button: 1 }), true);
+  assert.equal(imageTabGesture({ type: 'contextmenu', button: 0, ctrlKey: true }), true);
+  for (const event of [
+    { type: 'click', button: 0 },
+    { type: 'click', button: 2, metaKey: true },
+    { type: 'auxclick', button: 2 },
+    { type: 'contextmenu', button: 0 },
+    { type: 'contextmenu', button: 2, ctrlKey: true },
+  ]) assert.equal(imageTabGesture(event), false);
+  const calls = [];
+  openImageTab(image, { ownerDocument: { defaultView: { open: (...args) => calls.push(args) } } });
+  assert.deepEqual(calls, [['?image=img1&message=m1', '_blank', 'noopener']]);
 });
