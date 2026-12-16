@@ -47,22 +47,23 @@ try {
       return receipt.result;
     };
     try {
-      await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop' }] });
-      const post = async (label, paragraphs, parent) => {
+      const [created] = await control({ method: 'navigation_topics',
+        topics: [{ id: topic, title: 'Workshop', participants: [agent] }] });
+      assert.equal(created.status, 'committed');
+      const root = created.result.message_id;
+      const post = async (label, paragraphs) => {
         const body = Array.from({ length: paragraphs }, (_, i) => `${label} field note ${i + 1} from the workshop.`).join('\n\n');
         const receipt = await control({ method: 'agent_message', operation_id: topic + '-' + label,
           topic_id: topic, sender: agent, source: 'topic', body, join: true, read: true,
-          ...(parent ? { reply_to: parent, reply_without_quote: 'Another field observation.', addressees: [actor] }
-            : { divergence_reason: 'An independent workshop dossier.' }) });
+          reply_to: root, reply_without_quote: 'Another field observation.', addressees: [actor] });
         assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
         return receipt.result.message_id;
       };
-      const root = await post('Orchard', 6);
-      const feedCard = await post('North', 15, root);
-      const first = await post('East', 14, root);
-      const last = await post('South', 35, root);
-      const mark = () => control({ method: 'mark', operation_id: topic + '-new', message_ids: [feedCard, first, last], marked: true });
-      await mark();
+      const opening = await post('Orchard', 6);
+      const feedCard = await post('North', 15);
+      const first = await post('East', 14);
+      const last = await post('South', 35);
+      await control({ method: 'mark', operation_id: topic + '-new', message_ids: [opening, feedCard, first, last], marked: true });
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       const section = page.locator(`#messages .reply-stack[data-dossier="${root}"]:visible`);
@@ -170,6 +171,7 @@ try {
         await shot(label);
       };
       await mode(false);
+      assert.equal(await page.locator('#messages .reply-stack:visible').count(), 1);
       await prefer('On', 'Off');
       const toggle = section.locator(':scope > .stack-toggle');
       if (await toggle.getAttribute('data-state') !== 'open') await press(toggle);
@@ -190,6 +192,7 @@ try {
         const moved = await act(kind, () => swipe(bar, action));
         assert.equal(moved.message_id, root);
         await caught.waitFor();
+        if (action !== 'Archive') assert.match(await caught.locator('h2').textContent(), /caught up/i);
         await shot(action);
         if (action !== 'Dock') {
           const receipt = await act(kind, () => press(undo(action === 'Trash' ? 'to Trash' : 'Archived')));
@@ -199,14 +202,16 @@ try {
         await reopen();
       }
       await prefer('Off', 'On');
-      const moved = await act('stack.trash', () => swipe(card(root).locator('.message-preview').first(), 'Trash'));
+      const moved = await act('stack.trash', () => swipe(card(opening).locator('.message-preview').first(), 'Trash'));
       assert.equal(moved.trashed, true);
       assert.equal(moved.message_id, root);
       await caught.waitFor();
+      assert.match(await caught.locator('h2').textContent(), /caught up/i);
       await act('stack.trash', () => press(undo('to Trash')));
       await reopen();
-      await act('stack.clear_new', () => swipe(card(root).locator('.message-preview').first(), 'Dock'));
+      await act('stack.clear_new', () => swipe(card(opening).locator('.message-preview').first(), 'Dock'));
       await caught.waitFor();
+      assert.match(await caught.locator('h2').textContent(), /caught up/i);
       await mode(false);
       assert.deepEqual(errors, []);
       results.push({ key, actions, offsets, touch: phone ? cdp ? 'CDP' : 'dispatched touch' : 'wheel' });

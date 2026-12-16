@@ -56,13 +56,14 @@ export class OneDossierQueue {
 }
 
 export class OneDossierWorkflow {
-  constructor({ view, topic, queue, clearNew, archive, undo, leaving, arrived = () => {},
+  constructor({ view, topic, queue, clearNew, archive, undo, leaving, trashedRoots, arrived = () => {},
     preloaded = () => false, prepareLayout = () => {}, sameInteraction = () => () => true, onChange, failed }) {
     this.view = view;
     this.topic = topic;
     this.queue = queue;
     this.clearNew = clearNew;
     this.archive = archive;
+    this.trashedRoots = trashedRoots;
     this.undo = undo;
     this.leaving = leaving;
     this.arrived = arrived;
@@ -76,12 +77,19 @@ export class OneDossierWorkflow {
   start() {
     this.view.registerWorkflow({
       changed: () => this.changed(),
-      next: rows => this.queue.choose(this.topic, rows).next?.root_id ?? null,
+      next: rows => this.queue.choose(this.topic, this.rows(rows)).next?.root_id ?? null,
     });
   }
 
+  // The feed learns a Trash receipt before the Dock can refresh. Do not
+  // offer a removed dossier as new or include it in the Caught up count.
+  rows(rows = this.view.rows()) {
+    const trashed = this.trashedRoots?.();
+    return trashed?.size ? rows.filter(row => !trashed.has(row.root_id)) : rows;
+  }
+
   choices() {
-    return this.queue.choose(this.topic, this.view.rows(), this.view.root);
+    return this.queue.choose(this.topic, this.rows(), this.view.root);
   }
 
   changed() {

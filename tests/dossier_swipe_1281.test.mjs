@@ -197,3 +197,16 @@ test('1281 queued Trash observes only the original replies and refuses a superse
   assert.equal(await superseded(), false);
   assert.deepEqual(through, [5]);
 });
+
+test('1281 confirmed Trash is absent from the next choice before the Dock refreshes', () => {
+  const rows = [{ root_id: 'gone', unread: 2 }, { root_id: 'seen', unread: 0 }];
+  const trashed = new Set(['gone']);
+  const view = { enabled: true, root: null, rows: () => rows, registerWorkflow(callbacks) { this.callbacks = callbacks; } };
+  const flow = new OneDossierWorkflow({ view, topic: 'work', queue: new OneDossierQueue(), trashedRoots: () => trashed });
+  flow.start();
+  assert.equal(flow.choices().next, null);
+  assert.deepEqual(flow.rows(), [rows[1]]);
+  assert.equal(view.callbacks.next(rows), null);
+  trashed.clear();
+  assert.equal(flow.choices().next.root_id, 'gone', 'Undo can immediately offer the restored dossier again');
+});
