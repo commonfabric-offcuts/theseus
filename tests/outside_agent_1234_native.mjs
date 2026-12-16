@@ -23,6 +23,7 @@ try {
     const failures = [];
     const context = await browser.newContext({
       viewport: { width, height: 844 }, colorScheme: appearance, hasTouch: width === 390, isMobile: width === 390,
+      locale: 'en-US', timezoneId: width === 390 ? 'Asia/Kolkata' : 'America/Los_Angeles',
     });
     await context.addInitScript(look => {
       localStorage.setItem('theseus-look', look === 'bookends' ? '' : look);
@@ -48,17 +49,33 @@ try {
     const make = sheet.getByRole('button', { name: 'Make a one-time key', exact: true });
     const newKey = sheet.getByRole('button', { name: 'Make a new key', exact: true });
     const key = sheet.locator('.outside-invite-key');
-    const checkCopiedInvitation = async () => {
+    const issueKey = async (button, kind) => {
+      const pending = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON()?.kind === kind);
+      await press(button);
+      const { result } = await (await pending).json();
+      assert.ok(Number.isSafeInteger(result?.onboarding_expires_at), 'The fixture did not return a Core expiry');
+      return result.onboarding_expires_at;
+    };
+    const checkCopiedInvitation = async expires => {
       await press(sheet.getByRole('button', { name: 'Copy' }));
       await sheet.getByText('Copied.', { exact: true }).waitFor();
-      const copied = await sheet.evaluate(dialog => {
+      const evidence = await sheet.evaluate((dialog, ms) => {
         const token = dialog.querySelector('.outside-invite-key').textContent;
         const expiry = [...dialog.querySelectorAll('p')].find(p => p.textContent.startsWith('Works once, until '));
+        const expectedExpiry = new Intl.DateTimeFormat(undefined, {
+          weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+        }).format(ms);
         const text = window.copiedFixtureInvitation;
         delete window.copiedFixtureInvitation;
-        return typeof text === 'string' && Boolean(expiry) && text.includes(token) && text.includes(expiry.textContent);
-      });
-      assert.ok(copied, 'Copy must include the revealed key and its displayed expiry');
+        return {
+          datedExpiry: expiry?.textContent === 'Works once, until ' + expectedExpiry + '.',
+          copiedInvitation: typeof text === 'string' && Boolean(expiry) && text.includes(token) &&
+            text.includes(expiry.textContent) && text.includes('Paste it when the setup asks for it.'),
+        };
+      }, expires);
+      assert.ok(evidence.datedExpiry, 'The key sheet must name the date and time zone of the Core expiry');
+      assert.ok(evidence.copiedInvitation, 'Copy must include the key, paste instructions, and the displayed expiry');
     };
     const sent = [];
     let dropInvite = false;
@@ -117,7 +134,7 @@ try {
       assert.equal(sent.at(-1), missed);
       assert.equal(await key.count(), 0);
       await page.screenshot({ path: join(output, scenario + '-lost-reply.png') });
-      await press(newKey);
+      const recoveredExpiry = await issueKey(newKey, 'outside_agent.reissue');
       await key.waitFor();
       const issued = await key.textContent();
       assert.ok(issued && !issued.includes(' '), 'Missing fixture key');
@@ -125,8 +142,8 @@ try {
       await outsidePress();
       assert.ok(await sheet.isVisible(), 'An outside press dismissed the one-time key');
       assert.ok(await key.textContent() === issued, 'An outside press changed the one-time key');
-      phase = 'copy recovered key and expiry';
-      await checkCopiedInvitation();
+      phase = 'copy recovered key with dated and zoned expiry';
+      await checkCopiedInvitation(recoveredExpiry);
       await page.screenshot({ path: join(output, scenario + '-key.png'), mask: [key], maskColor: '#777777' });
       await page.keyboard.press('Escape');
       await sheet.waitFor({ state: 'detached' });
@@ -174,9 +191,9 @@ try {
         await press(entry(page));
         await name.fill('Avery');
         await email.fill('avery@example.test');
-        await press(make);
+        const inviteExpiry = await issueKey(make, 'outside_agent.invite');
         await key.waitFor();
-        await checkCopiedInvitation();
+        await checkCopiedInvitation(inviteExpiry);
         await press(sheet.getByRole('button', { name: 'Done' }));
       }
       if (scenario === '1440-black-dark') {

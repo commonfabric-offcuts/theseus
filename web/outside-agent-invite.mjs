@@ -194,7 +194,9 @@ export class OutsideAgentInvite {
     // The key shows once, so only Done or Escape may put it away.
     this.stopOutsideClick();
     const doc = this.doc, key = this.key = node(doc, 'code', token);
-    const validity = 'Works once, until ' + expiry(expires) + '.';
+    // This line is sent on and read later, maybe in another time zone, so it names the day.
+    const validity = 'Works once, until ' + new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(expires)) + '.';
     key.className = 'outside-invite-key';
     const copy = button(doc, 'Copy');
     copy.className = 'outside-invite-primary';
@@ -205,7 +207,7 @@ export class OutsideAgentInvite {
     copy.onclick = async () => {
       if (!key.isConnected || !this.current()) return;
       try {
-        const invitation = `Here’s the one-time key for your agent to join this Theseus topic.\n\n${key.textContent}\n\n${validity}`;
+        const invitation = `Here’s the one-time key for your agent to join a Theseus topic. Paste it when the setup asks for it.\n\n${key.textContent}\n\n${validity}`;
         await doc.defaultView.navigator.clipboard.writeText(invitation);
         if (status.isConnected) status.textContent = 'Copied.';
       } catch {
