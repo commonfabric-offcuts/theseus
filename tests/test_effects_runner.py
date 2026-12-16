@@ -19,7 +19,7 @@ from unittest import mock
 from aim_next import Store
 from aim_next import broker_routes, wake_adapter
 from aim_next.effects_watch import NativeWatch
-from aim_next.profile import load_profile, write_profile
+from aim_next.profile import ProfileError, load_profile, write_profile
 from aim_next.route_pins import RoutePinError
 from aim_next.runner import RunnerError
 import test_store as core_fixture
@@ -187,6 +187,152 @@ class EffectsRunnerCase(unittest.TestCase):
                 emit=self.trace.append,**kwargs)
             self.runner = runner
             return runner.run()
+
+    def hosted_binding_loop(self, preflight_fault=None):
+        # Exercise claim order, the held guard, durable settlement and the
+        # sibling's dispatch. Substitute only the native hosted child.
+        self.create_topic()
+        self.send_next(addressees=['agent-b'])
+        profiles = {actor: load_profile(self.root / (actor + '.profile')) for actor in self.routes}
+        checked = []
+        def preflight(route, actor, runner_profile):
+            if runner.token is not None:
+                checked.append(actor)
+                if preflight_fault is not None:
+                    preflight_fault(actor, checked.count(actor))
+            return SimpleNamespace(profile=profiles[actor], destination={'codex_home': str(self.root)})
+        def dispatch(claim, config, notice):
+            self.assertEqual(claim['recipient_id'], config.profile.actor_id)
+            self.assertIsNotNone(notice)
+            runner._hosted_settled('unavailable', None, 'fixture_agent_called')
+        self.wait.stop_count = 1
+        api = self.api()
+        runner = SimpleNamespace(token=None)
+        with self.store.runner_guard('hosted-fixture') as guard, \
+                mock.patch.object(broker_routes, 'preflight_hosted', side_effect=preflight), \
+                mock.patch.object(api.codex_host, 'Host') as make_host:
+            host = make_host.return_value
+            host.dispatch.side_effect = dispatch
+            host.next_deadline.return_value = None
+            runner = api.EffectsLoop(self.profile, self.store, guard, self.wait, self.routes,
+                selected_executable=str(self.broker), clock=self.clock, emit=self.trace.append,
+                hosted=frozenset(self.routes), profile_path=self.profile_path)
+            result = runner.run()
+        return result, checked, [call.args[0]['recipient_id'] for call in host.dispatch.call_args_list]
+
+    def test_hosted_binding_fault_rechecks_once_without_logging_exception_text(self):
+        def transient(actor, count):
+            if actor == 'agent-a' and count == 1:
+                raise RoutePinError('ROUTE_PIN_MISMATCH', 'PRIVATE path and TOKEN')
+        result, checked, dispatched = self.hosted_binding_loop(transient)
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a', 'agent-b'])
+        self.assertEqual(dispatched, ['agent-a', 'agent-b'])
+        attempt = self.sql("SELECT id FROM wake_attempts WHERE recipient_id='agent-a'")[0][0]
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual(faults, [dict(event='route_binding_fault', step='preflight_hosted',
+                         code='ROUTE_PIN_MISMATCH', check=1, actor_id='agent-a', attempt_id=attempt)])
+        self.assertNotIn('PRIVATE', json.dumps(self.trace))
+
+    def test_hosted_persistent_broker_binding_fault_settles_only_one_recipient(self):
+        def wrong_profile(actor, count):
+            if actor == 'agent-a':
+                raise broker_routes.BrokerBindingError()
+        result, checked, dispatched = self.hosted_binding_loop(wrong_profile)
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a', 'agent-b'])
+        self.assertEqual(dispatched, ['agent-b'])
+        self.assertEqual(self.sql(
+            'SELECT recipient_id,failed_reason FROM wake_facts ORDER BY recipient_id'),
+            [('agent-a', 'binding_mismatch'), ('agent-b', 'fixture_agent_called')])
+        self.assertEqual(self.sql("SELECT DISTINCT state FROM deliveries WHERE recipient_id='agent-a'"), [('pending',)])
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual([(event['code'], event['check']) for event in faults],
+                         [('BROKER_BINDING_MISMATCH', 1), ('BROKER_BINDING_MISMATCH', 2)])
+
+    def test_hosted_pending_binding_refusal_is_recorded_after_safe_recheck(self):
+        read = Store.view
+        def refused(store, actor, name, args, **options):
+            if actor == 'agent-a' and name == 'deliveries':
+                return {'instance_id': self.store.instance_id,
+                        'error': {'code': 'INVALID_BINDING', 'message': 'PRIVATE refusal'}}
+            return read(store, actor, name, args, **options)
+        with mock.patch.object(Store, 'view', refused):
+            result, checked, dispatched = self.hosted_binding_loop()
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a', 'agent-b'])
+        self.assertEqual(dispatched, ['agent-b'])
+        health = self.store.view('owner', 'health', {})
+        observation = next(row['wake_read'] for row in health['agents'] if row['actor_id'] == 'agent-a')
+        self.assertEqual((observation['category'], observation['code'], observation['outcome']),
+                         ('core_refusal', 'INVALID_BINDING', 'unavailable'))
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual([(item['step'], item['code'], item['check']) for item in faults],
+                         [('pending_read', 'INVALID_BINDING', 1), ('pending_read', 'INVALID_BINDING', 2)])
+        self.assertNotIn('PRIVATE', json.dumps(self.trace))
+
+    def test_hosted_seat_ended_in_work_context_preserves_sibling_wake(self):
+        api = self.api()
+        fetch = api.work_context.fetch
+        def read(store, actor, args, truncated):
+            if actor == 'agent-a':
+                return {'availability': 'unavailable', 'code': 'SEAT_ENDED'}
+            return fetch(store, actor, args, truncated)
+        with mock.patch.object(api.work_context, 'fetch', side_effect=read):
+            result, checked, dispatched = self.hosted_binding_loop()
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a', 'agent-b'])
+        self.assertEqual(dispatched, ['agent-b'])
+        self.assertEqual(self.sql("SELECT failed_reason FROM wake_facts WHERE recipient_id='agent-a'"),
+                         [('seat_ending',)])
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual([(item['step'], item['code'], item['check']) for item in faults],
+                         [('work_context_fetch', 'SEAT_ENDED', 1), ('work_context_fetch', 'SEAT_ENDED', 2)])
+
+    def test_hosted_recheck_cannot_dispatch_after_work_context_crosses_claim_expiry(self):
+        api = self.api()
+        fetch = api.work_context.fetch
+        def transient(actor, count):
+            if actor == 'agent-a' and count == 1:
+                raise broker_routes.BrokerBindingError()
+        def read(store, actor, args, truncated):
+            result = fetch(store, actor, args, truncated)
+            if actor == 'agent-a':
+                self.clock.advance(21)
+            return result
+        with mock.patch.object(api.work_context, 'fetch', side_effect=read):
+            result, checked, dispatched = self.hosted_binding_loop(transient)
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a'])
+        self.assertEqual(dispatched, [])
+        self.assertIn(dict(event='settled', outcome='unavailable', stale=True), self.trace)
+        self.assertEqual(self.sql('SELECT count(*) FROM wake_results'), [(0,)])
+
+    def test_hosted_fault_pauses_before_recheck_if_runner_profile_changed(self):
+        profile = json.loads(self.profile_path.read_text())
+        def lose_runner_profile(actor, count):
+            self.assertEqual((actor, count), ('agent-a', 1))
+            self.save(self.profile_path, dict(profile, actor_id='agent-b'))
+            raise RoutePinError('ROUTE_PIN_INVALID', 'PRIVATE data')
+        result, checked, dispatched = self.hosted_binding_loop(lose_runner_profile)
+        self.assertEqual((result['status'], result['reason']), ('paused', 'route_binding_changed'))
+        self.assertEqual(checked, ['agent-a'])
+        self.assertEqual(dispatched, [])
+        self.assert_pause('route_binding_changed')
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual([(event['step'], event['code']) for event in faults],
+                         [('preflight_hosted', 'ROUTE_PIN_INVALID'), ('runner_binding', 'RUNNER_PROFILE_CHANGED')])
+
+    def test_hosted_fault_with_uncertain_cleanup_never_rechecks(self):
+        def unconfirmed(actor, count):
+            raise ProfileError('PRIVATE path', code='AUTHORITY_CHANGED') from OSError('PRIVATE close error')
+        result, checked, dispatched = self.hosted_binding_loop(unconfirmed)
+        self.assertEqual((result['status'], result['reason']), ('paused', 'route_binding_changed'))
+        self.assertFalse(result['cleanup_confirmed'])
+        self.assertEqual(checked, ['agent-a'])
+        self.assertEqual(dispatched, [])
+        self.assert_pause('route_binding_changed')
+        self.assertNotIn('PRIVATE', json.dumps(self.trace))
 
     def assert_pause(self, reason, settled=0):
         self.assertEqual(self.sql('SELECT state,reason_code FROM runner_state'),[('paused',reason)])

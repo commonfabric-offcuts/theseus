@@ -86,7 +86,7 @@ function loadPageScope(context, root) {
       return entries.map(([name,alias]) => `const ${alias} = ${overrides.has(alias) ? `globalThis[${JSON.stringify(alias)}]` : `globalThis.__pageModules[${JSON.stringify(from)}]${name==='*'?'':`[${JSON.stringify(name)}]`}`};`);
     });
     const body = imports.join('\n') + '\n'
-      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(const|let|class|function|async function) )/gm, '');
+      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, '');
     const exports = [...webSource(file).matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]);
     const namespace = vm.runInContext('(() => {\n' + body + '\nreturn { ' + exports.join(', ') + ' }; })()', context, { filename: file });
     context.__pageModules[file] = namespace;
@@ -227,7 +227,10 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       if (s === '[data-unreached]') return [...elements.values()].filter(el => 'unreached' in el.dataset);
       if (s === '[data-answer-feedback]') return [...new Set([...elements.values()].flatMap(el => el.querySelectorAll(s)))];
       return [];
-    }, querySelector: s => s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1)),
+    }, querySelector: s => {
+      if (s === 'dialog:modal') return null;
+      return s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1));
+    },
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
@@ -291,7 +294,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const views = { scope: {}, messages: new Map(), retain() {}, messagesPage() { paints.push('messages'); }, memoryPage() { paints.push('memory'); }, readUnread: async () => true, readState: async () => true, placeAfresh() {}, sighted() {}, opened() {}, refreshKeys: () => [], refresh: async () => {}, keys: () => [], runOf: () => 1, showAlone: () => false, aloneItem: () => null };
   Object.assign(views, { instanceId: bootstrap.instance_id, topicId: topic.id, starRoots: new Set(), starSerial: 0,
     resetStars: TopicViews.prototype.resetStars, readStarred: TopicViews.prototype.readStarred, paint() {}, invalidate() {} });
-  const fresh = { enabled: true, invalidate: (...args) => events.push(['invalidate', ...args]), request: async () => events.push(['request']), setVisible: () => events.push(['freshness-enabled']), schedule() {} };
+  const fresh = { enabled: true, invalidate: (...args) => events.push(['invalidate', ...args]), request: async () => events.push(['request']), setVisible: () => events.push(['freshness-enabled']), schedule() {}, restartLag() {} };
   class IntersectionObserver {
     constructor(callback, options) { this.callback = callback; this.options = options; this.targets = []; observers.push(this); }
     observe(target) { this.targets.push(target); }
@@ -327,7 +330,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     trackInteractionLayout: () => ({ rebase() {}, settle() {}, stop() {} }),
     observeFlowChildren: () => () => {},
   };
-  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen }, overrides));
+  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
@@ -940,12 +943,13 @@ const restartable = renewals => {
   // reopen: the real one lets its socket go and says the feed is down until a new one answers.
   const live = { ...stream(), wakes: 0, reopens: 0, token: null, start() {}, wake() { this.wakes++; }, reopen() { this.reopens++; this.emit({ kind: 'state', state: 'down' }); } };
   const answers = [];
+  let sessionNumber = 0;
   const f = fixture('https://fixture/?topic=t1', {
     Live: class { constructor({ token }) { live.token = token; return live; } },
     // 'renewed' gives the page's reads a new session, as the real renewal does.
     SessionRenewal: class { constructor(options) { renewals.push(options); this.api = options.api; }
       // The server answering with its session is an answer, as session-renewal.mjs records it.
-      renew() { const answer = answers.shift() ?? null; if (answer) apiExports.answered(); if (answer === 'renewed') this.api.token = 'session-' + renewals.length + '-' + answers.length; return Promise.resolve(answer); } } });
+      renew() { const answer = answers.shift() ?? null; if (answer) apiExports.answered(); if (answer === 'renewed') this.api.token = 'session-' + (++sessionNumber); return Promise.resolve(answer); } } });
   f.bootstrap.transport = { ...f.bootstrap.transport, live: { version: 2, path: '/api/live', protocol: 'theseus-live.v1' } };
   return { f, live, answers };
 };
@@ -1368,23 +1372,27 @@ test('a refusal of the page\'s session while the feed reads live says so, renews
   const { f, sockets, pages, held, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const refused = 'Open this instance to establish a session.';
-  held.server = async () => sessionRefusal();
+  const attempts = [];
+  held.server = async (path, init) => {
+    if (JSON.parse(init.body)?.name === 'source') attempts.push(new Headers(init.headers).get('authorization'));
+    return sessionRefusal();
+  };
   f.registry.open = () => held.api.view('source', {});
   f.registry.current = null;
-  await f.openSource({ kind: 'message', id: 'm1' }); await drain();
-  assert.deepEqual([said('app-status'), pages.length], [refused, 1], `the open was refused for the page's session, yet the status line says ${JSON.stringify(said('app-status'))} and the renewal was asked ${pages.length} times`);
-  assert.deepEqual([sockets.length, sockets[0].closed, held.live.state], [2, true, 'down'], 'the socket opened under the refused session is let go, and the feed opened again');
-  // The new socket is refused too (the old session): the renewal under way is the one.
+  const opening = f.openSource({ kind: 'message', id: 'm1' }); await drain();
+  assert.deepEqual([said('app-status'), pages.length], ['', 1], 'the interrupted read waits behind the shared renewal');
+  assert.deepEqual([sockets.length, sockets[0].closed, held.live.state], [2, true, 'down'], 'the refused session is let go');
   socket().onclose(); await drain();
+  const joined = f.runObservation('reconnect()');
   assert.equal(pages.length, 1, 'renewals asked while one is under way share it');
-  // The server hands out its new session: the line goes, and the feed opens under it.
   const before = sockets.length;
-  held.server = null;
-  pages[0].resolve(pageWith('restarted-session')); await drain(); await drain();
-  assert.equal(said('app-status'), '', 'the server answered with its session');
-  assert.deepEqual([held.api.token, sockets.length > before, socket().protocols], ['restarted-session', true, ['theseus-live.v1', 'bearer.restarted-session']],
-    `renewed after a restart, yet the feed opened no socket under the new session (sockets ${before} -> ${sockets.length})`);
+  held.server = async (path, init) => {
+    if (JSON.parse(init.body)?.name === 'source') attempts.push(new Headers(init.headers).get('authorization'));
+    return Response.json({ instance_id: 'fixture', source_ref: { kind: 'message', id: 'm1' } });
+  };
+  pages[0].resolve(pageWith('restarted-session')); await drain(); await opening; await joined; await drain();
+  assert.deepEqual(attempts, ['Bearer fixture-session', 'Bearer restarted-session']);
+  assert.deepEqual([held.api.token, sockets.length - before, socket().protocols], ['restarted-session', 1, ['theseus-live.v1', 'bearer.restarted-session']]);
   number(2); await drain();
   assert.equal(held.live.state, 'live', 'messages arrive again');
 });
@@ -1463,7 +1471,7 @@ test('property: after every step of any interleaving of requests, the live feed 
     session: () => new Response(JSON.stringify({ recorded: false, error: { code: 'SESSION_REQUIRED', message: 'Open this instance to establish a session.' } }), { status: 401 }),
   };
   const words = { refusal: 'This topic is closed.', nothing: 'Connection interrupted. Confirmation is unknown; your writing is kept.',
-    proxy: 'AIM returned an unreadable response. Confirmation is unknown.', session: 'Open this instance to establish a session.', ranOut: timedOut };
+    proxy: 'Theseus returned an unreadable response. Confirmation is unknown.', session: 'Open this instance to establish a session.', ranOut: timedOut };
   // Leave one of the document's four foreground places for renewal/bootstrap.
   // Held reads still overlap; an arbitrary queued read cannot finish before
   // the earlier gates which this same sequential driver alone can release.
@@ -1544,6 +1552,7 @@ test('property: after every step of any interleaving of requests, the live feed 
     }
     for (const entry of pending) { entry.ending = 'success'; entry.gate.resolve(); }
     await new Promise(resolve => setTimeout(resolve, 2)); await Promise.all(pending.map(entry => entry.done)); await drain();
+    f.runObservation('releaseToasts.dispose()');
   }
   assert.equal(checked, SEEDS * STEPS);
   assert.equal(peakHeld, MAX_HELD_READS, 'the driver still reaches overlapping held reads');
@@ -2572,7 +2581,7 @@ test('a conflict that persists is said plainly, and a disabled person is not off
   assert.equal(sentOf(f, 'participation.set', 'topic_revision').length, 2, 'one more send, never a loop');
 });
 
-test('a topic\'s creator who does not own the outcome manages its participants; a participant who is neither does not', async () => {
+test('a creator can add and remove topic participants, and another reader can add', async () => {
   const creator = fixture();
   pickerApi(creator, { topic: { owner_id: 'tony', creator_id: 'fixture-person' } });
   await creator.initialize();
@@ -2591,7 +2600,7 @@ test('a topic\'s creator who does not own the outcome manages its participants; 
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
   const nodes = walk(f.get('participants'));
-  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.classList?.contains('topic-empty-seat'))], [true, false, false]);
+  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.classList?.contains('topic-empty-seat'))], [true, false, true]);
   // A pill's words, as the DOM's textContent gives them: the name is a span inside it, an agent's a button.
   assert.deepEqual(nodes.filter(isPill).map(node => node.children.map(child => child.textContent ?? child).join('')), ['fixture-person', 'fable']);
 });
@@ -2866,7 +2875,7 @@ test('a change to who is in the topic or the team repaints the open reader\'s re
   assert.equal(painted(), 2, 'a team read on focus reaches it too');
 });
 
-test('a reader who cannot change the participants is told who could, and a team that cannot be read marks nobody', async () => {
+test('a reader can add an unreachable recipient, and a team that cannot be read leaves reach unknown', async () => {
   const f = fixture();
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
@@ -2874,7 +2883,7 @@ test('a reader who cannot change the participants is told who could, and a team 
   nameIn(f, 'inline-recipient-input', 'stranger');
   const chip = f.get('inline-recipient-chips').children.find(node => node.dataset.name === 'stranger');
   assert.equal(chip.className, 'chip unreachable');
-  assert.equal(walk(chip).some(node => node.textContent?.startsWith('Add to topic')), false);
+  assert.equal(walk(chip).some(node => node.textContent?.startsWith('Add to topic')), true);
   nameIn(f, 'inline-recipient-input', 'tony');
   assert.equal(f.get('inline-recipient-chips').children.find(node => node.dataset.name === 'tony').className, 'chip',
     'the topic\'s owner can always be sent to, participant or not');
@@ -3608,7 +3617,7 @@ test('the topic participants’ names target their Team cards and retain their p
   f.paintViews('topic');
   const row = f.get('participants').children[0].children;
   assert.equal(row.at(-1).id, 'topic-team-link');
-  const chips = row.slice(0, -1);
+  const chips = row.filter(isPill);
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
   assert.deepEqual(names.map(name => name.type), ['button', 'button', 'button']);
@@ -3623,7 +3632,7 @@ test('the topic participants’ names target their Team cards and retain their p
   assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && typeof name.onclick === 'function'));
   assert.deepEqual(opened, []);
   f.paintViews('topic');
-  const repainted = f.get('participants').children[0].children.slice(0, -1).map(chip => chip.children[0]);
+  const repainted = f.get('participants').children[0].children.filter(isPill).map(chip => chip.children[0]);
   for (const [index, name] of names.entries()) assert.equal(repainted[index], name);
 });
 
@@ -3911,6 +3920,9 @@ test('785 a document-top arrival waits behind New above; below the header its di
     f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
     Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
     await f.initialize(); await settle();
+    const header = f.document.createElement('header');
+    header.className = 'topic-header';
+    f.get('main').append(header);
     const list = f.get('messages'), cards = () => entries(list), visible = () => cards().filter(card => !card.hidden);
     const proto = Object.getPrototypeOf(list), originalRect = proto.getBoundingClientRect;
     proto.getBoundingClientRect = function() {
@@ -3925,7 +3937,7 @@ test('785 a document-top arrival waits behind New above; below the header its di
     f.paintViews('messages'); scrolls.length = 0;
     const held = visible().find(card => card.getBoundingClientRect().bottom > 0), before = held.getBoundingClientRect().top;
     add(26);
-    f.runObservation("visitNew.arrive([views.messages.get('m26')])");
+    f.runObservation("visitNew.arrive([views.messages.get('m26')]); arrivalsForFeed = new Set(['m26'])");
     f.paintViews('messages');
     assert.equal(held.getBoundingClientRect().top, before, 'same visible card keeps its position');
     assert.equal(entryIn(f, 'm26').isConnected, true);
@@ -5271,7 +5283,7 @@ function closeSheet673(sheet) {
   };
 }
 
-test('a queued pencil close keeps a newer opening’s pill Whisper notice', () => {
+test('a queued pencil close keeps a newer opening’s notice', () => {
   const f = fixture('https://fixture/?topic=t1', { window: {
     addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => 'none' }),
@@ -5280,12 +5292,11 @@ test('a queued pencil close keeps a newer opening’s pill Whisper notice', () =
   const notices = [];
   f.inline.notice = text => { f.inline.noticeVersion = notices.push(text); };
   sheet.open = true;
-  f.inline.warnPillWhisperAddress('agent-a', ['@carbon']);
+  const opening = f.inline.opening;
+  f.inline.notice('A notice for the current opening.');
   sheet.handlers.close();
   assert.equal(notices.length, 1, 'the delayed close leaves the newer notice visible');
-  sheet.open = false;
-  sheet.handlers.close();
-  assert.equal(notices.at(-1), '');
+  assert.equal(f.inline.opening, opening, 'the delayed close leaves the newer opening active');
 });
 
 for (const ending of ['confirmed', 'refused', 'unknown', 'new writing', 'new opening', 'closed']) test(`item 673: inline send closes only its confirmed unchanged opening: ${ending}`, async () => {
@@ -5372,6 +5383,90 @@ test('item 655 B1 unloaded unnamed roots and replies use the first line while si
   setPosition({ root_id: 'old-root', has_other_messages: true, name: null });
   await f.present(p);
   assert.equal(f.readerDossierName(source), 'The unnamed first line.', 'a reply uses its root, not its own words');
+});
+
+test('a standalone picture keeps its Reader title when the dossier position arrives', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const titleFrom = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  Object.assign(source, { body: '', dossier: { root_id: 'old-root', name: null, alone: true,
+    first: { body: '', title_from: titleFrom } } });
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: { text: 'Harbor map' } });
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), 'Harbor map');
+  source.removal = { kind: 'retracted' };
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), null);
+});
+
+test('a cleared name or a split reveals the standalone picture title in Reader', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const attachments = [{ id: 'picture', content_type: 'image/png' }];
+  const title_from = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  const opening = { body: '\u0085', attachments };
+  Object.assign(source, { body: opening.body,
+    dossier: { root_id: 'old-root', name: { text: 'Harbor map' }, alone: true, first: opening } });
+  const apiView = f.api.view;
+  let reads = 0;
+  f.api.view = async (kind, args, options) => {
+    if (kind !== 'topic_messages' || !args.message_ids) return apiView(kind, args, options);
+    assert.deepEqual(Array.from(args.message_ids), ['old-root']);
+    reads++;
+    return { instance_id: 'fixture', items: [{ ...opening, id: 'old-root', title_from }] };
+  };
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: { text: 'Harbor map' } });
+  await f.present(p);
+  await settle();
+  source.attachments = attachments;
+  f.enableFreshness({});
+  const refresh = () => f.fresh.options.refresh('acts', 2, (name, args) => f.api.view(name, args), () => true);
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: true, name: null });
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  source.dossier = { root_id: 'former-root', name: null, alone: false, first: { body: 'Former opening', attachments: [] } };
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  assert.equal(reads, 3);
+});
+
+test('editing the Reader opening replaces its standalone attachment title', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const attachments = [{ id: 'picture', content_type: 'image/png' }];
+  const title_from = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  const opening = { body: '', attachments, title_from };
+  Object.assign(source, { body: opening.body, title_from, revision: 1,
+    dossier: { root_id: 'old-root', name: null, alone: true, first: opening } });
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await f.present(p);
+  await settle();
+  source.attachments = attachments;
+  f.reader.source = source;
+  f.reader.sourceBody = f.get('source-body');
+  f.reader.redrawSource = () => {};
+  f.enableFreshness({});
+  const read = latest => (name, args) => name === 'source' ? latest : f.api.view(name, args);
+  await f.fresh.options.refresh('edit:old-root', 2, read({ revision: 2, body: 'Harbor map', attachments }), () => true);
+  assert.equal(f.readerDossierName(source), null);
+  await f.fresh.options.refresh('edit:old-root', 3, read({ revision: 3, ...opening }), () => true);
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+
+  source.source_ref.id = 'old-reply';
+  setPosition({ root_id: 'old-root', has_other_messages: true, name: null });
+  const readRoot = latest => (name, args) => name === 'topic_messages'
+    ? { instance_id: 'fixture', items: [{ id: 'old-root', ...latest }] } : f.api.view(name, args);
+  await f.fresh.options.refresh('edit:old-root', 4, readRoot({ ...opening, revision: 4, title_from: undefined, body: 'Harbor map' }), () => true);
+  assert.equal(f.readerDossierName(source), 'Harbor map');
 });
 
 test('item 655 B2 freshness follows unloaded rename clear join split and loaded singleton without a stale cached name', async () => {
@@ -6585,7 +6680,7 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.children[1].hidden, false);
+        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
         await host.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
@@ -6854,13 +6949,17 @@ test('899 existing workspace change key refreshes topic management through actua
   const f = fixture(); pickerApi(f, { topic: { owner_id: 'someone-else', creator_id: 'someone-else', coordinator_id: null } });
   await f.initialize(); await drain();
   const canAdd = () => Boolean(f.runObservation('participantsPanel.opener.parentNode'));
-  assert.equal(canAdd(), false);
+  const canRemove = () => f.runObservation('participantsPanel.removers.has("fable")');
+  f.runObservation('participantsPanel.toggle(true)');
+  assert.equal(canAdd(), true);
+  assert.equal(canRemove(), false);
   const views = new TopicViews({ instanceId: 'fixture', topicId: 't1', paint: kind => { if (kind === 'topic') { Object.assign(f.views, { topic: views.topic, participants: views.participants }); f.paintViews('topic'); } }, invalidate() {} });
   const keys = views.keys({ resource_kind: 'workspace', resource_id: 'w1', version: 8 });
   assert.deepEqual(keys, [{ key: 'topic', version: 0 }]);
   const read = async (name, args) => { assert.equal(name, 'topic'); assert.deepEqual(args, { topic_id: 't1' }); return { instance_id: 'fixture', topic: { ...f.pickers.topic, coordinator_id: 'fixture-person' }, participants: f.pickers.participants, summary: { topic_id: 't1', latest_message_id: null } }; };
   await views.refresh(keys[0].key, keys[0].version, read, () => true);
-  assert.equal(canAdd(), true, 'existing topic refresh grants current coordinator management');
+  assert.equal(canAdd(), true);
+  assert.equal(canRemove(), true, 'existing topic refresh grants the coordinator Remove');
 });
 
 test('899 loss of outcome access keeps the refused pick reason on the surviving page notice', async () => {
@@ -8851,7 +8950,7 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('909 ' + en
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.children[1].hidden, false);
+        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
         await host.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
@@ -9408,28 +9507,35 @@ test('1117 actual pagehide owner releases document URLs and fences a late read',
   assert.equal(x.tabs[1].closed, true);
 });
 
-//1135 uses the real app shared health read and the real toast/link owner.
+//1131 keeps the existing shared health read and guarded Releases link.
 test('1135 actual app background health read shows the phases and upgrades its link without changing newer writing or focus', async () => {
   const f = fixture(), base = f.api.view, reads = [];
-  let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000 }, seq = 10;
+  let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000, build: 'e'.repeat(20) }, seq = 10;
   f.api.view = (name, args, options) => {
     if (name === 'health_light') { reads.push({ name, args, options }); return Promise.resolve({ instance_id: 'fixture', red: [], commit_seq: seq, release }); }
     return base(name, args, options);
   };
   await f.initialize(); await drain();
-  const notices = () => walk(f.get('body')).filter(n => n.className === 'release-toast');
-  assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].textContent, 'Release 364 is starting');
+  const notices = () => walk(f.get('body')).filter(n => n.classList?.contains('connection-toast'));
+  assert.equal(notices().length, 0);
   const writing = f.get('inline-body'); writing.value = 'newer unsent writing'; writing.focus();
+  assert.equal(f.runObservation('releaseToasts.gap'), undefined, 'announcement alone starts no countdown');
+  f.runObservation('releaseToasts.start(false); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
+  assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  f.runObservation("shell.confirmedBuild = 'e'.repeat(20); updatedNotice(() => {});");
   release = { ...release, phase: 'live', live_ms: 2000 }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  const toast = notices()[0], link = toast.children[0];
-  assert.equal(link.textContent, 'Release 364 is live'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
+  assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  f.runObservation('releaseToasts.recovered()');
+  const toast = notices()[0], link = toast.children[1];
+  assert.equal(link.textContent, 'What changed'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0], toast); assert.equal(toast.children[0], link);
+  assert.equal(notices()[0], toast); assert.equal(toast.children[1], link);
   assert.equal(new URL(link.href, 'https://fixture').searchParams.get('message'), release.dossier);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
+  f.runObservation('releaseToasts.dispose()');
 });
 
 test('1135 an actual app health read that finishes after navigation cannot paint a release on the new page', async () => {
@@ -9438,7 +9544,7 @@ test('1135 an actual app health read that finishes after navigation cannot paint
   await f.initialize(); await drain(); delayed = true;
   const task = f.runObservation('healthLight.load()'); f.runObservation('retired = new Map()');
   gate.resolve({ instance_id: 'fixture', red: [], commit_seq: 11, release: { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000 } });
-  await task; await drain(); assert.equal(walk(f.get('body')).filter(n => n.className === 'release-toast').length, 0);
+  await task; await drain(); assert.equal(walk(f.get('body')).filter(n => n.classList?.contains('connection-toast')).length, 0);
 });
 
 for (const canonicalFirst of [false,true]) test(`1249 actual app reconciles the local outer card when canonical arrival ${canonicalFirst?'precedes':'follows'} its exact receipt`,async()=>{

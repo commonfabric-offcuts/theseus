@@ -120,7 +120,7 @@
   margin-block-start: .25rem;
 }
 
-.design-picker-controls button {
+.design-picker-controls :is(button, select) {
   padding-inline: .55rem;
   font-size: .8rem;
 }

@@ -24,7 +24,7 @@ import unittest
 from unittest import mock
 
 from aim_next import Store, initialize
-from aim_next import broker_routes, codex_host
+from aim_next import broker_routes, codex_host, owner_signal
 from aim_next.health import FAILING_AFTER, WHY, why_words
 from aim_next.profile import write_profile
 
@@ -1442,6 +1442,109 @@ class ConnectorRoutesCase(HostCase):
         self.assertEqual(self.turn_rpcs(), [])
         self.stopped_cleanly(runner)
 
+    def test_signed_out_connector_allows_wakes_and_clears_one_owner_incident_on_reattach(self):
+        self.store.register_actor("observer", "human", "Another person")
+        servers = dict(self.servers, remote_probe={'url': 'https://mcp.example.org/probe?secret=fixture-token'})
+        self.configure(servers)
+        signed_out = {'name': 'remote_probe', 'runtimeStatus': 'authenticationRequired',
+                      'httpOrigin': 'https://mcp.example.org', 'tools': {}}
+        script = self.home / 'fake-script.json'
+        script.write_text(json.dumps({'mcp_status_replies': {'remote_probe': {'data': [signed_out]}}}))
+        self.open_topic('Ordinary work can continue without the signed-out connector.')
+        runner = self.runner()
+        dispatch = runner.event('host_dispatch')
+        self.assertEqual(dispatch['outcome'], 'handed', dispatch)
+        runner.event('host_turn_end', status='completed')
+        self.assertFalse(self.pending())
+        self.assertIn("connector_sign_in", self.store.view("lead", "health_light", {})["red"])
+        notices = self.sql("SELECT value FROM metadata WHERE key LIKE 'owner_signal.notice.connector:%'")
+        self.assertEqual(len(notices), 1)
+        notice = json.loads(notices[0][0])
+        self.assertEqual(notice["recipient"], "lead")
+        self.assertEqual(notice["connector_alert"], f"{AGENT} can't use remote_probe until you sign in again.")
+        self.assertNotIn("fixture-token", notices[0][0])
+        self.assertNotIn("mcp.example.org", notices[0][0])
+        owner_health = self.store.view("lead", "health", {})
+        affected = next(agent for agent in owner_health["agents"] if agent["actor_id"] == AGENT)
+        self.assertEqual(owner_health["connector_sign_in"], [
+            f"{AGENT} can't use remote_probe until you sign in again. "
+            "Ask tony-hands for the sign-in links. They work after the next restart.",
+        ])
+        self.assertNotIn("failing", affected)
+        for viewer in (AGENT, "observer"):
+            health = self.store.view(viewer, "health", {})
+            self.assertEqual(health["connector_sign_in"], [
+                "An agent needs its owner to sign in to a connection again. Its owner can see which one here.",
+            ])
+            self.assertNotIn("remote_probe", json.dumps(health))
+        start, = self.requests('turn/start')
+        self.assertIn("remote_probe", start["input"][-1]["text"])
+        self.assertNotIn("local_probe", start["input"][-1]["text"])
+        self.assertNotIn("mcp.example.org", start["input"][-1]["text"])
+        # The thread keeps its configured connector. Only Codex decides which
+        # tools it can provide after authentication.
+        self.assertEqual(self.requests('thread/resume')[-1]["config"]["mcp_servers"], servers)
+        self.stopped_cleanly(runner)
+
+        second = self.runner()
+        second.event('host_resume', thread=self.thread)
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key LIKE 'owner_signal.notice.connector:%'"), notices)
+        self.stopped_cleanly(second)
+
+        def visible(recipient):
+            from aim_next.store import _connect
+            db, _ = _connect(self.db)
+            try:
+                return owner_signal._visible_notices(db, [notice["id"]], lambda *args: False, 0, recipient)
+            finally:
+                db.close()
+        self.assertEqual(visible("lead"), [notice])
+        self.assertEqual(visible("observer"), [])
+        ids, signal = owner_signal.format_batch(visible("lead"), "https://board.example")
+        self.assertEqual(ids, [notice["id"]])
+        self.assertEqual(signal.splitlines(), [notice["connector_alert"], "https://board.example/?health="])
+
+        script.write_text('{}')
+        third = self.runner()
+        third.event('host_resume', thread=self.thread)
+        self.assertNotIn("connector_sign_in", self.store.view("lead", "health_light", {})["red"])
+        self.assertEqual(visible("lead"), [])
+        self.post('The connector has signed in again.')
+        third.event('host_turn_end', status='completed')
+        self.assertFalse(any("connectors are unavailable" in item["text"]
+                             for item in self.requests("turn/start")[-1]["input"]))
+        self.stopped_cleanly(third)
+
+    def test_a_sign_in_required_connector_does_not_excuse_a_second_bad_connector(self):
+        self.configure({"remote_probe": self.servers["remote_probe"],
+                        "second": {"url": "https://second.example.org/probe"}})
+        replies = {"remote_probe": {"data": [{"name": "remote_probe", "httpOrigin": "https://mcp.example.org",
+                                               "runtimeStatus": "authenticationRequired"}]},
+                   "second": {"data": [{"name": "second", "httpOrigin": "https://wrong.example.org",
+                                        "runtimeStatus": "authenticationRequired"}]}}
+        (self.home / 'fake-script.json').write_text(json.dumps({'mcp_status_replies': replies}))
+        runner = self.runner()
+        self.open_topic("This delivery must still wait.")
+        runner.event("host_dispatch", outcome="unavailable", reason="mcp_settings_not_applied")
+        self.assertEqual(self.turn_rpcs(), [])
+        self.assertNotIn("connector_sign_in", self.store.view("lead", "health_light", {})["red"])
+        self.stopped_cleanly(runner)
+
+    def test_provision_refuses_matching_connector_that_requires_sign_in(self):
+        profile, _ = self.second_agent()
+        route = self.root / 'connector.route.json'
+        source = self.root / 'connectors.json'
+        source.write_text(json.dumps({"remote_probe": self.servers["remote_probe"]}))
+        source.chmod(0o600)
+        signed_out = {"name": "remote_probe", "httpOrigin": "https://mcp.example.org",
+                      "runtimeStatus": "authenticationRequired"}
+        (self.home / 'fake-script.json').write_text(json.dumps(
+            {'mcp_status_replies': {'remote_probe': {'data': [signed_out]}}}))
+        result = self.provision(config=route, profile=profile, extra=('--mcp-servers', str(source)))
+        self.assertEqual(result['reason'], 'mcp_settings_not_applied')
+        self.assertFalse(route.exists())
+        self.assertFalse(self.fake_state()['threads'][result['orphan_thread_id']].get('persisted'))
+
     def test_provision_refuses_missing_connector_before_persistence_or_pin(self):
         profile, _ = self.second_agent()
         route = self.root / 'connector.route.json'
@@ -1463,6 +1566,44 @@ class ConnectorRoutesCase(HostCase):
         runner.event('host_dispatch', outcome='unavailable', reason='mcp_settings_restart_required')
         self.assertEqual(self.turn_rpcs(), [])
         self.stopped_cleanly(runner)
+
+
+class ConnectorStatusCase(unittest.TestCase):
+    def test_only_an_exact_authentication_required_http_status_is_optional_on_reattach(self):
+        server = {"name": "probe", "httpOrigin": "https://mcp.example.org",
+                  "runtimeStatus": "authenticationRequired"}
+        http = {"url": "https://mcp.example.org:443/probe?secret=fixture-token"}
+        missing_origin = {key: value for key, value in server.items() if key != "httpOrigin"}
+        invalid = [
+            {"data": []}, {"data": [server, server]}, {"data": [server], "nextCursor": "more"},
+            {"data": [dict(server, name="another")]}, {"data": [missing_origin]},
+            {"data": [dict(server, httpOrigin=None)]},
+            {"data": [dict(server, httpOrigin="https://mcp.example.org:444")]},
+            {"data": [dict(server, httpOrigin="http://mcp.example.org")]},
+            {"data": [dict(server, httpOrigin="https://mcp.example.org/path")]},
+            {"data": [dict(server, httpOrigin="https://mcp.example.org?token=fixture-token")]},
+            {"data": [dict(server, runtimeStatus="failed")]},
+            {"data": [dict(server, runtimeStatus="unknown")]},
+            {"data": [dict(server, runtimeStatus={"reason": "authenticationRequired"})]},
+        ]
+        host = object.__new__(codex_host.Host)
+        for status, settings, expected in [
+            *[(value, http, ("refused", "mcp_settings_not_applied")) for value in invalid],
+            ({"data": [server]}, http, ("ready", ("probe",))),
+            ({"data": [dict(server, runtimeStatus="connected")]}, http, ("ready", ())),
+            ({"data": [dict(server, httpOrigin=None)]}, {"command": "probe", "args": []},
+             ("refused", "mcp_settings_not_applied")),
+        ]:
+            with self.subTest(status=status, settings=settings):
+                outcomes = []
+                def request(method, params, checked):
+                    self.assertEqual(method, "mcpServerStatus/list")
+                    self.assertEqual(params["serverName"], "probe")
+                    checked(status, None)
+                host._verify_mcp(request, "thread", {"probe": settings},
+                                 lambda missing: outcomes.append(("ready", missing)),
+                                 lambda reason: outcomes.append(("refused", reason)))
+                self.assertEqual(outcomes, [expected])
 
 
 class ProvisionCase(HostCase):
@@ -1634,6 +1775,8 @@ class FramingCase(unittest.TestCase):
         self.assertEqual(label, "ask_in_theseus")
         self.assertNotIn("result", response, "no empty result may pretend a person answered")
         self.assertIn("post TOPIC --asks PERSON", response["error"]["message"])
+        for guidance in ("--option", "--default", "Other…", "--open-answer REASON"):
+            self.assertIn(guidance, response["error"]["message"])
         expected = {
             "item/commandExecution/requestApproval": {"decision": "decline"},
             "item/fileChange/requestApproval": {"decision": "decline"},

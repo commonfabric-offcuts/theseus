@@ -57,6 +57,7 @@ import re
 
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .delivery import _now_ms
+from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
 from .topic_reading import message_key, sent_to_person, unread_delivery, unread_groups
@@ -485,6 +486,12 @@ def awaiting_fields(db, actor, topic, items):
     for item in items:
         item["no_agent_notified"] = item["id"] in unattended
         item["awaiting_reply"] = False
+        if item["author_id"] == actor and item.get("added_edit_asks"):
+            original_wait = bool((item.get("question") or {}).get("waiting_on"))
+            if item.get("intent") == "ask":
+                item["awaiting_ask_reply"] = original_wait
+            item["awaiting_reply"] = original_wait or item.get("awaiting_edit_ask", False)
+            continue
         if item["author_id"] == actor and item.get("intent") == "ask" and item.get("addressees"):
             item["awaiting_ask_reply"] = item["id"] in waiting_asks
         if item["id"] not in received or item["id"] in answered or named is not None and named > item["seq"]:
@@ -810,11 +817,19 @@ def source_dossier(db, actor, message_id):
     never by the oldest reply the page holds, and while the topic's updates are paused."""
     root = StackRoots(db, actor).root(message_id)
     name = current_acts(db, actor, [root]).get(root, EMPTY)["name"]
-    first = db.execute("SELECT " + words("m", chars=OPENING) + " AS body,m.attachments FROM messages m WHERE m.id=?", (root,)).fetchone()
+    first = db.execute("SELECT " + words("m", chars=OPENING) + " AS body,m.attachments,m.author_id,m.sent_ms,t.workspace_id,"
+                       + wordless_sql() + " AS wordless"
+                       " FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?", (root,)).fetchone()
     count = db.execute(MEMBERS + " SELECT count(*) FROM (SELECT id FROM members LIMIT 2)", {"root": root, "actor": actor}).fetchone()[0]
     from .dossier_move import move_fields
     from .removal import value
-    return {**move_fields(db, actor, root), "root_id": root, "name": name, "first": {"body": first["body"], "attachments": [] if withheld(root) else json.loads(first["attachments"]), "withheld": withheld(root), "removal": value(db, root)}, "alone": count < 2}
+    hidden, removal = withheld(root), value(db, root)
+    attachments = [] if hidden else json.loads(first["attachments"])
+    opening = {"body": first["body"], "attachments": attachments, "withheld": hidden, "removal": removal}
+    if attachments and first["wordless"] and not (name or removal):
+        opening.update(AttachmentTitles(db, [attachments]).fields(
+            first["workspace_id"], first["author_id"], first["sent_ms"], attachments))
+    return {**move_fields(db, actor, root), "root_id": root, "name": name, "first": opening, "alone": count < 2}
 
 
 def first_public_agent_reply(db, root):
@@ -1263,15 +1278,25 @@ class Stacks:
                     value["request"] = prior["request"]
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
+            current_place = "place_revision" in envelope["expected"]
             undo_done = args.get("undo_done")
+            if current_place and (through is not None or value.get("key") is None or undo_done):
+                raise Refusal("INVALID_ARGUMENT", "Confirm a place revision only when bringing a dossier back at its current rank")
             if undo_done and (prior.get("done") or {}).get("operation_id") != undo_done:
                 raise Refusal("REVISION_CONFLICT", "The dossier is no longer marked done by this action")
             if undo_done and undo_request and through == undo_request["through"]:
                 value["request"] = undo_request["request"]
             if "key" in value or undo_done:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
-                moved = order_after is not None and current_order != order_after
                 boundary = prior["through"]
+                if current_place:
+                    # Explicit Bring back keeps the rank the Dock just read.
+                    # A legacy positional Undo keeps the original archive fence.
+                    place_revision = self._act_revision(db, message["id"], "place", actor)
+                    moved = (boundary is None or envelope["expected"]["place_revision"] != place_revision
+                             or current_order["key"] != value["key"])
+                else:
+                    moved = order_after is not None and current_order != order_after
                 if not moved and boundary is not None and current_order["tie"] > boundary:
                     # A retained rank can name a reply that has since been unsent or split out.
                     trashed = self._act_value(db, message["id"], "trash", actor) or {}
@@ -1662,14 +1687,25 @@ class Stacks:
         dossiers = {}
         if topic:
             roots = StackRoots(db, actor)
+            openings = {}
             for row in rows[:limit]:
                 root = roots.root(row["id"])
                 if root not in dossiers:
-                    first = db.execute("SELECT m.id,m.attachments," + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
+                    first = db.execute("SELECT m.id,m.attachments,m.author_id,m.sent_ms," + wordless_sql() + " AS wordless,"
+                                       + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
                     name = current_acts(db, actor, [root]).get(root, {}).get("name")
-                    dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": value(db, root), "withheld": withheld(root),
-                                      "attachments": [] if withheld(root) else [{"name": a.get("name", "a file")} for a in json.loads(first["attachments"])]}
+                    hidden, removal = withheld(root), value(db, root)
+                    attachments = [] if hidden else json.loads(first["attachments"])
+                    dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": removal,
+                                      "withheld": hidden, "attachments": [{"name": a.get("name", "a file")} for a in attachments]}
+                    if attachments and first["wordless"] and not (name or removal):
+                        openings[root] = (first, attachments)
                 dossiers[row["id"]] = dossiers[root]
+            titles = AttachmentTitles(db, (attachments for _, attachments in openings.values()))
+            for root, (first, attachments) in openings.items():
+                dossier = dossiers[root]
+                dossier.update(titles.fields(topic["workspace_id"], first["author_id"], first["sent_ms"], attachments))
+                dossier["attachments"] = [{"name": a.get("name", "a file")} for a in titles.available(attachments)]
             unread = dossier_unread_for_roots(db, actor, topic["id"], roots, {dossier["id"] for dossier in dossiers.values()})
             for dossier in dossiers.values():
                 dossier.update(unread[dossier["id"]])

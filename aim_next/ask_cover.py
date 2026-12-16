@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from .ask_guidance import open_answer_reason
 from .delegation import writer_for
 from .contract import Refusal, _identifier, _json, _revision
 from .cover_values import stored_value
@@ -218,6 +219,9 @@ class AskCover:
                 literal(default, 200, 'The default')
             if not options or default is None or reason is not None:
                 literal(reason, 300, 'The reason')
+            if not options and not snapshot.get('go_ahead') and not open_answer_reason(reason):
+                raise Refusal('CHOICES_NEEDED', 'Give the person choices or a reason they need to write their own answer. '
+                              'Nothing was sent.', recorded=False)
             literal(question['text'], LINKED_WAIT_TEXT_CHARS, 'The question')
             if not isinstance(question['actor_id'], str):
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)

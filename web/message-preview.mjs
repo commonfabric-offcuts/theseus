@@ -13,6 +13,8 @@
 import { parseBlocks } from './message-format.mjs';
 import { replyBasisPresentation, replyWords } from './reply-basis.mjs';
 import { webLinks } from './links.mjs';
+import { isPictureAttachment } from './api.mjs';
+import { pictureTime } from './times.mjs';
 
 const LIMIT = 200;
 const EMPHASIS = /\*\*|__|~~|`/g;
@@ -93,8 +95,8 @@ function previewText(item, { text, quoted }) {
 
 // A folded row parses links before adding the closing quote. The synthesized
 // mark cannot complete an address that runs to the end of the stored excerpt.
-export function messagePreviewParts(item) {
-  const line = previewLine(item), text = previewText(item, line);
+export function messagePreviewParts(item, { folded = false } = {}) {
+  const line = previewLine(item), text = folded && !line.text ? foldedAttachmentPreview(item) : previewText(item, line);
   if (!line.text) return { text, suffix: '', partial: text.endsWith('…') };
   const full = line.quoted ? `“${line.text}”` : line.text;
   const suffix = line.quoted && text === full ? '”' : '';
@@ -104,4 +106,49 @@ export function messagePreviewParts(item) {
 
 export function messagePreview(item) {
   return previewText(item, previewLine(item));
+}
+
+function visibleAttachments(item) {
+  if (item?.withheld || item?.removal) return [];
+  return (item?.attachments ?? []).filter(file => file && !file.removal && !item.unavailable_file_ids?.includes(file.id));
+}
+
+export function attachmentTitle(item) {
+  if (item?.withheld || item?.removal) return '';
+  if (item?.attachment_name) return bounded(item.attachment_name);
+  const title = item?.title_from;
+  if (Number.isSafeInteger(title?.sent_ms) && title.sender)
+    return bounded(`${title.sender}, ${pictureTime(title.sent_ms)}`);
+  return '';
+}
+
+// A projected label is sent only for a wordless opening. A typed name and
+// the opening's own words keep their precedence on full-message surfaces.
+export function dossierPreview(item) {
+  const line = previewLine(item);
+  if (line.text) return previewText(item, line);
+  return attachmentTitle(item) || fallbackAttachmentPreview(visibleAttachments(item));
+}
+
+function fallbackAttachmentPreview(attachments) {
+  const file = attachments.find(file => !isPictureAttachment(file));
+  return file ? bounded(file.name || 'A file') : attachments.length ? pictureCount(attachments) : '';
+}
+
+function foldedAttachmentPreview(item) {
+  const attachments = visibleAttachments(item);
+  if (attachments.length && attachments.every(isPictureAttachment)) return pictureCount(attachments);
+  return attachmentTitle(item) || fallbackAttachmentPreview(attachments);
+}
+
+export function foldedPictures(item) {
+  const attachments = visibleAttachments(item);
+  return attachments.length && attachments.every(isPictureAttachment) && !previewLine(item).text ? attachments : [];
+}
+
+export const pictureCount = pictures => pictures.length === 1 ? 'Picture' : `${pictures.length} pictures`;
+
+export function foldedMessagePreview(item) {
+  const line = previewLine(item);
+  return line.text ? previewText(item, line) : foldedAttachmentPreview(item);
 }

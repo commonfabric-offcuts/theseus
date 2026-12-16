@@ -45,7 +45,7 @@ test('1091 agent reply palette has marks, ordered rows, paired starts and groupe
   const {menu,doc}=opening(t),root=menu.root;
   assert.equal(root.classList.contains('menu-palette'),true);
   assert.deepEqual(names(root.querySelector('.palette-marks')),['Star for me','Mark unread','Archive ⌘→','Copy link']);
-  assert.deepEqual(names(root.querySelector('.palette-rows')),['Ask for update','Start a topic from this','Start a new dossier','Move to topic…']);
+  assert.deepEqual(names(root.querySelector('.palette-rows')),['Ask for update','This topic','New topic','Another…']);
   assert.deepEqual(names(root.querySelector('.palette-keys')),['Fold','Move its stack up','Join the stack below']);
   assert.equal(doc.activeElement.getAttribute('aria-label'),'Ask for update');
   assert.equal(names(root).some(name=>/Rename|Break out paragraphs/.test(name)),false);
@@ -60,18 +60,33 @@ test('1091 own question withdraw is ordinary, offered Unsend/Retract/Delete alon
     assert.equal(withdraw.classList.contains('palette-danger'),false);menu.close(false);
   }
 });
-test('1091 both Start new buttons keep separate exact acts; a single offered start stays a normal row',t=>{
-  for(const choice of ['Start a topic from this','Start a new dossier']) {
-    const calls=[],items=offered().map(i=>({...i,act:()=>calls.push(i.key)}));
-    const {menu,anchor,doc,listeners}=opening(t,{items}),pair=menu.root.querySelector('.palette-pair');
-    assert.ok(pair);assert.equal(pair.getAttribute('role'),'group');
-    assert.deepEqual(pair.querySelectorAll('button').map(b=>b.textContent),['Topic','Dossier']);
-    const button=pair.querySelectorAll('button').find(b=>b.getAttribute('aria-label')===choice);press(button);
-    assert.deepEqual(calls,[choice]);assert.equal(menu.root.isConnected,false);assert.equal(doc.activeElement,anchor);assert.equal(listeners.length,0);
+test('1167 quote and move groups keep separate exact actions, including a single choice', t => {
+  const acts = [
+    ['Quote in', 'This topic', 'Start a new dossier'],
+    ['Quote in', 'New topic', 'Start a topic from this'],
+    ['Move dossier to', 'New topic…', 'Move dossier to a new topic'],
+    ['Move dossier to', 'Another…', 'Move to topic…'],
+  ];
+  for (const [group, label, choice] of acts) {
+    const calls = [], items = [...offered(), item('Move dossier to a new topic')].map(i => ({ ...i, act: () => calls.push(i.key) }));
+    const { menu, anchor, doc, listeners } = opening(t, { items });
+    assert.deepEqual(menu.root.querySelectorAll('.palette-pair').map(pair => pair.getAttribute('aria-label')),
+      ['Quote in', 'Move dossier to']);
+    const pair = menu.root.querySelectorAll('.palette-pair').find(row => row.getAttribute('aria-label') === group);
+    assert.equal(pair.getAttribute('role'), 'group');
+    const button = buttons(pair).find(b => b.getAttribute('aria-label') === label);
+    assert.equal(button.textContent, label);
+    assert.equal(button.dataset.menuKey, choice);
+    press(button);
+    assert.deepEqual(calls, [choice]);
+    assert.equal(menu.root.isConnected, false);
+    assert.equal(doc.activeElement, anchor);
+    assert.equal(listeners.length, 0);
   }
-  const {menu}=opening(t,{items:offered().filter(i=>i.key!=='Start a new dossier')});
-  assert.equal(menu.root.querySelector('.palette-pair'),null);
-  assert.ok(menu.root.querySelector('.palette-rows').querySelectorAll('button').some(b=>b.textContent==='Start a topic from this'));
+  const { menu } = opening(t, { items: offered().filter(i => i.key !== 'Start a new dossier') });
+  const [quote, move] = menu.root.querySelectorAll('.palette-pair');
+  assert.deepEqual(names(quote), ['New topic']);
+  assert.deepEqual(names(move), ['Another…']);
 });
 test('1091 all arrows and Home/End cover rendered buttons; focusKey also targets a footer act',t=>{
   const calls=[],items=offered().map(i=>({...i,act:()=>calls.push(i.key)}));items.push(item('undo','Undo','undo',{keys:'⌘Z',disabled:true}));

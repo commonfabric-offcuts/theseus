@@ -9,11 +9,13 @@ import { finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mj
 import { closeUp } from './fold-motion.mjs';
 import { dossierRailRow, flashKeptRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
-import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
+import { dossierUndoNotice, showDossierUndo, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
+import { mountToast } from './toast-tray.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
 import { revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
+import { attachmentTitle } from './message-preview.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -72,11 +74,13 @@ function dossierPage(tag = null) {
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
+    mayMove, planMove, writeMove,
     focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, doc, win });
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, doc, win });
     this.unfiltered = dossierPage();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
+    this.undoNotices = new Map();
     this.placements = new Map();
     this.swipeSerial = 0;
     this.popupEpoch = 0;
@@ -119,6 +123,10 @@ export class OpenDossiers {
     this.button.onclick = () => this.popup.open ? this.close(true) : this.open(heading);
     const cancel = event => { event.preventDefault(); this.close(true); };
     this.popup.addEventListener('cancel', cancel);
+    this.popup.addEventListener('keydown', event => {
+      const row = event.target.closest?.(ROW);
+      if (row) this.moveShortcut(event, row);
+    }, true);
     this.onPointer = event => {
       if (this.keptSwipe) this.keptSwipe.focus = false;
       this.finishWheel();
@@ -189,7 +197,7 @@ export class OpenDossiers {
       if (inList) this.markRailFocus();
       else this.ringRailDossier(null);
     };
-    this.onResize = () => { this.watchSections(); if (this.popup.open && !this.media.matches) this.position(); };
+    this.onResize = () => { this.watchSections(); if (this.popup.open && !this.media.matches) this.position({ force: true }); };
     this.onMedia = () => {
       this.cancelPointerSwipe();
       if (this.popup.open) this.close(true);
@@ -277,7 +285,19 @@ export class OpenDossiers {
     const cancelSwipe = this.listenForSwipe(box);
     const cancelMenu = menuDoor(box, target => target.closest?.(ROW),
       (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
-    return { box, list, note, more, rows: new Map(), cancelMenu, cancelSwipe };
+    const view = { box, list, note, more, rows: new Map(), cancelMenu, cancelSwipe, pointerOver: false, orderDeferred: false };
+    const applyOrder = () => queueMicrotask(() => {
+      if (!box.isConnected || !this.readCurrent() || this.holdsRowOrder(view)) return;
+      if (view.orderDeferred) this.paint();
+      else if (!rail && this.popup.open && !this.media.matches) this.position();
+    });
+    const pointerArea = rail ? box : this.popup;
+    pointerArea.addEventListener('pointerenter', event => {
+      view.pointerOver = event.pointerType !== 'touch';
+    });
+    pointerArea.addEventListener('pointerleave', () => { view.pointerOver = false; applyOrder(); });
+    list.addEventListener('focusout', applyOrder);
+    return view;
   }
 
   mountRail(part, open, visible) {
@@ -389,16 +409,19 @@ export class OpenDossiers {
       this.popupSaid.before(below.button);
     }
     if (this.media.matches) this.popup.showModal();
-    else { this.popup.show(); this.position(); }
+    else { this.popup.show(); this.position({ force: true }); }
     this.button.setAttribute('aria-expanded', 'true');
     heading.focus({ preventScroll: true });
     this.shown();
   }
 
-  position() {
+  position({ force = false } = {}) {
+    // The feed can scroll to preserve what the reader is looking at. Keep the
+    // Dock at the same screen position while the reader is using its rows.
+    if (!force && this.holdsRowOrder(this.popList)) return;
     const box = this.button.getBoundingClientRect();
     const width = this.popup.offsetWidth;
-    this.popup.style.top = `${Math.min(box.bottom + 6, Math.max(8, this.win.innerHeight - this.popup.offsetHeight - 8))}px`;
+    this.popup.style.top = `${Math.max(8, Math.min(box.bottom + 6, this.win.innerHeight - this.popup.offsetHeight - 8))}px`;
     this.popup.style.left = `${Math.max(8, Math.min(box.left, this.win.innerWidth - width - 8))}px`;
   }
 
@@ -478,8 +501,8 @@ export class OpenDossiers {
     this.popList.cancelSwipe();
     if (this.activeMenu && this.popup.contains(this.activeMenu.anchor)) this.activeMenu.close(false);
     this.popList.cancelMenu();
-    if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
     this.popup.close();
+    this.popList.pointerOver = false;
     this.popList.below?.dispose();
     this.popList.below = null;
     this.button.setAttribute('aria-expanded', 'false');
@@ -496,7 +519,8 @@ export class OpenDossiers {
   get cursor() { return this.railPage.cursor; }
 
   titleOf(root) {
-    return this.railPage.items.get(root)?.title || this.unfiltered.items.get(root)?.title;
+    const rail = this.railPage.items.get(root), original = this.unfiltered.items.get(root);
+    return attachmentTitle(rail) || rail?.title || attachmentTitle(original) || original?.title;
   }
 
   pageFor(node) {
@@ -508,6 +532,8 @@ export class OpenDossiers {
   }
 
   projectPlacement(row) {
+    const title = attachmentTitle(row);
+    if (title) row = { ...row, title };
     if (!row?.placement) return row;
     const local = this.placements.get(row.root_id);
     if (!local || row.placement.aside_revision >= local.aside_revision) return row;
@@ -715,10 +741,115 @@ export class OpenDossiers {
     const current = () => this.menuRequest === request && this.readCurrent() && row.isConnected &&
       (this.doc.activeElement === focused || this.doc.activeElement === row || this.activeMenu?.anchor === row) &&
       this.rowProjection(row)?.kept === item.kept;
-    Promise.resolve(this.menu(id, row, at, current, item)).then(menu => {
+    this.dismissMoveNotice?.();
+    this.dismissMoveNotice = null;
+    const selectedText = this.doc.getSelection()?.isCollapsed === false;
+    Promise.resolve(this.menu(id, row, at, current, item, () => this.moveItems(row, selectedText))).then(menu => {
       if (this.menuRequest === request && this.readCurrent() && row.isConnected) this.activeMenu = menu;
       else menu?.close(false);
     }).catch(this.failed);
+  }
+
+  moveChoice(row, way, { selected = false, selectedText = false } = {}) {
+    if (!row.isConnected || !this.readCurrent()) return { reason: 'This dossier is unavailable' };
+    if (!this.mayMove?.()) return { reason: 'This topic is read-only' };
+    if (selectedText || this.doc.getSelection()?.isCollapsed === false) return { reason: 'Clear the text selection' };
+    if (selected) return { reason: 'Move one dossier at a time' };
+    if (this.moving) return { reason: 'A move is still saving' };
+
+    const page = this.pageFor(row), root = row.dataset.openDossier, step = way === 'up' ? -1 : 1;
+    const neighbors = () => {
+      const ids = [...page.items.keys()], at = ids.indexOf(root);
+      return at < 0 ? [] : [root, ids[at + step], ids[at + 2 * step]];
+    };
+    const neighborhood = neighbors();
+    const view = this.popup.contains(row) ? this.popList : this.rail?.list;
+    if (view?.orderDeferred) {
+      const visible = [...view.list.querySelectorAll(ROW)].map(node => node.dataset.openDossier);
+      const at = visible.indexOf(root);
+      if (at < 0 || neighborhood[1] !== visible[at + step] || neighborhood[2] !== visible[at + 2 * step])
+        return { reason: 'The Dock order changed. Choose the move again.' };
+    }
+    const [, neighbor, beyond] = neighborhood;
+    const needsMore = () => way === 'down' && beyond === undefined && page.cursor !== null;
+    if (!neighborhood.length) return { reason: 'This dossier is unavailable' };
+    if (needsMore()) return { reason: 'Show more dossiers to move down' };
+    if (neighbor === undefined) return { reason: way === 'up' ? 'Already at top' : 'Already at bottom' };
+
+    const roots = neighborhood.filter(id => id !== undefined);
+    const pending = () => roots.some(id => this.placements.get(id)?.pending || this.archiveFolds.has(id));
+    if (pending()) return { reason: 'A dossier change is still saving' };
+    const rows = roots.map(id => this.projectPlacement(page.items.get(id)));
+    if (page.tag && rows.some(row => row.kept)) return { reason: 'Clear the Dock tag to move past closed dossiers' };
+    const plan = this.planMove(rows, way);
+    const current = () => {
+      if (!this.readCurrent() || !this.mayMove() || !row.isConnected || this.pageFor(row) !== page ||
+          needsMore() || pending()) return false;
+      // A refresh can replace the page during a named placement read. Only
+      // changes to this move's neighborhood or its saved places matter.
+      const now = neighbors();
+      if (neighborhood.some((id, index) => now[index] !== id)) return false;
+      return rows.every(saved => {
+        const fresh = this.projectPlacement(page.items.get(saved.root_id));
+        return fresh.kept === saved.kept && fresh.placement?.order_key === saved.placement?.order_key &&
+          fresh.placement?.aside_revision === saved.placement?.aside_revision &&
+          fresh.placement?.place_revision === saved.placement?.place_revision;
+      });
+    };
+    return { ...plan, current };
+  }
+
+  moveItems(row, selectedText) {
+    return ['up', 'down'].map(way => {
+      const { reason } = this.moveChoice(row, way, { selectedText });
+      return { key: 'move-' + way, label: way === 'up' ? 'Move up' : 'Move down', glyph: way,
+        keys: reason ? undefined : way === 'up' ? '⌘↑' : '⌘↓', disabled: Boolean(reason), description: reason ?? '',
+        act: () => this.moveDossier(row, way) };
+    });
+  }
+
+  moveShortcut(event, row, selected = false) {
+    const way = { ArrowUp: 'up', ArrowDown: 'down' }[event.key];
+    if (!way || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
+        event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) void this.moveDossier(row, way, { selected });
+    return true;
+  }
+
+  moveNotice(row, reason, tone = 'note') {
+    if (!row.isConnected || !this.readCurrent()) return;
+    this.dismissMoveNotice?.();
+    this.dismissMoveNotice = reason ? showDossierUndo(this.doc, reason, null, undefined, undefined, {
+      duration: 3200, tone, onNotice: notice => notice.classList.add('dock-move-notice'),
+    }) : null;
+    if (!row.animate) return;
+    for (const motion of row.getAnimations()) if (motion.id === 'dock-move-refused') motion.cancel();
+    if (!reason || this.win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    row.animate([{ translate: '0px' }, { translate: '-3px' }, { translate: '2px' }, { translate: '0px' }],
+      { duration: 170, easing: 'ease-out', id: 'dock-move-refused' });
+  }
+
+  async moveDossier(row, way, options) {
+    const plan = this.moveChoice(row, way, options);
+    const view = this.popup.contains(row) ? this.popList : this.rail?.list;
+    if (view?.orderDeferred) {
+      const hold = this.holdScroll();
+      this.paintList(view, { releaseOrder: true });
+      hold.restore();
+    }
+    if (plan.reason) { this.moveNotice(row, plan.reason); return; }
+    this.moveNotice(row, '');
+    this.moving = true;
+    try {
+      const reason = await this.writeMove(plan, way);
+      if (reason) this.moveNotice(row, reason, 'trouble');
+    } catch (error) {
+      this.moveNotice(row, error.message, 'trouble');
+    } finally {
+      this.moving = false;
+    }
   }
 
   editorsOwnInput(target) {
@@ -756,11 +887,12 @@ export class OpenDossiers {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const active = this.doc.activeElement, undo = event.key.toLowerCase() === 'z';
     const fromHide = active === this.popupHide || active === this.rail?.hideQuiet;
+    const popupRowUndo = undo && this.popup.open && this.popup.contains(active) && active?.matches(ROW_CONTROL);
     const headingUndo = undo && event.target === active && (active === this.button || active === this.heading || fromHide);
     if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target) ||
         writing(event.target) && !event.target.closest(ROW_CONTROL) && !headingUndo) return;
     if (undo) {
-      if ((fromHide || !active?.closest('#things, #outline, #notebook-sheet-dialog')) && this.undo?.(headingUndo)) {
+      if ((fromHide || !active?.closest('#things, #outline, #notebook-sheet-dialog')) && this.undo?.(headingUndo, popupRowUndo)) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
@@ -830,19 +962,23 @@ export class OpenDossiers {
         if (alive()) this.paint();
         hold.restore();
       };
+      let notice;
       this.archiveRow(id, {
         title: projection.title, alive, current, fold, kept: promisedKeep,
-        refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
+        dismissUndo: () => { if (notice) this.dismissUndo(notice); },
+        refused: words => { restoreRefused(); if (current()) this.showUndo(words, null, { tone: 'trouble' }); },
         committed: undo => {
           if (!alive()) return;
           if (foldState && this.archiveFolds.get(id) === foldState) foldState.settled = true;
-          const showArchived = () => this.showUndo(`Archived “${projection.title}”`, undo, { dossierTitle: projection.title });
-          const notice = promisedKeep ? this.toast : showArchived();
+          const showArchived = () => {
+            notice = this.showUndo(`Archived “${projection.title}”`, undo, { dossierTitle: projection.title });
+          };
+          if (!promisedKeep) showArchived();
           this.invalidate();
           return kept => {
             if (!alive()) return;
-            if (kept !== promisedKeep && this.toast === notice) {
-              if (kept) this.dismissUndo();
+            if (kept !== promisedKeep) {
+              if (kept) this.dismissUndo(notice);
               else showArchived();
             }
             if (!kept && promisedKeep && current()) {
@@ -1023,22 +1159,27 @@ export class OpenDossiers {
     else flashKeptRow(swipe.row);
   }
 
-  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false, dossierTitle,
-    host = this.popup.open ? this.popup : this.doc.body } = {}) {
-    this.dismissUndo();
-    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => { this.dismissUndo(); undo(); }), label, dossierTitle);
-    host.append(notice);
-    if (host !== this.popup && host.tagName === 'DIALOG') host.addEventListener('close', () => {
-      if (this.toast === notice && host.contains(notice)) this.doc.body.append(notice);
-    }, { once: true });
-    if (!persistent) this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), DOSSIER_UNDO_MS);
+  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false, dossierTitle, removed, whenShown,
+    tone = undo ? 'done' : 'note', host = this.popup.open ? this.popup : this.doc.body } = {}) {
+    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => {
+      this.dismissUndo(notice);
+      return undo();
+    }), label, dossierTitle);
+    const toast = mountToast(this.doc, notice, {
+      host, tone, undo: Boolean(undo), persistent, duration: persistent ? undefined : DOSSIER_UNDO_MS,
+      whenShown: () => whenShown?.(notice),
+      removed: () => {
+        this.undoNotices.delete(notice);
+        if (this.toast === notice) this.toast = [...this.undoNotices.keys()].at(-1) ?? null;
+        removed?.();
+      },
+    });
+    if (this.toast === notice) this.undoNotices.set(notice, toast);
     return notice;
   }
 
-  dismissUndo() {
-    this.win.clearTimeout(this.toastTimeout);
-    this.toast?.remove();
-    this.toast = null;
+  dismissUndo(notice = this.toast) {
+    this.undoNotices.get(notice)?.dismiss();
   }
 
   async land(row, unread = false) {
@@ -1110,7 +1251,12 @@ export class OpenDossiers {
     }
   }
 
-  paintList(view) {
+  holdsRowOrder({ pointerOver, list }) {
+    const active = this.doc.activeElement;
+    return pointerOver || list.contains(active) && active.matches(ROW_CONTROL) && active.matches(':focus-visible');
+  }
+
+  paintList(view, { releaseOrder = false } = {}) {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
     const count = page.tag ? page.listCount : this.count;
@@ -1138,11 +1284,54 @@ export class OpenDossiers {
     let restoreFocus = focused;
     const ring = focused?.matches(':focus-visible');
     let next = list.firstElementChild;
-    for (const saved of page.items.values()) {
+    let displayed = page.items.values(), heldRanks;
+    view.orderDeferred = false;
+    if (!releaseOrder && rows.size && this.holdsRowOrder(view)) {
+      const pending = new Map(page.items), held = [];
+      for (const item of list.children) {
+        const id = item.querySelector(ROW)?.dataset.openDossier;
+        const saved = pending.get(id);
+        if (!saved) continue;
+        held.push(saved);
+        pending.delete(id);
+      }
+      held.push(...pending.values());
+      heldRanks = new Map();
+      const placed = new Set();
+      for (const { root_id, placement } of held) {
+        const previous = rows.get(root_id);
+        // A Move or Undo can be confirmed before its rank arrives in the
+        // Dock read. Accept that rank while retaining ranks from live replies
+        // in the same read until the pointer or focus leaves the Dock.
+        if (placement?.place_revision > previous?.placeRevision) {
+          heldRanks.set(root_id, placement.order_key);
+          placed.add(root_id);
+        } else heldRanks.set(root_id, previous?.orderKey ?? -Infinity);
+      }
+      if (placed.size) {
+        const canonical = new Map([...page.items.keys()].map((id, index) => [id, index]));
+        const lastByRank = new Map(), heldTies = new Set();
+        for (const { root_id } of held) {
+          if (placed.has(root_id)) continue;
+          const rank = heldRanks.get(root_id), index = canonical.get(root_id);
+          if (index < lastByRank.get(rank)) heldTies.add(rank);
+          lastByRank.set(rank, index);
+        }
+        // Core's order settles a shared rank on Undo. If other rows at
+        // that rank already hold their own tie order, keep that order.
+        held.sort((a, b) => heldRanks.get(b.root_id) - heldRanks.get(a.root_id) ||
+          (heldTies.has(heldRanks.get(a.root_id)) ? 0 : canonical.get(a.root_id) - canonical.get(b.root_id)));
+      }
+      view.orderDeferred = [...page.items.keys()].some((id, index) => id !== held[index].root_id);
+      displayed = held;
+    }
+    for (const saved of displayed) {
       const row = this.projectPlacement(saved);
       const id = row.root_id;
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
+      controls.placeRevision = saved.placement?.place_revision;
+      controls.orderKey = heldRanks?.get(id) ?? saved.placement?.order_key;
       const folded = this.archiveFolds.has(id);
       if (controls.item.hidden !== folded) controls.item.hidden = folded;
       controls.button.toggleAttribute('data-kept', row.kept === true);
@@ -1298,7 +1487,9 @@ export class OpenDossiers {
     this.activeMenu?.close(false);
     this.finishWheel(false);
     this.rail?.list.cancelSwipe();
-    this.dismissUndo();
+    for (const toast of this.undoNotices.values()) toast.dismiss();
+    this.dismissMoveNotice?.();
+    this.dismissMoveNotice = null;
     this.clearHideFeedback();
     this.menuRequest = null;
     this.epoch++;

@@ -226,8 +226,10 @@ and Core refuses new or changed choices for them.
   pill's action menu. Ask and Tell address the pencil sheet and update its
   saved recipient and intent while keeping the writing. An agent's menu
   can jump to its oldest waiting question, open its page or card, or show it
-  in Agents. The dashed visitor pill offers Add to topic to managers. A
-  manager can remove another participant and has six seconds to Undo. Escape
+  in Agents. Any signed-in reader of an ordinary topic can add a person or
+  agent. The dashed visitor pill offers to have that agent follow the topic.
+  The topic creator, outcome owner or coordinator can remove another
+  participant and has six seconds to Undo. Escape
   or an outside press dismisses the menu and returns focus to its pill.
 - **A Notebook page** opens in that sheet, over the feed, from wherever it is
   listed or linked as it stands; ✕, Escape (a second one while a card is
@@ -761,12 +763,12 @@ page painted. Its checks, by rule:
   on the cards page; which line moves: `tests/ui_line_move.test.mjs`.
 - The saving sign's time: "reading the save status says when the writing was
   saved …".
-- @names: "reading a leading @name says who the writing goes to as it is
-  typed …" (the line in the composer and the Reader, its default, an @word
-  naming nobody) and "reading a reply to someone else's message that starts
-  with @name is recorded to that member …" (what Core then holds); the rule:
-  `tests/ui_at_names.test.mjs`, and in Core `tests/test_at_names.py`, both
-  reading `tests/fixtures/at_names.json`.
+- @names add recipients as the person types, and an explicit audience choice
+  holds when Core prepares the send. Prose, inline code, code fences and quoted
+  lines share fixtures in `tests/ui_at_names.test.mjs` and
+  `tests/test_at_names.py`. Browser tests cover a trailing @name to a visitor,
+  clearing the audience, removing one recipient and the topic’s follow action
+  in `tests/visiting_agents_739_native.mjs`.
 - Escape and a press outside a pop-up: `tests/ui_links.test.mjs` and
   `tests/links_native.mjs`.
 

@@ -26,7 +26,7 @@ function fixture({ html = page('new'), answers = { new: bootstrap }, ok = true, 
 test('a page whose session the server no longer holds takes the new one, for its reads and its live feed', async () => {
   const f = fixture();
   assert.equal(await f.renewal.renew(), 'renewed');
-  assert.deepEqual(f.fetched, [['/', { credentials: 'same-origin', cache: 'no-store', signal: f.fetched[0][1].signal }]]);
+  assert.deepEqual(f.fetched, [['/', { credentials: 'same-origin', cache: 'no-store', signal: f.fetched[0][1].signal, headers: { 'X-AIM-Session-Check': 'active' } }]]);
   assert.ok(f.fetched[0][1].signal instanceof AbortSignal);
   assert.deepEqual(f.asked, ['new'], 'the new session is asked who it speaks for first');
   assert.equal(f.api.token, 'new');

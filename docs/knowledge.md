@@ -97,6 +97,35 @@ access to the Wiki outcome. The question includes the Table columns and
 page-kind filter, and asks the researcher to publish the sources in the
 new dossier and propose the option's fields from that message.
 
+The Wiki Table keeps a separate pending Research request for each Wiki,
+page and section. Its offer card reads the originating Table's proposals.
+Add becomes available after all proposal pages have been read. Each Add
+records the fields for one option together and offers its own Undo.
+
+## Ask before recording
+
+A current Wiki can set `approve_first` (**Ask before recording**). An
+agent makes a sourced offer with `aim-next know propose WIKI TOPIC` and
+the person decides whether to record it. Use `--new-page` for a page the
+offer needs and `--answers QUESTION` for an answer. Core applies the setting
+whenever any current Wiki containing the page asks first, including shared pages.
+
+Core refuses direct agent changes that place, correct, or remove facts,
+add tasks or starting questions, link or unlink answers or page facts,
+or create, rename, or delete pages. The setting covers facts displayed as
+answers or in Linked from even when those facts have no placement of their
+own. Ask a person to change the page’s fact links or to rename or remove
+an existing page or fact. Agents can still save unfiled facts, make offers,
+mark facts wrong, pin, mark work done, set section layout, and record runs.
+Only a person can turn the setting off or archive a Wiki with it enabled.
+People can continue to record directly and use Record all.
+
+`aim-next wiki show WIKI` reports the setting and `aim-next wiki guide`
+explains how to offer changes. On a Research Wiki, `aim-next wiki check WIKI`
+counts the Unicode characters on the opening answer’s first line against the
+160-character limit. It chooses a pinned opening question or the oldest
+saved one, keeping a reworded question in its original position.
+
 ## Research Wiki questions
 
 `know questions WIKI --question TEXT` adds starting questions to a learns
@@ -137,6 +166,39 @@ research agent if the Wiki has no keeper. Learns Tables use the same
 agent for their Research action and `research_agent` read. Keeps Tables
 and the Pencil’s unscoped Research use the outcome’s research agent.
 
+When a proposal's `answers` includes the words of a still-open question,
+Proposed and File to wiki show those words beneath the proposed answer.
+
+On a Wiki page, a current question with no linked answer in `knowledge_page` has
+an `answer_options` object. `inline` is false when its one-value field already
+has a current answer candidate, and `existing` says whether that field has
+any current facts to choose from. The picker reads
+`knowledge_question_answers` with `wiki_id`, `page_id`, `fact_id` (the
+question), and optional `limit` and `cursor`. It pages current non-question
+facts from the question's field on that page, newest first. When the page
+has record sections, both reads follow the value's slot. A question in a
+record uses its normalized subject and section. Questions in the ordinary
+page slot exclude record subjects, and changing the display does not merge
+existing record slots.
+
+A current fieldless question with linked answers stays in its existing place.
+The same page read returns `answer` with the newest linked fact's `fact_id`,
+`words`, `value`, `validation_status`, and the total `count`. The summary and
+the answer list include current and disputed facts in the question's outcome,
+newest first, with fact ID breaking ties. The existing `knowledge_question_answers`
+read pages those linked facts for a fieldless question. Opening an answer uses the
+ordinary fact-card read.
+
+Saving an inline answer uses `knowledge.supersede` with `kind: "fact"`.
+Its Undo retires only the fact returned by that receipt. Choosing an
+existing answer uses the versioned `knowledge.link` with relation
+`answers`; its Undo removes that relationship. `knowledge_wiki_contents`
+supplies the available Wiki keeper in `wiki.keeper`, including the outcome's
+research agent for a Learns Wiki with no keeper set. On a page from the
+Wiki's outcome, Ask posts to that keeper in the Wiki's topic. The public
+Ask includes the question's words on one line when it comes from that
+topic. An Ask about a question from another topic uses its ID alone.
+
 `know research WIKI` reads `knowledge_research` with `wiki_id`. The
 Wiki outcome's members can read the header, Open questions, Frontier,
 What we know (Concept pages) and the Reading list (Source pages with Year
@@ -145,6 +207,9 @@ first. The header gives the set keeper, cadence, approval setting, last
 run and the effective research agent's ID and name when available. The
 weekly count includes facts the set keeper recorded on the Wiki's pages,
 or the configured researcher for a keeperless Wiki.
+Each returned open question includes its `topic_id` and `thread_count`
+for the same discussion control used on Wiki pages. The count comes from
+the reader's visible discussion roots and is batched with the Home read.
 Open questions show the latest linked current or
 disputed answer, up to three numbered readable sources, and the latest
 readable linked Find out dossier. A disputed answer is contested, a current
@@ -156,10 +221,42 @@ a continuation for that section. Read the next page with
 using the exact JSON array returned for that section. This reads only the
 requested section. Use the same Wiki and section for each continuation.
 
+The full Home response also includes `opening_question`, independently of
+the Open questions limit. A pinned question takes precedence. Otherwise,
+the first saved question wins, using its database row order to break a time
+tie. Rewording a question keeps its original slot. The opening question's
+answer includes `recorded_ms` for when the answer was last added, recorded,
+or linked to the opening question, including before a rewording. Its discussion
+count uses the same batch as Open questions, even when the opening question
+falls outside the list.
+
 `answer.source_count` counts all readable sources for the answer. The
 numbered `answer.sources` preview shows at most three. The header’s
 `digest` is `{id, topic_id}` for the newest readable Ask by the effective
 keeper tagged with this Wiki, or null.
+
+In Knowledge, opening a Learns Wiki loads its Research Home and
+`knowledge_research` after the Wiki is selected. The Home keeps each
+section's continuation separate. Frontier Keep records the proposal
+through `knowledge.record_proposed`, then starts or reuses the Find out
+dossier with the recorded question's ID. If the dossier step is refused,
+the question stays on Home with a Find out action. An unconfirmed step can
+retry the same operation. Drop uses `knowledge.dismiss_proposed`.
+
+Concept pages in a Learns Wiki open to What it is. Evidence shows each
+claim with its first readable source. Strength shows a dispute first,
+then a supplied Strength field value, then Checked when someone confirmed
+the claim. A dash marks an unassessed claim. Sources lists readable
+citations from the page and their usage counts. Notes opens the existing
+Notes tab.
+
+To link a concept page in a Find out update, write
+`[Page name](?topic=TOPIC&wiki=WIKI&wiki_page=PAGE)`. Use the Wiki's topic
+ID and the IDs from Wiki contents. Core checks that the page belongs to the
+Wiki and can be read by the writer and each required recipient. The reader
+opens the linked page in Knowledge. Post the update in the Find out dossier,
+with its page links on the first line, for example
+“Updated 2 pages: [No-till], [Soil organic carbon] ↗”.
 
 ### Keeper runbook
 
@@ -197,8 +294,8 @@ keeper tagged with this Wiki, or null.
 Start with `aim-next wiki mine` to find each Learns Wiki you keep.
 On each wake, read its Home with `aim-next --json know research WIKI`.
 Check that you are a member and the header's `research_agent_id` is your
-actor ID. If the Wiki is paused, record nothing, post nothing, and keep
-your usual next wake schedule. Otherwise read `aim-next --json wiki show WIKI`
+actor ID. If the Wiki is paused, wait for its cadence to resume.
+Otherwise read `aim-next --json wiki show WIKI`
 and use the optional research instructions in its `keeps` field to guide
 the run. While a section is partial, read on with its `next_cursor` until
 the section is complete.
@@ -223,10 +320,12 @@ proposal answers a specific open question. For an already current answer, use
 `know link ANSWER --answers QUESTION`. Propose new questions with a
 short reason for Frontier.
 
-Use `wiki ran WIKI` at the end of the run. Schedule your next wake one
-day later for nightly, seven days later for weekly, and leave it
-unscheduled for “When I ask.” For the weekly digest, Ask in the Wiki
-topic with `--subject wiki:WIKI_ID`. Write “N facts recorded, N new
+Use `wiki ran WIKI` at the end of the run. The runner schedules wakes
+for nightly and weekly Wikis at 3 AM Pacific. For the weekly digest, Ask in the Wiki
+topic with `--subject wiki:WIKI_ID`. Include a contested question’s fact ID as
+a second subject, `wiki:WIKI_ID,fact:QUESTION_ID`. Review contested opens that
+question in Research Home if it is still contested. Earlier digests with only
+the Wiki subject open the first contested question. Write “N facts recorded, N new
 questions, N contested. Anything to correct?” Give the person three
 options for Looks good (default), Review contested, and Pause research.
 If they choose Pause research, edit the Wiki cadence to paused with the
@@ -289,14 +388,43 @@ sources, author and original topic when placed or moved.
 | `knowledge.wiki_page_create_undo` | `{wiki_id, operation_id}` | None |
 | `knowledge.page_rename` | `{page_id}` | `name` |
 | `knowledge.page_retire` | `{page_id}` | None |
+| `knowledge.page_restore` | `{page_id, operation_id}` | None. Requires `expected.page_revision` from the Delete receipt. |
 | `knowledge.page_done` | `{page_id}` | `done` (boolean) |
+| `knowledge.page_description_set` | `{wiki_id, page_id}` | `words` and `fact_id` (null before the first line). Requires `expected.fact_revision`, or 0 when there is no current line. |
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
 | `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
 
 Pages accept duplicate names. Retirement keeps the page, its Wiki memberships
 and facts. Contents reads use only current pages. The page remains readable
-by ID. Placing a fact requires a current page and `expected.fact_revision`.
+by ID and its facts stay in Knowledge. When `knowledge.page_retire` changes
+the page, its receipt returns `page_revision`. Pass that revision and the same
+actor's committed Delete operation ID to `knowledge.page_restore`. Core checks
+that this is still the retirement being undone. Restore makes the page current
+again with its existing facts, Notes and position in each Wiki's Contents.
+Undo of a Learns Wiki's Home refuses if that Wiki has a replacement Home.
+A second Delete of an already retired page returns `changed: false`.
+Rename, Delete, and Mark done accept the optional page revision from the
+Wiki page header. When a caller supplies it, the receipt returns the resulting
+page revision so Undo can check that the page has not changed again.
+
+The line under a Wiki page's name comes from the current one-value
+`Description` fact in `About`. Its subject is the page's name at the time
+the line is saved. With no current description, the header has no subtitle.
+Saving a fresh line adds and places the fact in the same transaction. Editing
+supersedes the current fact. An empty line retires it. The expected ID and
+revision prevent an edit or Undo from overwriting a different line. Keeper
+offers use the same field and retain the existing Record and Undo history.
+
+The first ordinary `knowledge_wiki_sections` response includes
+`page.page_revision` and `page.description`. The description is null or
+contains `fact_id`, `fact_revision`, and `words`. With
+`delete_preview: true`, the view returns the current page and
+`fact_count` for the Delete confirmation. Copy link uses
+`?topic=TOPIC&wiki=WIKI&page=PAGE`. Saved links with `wiki_page` open the same
+page. Both forms check topic access and the page's current membership in that Wiki.
+
+Placing a fact requires a current page and `expected.fact_revision`.
 The field belongs to the page's topic, and field names use case-folded
 keys. The first placement in a field defines it as `one` or `many`
 (default `many`). Later placements use that definition and may omit
@@ -311,9 +439,28 @@ projections and fact history commit together. Placement writes a `placed`
 act with the before and after page, field, section and value. A repeat with
 the same placement and current revision changes nothing.
 
+Wiki Home uses `?topic=TOPIC&wiki=WIKI`. A page inside it adds
+`&page=PAGE`. Older links using `&wiki_page=PAGE` open the same page.
+Contents links support opening in another tab, and Back and
+Forward revisit the earlier Wiki or Feed view. Use Copy link at the top of a
+Wiki Home or page to share its address. On a phone, the actions menu offers
+Copy link and Share when the browser supports it.
+
+The address opens only if the reader can open the named Wiki and page.
+A deleted page in a readable Wiki offers a way to its Home. Undo makes
+the original address work again.
+
 Creating from Wiki Contents adds the page to that Wiki and makes its Notes in
 the same command. The Notes start with the optional instructions and their
 attachments. The photo, if present, must name an image in those attachments.
+A person's Create with text or an instruction attachment tells the Wiki's
+available keeper to propose facts from the saved Notes. This Tell records the
+Wiki and page as subjects and commits with the page. It uses the Notes pause
+identity for the saved revision, so a Live pause cannot tell the keeper twice.
+Create does not send Notebook mentions. A missing or unreachable keeper, an
+empty description, and an agent's Create leave out the Tell. The receipt
+reports whether the Tell was sent as `description_requested`. Review uses the
+existing Notes proposals for that description before the Notes change.
 An exact current name or a current name that begins with the same whole words
 requires `allow_duplicate: true`. Undo names the creator's recorded operation
 and retires both the page and its Notes together if they still match what was
@@ -342,14 +489,51 @@ sits on a readable page. Otherwise `original_page` is null. Follow the returned 
 when a page contains no current facts. Each read examines one bounded
 window of recorded links.
 
+Esc and Cancel discard local writing from New page and New wiki. Opening a
+matching page from New page also discards that draft. A sheet with writing
+or pictures offers **Page draft discarded · Undo** or **Wiki draft discarded ·
+Undo** for six seconds. Undo reopens the sheet with its fields and local
+images. When device storage is temporarily unavailable, Undo can be tried
+again within the original six seconds. A newer draft in the same sheet is
+kept. A blank sheet closes quietly. A sent Create awaiting confirmation stays
+in the device journal for readback.
+
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
-with the readable fact values and their revisions. Pass `history: true` to
-include replaced, retired and disputed facts. A fact's `names` array contains
+with the readable fact values and their revisions. Each item includes
+`date_ms` (milliseconds or null) and `validation_status` (`unchecked`,
+`validated`, or `disputed`). Reads with `wiki_id` or `pinned: true`
+also return the saved `unchecked` note when it has words. The Wiki shows it
+alongside a fact whose validation status is `unchecked`. The default includes current facts. Pass
+`disputed: true` to include disputed facts, or `history: true` to include
+disputed, replaced, retired, and set-aside facts. A fact's `names` array contains
 only its explicitly marked names, in supplied order, with `{name, page_id}`
 for each. An exact case-folded name resolves to the unique current page in
 the fact's readable outcome. An unresolved or ambiguous name has a null
 `page_id`. Names with more than 32 exact candidates including retired pages
 also stay unresolved. Facts without explicit names have an empty array.
+On a Wiki page, `knowledge_page_destination` takes `wiki_id`, `from_page_id`,
+and the resolved `page_id` from the fact. It checks access to the source page
+in the Wiki and the current destination in the source page's outcome. It
+returns the destination in the current Wiki when present, then in a Wiki or a
+readable Notebook page in the source outcome.
+
+The Wiki Fields client can pass `fields: {sort, direction, filter}` to
+`knowledge_page`. The object is opt-in. Its defaults are `field`, `asc`, and
+an empty filter. The sort keys are `field` (field then displayed value),
+`source` (the first readable source as displayed), `status` (unchecked,
+validated, disputed), and `updated` (the most recent recorded fact change,
+or creation for older facts without history). Descending order reverses the
+sort. Ties use field, value, and fact ID. A fact with no field uses its
+subject as its heading.
+
+The filter matches a literal, case-insensitive substring of the field,
+displayed value, or any readable citation's label or reference. It applies
+before pagination. `fact_count` and `field_count` count all matching facts
+and distinct headings in the requested scope, including on continuation
+pages. Each item also carries `updated_ms`. Use `sources: true` for the
+first readable source on each item. When changing the filter, order, or
+scope, start again without a cursor. Follow Core's cursor between
+requests of the same query.
 
 With `sources: true`, each item
 also includes its first readable Knowledge `source` in kind and reference
@@ -359,6 +543,46 @@ by kind and reference. The `count` is the number of current facts on the page
 that cite a readable revision of that source. A Notebook source with multiple
 readable revisions names the newest cited one. The list uses a nonempty label
 from a readable citation when one is available.
+
+File sources include `name`, `content_type`, and `size_bytes`. A cited
+message stays one source even when it carries several files. It includes an
+`attachment_count` and an ordered `attachments` list with `media_id`,
+`name`, `content_type`, and `size_bytes` for each available file. Pending
+and removed files are excluded.
+
+`knowledge_page_photos` takes `wiki_id`, `page_id`, and optional `cursor` and
+`limit`. It returns the available pictures cited by current facts on that
+page, in media ID order. A picture appears once even when several facts or
+sources cite it. Each item includes an attachment descriptor, a caption, and a
+supporting `fact_id`. When the image needs a carrier, `source_ref` identifies
+the readable message or exact Notebook revision.
+The first response also includes `hero`, the page’s photo if it is
+still attached to the current Notes revision, or `null`. Removing the
+attachment from Notes leaves the page's photo slot available for its initials.
+Pass `overview: true` for only `hero` and the `has_photos` tab indicator.
+The cursor is the last media ID from the preceding page. The Wiki reader
+requests this view when it opens the corresponding page.
+
+Pass `documents: true` to list the page’s readable files, Notebook
+citations, and cited messages with available files. A cited message
+with multiple files remains one document. Documents are ordered by
+current fact count descending, then by display name, kind and reference.
+Each item includes `document_name`. Files and messages with a readable
+carrier also include its `source_ref` and `topic_id` for file opening and
+discussion.
+The response gives `document_count` and a cursor for this order. The Wiki
+reads this list only when a page is open and fetches its supporting facts
+when the reader opens them.
+
+`knowledge_page_source_facts` takes `page_id`, `kind`, and `ref` from a
+cited source, with optional `cursor` and `limit`. It returns current facts
+on that page that cite a readable version of the source. Each item includes
+`fact_id`, `fact_revision`, `topic_id`, `subject`, `words`, `state`,
+`section`, and `created_ms`. The view checks source access again and returns
+an empty result for an unreadable source. A null or omitted cursor starts the
+read. It examines a bounded window of
+the page's current facts. Follow `next_cursor` even if the window has no
+matching facts.
 
 `knowledge_page_duplicates`
 takes `workspace_id` and `name` and returns matching `pages` and current
@@ -375,7 +599,24 @@ it can open in. The selected Wiki wins when it already holds the page.
 `wiki.create` takes a `topic_id`, a name and a purpose of `keeps` or
 `learns`. `wiki.update` takes a `wiki_id` and the owning topic revision.
 It can edit the name, Keeps text, keeper, cadence or approval setting.
-Create accepts the same optional settings. `keeper_id` and cadence can be
+Create accepts the same optional settings. An agent creating on request
+passes `asked_in`, the ID of a delivered public message in the same topic.
+The message must come from a person who can manage the topic, identify the
+agent as an addressee or name no one, and be available to the agent outside
+a pre-delivery edit hold. A delegated, withdrawn, or removed message gives
+no authority. A single request can create one Wiki per normalized name.
+A second operation for that name returns `WIKI_MADE` with the original Wiki
+ID, including after a rename or Archive. An ordinary retry returns its original receipt. Creation links the
+request to the Wiki in its data subjects. The requested agent keeps the
+Wiki by default. Core tells another keeper if the agent names one. For a
+Learns Wiki, that first Tell says setup is in progress. After
+`knowledge.wiki_questions` saves the starting questions, Core sends the
+current keeper one start Tell that points to Home. The creating agent or a
+topic manager completes this setup. If the keeper is unavailable after
+the questions are saved, a manager can retry `wiki tell` once the keeper
+returns. Only the start Tell counts toward the Research Home keeper status.
+
+`keeper_id` and cadence can be
 null. Cadence is `nightly`, `weekly`, `on_request` or `paused`.
 The topic's manager sets the Wiki record, and the keeper must be an available
 agent on that outcome. `knowledge_wiki` reads a Wiki by ID for its outcome's
@@ -383,6 +624,68 @@ readers and returns the owning topic revision. `aim-next wiki show WIKI`
 uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper or the effective
 research agent of a Learns Wiki.
+
+`wiki.archive` takes `{wiki_id}` and `expected.topic_revision` from the
+Wiki read. `wiki.restore` takes `{wiki_id, operation_id}` and
+`expected.topic_revision` from the same actor's committed Archive receipt.
+Both commands take empty arguments, require permission to manage the
+Wiki's topic, and return `wiki_id`, `state` and the updated `topic_revision`.
+Only a person can archive a Wiki that asks before recording.
+An archived Wiki is omitted from active lists and refuses its scoped reads
+and writes, including scheduled keeper and research runs. Its pages, facts
+and settings remain in place. Independently configured topic reading modes
+still apply to their topics. Restore makes the Wiki and its Contents available
+again if the archived version is still this Wiki’s latest change. Other
+topic activity does not invalidate Undo.
+
+`wiki.tell_keeper` takes `{wiki_id}` and optional `keeper_id`,
+`finish_setup`, and `ask_again` in its arguments.
+The topic manager can use `aim-next wiki tell WIKI` to send it to the Wiki's
+current keeper, including the effective research agent of a Learns Wiki.
+A caller can guard the expected keeper with `keeper_id`. When the New wiki
+sheet has starting questions, it passes `defer_keeper_tell: true` to
+`wiki.create` and calls `wiki.tell_keeper` with `finish_setup: true` after
+saving the questions. That call finishes setup and looks up the keeper who
+holds the assignment at send time. The CLI offers `wiki tell WIKI --finish-setup`
+to finish a setup left waiting for the browser. A keeper change during setup
+saves the new assignment for that final Tell. After setup, `wiki.update`
+publishes the Tell in the change transaction, including when Undo restores
+a Learns Wiki's available outcome research agent as its keeper. A Wiki
+without an available keeper receives no Tell.
+
+The Tell appears in the Wiki's topic from the writer, names the Wiki as
+its subject and directs a Learns Wiki's keeper to its Home questions.
+Use the Wiki ID from that subject with `aim-next wiki show WIKI` to read
+its instructions, `aim-next know research WIKI --section open_questions`
+to read its questions, and `aim-next wiki contents WIKI` to list its pages.
+Only the keeper receives pending delivery. Core remembers
+`keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
+A repeat returns the existing receipt. A manager pressing Ask on Research
+Home can pass `ask_again: true` to send a new Tell after the keeper has
+read the previous one. An unread Tell keeps its existing receipt, so two
+presses cannot stack pending Tells. Ask again applies to Learns Wikis
+after setup. `knowledge_wiki`,
+`knowledge_wiki_contents` and the `knowledge_research` header show
+`keeper_tell: null` when there is no Tell for the current keeper. Otherwise
+they add `read`, which is true once Core has handed the Tell's words to that
+keeper. Compare `last_run_ms` with `told_ms` to see whether the Wiki ran
+since that Tell.
+
+New Records Wikis default to nightly. An existing Records Wiki with a
+keeper and a null cadence also runs nightly. Weekly wakes start one week
+after the first Tell on the same weekday. When the runner first registers
+an existing Wiki, it schedules its first strictly future slot. A delayed
+runner makes at most one catch-up Tell, then resumes the normal cadence.
+Scheduled Tells come from Theseus. If the latest Tell for the current
+keeper is still unread, the runner skips that slot. Reading the Tell
+allows the next scheduled wake even if a run was never recorded.
+
+The `knowledge_research` header includes nullable UTC millisecond
+timestamps `next_due_ms` and `paused_ms`. Setting cadence to `paused`
+saves the time and prior cadence. To resume, pass `resume_cadence: true`
+to `wiki.update` with the current topic revision. A Wiki paused before
+the runner supported cadence has a null pause date. Resuming one of
+those Wikis defaults to nightly for Records and weekly for Learns.
 
 `knowledge_wiki_setup` takes a readable `topic_id` in an outcome the reader
 can access. It returns `instance_id`, `topic_id`, `can_create`,
@@ -435,8 +738,32 @@ saves only `keeps` at the topic revision it read. The keeper picker uses
 It matches the indexed Wiki membership for each page across topics and
 outcomes. Every result checks the source outcome's current access.
 `knowledge_page` is a Wiki page search kind, separate from Notebook pages.
+In either Wiki scope, pages with an exact name match appear first. The
+comparison folds case and normalizes whitespace. For a quoted phrase, it
+compares the text inside the quotes. Within each rank, result order stays
+newest-first. Continue with the cursor from the same Wiki search.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
+
+Use `all_wikis: true` in place of `wiki_id` to search all current Wikis the
+reader can open. The response includes `wiki_count` and one
+`knowledge_page` result group, with each page appearing once. A page result
+has `id`, `title`, `topic_id`, `wiki: {id, name, topic_id}`, and
+`match_count` with up to four `matches` previews. Each preview has a
+`kind`, `id`, `title`, `excerpt`, and `match: {start, end}`.
+The reader must be able to open the Wiki and the page's outcome, and any
+matched fact must also come from a readable outcome. For a page shared
+across Wikis, the result prefers a readable Wiki in the page's topic, then
+the lowest readable Wiki ID. The group uses the standard `more` cursor.
+The count is independent of the query. If the count exceeds the search
+time budget, `wiki_count` is null and `partial` is true.
+An empty `query` with `all_wikis: true` returns this count and an empty
+result group without running the full-text match. Wiki search uses that
+request when the reader opens the search box. The other search scopes
+still require a query.
+
+In this scope, `kinds` can select `knowledge_page`, `knowledge`, or both.
+Set-aside search remains scoped to a single Wiki.
 ## Wiki page frame
 
 `knowledge_wikis` lists the current wikis in a readable topic, with
@@ -459,13 +786,53 @@ revision refusal so Undo cannot overwrite a newer setting.
 `knowledge_wiki_sections` takes a wiki and page ID and pages the current
 sections in first-use order from the facts’ placement history, with creation
 time for facts that have no placement act. A section stays visible while it
-has a current fact. Its first placement still counts after the fact that
+has a current fact. Pass `disputed: true` to also include sections with
+disputed facts. Use the same flag when reading those facts with
+`knowledge_page`. A section's first placement still counts after the fact that
 opened it has moved to another section or page. The placement history index
 seeks the page in its origin outcome before applying the time cutoff. The
 frame uses the existing `knowledge_page`
 fact list with `wiki_id` and an optional section. Core checks active
 membership and both outcomes each time the frame reads. Each of these reads
 runs only after entering Knowledge or opening a wiki.
+
+On the first section read for a Project, `project_status` carries the current
+Status fact's `fact_id` and display `words` when present. If a project has more
+than one current Status fact, the newest one supplies the header. Pressing the
+status opens that fact and its sources. The header shows progress when those
+words contain exactly one percentage from 0 to 100.
+
+On a research wiki’s own Home, pass `overview: true` to the section read.
+It excludes Notes and Open questions, preserves page order, and includes
+each section’s configured `kind` (or `sentences`). The first response also
+includes `total_sections` and `has_notes`, which indicates saved Notes or
+facts filed in Notes. It returns a bounded page with the standard section cursor. Research
+Home initially requests four sections and only reads content for displayed
+sections. Facts for the front page go on Home.
+
+The Read mode of each Wiki tab starts with its pinned values, followed by
+the section's fact sentences. Fields is the complete field/value list for
+that section, including unpinned facts. Pinned values appear in the panel
+and Fields. The first four pinned values of up to 14 characters appear as
+figures above the other pinned rows. Each figure opens the fact card. A
+figure names its readable source when available. A recorded unchecked note
+or disputed status appears in amber. Other section values read
+as continuous paragraphs with each fact available as a separate action.
+A question opens its discussion under its row. A fact with a discussion
+shows its count after the sentence and opens the thread under the paragraph.
+Opening a fact card loads the count with one scoped subject read. Its Discuss
+action still opens the thread if the count read fails or there are no messages.
+The panel reads `knowledge_page` with `pinned: true`, `sources: true`,
+and `disputed: true`, using an independent cursor so a pin remains visible
+even when its fact sentence is on a later page. This read searches one
+bounded window of the section's indexed facts per request, and a sparse
+window can continue even without a pin. Whether a question gets answer
+controls comes from `answer_options`. The page footer counts readable
+dossiers when the page opens. Linked from and Mentioned in read on expansion, and all
+three lists follow their own view cursors. Mention links name the returned
+Notebook revision and dossier links name the returned topic and dossier.
+Refreshes preserve unchanged pinned controls and open footer rows,
+including loaded continuation pages.
 
 ## Dossiers into the Wiki
 
@@ -527,7 +894,7 @@ state changes. A proposed fact enters normal fact search only when recorded.
 
 | Command | Target | Arguments |
 | --- | --- | --- |
-| `knowledge.propose` | `{wiki_id, topic_id}` | `why` and `source` with `subject` and `words` or a `move` reference. Optional `kind`, `placement`, `task`, `names`, `aside` reason, `answers`, `offered_for`, and `new_wiki` follow the rules below. |
+| `knowledge.propose` | `{wiki_id, topic_id}` | `why` and `source` with `subject` and `words` or a `move` reference. Optional `kind`, `placement`, `date_ms`, `task`, `names`, `aside` reason, `answers`, `offered_for`, and `new_wiki` follow the rules below. |
 | `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
 | `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
 | `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
@@ -546,6 +913,10 @@ and either `page_id` or `new_page: {name, kind}`. Use a reason such as
 “new page: Keep em Out!” when proposing a new page. The destination page
 belongs to the Wiki and the fact's outcome. A named new page is available
 for ordinary fact proposals. Unplaced proposals can still be recorded.
+An ordinary fact can carry `date_ms` with or without a placement. Core
+accepts a nonnegative integer in signed 64-bit range or null. Proposed
+rows with dates expose `date_ms`, and Record and Undo preserve it. For
+tasks, give the due date inside `task`.
 The proposal's Wiki relation and proposed page are stored separately
 from page membership.
 
@@ -684,6 +1055,13 @@ and records the existing page and Wiki subjects with the message.
 request dossiers with that page and Wiki subject. The scope follows the
 request when it proposes a new page or moves a fact. The page offers use the
 same Record and Undo commands as Proposed.
+
+On an open page, `placement: {page_id, section}` limits the open proposals
+to ordinary facts explicitly placed in that Wiki section. It uses the same
+cursor as the full queue. An optional `fact_id` finds one row at that placement
+when opening Proposed from the page. Request placement and request dossier
+scopes are independent. `knowledge_wiki_sections` with `proposed: true`
+also lists sections with pending placements before their first fact is recorded.
 
 Wiki Contents reports `has_set_aside` when the pending count is zero and
 there are set-aside facts the reader can recover.
@@ -942,7 +1320,8 @@ A Notebook revision indexes exact Wiki-page Markdown links such as
 `[Species](?wiki_page=kp-…)` as it is written. A link names a page ID, so
 renaming the page preserves the link. `knowledge_page_mentions_in` takes
 `page_id` and optional `limit` and `cursor`. It pages through exact source
-revisions on the reverse index and returns readable current matches.
+revisions on the reverse index and returns readable current matches, with
+each Notebook item's `owner_scope` for opening its exact revision.
 
 `knowledge.page_notes_pause` takes `{page_id}`, no arguments, and an expected
 `item_revision` from the writer's latest successful save. A Notes editor
@@ -960,8 +1339,11 @@ includes the page subject and an exact Notebook paragraph quote. Keeping the sam
 revisions reuses the original mention. Opening the message keeps the note
 quote subject to Notebook access. `knowledge_page_note_mentions` takes
 `page_id` and optional `limit` and `cursor`. It returns each visible
-mention's source, excerpt preview, recipient, time and message ID, with `earlier`
-set when the latest published note no longer includes the exact words.
+mention's source, excerpt preview, recipient, recipient kind, time, and message
+ID. The response's `note_revision` binds each `paragraph: {start, end}` to the
+current note's text. These are zero-based Unicode code-point offsets, with an
+exclusive end. When the note no longer includes the exact words, `paragraph`
+is null and `earlier` is true. Notes shows margin cards for agent recipients.
 The `answer` is the mentioned agent's newest readable direct reply, or
 `null`. It includes the message ID, author, sent time, current revision and
 up to 1,024 characters of the reply.
@@ -991,7 +1373,10 @@ and section and stores a view kind and JSON configuration for filters,
 ordering and columns.
 
 `knowledge.page_view_set` names a current `page_id` and takes `section`,
-`kind`, and optional `filter`, `order`, and `columns`. The outcome's
+`kind`, and optional `filter`, `order`, and `columns`. For a Table, set
+`layout: "list"` for the list or `layout: "table"` to return to the grid.
+`rows: "records"` reads the selected section. Omit `rows` or set it to
+`"pages"` for the existing Wiki page rows. The outcome's
 people and agents can save a setting with `expected.view_revision`. Use
 revision zero when the section has no saved view. A saved setting identifies
 the actor who set it and advances its revision when its options change.
@@ -999,12 +1384,32 @@ the actor who set it and advances its revision when its options change.
 | Kind | Rows | Filter | Order |
 | --- | --- | --- | --- |
 | `timeline` | Current dated facts in the page section, including dated tasks | `field`, `from_ms`, `through_ms` | `date` or `reverse_date` |
-| `table` | Current pages or records in the named Wiki | `page_kind` | `position` or `name` |
+| `table` | Current pages in the Wiki, or subject rows in the selected section | `page_kind` for page rows | `position` or `name` |
 | `checklist` | Current tasks in the page section | `owner_id`, `done` | Open first, then `due` or `recent` |
+| `chart` | Dated amounts for one field, including that Wiki's open offers | Required `field`, optional `from_ms` and `through_ms` | `date` or `reverse_date` |
+
+A Chart setting also takes `expected_unit`, such as `"$"`, `"kg"`, or
+`""` for unitless values. The field name is the basis for the series.
+The value must be a signed or unsigned decimal, optionally with correctly
+grouped thousands and a unit. A currency symbol can precede the amount.
+Other units follow the amount. Units are matched as written.
+
+A Chart read supplies `wiki_id` and the page must belong to that Wiki.
+The `items` for both the chart and its table include `fact_id`,
+`fact_revision`, `subject`, `words`, `value`, `date_ms`, numeric `amount`, `unit`,
+`sources`, and boolean `proposed`. Recording a dated offer keeps its
+fact ID and changes `proposed` to false. If any matching dated value
+cannot be parsed or has a different unit, the read returns
+`CHART_VALUE_INVALID` and names the fact before returning any points.
+The Wiki page and Research Home plot valid points by date, open a filled point's
+fact or a hollow point's offer, and show the same rows and sources in the table.
+The line draws only after the whole series has loaded. A series of one or two
+points or more than 500 points opens directly as a table.
 
 `knowledge_page_view` takes `page_id`, `section`, and optional `limit` and
-`cursor`. For a Table give its `wiki_id`; the source page must belong to
-that Wiki. Table columns are ordered field names. Their cells use current
+`cursor`. Use `settings_only: true` to read the setting and revision with
+an empty row list. A settings read takes no cursor. For Table rows, give
+their `wiki_id`. The source page must belong to that Wiki. Table columns are ordered field names. Their cells use current
 facts for those fields and return a fact ID for reading the source. An open
 question is visible in its own section and supplies no Table cell value. The
 view returns an explicit `more` flag when a cell has additional values.
@@ -1012,18 +1417,60 @@ Setting and reading a view authorise the page's outcome. A Table also
 authorises its Wiki and checks each member's origin outcome before paging.
 Its cells read facts from that member page's outcome. Setting keys and
 fact placements retain the page ID through renames.
+On a Timeline, `timeline_day_ms` opts into open questions and dated disputed
+facts in the section.
+Pass the reader's calendar day as UTC midnight in milliseconds and reuse it
+when continuing a page. Open questions sort at the present boundary before
+facts dated that day in earliest-first order. Date bounds still filter dated
+facts and the field filter applies to questions as well. A Timeline cursor
+with questions records both the view revision and the day. Dated Timeline
+rows include their `validation_status`. A Wiki question can be answered with
+`knowledge.supersede` and an optional `date_ms` for the new fact. Saving
+the answer writes its date, placement, and answers link together.
+
+A List shows each subject with its Status chip, other visible values, and
+up to two recent disputed facts. Press the row to open its Wiki page or
+its Status fact. Research Home uses `prefer_list: true` to show a
+Table with a Status column as a List while preserving its saved layout.
+
+A section records Table returns `name`, `subject_key`, `sort_key`, and
+the usual `cells` for each subject. The row's `fact_id` opens a current fact
+for that subject even when none of its fields is shown as a column. Subject
+keys case-fold and collapse whitespace. The Table reads page sentences with
+`knowledge_page`, `page_subject: true`, and the Table's section. This limits
+the paged response to facts whose normalized subject matches the page name. In a records section, one-value fields occupy a slot within one
+subject and section. A page-subject sentence keeps the ordinary page field
+slot. A section configured for record rows keeps these separate slots if
+its display changes. A page Table uses the page's own values and leaves
+the section records out of its cells. A rename that would merge two
+occupied one-value slots is refused. `position` orders record rows by their
+earliest current fact, and `name` by normalized subject.
+The Wiki frame reads the saved view for the selected section only after a
+Wiki page is open. A Timeline loads its renderer on demand, keeps the
+server’s date order when paging, and rereads the first page when the
+Wiki changes. Past milestones are marked done. The nearest upcoming
+milestone is marked next, and open dated tasks keep their own marker.
+View settings are saved against the displayed view revision. The
+Archivist action uses the page’s Tell archivist composer with a suggested
+opening line.
+
 Table responses include `research_agent: {id, name}` when the configured
 researcher can be addressed and the Table's page is in the Wiki outcome.
 Tables on shared-origin pages remain readable with their existing access
-checks and return a null `research_agent`.
+checks and return a null `research_agent`. Research for a section records
+Table asks the agent to offer each field on the Table's existing page and
+section, using the option name as its subject.
+
 Date and completion order sort the indexed range of facts in the selected
 section. Table position uses the Wiki's membership order directly, and
 name order sorts that Wiki's readable members.
 
 `knowledge.task_add` takes `target.page_id` and `args.section`,
-`args.subject`, `args.words`, and `args.sources`, with optional
-`date_ms` and `owner_id` pointing to a member of the page's outcome. A
-task is a current fact. `knowledge.place` can set or clear a fact's
+`args.subject`, `args.words`, and `args.sources`. Optional `date_ms` gives
+a due date. Optional `owner_id` assigns the task to a member of the page's
+outcome. Optional `from_name` names who can provide something, including
+someone outside Theseus. The task retains that name across corrections.
+A task is a current fact. `knowledge.place` can set or clear a fact's
 timeline date with `date_ms`; for a task that date is its due date.
 `knowledge.task_done_set` takes `target.fact_id`, boolean `args.done`, and
 `expected.fact_revision`. Each state transition records the actor and time
@@ -1036,6 +1483,14 @@ The keeper can offer an explicitly sourced Notes task with
 `knowledge.propose` and a `task` object containing optional `date_ms` and
 `owner_id`. Record and Undo move it between proposed and current using
 the same fact ID. Notes text alone creates no tasks.
+
+The Wiki frame loads the Checklist renderer only when someone opens a
+section with a saved Checklist view. It uses the Core order, shows the
+owners, dates and visible sources, and gives each task a checkbox and
+a fact card with completion History. The Checklist heading counts the
+open rows shown. A person can add a task from the inline field. Notes
+shows task offers separately from fact offers. The task action names
+the saved destination, and Undo returns only those tasks to Proposed.
 
 `page_links` ties an exact Notebook revision to a Wiki page. The forward
 key lets the Notebook writer record links in the same transaction as a
@@ -1078,25 +1533,115 @@ subjects commit together. The CLI accepts the same kinds in
 `reply --subject KIND:REF` and `post --subject KIND:REF`.
 
 `knowledge_subject_messages` takes `topic_id`, `kind`, `ref`, and optional
-`limit` and `cursor`. It lists visible messages explicitly about the
-subject in subject-index order, with a message ID, sequence, author, revision,
-sent time and excerpt. Its first page also gives `thread_count`, the
-number of distinct visible dossiers containing those messages. A reply
-with its own subject adds a message to the list and keeps its existing
-dossier. Pass `next_cursor` to continue. Unsent, retracted and held content
-is excluded as appropriate to the reader.
+`limit` and `cursor`. It lists visible messages tagged with the subject
+and their visible descendants, including replies without a tag. Fact
+discussions follow a moved dossier to its current readable topic in the
+fact’s outcome. Other subject kinds stay scoped to the requested topic.
+Current dossier joins determine what belongs below a tagged message.
+Messages appear once, newest first by sequence and message ID, with their
+current `topic_id`, author, revision, sent time and excerpt. The first page gives
+`thread_count`, the number of distinct visible dossiers containing a
+tagged message. Pass `next_cursor` to continue. Unsent, retracted and
+held content is excluded as appropriate to the reader.
 
 `knowledge_subject_counts` takes `topic_id`, `kind: "file"`, and `refs`, an
 array of up to 50 media IDs from the visible file cards. Its `counts`
 object maps each currently readable ID to the same dossier count as
 `knowledge_subject_messages`, including zero. Duplicate IDs have one entry,
 and unknown or unreadable files have no entry. Counts are computed on demand
-through the subject index. The file panel requests them after its cards
-paint and when their discussions change.
+through the subject index. The fact card groups file badges by discussion
+topic and requests counts after the files appear. A fact's origin topic is
+the discussion scope for its file sources. A readable file with zero
+discussions keeps its quiet reply control. A source file needs a readable
+message carrier in that topic to have a reply control.
 
 Feed messages with visible subjects carry a `subjects` array. Each entry
 has `kind` and `ref`. Data subjects also have the current `title` for the
 chip. Facts placed on a Wiki page can also give its `page` name and the
 fact's `field`. A reader who cannot open the subject sees no chip for it.
-Moving a dossier preserves the stored reference. The chip and discussion
-lookup include the message only while it is in the subject's topic.
+Moving a dossier preserves the stored reference. The Feed chip resolves
+subject labels in the message's topic. The fact's discussion can still list
+the moved dossier when the reader can open its current topic.
+
+The Wiki discussion composer keeps a private draft with source reference
+`{kind: "fact" | "file", id}` and the subject's topic as its destination.
+Core checks readability when opening or preparing the draft. The existing
+prepared-send transaction publishes the message and its subject together
+and rechecks access. The source key keeps ordinary topic drafts and each
+data draft independent.
+
+`knowledge_page_discussion_counts` takes `wiki_id`, `page_id`, and up to
+50 requested fact IDs in `refs`. It returns `page_id` and a `counts` map for
+the current facts placed on the readable page. Set `disputed: true` to
+include disputed placements as in `knowledge_page`. A readable fact with no
+threads returns zero. Unplaced, retired, and unrelated facts are omitted.
+The Wiki uses this view to refresh visible badges after a topic change,
+including rows loaded through More facts. An open discussion refreshes
+through its oldest loaded message. More messages opens the older history.
+The composer and its draft stay in place when the surrounding paragraph
+refreshes. A failed reply box shows Retry while the discussion stays readable.
+
+The Wiki can request `discussions: true` on `knowledge_page` for visible
+dossier counts on the returned page of facts. A named `fact_id` can land
+an exact row beyond the first section page. Discussion messages are read
+on demand, one bounded page at a time. A Feed chip resolves its current
+Wiki destination only on activation through `knowledge_subject_destination`
+with `topic_id`, `kind` and `ref`. Core resolves the current or disputed
+placement for a fact chip, or the indexed current facts sourced to a
+file, and returns only a readable Wiki,
+page, and section. An unavailable placement has no Wiki destination.
+
+## Wiki page pictures
+
+An agent can set or offer a map, plan, diagram, or picture from a PNG,
+JPEG, WebP, or GIF attached to its own public message in the Wiki's
+topic. The picture follows its page into any Wiki that includes the page.
+Readers must be able to open the attachment through that message.
+Removing the message or the file takes the picture out of the reads.
+
+```sh
+aim-next page picture PAGE --message MESSAGE --file MEDIA --noun map \
+  --alt "Survey map showing the north jetty" \
+  --pins '[{"number":1,"x":16,"y":40,"main":true,"target":{"section":"Survey","row":"North jetty"}}]'
+aim-next page picture PAGE --remove
+```
+
+Use `--wiki WIKI` to pick a Wiki when the page and message leave the
+choice ambiguous. `--expected REVISION` uses a revision you have already
+read. Otherwise the CLI reads before writing. Pair `--operation` with
+`--expected` to repeat the exact request. To reconcile a lost response,
+use the saved operation.
+
+`knowledge.page_picture_set` and `knowledge.page_picture_remove` use
+`target.page_id`, optional `target.wiki_id`, and
+`expected.picture_revision` (zero for an empty slot). Set takes
+`message_id`, `media_id`, a nonblank `alt` of up to 300 characters, and
+`pins`. The optional `noun` defaults to `picture`. Each pin has a
+distinct integer `number` from one to nine, `x` and `y` percentages from
+zero to 100, and a `target` containing either `page_id` or `section`
+and `row`. One pin can set `main: true`. Optional `legend` accepts up
+to four `{colour, words}` pairs with six-digit hex colours.
+Optional `source` takes `{name, date_ms, url}` with an HTTP or HTTPS URL.
+A person or the agent who supplied a picture can remove it.
+
+If any Wiki that includes the page asks first, Set creates one waiting
+offer for a reviewing Wiki. A person who can record there uses
+`knowledge.page_picture_decide` with `args.decision` set to `keep` or
+`drop`. `knowledge.page_picture_undo` can restore the prior picture
+and the offer after either decision. Both commands take the same target
+and expected revision as Set. A changed revision or missing attachment
+can make Undo unavailable.
+
+The initial page, Wiki frame section list, and Research Home reads
+can return `picture` and `picture_revision`. Open its `media_id` using
+its `source_ref`. Pins disappear from the response when their target no
+longer exists or lies outside the Wiki being read. Only the reviewing
+Wiki exposes `picture_offer`. People eligible to record see its details
+including `by` and `at_ms`, and agents see `{state: "waiting"}` when
+they can read its source. The deciding person receives
+`can_undo_picture` in that Wiki while the decision is current.
+
+The picture uses the reserved empty-section key in
+`knowledge_page_views` with kind `picture`. The initial reads look it up
+by that key and check the exact carrier. Each page target uses Wiki
+membership and each row target uses its indexed page section.

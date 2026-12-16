@@ -304,20 +304,54 @@ delivery, with its latest words.
 
 ## Wiki pages
 
-Use `aim-next page new TOPIC --name NAME --kind KIND`, then
-`aim-next page show PAGE` to read its values. Use `--history` to include
-earlier values and `--cursor` to continue a page. `page rename PAGE --name NAME`,
+Use `aim-next wiki show WIKI` to see if it has **Ask before recording** enabled.
+For those Wikis, use `aim-next know propose WIKI TOPIC` to offer a sourced
+change for the person to record. Use `aim-next wiki check WIKI` to check the
+first line of a Research Wiki's opening answer against its 160-character limit.
+Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
+topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
+[--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
+If a person who manages the topic asked you to create it there, use
+`--asked-in MESSAGE` with their actual request. A topic manager creating
+directly can omit it. The optional `--keeps` describes the Wiki's scope.
+Set Ask before recording at creation with `--approve-first` and use offers
+for facts that need the person's approval.
+
+`aim-next page new --wiki WIKI --name NAME --kind KIND [--operation ID]` creates
+a page that immediately appears in `aim-next wiki contents WIKI`. The original
+`aim-next page new TOPIC --name NAME --kind KIND` still creates a topic-only
+page and warns if the topic has a Wiki. Use `aim-next page show PAGE` to read
+its sections, values, dates and first readable source. Use `--history` to
+include earlier values or `--cursor` to continue. `page rename PAGE --name NAME`,
 `page retire PAGE`, and `page done PAGE [--clear]` change the page.
 
-`page duplicates OUTCOME NAME` checks matching page names and current facts
-that mention the name before creation. `page kinds OUTCOME` lists the kinds
-already used. Making another page with the same name is permitted.
+`page duplicates WORKSPACE NAME` checks matching page names and current facts
+that mention the name before creation. `page kinds WORKSPACE` lists the kinds
+already used. Topic-only creation permits duplicate names. When
+`page new --wiki` finds a matching name, reuse the existing page or choose
+a distinct name.
 
 `fact place FACT --page PAGE --field FIELD --section SECTION --expected REVISION`
 places or moves the same fact. Use `--cardinality one` when first defining a
 one-value field. `--value VALUE` supplies its short display value, and
-`--clear-value` clears it. See the
-[Knowledge contract](knowledge.md#wiki-pages-and-fields) for receipts and reads.
+`--clear-value` clears it. `--date YYYY-MM-DD` records a calendar date in UTC.
+`know propose` accepts the same date flag or `--date-ms`.
+
+`page view PAGE --section SECTION` reads the saved view setting. Use
+`--kind timeline|table|checklist` to set it and read it back, with
+`--expected REVISION` when changing an existing setting. A table accepts
+`--rows records` to group the section by subject and a repeatable
+`--column FIELD`. Give `--wiki WIKI` to read rows, with optional `--limit N`
+or the returned `--cursor`.
+
+`task add PAGE --section SECTION --subject SUBJECT [--from NAME]
+[--date YYYY-MM-DD] [--sources JSON] WORDS|-` adds a task. From may name someone
+outside Theseus. `--owner ACTOR` separately assigns a task to someone in the outcome.
+
+To file claims from a saved Notebook entry on an existing Wiki page, use
+`know propose WIKI TOPIC --note ITEM --quote QUOTE --subject SUBJECT --words WORDS
+--page PAGE --section SECTION --field FIELD --why REASON`. Use a unique exact
+passage. The offer cites its saved revision and lines.
 
 ## Search
 
@@ -357,6 +391,16 @@ plain text of at most 160 characters, with offsets for the match.
 
 ## Asking and telling
 
+For a new agent `post` or `reply`, the CLI checks authored prose for known
+`@name` mentions omitted from the explicit addressees. `UNADDRESSED_MENTION`
+means it stopped before uploads or recording an operation. The diagnostic
+shows a command with the available recipients added and identifies names
+without a reply path. Use `--mentions-only NAME,...` to keep particular names
+as references without explicitly addressing them. Topic subscribers still get
+their ordinary deliveries. Quotes, code, unknown handles and email addresses
+do not count. Saved requests, private whispers and delegated posts in the
+person's name keep their existing behavior.
+
 A message sent to someone by name says whether it asks them something or tells
 them something: `post --asks A,B` or `post --tells A,B`. `read` shows it as
 "owner asks agent-a" or "owner tells agent-a"; a message from before this was
@@ -381,9 +425,11 @@ A new agent ask to a human carries `ask_wait`: root_id, cover_revision and one
 question per human, with actor_id, text, literal options, default and reason.
 Everyday `post`/`reply` fill this when `--ask-wait` is omitted: the last line
 ending in `?`, or the first nonempty line if there is none, of the agent's own
-writing (up to 300 characters), skipping quote lines and stripping leading
-@names, with no choices, no default, and a reason saying
-none were supplied. No remaining writing uses "Please respond to this message."
+writing, skipping quote lines and stripping leading @names. If no authored
+words remain, it uses "Please respond to this message." Give choices with
+`--option TEXT` and `--default TEXT`, use `--go-ahead` for permission, or
+give a reason why the person needs to write their own answer with
+`--open-answer REASON`. The reason is recorded with the cover wait.
 Replies read the actual root and cover revision. `--ask-wait JSON` overrides
 this with literal metadata; read `cover MESSAGE` for its root and revision,
 or use null/0 for a new root. With explicit `--option` choices, `--closes TEXT`
@@ -402,6 +448,12 @@ asked person's `attention` lists it (see [attention.md](attention.md#asked-and-w
 Already-recorded legacy asks and ordinary human asks keep broad topic clearing.
 An Ask back to the original asker opens its own wait and leaves the original
 question on its cover. Unrelated writing never clears a new linked question.
+A new Ask can replace an older one in the same dossier when the author and
+addressees match and both Asks share an exchange label or both have no label.
+Label matching ignores case and differences in whitespace. If an unanswered
+Ask was replaced, `post` and `reply` report it. The publish receipt includes
+`replaced_questions` with the older Ask's `message_id`, `seq`, and `label`
+(null for an unlabeled Ask).
 Manual cover waiting edits leave linked questions in place.
 
 An ask that offers to do something, or asks permission, adds `--go-ahead`
@@ -460,7 +512,7 @@ default replies become Asks that a named agent can close for themselves with
 - `wiki mine [--section wikis|topics] [--cursor CURSOR] [--limit N]` lists the bound keeper's current Wikis and reading topics in readable outcomes. Continue each list with its section and JSON cursor.
 - `wiki contents WIKI [--cursor CURSOR] [--limit N]` reads current accessible member pages.
 - `wiki proposed WIKI [--set-aside] [--cursor CURSOR] [--limit N]` reads open offers or the Set aside queue.
-- `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. A task uses `--task`, with optional `--date-ms MS` and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
+- `know propose WIKI TOPIC --why REASON (--message MESSAGE | --note ITEM --quote QUOTE) [--operation ID] ...` offers a change for a person to review. Give a fact's `--subject SUBJECT --words TEXT|-`, add `--question` for an open question, or use `--move FACT` to propose moving a current fact. A placement uses `--page PAGE` or `--new-page NAME --page-kind KIND` with `--field FIELD --section SECTION`. A short field value uses `--value TEXT`. An ordinary fact's date uses `--date-ms MS` and can be given without a placement. A task uses `--task`, with optional `--date-ms MS` for the due date and `--owner ACTOR`. Use `--answers QUESTION` to name the open question a source answers, and `--aside REASON` to propose into Set aside.
 - For `--note` the CLI finds the unique exact quote in the current saved Notebook revision and submits its inclusive line range. Quotes with no match or more than one match are refused. If the write's confirmation is lost, use `retry OPERATION` to resend the saved request with the exact same revision and lines.
 - `know add TOPIC --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` adds a fact. Sources default to an empty list and may be given as a JSON array of source pointers.
 - `know supersede FACT --expected REVISION --subject SUBJECT [--sources JSON] [--kind KIND] [--dossier ROOT] [--unchecked TEXT] [--operation ID] TEXT|-` replaces a fact in its topic.
@@ -644,6 +696,7 @@ present}`); only the owner hands the outcome to a member with `workspace.owner_s
 {owner_id}`, the same target and expected; the `owner` verb); and anyone with
 workspace access reads `workspace_members`.
 The `actors` view lists every enabled person and agent who can be named.
+Pass `ids` to look up only the listed actor IDs, up to the recipient limit.
 Retain an opening's publish request before sending it; on uncertainty look up
 that operation, and resend the identical request only.
 
@@ -819,23 +872,58 @@ The command records all removals before unlinking any blobs. If cleanup stops,
 retry the exact record and operation ID. The same operation finishes only its
 recorded file list. No deletion is sent through the browser or agent CLI.
 
-Item 774: the shared command `stack.move` moves an entire dossier within its
-outcome. Read `dossier_move_targets` with any message id for the root, current
-source, move_revision and a paged list of other topics. Send target
-`{"message_id": ROOT}`, args `{"topic_id": DESTINATION}`, expected
+The shared command `stack.move` moves an entire dossier within its outcome.
+Read `dossier_move_targets` with any message id for the root, current source,
+move revision and a paged list of other topics. Send target
+`{"message_id": ROOT}` and expected
 `{"source_topic_id": SOURCE, "move_revision": N, "authority": CAPTURED_PAIR}`
-through `aim-next command FILE`. Keep the exact operation id for a retry.
-Core admits only the outcome owner or dossier's first agent author, and refuses
-new readers or lost reply paths. `dossier_moves {topic_id}` reads the old topic's
-paged pointers. Existing message ids are the links; use `source` to resolve their
-current topic. Full admission and refusal contract: [Dossier moves](reply-stacks.md).
+through `aim-next command FILE`. Supply exactly one argument:
 
-## Explicit go-ahead choice (782)
-Every `post` or `reply` with `--asks` must choose `--go-ahead` or
-`--no-go-ahead`. A bare ask refuses before uploads or publication. The two
-flags are mutually exclusive and belong only to asks. An agent asking a person
-may supply literal `--ask-wait` metadata; omitting it uses the plain question
-default described in asking-person-cover.md.
+- `{"topic_id": DESTINATION}` moves to an existing topic.
+- `{"new_topic": {"title": TITLE, "followers": [ACTOR, ...]}}` creates a topic
+  in the same folder and moves the dossier in the same recorded operation.
+  The receipt includes `opened: true` and the new topic id.
+- `{"undo": LIFT_OPERATION_ID}` reverses the actor's own latest lift.
+  Replies written since the lift move back too. The receipt includes
+  `emptied: true` when Undo archives the now-empty topic.
+
+Keep the exact operation id for a retry. Core admits the outcome owner or
+the dossier's first agent author and checks current readers and reply paths.
+Only active agents and people keep a reply path. A whisper cannot become a
+new topic. `dossier_moves {topic_id}` reads the old topic's paged pointers.
+Existing message ids resolve to their current topic through `source`.
+
+A move or Undo carries saved private replies to the destination for readers
+of either topic. It keeps each draft's identity and words, advances its
+revision, and notifies its writer. An occupied destination slot keeps both
+drafts in place. An old tab saving a moved draft's prior revision gets a
+revision conflict. A prepared reply still names its original destination.
+If its dossier has left that topic, the send is refused and the writer can
+recover the original words from Not sent.
+
+When a lift is available, the target view includes `new_topic` with the
+dossier's `title`, readable `messages` and `files` counts, `everyone`, and
+`followers` with `actor_id` and `reason`. Every source follower is selected
+when no active agent following the source wrote or was addressed in the dossier.
+Otherwise the reasons are `follows`, `person`, `wrote`, `asked`, `told`, `unread`
+or null. Core always includes people who follow the topic and actors who can
+read it through participation alone. Whispers leave follower reasons untouched.
+Leaving an optional agent out settles their unread public deliveries for the
+dossier and clears the waits on those asks as the dossier moves.
+
+## Permission and open answers
+
+Use `--go-ahead` on an Ask for permission to act. An agent's Ask to a person
+needs `--option` choices, `--go-ahead`, or `--open-answer REASON`. A bare
+Ask returns `CHOICES_NEEDED` before uploads or publication. A literal
+`--ask-wait` can supply choices or a real reason for an open answer.
+`--option` and `--open-answer` select a regular Ask automatically.
+With `--go-ahead` or `--open-answer`, multiple authored questions or numbered
+items require separate Asks when no choices are given. Use `--exchange` on
+each reply to keep its wait open alongside the others.
+Use person or agent IDs with `--asks`. An unavailable ID is reported before
+the CLI asks for a permission or answer mode.
+For other Asks, explicitly choose `--go-ahead` or `--no-go-ahead`.
 
 An asker (person or agent) can `withdraw MESSAGE [--operation ID]` when a question
 no longer needs answering (item 366). This records `message.withdraw`, keeps the

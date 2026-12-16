@@ -1,29 +1,15 @@
 from __future__ import annotations
 
-"""Who writing from the page goes to when it starts with @names (docs/reader.md,
-"Naming who a message is to").
+"""Resolve page @mentions against active participants and enabled outcome members.
 
-Writing saved by the page's composers (the topic's composer and the Reader's
-reply) that starts with one or more @names, each naming a member of its
-topic, goes to exactly those members, in place of whoever the page offered
-or named. Core decides this when the writing is frozen to be sent
-(Drafts._command_submission_prepare), so the addressees on the record are
-always those its words name; the page shows the same rule as the person types
-(web/at-names.mjs, the one other copy of it, which must agree word for word).
-
-A member is someone the topic's messages can be sent to: an active
-participant or one of the outcome's team, switched on, other than the
-writer. An @name names a member by their actor id or their name, either in
-any case; an id wins over a name, and a name two members share names nobody.
-The names are read from the start, after any spaces: each is "@" and a word
-of letters, digits, "_", "." and "-" (a "." ending it is not part of it),
-followed by the end of the writing, a space or one of , : ; ! ? and the run
-stops at the first word that names no member. Such an @word is plain text.
-The words stay in the message as written. Messages posted through
-message.post (an agent's CLI) keep the addressees they name.
+The page applies the same rule in web/at-names.mjs. Direct message.post
+keeps its explicit addressees, and old implicit whispers keep their
+leading-name rule.
 """
 
 import re
+
+from .cover_echo import _fence_end, _fence_open
 
 # The spaces both copies of the rule agree on (JavaScript's \s and Python's differ).
 _SPACE = " \t\n\r\f\v "
@@ -41,23 +27,30 @@ def leading_mention_end(body):
         at = mention.end()
 
 
-def leading_names(body, members):
-    """The ids of the members the writing's leading @names name, in order, each once.
-
-    members: (actor_id, name) pairs; name may be None."""
+def _name_index(members):
     by_id, by_name = {}, {}
     for actor_id, name in members:
         by_id.setdefault(actor_id.lower(), actor_id)
         if name:
             by_name.setdefault(name.lower(), set()).add(actor_id)
+    return by_id, by_name
+
+
+def _resolve(key, by_id, by_name):
+    shared = by_name.get(key, ())
+    return by_id.get(key) or (next(iter(shared)) if len(shared) == 1 else None)
+
+
+def leading_names(body, members):
+    """Resolve the initial run, stopping at the first unmatched @name."""
+    by_id, by_name = _name_index(members)
     named, at = [], _LEAD.match(body).end()
     while True:
         word = _WORD.match(body, at)
         if word is None:
             return named
         key = word.group(1).rstrip(".").lower()
-        shared = by_name.get(key, ())
-        member = by_id.get(key) or (next(iter(shared)) if len(shared) == 1 else None)
+        member = _resolve(key, by_id, by_name)
         if member is None:
             return named
         if member not in named:
@@ -65,18 +58,96 @@ def leading_names(body, members):
         at = word.end()
 
 
-def topic_members(db, topic_id, writer):
+def topic_members(db, topic_id, writer, *, with_kind=False):
     """Who writing in the topic can be sent to by name: its active participants and the
     outcome's team, switched on, without the writer; (actor_id, name) pairs."""
     # Both sets are bounded (LIMITS topic_participants and workspace_members) and read by their keys.
-    return [(row[0], row[1]) for row in db.execute(
-        "SELECT a.id,a.name FROM (SELECT actor_id FROM topic_participants WHERE topic_id=?1 AND active=1 UNION "
+    fields = "a.id,a.name,a.kind" if with_kind else "a.id,a.name"
+    return [tuple(row) for row in db.execute(
+        "SELECT " + fields + " FROM (SELECT actor_id FROM topic_participants WHERE topic_id=?1 AND active=1 UNION "
         "SELECT actor_id FROM workspace_members WHERE workspace_id=(SELECT workspace_id FROM topics WHERE id=?1)) p "
         "JOIN actors a ON a.id=p.actor_id WHERE a.enabled=1 AND a.id<>?2 ORDER BY a.id", (topic_id, writer))]
 
 
+# Match the same Markdown and token boundaries as web/at-names.mjs.
+_QUOTE = re.compile(r"^ {0,3}>")
+_TICKS = re.compile(r"`+")
+_PROSE_NAME = re.compile(r"(?<![\w.@/=\\-])@([A-Za-z0-9_.-]+)(?=[" + _SPACE + r",:;!?)\]}>*]|\Z)")
+
+
+def _escaped(prose, at):
+    before = at
+    while before > 0 and prose[before - 1] == "\\":
+        before -= 1
+    return (at - before) % 2 == 1
+
+
+def _outside_code(prose):
+    runs = list(_TICKS.finditer(prose))
+    next_run, closes_at = {}, {}
+    for run in reversed(runs):
+        length = len(run[0])
+        closes_at[run.start()] = next_run.get(length)
+        next_run[length] = run
+    start = 0
+    for run in runs:
+        if run.start() < start or _escaped(prose, run.start()):
+            continue
+        close = closes_at[run.start()]
+        if close is not None:
+            yield prose[start:run.start()]
+            start = close.end()
+    yield prose[start:]
+
+
+def _prose(body):
+    fence, lines = None, []
+    source = re.split(r"\r\n|[\r\n]", body)
+    for index, line in enumerate(source):
+        if fence is not None:
+            if _fence_end(line, fence) >= 0:
+                fence = None
+            continue
+        following = source[index + 1] if index + 1 < len(source) else ""
+        marker = _fence_open(line, following)
+        if marker is not None:
+            fence = marker or None
+        elif not _QUOTE.match(line) and line.strip(_SPACE):
+            lines.append(line)
+            continue
+        if lines:
+            yield from _outside_code("\n".join(lines))
+            lines.clear()
+    if lines:
+        yield from _outside_code("\n".join(lines))
+
+
+def prose_mention_tokens(body):
+    """Extract bare names from authored prose, without resolving them."""
+    for text in _prose(body):
+        for match in _PROSE_NAME.finditer(text):
+            yield match[1].rstrip(".")
+
+
+def prose_names(body, members):
+    """Resolve names in prose in order, omitting duplicates."""
+    if "@" not in body:
+        return []
+    return list(dict.fromkeys(resolve_mention_tokens(prose_mention_tokens(body), members).values()))
+
+
+def resolve_mention_tokens(tokens, members):
+    """Match names against a bounded roster, in the order they were written."""
+    by_id, by_name = _name_index(members)
+    return {token: member for token in tokens if (member := _resolve(token.lower(), by_id, by_name)) is not None}
+
+
 def addressed(db, topic_id, writer, writing):
-    """The addressees page writing is sent to: the members its leading @names name, else
-    those it was saved with."""
-    named = leading_names(writing.get("body") or "", topic_members(db, topic_id, writer))
-    return named or writing.get("addressees", [])
+    """Keep the draft's explicit addressees and add the names its prose resolves."""
+    recipients = writing.get("addressees", [])
+    body = writing.get("body") or ""
+    exclusions = writing.get("mention_exclusions", [])
+    if writing.get("whisper") is True or "@" not in body:
+        return recipients
+    named = prose_names(body, topic_members(db, topic_id, writer))
+    return list(dict.fromkeys([*recipients, *(name for name in named if name not in exclusions)]))
