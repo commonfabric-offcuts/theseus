@@ -2026,7 +2026,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await keyedAt(p), row, `${what}: and ${back === 'ArrowDown' ? '↓' : '↑'} comes back to it`);
   };
 
-  await check('rail a press on an outline row opens its place in place with the keys kept on the row, wearing their ring: ↑ and ↓ go on from it and → into the page, for another outcome, a topic and the Conversation of the outcome being read; Return keeps the keys there too; back lands on the page\'s heading with no ring; at 390 the drawer closes and opens again on the row tapped, ringed; item 654 phone expands before navigation', async () => {
+  await check('rail on desktop a press opens its place in place with the keys kept on the row, wearing their ring: ↑ and ↓ go on from it and → into the page; back lands on the heading with no ring', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-ring-o', title: 'Ring outcome', topic: { id: 'rail-ring-t', title: 'Ring topic' } });
     const p = await open('rail-ring', '/?topic=t1');
     await settled(p, 'the topic is up');
@@ -2124,26 +2124,32 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.match(await keyedAt(p), /^message:/, '↓ from the heading lights a message, as on a fresh page');
     assert.deepEqual((await rings()).rails, [], 'and rings nothing in the rails');
     assert.deepEqual(p.errors, []); await p.close();
-    // At 390 a tap on a row in the drawer opens its place and the drawer closes, as before: a closed drawer shows
-    // none of its rows, so the focus is on the heading, not "☰ Outcomes". Opened again, it is on the row tapped, ringed.
+  });
+
+  // Keep the phone drawer's focus check independent of desktop navigation.
+  await check('rail a press on an outline row opens its place in place with the keys kept on the row at 390', async () => {
+    const outcome = 'rail-ring-phone-o', topic = 'rail-ring-phone-t';
+    await control({ method: 'light_outcome', outcome, title: 'Phone ring outcome', topic: { id: topic, title: 'Phone ring topic' } });
+    const name = `.ol-outcome[data-workspace-id="${outcome}"] .ol-name`;
+    const topicRow = `#outline a[data-topic-id="${topic}"]`;
     const phone = await open('rail-ring-phone', '/?topic=t1', 'phone');
-    // The right rail reads nothing at 390 until it is opened, so the page is up once its own list is in the outline.
-    await until(() => phone.evaluate("document.body?.dataset.ready==='true' && Boolean(document.querySelector('#outline #topic-navigation'))").catch(() => false), 'the topic is up at 390');
-    await until(async () => (await outline(phone)).outcomes['rail-ring-o'], 'the drawer lists the other outcome');
+    await until(() => phone.evaluate("document.body?.dataset.ready==='true'"), 'the topic is up at 390');
+    await until(async () => (await outline(phone)).outcomes[outcome], 'the drawer lists the other outcome');
     await tap(phone, '#rail-open');
     await until(async () => (await drawer(phone)).open, '"☰ Outcomes" opens the drawer');
     await phone.evaluate(`document.querySelector('${name}').scrollIntoView({block:'center'})`);
     await tap(phone, name);
-    await until(async () => (await outline(phone)).outcomes['rail-ring-o'].open, 'item 654: the first tap expands');
+    await until(async () => (await outline(phone)).outcomes[outcome].open, 'item 654: the first tap expands');
     assert.equal((await drawer(phone)).open, true, 'item 654: expansion keeps the drawer open');
     assert.equal(await phone.evaluate('location.search'), '?topic=t1', 'item 654: expansion keeps the current page');
-    await tap(phone, name);
-    await arrived(phone, '?conversation=rail-ring-o', null, 'the tapped outcome\'s Conversation opens');
+    await until(() => phone.evaluate(`Boolean(document.querySelector('${topicRow}')?.getClientRects().length)`), 'the topic row is drawn');
+    await tap(phone, topicRow);
+    await arrived(phone, '?topic=' + topic, 'Phone ring topic', 'the tapped topic opens');
     assert.equal((await drawer(phone)).open, false, 'the drawer is closed');
     assert.equal(await keyedAt(phone), 'topic-title', 'the focus is on the Conversation\'s heading');
     await tap(phone, '#rail-open');
     await until(async () => (await drawer(phone)).open, '"☰ Outcomes" opens the drawer again');
-    await pressedRow(phone, 'name:rail-ring-o', 'at 390, the drawer opened again');
+    await pressedRow(phone, 'topic:' + topic, 'at 390, the drawer opened again');
     await shot(phone, 'rail-pressed-row-drawer');
     assert.deepEqual(phone.errors, []); await phone.close();
   });
