@@ -938,7 +938,7 @@ export class InlineComposer {
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     if (returnFocus === headerNote || returnFocus?.id === 'new-message') returnFocus?.setAttribute('aria-expanded', 'true');
     this.noteTarget = '';
-    const activated = this.chooseKind(kind ?? this.defaultKind());
+    const activated = this.chooseKind?.(kind ?? this.defaultKind());
     this.syncWidthPlacement?.({ opening: true });
     // Start at one line and fit the writing at the sheet’s current width.
     this.bar.fit();
@@ -1207,7 +1207,7 @@ export class InlineComposer {
       place: selected ? 'the destination' : null,
       send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
-      to: day || this.cardReply && !wake && !this.root.closest('#inline-center-dossier-reply') ? null : this.$('writing-to'),
+      to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply') ? null : this.$('writing-to'),
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
     const waitingForRecipient = !this.conversation?.pending?.target && choice.waitingForRecipient === true;
@@ -1554,7 +1554,7 @@ export class InlineComposer {
       const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null);
       if (this.admits(p, editor) && editor.draft !== draft) {
         this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
-        if (this.root.closest('#new-message-sheet[open] #inline-center-dossier-reply'))
+        if (this.cardReply && this.root?.closest?.('#inline-center-dossier-reply')?.closest('#new-message-sheet')?.open)
           this.focusWritingEnd(this.field);
         else this.field.focus({ preventScroll: true });
         this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached));
