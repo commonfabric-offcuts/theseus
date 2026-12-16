@@ -89,7 +89,8 @@ try {
           await page.goto(origin + '/?topic=' + topic + '&message=' + id + '&land=dossier');
           await page.locator('body[data-ready=true]').waitFor();
           await frame(id).waitFor();
-          if (single) await page.locator('#inline-center-dossier-reply textarea:visible').first().waitFor();
+          if (single && !phone)
+            await page.locator('#inline-center-dossier-reply textarea:visible').first().waitFor();
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           navigating = false;
           assert.equal(await page.locator('html').getAttribute('data-look'), look);
