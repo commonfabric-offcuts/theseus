@@ -4767,8 +4767,8 @@ function registerOneDossierWorkflow(view) {
     failed: status,
   });
   feed.installOneDossierWorkflow(workflow, (root, through) => {
-    const center = view.root, atUndo = landingSerial;
-    const still = () => target() && view.enabled && view.root === center;
+    const center = view.root, atUndo = landingSerial, gesture = readingGesture;
+    const still = () => target() && view.enabled && view.root === center && readingGesture === gesture;
     return result => {
       if (result.through === through && still() && landingSerial === atUndo)
         void Promise.resolve(view.open(root, { still })).catch(status);
