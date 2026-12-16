@@ -28,7 +28,7 @@ function setup(t, records = []) {
     openTopic: async (destination, id) => { navigations.push([destination, id]); },
   });
   t.after(() => pins.dispose());
-  return { host, pins, calls, navigations };
+  return { host, pins, calls, navigations, items };
 }
 
 test('Pins mount no rows before the topic starts and request one summary for seven items', async t => {
@@ -63,4 +63,43 @@ test('a pin left by a move has one generic label without access and Delete can r
   assert.ok(f.calls.some(([verb, target, value]) =>
     verb === 'write' && target.topic_id === topic && target.message_id === 'hidden-move' && value.pinned === false));
   assert.equal(f.pins.rows.size, 1);
+});
+
+test('the only pin reappears when its dossier is restored from Trash', async t => {
+  const f = setup(t);
+  const read = f.pins.read;
+  let trashed = true;
+  f.pins.read = async (...args) => ({ ...await read(...args), has_trashed_pins: trashed });
+  await f.pins.start();
+  assert.equal(f.host.hidden, true);
+  trashed = false;
+  f.items.set('one', source('one'));
+  const refresh = f.pins.refresh.bind(f.pins);
+  const painted = new Promise(resolve => { f.pins.refresh = async () => resolve(await refresh()); });
+  f.pins.changed({ resource_kind: 'acts', resource_id: topic });
+  await painted;
+  assert.equal(f.host.hidden, false);
+});
+
+test('an expanded pin reloads its content with explicit unread marks', async t => {
+  const f = setup(t, [source('one')]);
+  const read = f.pins.read;
+  let body = 'Old words';
+  f.pins.read = async (name, args, options) => {
+    if (name !== 'topic_messages') return read(name, args, options);
+    assert.equal(args.read_marks, true);
+    return { instance_id: instance, topic_id: topic, next_cursor: null,
+      items: [{ id: 'one', topic_id: topic, stack_position: { root_id: 'one' }, body }] };
+  };
+  const painted = [];
+  let finish = () => {};
+  f.pins.paintPanel = row => { painted.push(row.items.get('one').body); finish(); };
+  await f.pins.start();
+  await f.pins.toggle([...f.pins.rows.values()][0]);
+  assert.deepEqual(painted, ['Old words']);
+  body = 'Edited words';
+  const changed = new Promise(resolve => { finish = resolve; });
+  f.pins.changed({ resource_kind: 'edit', resource_id: 'one' });
+  await changed;
+  assert.deepEqual(painted, ['Old words', 'Edited words']);
 });

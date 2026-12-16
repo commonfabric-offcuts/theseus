@@ -151,4 +151,11 @@ test('1260 dossier pin choices keep independent acts and have no title tooltips'
     press(options[index]);
   }
   assert.deepEqual(calls, ['dossier', 'cover']);
+  const { menu } = opening(t, { items: [
+    item('pin-dossier', 'Unpin whole dossier', 'unpin', { noTooltip: true }),
+    item('pin-cover', 'Unpin cover card', 'unpin', { noTooltip: true }),
+  ] });
+  const group = menu.root.querySelector('.palette-pair');
+  assert.equal(group.getAttribute('aria-label'), 'Unpin');
+  assert.deepEqual(names(group), ['Whole dossier', 'Cover card']);
 });

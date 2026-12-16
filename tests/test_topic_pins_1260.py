@@ -9,7 +9,7 @@ from fixtures.scale_1250 import construction_batch
 
 class TopicPinsCase(reader_fixture.ReaderCase):
     def post(self, body, actor="owner", **args):
-        if actor != "owner" and args.get("reply_to"):
+        if actor in ("agent-a", "agent-b") and args.get("reply_to"):
             args["reply_without_quote"] = "Fixture branch reply"
         return self.committed(self.command("message.post", dict(body=body, **args),
                                            target={"topic_id": "t1"}, actor=actor))["message_id"]
@@ -116,6 +116,8 @@ class TopicPinsCase(reader_fixture.ReaderCase):
         self.committed(self.command("stack.aside", {"through": pos, "done": True}, target={"message_id": root},
                                     expected={"aside_revision": 0}))
         self.assertTrue(self.pins()[0]["dimmed"])
+        self.post("A new reply to you", actor="agent-a", reply_to=root, addressees=["owner"], intent="tell")
+        self.assertFalse(self.pins()[0]["dimmed"])
 
     def test_retracted_reply_keeps_order_without_disclosing_words(self):
         root = self.post("Root")
@@ -132,6 +134,36 @@ class TopicPinsCase(reader_fixture.ReaderCase):
         hidden = self.post("Private words", whisper=True, addressees=["agent-a"])
         self.rejected(self.set_pin(hidden, actor="other-reader"), "FORBIDDEN")
         self.assertEqual(self.pins("other-reader"), [])
+
+    def test_withdrawn_ask_pin_keeps_only_the_public_placeholder(self):
+        root = self.post("The first message")
+        ask = self.post("The sensitive ask body", reply_to=root, addressees=["agent-a"], intent="ask")
+        self.committed(self.set_pin(ask, "message"))
+        self.assertEqual(self.pins()[0]["title"], "The sensitive ask body")
+        self.committed(self.command("message.withdraw", target={"message_id": ask}))
+        self.assertEqual(self.pins()[0]["title"], "Withdrawn message")
+
+    def test_an_unsent_pin_does_not_take_the_last_space(self):
+        stale = self.post("Unopened source")
+        self.committed(self.set_pin(stale))
+        for n in range(49):
+            self.committed(self.set_pin(self.post(f"Visible pin {n}")))
+        self.committed(self.command("message.unsend", target={"message_id": stale}))
+        self.assertEqual(len(self.pins()), 49)
+        self.committed(self.set_pin(self.post("Last available slot")))
+        self.assertEqual(len(self.pins()), 50)
+
+    def test_reply_pin_counts_only_visible_replies(self):
+        self.participation("other-reader", True)
+        root = self.post("Opening words")
+        self.committed(self.set_pin(root))
+        branch = self.post("Actual pin branch", reply_to=root)
+        self.committed(self.set_pin(branch, "message"))
+        self.post("A private reply", actor="other-reader", reply_to=branch,
+                  whisper=True, addressees=["agent-b"])
+        self.post("A visible reply", actor="agent-a", reply_to=branch, addressees=["owner"], intent="tell")
+        message = self.pins()[1]
+        self.assertEqual((message["unread"], message["replies"]), (1, 1))
 
     def test_summary_reads_batch_pin_targets_in_a_large_topic(self):
         roots = [self.post(f"Pinned dossier {n}") for n in range(7)]

@@ -59,8 +59,9 @@ def _targets(db, actor, topic, ids):
     if not ids:
         return {}
     return {row["id"]: row for row in db.execute(
-        "SELECT m.id,m.topic_id,m.author_id,m.private_to,m.reply_to,r.kind AS removal,"
-        "CASE WHEN m.topic_id=:topic AND r.kind IS NULL THEN " + words(chars=160, plain=True) + " END AS excerpt,"
+        "SELECT m.id,m.topic_id,m.author_id,r.kind AS removal,x.message_id IS NOT NULL AS withdrawn,"
+        "CASE WHEN m.topic_id=:topic AND r.kind IS NULL AND x.message_id IS NULL THEN "
+        + words(chars=512, plain=True) + " END AS excerpt,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.title END AS destination,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.workspace_id END AS destination_workspace,"
         "actors.name AS author_name,"
@@ -70,8 +71,18 @@ def _targets(db, actor, topic, ids):
         "FROM json_each(:ids) wanted CROSS JOIN messages m ON m.id=wanted.value "
         "JOIN actors ON actors.id=m.author_id JOIN topics t ON t.id=m.topic_id "
         "JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN message_removals r ON r.message_id=m.id "
+        "LEFT JOIN message_withdrawals x ON x.message_id=m.id "
         "WHERE " + VISIBLE + " AND r.kind IS NOT 'unsent'",
         {"actor": actor, "topic": topic, "ids": _json(sorted(ids))})}
+
+
+def _kept_ids(db, actor, ids):
+    # A move or Trash may be reversible. Keep those identities even when the
+    # destination is unreadable. Drop unsent messages and inaccessible whispers.
+    return {row[0] for row in db.execute(
+        "SELECT m.id FROM json_each(:ids) wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "LEFT JOIN message_removals r ON r.message_id=m.id WHERE r.kind IS NOT 'unsent' AND " + VISIBLE,
+        {"actor": actor, "ids": _json(sorted(ids))})}
 
 
 _PIN_MEMBERS = dossier_members(
@@ -126,7 +137,10 @@ class TopicPins:
                 if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
                     raise Refusal("INVALID_ARGUMENT", "Restore this dossier before pinning it")
                 if len(pins) >= MAX_PINS:
-                    raise Refusal("PIN_LIMIT", "Unpin a row before adding another. This topic can hold 50 pins.")
+                    keep = _kept_ids(db, actor, {pin["id"] for pin in pins})
+                    pins = [pin for pin in pins if pin["id"] in keep]
+                    if len(pins) >= MAX_PINS:
+                        raise Refusal("PIN_LIMIT", "Unpin a row before adding another. This topic can hold 50 pins.")
                 pins.append({"id": message, "kind": kind, "pinned_ms": _now_ms()})
             else:
                 pins = [p for p in pins if (p["id"], p["kind"]) != (message, kind)]
@@ -140,7 +154,7 @@ class TopicPins:
     def _view_topic_pins(self, db, actor, args):
         topic = self._pin_topic(db, actor, args.get("topic_id"))
         pins = _saved(db, _key(actor, topic))
-        answer = {"instance_id": self.instance_id, "topic_id": topic, "pins": []}
+        answer = {"instance_id": self.instance_id, "topic_id": topic, "pins": [], "has_trashed_pins": False}
         if not pins:
             return answer
         targets = _targets(db, actor, topic, {pin["id"] for pin in pins})
@@ -160,7 +174,10 @@ class TopicPins:
         for pin in pins:
             mid, kind = pin["id"], pin["kind"]
             row = targets.get(mid)
-            if row is None or row["trashed"]:
+            if row is None:
+                continue
+            if row["trashed"]:
+                answer["has_trashed_pins"] = True
                 continue
             if row["topic_id"] != topic:
                 destination = ({"id": row["topic_id"], "title": row["destination"], "workspace_id": row["destination_workspace"]}
@@ -169,11 +186,16 @@ class TopicPins:
                 continue
             root = root_ids[mid]
             root_row = root_rows.get(root)
-            if root_row is None or root_row["trashed"]:
+            if root_row is None:
+                continue
+            if root_row["trashed"]:
+                answer["has_trashed_pins"] = True
                 continue
             source = row if kind == "message" else root_row
             if source["removal"]:
                 title = "Retracted message"
+            elif source["withdrawn"]:
+                title = "Withdrawn message"
             elif kind != "message" and source["name"]:
                 title = source["name"]
             else:

@@ -1431,7 +1431,7 @@ function floatingReadingPanels(windows = messageWindows?.hasWindows ? messageWin
 }
 function noteRead() {
   if (!readingAllowed()) { sightNewArrivals(); return; }
-  topicPins?.readShown();
+  readThrough.pinsShown?.();
   const source = registry.current?.source;
   const reportVisibleReading = (from, through, visible, unloaded = null) => {
     const sourceViews = views;
@@ -7164,7 +7164,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
       !item.acts?.trashed && !item.removal && !item.withheld) {
     items.push({ label: 'Tags…', glyph: 'dossier', keys: inReader ? null : '⌥T', act: () => tagDossierFrom(item, { anchor }) });
   }
-  if (!remote && available && topicPins) items.push(...topicPins.menuItems(item));
+  if (!remote && available && stackFeed?.pinItems) items.push(...stackFeed.pinItems(item));
   if (!inReader && !remote) {
     const card = cardIn(messageEntries.get(item.id));
     if (cardScroll?.clipped(card, item)) items.push({ label: 'Show full message', glyph: 'full', act: () => run(() => cardScroll.showFull(card, item)) });
@@ -11511,7 +11511,7 @@ async function initialize() {
       args: sightingArgs(from, seq, versions) }).then(receipt => {
       if (receipt?.result?.acknowledged > 0) {
         refreshOpeningUnread(receipt);
-        topicPins?.schedule();
+        readThrough.pinsChanged?.();
         if (receipt.result.topic_id === topic?.id || topicKnowledge) {
           if (views?.dossierPaging?.counts?.knowledge_unread || topicKnowledge) refreshDossierCounts();
           if (topicKnowledge && freshness) {
@@ -11806,9 +11806,15 @@ async function initialize() {
       see: (item, revision) => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision }),
       openTopic: (destination, message, opener) => openDestination({ ...topicTarget(destination.id, message), land: 'dossier' },
         destination.title, opener),
+      openMessage: (id, opener, still) => openSource({ kind: 'message', id }, opener, null, 'reply', null, { still }),
+      focusFeed: () => { const feed = $('messages'); feed.tabIndex = -1; feed.focus({ preventScroll: true }); },
+      hold: paint => keepListAnchor(paint, null, { incoming: true }),
       center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still }) : false,
     });
     const pins = topicPins;
+    stackFeed.pinItems = item => pins.menuItems(item);
+    readThrough.pinsShown = () => pins.readShown();
+    readThrough.pinsChanged = () => pins.schedule();
     void initialWriting.then(() => {
       if (current()) afterPaint(window, () => () => { if (current()) void pins.start(); });
     });

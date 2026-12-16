@@ -2973,7 +2973,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   border-top: 1px solid var(--line);
 }
 .topic-pin-line:focus-within,
-.topic-pin-line:hover { background: var(--hover, var(--line)); }
+.topic-pin-line:hover { background: var(--row-hover); }
 .topic-pin-open,
 .topic-pin-remove,
 .topic-pins-more {

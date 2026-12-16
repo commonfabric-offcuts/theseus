@@ -82,7 +82,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       pair.setAttribute('role','group');pair.setAttribute('aria-label',groupLabel);words.textContent=groupLabel;
       words.append(glyph(group.glyph,doc));
       for (const item of entries) {
-        const button = buttonFor(item), label = group === pin ? item.label : group.choices.get(keyOf(item));
+        const button = buttonFor(item), label = group === pin && groupLabel !== 'Unpin' ? item.label : group.choices.get(keyOf(item));
         button.replaceChildren(label);
         button.setAttribute('aria-label', label);
         choices.append(button);rowButtons.push(button);
