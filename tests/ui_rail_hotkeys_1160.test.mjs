@@ -45,7 +45,8 @@ test('1160 reassignment moves a key across item kinds and removes the old keycap
   assert.equal(f.hotkeys.choices.values.length,1);assert.equal(f.hotkeys.choices.values[0].target.kind,'health');
   assert.equal(f.rows[0].querySelector('.rail-hotkeycap'),null);
   assert.equal(health.querySelector('.rail-hotkeycap').textContent,'1');
-  assert.match(health.querySelector('.rail-hotkeycap').title,/Option\+1/);
+  assert.equal(health.querySelector('.rail-hotkeycap').getAttribute('title'),null);
+  assert.equal(health.getAttribute('aria-keyshortcuts'),'Alt+1');
   f.hotkeys.assign(health,'0');assert.equal(f.hotkeys.choices.values.length,1);assert.equal(health.getAttribute('aria-keyshortcuts'),'Alt+0');
 });
 

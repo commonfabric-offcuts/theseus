@@ -284,8 +284,10 @@ the message.
 
 The pencil's New message sheet instead floats at the bottom, over a clear,
 unblurred page (items 673, 670, 671). Its field starts at one line and grows
-with the text up to twelve lines or 40% of the window, then scrolls. The
-open sheet keeps the tallest height it has reached across Dossier, Note,
+with the text, then scrolls. With a desktop pointer, the Message and
+Conversation fields grow up to 80% of the visible window, with room for
+Send and Close (item 1248). Note and phone fields keep the twelve-line or
+40% limit. The open sheet keeps the tallest height it has reached across Dossier, Note,
 Search and Conversation. The current field, results or thread uses the
 held room. The bottom stays anchored as the top moves up over 120 ms, or
 instantly under reduced motion. Closing resets the held height. The sheet
@@ -297,6 +299,20 @@ only its content height on a phone (item 672); touch targets remain 44px.
 The Reader's own who panel and the separate phone naming sheet keep their
 existing layout. A Notebook page sharing the dialog keeps its full-height
 reading surface and backdrop.
+
+In the pencil, `#` followed by letters searches topics and outcomes where
+you can start a dossier. Return picks the first or highlighted result. You
+can use the arrow keys, click or tap a result, or press Escape to dismiss the
+list. Image searches, message numbers and Markdown headings keep their
+usual meaning. The chosen words leave the text, and the destination appears
+beside Send. Drafts keep that destination, including when a destination is
+unavailable and the post is refused.
+
+The `search` view accepts `{query, post_destinations: true, current_topic_id?, limit?}`.
+It returns `destinations` with `{kind, topicId, workspaceId, outcome, topic}` and
+a `partial` flag. Matches put the current topic first and then order by
+activity. An outcome match names its Conversation. The pencil keeps the
+chosen reference in its topic draft as `pencil_destination`.
 
 Shorter still, as on a 320-point phone with the keyboard up and an image
 whose Send was refused (its notice, the image's choices to Attach as

@@ -6,6 +6,7 @@ import json
 import re
 import uuid
 
+from .agent_roles import has_role, recorded_agent_owner
 from .contract import Refusal, _body, _identifier, _json, _revision
 from .delivery import _now_ms
 from . import invite, route_pins
@@ -16,6 +17,7 @@ from .runner import RunnerError
 KIND = 'workspace.hosted_seat_add'
 RETRY_KIND = 'workspace.hosted_seat_retry'
 END_KIND = 'workspace.hosted_seat_end'
+RUNTIME_KIND = 'workspace.hosted_seat_runtime_set'
 ROLE_BYTES = 16 * 1024
 ACTIVE_LIMIT = 25
 HOSTED_NAME_MARKUP = frozenset('`*_~[]<>')
@@ -67,7 +69,7 @@ SETTINGS_SCHEMA = ["ALTER TABLE hosted_seats ADD COLUMN model TEXT",
 SETTINGS_DOWN = ["ALTER TABLE hosted_seats DROP COLUMN reasoning_effort",
                  "ALTER TABLE hosted_seats DROP COLUMN model"]
 SETTINGS_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM hosted_seats WHERE model IS NOT NULL OR reasoning_effort IS NOT NULL)"
-SEAT_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra')
+SEAT_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.3-astra')
 TEMPLATE_KEY = 'hosted_seat_templates.v1'
 TEMPLATE_BYTES = 65536
 ROUTE_RESUME_KEY = 'hosted_seat_resume.v1'
@@ -278,8 +280,8 @@ class HostedSeats:
             raise Refusal("INVALID_ARGUMENT", "Choose a supported hosted model")
         if "reasoning_effort" in args and args["reasoning_effort"] not in HOSTED_EFFORTS:
             raise Refusal("INVALID_ARGUMENT", "Choose a supported reasoning effort")
-        workspace = self._workspace(db, actor, target["workspace_id"], organise=True)
-        self._seat_owner(db, actor, workspace)
+        workspace = self._workspace(db, actor, target["workspace_id"])
+        self._seat_runtime_editor(db, actor, workspace)
         request = _identifier(target["seat_request_id"], "seat_request_id")
         row = db.execute("SELECT s.* FROM hosted_seats s JOIN actors a ON a.id=s.agent_id "
                          "WHERE s.id=? AND s.workspace_id=? AND a.enabled=1 "
@@ -345,7 +347,7 @@ class HostedSeats:
         if 'template_id' in args:
             _template_id(args['template_id'])
         if 'model' in args and args['model'] not in SEAT_MODELS:
-            raise Refusal('INVALID_ARGUMENT', 'Choose GPT-6.2 Sol or GPT-6.1 Terra')
+            raise Refusal('INVALID_ARGUMENT', 'Choose a supported hosted model')
         if 'reasoning_effort' in args:
             from .broker_routes import HOSTED_EFFORTS
             if args['reasoning_effort'] not in HOSTED_EFFORTS:
@@ -454,6 +456,21 @@ class HostedSeats:
     def _seat_owner(self, db, actor, workspace):
         if actor != workspace['owner_id'] or self._actor(db, actor)['kind'] != 'human':
             raise Refusal('FORBIDDEN', 'Only the outcome’s human owner may add, retry or end a headless seat')
+
+    def _is_operate_runtime_editor(self, db, actor, workspace):
+        return (self._actor(db, actor)["kind"] == "agent"
+                and recorded_agent_owner(db, actor) == workspace["owner_id"]
+                and has_role(db, actor, "operate")
+                and db.execute("SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=? "
+                               "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=? "
+                               "AND (state!='ready' OR end_state IS NOT NULL))",
+                               (workspace["id"], actor, actor)).fetchone() is not None)
+
+    def _seat_runtime_editor(self, db, actor, workspace):
+        if actor == workspace["owner_id"] and self._actor(db, actor)["kind"] == "human":
+            return
+        if not self._is_operate_runtime_editor(db, actor, workspace):
+            raise Refusal("FORBIDDEN", "Only the outcome’s human owner or an Operate agent they own on this team may change seat runtime settings")
 
     @staticmethod
     def _seat_capacity(db):

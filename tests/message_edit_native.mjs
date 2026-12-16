@@ -1605,10 +1605,10 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         assert.equal(await p.evaluate('window.sameDocument === true'), true, `${width}: and nothing loaded`);
         assert.equal(await valueOf(p, '#inline-writing-body'), words, `${width}: the words are in their box`);
         const reload = await p.evaluate(`[...document.querySelectorAll('.updated-reload')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect();
-          return { text: b.textContent, title: b.title, width: r.width, height: r.height, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight }; })`);
+          return { text: b.textContent, label: b.getAttribute('aria-label'), width: r.width, height: r.height, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight }; })`);
         assert.ok(reload.length >= 1, `${width}: Reload shows: ` + JSON.stringify(reload));
         for (const button of reload) {
-          assert.deepEqual([button.text, button.title, button.inside], ['Reload', 'Reload Theseus', true], `${width}: Reload says so, with a tooltip, in the window`);
+          assert.deepEqual([button.text, button.label, button.inside], ['Reload', 'Reload Theseus', true], `${width}: Reload is named and in the window`);
           if (device === 'phone') assert.ok(button.width >= 44 && button.height >= 44, `${width}: Reload is a finger's size: ${JSON.stringify(button)}`);
         }
         // On a phone the rail is folded and its notices stand above the topic, inset from the screen's top and sides.
@@ -1685,9 +1685,9 @@ export async function editChecks({ check, until, view, control, facts, shot = as
           assert.equal(await p.evaluate(surface === 'reader' ? `document.querySelector('#reader').open` : `document.querySelector('#new-message-sheet').open`), true, `${width}: the ${surface} stays open`);
           assert.equal(await valueOf(p, field), words, `${width}: the words are in their box`);
           const reload = await p.evaluate(`(b => { if (!b || !b.getClientRects().length) return null; const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-            return { text: b.textContent, title: b.title, width: r.width, height: r.height, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, hit: b.contains(document.elementFromPoint(x, y)) }; })(document.querySelector(${JSON.stringify(notice + ' .updated-reload')}))`);
+            return { text: b.textContent, label: b.getAttribute('aria-label'), width: r.width, height: r.height, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, hit: b.contains(document.elementFromPoint(x, y)) }; })(document.querySelector(${JSON.stringify(notice + ' .updated-reload')}))`);
           assert.ok(reload, `${width}: Reload shows in the ${surface}`);
-          assert.deepEqual([reload.text, reload.title, reload.inside, reload.hit], ['Reload', 'Reload Theseus', true, true], `${width}: Reload says so, with a tooltip, in the window, uncovered: ${JSON.stringify(reload)}`);
+          assert.deepEqual([reload.text, reload.label, reload.inside, reload.hit], ['Reload', 'Reload Theseus', true, true], `${width}: Reload is named and in the window, uncovered: ${JSON.stringify(reload)}`);
           if (device === 'phone') assert.ok(reload.width >= 44 && reload.height >= 44, `${width}: Reload is a finger's size: ${JSON.stringify(reload)}`);
           assert.equal(await p.evaluate('document.documentElement.scrollWidth <= innerWidth'), true, `${width}: nothing scrolls sideways`);
           for (const look of ['light', 'dark']) { await scheme(p, look); await shot(p, `edit-build-back-${surface}-${width}-${look}`); }

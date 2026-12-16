@@ -75,14 +75,13 @@ const paint = s => {
     s.el.querySelectorAll('button').forEach((button, index) => {
       const label = labels[index];
       button.dataset.highlight = label.toLowerCase();
-      button.title = label;
       button.setAttribute('aria-label', label);
     });
   }
   if (s === bench && s.el) s.el.hidden = root.dataset.look === 'black';
   if (s.attr === 'lightColour' && s.el) s.el.hidden = root.dataset.pointerLight === 'off';
   if (s.swatches) s.el?.querySelectorAll('button').forEach((b, i) => {
-    const [value, label, tip] = s.choices[i]; b.dataset.value = value; b.title = tip; b.setAttribute('aria-label', label);
+    const [value, label, tip] = s.choices[i]; b.dataset.value = value; b.setAttribute('aria-label', label); b.setAttribute('aria-description', tip);
   });
   s.el?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.value === s.value)));
   // The middle colour's switch names the look its colours belong to.
@@ -132,7 +131,8 @@ function mount() {
       }
       for (const [value, label, tip] of s.choices) {
         const button = document.createElement('button');
-        button.type = 'button'; button.title = tip; button.dataset.value = value;
+        button.type = 'button'; button.dataset.value = value;
+        if (!s.swatches && s !== highlight) button.setAttribute('aria-description', tip);
         if (s === highlight) button.className = 'highlight-swatch';
         else if (s.swatches) { button.className = 'look-swatch'; button.setAttribute('aria-label', label); }
         else button.textContent = label;

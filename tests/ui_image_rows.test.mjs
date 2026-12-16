@@ -15,10 +15,12 @@ class Node {
   setPointerCapture(pointerId) { this.captured = pointerId; }
   releasePointerCapture(pointerId) { if (this.captured === pointerId) { this.captured = null; this.fire('lostpointercapture', { pointerId }); } }
   contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false; }
-  // The one selector the rows ask about: a button that holds its press.
   closest(selector) {
-    assert.equal(selector, '[data-holds-press]');
-    for (let n = this; n; n = n.parent) if ('holdsPress' in n.dataset) return n;
+    assert.ok(selector === '[data-holds-press]' || selector === '.for-you-reply', selector);
+    for (let node = this; node; node = node.parent) {
+      if (selector === '[data-holds-press]' && 'holdsPress' in node.dataset) return node;
+      if (selector === '.for-you-reply' && node.className === 'for-you-reply') return node;
+    }
     return null;
   }
   click() { if (!this.disabled) this.onclick?.(); }
@@ -31,6 +33,9 @@ class Node {
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   hasAttribute(name) { return this.attributes.has(name); }
+  removeAttribute(name) { this.attributes.delete(name); }
+  get title() { return this.getAttribute('title') ?? ''; }
+  set title(value) { this.setAttribute('title', value); }
   toggleAttribute(name, on = !this.attributes.has(name)) { if (on) this.attributes.set(name, ''); else this.attributes.delete(name); return on; }
   get firstElementChild() { return this.children[0] ?? null; }
   get nextElementSibling() { return this.parent ? this.parent.children[this.parent.children.indexOf(this) + 1] ?? null : null; }
@@ -66,6 +71,25 @@ const rows = () => {
   const press = (action, pressed, button) => new Promise(resolve => presses.push({ action, choice: pressed, button, focus: document.activeElement, settle: resolve }));
   return { host, presses, paint: (choices, enabled = true) => paintImageRows(host, choices, enabled, press) };
 };
+
+test('an existing attachment follows the hover setting when its composer moves', () => {
+  const { host, paint } = rows();
+  const choices = [choice('a', 'Ready')];
+  const reply = new Node('div');
+  reply.className = 'for-you-reply';
+  reply.append(host);
+  paint(choices);
+  const opener = host.children[0].firstElementChild;
+  assert.equal(opener.getAttribute('title'), null);
+  host.detach();
+  paint(choices);
+  assert.equal(opener.getAttribute('title'), 'Image options');
+  reply.append(host);
+  paint(choices);
+  assert.equal(host.children[0].firstElementChild, opener);
+  assert.equal(opener.getAttribute('title'), null);
+  assert.equal(opener.textContent, 'a.png · Ready');
+});
 
 test('as an upload finishes its row repaints and Remove stays the same button, never taken out of the row, and its press reaches the image as it now is', async () => {
   const { host, presses, paint } = rows();
