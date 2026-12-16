@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 HARNESS = Path(__file__).resolve().parents[1]
 STARS = (890, 2752)
 MEDIUM_TOPIC = "t-00000000000000000000000000000280"
+OUTCOME_DOSSIER_BODY = "Speed fixture Outcome Feed dossier"
 DAY_MS = 86_400_000
 # ID, display name, topics, command volume, percentage of message posts, hosted turns.
 AGENTS = (
@@ -158,11 +159,14 @@ def run_fixture(checkout, root, args):
             for n in range(pages):
                 self.command("memory.star", {"starred": True}, {"item_id": "scale-page-%d" % n},
                              {"star_revision": 0}, actor="reader")
+            conversation = self.view("conversation", {"workspace_id": "w"})["conversation"]
+            self.outcome_dossier = self.post(conversation["topic_id"], OUTCOME_DOSSIER_BODY)
             self.dossiers = sum(row["reply_to"] is None for row in self.ledger)
 
         def summary(self):
             return {"resident": self.resident, "link": self.link, "medium": self.medium,
                     "medium_topic": MEDIUM_TOPIC, "target_topic": self.target_topic,
+                    "outcome_dossier": self.outcome_dossier,
                     "dossiers": self.dossiers, "messages": len(self.ledger), "notebooks": shape.notebooks,
                     "topics": len({row["topic_id"] for row in self.ledger}), "stars": stars,
                     "notebook_stars": pages,
@@ -375,7 +379,7 @@ def run_fixture(checkout, root, args):
         appropriate_history = "agent_activity" not in fixture and "set_aside_dossiers" not in fixture
     else:
         appropriate_history = fixture.get("agent_activity") == AgentSpeedHistory.plan and fixture.get("set_aside_dossiers")
-    if not appropriate_history or ledger.get("quick") != args.quick or (not args.quick and
+    if not appropriate_history or not fixture.get("outcome_dossier") or ledger.get("quick") != args.quick or (not args.quick and
             (fixture["messages"] < 30000 or fixture["dossiers"] < 7085 or fixture["notebooks"] < 14800)):
         raise ValueError("The speed fixture does not match the requested history")
     if args.seed_only:
