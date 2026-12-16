@@ -57,7 +57,8 @@ class WikiDeadlineNotices(ReaderCase):
         self.place(fact, date, revision=2)
         [first] = self.notices()
         self.assertEqual(first, {"id": first["id"], "page_id": self.page, "wiki_id": self.wiki,
-                                 "date_ms": date, "fact_id": fact})
+                                 "date_ms": date, "fact_id": fact,
+                                 "words": "Send comments to the fictional harbor office."})
         self.assertEqual(self.notices("other-reader"), [first])
         self.assertEqual(self.notices("agent-a"), [])
         self.assertEqual(self.notices(release_only=True, wiki_deadlines=False), [])
