@@ -10794,14 +10794,21 @@ async function initialize() {
           if (item?.question?.choice_rows?.length || item?.question?.checks?.length) paintCardChoiceRows(cardIn(entry), item);
         }
       }
-      paintKeptLine($('outcome-kept'), light, workspace.owner_id === bootstrap.actor ? async () => {
-        const current = validate(await api.view('workspace', { workspace_id: workspace.id })).workspace;
-        await sendEnd(pipelineSend, workspace.id, 'open', current.version);
-        await readKept();
-        freshness?.request();
-        $('inline-writing-body').focus();
-      } : null);
+      if (!here.conversation) paintKeptLine($('outcome-kept'), light, bringBack);
     });
+    const bringBack = workspace.owner_id === bootstrap.actor ? async () => {
+      const current = validate(await api.view('workspace', { workspace_id: workspace.id })).workspace;
+      await sendEnd(pipelineSend, workspace.id, 'open', current.version);
+      if (here.conversation) await outcomeFeedHeader.refresh();
+      else await readKept();
+      freshness?.request();
+      $('inline-writing-body').focus();
+    } : null;
+    // The menu and the header's Bring back control use the same workspace revision.
+    if (here.conversation) {
+      const { end } = workspace;
+      paintKeptLine($('outcome-kept'), { lead: end ? { kind: end.state, ms: end.ms } : null }, bringBack);
+    }
     readKept().catch(() => {});
   };
   paintWorkspace(workspace);
