@@ -198,11 +198,9 @@ export function paintCardImages(card, item, read, persisted = true) {
     host.cardAttachment = { ...structuredClone(attachment), ...known };
     if (persisted && item.topic_id) {
       host.imageWindowSource = { attachment, source_ref: { kind: 'message', id: item.id }, topic_id: item.topic_id };
-      const shown = host.querySelector('img');
-      if (shown) shown.title = 'Open image';
     }
     if (strip.children[index] !== host) strip.insertBefore(host, strip.children[index] ?? null);
-    host.setAttribute('aria-label', `Image: ${name}`); host.title = name;
+    host.setAttribute('aria-label', `Image: ${name}`);
     host.querySelector('.card-image-name').textContent = name;
   });
 }

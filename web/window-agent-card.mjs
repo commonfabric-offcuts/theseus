@@ -253,7 +253,6 @@ export class WindowAgentCard {
         const arrow = element(doc, 'span', '', '↗');
         arrow.setAttribute('aria-hidden', 'true');
         link.append(title, arrow);
-        link.title = row.title;
         if (/^https?:\/\//i.test(href)) { link.target = '_blank'; link.rel = 'noopener'; }
         line.append(kind, link);
       } else line.append(kind, title);

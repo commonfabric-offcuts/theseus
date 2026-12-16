@@ -140,7 +140,7 @@ test('the dots on a waiting message are the Conversation\'s three, named in word
   const dots = card.querySelectorAll('.item-waiting');
   assert.equal(dots.length, 1, 'repainting keeps one');
   assert.equal(dots[0].children.length, 3, 'three dots');
-  assert.deepEqual([dots[0].getAttribute('role'), dots[0].getAttribute('aria-label'), dots[0].title], ['img', AWAITING_WORDS, AWAITING_WORDS]);
+  assert.deepEqual([dots[0].getAttribute('role'), dots[0].getAttribute('aria-label')], ['img', AWAITING_WORDS]);
   assert.equal(AWAITING_WORDS, 'Waiting for a reply');
   paintAwaiting(card, { awaiting_reply: false }, doc);
   assert.equal(card.querySelector('.reply-wait'), null, 'answered, the dots go');

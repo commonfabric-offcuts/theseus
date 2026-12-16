@@ -72,9 +72,12 @@ async function copy(p, locator, expected, options, keyboard = false) {
 }
 
 async function copyControl(p, anchor, selector) {
-  const id = await anchor.getAttribute('id');
-  await anchor.scrollIntoViewIfNeeded();
+  // Wiki Notes can repaint code while loading its revision. Resolve the Copy
+  // control from the current node after scrolling and moving the pointer.
+  await anchor.waitFor();
+  await anchor.evaluate(node => node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }));
   if (!p.phone) await anchor.hover(selector === '.inline-code-copy' ? { position: await textPoint(anchor) } : {});
+  const id = await anchor.getAttribute('id');
   const control = id
     ? p.locator('button[aria-controls="' + id + '"]')
     : anchor.locator(selector);
@@ -287,6 +290,7 @@ try {
       await frame.getByRole('link', { name: note.project_name }).click();
       await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
       const notes = frame.locator('.wiki-notes-editor');
+      await frame.locator('.wiki-notes-editor + p.knowledge-status:empty').waitFor({ state: 'attached' });
       await verifyEditing(wiki, notes, script, notes.locator('.deck-editor'));
       assert.deepEqual(wiki.errors, []);
       await wiki.close();
