@@ -34,10 +34,10 @@ test('757 generated-only rows keep first-cover header menu and sheet controls', 
   assert.equal(firstCoverTarget(stack)?.first, true, 'an item row is not an authored cover');
   assert.equal(firstCoverMenuItem(doc, stack)?.label, 'Ask for a cover');
   const sheet = coverSheet(doc, generated, context); host.append(sheet);
-  assert.equal(sheet.querySelector('.cover-refresh-glyph')?.title, 'Ask for a cover');
+  assert.equal(sheet.querySelector('.cover-refresh-glyph')?.getAttribute('aria-label'), 'Ask for a cover');
   const pending = { ...generated, refresh_revision: 1, refresh: { state: 'pending', request_id: 'request757', recipient: 'writer', by: 'owner', at_ms: 1795240000000 } };
   const asked = coverSheet(doc, pending, context); host.append(asked);
-  assert.equal(asked.querySelector('.cover-refresh-glyph')?.title, 'Asked writer to write a cover');
+  assert.equal(asked.querySelector('.cover-refresh-glyph')?.getAttribute('aria-label'), 'Asked writer to write a cover');
   assert.ok(asked.text.includes('owner asked writer to write a cover'), 'the visible footer agrees with the first-cover control');
 });
 

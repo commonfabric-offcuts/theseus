@@ -105,7 +105,7 @@ export class MessageEdit {
     this.conflictBox.setAttribute('aria-label', SAY.conflict);
     this.savedWords = node('pre', 'message-edit-saved');
     this.mine = control('Save mine', 'mine'); this.useSaved = control('Use saved', 'saved');
-    this.mine.title = 'Save your words over the newer revision'; this.useSaved.title = 'Let your words go and keep the saved message';
+
     this.mine.onclick = () => { beforeSave(this.field); return writing.resolve(true); };
     this.useSaved.onclick = () => writing.resolve(false);
     this.conflictBox.append(this.savedWords, this.mine, this.useSaved);
@@ -115,15 +115,12 @@ export class MessageEdit {
     this.retry = control('Try again', 'retry');
     this.retry.onclick = () => { beforeSave(this.field); return writing.retry(); };
     this.here = control('Edit here', 'here', 'quiet');
-    this.here.title = 'Take the edit back to this device';
     this.here.onclick = () => writing.retake();
     this.cancel = control('Esc Cancel', 'cancel');
     this.cancel.setAttribute('aria-label', 'Cancel');
-    this.cancel.title = 'Cancel the edit: the message stays as it was';
     this.cancel.onclick = cancel;
     this.save = control('⌘↵ Save', 'save');
     this.save.setAttribute('aria-label', 'Save the edit');
-    this.save.title = 'Save the edit (⌘ Return)';
     this.save.onclick = () => { beforeSave(this.field); return writing.save(); };
     const feedback = node('div', 'message-edit-feedback');
     feedback.append(this.status, this.here, this.retry);
@@ -176,10 +173,8 @@ export class MessageEdit {
         this.status.textContent = '';
         this.status.replaceChildren('Editing ', this.draftDetail);
       }
-      this.status.title = SAY.draft;
     } else {
       if (this.status.textContent !== status) this.status.textContent = status;
-      this.status.removeAttribute('title');
     }
     this.status.dataset.state = w.elsewhere && state === 'editing' ? 'elsewhere' : state;
     // Save is the one way to send: off while sending, while the words are

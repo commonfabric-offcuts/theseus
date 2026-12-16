@@ -98,7 +98,6 @@ export function fenceCopyButton(doc, text) {
   button.type = 'button'; button.className = 'fence-copy';
   button.dataset.label = 'Copy';
   button.setAttribute('aria-label', 'Copy fenced text');
-  button.title = 'Copy fenced text';
   const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
   const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -124,8 +123,7 @@ export function fenceCopyButton(doc, text) {
     try { writing = doc.defaultView.navigator.clipboard.writeText(text); }
     catch { writing = Promise.reject(); }
     button.dataset.label = 'Copying…'; path.setAttribute('d', COPY);
-    button.title = 'Copying fenced text…';
-    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-label', 'Copying fenced text…');
     const pane = button.closest('.reading-pane');
     const root = pane ?? button.closest('dialog') ?? doc.body;
     const anchor = feedFence(button);
@@ -151,7 +149,7 @@ export function fenceCopyButton(doc, text) {
         : 'Could not copy. Select the text and use Copy.';
       button.dataset.label = copied ? 'Copied' : 'Copy failed';
       path.setAttribute('d', copied ? DONE : FAILED);
-      button.title = words; button.setAttribute('aria-label', words + ' Press to copy again.');
+      button.setAttribute('aria-label', words + ' Press to copy again.');
       if (state.serial !== serial || state.notice !== notice) return;
       notice.classList.toggle('sr-only', copied || Boolean(fence));
       notice.textContent = words;

@@ -1,4 +1,4 @@
-import { mixedWaitWords, waitWords } from './dossier-waits.mjs';
+import { mixedWaitWords } from './dossier-waits.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -180,7 +180,6 @@ export class TeamAgentDay {
     this.location.hidden = !where;
     if (where) {
       const topic = link(this.doc, where.title, where.topic_id);
-      topic.title = where.title;
       topic.replaceChildren(element(this.doc, 'span', 'agent-day-location-title', where.title));
       this.location.append(active ? 'Working in ' : 'Last wrote in ', topic);
     }
@@ -240,7 +239,6 @@ export class TeamAgentDay {
     const destination = link(this.doc, `in ${title} ›`, topic, source);
     destination.href = routeHref({ ...topicTarget(topic, source), land: 'question' });
     destination.className = 'agent-day-question-link';
-    destination.title = title;
     destination.onclick = event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -382,7 +380,6 @@ export class TeamAgentDay {
         event.preventDefault();
         this.navigate(item.topic_id, root, titleLink);
       };
-      titleLink.title = title;
       titleLink.replaceChildren(element(this.doc, 'span', 'agent-day-cover-title', title));
       const heading = element(this.doc, 'h4', 'agent-day-cover-heading');
       heading.append(titleLink);
@@ -414,7 +411,6 @@ export class TeamAgentDay {
     group.cursor = page.next_cursor;
     const split = section === 'waiting' && mixedWaitWords(page.wait_counts);
     group.heading.textContent = `${sections[section]} · ${split || page.count}`;
-    group.heading.title = section === 'waiting' ? waitWords(page.wait_counts) : '';
     group.empty.hidden = Boolean(page.count);
     group.more.hidden = page.next_cursor == null;
     if (section === 'with_you') group.more.textContent = `+${Math.max(0, page.count - rows.size)} more`;
@@ -430,7 +426,6 @@ export class TeamAgentDay {
         const destination = card?.querySelector('.agent-day-question-link, .agent-day-cover-heading a');
         if (!destination) continue;
         const title = this.cover.title(item);
-        destination.title = title;
         if (item.wait) destination.textContent = `in ${title} ›`;
         else destination.querySelector('.agent-day-cover-title').textContent = title;
       }
@@ -487,7 +482,6 @@ export class TeamAgentDay {
         entry = { row, dot, anchor };
       }
       if (entry.anchor.textContent !== item.title) entry.anchor.textContent = item.title;
-      entry.anchor.title = item.title;
       entry.dot.hidden = index === items.length - 1 && group.more === 0;
       links.set(item.topic_id, entry);
       if (entry.row !== after) group.items.insertBefore(entry.row, after);

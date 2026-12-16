@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { clock, spokenTime } from '../web/times.mjs';
 import { alsoWords, factParts, lastLine, leadWords, lightName, shortPieces, SOURCE, MAYBE } from '../web/outcome-light-words.mjs';
-import { LightPeek, paintAlsoWaiting, paintRowLight, paintStanding, paintStandingFailed, partsText } from '../web/outcome-light.mjs';
+import { paintAlsoWaiting, paintRowLight, paintStanding, paintStandingFailed, partsText } from '../web/outcome-light.mjs';
 
 const NOW = new Date(2026, 10, 6, 6, 47).getTime();
 clock.now = () => NOW;
@@ -238,8 +238,8 @@ test('"Where it stands" is two lines, the light with its name and time and the L
   assert.deepEqual(opened, [['t-notes', 'Speaker notes']]);
   // What the light is made of waits, closed, behind the ⓘ.
   assert.equal(more().hidden, true);
-  assert.deepEqual([info().tag, info().attributes['aria-label'], info().title, info().attributes['aria-controls'], info().attributes['aria-expanded']],
-    ['button', 'What this is made of', 'What this is made of', 'standing-more', 'false']);
+  assert.deepEqual([info().tag, info().attributes['aria-label'], info().getAttribute('title'), info().attributes['aria-controls'], info().attributes['aria-expanded']],
+    ['button', 'What this is made of', null, 'standing-more', 'false']);
   assert.equal(more().text, 'A question is waiting for your answer:Speaker notes — fable asked at 6:20 AMWork is going on too: 4 of the 15 items in Now were worked on in the last hour.' + SOURCE);
   assert.equal(host.all().some(node => node.className === 'retry'), false, 'nothing to try again');
   // The ⓘ opens it in place, and it stays open across the repaint on each commit.
@@ -354,141 +354,17 @@ test('"Also waiting on you" names other outcomes\' questions once, in the sideba
   assert.deepEqual(host.children, []);
 });
 
-test('the peek reads when it opens, touches its row, stays while the pointer is on either, and closes on leaving both, Escape or a scroll', async t => {
-  const page = dom(t, { width: 1440 });
-  const host = new Element('div'), reads = [];
-  host.hidden = true;
-  let answer = { light: light('quiet', { kind: 'since', ms: YESTERDAY_315 }), lead: { kind: 'topics_quiet' }, facts: [], also: [{ kind: 'may_be_stalled' }] };
-  const peek = new LightPeek({ host, read: async id => { reads.push(id); return answer; } });
-  host.offsetWidth = 300; host.offsetHeight = 120;
-  const row = new Element('a'), other = new Element('a');
-  row.box = { left: 0, right: 280, top: 100, bottom: 150 };
-  peek.attach(row, { id: 'w1', title: 'Handbook', light: answer.light });
-  peek.attach(other, { id: 'w2', title: 'Other', light: answer.light });
-  peek.attach(row, { id: 'w1', title: 'Handbook', light: answer.light });
-  assert.equal(row.listeners.mouseenter.length, 1, 'attached once, however often the row is painted');
-  assert.equal(host.hidden, true, 'no row hovered, no peek');
-  row.dispatch('mouseenter');
-  assert.equal(host.hidden, false);
-  assert.deepEqual([host.style.left, host.style.top], ['278px', '100px'], 'against the row\'s right edge, overlapping it by 2 px, top aligned');
-  await new Promise(setImmediate);
-  assert.deepEqual(reads, ['w1'], 'read once when it opens');
-  assert.equal(host.children[0].text, 'Quiet since yesterday at 3:15 PM');
-  assert.equal(host.children.length, 1, 'the card\'s first line and nothing more, with no Last line to say');
-  // From the row onto the peek, and back: still open.
-  row.dispatch('mouseleave', { relatedTarget: host.children[0] });
-  assert.equal(host.hidden, false);
-  host.dispatch('mouseleave', { relatedTarget: row });
-  assert.equal(host.hidden, false);
-  // A commit while it is open reads again; the peek says what the card says, the Last line in plain words.
-  answer = { ...answer, light: light('built', { kind: 'seen', ms: TODAY_640 }), lead: { kind: 'topics_work' },
-    facts: [{ kind: 'topic_work', topic_id: 't-rail', title: 'Side rail', title_truncated: true, by: 'fable', how: 'posted', ms: TODAY_640 }] };
-  await peek.refresh();
-  assert.deepEqual(reads, ['w1', 'w1']);
-  assert.deepEqual(host.children.map(node => node.text), ['Worked on at 6:40 AM', 'Last: fable in “Side rail…”']);
-  assert.equal(host.all().some(node => node.tag === 'a'), false, 'no link in the peek: the row is the way in');
-  assert.doesNotMatch(host.text, /This comes from|worked on in the last hour/, 'what the light is made of stays on the outcome\'s page');
-  // Leaving both closes it.
-  host.dispatch('mouseleave', { relatedTarget: null });
-  assert.equal(host.hidden, true);
-  await peek.refresh();
-  assert.deepEqual(reads, ['w1', 'w1'], 'a closed peek reads nothing');
-  // Escape, and a scroll, close it.
-  row.dispatch('mouseenter'); assert.equal(host.hidden, false);
-  page.fire('document:keydown', { key: 'Escape' }); assert.equal(host.hidden, true);
-  row.dispatch('mouseenter'); assert.equal(host.hidden, false);
-  page.fire('window:scroll'); assert.equal(host.hidden, true);
-  // Focus by keyboard opens it, blur closes it.
-  row.dispatch('focus'); assert.equal(host.hidden, false);
-  row.dispatch('blur'); assert.equal(host.hidden, true);
-});
-
-test('a row focused by keyboard keeps its peek as the rail scrolls it into view; a scroll that takes it out of view, or a scroll under a hovered row, closes it', t => {
-  const page = dom(t, { width: 1440 });
-  const host = new Element('div'), rail = new Element('nav');
-  host.hidden = true; host.offsetWidth = 300; host.offsetHeight = 120;
-  const peek = new LightPeek({ host, read: async () => ({ light: light('quiet', { kind: 'since', ms: null }), lead: { kind: 'no_topics' }, facts: [], also: [] }) });
-  const row = new Element('a');
-  rail.box = { left: 0, right: 280, top: 200, bottom: 600 };
-  row.box = { left: 0, right: 280, top: 650, bottom: 700 };
-  peek.attach(row, { id: 'w1', title: 'One', light: light('quiet', { kind: 'since', ms: null }) });
-  // Tab gives the row focus; the browser then scrolls the rail to show it.
-  document.activeElement = row; row.dispatch('focus');
-  assert.equal(host.hidden, false);
-  row.box = { left: 0, right: 280, top: 550, bottom: 600 };
-  page.fire('window:scroll', { target: rail });
-  assert.equal(host.hidden, false, 'the scroll that brings the focused row into view keeps its peek');
-  assert.deepEqual([host.style.left, host.style.top], ['278px', '550px'], 'and the peek follows the row');
-  // The reader scrolls the focused row out of the rail: the peek closes.
-  row.box = { left: 0, right: 280, top: 580, bottom: 630 };
-  page.fire('window:scroll', { target: rail });
-  assert.equal(host.hidden, true, 'a focused row scrolled out of view closes its peek');
-  // A row hovered and not focused: any scroll closes it.
-  document.activeElement = null; row.box = { left: 0, right: 280, top: 300, bottom: 350 };
-  row.dispatch('mouseenter'); assert.equal(host.hidden, false);
-  page.fire('window:scroll', { target: rail });
-  assert.equal(host.hidden, true, 'a scroll under a hovered row closes its peek');
-});
-
-test('the peek opens under its row where the window is too narrow (above it with no room below), a read that fails says to open the outcome, and an old answer never paints', async t => {
-  dom(t, { width: 500, height: 400 });
-  const host = new Element('div');
-  host.hidden = true; host.offsetWidth = 300; host.offsetHeight = 120;
-  let release;
-  const peek = new LightPeek({ host, read: () => new Promise((resolve, reject) => { release = { resolve, reject }; }) });
-  const row = new Element('a'), other = new Element('a');
-  row.box = { left: 10, right: 280, top: 100, bottom: 150 }; other.box = row.box;
-  peek.attach(row, { id: 'w1', title: 'One', light: light('quiet', { kind: 'since', ms: null }) });
-  peek.attach(other, { id: 'w2', title: 'Two', light: light('quiet', { kind: 'since', ms: null }) });
-  row.dispatch('mouseenter');
-  assert.deepEqual([host.style.left, host.style.top], ['10px', '148px'], 'under the row, overlapping its bottom edge');
-  // A row low in the window: no room below, so above it, overlapping its top edge, never over the row.
-  const low = new Element('a');
-  low.box = { left: 10, right: 280, top: 300, bottom: 350 };
-  peek.attach(low, { id: 'w3', title: 'Low', light: light('quiet', { kind: 'since', ms: null }) });
-  low.dispatch('mouseenter');
-  assert.deepEqual([host.style.left, host.style.top], ['10px', '182px'], 'above the row, overlapping its top edge');
-  row.dispatch('mouseenter');
-  const first = release;
-  other.dispatch('mouseenter');
-  first.resolve({ light: light('built', { kind: 'seen', ms: TODAY_640 }), lead: { kind: 'topics_work' }, facts: [], also: [] });
-  await new Promise(setImmediate);
-  assert.equal(host.children[0].text, 'Quiet', 'the first row\'s late answer does not paint the second row\'s peek');
-  release.reject(Error('offline'));
-  await new Promise(setImmediate);
-  assert.equal(host.children[0].text, 'Couldn’t check where it stands');
-  assert.equal(host.children.at(-1).text, 'Open the outcome to try again.');
-});
-
-test('on a phone there is no peek: the row\'s words are always there', t => {
-  dom(t, { hover: false });
-  const host = new Element('div'), reads = [];
-  host.hidden = true;
-  const peek = new LightPeek({ host, read: async id => reads.push(id) });
-  const row = new Element('a');
-  peek.attach(row, { id: 'w1', title: 'One', light: light('quiet', { kind: 'since', ms: null }) });
-  row.dispatch('mouseenter'); row.dispatch('focus');
-  assert.equal(host.hidden, true);
-  assert.deepEqual(reads, []);
-});
-
-test('the light sets no timer: the page reads it again on each commit, and spoken times follow the day through repaintTimes', async t => {
+test('the light sets no timer: the page reads it again on each commit, and spoken times follow the day through repaintTimes', t => {
   dom(t);
   const scheduled = [], real = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval };
   globalThis.setTimeout = (...args) => { scheduled.push('setTimeout'); return real.setTimeout(...args); };
   globalThis.setInterval = (...args) => { scheduled.push('setInterval'); return real.setInterval(...args); };
   t.after(() => Object.assign(globalThis, real));
-  const host = new Element('div'), row = new Element('a'), small = new Element('small'), panel = new Element('section'), line = new Element('p');
-  host.hidden = true; host.offsetWidth = 100; host.offsetHeight = 50; row.box = { left: 0, right: 100, top: 0, bottom: 20 };
+  const small = new Element('small'), panel = new Element('section'), line = new Element('p');
   const answer = { light: light('built', { kind: 'seen', ms: TODAY_640 }), lead: { kind: 'topics_work' }, facts: [{ kind: 'topic_work', topic_id: 't', title: 'T', by: 'fable', how: 'posted', ms: TODAY_640 }], also: [] };
-  const peek = new LightPeek({ host, read: async () => answer });
-  peek.attach(row, { id: 'w1', title: 'One', light: answer.light });
-  row.dispatch('mouseenter');
-  await peek.refresh();
   paintRowLight(small, answer.light);
   paintStanding(panel, answer, { open() {}, retry() {} });
   paintAlsoWaiting(line, [{ id: 'w2', title: 'Two', title_truncated: false, light: light('waiting', { kind: 'asks', count: 1 }) }], 'w1', () => {});
-  peek.hide();
   assert.deepEqual(scheduled, []);
   const source = readFileSync(new URL('../web/outcome-light.mjs', import.meta.url), 'utf8') + readFileSync(new URL('../web/outcome-light-words.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame/);
@@ -560,7 +436,7 @@ test('archived and completed say the act and its day, who did it, and a lead wit
   const button = host.all().find(node => node.dataset.hold === 'bring-back');
   assert.deepEqual([button.tag, button.getAttribute('type'), button.getAttribute('aria-label'), button.getAttribute('title'), button.getAttribute('class')],
     ['button', 'button', 'Bring back this outcome: it returns to your outcomes with the topics archiving took',
-      'Bring back this outcome: it returns to your outcomes with the topics archiving took', 'link-button end-word']);
+      null, 'link-button end-word']);
   button.onclick();
   assert.equal(pressed, 1);
   assert.equal(button.textContent, 'Bringing back…');

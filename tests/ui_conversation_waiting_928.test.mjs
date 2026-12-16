@@ -21,14 +21,14 @@ const ask = (actor_id, message_id, excerpt) => ({ actor_id, message_id, by: 'ask
 const conversation = { id: 'conversation', kind: 'conversation', state: 'waiting', state_note: '', waiting_on: [],
   asks: [ask('agent', 'q-agent', 'Which build should ship?')] };
 
-test('928 both pill hovers name the actual question; ordinary hand-set workflow keeps its note', t => {
+test('928 both pill descriptions name the actual question; ordinary hand-set workflow keeps its note', t => {
   dom(t);
   const row = new Element('a'); paintState(row, conversation, 'owner');
-  assert.match(row.children[0].title, /Which build should ship\?/);
+  assert.match(row.children[0].attributes['aria-description'], /Which build should ship\?/);
   const subtitle = new Element('p'); paintSubtitle(subtitle, conversation, 'owner');
-  assert.match(subtitle.children[0].title, /Which build should ship\?/);
+  assert.match(subtitle.children[0].attributes['aria-description'], /Which build should ship\?/);
   const manual = new Element('a'); paintState(manual, { state: 'waiting', waiting_on: ['agent'], state_note: 'Need a date' }, 'owner');
-  assert.equal(manual.children[0].title, 'Waiting on agent · Need a date');
+  assert.equal(manual.children[0].attributes['aria-description'], 'Waiting on agent · Need a date');
 });
 
 test('928 Conversation pill reaches a real question for a reader who was not asked, preferring their own ask', () => {
@@ -51,8 +51,8 @@ test('928 header pill is a real question link, and a settled Conversation leaves
   assert.equal(subtitle.children.length, 0); assert.equal(subtitle.hidden, true);
 });
 
-test('928 a withheld question never supplies hover words', t => {
+test('928 a withheld question never adds its words', t => {
   dom(t);
   const row = new Element('a'); paintState(row, { ...conversation, asks: [{ ...conversation.asks[0], withheld: true, excerpt: 'held words' }] }, 'owner');
-  assert.doesNotMatch(row.children[0].title, /held words/);
+  assert.doesNotMatch(row.children[0].attributes['aria-description'], /held words/);
 });
