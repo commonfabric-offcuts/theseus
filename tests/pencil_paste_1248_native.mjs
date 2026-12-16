@@ -62,7 +62,14 @@ try {
         await source.blur();
       };
       const open = async () => {
-        await page.keyboard.press(kind === 'message' ? 'Alt+KeyM' : 'Alt+KeyC');
+        if (kind === 'message') {
+          const outcome = page.locator('#rail .ol-outcome[data-workspace-id="w1"]');
+          const topicLink = outcome.locator(`a[data-topic-id="${topic}"]:visible`).first();
+          if (!await topicLink.isVisible()) await outcome.locator(':scope > .ol-row > .ol-name').press('ArrowRight');
+          await topicLink.press('Meta+Enter');
+        } else {
+          await page.keyboard.press('Alt+KeyC');
+        }
         await page.waitForFunction(kind => document.querySelector('#new-message-sheet').open &&
           document.querySelector('#inline-composer').dataset.kind === kind &&
           document.activeElement?.id === 'inline-writing-body', kind);
@@ -134,6 +141,8 @@ try {
       await open();
       assert.equal(await field.inputValue(), typed.value, 'closing and reopening keeps the full draft');
       if (kind === 'conversation') {
+        // Keyboard focus can arrive before the reopened Conversation has a destination.
+        await page.locator('#inline-send:enabled').waitFor();
         const sent = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
           response.request().postDataJSON()?.kind === 'message.post');
         await field.press('Meta+Enter');
