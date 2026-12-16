@@ -27,41 +27,32 @@ export class WikiNotesTab {
     this.abort = new AbortController();
     this.passages = new WeakMap();
     this.facts = [];
-    this.meta = this.node('p', 'wiki-notes-meta');
-    this.editor = this.node('div', 'deck-page wiki-notes-editor');
+    this.meta = this.node('p', 'wiki-notes-meta', 'Notebook page');
+    this.editor = this.node('div', 'wiki-notes-editor');
     this.status = this.node('p', 'knowledge-status');
     this.status.setAttribute('role', 'status');
     this.offer = this.button('✦ Offer records', () => this.showOffers());
     this.offer.hidden = true;
     this.taskOffer = this.button('', () => this.showOffers(true));
     this.taskOffer.hidden = true;
+    this.found = this.node('section', 'wiki-notes-found');
+    this.found.append(this.node('h3', 'knowledge-small-caps', 'Found in these notes'), this.offer, this.taskOffer);
     this.moreMarks = this.button('More recorded lines', () => this.moreRecorded());
     this.moreMarks.hidden = true;
     this.savedMarks = this.node('div', 'wiki-notes-saved');
     this.intro = this.node('p', 'wiki-notes-intro');
     this.setKeeperName(keeperName);
     this.intro.hidden = true;
-    this.strip = this.button('Drop or paste images, links and files · they upload', () => this.note?.addImage.click());
-    this.strip.classList.add('wiki-notes-drop');
-    this.strip.hidden = true;
-    this.strip.addEventListener('dragover', event => {
-      if (!this.note?.readOnly) event.preventDefault();
-    });
-    this.strip.addEventListener('drop', event => {
-      event.preventDefault();
-      this.addDrop(event.dataTransfer);
-    });
-    this.strip.addEventListener('paste', event => {
-      event.preventDefault();
-      this.addDrop(event.clipboardData);
-    });
+    this.returnButton = this.button('Show Notebook here', () => this.showNotebook());
+    this.returnButton.hidden = true;
     this.placed = this.node('section', 'wiki-notes-placed');
     this.placed.hidden = true;
     this.placed.append(this.node('h3', 'knowledge-small-caps', 'Facts in Notes'));
     this.placedList = this.node('div', 'wiki-notes-placed-list');
     this.placed.append(this.placedList);
-    host.replaceChildren(this.meta, this.intro, this.offer, this.taskOffer, this.strip, this.status, this.editor, this.moreMarks,
-      this.savedMarks, this.placed);
+    // Loading records below the sheet must leave its controls under the pointer.
+    host.replaceChildren(this.meta, this.returnButton, this.editor, this.status, this.intro, this.found,
+      this.moreMarks, this.savedMarks, this.placed);
     if (createLinks) this.meta.after(createLinks);
     this.mentions = new WikiNoteMentions({
       host, page, read, active: () => this.active(), source: () => this.source,
@@ -104,35 +95,68 @@ export class WikiNotesTab {
       return;
     }
     if (!this.page.notes_page_id) {
-      this.meta.textContent = 'Notebook page';
       this.status.replaceChildren(this.button('Start Notes', () => this.startNotes()));
       return;
     }
     this.status.textContent = 'Opening Notes…';
-    const { api, bootstrap } = this.writing;
-    this.note = new WikiNotesEditor({
-      host: this.editor, doc: this.doc, item: this.page.notes_page_id, api, bootstrap,
-      header: { eyebrow: this.node('span', ''), title: this.node('span', ''), description: this.node('span', '') },
-      read: this.read,
-      send: (kind, target, args, expected, operation_id) => api.command(
-        this.writing.envelope({ kind, target, args, expected, operation_id })),
-      place: async () => ({ href: '', title: '' }), askIn: async () => null,
-      idSuffix: '-wiki-notes', shortKeys: true, mode: 'cards', attachFiles: true,
-      mentionMembers: () => this.mentions.members(),
-      viewPreference: { get: () => 'cards', set: () => {} },
-      passages: { bind: (entry, state) => {
+    const { api, bootstrap, notebookSheet } = this.writing;
+    this.notebook = notebookSheet(this.page.notes_page_id, this.editor, {
+      current: () => this.active(), opener: this.returnButton,
+      onMove: () => { this.returnButton.hidden = false; },
+      make: (item, host, header) => {
+        const note = new WikiNotesEditor({
+          ...this.notebook.options, host, header, item, api, bootstrap, read: this.read,
+          wikiPageId: this.page.id, wikiEnvelope: this.writing.envelope,
+          send: (kind, target, args, expected, operation_id) => api.command(
+            this.writing.envelope({ kind, target, args, expected, operation_id })),
+          idSuffix: `-wiki-notes-${item}`, shortKeys: true, keyTooltips: false, attachFiles: true,
+        });
+        this.bindNote(note);
+        return note;
+      },
+      prepareAdopt: note => {
+        if (!(note instanceof WikiNotesEditor) || note.wikiPageId !== this.page.id) return false;
+        this.bindNote(note);
+        return true;
+      },
+    });
+    await this.showNotebook();
+  }
+
+  bindNote(note) {
+    note.mentionMembers = () => this.mentions.members();
+    note.noteChanged = () => this.paintNote();
+    note.notePaused = async result => {
+      if (!this.active()) return;
+      // A lost receipt can still have published the mention.
+      await this.mentions.load();
+      if (result?.mentions_limited && this.active()) this.mentions.limited();
+    };
+    const shared = this.notebook.options.passages;
+    note.passages = {
+      bind: (entry, state) => {
+        shared.bind(entry, state);
         this.passages.set(entry, state);
         this.paintSoon();
-      } },
-      revisionShown: () => this.paintNote(),
-    });
-    this.note.inNotebookSheet = true;
-    await this.update(null, true);
-    if (!this.active() || !this.note.source || this.note.source.body.trim() || this.note.readOnly) return;
-    // An empty page opens ready to write, without taking the keyboard from its tab.
-    const focused = this.doc.activeElement;
-    this.note.switchView('text');
-    if (focused && focused !== this.doc.body && focused.isConnected) focused.focus({ preventScroll: true });
+      },
+      openEditor: (...args) => shared.openEditor(...args),
+    };
+  }
+
+  async showNotebook() {
+    this.returnButton.disabled = true;
+    try {
+      const note = await this.notebook.show();
+      if (!note || !this.active()) return;
+      this.note = note;
+      this.returnButton.hidden = true;
+      await this.update(null, true);
+      if (this.active()) this.notebook.ready(note);
+    } catch (error) {
+      if (this.active()) this.status.textContent = error.message;
+    } finally {
+      this.returnButton.disabled = false;
+    }
   }
 
   async startNotes() {
@@ -164,7 +188,8 @@ export class WikiNotesTab {
     const current = () => this.active() && this.epoch === epoch;
     const view = read ?? this.read;
     try {
-      const [loaded, offers, facts] = await Promise.all([this.note.load(), ...this.readRecords(view)]);
+      const loadedHere = this.notebook.owns(this.note) ? this.note.load() : true;
+      const [loaded, offers, facts] = await Promise.all([loadedHere, ...this.readRecords(view)]);
       if (!current()) return;
       if (!loaded) throw Error('Notes could not be confirmed.');
       this.showRecords(offers, facts);
@@ -276,32 +301,6 @@ export class WikiNotesTab {
     }
   }
 
-  addDrop(data) {
-    const note = this.note;
-    if (!note?.images || note.readOnly || note.writing.reading) return;
-    const files = [...(data?.files ?? [])];
-    if (files.length) {
-      void this.addFiles(note, files);
-      return;
-    }
-    let url;
-    try { url = new URL(data.getData('text/uri-list').split(/\r?\n/).find(line => line && !line.startsWith('#')) || data.getData('text/plain')); }
-    catch { return; }
-    if (!['http:', 'https:'].includes(url.protocol)) return;
-    note.switchView('text');
-    note.text.focus();
-    const target = url.href.replaceAll('(', '%28').replaceAll(')', '%29');
-    note.text.setRangeText(`[${url.hostname}](${target})`, note.text.selectionStart, note.text.selectionEnd, 'end');
-    note.text.dispatchEvent(new this.doc.defaultView.Event('input', { bubbles: true }));
-  }
-
-  async addFiles(note, files) {
-    for (const file of files) {
-      if (!this.active() || note.readOnly) return;
-      await note.captureImage(file);
-    }
-  }
-
   // The saved Notes. In Text, the page keeps the source it opened with until its view changes.
   get source() { return this.note?.writing?.base?.source ?? this.note?.source; }
 
@@ -322,7 +321,6 @@ export class WikiNotesTab {
     if (this.seenRevision !== revision) {
       const ownEdit = this.seenRevision && this.seenBody !== source.body && note.writing.base?.own &&
         !source.draft && this.writing.bootstrap.actor_kind === 'human';
-      if (ownEdit) this.afterTyping(revision);
       this.seenRevision = revision;
       this.seenBody = source.body;
       if (this.noteRevision != null && revision !== this.noteRevision) this.readAgain(revision, !ownEdit);
@@ -334,7 +332,6 @@ export class WikiNotesTab {
       : ` · edited ${new Date(edited).toLocaleString()}`;
     const label = `Notebook page · ${textCount(revision, 'revision')}${when}`;
     if (this.meta.textContent !== label) this.meta.textContent = label;
-    this.strip.hidden = note.readOnly || note.writing.reading;
     if (source.body.trim()) this.intro.hidden = true;
     this.mentions.paint();
     this.paintMarks();
@@ -354,26 +351,6 @@ export class WikiNotesTab {
       } catch { /* The next Wiki refresh asks again. */ }
       if (readMentions && this.active() && this.source?.source_ref.revision === revision) {
         await this.mentions.load();
-      }
-    }, 1200);
-  }
-
-  afterTyping(revision) {
-    const win = this.doc.defaultView;
-    win.clearTimeout(this.pauseTimer);
-    this.pauseTimer = win.setTimeout(async () => {
-      const note = this.note.writing;
-      if (!this.active() || note.closed || note.dirty || note.pending || note.base.revision !== revision) return;
-      const request = this.writing.envelope({
-        operation_id: win.crypto.randomUUID(), kind: 'knowledge.page_notes_pause',
-        target: { page_id: this.page.id }, expected: { item_revision: revision }, args: {},
-      });
-      const result = await wikiReceipt(command => this.writing.api.command(command), request).catch(() => null);
-      if (!this.active() || this.source?.source_ref.revision !== revision) return;
-      // A lost receipt can still have published the mention.
-      await this.mentions.load();
-      if (result?.mentions_limited && this.active() && this.source?.source_ref.revision === revision) {
-        this.mentions.limited();
       }
     }, 1200);
   }
@@ -399,13 +376,13 @@ export class WikiNotesTab {
   }
 
   rangeAt(start, end) {
-    const source = this.note?.source;
+    const { source } = this;
     if (!source || this.note.mode !== 'cards') return null;
     const words = source.body.slice(start, end);
     const candidates = [this.note.opening, ...this.note.list.querySelectorAll('.deck-card')];
     for (const node of candidates) {
       const state = this.passages.get(node), text = drawnText(node);
-      if (!state?.current() || !text || start < state.bounds.start || end > state.bounds.end) continue;
+      if (state?.source !== source || !state.current() || !text || start < state.bounds.start || end > state.bounds.end) continue;
       for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
         const excerpt = { text: words, start: at, end: at + words.length };
         if (notebookSourceSpan(source.body, text, excerpt, state.bounds).start === start) {
@@ -482,9 +459,8 @@ export class WikiNotesTab {
     this.stopMentionChanges?.();
     this.sheet?.close();
     this.mentions.dispose();
-    this.note?.close();
+    this.notebook?.dispose();
     this.clearHighlight();
-    this.doc.defaultView.clearTimeout(this.pauseTimer);
     this.doc.defaultView.clearTimeout(this.readTimer);
     this.doc.defaultView.CSS?.highlights?.delete(recorded);
   }
