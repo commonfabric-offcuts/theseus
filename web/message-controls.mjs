@@ -8,7 +8,11 @@ export function inlineStops(card) {
   for (const node of card.querySelectorAll('a[href],button,[tabindex],.feed-fence-anchor')) {
     if (!node.getClientRects().length) continue;
     const external = feedControl(node);
-    if (external) stops.push(external);
+    if (external) {
+      if (external.dataset.linkedCode !== undefined &&
+          card.ownerDocument?.defaultView?.matchMedia?.('(hover:none),(pointer:coarse)')?.matches) continue;
+      stops.push(external);
+    }
     else if (node.tabIndex >= 0 && !node.disabled) stops.push(node);
   }
   return stops;

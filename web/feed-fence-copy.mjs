@@ -24,8 +24,25 @@ export function feedCopyBounds(anchor, control) {
   const win = anchor.ownerDocument.defaultView;
   const style = win.getComputedStyle(control);
   const width = parseFloat(style.width), height = parseFloat(style.height);
-  const left = style.direction === 'rtl' ? rect.left : rect.right - width;
-  const top = inline ? rect.top + (rect.height - height) / 2 : rect.top;
+  const rtl = style.direction === 'rtl';
+  let left = rtl ? rect.left : rect.right - width;
+  let top = inline ? rect.top + (rect.height - height) / 2 : rect.top;
+  if (control.dataset.linkedCode !== undefined) {
+    // Leave the whole chip available to open its link, including short labels.
+    const beside = rtl ? rect.left - width : rect.right;
+    const edge = anchor.closest('.message-card, .reading-pane article, .deck-card, .wiki-notes-editor, .formatted')?.getBoundingClientRect();
+    if (!edge) left = beside;
+    else {
+      const preview = anchor.closest('.message-preview');
+      const clip = preview && win.getComputedStyle(preview).overflowY === 'hidden' ? preview.getBoundingClientRect() : edge;
+      const first = Math.max(edge.top, clip.top), last = Math.min(edge.bottom, clip.bottom);
+      if (beside >= edge.left && beside + width <= edge.right) {
+        left = beside;
+        if (last - first >= height) top = Math.max(first, Math.min(top, last - height));
+      } else if (rect.top - height >= first) top = rect.top - height;
+      else if (rect.bottom + height <= last) top = rect.bottom;
+    }
+  }
   return { left, top, right: left + width, bottom: top + height };
 }
 
@@ -86,6 +103,7 @@ export function mountFeedFences(host) {
     const anchor = event.target.closest?.('.feed-fence-anchor') ?? fences.get(event.target.closest?.('.feed-fence-copy'));
     if (!anchor) return;
     const control = controls.get(anchor);
+    if (on && event.pointerType === 'touch' && control.dataset.linkedCode !== undefined) return;
     if (!on && (anchor.contains(event.relatedTarget) || control.contains(event.relatedTarget))) return;
     control.toggleAttribute('data-hover', on);
   }

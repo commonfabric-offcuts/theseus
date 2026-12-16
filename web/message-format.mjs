@@ -17,7 +17,7 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
 import { addressAt, addressStarts, lastWords, linkNode, topicAt, topicStarts, wordNodes, writtenLink } from './links.mjs';
-import { deferFencePaint, fenceCopyButton, wireInlineCode } from './fence-copy.mjs';
+import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
 import { interactiveHTML } from './interactive-html.mjs';
@@ -1247,22 +1247,22 @@ export function wireCodeWords(host, { doc = host.ownerDocument, editable = false
       if (child.nodeType !== 1) continue;
       const span = SOURCE.get(child);
       if ((span || linked) && child.classList.contains('md-code')) {
-        // Let a drag from a read-only linked chip select words instead of
-        // starting the anchor's native drag operation.
-        if (linked && !editable) linked.anchor.draggable = false;
-        const button = wireInlineCode(doc, child, { editable, external });
-        if (button && linked) linked.buttons.push(button);
+        const button = wireInlineCode(doc, child, { editable, external, linked: Boolean(linked) });
+        if (button && linked) linked.push({ code: child, button });
         else if (button) child.append(placed(button, { start: span.end, end: span.end }));
       } else if (span?.link && child.tagName === 'A') {
         // Named labels borrow the link's source range. Keep their controls
         // outside the anchor so selection and link activation stay separate.
         const buttons = [];
-        visit(child, { anchor: child, buttons });
+        visit(child, buttons);
         if (buttons.length) {
           const controls = doc.createElement('span');
           controls.className = 'linked-code-controls';
           const edge = { start: span.end, end: span.end };
-          controls.append(...buttons.map(button => placed(button, edge)));
+          for (const { code, button } of buttons) {
+            controls.append(placed(button, edge));
+            placeLinkedCopy(controls, code, button);
+          }
           child.after(placed(controls, edge));
         }
       } else {

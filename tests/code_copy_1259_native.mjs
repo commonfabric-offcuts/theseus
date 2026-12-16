@@ -196,36 +196,27 @@ async function verifyEditing(p, host, words, field, body, screenshot) {
     'caret is inside the clicked code: ' + JSON.stringify({ caret, value }));
 }
 
-async function verifyLinkedCode(p, host, editable) {
+async function verifyLinkedCode(p, host) {
   const link = host.getByRole('link', { name: linkedCode, exact: true });
   const code = link.locator('code.md-code');
   await code.waitFor();
   assert.equal(await link.locator('button').count(), 0, 'Copy is outside the anchor');
   assert.equal(new URL(await link.getAttribute('href'), origin).searchParams.get('topic'), 't1');
-  if (editable) {
-    const id = await code.getAttribute('id');
-    if (!p.phone) await code.hover();
-    const button = id ? p.locator('button[aria-controls="' + id + '"]') :
-      link.locator('xpath=following-sibling::*[1]').getByRole('button', { name: 'Copy' });
-    await copy(p, button, linkedCode);
-    assert.equal(await p.locator('.message-edit-in-card textarea:visible, .deck-editor:visible').count(), 0, 'Copy leaves editing closed');
-  } else {
-    const url = p.url();
-    await copy(p, code, linkedCode, { position: await textPoint(code) });
-    assert.equal(p.url(), url, 'pressing the code leaves the link closed');
-    if (!p.phone) {
-      const box = await code.boundingBox();
-      const writes = await p.evaluate(() => window.writes.length);
-      await p.mouse.move(box.x + 7, box.y + box.height / 2);
-      await p.mouse.down();
-      await p.mouse.move(box.x + box.width - 7, box.y + box.height / 2, { steps: 8 });
-      await p.mouse.up();
-      assert.ok((await p.evaluate(() => getSelection().toString())).length > 2, 'drag selects linked code');
-      assert.equal(await p.evaluate(() => window.writes.length), writes, 'drag leaves the clipboard alone');
-      assert.equal(p.url(), url, 'drag leaves the link closed');
-      await p.evaluate(() => getSelection().removeAllRanges());
-    }
+  const id = await code.getAttribute('id');
+  const button = id ? p.locator('button[aria-controls="' + id + '"]') :
+    link.locator('xpath=following-sibling::*[1]').locator('button.inline-code-copy');
+  if (p.phone) {
+    assert.equal(await button.isVisible(), false, 'a phone keeps the linked chip for navigation');
+    return;
   }
+  const layout = () => code.evaluate(element => [element.offsetWidth, element.parentElement.offsetWidth]);
+  const before = await layout(), url = p.url();
+  await code.hover({ position: await textPoint(code) });
+  await copy(p, button, linkedCode);
+  await copy(p, button, linkedCode, undefined, true);
+  assert.deepEqual(await layout(), before, 'the Copy overlay does not move the words');
+  assert.equal(p.url(), url, 'Copy leaves the link closed');
+  assert.equal(await p.locator('.message-edit-in-card textarea:visible, .deck-editor:visible').count(), 0, 'Copy leaves editing closed');
 }
 
 try {
@@ -276,11 +267,15 @@ try {
       const notebook = await open(context, '/?cards=code-copy-notebook');
       const notebookCard = notebook.locator('.deck-card:not(.deck-writing)').first();
       await verifyFences(notebook, notebookCard);
-      await verifyLinkedCode(notebook, notebookCard, true);
+      await verifyLinkedCode(notebook, notebookCard);
       const twoCodeLink = notebookCard.getByRole('link', { name: 'npm test and npm lint', exact: true });
-      const twoControls = twoCodeLink.locator('xpath=following-sibling::*[1]').getByRole('button', { name: 'Copy' });
-      await copy(notebook, twoControls.first(), 'npm test', undefined, !notebook.phone);
-      await copy(notebook, twoControls.last(), 'npm lint', undefined, !notebook.phone);
+      const twoControls = twoCodeLink.locator('xpath=following-sibling::*[1]').locator('button.inline-code-copy');
+      assert.equal(await twoControls.count(), 2);
+      if (notebook.phone) assert.ok(await twoControls.evaluateAll(buttons => buttons.every(button => getComputedStyle(button).display === 'none')));
+      else {
+        await copy(notebook, twoControls.first(), 'npm test', undefined, true);
+        await copy(notebook, twoControls.last(), 'npm lint', undefined, true);
+      }
       await verifyEditing(notebook, notebookCard, script, notebook.locator('.deck-editor'));
       assert.deepEqual(notebook.errors, []);
       await notebook.close();
@@ -305,25 +300,28 @@ try {
         const fixture = editable ? fixtures['linked-own'] : fixtures.linked;
         const page = await open(context, '/?topic=' + fixture.topic);
         const card = cardOf(page, fixture);
-        await verifyLinkedCode(page, card, editable);
-        if (!editable && !page.phone) {
-          await card.getByRole('link', { name: linkedCode, exact: true }).focus();
-          await page.keyboard.press('Enter');
-        } else {
-          const textLink = card.getByRole('link', { name: 'Run npm test now' });
-          const box = await textLink.boundingBox();
-          await gesture(textLink, page.phone, { position: { x: 5, y: box.height / 2 } });
-        }
+        await verifyLinkedCode(page, card);
+        const writes = await page.evaluate(() => window.writes.length);
+        const codeOnlyLink = card.getByRole('link', { name: linkedCode, exact: true }).locator('code');
+        await gesture(codeOnlyLink, page.phone, { position: await textPoint(codeOnlyLink) });
         await page.waitForURL(url => url.searchParams.get('topic') === 't1');
+        assert.equal(await page.evaluate(() => window.writes.length), writes, 'link activation leaves the clipboard alone');
         assert.deepEqual(page.errors, []);
         await page.close();
       }
       const linked = fixtures.linked, linkedReader = await open(context, '/?topic=' + linked.topic + '&message=' + linked.id);
       const linkedSource = linkedReader.locator('#source-body');
-      await verifyLinkedCode(linkedReader, linkedSource, false);
+      await verifyLinkedCode(linkedReader, linkedSource);
       const readOnlyButtons = linkedSource.locator('.linked-code-controls > .inline-code-copy');
+      await readOnlyButtons.first().evaluate(button => button.blur());
+      await linkedReader.mouse.move(0, 0);
       assert.equal(await readOnlyButtons.first().evaluate(button => getComputedStyle(button).opacity), '0');
       assert.equal(await readOnlyButtons.first().evaluate(button => button.parentElement.getBoundingClientRect().width), 0);
+      if (!linkedReader.phone) {
+        await linkedSource.getByRole('link', { name: linkedCode, exact: true }).focus();
+        await linkedReader.keyboard.press('Enter');
+        await linkedReader.waitForURL(url => url.searchParams.get('topic') === 't1');
+      }
       assert.deepEqual(linkedReader.errors, []);
       await linkedReader.close();
       results.push({ width, look, passed: true });

@@ -1,4 +1,4 @@
-import { feedFence, pairFeedFence } from './feed-fence-copy.mjs';
+import { feedCopyBounds, feedFence, pairFeedFence } from './feed-fence-copy.mjs';
 // Reading controls have no DOM text: native selection, Reader quotations and
 // Notebook click-to-edit mapping must see only the author's words.
 import { listen, shell } from './in-place-navigation.mjs';
@@ -8,14 +8,6 @@ const documents = new WeakMap();
 const COPY = 'M8 8h12v12H8z M16 8V4H4v12h4';
 const DONE = 'M5 12l4 4L19 6';
 const FAILED = 'M12 4v10 M12 18v2';
-
-function chipCaret(doc, code, { clientX, clientY }) {
-  const caret = doc.caretPositionFromPoint?.(clientX, clientY);
-  const range = caret ? null : doc.caretRangeFromPoint?.(clientX, clientY);
-  const node = caret?.offsetNode ?? range?.startContainer;
-  const offset = caret?.offset ?? range?.startOffset;
-  return node?.nodeType === 3 && code.contains(node) ? { node, offset } : null;
-}
 
 function stateOf(doc) {
   let state = documents.get(doc);
@@ -60,12 +52,8 @@ function stateOf(doc) {
     state.dismissAfterTouch = null;
     const button = event.target.closest?.('.fence-copy, .inline-code-copy');
     const code = !button && event.target.closest?.('.inline-code-click');
-    if (event.isPrimary) {
-      const linkedMouse = event.pointerType === 'mouse' && code && code.closest('a[href]') &&
-        !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-      state.inlinePress = code && event.button === 0 ? { code, id: event.pointerId, x: event.clientX, y: event.clientY,
-        dragged: false, anchor: linkedMouse ? chipCaret(doc, code, event) : null } : null;
-    }
+    if (event.isPrimary) state.inlinePress = code && event.button === 0
+      ? { code, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
     // Removing an inline message here would move the words under a finger
     // before the browser selects them on a long press.
     if (!button && !state.feedbackFence?.contains(event.target)) {
@@ -82,16 +70,7 @@ function stateOf(doc) {
   }, true);
   const inlineTravel = event => {
     const press = state.inlinePress;
-    if (!press || press.id !== event.pointerId || Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 4) return;
-    press.dragged = true;
-    // WebKit may leave a drag from inside an active link unselected.
-    if (!press.anchor?.node.isConnected || event.buttons !== 1) return;
-    const selection = doc.getSelection();
-    if (!selection?.setBaseAndExtent || (!selection.isCollapsed && !press.selecting)) return;
-    const focus = chipCaret(doc, press.code, event);
-    if (!focus) return;
-    press.selecting = true;
-    selection.setBaseAndExtent(press.anchor.node, press.anchor.offset, focus.node, focus.offset);
+    if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press.dragged = true;
   };
   add(doc, 'pointermove', inlineTravel, { capture: true, passive: true });
   add(doc, 'pointerup', event => {
@@ -238,7 +217,7 @@ export function fenceCopyButton(doc, text) {
   return button;
 }
 
-export function wireInlineCode(doc, code, { editable, external }) {
+export function wireInlineCode(doc, code, { editable, external, linked }) {
   const text = code.textContent;
   if (!text) return;
   const state = stateOf(doc);
@@ -266,20 +245,28 @@ export function wireInlineCode(doc, code, { editable, external }) {
       }
     });
   };
-  if (!editable) {
+  if (!editable && !linked) {
     code.classList.add('inline-code-click');
     code.addEventListener('click', event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const press = state.inlinePress;
+      if ((press?.code === code && press.dragged) || doc.getSelection()?.isCollapsed === false) {
+        event.stopPropagation();
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
-      if ((press?.code === code && press.dragged) || doc.getSelection()?.isCollapsed === false) return;
       copy();
     });
   }
   const { button } = copyButton(doc, 'inline-code-copy');
-  code.classList.toggle('inline-code-editable', editable);
-  if (editable) button.dataset.editable = '';
+  if (linked) {
+    code.classList.add('inline-code-linked');
+    button.dataset.linkedCode = '';
+  } else if (editable) {
+    code.classList.add('inline-code-editable');
+    button.dataset.editable = '';
+  }
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
@@ -287,4 +274,27 @@ export function wireInlineCode(doc, code, { editable, external }) {
   });
   if (external) pairFeedFence(code, button);
   else return button;
+}
+
+export function placeLinkedCopy(group, code, button) {
+  const position = () => {
+    const bounds = feedCopyBounds(code, button);
+    if (!bounds) return;
+    const origin = group.getBoundingClientRect();
+    button.style.left = bounds.left - origin.left + 'px';
+    button.style.top = bounds.top - origin.top + 'px';
+  };
+  const show = event => {
+    if (event.pointerType === 'touch') return;
+    position();
+    button.dataset.hover = '';
+  };
+  const leave = event => {
+    if (!code.contains(event.relatedTarget) && !button.contains(event.relatedTarget)) delete button.dataset.hover;
+  };
+  for (const target of [code, button]) {
+    target.addEventListener('pointerenter', show);
+    target.addEventListener('pointerleave', leave);
+  }
+  button.addEventListener('focus', position);
 }
