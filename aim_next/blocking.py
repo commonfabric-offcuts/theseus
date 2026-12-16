@@ -182,10 +182,16 @@ class Blocking:
             "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK + (" AND b.workspace_id=?" if workspace_id is not None else ""),
             (actor,) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
         from .dossier_feed import VisibleWaitDossiers
+        from .unfollow import Routes
 
+        # Global attention omits covered Asks before taking the first five.
+        # A direct outcome light still describes all of its own blockers.
+        routes = Routes(db, actor) if rows and workspace_id is None else None
         visibility = VisibleWaitDossiers(db, actor)
         found = []
         for row in sorted(rows, key=lambda row: order(row["kind"], row)):
+            if routes is not None and not routes.shows(row["workspace_id"], row["author_id"], True):
+                continue
             topic = {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}
             if not self._ask_waits(db, topic, row, actor) or not visibility.includes(row["topic_id"], row["id"]):
                 continue

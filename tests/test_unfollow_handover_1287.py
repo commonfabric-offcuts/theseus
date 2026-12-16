@@ -5,6 +5,7 @@ import sqlite3
 from unittest.mock import patch
 
 import test_blocking_asks
+import test_wiki_data_subjects_1001
 from aim_next import message_edit, owner_signal
 from reader_fixture import ReaderCase
 
@@ -231,11 +232,40 @@ class UnfollowHandover(ReaderCase):
 
 class UnfollowBlocking(test_blocking_asks.BlockingCase):
     def test_global_blockers_follow_the_same_author_exception(self):
-        piece = self.committed(self.start())["piece_id"]
-        held = self.asked(blocks={"kind": "piece", "ref": piece})
+        self.topic("t2")
+        piece = self.committed(self.start(topic="t2"))["piece_id"]
+        held = self.asked(topic="t2", blocks={"kind": "piece", "ref": piece},
+                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                              "actor_id": "owner", "text": "Shall I restart it?", "options": [],
+                              "default": None, "reason": "A question about this piece."}]})
         self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
                                     {"workspace_id": "w1"}, {"unfollow_revision": 0}))
         self.assertEqual([x["message_id"] for x in self.store.view("owner", "attention", {})["blocking"]], [held])
         self.committed(self.command("outcome.unfollow_set", {"unfollowed": True, "stand_in": "agent-b"},
                                     {"workspace_id": "w1"}, {"unfollow_revision": 1}))
         self.assertEqual(self.store.view("owner", "attention", {})["blocking"], [])
+
+
+class UnfollowAnswers(ReaderCase):
+    post = test_wiki_data_subjects_1001.DataSubjectCase.post
+    attach_file = test_wiki_data_subjects_1001.DataSubjectCase.attach_file
+
+    def test_discussion_answer_stays_in_its_topic_but_leaves_both_global_pages(self):
+        self.attach_file("survey-file")
+        question = self.committed(self.command("message.post", {
+            "body": "What size is the file?", "subjects": [{"kind": "file", "ref": "survey-file"}],
+        }, {"topic_id": "t1"}))["message_id"]
+        reply = self.committed(self.post(parent=question, actor="agent-a"))["message_id"]
+
+        def answers(**args):
+            return self.store.view("owner", "for_you", {"window": True, **args})["answers"]
+
+        self.assertEqual([a["message_id"] for a in answers()], [reply])
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": 0}))
+        self.assertEqual(answers(), [])
+        self.assertEqual(answers(answer_cursor=2**62), [])
+        self.assertEqual(self.store.view("owner", "topic_opening", {"topic_id": "t1"})["feed"]["counts"]["answer_count"], 1)
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": False},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": 1}))
+        self.assertEqual([a["message_id"] for a in answers()], [reply])
