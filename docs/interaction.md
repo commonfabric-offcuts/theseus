@@ -33,6 +33,26 @@ An open tab can keep an unchanged saved choice while editing another row,
 even if that folder has since disappeared. Reads omit unavailable folders
 and Core refuses new or changed choices for them.
 
+## Following an outcome
+
+Each reader follows every outcome by default. Unfollowing is a personal
+choice, independent of Dim and team membership. The `unfollowed_outcomes`
+view takes `{}` and returns `instance_id`, `outcomes` (the sorted IDs of
+unfollowed outcomes the reader can still read) and `unfollow_revision`.
+The list starts empty at revision 0.
+
+Send `outcome.unfollow_set` with target `{workspace_id}`, args
+`{unfollowed: true}` to unfollow or `{unfollowed: false}` to follow,
+and `expected.unfollow_revision` from the view. The outcome must be
+readable. The result gives `workspace_id`, `unfollowed`, `unfollow_revision`
+and `changed`. A stale revision returns `REVISION_CONFLICT` with the
+current revision in `error.current_versions.unfollow_revision`. Read the
+list again before making a new choice.
+
+Only a changed choice advances the list revision and emits an actor-scoped
+`unfollowed_outcomes` change with the reader's ID and the new revision.
+Other devices for that reader can then refresh the view.
+
 ## The topic page
 
 - **The light.** The message under the pointer lights, as a passage lights in
