@@ -484,6 +484,7 @@ def _parser(verbs_out=None):
     outside_invite.add_argument("--tailnet-login")
     outside_reissue = verb("outside-agent-reissue")
     outside_reissue.add_argument("agent")
+    outside_reissue.add_argument("--tailnet-login")
     for name in ("outside-agent-status", "outside-agent-revoke"):
         verb(name).add_argument("agent")
     conversation = verb("conversation")
@@ -1498,7 +1499,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         target = {"agent_id": self.options.agent}
         status = self.view("outside_agent", target)
         topic = self.view("topic", {"topic_id": status["topic_id"]})["topic"]
-        result = self.command("outside_agent.reissue", target, {}, {"topic_revision": topic["version"]})
+        login = self.options.tailnet_login
+        result = self.command("outside_agent.reissue", target, {} if login is None else {"tailnet_login": login},
+                              {"topic_revision": topic["version"]})
         self._show_onboarding_token(result)
 
     def _show_onboarding_token(self, result):
