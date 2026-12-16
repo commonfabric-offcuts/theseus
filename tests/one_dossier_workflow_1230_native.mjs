@@ -27,6 +27,7 @@ try {
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
     const rich = !hidden && width === 1024 && look === 'black' && colorScheme === 'light';
+    if (flags.includes('--rich-only') && !rich) continue;
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme,
       reducedMotion: width === 1024 ? 'no-preference' : 'reduce', hasTouch: phone, isMobile: phone });
     await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
@@ -200,17 +201,22 @@ try {
       await reply.evaluate(field => field.blur());
       const dossier = section(ask.message_id);
       async function showCard(id, selector) {
-        const item = dossier.locator(`[data-id="${id}"]`).first();
-        const surface = item.locator(selector).first();
+        const item = dossier.locator(`[data-id="${id}"]`);
+        const surface = item.locator(selector).filter({ visible: true }).first();
         for (let attempt = 0; attempt < 12 && !await surface.isVisible(); ++attempt) {
           const fold = item.locator(':scope > .fold-line:visible').first();
           const group = dossier.locator('.stack-run[aria-expanded=false]:visible').first();
           const earlier = dossier.getByRole('button', { name: /^(Load|Show) earlier replies$/ }).first();
-          if (await fold.count()) await press(fold);
-          else if (await group.count()) await press(group);
-          else await press(earlier);
+          const control = await fold.count() ? fold : await group.count() ? group : earlier;
+          try { await control.click({ timeout: 700 }); }
+          catch (error) { if (error.name !== 'TimeoutError') throw error; }
         }
-        await surface.waitFor();
+        if (!await surface.isVisible()) {
+          const drawn = await item.evaluateAll(nodes => nodes.map(node => ({
+            className: node.className, hidden: node.hidden, parents: [node.parentElement?.className, node.parentElement?.hidden],
+          })));
+          assert.fail(`The reply could not be shown for ${selector}. ${JSON.stringify(drawn)}`);
+        }
         return surface;
       }
       const wide = await showCard(table, '.md-table-wrap');
