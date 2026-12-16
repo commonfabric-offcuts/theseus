@@ -113,11 +113,13 @@ try {
               // Bring in the long endpoint after the middle-card cases.
               await header(id).scrollIntoViewIfNeeded();
               await card(id).getByText('Last paragraph 60 from the workshop.', { exact: true }).waitFor();
-              await card(id).evaluate(node => {
+              await card(id).evaluate(async node => {
+                node.focus({ preventScroll: true });
+                // Let the full-source and focus repaints settle before positioning the endpoint.
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 const end = document.scrollingElement.scrollHeight - innerHeight;
                 const lowerEdge = node.getBoundingClientRect().bottom + scrollY;
                 scrollTo({ top: Math.min(end, lowerEdge - 160), behavior: 'instant' });
-                node.focus({ preventScroll: true });
               });
             } else {
               await placeAt(id, target);
