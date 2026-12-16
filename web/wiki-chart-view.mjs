@@ -5,6 +5,7 @@ const formatDate = options => new Intl.DateTimeFormat(undefined, { ...options, t
 const dates = {
   day: formatDate({ dateStyle: 'long' }),
   month: formatDate({ month: 'long', year: 'numeric' }),
+  monthOnly: formatDate({ month: 'long' }),
   shortMonth: formatDate({ month: 'short' }),
   shortDay: formatDate({ month: 'short', day: 'numeric' }),
   shortDayWithYear: formatDate({ month: 'short', day: 'numeric', year: 'numeric' }),
@@ -110,6 +111,10 @@ function valueOf(point) {
 
 function yearOf(ms) {
   return new Date(ms).getUTCFullYear();
+}
+
+function monthIndex(ms) {
+  return yearOf(ms) * 12 + new Date(ms).getUTCMonth();
 }
 
 function titleOf(points) {
@@ -239,7 +244,6 @@ function calendarRange(first, last) {
       return Array.from({ length: Math.floor(span / step) + 1 }, (_, i) => start + i * step * day);
     } };
   }
-  const monthIndex = ms => yearOf(ms) * 12 + new Date(ms).getUTCMonth();
   const byYear = monthIndex(last) - monthIndex(first) >= 36;
   const start = byYear ? yearOf(first) : monthIndex(first);
   const end = byYear ? yearOf(last) : monthIndex(last);
@@ -280,7 +284,36 @@ function calendarAxis(doc, range, xAt, limit, compact) {
   return axis;
 }
 
-function renderPlot(doc, points, unit, state, openPoint) {
+// Four distinct UTC dates give at least three positive steps for the lower median.
+function stretchBreaks(points) {
+  const days = points.map(({ date_ms }) => Math.floor(date_ms / day));
+  const steps = days.slice(1).map((date, index) => date - days[index]);
+  const positive = steps.filter(step => step > 0).sort((a, b) => a - b);
+  if (positive.length < 3) return [];
+  const limit = positive[Math.floor((positive.length - 1) / 2)] * 2.5;
+  return steps.flatMap((step, index) => step > limit ? [index + 1] : []);
+}
+
+function monthStart(ms, offset) {
+  const date = new Date(ms);
+  date.setUTCHours(0, 0, 0, 0);
+  return date.setUTCMonth(date.getUTCMonth() + offset, 1);
+}
+
+function unrecordedWords(points, breaks) {
+  if (!breaks.length) return '';
+  if (breaks.length > 1) return `. Nothing recorded in ${breaks.length} stretches`;
+  const index = breaks[0];
+  const before = points[index - 1].date_ms, after = points[index].date_ms;
+  const emptyMonths = monthIndex(after) - monthIndex(before) - 1;
+  if (emptyMonths <= 0) return `. Nothing recorded between ${dates.day.format(before)} and ${dates.day.format(after)}`;
+  const first = monthStart(before, 1), last = monthStart(after, -1);
+  if (emptyMonths === 1) return `. Nothing recorded in ${dates.month.format(first)}`;
+  const firstFormat = yearOf(first) === yearOf(last) ? dates.monthOnly : dates.month;
+  return `. Nothing recorded from ${firstFormat.format(first)} to ${dates.month.format(last)}`;
+}
+
+function renderPlot(doc, points, breaks, unit, state, openPoint) {
   const range = calendarRange(points[0].date_ms, points.at(-1).date_ms);
   const { first, last } = range;
   const scale = verticalScale(points);
@@ -296,15 +329,22 @@ function renderPlot(doc, points, unit, state, openPoint) {
     grid.append(svg(doc, 'line', tick.zero ? { ...attrs, class: 'wiki-chart-zero' } : attrs));
     axis.append(node(doc, 'span', tickValue(tick, scale.magnitude, unit)));
   }
-  grid.append(svg(doc, 'polyline', { points: positions.map(({ x, y }) => x + ',' + y).join(' '),
-    'vector-effect': 'non-scaling-stroke' }));
-  plane.append(grid);
   const dots = positions.map(({ point, x, y }) => {
     const dot = node(doc, 'span', '', 'wiki-chart-dot');
     dot.toggleAttribute('data-proposed', point.proposed);
     return place(dot, x, y);
   });
-  // Crowded dots would hide the line. Keep the ends, worked-out points and the chosen one.
+  let start = 0;
+  for (const end of [...breaks, positions.length]) {
+    if (end - start === 1) dots[start].setAttribute('data-singleton', '');
+    else {
+      const coordinates = positions.slice(start, end).map(({ x, y }) => x + ',' + y).join(' ');
+      grid.append(svg(doc, 'polyline', { points: coordinates, 'vector-effect': 'non-scaling-stroke' }));
+    }
+    start = end;
+  }
+  plane.append(grid);
+  // Crowded dots would hide the line. Keep the dots that mark ends or have no line, and the worked-out and chosen points.
   plane.toggleAttribute('data-many', points.length > 24);
   plane.toggleAttribute('data-crowded', points.length > 48);
   dots[0].toggleAttribute('data-end', true);
@@ -396,8 +436,9 @@ export function renderView({ host, view, items, hasMore, chartProblem, openFact,
   }
   const firstYear = yearOf(points[0].date_ms), lastYear = yearOf(points.at(-1).date_ms);
   const years = firstYear === lastYear ? firstYear : firstYear + '–' + lastYear;
+  const breaks = stretchBreaks(points);
   section.append(node(doc, 'h4', titleOf(points), 'wiki-chart-title'),
-    node(doc, 'p', view.filter.field + ', ' + years, 'wiki-chart-subtitle'));
+    node(doc, 'p', view.filter.field + ', ' + years + unrecordedWords(points, breaks), 'wiki-chart-subtitle'));
   const body = node(doc, 'div');
   const toggle = state.toggle = button(doc, '', () => {
     state.asTable = !state.asTable;
@@ -410,7 +451,7 @@ export function renderView({ host, view, items, hasMore, chartProblem, openFact,
       body.replaceChildren(renderTable(doc, items, open, addSources));
       return;
     }
-    const { figure, detail } = renderPlot(doc, points, view.expected_unit, state, open);
+    const { figure, detail } = renderPlot(doc, points, breaks, view.expected_unit, state, open);
     body.replaceChildren(figure, detail);
     if (points.some(point => point.proposed)) {
       const legend = node(doc, 'p', '', 'wiki-chart-legend');

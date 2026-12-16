@@ -105,9 +105,9 @@
   .wiki-chart-dates:not([data-compact]) { display: none; }
   .wiki-chart-dates[data-compact] { display: block; }
 }
-.wiki-chart-plane[data-crowded] > .wiki-chart-dot:not([data-end], [data-proposed], [data-active]) { visibility: hidden; }
+.wiki-chart-plane[data-crowded] > .wiki-chart-dot:not([data-end], [data-proposed], [data-active], [data-singleton]) { visibility: hidden; }
 @container (max-width: 400px) {
-  .wiki-chart-plane[data-many] > .wiki-chart-dot:not([data-end], [data-proposed], [data-active]) { visibility: hidden; }
+  .wiki-chart-plane[data-many] > .wiki-chart-dot:not([data-end], [data-proposed], [data-active], [data-singleton]) { visibility: hidden; }
   .wiki-chart .wiki-chart-action { min-block-size: 44px; min-inline-size: 44px; }
 }
 .wiki-chart-figure .wiki-chart-activate {
