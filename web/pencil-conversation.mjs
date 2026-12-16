@@ -16,7 +16,7 @@ export class PencilConversation {
     this.destination = null;
     this.result = null;
     this.words = '';
-    this.loading = this.sending = false;
+    this.loading = this.sending = this.checking = false;
     try {
       this.pending = this.savedPost();
     } catch {
@@ -82,8 +82,46 @@ export class PencilConversation {
     }
   }
 
+  confirmed(answer, pending) {
+    const { request, target } = pending;
+    if (answer?.topic?.id !== request.target.topic_id || typeof answer?.message_id !== 'string') return false;
+    if (!target) return true;
+    const old = request.expected.pencil_draft, next = answer.next_draft;
+    return next?.id === old.id && next.revision === old.revision + 1 &&
+      typeof next.generation === 'string' && next.generation !== old.generation;
+  }
+
+  published(answer, pending, { keepForRecovery = false } = {}) {
+    const { id: topicId } = answer.topic, { message_id: rootId } = answer;
+    this.result = { topicId, rootId, ...(pending.target ? { target: pending.target } : {}),
+      href: routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' }) };
+    this.words = 'Sent';
+    if (pending.target && !keepForRecovery) this.remember(null);
+  }
+
+  async checkSelected(current, settle) {
+    const pending = this.pending;
+    if (!pending?.target || this.sending || this.result || this.checking) return;
+    this.checking = true;
+    this.changed();
+    try {
+      const { operation_id, kind } = pending.request;
+      const receipt = checkedView(await this.api.view('operation', { operation_id }), this.bootstrap.instance_id);
+      if (!current() || this.pending !== pending || receipt.operation_id !== operation_id || receipt.kind !== kind ||
+          receipt.recorded !== true) return;
+      if (receipt.status === 'committed' && this.confirmed(receipt.result, pending)) await settle(receipt.result);
+      else if (receipt.status === 'rejected') {
+        this.remember(null);
+        throw Error(receipt.error?.message ?? 'The earlier post was refused. Your draft is kept.');
+      }
+    } finally {
+      this.checking = false;
+      this.changed();
+    }
+  }
+
   async send(draft, { target = this.pending?.target, addressing = {} } = {}) {
-    if (this.sending || this.result || !target && (this.loading || !this.destination && !this.pending)) return null;
+    if (this.sending || this.checking || this.result || !target && (this.loading || !this.destination && !this.pending)) return null;
     this.sending = true;
     this.words = 'Sending…';
     this.changed();
@@ -114,16 +152,11 @@ export class PencilConversation {
       }
       const { request } = dispatched = this.pending;
       const answer = await sent(this.api, request, () => { uncertain = true; }, AGAIN);
-      if (answer?.topic?.id !== request.target.topic_id || typeof answer?.message_id !== 'string' ||
-          this.pending.target && (answer.next_draft?.id !== request.expected.pencil_draft.id ||
-            !Number.isSafeInteger(answer.next_draft.revision) || typeof answer.next_draft.generation !== 'string')) {
+      if (!this.confirmed(answer, dispatched)) {
         uncertain = true;
         throw Error('The posted message could not be confirmed.' + AGAIN);
       }
-      const { id: topicId } = answer.topic, { message_id: rootId } = answer;
-      this.result = { topicId, rootId, ...(this.pending.target ? { target: this.pending.target } : {}),
-        href: routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' }) };
-      this.words = 'Sent';
+      if (!dispatched.target) this.published(answer, dispatched);
       return answer;
     } catch (error) {
       if (!uncertain && dispatched && this.pending === dispatched) this.remember(null);

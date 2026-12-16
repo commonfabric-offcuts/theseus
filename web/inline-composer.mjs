@@ -379,7 +379,8 @@ export class InlineComposer {
     const conversing = this.mode === 'conversation', selected = this.selectedPost();
     const posting = conversing || Boolean(selected);
     const waiting = this.waitingImageSend();
-    const note = this.kind === 'note-card' && !conversing, busy = waiting || this.destinationClearing === this.editor || this.pageBusy() || posting && this.conversation.sending;
+    const note = this.kind === 'note-card' && !conversing, busy = waiting || this.destinationClearing === this.editor || this.pageBusy() ||
+      posting && (this.conversation.sending || this.conversation.checking || this.postingSelected === this.editor);
     const active = this.admits(), writable = active && this.callbacks.writable?.(this.editor) !== false;
     const canWait = writable && !busy && this.sheet?.open &&
       (posting ? !this.conversation.pending : this.mode === 'message');
@@ -518,7 +519,7 @@ export class InlineComposer {
   chooseKind(kind, { fromStrip = false } = {}) {
     if (this.agentDay || (!this.callbacks.notebook && !this.search && !this.conversation && !this.dossierReply) ||
         kind === 'dossier-reply' && !this.dossierReply || !this.admits() || this.waitingImageSend() ||
-        this.pageBusy() || this.destinationClearing || this.conversation?.sending || !this.kinds.includes(kind) ||
+        this.pageBusy() || this.destinationClearing || this.postingSelected || this.conversation?.sending || !this.kinds.includes(kind) ||
         kind === 'note-card' && this.callbacks.notebook?.mayWrite !== true) return false;
     const previousField = this.mainField();
     this.mode = kind;
@@ -527,6 +528,7 @@ export class InlineComposer {
     this.bar.close(); this.images?.close(); this.input?.mentions?.close(); this.destinationPick?.close();
     if (kind === 'note-card') this.loadNotePages();
     if (kind === 'conversation' || this.selectedPost()) this.recoverConversationWriting();
+    if (this.selectedPost()) this.checkSelectedPost();
     if (kind === 'conversation') {
       if (!this.selectedPost()) this.conversation.load();
       this.callbacks.openConversation?.();
@@ -665,7 +667,7 @@ export class InlineComposer {
     if (this.conversation) this.paintConversation(conversing, this.selectedPost());
   }
   paintConversation(conversing, selected) {
-    const { loading, words, result, pending, sending } = this.conversation;
+    const { loading, words, result, pending, sending, checking } = this.conversation;
     const active = conversing || Boolean(selected);
     const published = active && Boolean(result);
     const chip = this.$('post-destination');
@@ -677,7 +679,8 @@ export class InlineComposer {
       chip.disabled = Boolean(pending || sending || published || this.waitingImageSend());
     }
     this.root.toggleAttribute('data-conversation-sent', published);
-    const line = selected ? (sending ? 'Sending…' : published ? 'Sent' : '')
+    const line = selected ? (published ? 'Sent' : checking ? 'Checking send…'
+      : sending || this.postingSelected ? 'Sending…' : '')
       : conversing ? words || (loading ? 'Reading Conversation…'
         : this.editor.draft.whisper ? 'Switch to Dossier to send a whisper.' : '') : '';
     this.$('conversation-feedback').hidden = !active || Boolean(selected && !line);
@@ -704,7 +707,7 @@ export class InlineComposer {
     }
     this.dossier?.show(selected ? null : result, hosted, this.opening);
     if (this.destinationMode()) this.$('send').querySelector('.send-word').textContent =
-      active && pending && !sending && !published ? 'Retry send' : 'Send';
+      active && pending && !sending && !checking && !this.postingSelected && !published ? 'Retry send' : 'Send';
   }
   offerPages(error = null, p = this.presentation, editor = this.editor) {
     const jobs = this.pageJobs(editor).filter(job => job.id || job.starter.pending);
@@ -1015,6 +1018,7 @@ export class InlineComposer {
     this.field.disabled = false; showLine(this.$('notice'), '');
     this.$('destination').textContent = `To ${p.topic.title}`;
     if (keepOpen && (this.mode === 'conversation' || this.selectedPost())) this.recoverConversationWriting();
+    if (keepOpen && this.selectedPost()) this.checkSelectedPost();
     this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
     this.offerPages();
   }
@@ -1466,7 +1470,7 @@ export class InlineComposer {
       const ready = this.state();
       if (ready.sendDisabled || ready.readOnly) return;
     }
-    const selected = this.selectedPost();
+    const selected = this.conversation && this.selectedPost();
     if (selected && this.conversation.pending) {
       this.notice('');
       return this.sendToConversation(p, editor, { target: selected });
@@ -1533,7 +1537,17 @@ export class InlineComposer {
       return result;
     } catch (error) { this.notice(error, p, editor); }
   }
-  async sendToConversation(p, editor, options) {
+  checkSelectedPost() {
+    const p = this.presentation, editor = this.editor, opening = this.opening;
+    const target = this.conversation.pending?.target;
+    const current = () => this.sheet?.open && this.opening === opening && this.destinationMode() && this.admits(p, editor) &&
+      this.callbacks.conversation.ownsDraft(p, editor);
+    if (!target || !current()) return;
+    this.conversation.checkSelected(current, answer => this.sendToConversation(p, editor, { target }, answer))
+      .catch(error => { if (current()) this.notice(error, p, editor); });
+  }
+  async sendToConversation(p, editor, options, checkedAnswer) {
+    if (options?.target && this.postingSelected) return;
     const doc = this.root.ownerDocument, opening = this.opening, focus = doc.activeElement;
     const cycle = editor.clientCycleId, version = editor.localVersion;
     const uploadVersion = editor.uploadState?.revision ?? 0;
@@ -1549,32 +1563,64 @@ export class InlineComposer {
         ...(options?.target ? { pencil_destination: null, mention_exclusions: null } : {}),
         caret: { start: 0, end: 0, direction: 'none' },
       });
-      if (nextDraft) editor.bindDraftIdentity(nextDraft);
+      if (nextDraft) {
+        editor.bindDraftIdentity(nextDraft);
+        editor.ackVersion = editor.localVersion;
+      }
     };
+    let confirmedPost = null, confirmedPending = null, keepForRecovery = true;
+    const sameFocus = () => this.admits(p, editor) && this.destinationMode() && this.sheet?.open &&
+      this.opening === opening && [focus, doc.body].includes(doc.activeElement);
     try {
-      const current = () => this.admits(p, editor) && this.opening === opening && editor.clientCycleId === cycle && editor.localVersion === version;
+      if (options?.target) {
+        this.postingSelected = editor;
+        this.paintStatus();
+      }
+      const sameOpening = () => this.admits(p, editor) && this.opening === opening && editor.clientCycleId === cycle && editor.localVersion === version;
       if (options?.target && !this.conversation.pending) {
         const saved = await keepDraft(p, editor);
-        if (!current()) return;
+        if (!sameOpening()) return;
         if (!saved) throw Error('The destination could not be saved. Your draft is kept.');
       }
-      const answer = await this.conversation.send(editor.draft, options);
+      const answer = checkedAnswer ?? await this.conversation.send(editor.draft, options);
       if (!answer) return;
+      if (options?.target) {
+        confirmedPost = answer;
+        confirmedPending = this.conversation.pending;
+      }
+      const successor = answer.next_draft, remote = editor.conflict?.remote;
+      const emptySuccessor = successor && remote?.id === successor.id && remote.generation === successor.generation &&
+        remote.revision >= successor.revision && !holdsWriting(remote);
+      if (emptySuccessor && ownsDraft(p, editor) && !editor.authorityRecovery &&
+          (this.conversation.holdsDraft(editor.draft) ||
+            editor.draft.generation === successor.generation && !holdsWriting(editor.draft))) {
+        editor.conflict = null;
+        if (!this.conversation.holdsDraft(editor.draft)) clear(remote);
+      }
       if (unchanged()) {
         if (readyImages.length) {
-          if (!await this.callbacks.uploads(editor).consume(readyImages, unchanged, () => clear(answer.next_draft))) return;
-        } else clear(answer.next_draft);
+          if (!await this.callbacks.uploads(editor).consume(readyImages, unchanged, () => clear(emptySuccessor ? remote : successor))) return;
+        } else clear(emptySuccessor ? remote : successor);
         if (this.admits(p, editor)) this.drawEditor();
       }
       const reconciled = () => owns() && !this.conversation.holdsDraft(editor.draft);
-      if (reconciled() && await keepDraft(p, editor) && reconciled()) this.conversation.remember(null);
-      if (this.admits(p, editor) && this.destinationMode() && this.sheet?.open && this.opening === opening &&
-          [focus, doc.body].includes(doc.activeElement)) {
-        if (options?.target) this.$('post-destination-open').focus({ preventScroll: true });
-        else this.dossier?.reply.focusWhenReady();
+      if (options?.target) keepForRecovery = !(reconciled() && await keepDraft(p, editor) && reconciled());
+      else {
+        if (reconciled() && await keepDraft(p, editor) && reconciled()) this.conversation.remember(null);
+        if (sameFocus()) this.dossier?.reply.focusWhenReady();
       }
     } catch (error) { this.notice(error, p, editor); }
-    finally { if (this.admits(p, editor)) this.paintStatus(); }
+    finally {
+      if (options?.target) this.postingSelected = null;
+      if (this.admits(p, editor)) {
+        if (confirmedPost && this.conversation.pending === confirmedPending) {
+          try { this.conversation.published(confirmedPost, confirmedPending, { keepForRecovery }); }
+          catch (error) { this.notice(error, p, editor); }
+        }
+        this.paintStatus();
+        if (confirmedPost && sameFocus()) this.$('post-destination-open').focus({ preventScroll: true });
+      }
+    }
   }
   published(item) {
     const completion = this.sendOpening;

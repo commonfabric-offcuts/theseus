@@ -56,15 +56,28 @@ async function seed() {
 
 async function verify(page, facts, width, run) {
   const commands = [], requests = [];
-  let archiveDuringPost = false, loseReceipt = false;
-  page.on('pageerror', error => run.errors.push(error.message));
+  let archiveDuringPost = false, loseReceipt = false, changingDocument = false, watchClear = false;
+  let sawEmptySave;
+  const emptySave = new Promise(resolve => { sawEmptySave = resolve; });
+  run.navigationCancellations = [];
+  page.on('pageerror', error => {
+    if (engine === 'webkit' && changingDocument && /\/api\/(?:bootstrap|view) due to access control checks\.$/.test(error.message))
+      run.navigationCancellations.push(error.message);
+    else run.errors.push(error.message);
+  });
   page.on('request', request => {
     if (request.url().endsWith('/api/command')) commands.push(request.postDataJSON());
     if (request.url().endsWith('/api/view')) requests.push(request.postDataJSON());
   });
 
   await page.route('**/api/command', async route => {
-    const { kind, target, operation_id } = route.request().postDataJSON();
+    const { kind, target, operation_id, args } = route.request().postDataJSON();
+    if (watchClear && kind === 'draft.save' && args.body === '') {
+      run.emptySuccessorSave = true;
+      await route.fetch();
+      sawEmptySave();
+      return route.abort();
+    }
     if (archiveDuringPost && kind === 'message.post' && target.topic_id === 'long-1250') {
       archiveDuringPost = false;
       await facts.archive('long-1250', true);
@@ -91,8 +104,11 @@ async function verify(page, facts, width, run) {
   const send = sheet.locator('#inline-send');
   const link = sheet.getByRole('link', { name: 'Open dossier', exact: true });
   const open = async url => {
-    await page.goto(facts.origin + url);
-    await page.locator('body[data-ready=true]').waitFor();
+    changingDocument = true;
+    try {
+      await page.goto(facts.origin + url);
+      await page.locator('body[data-ready=true]').waitFor();
+    } finally { changingDocument = false; }
     await page.getByRole('button', { name: 'New message', exact: true }).click();
     await page.waitForFunction(() => !document.getElementById('inline-writing-body').readOnly);
   };
@@ -208,8 +224,19 @@ async function verify(page, facts, width, run) {
   await field.press('ArrowDown');
   await field.press('Enter');
   assert.match(await destination.textContent(), /New dossier in Orchard Operations › Copper trail/);
+  watchClear = true;
   await field.press('Meta+Enter');
   await verifyPost('other-1250', topicBody + ' ');
+  await Promise.race([emptySave, page.waitForFunction(() =>
+    !document.getElementById('inline-conversation-new').disabled)]);
+  await open('/?topic=source-1250');
+  assert.equal(await field.inputValue(), '');
+  assert.equal(await destination.isVisible(), false);
+  assert.equal(await sheet.getByRole('button', { name: 'Retry send', exact: true }).count(), 0);
+  await sheet.locator('#inline-review-versions').waitFor({ state: 'hidden' });
+  await page.screenshot({ path: `${out}/reopened-${width}.png`, animations: 'disabled' });
+  assert.equal(run.emptySuccessorSave, undefined, 'an acknowledged successor needs no second draft save');
+  watchClear = false;
 
   await open('/?workspace=w1');
   const outcomeBody = `An outcome dossier from ${engine} at ${width}`;
@@ -237,22 +264,22 @@ async function verify(page, facts, width, run) {
     assert.equal(await field.inputValue(), lost + ' ');
     const fresh = await page.context().newPage();
     try {
-      const sentAgain = [];
+      const sentAgain = [], confirmations = [];
       fresh.on('request', request => {
-        if (request.url().endsWith('/api/command') && request.postDataJSON()?.kind === 'message.post') {
-          sentAgain.push(request.postDataJSON());
-        }
+        const requestData = request.postDataJSON();
+        if (request.url().endsWith('/api/command') && requestData?.kind === 'message.post') sentAgain.push(requestData);
+        if (request.url().endsWith('/api/view') && requestData?.name === 'operation') confirmations.push(requestData.args);
       });
       await fresh.goto(facts.origin + '/?topic=source-1250');
       await fresh.locator('body[data-ready=true]').waitFor();
       await fresh.getByRole('button', { name: 'New message', exact: true }).click();
-      const retry = fresh.locator('#new-message-sheet').getByRole('button', { name: 'Retry send', exact: true });
-      await retry.waitFor();
+      await fresh.getByRole('link', { name: 'Open dossier', exact: true }).waitFor();
       assert.match(await fresh.locator('#inline-post-destination').textContent(), /Isolated wiring › Copper trail/);
       assert.equal(await fresh.locator('#inline-writing-body').inputValue(), '');
-      await retry.click();
-      await fresh.getByRole('link', { name: 'Open dossier', exact: true }).waitFor();
-      assert.deepEqual(sentAgain, [posted().at(-1)]);
+      assert.ok(confirmations.some(args => args.operation_id === posted().at(-1).operation_id));
+      assert.deepEqual(sentAgain, []);
+      await fresh.getByRole('button', { name: 'New dossier', exact: true }).click();
+      await fresh.locator('#inline-writing-body').fill('Another draft is writable.');
       const { items } = await facts.api.view('topic_messages', { topic_id: 'source-1250', limit: 30 });
       assert.deepEqual(items.filter(item => item.body === lost + ' ').map(item => item.id), [run.lostReceipt]);
     } finally { await fresh.close(); }
