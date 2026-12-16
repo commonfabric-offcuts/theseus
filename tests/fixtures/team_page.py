@@ -717,6 +717,9 @@ def main():
                 elif request["method"] == "for-you-topic-header":
                     elsewhere = "t-for-you-elsewhere"
                     case.topic(elsewhere, "Other work")
+                    if request.get("single_dossier"):
+                        case.committed(case.command("dossier_order.set", {"enabled": True},
+                                                    {}, {"order_revision": 0}, actor="owner"))
                     asker_name = request.get("asker_name")
                     if asker_name:
                         case.sql("UPDATE actors SET name=? WHERE id='agent-a'", (asker_name,))

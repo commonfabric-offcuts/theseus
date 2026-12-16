@@ -14530,7 +14530,17 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
       changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
     reply: async (item, host, opener) => {
       if (!topic) return openWait(item, opener);
-      await openScopedCardReply(sourceOf(item), item.topic_id, item.workspace_id, host, opener, current);
+      const id = sourceOf(item);
+      if (item.topic_id === topic.id && singleDossier?.enabled && singleDossier.root === id) {
+        // The centered dossier already owns this draft. Bring its editor
+        // back into view before focusing it through CardReplies.
+        if (topicKnowledgeHost || topicAgents) desktopTopicBar?.feed();
+        if (topicKnowledgeHost || topicAgents) return;
+        if (forYouWindow.sheet?.open && !await forYouWindow.closeSheet()) return;
+        if (!current()) return;
+        host = $('inline-center-dossier-reply');
+      }
+      await openScopedCardReply(id, item.topic_id, item.workspace_id, host, opener, current);
     },
     keepReply: async item => !cardReplies?.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
     popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {
