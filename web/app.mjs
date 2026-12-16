@@ -4897,7 +4897,8 @@ function registerOneDossierWorkflow(view) {
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         field.placeholder = `Reply in ${title}…`;
         field.setAttribute('aria-label', field.placeholder);
-        if (opening.focus === document.activeElement && !host.hidden) field.focus({ preventScroll: true });
+        if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
+          field.focus({ preventScroll: true });
       } catch (error) {
         if (current()) status(error);
       } finally {
