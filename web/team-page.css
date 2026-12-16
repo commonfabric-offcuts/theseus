@@ -823,6 +823,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .team-card.team-agent-card.agent-creation-card {
   --ink: inherit;
   --muted: inherit;
+  --accent: inherit;
   --line: color-mix(in srgb, currentColor 24%, transparent);
   --soft: color-mix(in srgb, var(--agent-tag) 42%, var(--agent-card));
   background: var(--agent-card);

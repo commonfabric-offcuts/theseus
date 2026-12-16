@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { fixtureControl } from './fixture_control.mjs';
+import { contrast } from '../web/phone-check.mjs';
 
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 
@@ -51,6 +52,35 @@ async function promptFor(draft, actor) {
 }
 
 for (const look of ['black', 'paper']) {
+  test(`the chosen outcome chip has readable contrast in ${look}`, async t => {
+    await withDraft(async ({ page, open }) => {
+      await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+      const draft = await open();
+      assert.equal(await page.locator('html').getAttribute('data-look'), look);
+      const chip = draft.locator('[data-outcome="health-work"]');
+      await chip.click();
+      assert.equal(await chip.getAttribute('aria-pressed'), 'true');
+      await page.mouse.move(1, 1);
+      const colors = await chip.evaluate(node => {
+        const css = getComputedStyle(node);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d');
+        return [css.color, css.backgroundColor].map(color => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
+          return { rgb: `rgb(${r}, ${g}, ${b})`, alpha };
+        });
+      });
+      assert.ok(colors.every(color => color.alpha === 255), 'chip text and background are opaque');
+      const ratio = contrast(...colors.map(color => color.rgb));
+      t.diagnostic(`${look} chosen outcome contrast: ${ratio}:1`);
+      assert.ok(ratio >= 4.5, `${look} chosen outcome contrast is ${ratio}:1`);
+    }, '?team=w1');
+  });
+
   test(`hosted names flag pasted Markdown and explain ended-seat reservations in ${look}`, async () => {
     await withDraft(async ({ page, fixture, open }) => {
       const result = await fixture.control({ method: 'create-outsider-seat' });
