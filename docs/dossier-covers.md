@@ -511,8 +511,9 @@ Schema 54 records links without changing legacy asks. See
 
 For an open linked Ask, the asked person sees its current message context
 above the choices even when the Ask lies outside the loaded Record. The card
-omits the opening line from that context when it repeats the question heading.
-A proposed payload can show its source words above Accept. The cover's opening read carries
+omits the repeated question from the start of the author's words, including
+after a leading quote. A proposed payload can show its source words above
+Accept. The cover's opening read carries
 these excerpts only to the reader who can act and read the source. Each carries
 the source revision and covers up to 8,192 source characters. If the excerpt
 ends before the message does, a link opens the whole message.

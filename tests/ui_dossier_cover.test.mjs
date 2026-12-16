@@ -90,6 +90,23 @@ test('1215 skips blank lines before a repeated opening question', () => {
   assert.equal(of(sheet, 'cover-choice-message')[0].text, 'Both folders are ready.');
 });
 
+test('1215 keeps a leading quote and omits only the repeated opening line after it', () => {
+  const text = 'Which folders should move?';
+  const quoted = '> The SSD is ready.\n> The folders are on the staging drive.';
+  const body = `${quoted}\n\n${text}\n\nThe move is reversible.\n\n> Check the free space first.`;
+  const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text,
+    ask_context: { body, revision: 1, truncated: false } };
+  const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+  const words = of(sheet, 'cover-choice-message')[0];
+  assert.equal(of(sheet, 'cover-wait-question')[0].text, text);
+  assert.ok(!words.text.includes(text));
+  assert.deepEqual(words.querySelectorAll('.md-quote').map(block => block.text.replace(/\s+/gu, ' ')), [
+    'The SSD is ready. The folders are on the staging drive.', 'Check the free space first.',
+  ]);
+  assert.match(words.text, /The move is reversible\./);
+  assert.equal(wait.ask_context.body, body);
+});
+
 test('a proposed payload puts its source and disclosure directly before Accept', () => {
   const body = Array.from({ length: 13 }, (_, index) => 'Draft line ' + (index + 1)).join('\n');
   const payload = { ...COVER.payload, choice_context: { body, revision: 1, truncated: false } };

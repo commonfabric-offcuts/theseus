@@ -81,7 +81,15 @@ test('1272 choices, default and authored reason retain their exact words', () =>
     doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
     for (const fallback of ['Friday', 'Next week']) {
       const sheet = coverSheet(doc, cover([{ ...value, can_choose: true, default: fallback }]), context(viewer));
-      assert.equal(sheet.querySelector('.cover-note').text, `${label}: ${fallback}.`);
+      const note = sheet.querySelector('.cover-note');
+      const marked = sheet.querySelectorAll('.ask-choice-chip').find(chip => chip.text.includes('· default'));
+      if (value.options.includes(fallback)) {
+        assert.equal(note, null);
+        assert.match(marked?.text ?? '', /^Friday\s*· default$/u);
+      } else {
+        assert.equal(note.text, `${label}: ${fallback}.`);
+        assert.equal(marked, undefined);
+      }
       assert.equal(sheet.querySelector('.ask-choice-detail').text, value.reason);
     }
   }

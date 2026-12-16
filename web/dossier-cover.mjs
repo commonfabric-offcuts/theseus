@@ -363,13 +363,18 @@ export function waitWords(wait, context = {}) {
 }
 
 const leadingBlankLines = /^(?:[^\S\r\n]*\r?\n)+/;
+const leadingQuotesAndBlanks = /^(?:(?: {0,3}>[^\r\n]*|[^\S\r\n]*)\r?\n)+/;
 
 function askCardContext(context, question) {
-  const source = context.body.replace(leadingBlankLines, '');
+  const prefix = leadingQuotesAndBlanks.exec(context.body)?.[0] ?? '';
+  const source = context.body.slice(prefix.length);
   const firstBreak = source.indexOf('\n');
   const opening = firstBreak < 0 ? source : source.slice(0, firstBreak);
   if (opening.trim() !== question.trim()) return context;
-  const body = firstBreak < 0 ? '' : source.slice(firstBreak + 1).replace(leadingBlankLines, '');
+  // Keep any leading quote, including its original Markdown and the break
+  // before later context, while the question is shown in the heading.
+  const rest = firstBreak < 0 ? '' : source.slice(firstBreak);
+  const body = prefix.trim() ? prefix + rest : rest.replace(leadingBlankLines, '');
   return body.trim() || context.truncated ? { ...context, body } : null;
 }
 
@@ -1327,7 +1332,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     if (openAnswer && reason) row.append(element(doc, 'span', 'cover-note cover-open-answer-reason', reason));
     else if ((!choices && (wait.default != null || !destination && !inBlock)) ||
-        (choices && wait.ask_id && wait.default != null)) {
+        (choices && wait.ask_id && wait.default != null && !wait.options.includes(wait.default))) {
       const { options: waitOptions, reason: waitReason, ...plainWait } = wait;
       const detailWait = choices ? plainWait : destination && !waitOptions?.length ? { ...plainWait, reason: waitReason } : wait;
       const detail = waitWords(detailWait, ctx), note = element(doc, 'span', 'cover-note');

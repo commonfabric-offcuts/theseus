@@ -40,6 +40,7 @@ try {
 
   const repeated = 'Which schedule should we send?', different = 'Who should get the first copy?';
   const paragraphs = ['The workshop starts early.', 'Send the file before people book their travel.'];
+  const quoted = 'The desk closes at noon.';
   const distinctOpening = 'The coordinators have copies already.';
   const explicit = 'Only you can check the certificate, so please copy the name and spelling from the original record. Include the registration number and any notes printed below it so that we can tell it apart from the older registration.';
   const post = async (key, text, body, { options = [], fallback = null, reason = null, goAhead = false } = {}) => {
@@ -56,6 +57,7 @@ try {
   const ids = {
     repeated: await post('repeated', repeated, ['', repeated, ...paragraphs].join('\n\n'),
       { options: ['Morning schedule', 'Afternoon schedule'], fallback: 'Morning schedule' }),
+    quoted: await post('quoted', repeated, [`> ${quoted}`, repeated, ...paragraphs].join('\n\n'), { reason: explicit }),
     different: await post('different', different, [distinctOpening, different].join('\n\n'), { reason: explicit }),
     fallback: await post('fallback', repeated, repeated,
       { options: ['Morning schedule', 'Afternoon schedule'], fallback: 'Next week' }),
@@ -86,14 +88,15 @@ try {
       await question.waitFor();
       await withReason.waitFor();
 
-      const fallback = question.locator('.cover-note');
-      receipt.defaultText = await fallback.innerText();
+      const defaultChip = question.locator('.ask-choice-chip').filter({ hasText: /· default/ });
+      receipt.defaultChip = await defaultChip.innerText();
+      assert.match(receipt.defaultChip, /^Morning schedule\s*· default$/u);
+      assert.equal(await question.locator('.cover-note').count(), 0);
       const defaultLabel = role === 'asked' ? "If you don't answer" : `If ${actor} doesn't answer`;
-      assert.equal(receipt.defaultText,
-        `${defaultLabel}: Morning schedule.`);
       const literalFallback = wait(ids.fallback);
-      assert.equal(await literalFallback.locator('.cover-note').innerText(),
-        `${defaultLabel}: Next week.`);
+      const fallback = literalFallback.locator('.cover-note');
+      receipt.defaultText = await fallback.innerText();
+      assert.equal(receipt.defaultText, `${defaultLabel}: Next week.`);
       assert.doesNotMatch(await literalFallback.innerText(), /Default: Next week/);
       const legacyDefault = await wait(ids.legacyDefault).innerText();
       assert.ok(legacyDefault.includes(`${defaultLabel}: Tuesday.`));
@@ -102,6 +105,10 @@ try {
       if (role === 'asked') {
         assert.equal(await question.locator('.cover-wait-question').innerText(), repeated);
         assert.deepEqual(await question.locator('.cover-choice-message .md-block').allInnerTexts(), paragraphs);
+        const quotedAsk = wait(ids.quoted);
+        assert.equal(await quotedAsk.locator('.cover-wait-question').innerText(), repeated);
+        assert.equal(await quotedAsk.locator('.cover-choice-message .md-quote').innerText(), quoted);
+        assert.doesNotMatch(await quotedAsk.locator('.cover-choice-message').innerText(), /Which schedule should we send\?/u);
         assert.deepEqual(await withReason.locator('.cover-choice-message .md-block').allInnerTexts(), [distinctOpening, different]);
         assert.deepEqual(await withReason.locator(':scope > .cover-wait-question, :scope > .cover-open-answer-reason, :scope > .cover-wait-reply').allInnerTexts(),
           [different, explicit, 'Reply']);
