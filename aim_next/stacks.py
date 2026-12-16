@@ -62,7 +62,7 @@ from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
 from .topic_reading import message_key, sent_to_person, unread_delivery, unread_groups
 from .marks import MARKED_BY_MESSAGE
-from . import cover_values, dossier_order
+from . import cover_values, dossier_order, media_removal
 
 
 def _act_table(kinds):
@@ -1526,6 +1526,14 @@ class Stacks:
         # Unnamed, the name has no act, so its revision is 0.
         return {"root_id": root, "name_revision": 0}
 
+    @staticmethod
+    def _picture_opening(db, message, reader):
+        """A dossier's opening picture stays open until the reader folds it (1206)."""
+        if not any(attachment.get("inline") is True and not media_removal.details(db, attachment["id"])
+                   for attachment in json.loads(message["attachments"])):
+            return False
+        return StackRoots(db, reader)._parent(message["id"]) is None
+
     def _fold_answered(self, db, actor, message_id):
         """A person who replies to a message (its reply_to names it) has dealt with it: it
         folds for them, as their own message.fold would, in the same transaction as the reply, so
@@ -1534,7 +1542,7 @@ class Stacks:
         sent to them by name (no topic they read) has no acts. Returns what it affected."""
         if self._actor(db, actor)["kind"] != "human":
             return []
-        message = db.execute("SELECT id,topic_id,seq,author_id,private_to FROM messages WHERE id=?", (message_id,)).fetchone()
+        message = db.execute("SELECT id,topic_id,seq,author_id,private_to,attachments FROM messages WHERE id=?", (message_id,)).fetchone()
         if not (message and visible(message, actor)):
             return []
         try:
@@ -1544,6 +1552,8 @@ class Stacks:
         if (self._act_value(db, message_id, "star", actor) or NONE["star"])["starred"]:
             return []
         if (self._act_value(db, message_id, "fold", actor) or NONE["fold"])["folded"]:
+            return []
+        if self._picture_opening(db, message, actor):
             return []
         version = self._record_act(db, "fold", message, actor, actor, {"folded": True}, self._act_revision(db, message_id, "fold", actor) + 1)
         return [{"kind": "acts", "id": message["topic_id"], "version": version}]
@@ -1556,7 +1566,7 @@ class Stacks:
         """
         if self._actor(db, actor)['kind'] != 'agent':
             return []
-        message = db.execute("SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to,a.kind AS author_kind,a.enabled "
+        message = db.execute("SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to,m.attachments,a.kind AS author_kind,a.enabled "
                              "FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message_id,)).fetchone()
         if not message or message['author_kind'] != 'human' or not message['enabled'] or message['private_to'] is not None:
             return []
@@ -1571,6 +1581,8 @@ class Stacks:
             return []
         note = db.execute("SELECT payload FROM notes WHERE actor_id=? AND source_key=?", (owner, message_key(message_id))).fetchone()
         if note and json.loads(note['payload']).get('body', '').strip():
+            return []
+        if self._picture_opening(db, message, owner):
             return []
         version = self._record_act(db, 'fold', message, owner, actor, {'folded': True}, 1, tell=False)
         self._change(db, 'actor', owner, 'acts', message['topic_id'], version)
