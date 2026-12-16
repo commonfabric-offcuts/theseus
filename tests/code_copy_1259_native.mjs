@@ -125,7 +125,11 @@ async function verifyReadOnly(p, host, name) {
     return [chip.left - line.left, chip.top - line.top, chip.width, chip.height].map(value => Math.round(value * 100) / 100);
   });
   const beforeCopy = await place();
-  await copy(p, code, script);
+  const position = await code.evaluate(element => {
+    const box = element.getBoundingClientRect(), first = element.getClientRects()[0];
+    return { x: first.left - box.left + first.width / 2, y: first.top - box.top + first.height / 2 };
+  });
+  await copy(p, code, script, { position });
   await p.waitForFunction(() => document.querySelector('.md-code[data-copied]') &&
     document.querySelector('[role=status].fence-copy-announcement')?.textContent === 'Copied');
   assert.deepEqual(await place(), beforeCopy, 'Copy feedback leaves the line in place');

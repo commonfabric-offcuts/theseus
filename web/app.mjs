@@ -3770,9 +3770,13 @@ const messageCards = {
         if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         if (mayEdit(feedMessages().get(item.id), editRights())) {
           const keyboard = event?.detail === 0 && event.target === card;
-          const tap = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
+          const tappedWords = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
             plainPointerClick(event) && cardEditWords(event.target);
-          if (keyboard || tap) return run(() => editMessageInCard(item.id));
+          if (keyboard || tappedWords) {
+            const point = tappedWords && event.target.closest('.inline-code-editable')
+              ? messageEditPoint(tappedWords, event.clientX, event.clientY) : null;
+            return run(() => editMessageInCard(item.id, point));
+          }
           return;
         }
         const opened = open(event, timing);
