@@ -348,8 +348,8 @@ function row(doc, item, open, extra = null) {
 // The outcome page's "Skills and tools": its own tools, then those it said it
 // uses, and "+ Uses a tool" for a reader who can write in it.
 export class OutcomeTools {
-  constructor({ host, workspace, instanceId, read, send, open, doc = host.ownerDocument }) {
-    Object.assign(this, { host, workspace, instanceId, read, send, open, doc });
+  constructor({ host, workspace, instanceId, read, send, open, doc = host.ownerDocument, current = () => true }) {
+    Object.assign(this, { host, workspace, instanceId, read, send, open, doc, current });
     this.answer = null; this.leaving = new Set();
     this.status = el(doc, 'p', { className: 'notice', hidden: true });
     this.status.setAttribute('role', 'status');
@@ -360,6 +360,7 @@ export class OutcomeTools {
   async load() {
     try { await this.fresh(); this.paint(); return true; }
     catch (error) {
+      if (!this.current()) return false;
       // The section keeps what it showed; it says why it could not read.
       this.say(error.message || FAILED);
       if (!this.answer) { this.host.replaceChildren(this.heading(), this.status); this.host.hidden = false; }
@@ -385,6 +386,7 @@ export class OutcomeTools {
     }
   }
   paint() {
+    if (!this.current()) return;
     const doc = this.doc, answer = this.answer;
     if (same(this, answer, [...this.leaving])) return;
     const shown = answer.own.length || answer.used.length || answer.reader_may_use;

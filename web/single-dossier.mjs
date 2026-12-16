@@ -4,10 +4,33 @@ export function dossierOrderPreference(value) {
   return { enabled: value.enabled, revision: value.revision };
 }
 
+function currentDockRow(row, record) {
+  const { placement } = row;
+  const { stack_position: position, acts } = record ?? {};
+  if (!placement || position?.root_id !== row.root_id) return row;
+  // The feed can know the confirmed Archive or Undo before the Dock does.
+  // A committed act survives even if the follow-up position read failed.
+  const fromAct = acts?.aside_revision > position.aside_revision;
+  const observed = fromAct ? acts : position;
+  if (!(observed.aside_revision > placement.aside_revision)) return row;
+  const below = fromAct ? acts.aside !== null : position.below;
+  if (!below) {
+    const { kept, ...reopened } = row;
+    return kept ? reopened : row;
+  }
+  const through = fromAct ? acts.aside : position.at?.messages;
+  const latest = fromAct ? Math.max(placement.observed_through, position.at?.messages ?? 0)
+    : placement.observed_through;
+  if (!Number.isSafeInteger(through) || !(through >= latest)) return row;
+  if (!observed.aside_done?.ask_id && (observed.aside_keep || position.starred?.length))
+    return row.kept ? row : { ...row, kept: true };
+  return null;
+}
+
 // The view remains behind the workflow registration until the whole switch ships.
 export class SingleDossierView {
-  constructor({ dock, preference, paint, open, preload, position, section }) {
-    Object.assign(this, { dock, paint, open, preload, position, section });
+  constructor({ dock, preference, paint, open, preload, position, section, dossierRecord = () => null }) {
+    Object.assign(this, { dock, paint, open, preload, position, section, dossierRecord });
     this.preference = dossierOrderPreference(preference);
     this.root = null;
     this.positions = new Map();
@@ -36,7 +59,14 @@ export class SingleDossierView {
     this.notify();
   }
 
-  rows() { return this.dock.fullRows(); }
+  rows() {
+    const rows = [];
+    for (const row of this.dock.fullRows()) {
+      const current = currentDockRow(row, this.dossierRecord(row.root_id));
+      if (current) rows.push(current);
+    }
+    return rows;
+  }
   flightTarget(root) { return this.dock.visibleRailRow(root) ?? this.dock.pinnedButton; }
   lastMessage() {
     const section = this.section();

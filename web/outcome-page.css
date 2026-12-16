@@ -202,3 +202,75 @@
   #outcome-page #topic-navigation > .ol-selection-bar { inset-block-end:env(safe-area-inset-bottom,0px) }
   #outcome-page #topic-navigation > .ol-selection-bar button { min-height:44px;padding-inline:.3rem }
 }
+
+.outcome-summary:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .1rem .55rem;
+  margin: .8rem 0 1.1rem;
+  font-size: .84rem;
+}
+.outcome-summary button {
+  min-height: 2rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+}
+.outcome-summary button:hover { color: var(--ink); }
+.outcome-summary button[data-section="waiting"] { color: var(--ink); font-weight: 600; }
+.outcome-summary button[data-section="waiting"]::before {
+  content: "?";
+  display: inline-grid;
+  place-items: center;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin-inline-end: .4rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--paper);
+}
+.outcome-feed-sheet {
+  width: min(42rem, calc(100% - 2rem));
+  height: fit-content;
+  max-height: min(80dvh, 44rem);
+  padding: 1rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  background: var(--paper);
+  color: var(--ink);
+}
+.outcome-feed-sheet > header { display: flex; align-items: center; justify-content: space-between; }
+.outcome-feed-sheet h2 { margin: 0; font-size: 1rem; }
+.outcome-feed-sheet > ul { list-style: none; margin: 0; padding: 0; }
+.outcome-feed-sheet > ul > li { padding: .65rem 0; border-top: 1px solid var(--line); }
+.outcome-feed-sheet p { margin: .35rem 0; overflow-wrap: anywhere; }
+.outcome-feed-sheet p:empty { display: none; }
+@media (max-width: 760px) {
+  .outcome-summary:not([hidden]) { gap: 0 .4rem; }
+  .outcome-summary button { min-height: 44px; }
+  .outcome-feed-sheet { margin-block: auto .5rem; }
+}
+
+body:is([data-topic-agents], [data-topic-knowledge]) #outcome-summary { display: none; }
+.outcome-details {
+  justify-self: start;
+  text-align: start;
+  max-width: 100%;
+  min-height: 1.7rem;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: .85rem;
+}
+.topic-agents-list[hidden] ~ .outcome-agents-tools { display: none; }
+
+.outcome-summary > span { color: var(--muted); }
+
+#things > #outcome-references > .rail-heading { margin: .85rem 0 .35rem; }

@@ -9,8 +9,10 @@ act that did it.
 
 ## The page
 
-`?conversation=OUTCOME` opens the outcome's named reading page by dossier.
-It uses the topic feed's cards, reply stacks, New line and counts, and the
+`?conversation=OUTCOME` and `?workspace=OUTCOME` open the same named page by
+dossier when the outcome has a Conversation. The outcome header holds its
+title and color, with purpose and progress available in a sheet. The Agents
+tab holds the team controls and outcome tools. It uses the topic feed's cards, reply stacks, New line and counts, and the
 writing box below them ("Write to OUTCOME…"). The Dock keeps closed and
 starred dossiers, groups lone notices at its foot, and supports Archive,
 Undo and Hide quiet. The feed supports the same swipe and One dossier at a
@@ -34,6 +36,23 @@ conversation again on every commit; a read that changes nothing on a card
 leaves its tags and links as they are, so a press on a tag's link, or the
 focus on one, is never lost to a repaint. Any link to the
 conversation's topic opens this page.
+
+## Feed summary
+
+`outcome_summary` takes `workspace_id` and returns the reader's counts in
+`waiting`, `building`, and `new`. Waiting includes visible open questions
+and topics said to wait on this reader. Building counts items in open
+pipeline pieces while the pipeline is enabled. New counts unread messages
+in the outcome's listed topics outside its Conversation.
+
+Pass `section` as one of those three names to read its sheet. The response
+holds `count`, `items`, and a `next_cursor` to repeat with that section, or
+null when the list ends. A cursor names the last row so an answer that clears
+an earlier wait cannot skip the next one. Waiting rows
+name their topic and, when present, the exact question. Building rows link
+to the pipeline item. New rows group unread messages by topic and open at
+the oldest unread message. A reader needs access to the outcome, and the
+outside-agent listener does not serve this view.
 
 ## Who is in it
 

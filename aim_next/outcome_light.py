@@ -16,9 +16,10 @@ who started the outcome from its start record (_created).
 
 import sqlite3
 
-from .contract import READABLE, Refusal, _prefix
+from .contract import READABLE, Refusal, _bounded_page, _json, _page_size, _prefix
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
+from .message_edit import mark, revision, withheld, words
 from . import outcome_rules
 from .work import WORK_WINDOW_MS, work_by_topic
 
@@ -167,3 +168,71 @@ class OutcomeLight:
         answer = self._outcome_stands(db, actor, workspace)
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], **answer,
                 "relevant_versions": {"workspace": workspace["version"]}}
+
+    def _summary_building(self, db, workspace_id):
+        pipeline = self._pipeline_row(db, workspace_id)
+        if pipeline is None or not pipeline["enabled"]:
+            return []
+        return db.execute(
+            "SELECT i.number,substr(CAST(i.title AS BLOB),1,1025) AS title_prefix "
+            "FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
+            "JOIN pipeline_piece_members m ON m.piece_id=p.id AND m.left_ms IS NULL "
+            "JOIN pipeline_items i ON i.workspace_id=m.workspace_id AND i.number=m.number "
+            "WHERE e.workspace_id=? AND e.left_ms IS NULL AND p.kind='piece' "
+            "ORDER BY i.number", (workspace_id,)).fetchall()
+
+    def _summary_new(self, db, actor, workspace_id):
+        counts = self._unread(db, actor, workspaces=[workspace_id])
+        if not counts:
+            return []
+        return [
+            {"topic_id": row["id"], "title": _prefix(row["title_prefix"])[0], "unread": counts[row["id"]][0]}
+            for row in db.execute(
+                "SELECT t.id,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix FROM json_each(:ids) ids "
+                "JOIN topics t ON t.id=ids.value JOIN workspaces w ON w.id=t.workspace_id "
+                "WHERE t.workspace_id=:workspace AND t.kind='topic' AND t.archived=0 AND " + READABLE +
+                " ORDER BY t.id",
+                {"actor": actor, "workspace": workspace_id, "ids": _json([key for key, row in counts.items() if row[0]])})
+        ]
+
+    def _view_outcome_summary(self, db, actor, args):
+        workspace_id = self._workspace(db, actor, args.get("workspace_id"))["id"]
+        reads = {
+            "waiting": lambda: self._light_asks(db, actor, workspace_id),
+            "building": lambda: self._summary_building(db, workspace_id),
+            "new": lambda: self._summary_new(db, actor, workspace_id),
+        }
+        answer = {"instance_id": self.instance_id, "workspace_id": workspace_id}
+        if "section" not in args:
+            if set(args) - {"workspace_id"}:
+                raise Refusal("INVALID_ARGUMENT", "A summary page names the list to read")
+            return dict(answer, counts={key: sum(row["unread"] for row in read()) if key == "new" else len(read())
+                                        for key, read in reads.items()})
+        section = args["section"]
+        if not isinstance(section, str) or section not in reads:
+            raise Refusal("INVALID_ARGUMENT", "Read a waiting, building or new summary sheet")
+        cursor, limit = args.get("cursor"), _page_size(args)
+        keys = {
+            "waiting": lambda row: [-(row["ms"] or 0), row["topic_id"], row.get("message_id", "")],
+            "building": lambda row: row["number"],
+            "new": lambda row: row["topic_id"],
+        }
+        key = keys[section]
+        rows = reads[section]()
+
+        def item(row):
+            if section == "building":
+                return {"number": row["number"], "title": _prefix(row["title_prefix"])[0]}
+            if section == "waiting" and row.get("message_id"):
+                message = row["message_id"]
+                if not withheld(message):
+                    preview = db.execute("SELECT " + words("m", chars=512, plain=True) + " AS body,"
+                                         + revision("m") + " AS revision FROM messages m WHERE m.id=?",
+                                         (message,)).fetchone()
+                    if preview is not None:
+                        return dict(row, question=mark(message, preview["revision"], preview["body"]))
+            return row
+
+        page = [row for row in rows if cursor is None or key(row) > cursor][:limit + 1]
+        count = sum(row["unread"] for row in rows) if section == "new" else len(rows)
+        return _bounded_page(dict(answer, section=section, count=count), page, limit, item, key)

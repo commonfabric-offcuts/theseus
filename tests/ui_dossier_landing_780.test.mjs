@@ -70,7 +70,7 @@ function app({loaded=false, readerOpen=false}={}) {
       const queued=[];scope.run=job=>{const promise=Promise.resolve().then(job);queued.push(promise);return promise;};
       Object.assign(scope, { beforeRecovery, noteRead: () => {}, recordOpening: () => {}, openTiming: null,
         attention: { refresh: () => calls.push(['attention']) }, inline: { field: null }, writeTopicOnArrival: () => {} });
-      const anchors = between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')");
+      const anchors = between("  const anchored = route.kind === 'topic'", "  const routedOutcome = ");
       const notice = between('  const linkedFeed = openingMessageLink', '  if (dossierPaging) admitDossierPage');
       const arrival = between('  finishWritingArrival = () => {', '  if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();');
       await vm.runInContext(`(async () => {

@@ -121,8 +121,8 @@ export class OutcomeTargets {
   // hosts: target, loop, problems; read(view, args); send(kind, target, args, expected); reader: the actor.
   // changed(): the page reads again after the owner archives, completes or brings the outcome back (item 404), since
   // "Where it stands" says it; it resolves once the page has painted.
-  constructor({ hosts, workspace, reader, read, send, changed = async () => {} }) {
-    Object.assign(this, { hosts, workspace, reader, read, send, changed });
+  constructor({ hosts, workspace, reader, read, send, changed = async () => {}, endActions = true }) {
+    Object.assign(this, { hosts, workspace, reader, read, send, changed, endActions });
     this.ending = null; // the state an Archive, Complete or Bring back press is sending, while it is in flight
     this.folds = new Folds();
     this.notice = '';
@@ -318,6 +318,7 @@ export class OutcomeTargets {
   // Item 404: Complete · Archive, two quiet words for the owner of an outcome neither reached nor ended (the kind's
   // chips show only then too). One press does it, with no confirm step, because one press undoes it.
   endLine(view) {
+    if (!this.endActions) return null;
     const words = ['completed', 'archived'].map(state => wordButton(document, { word: this.ending === state ? ACTS[state].busy : ACTS[state].word,
       title: ACTS[state].title, key: 'end:' + state, busy: this.ending !== null, onclick: () => this.endAs(state) }));
     return el('p', { class: 'tg-end' }, words[0], el('span', { class: 'muted', 'aria-hidden': 'true', text: ' · ' }), words[1]);

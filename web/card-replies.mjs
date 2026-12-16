@@ -117,85 +117,97 @@ export class CardReplies {
     }
   }
   async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false, opener = null,
-    destination = null, recipientScope = null, keepOpen = false } = {}) {
-    if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
-    let row = this.rows.get(id);
-    if (!row) {
+    destination = null, recipientScope = null, keepOpen = false, onSent = null, current = () => true } = {}) {
+    const canMount = () => current() && card?.isConnected && !this.disposed && !this.registry.disposed;
+    if (!canMount()) return null;
+    let row = this.rows.get(id), p = row?.p;
+    if (!p) {
       let load = this.loads.get(id);
       if (!load) {
-        load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
-          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load) {
-            if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
-            return null;
-          }
-          if (destination && (p.source.topic_id !== destination.id || p.topic.id !== destination.id))
-            throw Error('This message changed topics. Open its reply again.');
-          this.offer(p, recipientScope?.reach);
-          const prefix = `reply-${id}-`;
-          const root = cloneInlineReply(this.template, prefix);
-          const ui = new InlineComposer({ ...this.callbacks, ...recipientScope,
-            captureSend: (p, field) => {
-              const current = this.rows.get(id);
-              if (current?.p === p && !current.coverOnly && !current.inlineHost && this.shown(id))
-                return this.callbacks.captureDossierSend?.(current.card, field);
-              return null;
-            },
-            pending: (p, editor, item) => {
-              const current = this.rows.get(id);
-              if (current?.keepOpen || this.callbacks.pending?.(p, editor, item) !== true) return false;
-              if (current?.p === p && !holdsWriting(editor.draft)) this.holdSend(() => this.hide(id, current, { focus: false }));
-              return true;
-            }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });
-          const preview = card.querySelector(':scope > .message-preview');
-          const sourceHeight = preview?.clientHeight ? Math.max(24, Math.min(preview.clientHeight, card.clientHeight - (card.scrollHeight - preview.clientHeight))) : 240;
-          row = { ui, card, p, sourceHeight, composing: false, coverOnly, inlineHost, keepOpen };
-          ui.field.addEventListener('compositionstart', () => { row.composing = true; });
-          ui.field.addEventListener('compositionend', () => { row.composing = false; });
-          this.rows.set(id, row);
-          root.addEventListener('click', event => event.stopPropagation());
-          root.addEventListener('keydown', event => {
-            if (row.keepOpen || root.hidden || event.key !== 'Escape' || event.defaultPrevented ||
-                event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
-            event.preventDefault(); event.stopPropagation(); this.close(id).catch(error => ui.notice(error));
-          });
-          const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
-          close.textContent = '×'; close.title = 'Close and clear the reply'; close.setAttribute('aria-label', close.title);
-          close.onclick = () => this.clear(id).catch(error => ui.notice(error)); root.append(close);
-          ui.$('taller-field').classList.add('reply-height');
-          ui.bar.setTall(false);
-          ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
-          this.mount(() => {
-            this.place(id, row);
-            if (recipientScope) ui.$('recipient-input').removeAttribute('list');
-            ui.show(p); root.hidden = coverOnly;
-            if (!coverOnly) ui.bar.expand();
-          });
-          const fieldBox = ui.field.closest('.field-box');
-          let fieldTop = fieldBox.offsetTop;
-          row.observer = new ResizeObserver(() => {
-            // The strip entering the grid also introduces its row gap. Its
-            // own height alone misses that part of the writing's movement.
-            if (root.hidden || this.registry.current || p.hidden) { fieldTop = null; return; }
-            const next = fieldBox.offsetTop, delta = fieldTop === null ? 0 : next - fieldTop; fieldTop = next;
-            holdReplyImages(ui.field, delta);
-          });
-          row.observer.observe(ui.$('attachments'));
-          this.discover(p, p.editors.reply); return row;
+        load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(loaded => {
+          if (loaded && !this.disposed && !this.registry.disposed && this.loads.get(id) === load) return loaded;
+          if (loaded && this.registry.cards.get(id) === loaded && this.registry.current !== loaded) this.registry.cards.delete(id);
+          return null;
         }).finally(() => { if (this.loads.get(id) === load) this.loads.delete(id); });
         this.loads.set(id, load);
       }
       const waited = timingCall(timing, 'span', 'session_queue');
-      try { row = await load; } finally { waited?.(); }
+      try { p = await load; } finally { waited?.(); }
     }
-    // A shared load can finish after this particular caller's host left.
-    if (!row || !card.isConnected || this.disposed || this.registry.disposed) return null;
-    if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
-    if (row.keepOpen && !keepOpen) {
+    if (!p || !canMount()) return null;
+    if (destination && (p.source.topic_id !== destination.id || p.topic.id !== destination.id))
+      throw Error('This reply belongs to another topic.');
+    // The load is shared. Only the current opening may move, show or focus
+    // an editor after other replies have finished keeping their writing.
+    row = this.rows.get(id);
+    if (focus && (!row?.keepOpen || keepOpen)) {
+      for (const [otherId, other] of this.rows) {
+        if (otherId !== id && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(other.p.editors.reply)) {
+          await this.close(otherId, { focus: false });
+          if (!canMount()) return null;
+        }
+      }
+      row = this.rows.get(id);
+    }
+    if (row?.keepOpen && !keepOpen) {
       if (focus && row.ui.field.getClientRects().length && !this.registry.current) {
         row.ui.field.focus({ preventScroll: true });
         if (row.ui.field.ownerDocument.activeElement === row.ui.field) timingCall(timing, 'endpoint', 'reply_focused');
       }
       return row.p;
+    }
+    if (!row) {
+      this.offer(p, recipientScope?.reach);
+      const prefix = `reply-${id}-`;
+      const root = cloneInlineReply(this.template, prefix);
+      const ui = new InlineComposer({ ...this.callbacks, ...recipientScope,
+        captureSend: (p, field) => {
+          const current = this.rows.get(id);
+          if (current?.p === p && !current.coverOnly && !current.inlineHost && this.shown(id))
+            return this.callbacks.captureDossierSend?.(current.card, field);
+          return null;
+        },
+        pending: (p, editor, item) => {
+          const current = this.rows.get(id);
+          // A reply in a summary sheet waits there for its own receipt.
+          if (current?.onSent || current?.keepOpen || this.callbacks.pending?.(p, editor, item) !== true) return false;
+          if (current?.p === p && !holdsWriting(editor.draft)) this.holdSend(() => this.hide(id, current, { focus: false }));
+          return true;
+        }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });
+      const preview = card.querySelector(':scope > .message-preview');
+      const sourceHeight = preview?.clientHeight ? Math.max(24, Math.min(preview.clientHeight, card.clientHeight - (card.scrollHeight - preview.clientHeight))) : 240;
+      row = { ui, card, p, sourceHeight, composing: false, coverOnly, inlineHost, keepOpen };
+      ui.field.addEventListener('compositionstart', () => { row.composing = true; });
+      ui.field.addEventListener('compositionend', () => { row.composing = false; });
+      this.rows.set(id, row);
+      root.addEventListener('click', event => event.stopPropagation());
+      root.addEventListener('keydown', event => {
+        if (row.keepOpen || root.hidden || event.key !== 'Escape' || event.defaultPrevented ||
+            event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
+        event.preventDefault(); event.stopPropagation(); this.close(id).catch(error => ui.notice(error));
+      });
+      const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
+      close.textContent = '×'; close.title = 'Close and clear the reply'; close.setAttribute('aria-label', close.title);
+      close.onclick = () => this.clear(id).catch(error => ui.notice(error)); root.append(close);
+      ui.$('taller-field').classList.add('reply-height');
+      ui.bar.setTall(false);
+      ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
+      this.mount(() => {
+        this.place(id, row);
+        if (recipientScope) ui.$('recipient-input').removeAttribute('list');
+        ui.show(p); root.hidden = true;
+      });
+      const fieldBox = ui.field.closest('.field-box');
+      let fieldTop = fieldBox.offsetTop;
+      row.observer = new ResizeObserver(() => {
+        // The strip entering the grid also introduces its row gap. Its
+        // own height alone misses that part of the writing's movement.
+        if (root.hidden || this.registry.current || p.hidden) { fieldTop = null; return; }
+        const next = fieldBox.offsetTop, delta = fieldTop === null ? 0 : next - fieldTop; fieldTop = next;
+        holdReplyImages(ui.field, delta);
+      });
+      row.observer.observe(ui.$('attachments'));
+      this.discover(p, p.editors.reply);
     }
     if (recipientScope) Object.assign(row.ui.callbacks, recipientScope);
     if (row.card !== card && (inlineHost || (row.inlineHost && focus))) {
@@ -205,6 +217,7 @@ export class CardReplies {
       this.place(id, row);
     }
     row.keepOpen = keepOpen;
+    row.onSent = onSent;
     const close = row.ui.root.querySelector('.card-reply-close');
     if (close) close.hidden = keepOpen;
     if (focus || coverOnly || keepOpen) {
@@ -214,11 +227,6 @@ export class CardReplies {
     }
     if (focus) {
       row.opener = opener;
-      for (const [otherId, other] of this.rows) {
-        const editor = other.p.editors.reply;
-        if (other !== row && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(editor))
-          await this.close(otherId, { focus: false });
-      }
       row.coverOnly = false;
     } else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
@@ -353,6 +361,7 @@ export class CardReplies {
     // Hide synchronously: no close/save await may swallow a later opening.
     const doc = row.ui.root.ownerDocument, focused = row.ui.root.contains(doc.activeElement) || Boolean(returnedFocus && doc.activeElement === returnedFocus), opening = row.ui.opening;
     this.holdSend(() => this.hide(id, row, { focus: false }));
+    if (row.onSent) return row.onSent(result);
     if (focused) return this.callbacks.sent?.(result, () => row.ui.opening === opening && p.hidden &&
       !this.registry.current && !this.registry.pendingOpen && !holdsWriting(p.editors.reply.draft) &&
       (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === returnedFocus || row.ui.root.contains(doc.activeElement)), row.card);
