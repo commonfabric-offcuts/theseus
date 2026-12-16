@@ -1,3 +1,5 @@
+import { afterPaint } from './after-paint.mjs';
+
 const hasQuestion = row => row.waits !== false && (row.wait_counts?.questions ?? 0) > 0;
 const pageQueues = new WeakMap();
 
@@ -84,6 +86,12 @@ export class OneDossierWorkflow {
   changed() {
     if (this.disposed) return;
     const { view } = this;
+    if (view.enabled && view.root && view.root === this.pendingPreview) {
+      // Retarget Reply now. Rebuilding the full choice list can follow the
+      // first frame and the clear receipt.
+      this.onChange(null);
+      return;
+    }
     const choices = view.enabled ? this.choices() : null;
     const next = view.root ? choices?.next?.root_id : null;
     if (next && next !== this.preloading) {
@@ -158,7 +166,10 @@ export class OneDossierWorkflow {
           await previewing;
           if (this.centered(preview)) {
             if (undoRequested && stillPreviewing()) pendingUndo?.();
-            else this.changed();
+            else {
+              const win = view.section?.()?.ownerDocument?.defaultView;
+              afterPaint(win, () => () => { if (this.centered(preview)) this.changed(); });
+            }
             return true;
           }
         }

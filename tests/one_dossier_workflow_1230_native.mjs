@@ -385,6 +385,9 @@ try {
         requestToHeadersMs: headers - dispatched, headersToPaintMs: painted - headers };
     });
     assert.ok(Object.values(paintTiming).every(Number.isFinite), 'record the input, clear receipt, and next paint');
+    if (rich && flags.includes('--assert-timing'))
+      assert.ok(paintTiming.centerPaintMs <= 100,
+        `The loaded dossier missed the 100 ms final-input budget: ${JSON.stringify(paintTiming)}`);
     const firstComposerHeight = await page.evaluate(() => window.dossierPaint.replyHeight);
     assert.ok(firstComposerHeight >= idleReplyHeight - 2,
       `the Reply box keeps its height while the next editor mounts (${firstComposerHeight} px, resting ${idleReplyHeight} px)`);
