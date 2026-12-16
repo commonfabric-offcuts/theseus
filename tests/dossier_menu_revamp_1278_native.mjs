@@ -57,9 +57,20 @@ try {
         await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
         const page = await context.newPage();
         page.setDefaultTimeout(8000);
-        const result = { key, checks: [], errors: [] };
+        const result = { key, checks: [], errors: [], navigationCancellations: [] };
         results.push(result);
-        page.on('pageerror', error => result.errors.push(error.message));
+        let navigating = false;
+        const departingReads = new Set(['/api/view', '/api/command'].flatMap(path => {
+          const url = origin + path;
+          return [url, url.slice('http:/'.length)].map(address => address + ' due to access control checks.');
+        }));
+        page.on('pageerror', error => {
+          if (engine === 'webkit' && navigating && (
+            departingReads.has(error.message) ||
+            departingReads.has(error.message.replace('Fetch API cannot load ', ''))
+          )) result.navigationCancellations.push(error.message);
+          else result.errors.push(error.message);
+        });
         const activate = locator => phone ? locator.tap() : locator.click();
         const frame = id => page.locator('#messages > .reply-stack[data-dossier="' + id + '"]:visible').first();
         const bar = id => frame(id).locator(':scope > .stack-tools');
@@ -74,9 +85,11 @@ try {
           });
         }
         async function load(id) {
+          navigating = true;
           await page.goto(origin + '/?topic=' + topic + '&message=' + id + '&land=dossier');
           await page.locator('body[data-ready=true]').waitFor();
           await frame(id).waitFor();
+          navigating = false;
           assert.equal(await page.locator('html').getAttribute('data-look'), look);
           assert.equal(await frame(id).evaluate(node => node.hasAttribute('data-center-dossier')), single);
         }
