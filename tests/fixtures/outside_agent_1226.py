@@ -70,6 +70,11 @@ class OutsideFixture:
             return self.store().view(OWNER, "outside_agent", target)
         if method == "invite_exchange":
             return self.store().exchange_outside_key(request["token"], request["login"])["actor_id"]
+        if method == "invite_other_reissue":
+            topic = self.store().view(OWNER, "topic", {"topic_id": TOPIC})["topic"]
+            self.command("outside_agent.reissue", "other-reissue", {"tailnet_login": request["login"]},
+                         {"agent_id": request["agent_id"]}, {"topic_revision": topic["version"]})
+            return True
         if method == "outside_invite":
             version = self.store().view(OWNER, "topic", {"topic_id": TOPIC})["topic"]["version"]
             invited = self.command("outside_agent.invite", "invite", {

@@ -12861,12 +12861,15 @@ async function openOutsideAgentInvite(targetTopic, anchor, person = null) {
       if (receipt.status !== 'committed' || !actor || agent.topic_id !== target || agent.outside !== true ||
           (replacement && actor !== replacement.actor_id) || !Number.isSafeInteger(result.onboarding_expires_at))
         throw Error('The reply did not confirm this request.');
+      const version = receipt.affected?.find(row => row.kind === 'topic' && row.id === target)?.version;
+      if (!Number.isSafeInteger(version)) throw Error('The reply did not confirm the topic revision.');
       if (origin === target && topic?.id === target && activeApi === api) {
-        const version = receipt.affected?.find(row => row.kind === 'topic' && row.id === target)?.version;
-        if (Number.isSafeInteger(version)) freshness?.invalidate('topic', version, true);
+        freshness?.invalidate('topic', version, true);
         freshness?.request();
       }
-      reissueTopic = null;
+      // Recovery still shows the email from this operation. Require its exact
+      // revision so a newer key or corrected email stays in place.
+      reissueTopic = { ...targetTopic, version };
       return {
         person: { ...agent, actor_id: actor }, expires: result.onboarding_expires_at,
         token: typeof token === 'string' && token ? token : null,

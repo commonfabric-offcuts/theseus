@@ -104,7 +104,7 @@ try {
       await press(sheet.getByRole('button', { name: 'Copy' }));
       await sheet.getByText('Copied.', { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => window.copiedFixtureKey), true);
-      await page.screenshot({ path: join(output, scenario + '-key.png'), mask: [key] });
+      await page.screenshot({ path: join(output, scenario + '-key.png'), mask: [key], maskColor: '#777777' });
       await page.keyboard.press('Escape');
       await sheet.waitFor({ state: 'detached' });
       assert.equal(await page.evaluate(token => [document.body.textContent, ...Object.values(localStorage),
@@ -144,6 +144,22 @@ try {
       const corrected = await key.textContent();
       await press(sheet.getByRole('button', { name: 'Done' }));
       assert.equal(await control({ method: 'invite_exchange', token: corrected, login: 'THIRD@example.test' }), 'morgan-agent');
+      if (scenario === '1440-black-dark') {
+        phase = 'recovery preserves a newer login';
+        await press(add(page));
+        await press(entry(page));
+        await name.fill('Riley');
+        await email.fill('first@example.test');
+        dropInvite = true;
+        await press(make);
+        await press(sheet.getByRole('button', { name: 'Retry', exact: true }));
+        await sheet.getByText('Riley’s agent is invited, but its key didn’t arrive here.').waitFor();
+        await control({ method: 'invite_other_reissue', agent_id: 'riley-agent', login: 'later@example.test' });
+        await press(newKey);
+        await sheet.getByText('The topic changed. Close this sheet and reopen it to check the saved email.').waitFor();
+        assert.equal((await control({ method: 'invite_view', agent_id: 'riley-agent' })).tailnet_login, 'later@example.test');
+        await press(sheet.getByRole('button', { name: 'Cancel' }));
+      }
       phase = 'non-owner';
       const reader = await context.newPage();
       const readerOrigin = await control({ method: 'reader_origin' });
