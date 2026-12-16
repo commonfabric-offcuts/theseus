@@ -437,10 +437,12 @@ export class StackFeed {
       this.entryFor(active?.closest?.('.reply-stack')?.dataset.stack));
     const previousStacks = this.state.stacks;
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
-    const preview = this.singleDossierWorkflow?.pendingPreview;
+    const workflow = this.singleDossierWorkflow;
+    const preview = workflow?.pendingPreview;
     if (preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
         this.sameReadingMembers(messages) &&
-        repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages })) {
+        repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
+          activateCenter: section => this.releasePreparedLayout(section) })) {
       // Paint the resident destination with the existing reading frame.
       // Restore the full feed projection after it has been shown.
       const current = () => !this.gone && this.list.isConnected &&
@@ -455,8 +457,12 @@ export class StackFeed {
         if (this.centerFramePending === arrangement) this.centerFramePending = null;
         return settle;
       });
+      // Retarget Reply before landing measures the new center.
+      workflow.changed();
       return;
     }
+    const preparedRoot = this.preparedDossier?.dataset.dossier;
+    this.prepareDossierLayout(null);
     this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
@@ -536,6 +542,11 @@ export class StackFeed {
     this.readingMembers = new Set(messages.keys());
     this.redrawn();
     this.moreChanged();
+    if (preparedRoot && this.singleDossierWorkflow?.preloading === preparedRoot) {
+      afterPaint(this.doc.defaultView, () => {
+        if (!this.gone && this.singleDossierWorkflow?.preloading === preparedRoot) this.singleDossierWorkflow.prepareLayout(preparedRoot);
+      });
+    }
   }
   focusAfterRemoval(seq) {
     // Keep the keys in the feed when the focused dossier disappears. Use a
@@ -594,7 +605,8 @@ export class StackFeed {
     const messages = this.messages(), before = this.arrangeMessages;
     this.arrangeMessages = messages;
     try {
-      if (!this.sameReadingMembers(messages)) return this.arrange();
+      if (!this.sameReadingMembers(messages) || (this.preparedDossier &&
+          [...ids].some(id => this.preparedDossier.contains(this.entryFor(id))))) return this.arrange();
       let painted;
       this.hold(() => { painted = repaintStackReading(this.list, ids, this.shownMessages()); });
       if (!painted) return this.arrange();
@@ -2473,6 +2485,45 @@ export class StackFeed {
       }
     };
     doc.addEventListener('keydown', this.dossierKeysFromPage);
+  }
+
+  prepareDossierLayout(root) {
+    const section = root ? this.state.sections.get(root) : null;
+    if (this.preparedDossier === section) return;
+    this.releasePreparedLayout();
+    if (!section?.hidden || section.parentElement !== this.list || section.inert ||
+        section.hasAttribute('aria-hidden') || this.state.below.has(root)) return;
+    if (this.press.down) {
+      void this.press.over().then(() => {
+        if (!this.gone && this.singleDossierWorkflow?.preloading === root) this.singleDossierWorkflow.prepareLayout(root);
+      });
+      return;
+    }
+    const width = this.singleDossierWorkflow?.view.section()?.getBoundingClientRect().width;
+    const records = this.messages();
+    if (!width || !this.sameReadingMembers(records) ||
+        !repaintStackReading(this.list, [root], this.shownMessages(), { prepareCenter: root, records })) return;
+    this.preparedDossier = section;
+    section.inert = true;
+    section.setAttribute('aria-hidden', 'true');
+    section.style.setProperty('--prepared-dossier-width', `${width}px`);
+    section.setAttribute('data-prepared-dossier', '');
+    // Lay the section out before the gesture while inert and visually hidden.
+    section.hidden = false;
+    afterPaint(this.doc.defaultView, () => {
+      if (this.preparedDossier === section && section.isConnected && !this.press.down) section.getBoundingClientRect();
+    });
+  }
+
+  releasePreparedLayout(active = null) {
+    const section = this.preparedDossier;
+    if (!section) return;
+    this.preparedDossier = null;
+    if (section !== active) section.hidden = true;
+    section.removeAttribute('data-prepared-dossier');
+    section.removeAttribute('aria-hidden');
+    section.style.removeProperty('--prepared-dossier-width');
+    section.inert = false;
   }
 
   putDossierAway(root) {

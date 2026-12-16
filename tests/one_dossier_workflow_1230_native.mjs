@@ -352,6 +352,35 @@ try {
       assert.equal(await section(ask.message_id).count(), 1);
       middleSurface = await showCard(middle, '.message-preview');
     }
+    if (flags.includes('--assert-prepared')) {
+      const prepared = page.locator(`#messages > .reply-stack[data-prepared-dossier][data-dossier="${nextAtDepth.message_id}"]`);
+      await prepared.waitFor({ state: 'attached', timeout: 5000 });
+      assert.equal(await page.locator('#messages > .reply-stack[data-prepared-dossier]').count(), 1);
+      const preparedState = await prepared.evaluate(node => {
+        const { width, height } = node.getBoundingClientRect();
+        const button = node.querySelector('button[data-center-put-away]');
+        button?.focus();
+        return { rendered: width > 0 && height > 0, hidden: node.hidden, inert: node.inert,
+          visibility: getComputedStyle(node).visibility, canFocus: node.contains(document.activeElement),
+          center: node.hasAttribute('data-center-dossier'), centerButton: Boolean(button && !button.hidden),
+          ariaHidden: node.getAttribute('aria-hidden'), name: node.getAttribute('aria-label') };
+      });
+      assert.deepEqual(preparedState, { rendered: true, hidden: false, inert: true, visibility: 'hidden',
+        canFocus: false, center: false, centerButton: true, ariaHidden: 'true', name: preparedState.name });
+      assert.ok(preparedState.name);
+      assert.equal(await page.getByRole('group', { name: preparedState.name, exact: true }).count(), 0);
+      assert.ok(await prepared.evaluate(node => {
+        const feed = node.parentElement;
+        feed.removeAttribute('data-single-dossier-view');
+        try {
+          const style = getComputedStyle(node);
+          return node.inert && style.visibility === 'hidden' && style.position === 'fixed';
+        } finally {
+          feed.setAttribute('data-single-dossier-view', '');
+        }
+      }), 'the prepared dossier stays out of the layout while the mode switch settles');
+      assert.equal(await section(ask.message_id).count(), 1);
+    }
     const clearReceipt = root => page.waitForResponse(response => {
       if (new URL(response.url()).pathname !== '/api/command') return false;
       const request = response.request().postDataJSON();
@@ -406,7 +435,11 @@ try {
       if (swiping && !phone) await swipeRight(middleSurface ?? section(ask.message_id).locator('.message-preview').first());
       else await press(put());
       if (delayClear) {
-        await section(nextAtDepth.message_id).waitFor();
+        const active = section(nextAtDepth.message_id);
+        await active.waitFor();
+        if (flags.includes('--assert-prepared')) assert.ok(await active.evaluate(node =>
+          node.hasAttribute('data-center-dossier') && !node.inert && !node.hasAttribute('aria-hidden') &&
+          !node.hasAttribute('data-prepared-dossier')));
         await Promise.race([firstClear.promise, receipt.then(() => assert.fail('the first clear was not held'))]);
         if (!phone) {
           await page.evaluate(() => {
@@ -432,6 +465,12 @@ try {
     const cleared = await receipt;
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
     if (!delayClear) await section(nextAtDepth.message_id).waitFor();
+    if (flags.includes('--assert-prepared') && !delayClear) {
+      const active = section(nextAtDepth.message_id);
+      assert.equal(await active.locator('[data-center-put-away]').count(), 1);
+      assert.ok(await active.evaluate(node => node.hasAttribute('data-center-dossier') && !node.inert &&
+        !node.hasAttribute('aria-hidden') && !node.hasAttribute('data-prepared-dossier')));
+    }
     const nextMs = performance.now() - started;
     await page.waitForFunction(() => Number.isFinite(window.dossierPaint?.painted));
     const paintTiming = await page.evaluate(() => {
@@ -574,10 +613,18 @@ try {
     await section(sent.result.message_id).waitFor();
     assert.equal(await center.count(), 1);
     await exposeDock(off);
+    const switchBack = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+      response.request().postDataJSON()?.kind === 'dossier_order.set').then(response => response.json());
+    switchBack.catch(() => {});
     await press(off);
+    const disabled = await switchBack;
+    assert.equal(disabled.status, 'committed', JSON.stringify(disabled));
+    assert.equal(disabled.result.enabled, false);
     await closeDockOverlay();
-    await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
-    assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
+    await page.locator('#messages:not([data-single-dossier-view])').waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack:not([hidden])')]
+      .filter(row => row.getClientRects().length).length > 1);
+    await page.locator('#inline-kind-dossier-reply').waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
     results.push({ key, nextMs, ...paintTiming, firstComposerHeight, idleReplyHeight, cleared: cleared.result.cleared_new, longDossier: rich,
       ...(delayClear && { queuedSwipe: phone ? 'touch' : 'trackpad' }),
