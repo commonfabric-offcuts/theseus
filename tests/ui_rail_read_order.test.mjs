@@ -70,6 +70,263 @@ test('visible pagination gaps retain priority while a pass is open', async () =>
   assert.deepEqual(calls, ['Links page 1', 'Links page 2', 'dimming']);
 });
 
+const knowledgeFile = (topic, seq) => ({ topic_id: topic.id, cursor: [seq, 'file-' + seq],
+  attachment: { id: 'file-' + seq }, source_ref: { kind: 'message', id: 'm-' + seq } });
+
+function knowledgeFilesFixture() {
+  const topic = { id: 'files', version: 1 };
+  const continuation = [2, 'file-2'];
+  const firstPage = Array.from({ length: 24 }, (_, i) => knowledgeFile(topic, 25 - i));
+  const calls = [], started = pending(), release = pending();
+  const rail = Object.assign(Object.create(ThingsRail.prototype), {
+    doc: { visibilityState: 'visible' }, host: { getAttribute: () => null },
+    holder: { removeAttribute() {} }, knowledgeResources: { isConnected: true },
+    knowledgeFilesProgress: null, filesFrom: null, serial: 0, kept: new Map(),
+    handles: { topic, view },
+    shows: () => false, readNotebook: async () => null, paintReadStatus() {},
+    paint(found) { this.lastFound = found; },
+    clear() { this.lastFound = this.keptKnowledgeFiles = null; },
+  });
+  rail.reload = reloader(() => rail.load());
+  return { rail, topic, calls, started, release };
+
+  async function view(name, args) {
+    if (name === 'topic_tools') return { linked: [] };
+    assert.equal(name, 'topic_files');
+    const version = topic.version;
+    calls.push([version, args.cursor ?? null]);
+    if (!args.cursor) return { topic_id: topic.id, items: firstPage, next_cursor: continuation, total: 25 };
+    assert.deepEqual(args.cursor, continuation);
+    started.resolve();
+    await release.promise;
+    return { topic_id: topic.id, items: [knowledgeFile(topic, 1)], next_cursor: null };
+  }
+}
+
+test('Knowledge Files keeps a delayed continuation when another commit refreshes the same topic version', async () => {
+  const { rail, calls, started, release } = knowledgeFilesFixture();
+  await rail.reload();
+  const button = { disabled: false };
+  const more = rail.moreKnowledgeFiles(button, rail.lastFound.imagesNext, 24);
+  await started.promise;
+  const refreshed = rail.reload();
+  release.resolve();
+  await Promise.all([more, refreshed]);
+  assert.equal(rail.lastFound.images.at(-1).attachment.id, 'file-1');
+  assert.equal(rail.lastFound.images.length, 25);
+  assert.equal(rail.lastFound.imagesNext, null);
+  assert.deepEqual(calls, [[1, null], [1, [2, 'file-2']]]);
+});
+
+test('Knowledge Files rereads the requested depth after a text-only topic update', async () => {
+  const { rail, topic, calls, release } = knowledgeFilesFixture();
+  await rail.reload();
+  release.resolve();
+  await rail.moreKnowledgeFiles({ disabled: false }, rail.lastFound.imagesNext, 24);
+  topic.version += 1;
+  rail.topicChanged();
+  await rail.reload();
+  assert.equal(rail.lastFound.images.at(-1).attachment.id, 'file-1');
+  assert.equal(rail.lastFound.images.length, 25);
+  assert.equal(rail.lastFound.imagesNext, null);
+  assert.deepEqual(calls, [[1, null], [1, [2, 'file-2']], [2, null], [2, [2, 'file-2']]]);
+});
+
+test('Knowledge Files keeps the oldest loaded file when a text post shifts a sparse cursor boundary', async () => {
+  const { rail, topic } = knowledgeFilesFixture();
+  const oldestFiles = Array.from({ length: 21 }, (_, i) => 21 - i);
+  const recentFiles = [2000, 1999, 1998, 1997];
+  const reads = [];
+  rail.handles.view = async (name, args) => {
+    if (name === 'topic_tools') return { linked: [] };
+    assert.equal(name, 'topic_files');
+    reads.push(args.cursor ?? null);
+    const visibleMessageStart = topic.version - 1;
+    const [lastMessage] = args.cursor ?? [2001 + visibleMessageStart, null];
+    const oldestMessage = Math.max(1, lastMessage - 1000);
+    const items = [...recentFiles, ...oldestFiles]
+      .filter(seq => seq < lastMessage && seq >= oldestMessage)
+      .map(seq => knowledgeFile(topic, seq));
+    return { topic_id: topic.id, items, next_cursor: oldestMessage > 1 ? [oldestMessage, null] : null,
+      ...(!args.cursor && { total_at_least: items.length }) };
+  };
+  await rail.reload();
+  await rail.moreKnowledgeFiles({ disabled: false }, rail.lastFound.imagesNext, 4);
+  assert.equal(rail.lastFound.images.length, 25);
+  assert.equal(rail.lastFound.filesCount.label, '25');
+  topic.version += 1;
+  rail.topicChanged();
+  await rail.reload();
+  assert.equal(rail.lastFound.images.length, 25);
+  assert.equal(rail.lastFound.images.at(-1).attachment.id, 'file-1');
+  assert.equal(rail.lastFound.filesCount.label, '25');
+  assert.deepEqual(reads, [null, [1001, null], null, [1002, null], [2, null]]);
+});
+
+test('Knowledge Files leaves rows past the saved position for the next Show more press', async () => {
+  const { rail, topic } = knowledgeFilesFixture();
+  const files = [7, 5, 3];
+  rail.handles.view = async (name, { cursor }) => {
+    if (name === 'topic_tools') return { linked: [] };
+    // A three-message window makes a moving sparse boundary easy to see.
+    const upper = cursor ? cursor[0] - 1 : 7 + topic.version;
+    const lower = Math.max(1, upper - 2);
+    const items = files.filter(seq => seq >= lower && seq <= upper).map(seq => knowledgeFile(topic, seq));
+    return { topic_id: topic.id, items, next_cursor: lower > 1 ? [lower, null] : null,
+      ...(!cursor && { total_at_least: items.length }) };
+  };
+  await rail.reload();
+  assert.deepEqual(rail.lastFound.imagesNext, [6, null]);
+  // Opening All files retains even the first page, before any Show more press.
+  rail.knowledgeFilesProgress = { through: rail.lastFound.imagesNext, advance: false };
+  for (const version of [2, 3]) {
+    topic.version = version;
+    rail.topicChanged();
+    await rail.reload();
+    assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [7]);
+    assert.deepEqual(rail.lastFound.imagesNext, [6, null]);
+  }
+  await rail.moreKnowledgeFiles({ disabled: false }, rail.lastFound.imagesNext, 1);
+  assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [7, 5, 3]);
+});
+
+test('Knowledge Files honors All files opened during a refresh', async () => {
+  const { rail, topic, started, release } = knowledgeFilesFixture();
+  rail.handles.view = async (name, { cursor }) => {
+    if (name === 'topic_tools') return { linked: [] };
+    if (topic.version === 1) return { topic_id: topic.id,
+      items: [knowledgeFile(topic, 8), knowledgeFile(topic, 5)], next_cursor: [5, null], total_at_least: 2 };
+    if (cursor) {
+      assert.deepEqual(cursor, [6, null]);
+      return { topic_id: topic.id, items: [knowledgeFile(topic, 5)], next_cursor: [5, null] };
+    }
+    started.resolve();
+    await release.promise;
+    return { topic_id: topic.id, items: [knowledgeFile(topic, 8)], next_cursor: [6, null], total_at_least: 1 };
+  };
+  await rail.reload();
+  topic.version = 2;
+  const refresh = rail.reload();
+  await started.promise;
+  rail.knowledgeFilesProgress = { through: rail.lastFound.imagesNext, advance: false };
+  release.resolve();
+  await refresh;
+  assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [8, 5]);
+});
+
+test('Knowledge Files honors All opened after Files returns while Pages is still loading', async () => {
+  const { rail, topic, started, release } = knowledgeFilesFixture();
+  const calls = [];
+  rail.doc = escapeDocument();
+  rail.doc.visibilityState = 'visible';
+  rail.dossierSelection = { ids: new Set() };
+  rail.readNotebook = ThingsRail.prototype.readNotebook;
+  rail.handles.view = async (name, { cursor }) => {
+    calls.push([topic.version, name, cursor ?? null]);
+    if (name === 'topic_tools') return { linked: [] };
+    if (name === 'memory_items') {
+      if (topic.version === 1) return { items: [] };
+      if (!cursor) return { items: [{ id: 'first' }], next_cursor: 1 };
+      started.resolve();
+      await release.promise;
+      return { items: [{ id: 'second' }], next_cursor: null };
+    }
+    assert.equal(name, 'topic_files');
+    const rows = seqs => seqs.map(seq => knowledgeFile(topic, seq));
+    if (topic.version === 1) return { topic_id: topic.id, items: rows([1000, 999, 998, 1]),
+      next_cursor: null, total: 4 };
+    if (!cursor) return { topic_id: topic.id, items: rows([1000, 999, 998]),
+      next_cursor: [2, null], total_at_least: 3 };
+    assert.deepEqual(cursor, [2, null]);
+    return { topic_id: topic.id, items: rows([1]), next_cursor: null };
+  };
+  await rail.reload();
+  const details = rail.doc.createElement('details'), body = rail.doc.createElement('div');
+  const sum = rail.doc.createElement('span'), rows = rail.doc.createElement('div');
+  sum.textContent = '4';
+  rows.className = 'things-thumbs';
+  for (const image of rail.lastFound.images) {
+    const tile = rail.doc.createElement('a');
+    tile.textContent = image.attachment.id;
+    rows.append(tile);
+  }
+  body.append(rows);
+  details.append(sum, body);
+  rail.paintResourceMore('images', { details, body, sum }, rail.lastFound);
+  const all = body.querySelector('.knowledge-resource-more');
+  assert.equal(all.textContent, 'All 4 ›');
+
+  topic.version = 2;
+  const refresh = rail.reload();
+  await started.promise;
+  await turn();
+  assert.deepEqual(calls.filter(([version]) => version === 2), [
+    [2, 'topic_tools', null], [2, 'memory_items', null], [2, 'topic_files', null], [2, 'memory_items', 1],
+  ]);
+  all.click();
+  assert.equal(all.getAttribute('aria-expanded'), 'true');
+  release.resolve();
+  await refresh;
+  assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [1000, 999, 998, 1]);
+  assert.equal(rail.lastFound.filesCount.label, '4');
+  assert.equal(rail.lastFound.imagesNext, null);
+  assert.deepEqual(calls.at(-1), [2, 'topic_files', [2, null]]);
+});
+
+test('Knowledge Files rejects misplaced rows and sparse continuations', async () => {
+  const { rail, topic } = knowledgeFilesFixture();
+  const read = (positions, next_cursor) => rail.readKnowledgeFiles(async () => ({
+    topic_id: topic.id, total_at_least: positions.length, next_cursor,
+    items: positions.map(seq => knowledgeFile(topic, seq)),
+  }), topic);
+  await assert.rejects(read([5, 7], [4, null]), /Could not confirm/);
+  await assert.rejects(read([7, 5], [6, null]), /Could not confirm/);
+});
+
+test('Knowledge Files discards delayed pagination after loss of topic access', async () => {
+  const { rail, started, release } = knowledgeFilesFixture();
+  await rail.reload();
+  const more = rail.moreKnowledgeFiles({ disabled: false }, rail.lastFound.imagesNext, 24);
+  await started.promise;
+  rail.handles.readable = () => false;
+  rail.topicChanged();
+  release.resolve();
+  await more;
+  assert.equal(rail.lastFound, null);
+  assert.equal(rail.keptKnowledgeFiles, null);
+});
+
+test('Knowledge Files restores focus when a refresh shortens the list during pagination', async () => {
+  const { rail, topic, started, release } = knowledgeFilesFixture();
+  await rail.reload();
+  const button = { disabled: false, isConnected: true };
+  const shortShelf = rail.lastFound.images.slice(0, 4);
+  rail.doc.body = {};
+  rail.doc.activeElement = button;
+  const fallback = { focus() { rail.doc.activeElement = fallback; } };
+  rail.sections = new Map([['images', {
+    details: { hasAttribute: () => false },
+    body: { querySelectorAll: () => assert.fail('A collapsed shelf has no visible appended row'),
+      querySelector: selector => selector === '.knowledge-resource-more' ? fallback : null },
+  }]]);
+  rail.paint = function (found) {
+    this.lastFound = found;
+    button.isConnected = false;
+    this.doc.activeElement = this.doc.body;
+  };
+  const more = rail.moreKnowledgeFiles(button, rail.lastFound.imagesNext, 24);
+  await started.promise;
+  topic.version += 1;
+  rail.handles.view = async name => name === 'topic_tools' ? { linked: [] } :
+    { topic_id: topic.id, items: shortShelf, next_cursor: null, total: 4 };
+  rail.topicChanged();
+  release.resolve();
+  await more;
+  assert.equal(rail.lastFound.images.length, 4);
+  assert.equal(rail.doc.activeElement, fallback);
+  assert.equal(rail.filesFrom, null);
+});
+
 test('the rail starts with a secondary in flight and a refused rail pass releases queued work', async () => {
   const order = new RailReadOrder(), calls = [], first = pending(), visible = pending();
   const deferred = order.defer(async () => { calls.push('recorded action'); await first.promise; });
