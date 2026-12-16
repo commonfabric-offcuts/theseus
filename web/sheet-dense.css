@@ -297,7 +297,7 @@ dialog.composer-home[open]:not(.notebook-mode){
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer {
   --pencil-height-limit: calc(var(--vv-height, 100dvh) - 3rem);
   min-height: min(var(--pencil-held-height, 0px), var(--pencil-height-limit));
-  grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(min-content, 1fr);
+  grid-template-rows: repeat(5, minmax(min-content, auto)) var(--pencil-writing-row, minmax(min-content, 1fr));
 }
 /* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
 @media (min-width:761px) {
@@ -316,7 +316,7 @@ dialog.composer-home[open]:not(.notebook-mode){
         "panel panel panel panel panel panel"
         "strip strip strip strip strip strip"
         "plus field field field field field";
-      grid-template-rows:repeat(6,minmax(min-content,auto)) minmax(min-content,1fr);
+      grid-template-rows:repeat(6,minmax(min-content,auto)) var(--pencil-writing-row, minmax(min-content,1fr));
 
       >.pencil-destination{min-width:0;max-width:100%;margin-block-end:.25rem;flex-wrap:wrap}
       .pencil-kinds{flex-wrap:wrap}
@@ -360,6 +360,19 @@ dialog.composer-home[open]:not(.notebook-mode){
 }
 .pencil-height-edge { display: none; }
 @media (min-width: 761px) and (pointer: fine) {
+  #new-message-sheet[open]:not(.notebook-mode, [data-pencil-height])
+    > #inline-composer:is([data-kind=message][data-tall], [data-kind=conversation]:not([data-conversation-sent])) {
+    --pencil-writing-row: minmax(0, 1fr);
+    --pencil-auto-field-max: calc(var(--vv-height, 100dvh) * .8);
+
+    > .field-box { align-self: stretch; min-height: 0; }
+    /* Keep the measured text height while CSS caps it to the room left by the other rows. */
+    #inline-writing-body {
+      --fit: css-limit;
+      min-height: 3.4rem !important;
+      max-height: min(var(--pencil-auto-field-max), 100%);
+    }
+  }
   #new-message-sheet[open]:not(.notebook-mode) > .pencil-height-edge {
     display: block;
     position: absolute;
