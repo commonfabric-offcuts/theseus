@@ -104,6 +104,13 @@ try {
             await hits.filter({ hasText: seed.fact_words }).click();
             const card = page.getByRole('complementary', { name: 'Fact card' });
             await assertCardFits(card, seed.sources);
+            if (!phone) {
+              const actions = await card.locator('[data-fact-action]').evaluateAll(buttons =>
+                buttons.map(button => ({ action: button.dataset.factAction, top: button.offsetTop,
+                  height: button.getBoundingClientRect().height })));
+              assert.deepEqual(actions.map(button => button.action), ['pin', 'correct', 'retire', 'link']);
+              assert.ok(actions.every(button => button.top === actions[0].top && button.height >= 28), JSON.stringify(actions));
+            }
             await page.screenshot({ path: join(output, name + '-fact.png') });
             await card.getByRole('button', { name: 'Close', exact: true }).click();
             await back.click();
