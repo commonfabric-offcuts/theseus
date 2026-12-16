@@ -213,7 +213,7 @@ export class OutlineDossiers {
     });
   }
   parents() {
-    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id], a[data-star-topic-id]')].filter(el =>
+    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id], [data-star-topic-id]')].filter(el =>
       (el.getClientRects().length && !el.closest('[inert]')) ||
       (this.saved?.has(starTopicId(el)) && !el.closest('[hidden], details:not([open])')));
     return [...new Map(parents.map(parent => [starTopicId(parent), parent])).values()];
@@ -263,7 +263,7 @@ export class OutlineDossiers {
   place({ parent, box }) {
     // TopicRail can redraw the rows. Keep each known child immediately after
     // its parent, with Notebook pages after the dossier rows.
-    const anchor = parent.dataset.starTopicId ? parent.parentElement : parent;
+    const anchor = parent;
     const after = this.pageStars && anchor.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')
       ? anchor.nextElementSibling : anchor;
     if (after.nextElementSibling !== box) {

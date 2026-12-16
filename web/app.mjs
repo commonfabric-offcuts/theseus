@@ -9939,7 +9939,16 @@ async function initialize() {
   }
   if (route.kind === 'conversation') {
     const found = validate(await api.view('conversation', { workspace_id: route.id })).conversation;
-    if (!found) throw Error('This outcome has no conversation yet.');
+    if (retired) return;
+    if (!found) {
+      route = { kind: 'workspace', id: route.id };
+      shell.rename(route, location.hash);
+      openingBackground?.release(); openingBackground = null;
+      void refreshDirectory();
+      await initializeOutcomePage(route);
+      run(() => initializeUnfinished(route));
+      return;
+    }
     topicId = found.topic_id;
     route = { kind: 'topic', id: topicId };
     if (!teamAgentArrival) shell.rename(route, location.hash);
