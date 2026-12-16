@@ -521,12 +521,13 @@ that is no address, or sit inside one, are words), so a
 hostile message costs work in proportion to its length, not to its square. What it draws is too: a table draws no more cells
 than were written, plus one a short row, never its rows times its columns.
 
-## No agent notified (676, 625)
+## No agent notified (1206, 676, 625)
 On the reader's own public messages in either topic kind, where reply waiting
 already applies, `no_agent_notified` is true when publication delivered to no
 agent and addressed no agent. The delivery record preserves the audience at
-send time. The reply-status row shows “No agent notified” as text. People
-with access can still read the message and receive their usual deliveries.
+send time. A human sender sees “No agent notified” while they are the only
+human participant. People with access can still read the message and receive
+their usual deliveries.
 Waiting dots appear when an agent received the message and a reply is due.
 The same public-message rule applies in an outcome's Conversation.
 

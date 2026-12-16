@@ -113,7 +113,9 @@ WIKI_FACT_SCOPE = """
 KNOWLEDGE_KEYS = "SELECT d.id,d.source_id " + KNOWLEDGE_FROM + """
 WHERE search_fts MATCH :expression AND d.source=:fact_kind AND d.kind=:fact_kind
   AND f.state=:fact_state
-  AND (:topic IS NULL OR f.topic_id=:topic)
+  AND (:topic IS NULL OR f.topic_id=:topic OR f.workspace_id<>:linked_home AND EXISTS (
+      SELECT 1 FROM knowledge_links link WHERE link.fact_id=f.id AND link.target_kind='workspace'
+        AND link.rel='linked_into' AND link.target_id=:linked_home))
   AND (:workspace IS NULL OR f.workspace_id=:workspace OR EXISTS (
       SELECT 1 FROM knowledge_links link WHERE link.fact_id=f.id AND link.target_kind='workspace'
         AND link.rel='linked_into' AND link.target_id=:workspace))
@@ -152,6 +154,31 @@ WIKI_PAGE_EXACT = WIKI_PAGE_COLUMNS + """
 CROSS JOIN knowledge_wiki_pages member ON member.wiki_id=:wiki AND member.page_id=p.id
 CROSS JOIN topics t ON t.id=p.topic_id
 CROSS JOIN workspaces w ON w.id=p.workspace_id
+WHERE origin.actor_id=:actor
+ORDER BY d.id DESC LIMIT :matches
+"""
+# One topic's pages, each with the current Wiki in that topic that shows it.
+TOPIC_PAGE_WIKI = """
+CROSS JOIN knowledge_wikis home ON home.id=(
+    SELECT min(k.id) FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page
+    CROSS JOIN knowledge_wikis k ON k.id=member.wiki_id AND k.state='current' AND k.topic_id=:topic
+    WHERE member.page_id=p.id)
+CROSS JOIN topics t ON t.id=p.topic_id
+CROSS JOIN workspaces w ON w.id=p.workspace_id
+"""
+TOPIC_PAGE_COLUMNS = WIKI_PAGE_COLUMNS + "       home.id AS wiki_id,home.name AS wiki_name,"
+TOPIC_PAGE_MATCH = TOPIC_PAGE_COLUMNS + """
+       0 AS exact_name,snippet(search_fts,0,:open,:close,'…',24) AS marked
+FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
+CROSS JOIN knowledge_pages p ON p.id=d.ref AND p.state='current' AND p.name_key<>:page_name_key
+""" + TOPIC_PAGE_WIKI + """
+WHERE search_fts MATCH :expression AND d.source='knowledge_page'
+  AND (w.owner_id=:actor OR EXISTS (
+       SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
+"""
+TOPIC_PAGE_EXACT = TOPIC_PAGE_COLUMNS + """
+       1 AS exact_name,:open || p.name || :close AS marked
+""" + NAMED_WIKI_PAGES + TOPIC_PAGE_WIKI + """
 WHERE origin.actor_id=:actor
 ORDER BY d.id DESC LIMIT :matches
 """
@@ -506,6 +533,8 @@ class SearchResults:
             title, location = row['wiki_page_name'], {'topic': scope}
             updated = row['wiki_page_created']
             match['page_id'] = key
+            if 'wiki_id' in row.keys():
+                match.update(wiki_id=row['wiki_id'], wiki_name=_label(row['wiki_name']))
         elif source == 'person':
             person = self.db.execute('SELECT name,kind FROM actors WHERE id=? AND enabled=1', (key,)).fetchone()
             if person is None:
@@ -737,7 +766,9 @@ class Search:
         if wiki_scope and tag is not None:
             raise Refusal('INVALID_ARGUMENT', 'Search a Wiki by words')
         wiki_kinds = (*WIKI_KINDS, 'knowledge_set_aside') if include_set_aside else WIKI_KINDS
-        supported = wiki_kinds if wiki_scope else (*KINDS, 'archived')
+        # Pages join a topic search only when asked for, so every other search keeps its groups.
+        topic_kinds = ('knowledge_page', *KINDS) if 'topic' in scope else KINDS
+        supported = wiki_kinds if wiki_scope else (*topic_kinds, 'archived')
         requested = args.get('kinds', list(wiki_kinds if wiki_scope else DEFAULT_KINDS))
         limit = args.get('limit', 10)
         if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
@@ -758,7 +789,7 @@ class Search:
             return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
                     'partial': False, 'groups': [], 'tag_suggestions': suggestions(db, actor, workspace, scope.get('topic'))}
         archived_only = place == 'Archived' or 'archived' in requested and 'dossier' not in requested
-        kinds = tuple(kind for kind in (wiki_kinds if wiki else KINDS)
+        kinds = tuple(kind for kind in (wiki_kinds if wiki else topic_kinds)
                       if kind in requested or kind == 'dossier' and archived_only)
         if place == 'Trash':
             kinds = ('trash',) if set(kinds) & {'dossier', 'trash'} else ()
@@ -767,10 +798,9 @@ class Search:
         elif tag is not None:
             kinds = tuple(kind for kind in kinds if kind in ('dossier', *TAG_RESOURCE_KINDS))
         statement_key = [self.instance_id, actor, expression, scope, kinds, archived_only]
-        if wiki:
+        if 'knowledge_page' in kinds:
             page_name_key = _wiki_name_key(query)
-            if 'knowledge_page' in kinds:
-                statement_key.append(page_name_key)
+            statement_key.append(page_name_key)
         if include_set_aside:
             statement_key.append(include_set_aside)
         if tag_key is not None:
@@ -793,8 +823,14 @@ class Search:
         actor_kind = self._actor(db, actor)['kind']
         params = {'expression': expression, 'actor': actor, 'agent': actor_kind == 'agent',
                   'open': opening, 'close': closing, 'topic': scope.get('topic'), 'workspace': scope.get('outcome')}
+        params['linked_home'] = None
         if wiki:
-            params.update(wiki=wiki, page_name_key=page_name_key, page_kind='knowledge_page')
+            params['wiki'] = wiki
+        elif 'knowledge_page' in kinds:
+            # The topic's fact list also shows facts linked into its outcome.
+            params['linked_home'] = self._wiki_topic(db, actor, scope['topic'])['workspace_id']
+        if 'knowledge_page' in kinds:
+            params.update(page_name_key=page_name_key, page_kind='knowledge_page')
         params['matches'] = MAX_MATCH_ROWS + 1
         indexed_kinds = sorted(sources - {*FACT_KINDS, 'knowledge_page'})
         for index, kind in enumerate(indexed_kinds):
@@ -839,7 +875,8 @@ class Search:
             tagged_files = []
             if tag is None or (place in ('Archived', 'Trash') and expression):
                 if 'knowledge_page' in groups:
-                    wiki_rows = _wiki_matches(db, WIKI_PAGE_EXACT, WIKI_PAGE_MATCH, params)
+                    wiki_rows = _wiki_matches(db, *((WIKI_PAGE_EXACT, WIKI_PAGE_MATCH) if wiki else
+                                                    (TOPIC_PAGE_EXACT, TOPIC_PAGE_MATCH)), params)
                 if placeholders:
                     statements.append(MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC')
             else:
@@ -974,7 +1011,8 @@ class Search:
                         hit = self._search_fact_hit(fact, params, kind)
                         if hit is not None:
                             origin = fact['workspace_id']
-                            if params['workspace'] is not None and origin != params['workspace']:
+                            home = params['workspace'] or params['linked_home']
+                            if home is not None and origin != home:
                                 if origin not in origins:
                                     origins[origin] = self._knowledge_outcome(
                                         db, actor, {"id": origin, "title": fact['workspace_title']})
