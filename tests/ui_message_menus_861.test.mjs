@@ -230,7 +230,7 @@ test('the actual app source-open returns only the confirmed current presentation
     const reader = { dialog: { open: true }, presentation: p, source, paintOffer() {}, notice() {} };
     if (outcome === 'superseded') reader.presentation = {};
     if (outcome === 'unavailable') p.sourceUnavailable = true;
-    const env = { clearVisitNew() {}, opening: 0, registry, topic: { id: 't-fixture' }, views: { retain() {} }, listAccessEpoch: 1,
+    const env = { singleDossier: null, clearVisitNew() {}, opening: 0, registry, topic: { id: 't-fixture' }, views: { retain() {} }, listAccessEpoch: 1,
       holdCardReplyRestores: outcome === 'recovering',
       status() {}, marks: { open: async () => {
         assert.notEqual(outcome, 'recovering', 'Reader loading waits for draft recovery');

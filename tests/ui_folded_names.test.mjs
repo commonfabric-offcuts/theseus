@@ -141,8 +141,8 @@ test('item 645 regression: line-only refresh regroups inserted, moved and remove
   const views = { messages: f.messages, line: { seq: 2 }, olderCursor: null, held: true };
   const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
   const body = app.match(/function placeLine\(\) \{([\s\S]*?)\n\}/)[1];
-  const place = new Function('$', 'views', 'document', 'placeNewLine', 'lineSeq', 'stackState', 'paintFoldedNames',
-    body).bind(null, () => f.list, views, f.doc, placeNewLine, subject.lineSeq, subject.stackState, subject.reviewPaintNames);
+  const place = new Function('$', 'views', 'document', 'placeNewLine', 'lineSeq', 'stackState', 'paintFoldedNames', 'singleDossier',
+    body).bind(null, () => f.list, views, f.doc, placeNewLine, subject.lineSeq, subject.stackState, subject.reviewPaintNames, null);
   place();
   assert.deepEqual(f.names(), ['agent', '', 'agent'], 'line-only insertion starts a named run');
   views.line.seq = 3; place();
