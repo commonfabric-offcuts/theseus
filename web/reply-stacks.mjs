@@ -338,6 +338,8 @@ function fill(state, loaded) {
 // stack left there (one that stopped being agent-only, say, after ⌘Z took it
 // back to its row) shows latest plus unread.
 export function levelOf(state, id) {
+  const center = state.singleDossierRoot;
+  if (center && (id === center || drawnIndexes.get(state).get(id)?.stack.dossier === center)) return 'open';
   if (state.sentRows?.has(id)) return 'folded';
   const level = state.levels.get(id) ?? state.savedLevels?.get(id)?.level ?? (state.coordination.has(id) ? 'head' : 'open');
   return level === 'head' && !state.coordination.has(id) ? 'folded' : level;
@@ -351,6 +353,7 @@ export function levelOf(state, id) {
 // a link drew where it sits stays drawn there (here). Its earlier-messages row
 // closes again, and what it showed whole folds back to rows (item 476).
 export function setLevel(state, stack, level, { save = false } = {}) {
+  if (state.singleDossierRoot && stack.dossier === state.singleDossierRoot) return;
   state.levels.set(stack.id, level);
   for (const item of [stack.head, ...stack.replies]) state.pendingPeeks?.delete(item.id);
   if (state.sentRows?.delete(stack.id) && level === 'open') {
@@ -389,9 +392,12 @@ const coordinationRevealed = (state, stack) => [stack.head, ...stack.replies].so
 export function shownView(state) {
   // shelved: the archive shelf is drawn beside the page, holding what More would show, so More does not open the feed.
   const only = state.only ?? null, shelved = Boolean(state.shelved), asideShown = Boolean(state.moreOpen && !shelved || only);
-  return { below: stack => state.below.has(stack.id), archivedStarred: stack => archivedStarred(state, stack), only, asideShown, shelved,
-    hidden: stack => keptInOpenDossiers(state, stack) || (state.below.has(stack.id) && !asideShown) ||
-      (!state.showCoordination && state.coordination.has(stack.id) && !coordinationRevealed(state, stack)) };
+  const center = state.singleDossierRoot;
+  const below = stack => (center === undefined || stack.dossier !== center) && state.below.has(stack.id);
+  return { below, archivedStarred: stack => archivedStarred(state, stack), only, asideShown, shelved,
+    hidden: center === undefined ? stack => keptInOpenDossiers(state, stack) || (below(stack) && !asideShown) ||
+      (!state.showCoordination && state.coordination.has(stack.id) && !coordinationRevealed(state, stack))
+      : stack => stack.dossier !== center };
 }
 export const shownStacks = state => shownOrder(state.stacks, shownView(state));
 function sentRow(state, stack, level) {
@@ -417,13 +423,13 @@ export function drawn(list, id) {
   const state = stackState(list), view = shownView(state);
   if (state.waiting.has(id) || state.waitingMembers.has(id) || state.trashed.has(id)) return false;
   const found = drawnIndexes.get(state).get(id), stack = found?.stack;
-  if (stack && view.hidden(stack)) return false;
+  if (stack ? view.hidden(stack) : state.singleDossierRoot !== undefined) return false;
   const item = found?.item ?? { id };
   if (view.only) return Boolean(view.only(item));
   if (!stack || item === stack.head || state.landingPeeks.has(id)) return true;
   const level = levelOf(state, stack.id);
   const record = recordOf(state, stack, level);
-  const arrivalFold = level !== 'head' && state.arrivalFolds.get(stack.id);
+  const arrivalFold = level !== 'head' && stack.dossier !== state.singleDossierRoot && state.arrivalFolds.get(stack.id);
   if (arrivalFold) return arrivalFold.shown.has(id);
   const open = state.openRuns.get(stack.id);
   if (level === 'open' && open) return open.shown.has(id);
@@ -2258,12 +2264,13 @@ function paintStack(section, stack, byId, context) {
   const active = doc.activeElement;
   const focusedRun = active && (active.classList.contains('stack-run') || active.classList.contains('stack-run-more')) && p.replies.contains(active) ? active : null;
   const focusedRunIndex = focusedRun ? [...p.replies.children].filter(line => line.classList.contains('stack-run')).indexOf(focusedRun) : -1;
-  const level = single ? 'open' : levelOf(state, stack.id);
-  const sent = sentRow(state, stack, level);
+  const center = stack.dossier === state.singleDossierRoot;
+  const level = single || center ? 'open' : levelOf(state, stack.id);
+  const sent = center ? null : sentRow(state, stack, level);
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
-  const arrival = arrivalRecord(stack, byId, level, context);
+  const arrival = center ? null : arrivalRecord(stack, byId, level, context);
   const arrivalOpen = Boolean(arrival && state.recordOpen.has(stack.id));
   const groupExchanges = (arrival ? arrivalOpen : drawnOpen) && state.headerUnread && !state.only && stack.dossier === stack.id;
   const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
@@ -2309,7 +2316,7 @@ function paintStack(section, stack, byId, context) {
   head.hidden = false;
   if (!single) opened(head);
   const poppedHead = Boolean(head.dataset.windowReference);
-  const separate = single || Boolean(state.only) || poppedHead;
+  const separate = center || single || Boolean(state.only) || poppedHead;
   if (separate) unhead(head);
   const cover = state.apart.has(stack.id) ? null : stackCover(stack, { alone: true, provenance: true });
   const rootId = dossierOf(stack);
@@ -2735,6 +2742,7 @@ function paintStack(section, stack, byId, context) {
   section.dataset.fullFirst = first;
   section.dataset.fullLatest = latest;
   section.setAttribute('aria-label', `Dossier: ${shown.name}`);
+  section.toggleAttribute('data-center-dossier', center);
 }
 
 // Gathers the list's entries into stacks and draws them, on every topic page
@@ -2955,7 +2963,7 @@ export function arrangeStacks(list, messages, options = {}) {
   const state = stackState(list);
   forgetClosedReplySources(state);
   Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf, keepArchivedStarred: options.keepArchivedStarred,
-    headerUnread: options.headerUnread,
+    headerUnread: options.headerUnread, singleDossierRoot: options.singleDossierRoot,
     again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
   if (on) state.on = on;
   state.heldReply = state.on?.heldReply?.();
@@ -3020,7 +3028,12 @@ export function arrangeStacks(list, messages, options = {}) {
   }
   const placed = heldEdits.size ? paged.map(item =>
     heldEdits.has(item.id) ? { ...item, edit_placement: heldEdits.get(item.id) } : item) : paged;
-  const gathered = withDossierHeads(ordered(heldReplyOrder(state, gather(placed, { viewer, filled: state.filled, apart: state.apart }))), messages, { apart: state.apart, sourceRoots });
+  // Cards loaded earlier as fragments still belong to the active dossier.
+  const center = state.singleDossierRoot;
+  const belongsToCenter = id => messages.get(id)?.stack_position?.root_id === center;
+  const apart = center && state.apart.size ? new Set([...state.apart].filter(id => !belongsToCenter(id))) : state.apart;
+  const filled = center && state.filled.size ? new Set([...state.filled].filter(id => !belongsToCenter(id))) : state.filled;
+  const gathered = withDossierHeads(ordered(heldReplyOrder(state, gather(placed, { viewer, filled, apart }))), messages, { apart, sourceRoots });
   const stacks = visibleStacks(gathered, viewer);
   if (options.reading?.size) {
     const previous = drawnIndexes.get(state);
@@ -3083,7 +3096,8 @@ export function arrangeStacks(list, messages, options = {}) {
     const section = state.sections.get(stack.id);
     paintStack(section, stack, byId, context);
     section.dataset.coordinationRevealed = String(coordinationRevealed(state, stack));
-    if (keptInOpenDossiers(state, stack)) keptSections.add(section);
+    if (stack.dossier === center) top.push(section);
+    else if (keptInOpenDossiers(state, stack)) keptSections.add(section);
     else if (below) archived.push(stack);
     else top.push(section);
   }
@@ -3146,7 +3160,9 @@ export function arrangeStacks(list, messages, options = {}) {
   // What is hidden here is what shownView says is hidden: below a closed More,
   // unless Only new draws the New items there.
   const { asideShown } = shownView(state);
-  for (const node of top) if (node !== state.controls && node !== home && node !== options.pageEnd) node.hidden = withdrawn.has(node.dataset.id) || waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || keptSections.has(node) || aside.includes(node) && !asideShown;
+  for (const node of top) if (node !== state.controls && node !== home && node !== options.pageEnd) node.hidden =
+    state.singleDossierRoot !== undefined && node.classList.contains('reply-stack') && !node.hasAttribute('data-center-dossier') ||
+    withdrawn.has(node.dataset.id) || waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || keptSections.has(node) || aside.includes(node) && !asideShown;
   // Detaching a card can reset its table or long-message scroll. Restore
   // only boxes known from their scroll events inside a node actually moved,
   // after every nested/outer move, without reading positions or descendants.
