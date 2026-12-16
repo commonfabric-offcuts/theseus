@@ -25,6 +25,12 @@ function wikiRead(request) {
     request.postDataJSON().name === 'knowledge_wikis';
 }
 
+function mountainSearch(request) {
+  if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return false;
+  const { name, args } = request.postDataJSON();
+  return name === 'search' && args.query === 'mountain';
+}
+
 async function assertCardFits(card, sources) {
   const list = card.locator('.knowledge-card-field .knowledge-source-list');
   await list.getByText(sources[1], { exact: true }).waitFor();
@@ -71,10 +77,12 @@ try {
               if (read.name === 'search') searches.push(read.args);
             });
             await page.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
-            let resumeWikis;
+            let resumeWikis, resumeMountain;
             const delayedWikis = new Promise(resolve => { resumeWikis = resolve; });
+            const delayedMountain = new Promise(resolve => { resumeMountain = resolve; });
             await page.route('**/api/view', async route => {
               if (wikiRead(route.request())) await delayedWikis;
+              if (mountainSearch(route.request())) await delayedMountain;
               await route.continue();
             });
             const wikiRequest = page.waitForRequest(wikiRead);
@@ -122,6 +130,16 @@ try {
             assert.equal(searches.length, 1);
             assert.deepEqual(searches[0].kinds, ['knowledge_page', 'knowledge']);
             assert.match(await hits.first().textContent(), /^Harbor insurance/);
+            const mountainRequest = page.waitForRequest(mountainSearch);
+            try {
+              await search.fill('mountain');
+              await mountainRequest;
+              assert.equal(await hits.first().isVisible(), false, 'Harbor results are actionable during the Mountain search');
+            } finally {
+              resumeMountain();
+            }
+            await knowledge.getByText('No matching facts or pages.', { exact: true }).waitFor();
+            await search.fill('Harbor');
             const factHit = hits.filter({ hasText: seed.fact_words });
             await factHit.click();
             const card = page.getByRole('complementary', { name: 'Fact card' });

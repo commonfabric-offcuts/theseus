@@ -51,14 +51,18 @@ class KnowledgeSearch {
       clearTimeout(this.timer);
       this.request = null;
       this.results.hidden = true;
+      this.results.replaceChildren();
       this.timer = setTimeout(() => this.run(), 150);
     });
   }
 
   async run() {
     const { owner } = this, query = this.input.value.trim(), request = this.request = Symbol();
-    this.results.hidden = !query;
-    if ([...query].length < 2) { this.results.textContent = query ? 'Enter at least two letters.' : ''; return; }
+    if ([...query].length < 2) {
+      this.results.textContent = query ? 'Enter at least two letters.' : '';
+      this.results.hidden = !query;
+      return;
+    }
     try {
       const { groups, partial } = await owner.view('search', {
         query, topic_id: owner.topic.id, kinds: ['knowledge_page', 'knowledge'],
@@ -82,6 +86,8 @@ class KnowledgeSearch {
       this.results.replaceChildren(...(rows.length ? rows : ['No matching facts or pages.']));
     } catch (error) {
       if (owner.active() && this.request === request) this.results.textContent = error.message || 'Couldn’t search.';
+    } finally {
+      if (owner.active() && this.request === request) this.results.hidden = false;
     }
   }
 }
