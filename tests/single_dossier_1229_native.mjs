@@ -241,6 +241,9 @@ try {
           const other = roots[0];
           const cold = await openRow(page, width, other);
           assert.equal(await activeRoot(page), other);
+          assert.notEqual(await page.locator(center).getAttribute('data-unframed'), 'true',
+            'A singleton opened in One dossier keeps its frame');
+          await page.locator(center).locator(':scope > .stack-frame-head .stack-name').waitFor();
           const again = await dock(page, width, true);
           await again.locator(`button[data-open-dossier="${other}"][aria-current=true]`).click();
           assert.equal(await activeRoot(page), other);
