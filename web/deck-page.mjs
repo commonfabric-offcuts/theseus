@@ -612,7 +612,6 @@ export class DeckPage {
     button.type = 'button';
     button.tabIndex = -1;
     button.setAttribute('aria-label', 'Cards under this one');
-    button.setAttribute('aria-label', 'Cards under this one');
     button.setAttribute('aria-expanded', String(!this.folded.has(this.deck.cards[index].title)));
     button.append(mark(this.doc, CHEVRON));
     // While a card is being written, a click here finishes it and folds nothing.
