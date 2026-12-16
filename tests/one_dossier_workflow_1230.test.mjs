@@ -84,7 +84,7 @@ test('a new topic run restores the same page queue and each tab starts fresh', (
   assert.equal(oneDossierQueueFor(page, { ...binding, actor: 'another' }).choose('here', [first]).next, first);
 });
 
-test('a resident next dossier opens before Core answers, with Undo added only on receipt', async () => {
+test('a resident next dossier opens before Core answers and waits to apply Undo', async () => {
   const saving = Promise.withResolvers();
   const queue = new OneDossierQueue();
   const first = row('first', { questions: 1, through: 12 });
@@ -101,18 +101,20 @@ test('a resident next dossier opens before Core answers, with Undo added only on
       assert.deepEqual([root, through], ['first', 'last-shown']);
       return saving.promise;
     },
-    undo: restore => { undo = restore; },
+    undo: (restore, ready) => {
+      undo = () => ready() ? restore() : false;
+      return undo;
+    },
     leaving: () => {}, onChange: () => {}, failed: assert.fail,
   });
   const moving = flow.putAway();
   assert.equal(view.root, 'next');
   assert.deepEqual(queue.choose('here', [first, next]).passed, []);
-  assert.equal(undo, undefined);
+  assert.equal(undo(), false);
   saving.resolve(12);
   assert.equal(await moving, true);
-  assert.deepEqual(queue.choose('here', [first, next]).passed, [first]);
-  undo();
   assert.equal(view.root, 'first');
+  assert.deepEqual(queue.choose('here', [first, next]).passed, []);
 });
 
 test('a refused clear restores the prior center unless a later gesture owns the reading place', async () => {
@@ -124,10 +126,11 @@ test('a refused clear restores the prior center unless a later gesture owns the 
       enabled: true, root: 'first', rows: () => [first, next], lastMessage: () => 'last-shown',
       open(root) { this.root = root; },
     };
-    let readingGesture = false;
+    let readingGesture = false, discarded = false;
+    const undo = Object.assign(assert.fail.bind(assert), { discard() { discarded = true; } });
     const flow = new OneDossierWorkflow({
       view, topic: 'here', queue, preloaded: () => true, sameInteraction: () => () => !readingGesture,
-      clearNew: () => saving.promise, undo: assert.fail,
+      clearNew: () => saving.promise, undo: () => undo,
       leaving: () => {}, onChange: () => {}, failed: error => errors.push(error),
     });
     const moving = flow.putAway();
@@ -137,6 +140,7 @@ test('a refused clear restores the prior center unless a later gesture owns the 
     saving.reject(refused);
     assert.equal(await moving, false);
     assert.deepEqual(errors, [refused]);
+    assert.equal(discarded, true);
     assert.equal(view.root, laterGesture ? 'next' : 'first');
     assert.equal(queue.choose('here', [first, next]).next, first);
   }

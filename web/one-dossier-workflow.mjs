@@ -113,35 +113,52 @@ export class OneDossierWorkflow {
   async putAway({ archived = false, departure = null } = {}) {
     const { view } = this;
     const root = view.root, through = view.lastMessage();
-    if (!root || !through || !this.centered(root) || this.pending) return false;
+    if (!root || !through || !this.centered(root)) return false;
+    if (this.pending) {
+      // The newly visible dossier can take one deliberate follow-up action.
+      if (root === this.pendingPreview)
+        this.followUp = { root, archived, departure, still: this.sameInteraction() };
+      return false;
+    }
     this.pending = true;
-    let preview, previewing, stillPreviewing;
+    let preview, previewing, stillPreviewing, pendingUndo, restoreQueue;
+    let confirmed = false, undoRequested = false;
+    const restoreDossier = () => {
+      restoreQueue();
+      return view.open(root);
+    };
     try {
       if (archived) {
         if (!await this.archive(root, departure)) return false;
+        confirmed = true;
       } else {
         const saving = this.clearNew(root, through);
         const next = this.choices().next?.root_id;
         if (next && this.preloaded(next)) {
-          // A resident next dossier can paint while the observed New clear
-          // is in flight. Only its receipt changes the queue and creates Undo.
-          preview = next;
+          // Only Core's receipt changes the queue. The resident center can
+          // draw while it waits, with its Undo reserved ahead of older acts.
+          this.pendingPreview = preview = next;
           previewing = this.advance(root, preview, departure, false);
           stillPreviewing = this.sameInteraction();
+          pendingUndo = this.undo(restoreDossier, () => {
+            if (restoreQueue) return true;
+            undoRequested = true;
+            stillPreviewing = this.sameInteraction();
+            return false;
+          });
           previewing.catch(() => {});
         }
         const observed = await saving;
         if (!Number.isSafeInteger(observed) || observed < 1)
           throw Error('Putting this dossier away was not confirmed. Try again.');
-        const restore = this.queue.putAway(this.topic, root, observed);
-        if (this.centered(root) || preview && this.centered(preview)) this.undo(() => {
-          restore();
-          return view.open(root);
-        });
+        confirmed = true;
+        restoreQueue = this.queue.putAway(this.topic, root, observed);
+        if (!pendingUndo && this.centered(root)) this.undo(restoreDossier);
         if (previewing) {
           await previewing;
           if (this.centered(preview)) {
-            this.changed();
+            if (undoRequested && stillPreviewing()) pendingUndo?.();
+            else this.changed();
             return true;
           }
         }
@@ -155,6 +172,7 @@ export class OneDossierWorkflow {
       }
       return true;
     } catch (error) {
+      if (!confirmed) pendingUndo?.discard?.();
       if (preview && this.centered(preview) && stillPreviewing()) {
         try { await view.open(root, { focus: false }); }
         catch { /* The failed clear still needs its own notice. */ }
@@ -162,7 +180,10 @@ export class OneDossierWorkflow {
       if (!this.disposed && view.enabled) this.failed(error);
       return false;
     } finally {
+      const followUp = this.followUp;
       this.pending = false;
+      this.followUp = this.pendingPreview = null;
+      if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) void this.putAway(followUp);
     }
   }
 

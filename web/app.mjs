@@ -2292,14 +2292,21 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
 // More keeps its existing landing rule. A card no longer drawn hands the hold
 // to the next card below it. roomy gives back the room holdRoom kept.
 let roomy = null, anchorDepth = 0, anchorWatch = null, anchorActing = false, listActAnchor = null, anchorHold = null;
-let savedDossierHold = null, listEndHold = null, readingGesture = 0, heldReadingCard = null;
+let savedDossierHold = null, listEndHold = null, readingGesture = 0, dossierIntent = 0, heldReadingCard = null;
 let scrollIntent = null;
 const newAbove = new Set();
 let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
 // Reads/settlement have no gesture, so keep the acted identity until then.
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
-  document.addEventListener(kind, () => { clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart'); readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++; }, { capture: true, passive: true });
+  document.addEventListener(kind, event => {
+    clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart');
+    readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++;
+    if (kind !== 'wheel') dossierIntent++;
+    // A remaining wheel event can be consumed by the swipe that just finished.
+    else if (Math.abs(event.deltaY) > Math.abs(event.deltaX))
+      queueMicrotask(() => { if (!event.defaultPrevented) dossierIntent++; });
+  }, { capture: true, passive: true });
 }
 document.addEventListener('beforeinput', () => clearWritingPlace(), true);
 function actedListCard(mark) {
@@ -4741,13 +4748,13 @@ function registerOneDossierWorkflow(view) {
         (!place?.id || views.messages.has(place.id));
     },
     sameInteraction: () => {
-      const gesture = readingGesture, serial = landingSerial;
-      return () => target() && readingGesture === gesture && landingSerial === serial;
+      const gesture = dossierIntent, serial = landingSerial;
+      return () => target() && dossierIntent === gesture && landingSerial === serial;
     },
     archive: root => target() && feed.archiveSingleDossier(root),
-    undo: restore => feed.remember(() => {
+    undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
-    }, { kind: 'put-dossier-away' }),
+    }, { kind: 'put-dossier-away', ready }),
     leaving: (root, departure) => {
       const node = view.flightTarget(root);
       if (node) feed.archiveShelf()?.fly(departure, root, node, null,
@@ -4760,9 +4767,9 @@ function registerOneDossierWorkflow(view) {
         section.animate?.([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
       // Focusing during the switch can lay out the old dossier before the
       // preloaded one paints. Leave any subsequent navigation or typing alone.
-      const root = view.root, gesture = readingGesture, serial = landingSerial;
+      const root = view.root, gesture = dossierIntent, serial = landingSerial;
       const still = () => target() && view.enabled && view.root === root &&
-        readingGesture === gesture && landingSerial === serial && section.isConnected;
+        dossierIntent === gesture && landingSerial === serial && section.isConnected;
       afterPaint(window, () => {
         if (!still()) return;
         const title = section.querySelector('.stack-head') ?? section;
