@@ -21,8 +21,10 @@ function measure(row) {
   const title = row.querySelector('.ol-title');
   const status = row.querySelector('.standing');
   return {
-    row: box(row), title: box(title), fits: title.scrollWidth <= title.clientWidth,
+    row: box(row), title: box(title), name: box(row.querySelector('.ol-name')),
+    fits: title.scrollWidth <= title.clientWidth,
     status: box(status),
+    waiting: box(row.querySelector('.ol-waiting') ?? status),
     balloon: box(row.querySelector('.ol-conversation-control')),
     folder: box(row.querySelector('.ol-new-folder')),
     topic: box(row.querySelector('.ol-new-topic')),
@@ -45,16 +47,23 @@ async function check(browser, width, look) {
   });
   try {
     await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
-    const { origin, empty_conversation: conversation } = await control({ method: 'ready' });
-    await control({ method: 'asks' });
-    const page = await context.newPage();
-    page.setDefaultTimeout(12_000);
-    page.on('pageerror', error => run.pageErrors.push(error.message));
+    const { origin, empty_conversation: conversation, conversation: wideConversation } = await control({ method: 'ready' });
+    await control({ method: 'asks', wideUnreadCount: phone ? 12 : 0 });
+    const watchPage = page => {
+      page.setDefaultTimeout(12_000);
+      page.on('pageerror', error => run.pageErrors.push(error.message));
+      return page;
+    };
+    const page = watchPage(await context.newPage());
     const press = locator => phone ? locator.tap() : locator.click();
     await page.goto(origin + '/?topic=t1');
-    await page.locator('body[data-ready=true]').waitFor();
+    const openRail = async currentPage => {
+      await currentPage.locator('body[data-ready=true]').waitFor();
+      const opener = currentPage.locator('#rail-open');
+      if (phone && await opener.getAttribute('aria-expanded') === 'false') await press(opener);
+    };
+    await openRail(page);
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
-    if (phone) await press(page.locator('#rail-open'));
     const outcome = page.locator('.ol-outcome[data-workspace-id="empty"]');
     const row = outcome.locator(':scope > .ol-row');
     const name = row.locator('.ol-name');
@@ -95,6 +104,7 @@ async function check(browser, width, look) {
         assert.match(await row.locator('.standing').textContent(), /^Quiet(?: since .+)?$/);
         assert(sameLine(status, folderBox) && sameLine(status, topicBox), 'both creation buttons share the status line');
         assert(bottom(balloonBox) <= folderBox.y + 1, 'the balloon is above the creation controls');
+        assert(bottom(geometry.name) <= status.y + 1, 'the name highlight ends above the status');
         assert(right(status) <= folderBox.x + 1, 'the status does not run under either control');
         assert([folderBox, topicBox, balloonBox].every(box => box.width >= 44 && box.height >= 44));
       } else {
@@ -123,6 +133,40 @@ async function check(browser, width, look) {
     await outcome.getByRole('treeitem', { name: 'Phone layout folder', exact: true }).waitFor();
     await press(balloon);
     await page.waitForURL(url => url.searchParams.get('topic') === conversation);
+    if (phone) {
+      await openRail(page);
+      const ops = page.locator('.ol-outcome[data-workspace-id="ops"]');
+      await press(ops.locator('.ol-disclosure'));
+      await ops.and(page.locator('[data-open]')).waitFor();
+      await ops.locator('.standing').filter({ hasText: /^Worked on/ }).waitFor();
+      const timed = await ops.locator('.ol-row').evaluate(measure);
+      run.timed = timed;
+      assert(timed.fits && timed.balloon.x - right(timed.title) <= 12,
+        'the dated status does not push the balloon away from Ops');
+      assert(right(timed.status) <= timed.folder.x);
+      await ops.locator('.ol-row').screenshot({ path: join(output, `${width}-${look}-dated-status.png`) });
+
+      const wideUnread = page.locator('.ol-outcome[data-workspace-id="wide"] .ol-outcome-unread .unread-count');
+      await wideUnread.waitFor();
+      assert(Number(await wideUnread.textContent()) >= 12);
+      const widePage = watchPage(await context.newPage());
+      await widePage.goto(origin + '/?workspace=wide');
+      await openRail(widePage);
+      const wide = widePage.locator('.ol-outcome[data-workspace-id="wide"]');
+      await wide.locator('.ol-name[aria-current=page]').waitFor();
+      if (await wide.getAttribute('data-open') === null) await press(wide.locator('.ol-disclosure'));
+      await wide.and(widePage.locator('[data-open]')).waitFor();
+      await wide.locator('.ol-waiting:not([hidden])').waitFor();
+      assert.match(await wide.locator('.standing').textContent(), /Waiting on you · 2 questions/);
+      const waiting = await wide.locator('.ol-row').evaluate(measure);
+      run.waiting = waiting;
+      assert(bottom(waiting.name) <= waiting.waiting.y + 1, 'current name highlight ends above the waiting control');
+      assert(bottom(waiting.name) <= waiting.folder.y + 1, 'current name highlight ends above the creation controls');
+      assert(sameLine(waiting.waiting, waiting.folder) && right(waiting.waiting) <= waiting.folder.x);
+      await wide.locator('.ol-row').screenshot({ path: join(output, `${width}-${look}-waiting-current.png`) });
+      await wide.locator('.ol-waiting').tap();
+      await widePage.waitForURL(url => ['wide-topic', wideConversation].includes(url.searchParams.get('topic')));
+    }
     assert.deepEqual(run.pageErrors, []);
   } finally {
     await context.close();

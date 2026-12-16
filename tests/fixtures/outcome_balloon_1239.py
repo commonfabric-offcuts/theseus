@@ -36,6 +36,13 @@ class BalloonFixture(OutsideFixture):
             }, {"opening_id": "quiet-opening"}, {"opening_revision": 0})
             self.command("opening.publish", "quiet-publish", {}, {"opening_id": "quiet-opening"},
                          {"opening_revision": 1})
+            self.command("workspace.create", "ops", {"id": "ops", "title": "Ops", "team": [AGENT]})
+            self.command("opening.save", "ops-save", {
+                "workspace_id": "ops", "topic_id": "ops-topic", "title": "The schedule",
+                "body": "The revised schedule is ready.", "participants": [OWNER], "attachments": [],
+            }, {"opening_id": "ops-opening"}, {"opening_revision": 0}, sender=AGENT)
+            self.command("opening.publish", "ops-publish", {}, {"opening_id": "ops-opening"},
+                         {"opening_revision": 1}, sender=AGENT)
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO workspaces(id,owner_id,title,purpose,version) VALUES ('legacy',?,'Legacy outcome','',1)", (OWNER,))
             db.execute("INSERT INTO workspace_members VALUES ('legacy',?)", (OWNER,))
@@ -53,7 +60,8 @@ class BalloonFixture(OutsideFixture):
             return {"origin": self.server.origin, "title": LONG_TITLE,
                     "conversation": self.conversation, "empty_conversation": self.empty_conversation}
         if method == "asks":
-            for topic, unread in ((self.short_conversation, 12), (self.conversation, 100 if request.get("wideUnread") else 0)):
+            wide_unread = request.get("wideUnreadCount", 100 if request.get("wideUnread") else 0)
+            for topic, unread in ((self.short_conversation, 12), (self.conversation, wide_unread)):
                 for number in range(unread):
                     self.command("message.post", f"unread-{topic}-{number}", {
                         "body": f"New conversation message {number + 1}.",
