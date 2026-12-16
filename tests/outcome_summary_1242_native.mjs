@@ -99,6 +99,10 @@ try {
       await summary.getByRole('button', { name: '1 waits on you' }).waitFor();
       await summary.getByRole('button', { name: '1 new in its topics' }).waitFor();
       await summary.getByRole('button', { name: '1 being built' }).waitFor();
+      const titleBox = await page.locator('#topic-title').boundingBox();
+      const colorBox = await page.getByRole('button', { name: 'Color for this outcome' }).boundingBox();
+      assert.ok(colorBox.x > titleBox.x && colorBox.y + colorBox.height / 2 < titleBox.y + titleBox.height,
+        'The color circle stays beside the title.');
       await page.screenshot({ path: join(output, key + '-feed.png') });
       await press(summary.getByRole('button', { name: '1 new in its topics' }));
       await sheet.getByRole('button', { name: 'Path closures · 1 new' }).waitFor();
@@ -124,6 +128,10 @@ try {
 
       await press(summary.getByRole('button', { name: '1 being built' }));
       await sheet.getByRole('button', { name: `${number} · Build the crossing` }).waitFor();
+      if (width === 390) {
+        const { height } = await sheet.boundingBox();
+        assert.ok(height < 250, `A one-row phone sheet is ${height}px tall.`);
+      }
       await page.screenshot({ path: join(output, key + '-sheet.png') });
       await press(sheet.getByRole('button', { name: 'Close', exact: true }));
 
