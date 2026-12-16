@@ -347,6 +347,7 @@ class StandingConversation:
                    "SELECT 1 FROM conversation_takes INDEXED BY item_takes WHERE item_id=conversation_items.message_id AND part=0 AND " + ACTIVE_TAKE + ") "
                    "WHERE message_id=(SELECT reply_to FROM messages WHERE id=?) "
                    "AND NOT EXISTS (SELECT 1 FROM message_removals removed WHERE removed.message_id=conversation_items.message_id) "
+                   "AND NOT EXISTS (SELECT 1 FROM question_closures closed WHERE closed.message_id=conversation_items.message_id) "
                    "AND EXISTS (SELECT 1 FROM conversation_takes INDEXED BY item_takes WHERE item_id=conversation_items.message_id AND kind='answer' AND ref=?)",
                    (message_id, message_id))
 

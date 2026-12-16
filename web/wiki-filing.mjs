@@ -215,11 +215,12 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
       if (!current()) return;
       if (undone?.status === 'committed') {
         changed();
-        showDossierUndo(doc, `Returned ${amount(count, noun)} to Proposed`);
+        showDossierUndo(doc, `Returned ${amount(count, noun)} to Proposed`, null, undefined, undefined, { tone: 'done' });
       } else if (undone?.recorded) {
-        showDossierUndo(doc, undone.error?.message || 'Filing could not be undone.');
+        showDossierUndo(doc, undone.error?.message || 'Filing could not be undone.',
+          null, undefined, undefined, { tone: 'trouble' });
       } else {
-        showDossierUndo(doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo');
+        showDossierUndo(doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo', { tone: 'trouble' });
       }
     };
     changed();
@@ -254,7 +255,8 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
       if (filing) filed(request, receipt);
       else {
         changed();
-        showDossierUndo(doc, `Asked ${receipt.result?.keeper_name || 'the keeper'} to read “${title}” · its facts will wait in Proposed`);
+        showDossierUndo(doc, `Asked ${receipt.result?.keeper_name || 'the keeper'} to read “${title}” · its facts will wait in Proposed`,
+          null, undefined, undefined, { tone: 'done' });
       }
       return;
     }

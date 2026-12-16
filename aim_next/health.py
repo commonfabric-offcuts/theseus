@@ -782,7 +782,10 @@ class Health:
         With always False (the server's settling) it commits only when what is
         red, the moment kept for it, or what is told changed, and returns
         whether it advanced the commit."""
+        from . import stale_asks
+
         clock_posted = self._clock_settle_due(db, now)
+        stale_changed = stale_asks.settle_due(self, db, now)
         if owner_wait_notices.deadline(db) is None:
             owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
         routes = self._health_routes(db)
@@ -793,7 +796,7 @@ class Health:
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted or notice_posted
+        posted = self._health_tell(db, now, routes, every) or clock_posted or stale_changed or watcher_posted or notice_posted
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
@@ -936,9 +939,14 @@ class Health:
         The running runner's lease's end (it is red once that passes
         unrenewed), and when a runner's absence will have lasted long enough
         to be told."""
+        from . import stale_asks
+
         state = self._runner_state(db)
         clock_due = self._clock_next_due(db)
         moments = [] if clock_due is None else [clock_due]
+        stale_due = stale_asks.next_due(db)
+        if stale_due is not None:
+            moments.append(stale_due)
         watch_due = health_watchers.next_due(db, asks, now, notice_started)
         if watch_due is not None:
             moments.append(watch_due if watch_due > now else now + 1000)

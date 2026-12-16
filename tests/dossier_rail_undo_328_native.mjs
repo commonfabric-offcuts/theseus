@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out, engine = 'chromium'] = process.argv.slice(2);
+const [out, engine = 'chromium', mode] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -15,7 +15,8 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
+  const viewports = mode === 'five-closes' ? [[1440, 'dark']] : [[1280, 'light'], [390, 'dark']];
+  for (const [width, colorScheme] of viewports) {
     const phone = width === 390;
     const topic_id = `rail-undo-${width}`;
     const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
@@ -53,7 +54,7 @@ try {
     if (phone) await page.locator('#things-open').tap();
     const rail = page.locator('#things');
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
-    const notice = rail.locator('.dossier-set-notice');
+    const notice = page.locator('.toast-tray > .dossier-set-notice');
     const railUndo = () => row(marker).press('Meta+z');
     const archive = async () => {
       if (await row(trail).getAttribute('data-kept') === null) {
@@ -65,6 +66,32 @@ try {
       return after('stack.batch', () => row(trail).press('Meta+ArrowRight'));
     };
     const trash = () => after('stack.batch', () => row(creek).press('Meta+Backspace'));
+
+    if (mode === 'five-closes') {
+      const dossiers = [[creek, 'Creek crossing'], [trail, 'North trail'], [marker, 'Survey marker'],
+        [journal, 'Field journal'], [map, 'Survey map']];
+      const tray = page.locator('.toast-tray');
+      for (const [dossier] of dossiers) {
+        const closed = await after('stack.aside', () => row(dossier).press('Meta+ArrowRight'));
+        assert.equal(closed.receipt.status, 'committed');
+        assert.equal(closed.request.target.message_id, dossier.message_id);
+        assert.equal(closed.request.args.keep, true);
+        await row(dossier).and(rail.locator('[data-kept]')).waitFor();
+      }
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const names = await tray.locator('.kept-dossier-toast > [role=status]').evaluateAll(statuses =>
+        statuses.map(status => status.getAttribute('aria-label')));
+      assert.deepEqual(names, dossiers.slice(-3).map(([, name]) => `Closed “${name}”`), 'the tray shows the latest three closes');
+      await page.screenshot({ path: join(out, `${engine}-five-closes.png`) });
+      for (const [dossier] of dossiers.reverse()) {
+        const reopened = await after('stack.aside', () => page.locator('#open-dossiers-count').press('Meta+z'));
+        assert.equal(reopened.receipt.status, 'committed');
+        assert.equal(reopened.request.target.message_id, dossier.message_id);
+      }
+      await page.close();
+      console.log(`${engine}: the three latest closes show, and keyboard Undo reopens all five newest first.`);
+      continue;
+    }
 
     const filed = await archive();
     assert.equal(filed.receipt.status, 'committed');
@@ -124,12 +151,34 @@ try {
       assert.equal(undone.receipt.result.through, null);
       await feedRow.waitFor();
 
-      const swiped = await after('stack.batch', async () => {
+      const swipeMap = async () => {
         await row(map).hover();
         const box = await row(map).boundingBox();
         await page.mouse.wheel(-105, 0);
         await page.mouse.move(box.x + 25, box.y + box.height / 2);
-      });
+      };
+      const refuseSwipe = route => {
+        const request = route.request().postDataJSON();
+        if (request.kind === 'stack.batch' && request.args.act === 'stack.aside' &&
+            request.args.targets[0]?.message_id === map.message_id) {
+          request.args.targets[0].revision++;
+          return route.continue({ postData: request });
+        }
+        return route.continue();
+      };
+      await page.route('**/api/command', refuseSwipe);
+      const refusal = await after('stack.batch', swipeMap);
+      await page.unroute('**/api/command', refuseSwipe);
+      assert.equal(refusal.receipt.status, 'rejected');
+      const failure = page.locator('.toast-tray > .kept-dossier-toast[data-tone="trouble"]');
+      await failure.waitFor();
+      // A second wheel gesture starts after the swipe handler's quiet period.
+      await setTimeout(265);
+      const swiped = await after('stack.batch', swipeMap);
+      const success = page.locator('.toast-tray > .kept-dossier-toast').getByRole('status', { name: 'Archived “Survey map”', exact: true });
+      await success.waitFor();
+      assert.equal(await failure.isVisible(), true, 'the next Archive leaves the prior failure visible');
+      await page.screenshot({ path: join(out, `${width}-refusal-and-archive.png`) });
       assert.equal(swiped.receipt.status, 'committed');
       await row(map).waitFor({ state: 'detached' });
       const undoSwipe = await after('stack.batch_undo', railUndo);

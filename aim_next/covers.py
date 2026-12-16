@@ -479,7 +479,7 @@ class Covers:
             ask_id, message_id = wait.get("ask_id"), wait.get("message_id")
             if ask_authors is not None and not ask_id:
                 continue
-            if not cover_wait_open(db, wait) or (row["met"] and not (ask_id or wait.get("actor_id"))):
+            if not cover_wait_open(db, wait, owner) or (row["met"] and not (ask_id or wait.get("actor_id"))):
                 continue
             # A joined Ask is projected at its current dossier by the Ask loop.
             if ask_id and ancestry.root(ask_id) != root:

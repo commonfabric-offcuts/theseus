@@ -1402,6 +1402,8 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 .ask-choice-lines > :is(.ask-choice-other, .cover-answers) {
   margin-inline-end:var(--ask-close-space);
 }
+.ask-choice-lines:has(> .ask-review-trigger) > .ask-choice-other{margin-inline-end:0}
+.ask-choice-lines > .ask-review-trigger{margin-inline-end:var(--ask-close-space)}
 .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]:nth-last-child(1 of .ask-choice-chip)) {
   padding-block-end:var(--ask-close-space);
 }
@@ -1677,10 +1679,16 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   --cover-wait-tag:var(--soft);--cover-wait-tag-ink:var(--ink);--cover-wait-tag-note:var(--muted)
 }
 .cover-reader-waits .cover-wait-tagged{
-  --cover-wait-tag:var(--agent-tag);--cover-wait-tag-ink:#26312e;--cover-wait-tag-note:#465550
+  --cover-wait-tag:var(--agent-tag);--cover-wait-tag-ink:#f3f8f6;--cover-wait-tag-note:#d9e0de
 }
-@media(prefers-color-scheme:dark){
-  .cover-reader-waits .cover-wait-tagged{--cover-wait-tag-ink:#f3f8f6;--cover-wait-tag-note:#d9e0de}
+:root[data-agent-colors=vivid] .cover-reader-waits .cover-wait-tagged{
+  --cover-wait-tag-hover-mix:black
+}
+/* Black keeps dark agent tags even when the system appearance is Light. */
+@media(prefers-color-scheme:light){
+  :root:not([data-look=black]) .cover-reader-waits .cover-wait-tagged{
+    --cover-wait-tag-ink:#26312e;--cover-wait-tag-note:#465550;--cover-wait-tag-hover-mix:initial
+  }
 }
 .cover-reader-waits .cover-payload{grid-template-columns:minmax(0,1fr)}
 .cover-reader-waits .cover-payload > *{grid-area:auto;justify-self:start;max-width:100%;min-width:0}
@@ -1715,6 +1723,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   border-color:var(--line);background:var(--cover-wait-tag);color:var(--cover-wait-tag-ink)
 }
 .cover-reader-wait button.ask-choice-chip .ask-choice-suffix{color:var(--cover-wait-tag-note)}
+:root[data-agent-colors=vivid] .cover-reader-wait.cover-wait-tagged button.ask-choice-chip .ask-choice-suffix,
+.cover-reader-wait.cover-wait-tagged button.ask-choice-chip:not(:disabled):hover .ask-choice-suffix{color:inherit}
 :root[data-look=black] .cover-wait-tagged .ask-choice-group:has(button[data-marks-done]) button.ask-choice-chip{
   --cover-wait-tag-ink:var(--ink);--cover-wait-tag-hover-mix:black
 }
@@ -2582,6 +2592,36 @@ button.ask-choice-chip.for-you-still-needed-aged:not(:disabled):hover{
 }
 button.ask-choice-chip.for-you-still-needed-aged[data-result=other]{
   background:transparent;border-color:transparent;color:var(--muted);font-weight:400
+}
+.ask-review-line,.ask-review-closed,.ask-review-settled,.ask-review-notice{
+  color:var(--muted);font-size:.82rem;line-height:1.45
+}
+.ask-review-line,.ask-review-heading{display:block}
+.ask-review-heading{font-weight:600}
+.ask-review-heading::before{content:"";display:inline-block;width:.42rem;height:.42rem;margin-inline-end:.42rem;
+  border-radius:50%;background:currentColor;vertical-align:.1em}
+.ask-review-closed,.ask-review-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem}
+.ask-review-closed > :is(.ask-review-line,.ask-review-heading),.ask-review-actions{flex-basis:100%}
+.cover-closed-asks{display:grid;gap:.45rem}
+.cover-closed-asks .ask-review-closed,.cover-closed-settled .ask-review-closed{
+  padding:.55rem .7rem;border-inline-start:2px solid var(--line);background:var(--panel)
+}
+.ask-review-closed :is(.cover-wait-byline,.cover-wait-question){flex-basis:100%;margin:0}
+.ask-review-actions[hidden]{display:none}
+.ask-review-notice:empty{display:none}
+.ask-review-kept{color:var(--ink);font-weight:700}
+button.ask-review-pull{
+  display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
+  border:0;background:transparent;color:var(--ink);padding:0 .25rem;min-block-size:1.5rem;
+  text-decoration-line:underline;text-decoration-style:dotted;text-underline-offset:.2em
+}
+button.ask-review-trigger{border-style:dashed}
+button.ask-review-trigger:is(.ask-review-fresh,.for-you-still-needed-aged){border-style:solid}
+button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;padding:.2rem .38rem;color:var(--muted)}
+@media(max-width:760px),(pointer:coarse){
+  :is(.ask-review-actions,.ask-review-closed,.ask-review-line,.ask-choice-lines) button.ask-choice-chip{
+    min-inline-size:44px;min-block-size:44px
+  }
 }
 .for-you-list-row{display:grid;grid-template-rows:1fr;transition:grid-template-rows 220ms ease,opacity 220ms ease}
 .for-you-list-row.for-you-tearing{opacity:.4}

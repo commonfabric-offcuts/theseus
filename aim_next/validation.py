@@ -117,7 +117,8 @@ COMMANDS = {
     "topic.create_and_send": "_command_topic_create_and_send",
     "message.send": "_command_message_send",
     "message.post": "_command_message_post",
-    "message.withdraw": "_command_message_withdraw", "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
+    "message.withdraw": "_command_message_withdraw", "message.keep_ask": "_command_message_keep_ask",
+    "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
     "message.resolve": "_command_message_resolve",
     "message.edit": "_command_message_edit",
     "message.design": "_command_message_design",
@@ -185,6 +186,7 @@ COMMANDS = {
     "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag", "stack.batch": "_command_stack_batch",
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
+    "cover_trial.set": "_command_cover_trial_set",
     "stack.birth": "_command_stack_birth",
     "stack.cover_refresh": "_command_stack_cover_refresh",
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
@@ -292,6 +294,7 @@ EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
+EXPECTED["message.keep_ask"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
@@ -489,6 +492,8 @@ VIEWS = {
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
     "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
+    "cover_trial": {"workspace_id", "actor_id"},
+    "old_asks": {"recipients"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},

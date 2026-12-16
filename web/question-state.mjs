@@ -8,7 +8,9 @@ export class QuestionStates {
     if (id && terminalQuestion(value) && !this.closed.has(id)) this.closed.set(id, value);
     const closed = this.closed.get(id);
     // Closure is immutable; topic archival is current presentation, not a fact to pin.
-    return closed && value?.archived !== undefined ? { ...closed, archived: value.archived } : closed ?? value;
+    if (!closed || value?.archived === undefined) return closed ?? value;
+    const checks = terminalQuestion(value) ? value.checks : null;
+    return { ...closed, archived: value.archived, ...(checks && { checks }) };
   }
   remove(id) { if (id) this.removed.add(id); }
   of(item) {

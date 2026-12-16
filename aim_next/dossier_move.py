@@ -11,6 +11,7 @@ from .message_edit import edit_ask_rows
 from .stacks import MEMBERS, StackRoots
 from .operation_records import committed_result
 from .reactions import answered_yes
+from .stale_asks import silence_closed
 from .whispers import VISIBLE, visible
 from .removal import VISIBLE as NOT_UNSENT
 
@@ -388,11 +389,12 @@ class DossierMove:
             member = row["actor_id"]
             candidates = [item for item in open_questions if item["seq"] >= row["ask_seq"]
                           and member != item["author_id"] and member in json.loads(item["addressees"])
+                          and not silence_closed(db, item["id"], member)
                           and not self._answered_since(db, source, member, item)
                           and not answered_yes(self._reaction_row(db, member, item["id"], "thumb"))]
             # The original open wait is authoritative even for a held/go-ahead ask.
             original = next((item for item in open_questions if item['id'] == row['ask_message_id']), None)
-            if original is not None:
+            if original is not None and not silence_closed(db, original["id"], member):
                 if not any(item["id"] == original["id"] for item in candidates): candidates.append(original)
             # Omitting a follower settles their public deliveries and their carried waits.
             carry_wait = bool(candidates) and member not in omitted

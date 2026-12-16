@@ -356,7 +356,7 @@ export class WikiQuestionRow {
     const remaining = attempt.expires - Date.now();
     if (remaining > 0 && result.changed && (attempt.undo === 'retire' || linkedNow)) {
       this.noticeUndo(attempt, result, remaining);
-    } else showDossierUndo(this.doc, 'Answered', null);
+    } else showDossierUndo(this.doc, 'Answered', null, undefined, undefined, { tone: 'done' });
     await this.frame.refreshQuestionChange();
   }
 
@@ -364,7 +364,7 @@ export class WikiQuestionRow {
     const kind = attempt.undo === 'retire' ? 'retire' : 'link';
     const args = kind === 'retire' ? {} : { ...attempt.request.args, linked: false };
     const operation = this.frame.card.command(kind, result, args);
-    const options = { duration: undoDuration, stack: 'card-reply-undo-tray' };
+    const options = { duration: undoDuration };
     const undo = async () => {
       try {
         await wikiReceipt(this.frame.proposals.send, operation);
@@ -372,7 +372,7 @@ export class WikiQuestionRow {
           null, undefined, undefined, options);
         await this.frame.refreshQuestionChange();
       } catch (error) {
-        showDossierUndo(this.doc, error.message, error.recorded ? null : undo, undefined, 'Retry Undo', options);
+        showDossierUndo(this.doc, error.message, error.recorded ? null : undo, undefined, 'Retry Undo', { ...options, tone: 'trouble' });
       }
     };
     showDossierUndo(this.doc, 'Answered', undo, undefined, 'Undo', { ...options, duration: remaining });

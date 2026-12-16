@@ -804,15 +804,18 @@ and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
 
-On a fresh Ask, the 14 px circled question mark in the For you row has the
+On a fresh Ask, the 14 px circled question mark on the Ask card and in For you has the
 tooltip “Still needed?” and the accessible name “Ask if still needed”.
 
 `for_you.check` takes target `{ask_id}` and empty arguments. A person can
-check the public Ask shown for a dossier in their For you. One transaction
+check any public Ask in a dossier that still waits on them. One transaction
 posts a question back to the asker and records a marker for the reader and
-the original Ask. A repeat of the same operation keeps its receipt. Another press while the
-check is unanswered reuses the marker and question ID.
-The original Ask continues waiting on that reader. An ordinary reply that
+the original Ask. A repeat of the same operation keeps its receipt. Another press before
+the asker replies publicly reuses the marker and question ID.
+The check quotes the original Ask. The addressed agent's read supplies its
+age and copyable commands for keeping it with a one-line reason or withdrawing
+it. The original Ask continues waiting
+on that reader during the check. An ordinary reply that
 asks a question back creates no marker. Status checks and ordinary
 questions can each wait on their own replies in the same dossier.
 
@@ -838,12 +841,30 @@ receipt also gives the `question_id` and `checked_ms`. When the original asker a
 original Ask returns to the main list at the reply's position. Its `wait`
 carries `confirmed_ms` from the first answer. The age controls use that time
 for the four-hour and one-day thresholds. Further replies leave that
-position and time alone. A fresh check of the confirmed Ask, when it is
-the current For you row, posts a new question and replaces the marker in
-the same transaction. Silence keeps the original Ask in Checking; a
-withdrawn or closed Ask leaves both lists when its wait ends. A private
-reply, a question back, or a partial answer leaves the original Ask in
-Checking.
+position and time alone. A fresh check of a confirmed Ask posts a new
+question and replaces the marker in the same transaction.
+
+Core closes the original Ask for that reader after an hour of silence from
+the asker. It also closes the check and sends the asker a private notice. A
+public reply to the check stops the clock, including a question back or a
+partial reply. A reply removed before the deadline leaves the clock running.
+After a question back or a partial reply, the reader can check again if the
+original Ask still waits on them. Pull back and an answer to the original
+Ask also stop the clock.
+If Core starts or the Mac wakes at or after a check's deadline, the server
+gives the asker a full hour from when it next checks deadlines. Its timer
+and HTTP writes both apply this rule. Checks already open before this
+behavior was released keep their existing state. A silent close
+applies no default, records no answer, and leaves any other person's wait in
+place. The Ask card offers a normal reply through Answer anyway.
+
+Before sending a new `--asks` to a person, the CLI shows up to five of your
+Asks still waiting on them after a day, oldest first, across readable topics.
+Use `aim-next keep-ask MESSAGE --reason "One line saying why"` or
+`aim-next withdraw MESSAGE`. If the person asked whether the Ask is still
+needed, reply to that check with your reason. Keeping the Ask gives it
+another day before the CLI asks again and preserves the original send time.
+A saved operation keeps its existing receipt.
 
 Each Ask in the main list carries `wait.sent_ms` and, once edited,
 `wait.edited_ms` from the most recent revision. The edited row shows the

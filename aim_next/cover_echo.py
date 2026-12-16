@@ -254,6 +254,18 @@ def has_cover_steps(text):
     return next(_step_rows(text), None) is not None
 
 
+def cover_step_words(cover):
+    sections = {section["key"]: section["text"] for section in cover.get("sections", ())}
+    fields = (sections.pop("how", ""), cover.get("stands") or "", *sections.values())
+    words = {}
+    for field in fields:
+        for _, _, rows in _step_rows(field):
+            for slot, (_, value) in rows.items():
+                if value:
+                    words.setdefault(slot.lower(), value)
+    return words
+
+
 def write_cover_steps(text, now, next_step):
     """Update a Now/Next strip while retaining the surrounding Markdown."""
     supplied = {slot: value.strip() for slot, value in zip(_STEP_SLOTS, (now, next_step))

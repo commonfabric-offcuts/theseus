@@ -5598,9 +5598,10 @@ function paintReplyContext(card, item, messages = feedMessages()) {
 }
 function paintCardChoiceRows(card, item) {
   if (Object.hasOwn(card.dataset, 'exchangePlaceholder')) return;
-  const rows = !item.withheld && !item.withdrawal && !item.removal ? questionOf(item)?.choice_rows ?? [] : [];
+  const question = !item.withheld && !item.withdrawal && !item.removal ? questionOf(item) : null;
+  const rows = question?.choice_rows ?? [], checks = question?.checks ?? [];
   let host = card.querySelector(':scope > .message-ask-choices');
-  if (!rows.length) { host?.remove(); return; }
+  if (!rows.length && !checks.length) { host?.remove(); return; }
   if (!host) {
     host = node('div', undefined, 'message-ask-choices');
     host.onclick = event => event.stopPropagation();
@@ -5609,8 +5610,9 @@ function paintCardChoiceRows(card, item) {
     anchor.after(host);
   }
   const writable = !topic?.archived && !topic?.replaced_by && !outcomeReached && !topicUnavailable;
-  paintChoiceRows(host, rows, { viewer: bootstrap.actor, nameOf: displayActor, readOnly: !writable, replyAfterEdit: writable },
-    { showQuestion: rows.length > 1 || item.preview || rows[0].text !== item.body.trim() });
+  paintChoiceRows(host, rows, { viewer: bootstrap.actor, nameOf: displayActor, readOnly: !writable, replyAfterEdit: writable,
+    reviewReply: (ask, opener) => replyMessage(ask.id, opener) },
+    { showQuestion: rows.length > 1 || item.preview || rows[0]?.text !== item.body.trim(), ask: item, checks });
 }
 function paintCardAuthor(author, item) {
   rememberActorHistory(historicalActors, item);
@@ -7233,10 +7235,7 @@ async function addDoneFiling({ notice, root, title, wikiOffer, current }) {
     const action = button(`File to wiki (${page.proposal_count})`, () => {
       if (active()) return openWikiFilingFrom({ root, title, anchor: action, doneOnly: true });
     });
-    const divider = node('span', '·', 'wiki-filing-divider');
-    divider.setAttribute('aria-hidden', 'true');
-    notice.querySelector('button')?.previousSibling?.replaceWith(divider.cloneNode(true));
-    notice.firstChild.after(divider, action);
+    notice.querySelector('[role=status]')?.after(action);
     notice.classList.add('wiki-filing-done-notice');
   } catch { /* Mark done and its Undo remain available after a refused offer read. */ }
 }
@@ -7454,6 +7453,10 @@ function learnQuestionState({ message_id, question }) {
       waitingChanged = JSON.stringify(known.waiting_on ?? []) !== JSON.stringify(item.question?.waiting_on ?? []);
       item.awaiting_ask_reply = Boolean(known.waiting_on?.length);
       item.awaiting_reply = item.awaiting_ask_reply || item.awaiting_edit_ask === true;
+    } else if (known.check_closed === true && item.author_id === bootstrap.actor) {
+      waitingChanged = item.awaiting_reply === true || item.awaiting_ask_reply === true;
+      item.awaiting_reply = false;
+      item.awaiting_ask_reply = false;
     }
     item.question = known;
   }
@@ -7467,7 +7470,7 @@ function learnQuestionState({ message_id, question }) {
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
   if (author && item) {
     paintCardAuthor(author, item);
-    if (item.added_edit_asks?.length) paintAwaiting(card, item);
+    if (known.check_closed === true || item.added_edit_asks?.length) paintAwaiting(card, item);
     paintCardChoiceRows(card, item);
     paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
@@ -8432,13 +8435,12 @@ function trashOpenDossier(root, row) {
   });
 }
 
-function showOpenDossierUndo(words, undo, dossierTitle, dockNotice = false, onNotice) {
+function showOpenDossierUndo(words, undo, dossierTitle, dockNotice = false, whenShown, removed) {
   if (!undo || !openDossiers || !canReadOpenDossiers()) return;
   const roster = openDossiers;
-  const notice = roster.showUndo(words, undo, { host: reader.dialog.open ? reader.dialog : undefined, dossierTitle });
+  const notice = roster.showUndo(words, undo, { host: reader.dialog.open ? reader.dialog : undefined, dossierTitle, removed, whenShown });
   if (dockNotice) notice.classList.add('dossier-done-notice');
-  onNotice?.(notice);
-  return () => { if (roster.toast === notice) roster.dismissUndo(); };
+  return () => roster.dismissUndo(notice);
 }
 
 function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
@@ -8527,7 +8529,7 @@ function landKeptDossier(projection, row, unread = false) {
 function openKeptDossierMenu(item, projection, row, at, moveItems) {
   const { id, topic_id } = item, title = projection.title, roster = openDossiers;
   const showUndo = (words, undo) => {
-    if (openDossiers === roster) showOpenDossierUndo(words, undo, title);
+    if (openDossiers === roster && undo) undo.dismissNotice = showOpenDossierUndo(words, undo, title);
   };
   const items = [
     ...(!item.removal && !item.withdrawal && coverWritingAvailable(topic_id)
@@ -9796,11 +9798,8 @@ async function initialize() {
         return () => { panes.things?.leave(); focus(); };
       },
       undo: (atHeading, atDockRow) => {
-        const undone = atHeading ? stackFeed?.undo() : (atDockRow && stackFeed?.undoBatch('dock-move')) ||
+        return atHeading ? stackFeed?.undo() : (atDockRow && stackFeed?.undoBatch('dock-move')) ||
           stackFeed?.undoBatch('rail-dossier-shortcut') || stackFeed?.undoBatch('kept-dossier');
-        if (!undone) return false;
-        openDossiers.dismissUndo();
-        return true;
       }, failed });
     openDossiers.setTag(railTag);
   }
@@ -9906,7 +9905,7 @@ async function initialize() {
         paintPhoneForYou();
         for (const [id, entry] of messageEntries) {
           const item = feedMessages().get(id);
-          if (item?.question?.choice_rows?.length) paintCardChoiceRows(cardIn(entry), item);
+          if (item?.question?.choice_rows?.length || item?.question?.checks?.length) paintCardChoiceRows(cardIn(entry), item);
         }
       }
       paintKeptLine($('outcome-kept'), light, workspace.owner_id === bootstrap.actor ? async () => {
@@ -10869,11 +10868,7 @@ async function initialize() {
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
     keepBeforeDossierMove: () => keepWritingBeforeDossierMove(registry),
     dossierInFeed: root => stackFeed?.dossierInFeed(root) ?? false,
-    undoRailDossier: report => {
-      const undone = stackFeed?.undoRailDossier(report);
-      if (undone) openDossiers?.dismissUndo();
-      return undone;
-    },
+    undoRailDossier: report => stackFeed?.undoRailDossier(report),
     undoNotebookBatch: () => stackFeed?.undoBatch('memory.batch'),
     undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
     undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),
@@ -14134,6 +14129,11 @@ const stopDays = watchDays({ doc: document, win: window, repaint: () => {
   };
   return registry ? keepListAnchor(paint) : paint();
 } });
+document.addEventListener('ask-review-age', () => {
+  if (retired || !topic) return;
+  if (views?.topic) views.paint('acts');
+  if (registry?.current) paintReaderTitle();
+});
 // A run ends as a page unloads, or as a move in place ends it: its live feed,
 // its watchers and its timers stop with it.
 window.addEventListener('pagehide', () => { anchorWatch?.stop(); live?.stop(); stopReadTracking(); unheard(); stackFeed?.dispose(); stopDays(); });

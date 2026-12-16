@@ -11,14 +11,14 @@ import json
 import shutil
 from pathlib import Path
 import sys
-from threading import Thread
+from threading import Thread, get_ident
 import time
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
-from aim_next import delegation, media_removal, reply_passages
+from aim_next import delegation, media_removal, reply_passages, stale_asks
 from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
@@ -327,11 +327,22 @@ def main():
             server.operator_actor = "owner"
         listener = Thread(target=server.serve_forever)
         listener.start()
+        observer = None
+        if "--ask-review-1217" in sys.argv:
+            case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                        {"topic_id": "t1"}))
+            profile = case.path.parent / "ask-review-observer.json"
+            write_profile(profile, case.path, case.store.instance_id, "visitor-person", binding=case.binding)
+            observer = server_for_profile(profile, 0, ROOT / "web")
+            observer_listener = Thread(target=observer.serve_forever)
+            observer_listener.start()
         try:
             for line in sys.stdin:
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                    if observer is not None:
+                        answer["observer"] = observer.origin
                 elif request["method"] == "topic-pill-settings-seat" and "--topic-pill-settings" in sys.argv:
                     workspace = {"workspace_id": "w1"}
                     version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
@@ -1199,6 +1210,32 @@ def main():
                     six_hour = aged_ask("agent-b", "Ship the lighter border on cards?", now - 6 * hour, ["Ship", "Hold"])
                     fresh = aged_ask("agent-a", "Ready to run the smoke check?", now - 15 * 60 * 1000, ["Run", "Wait"])
                     answer = {"fresh": fresh, "six_hour": six_hour, "two_day": two_day, "preview": day_preview}
+                elif request["method"] == "ask-review-1217":
+                    now = int(time.time() * 1000)
+                    words = "Can the crew start on Monday?"
+                    ask = case.post(words + "\n\nThe paint needs two dry days first.", ms=now - 3 * stale_asks.DAY_MS,
+                                    actor="agent-a", intent="ask", addressees=["owner"],
+                                    ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                        "actor_id": "owner", "text": words, "options": ["Yes, Monday", "Wait a week"],
+                                        "default": "They wait for you.", "reason": None,
+                                    }]})
+                    answer = {"ask": ask}
+                elif request["method"] == "ask-review-1217-expire":
+                    view = case.store.view("owner", "for_you", {"window": True})
+                    check = next(row for row in view["checking"] if row["ask_id"] == request["ask"])
+                    due = check["checked_ms"] + stale_asks.HOUR_MS
+                    # Keep the real clock on the HTTP threads while this fixture advances Core.
+                    fixture_thread, wall_time = get_ident(), time.time
+                    due_time = (due + 0.25) / 1000
+                    with patch("time.time", new=lambda: due_time if get_ident() == fixture_thread else wall_time()), \
+                            stale_asks.serving_clock(0):
+                        result = case.store.settle_health_due(due)
+                    assert result["status"] == "settled", result
+                    answer = {"closed_ms": due}
+                elif request["method"] == "ask-review-1217-reply":
+                    (body, intent, addressees), = case.sql(
+                        "SELECT body,intent,addressees FROM messages WHERE reply_to=? AND body='Wait a week'", (request["ask"],))
+                    answer = {"body": body, "intent": intent, "addressees": json.loads(addressees)}
                 elif request["method"] == "for-you-checking-783":
                     case.topic("t-checking-empty", "Topic with no active Ask")
                     now = int(time.time() * 1000)
@@ -1267,6 +1304,10 @@ def main():
                     raise ValueError(request)
                 print(json.dumps({"id": request["id"], "answer": answer}), flush=True)
         finally:
+            if observer is not None:
+                observer.shutdown()
+                observer.server_close()
+                observer_listener.join()
             server.shutdown()
             server.server_close()
             listener.join()

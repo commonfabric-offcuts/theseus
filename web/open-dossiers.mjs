@@ -10,6 +10,7 @@ import { closeUp } from './fold-motion.mjs';
 import { dossierRailRow, flashKeptRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 import { dossierUndoNotice, showDossierUndo, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
+import { mountToast } from './toast-tray.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
 import { revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
@@ -79,6 +80,7 @@ export class OpenDossiers {
     this.unfiltered = dossierPage();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
+    this.undoNotices = new Map();
     this.placements = new Map();
     this.swipeSerial = 0;
     this.popupEpoch = 0;
@@ -499,7 +501,6 @@ export class OpenDossiers {
     this.popList.cancelSwipe();
     if (this.activeMenu && this.popup.contains(this.activeMenu.anchor)) this.activeMenu.close(false);
     this.popList.cancelMenu();
-    if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
     this.popup.close();
     this.popList.pointerOver = false;
     this.popList.below?.dispose();
@@ -817,11 +818,11 @@ export class OpenDossiers {
     return true;
   }
 
-  moveNotice(row, reason) {
+  moveNotice(row, reason, tone = 'note') {
     if (!row.isConnected || !this.readCurrent()) return;
     this.dismissMoveNotice?.();
     this.dismissMoveNotice = reason ? showDossierUndo(this.doc, reason, null, undefined, undefined, {
-      duration: 3200, onNotice: notice => notice.classList.add('dock-move-notice'),
+      duration: 3200, tone, onNotice: notice => notice.classList.add('dock-move-notice'),
     }) : null;
     if (!row.animate) return;
     for (const motion of row.getAnimations()) if (motion.id === 'dock-move-refused') motion.cancel();
@@ -843,9 +844,9 @@ export class OpenDossiers {
     this.moving = true;
     try {
       const reason = await this.writeMove(plan, way);
-      if (reason) this.moveNotice(row, reason);
+      if (reason) this.moveNotice(row, reason, 'trouble');
     } catch (error) {
-      this.moveNotice(row, error.message);
+      this.moveNotice(row, error.message, 'trouble');
     } finally {
       this.moving = false;
     }
@@ -961,19 +962,23 @@ export class OpenDossiers {
         if (alive()) this.paint();
         hold.restore();
       };
+      let notice;
       this.archiveRow(id, {
         title: projection.title, alive, current, fold, kept: promisedKeep,
-        refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
+        dismissUndo: () => { if (notice) this.dismissUndo(notice); },
+        refused: words => { restoreRefused(); if (current()) this.showUndo(words, null, { tone: 'trouble' }); },
         committed: undo => {
           if (!alive()) return;
           if (foldState && this.archiveFolds.get(id) === foldState) foldState.settled = true;
-          const showArchived = () => this.showUndo(`Archived “${projection.title}”`, undo, { dossierTitle: projection.title });
-          const notice = promisedKeep ? this.toast : showArchived();
+          const showArchived = () => {
+            notice = this.showUndo(`Archived “${projection.title}”`, undo, { dossierTitle: projection.title });
+          };
+          if (!promisedKeep) showArchived();
           this.invalidate();
           return kept => {
             if (!alive()) return;
-            if (kept !== promisedKeep && this.toast === notice) {
-              if (kept) this.dismissUndo();
+            if (kept !== promisedKeep) {
+              if (kept) this.dismissUndo(notice);
               else showArchived();
             }
             if (!kept && promisedKeep && current()) {
@@ -1154,22 +1159,27 @@ export class OpenDossiers {
     else flashKeptRow(swipe.row);
   }
 
-  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false, dossierTitle,
-    host = this.popup.open ? this.popup : this.doc.body } = {}) {
-    this.dismissUndo();
-    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => { this.dismissUndo(); undo(); }), label, dossierTitle);
-    host.append(notice);
-    if (host !== this.popup && host.tagName === 'DIALOG') host.addEventListener('close', () => {
-      if (this.toast === notice && host.contains(notice)) this.doc.body.append(notice);
-    }, { once: true });
-    if (!persistent) this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), DOSSIER_UNDO_MS);
+  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false, dossierTitle, removed, whenShown,
+    tone = undo ? 'done' : 'note', host = this.popup.open ? this.popup : this.doc.body } = {}) {
+    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => {
+      this.dismissUndo(notice);
+      return undo();
+    }), label, dossierTitle);
+    const toast = mountToast(this.doc, notice, {
+      host, tone, undo: Boolean(undo), persistent, duration: persistent ? undefined : DOSSIER_UNDO_MS,
+      whenShown: () => whenShown?.(notice),
+      removed: () => {
+        this.undoNotices.delete(notice);
+        if (this.toast === notice) this.toast = [...this.undoNotices.keys()].at(-1) ?? null;
+        removed?.();
+      },
+    });
+    if (this.toast === notice) this.undoNotices.set(notice, toast);
     return notice;
   }
 
-  dismissUndo() {
-    this.win.clearTimeout(this.toastTimeout);
-    this.toast?.remove();
-    this.toast = null;
+  dismissUndo(notice = this.toast) {
+    this.undoNotices.get(notice)?.dismiss();
   }
 
   async land(row, unread = false) {
@@ -1477,7 +1487,7 @@ export class OpenDossiers {
     this.activeMenu?.close(false);
     this.finishWheel(false);
     this.rail?.list.cancelSwipe();
-    this.dismissUndo();
+    for (const toast of this.undoNotices.values()) toast.dismiss();
     this.dismissMoveNotice?.();
     this.dismissMoveNotice = null;
     this.clearHideFeedback();

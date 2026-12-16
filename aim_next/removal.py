@@ -270,6 +270,7 @@ class Removal:
         from .outcome_asks import record_ask
         from .questions import QUESTION_BACK, exact_reply_start
         from .reactions import answered_yes
+        from .stale_asks import silence_closed
         from .standing_conversation import is_conversation
         message = db.execute('SELECT id,author_id,intent,addressees,reply_to,seq,private_to FROM messages WHERE id=?', (message_id,)).fetchone()
         affected = []
@@ -295,6 +296,8 @@ class Removal:
                           (topic['id'], actor, message['seq'], QUESTION_BACK + message_id)
                           + ((message['reply_to'],) if exact else ())).fetchall()
         for ask in asks:
+            if silence_closed(db, ask['id'], actor):
+                continue
             linked = db.execute("SELECT json_array_length(value, '$.options')>0 OR json_extract(value,'$.choice.kind')='stale' "
                                 "FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                                 (ask['id'], actor)).fetchone()

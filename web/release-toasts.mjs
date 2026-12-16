@@ -2,6 +2,7 @@
 // timer only changes the notice and never makes a request.
 import { linkNode } from './links.mjs';
 import { routeHref } from './topic-navigation.mjs';
+import { activeToastScope, mountToast } from './toast-tray.mjs';
 
 export const RELEASES_TOPIC = 't-9e76576dce8d4e6082f163ddb3697490';
 const phases = new Set(['starting', 'live', 'failed']);
@@ -139,17 +140,19 @@ export class ReleaseToasts {
   }
 
   place() {
-    const parent = this.doc.querySelector?.('dialog:modal') ?? this.doc.body;
+    const parent = activeToastScope(this.doc);
     if (this.announcement && this.announcement.parentElement !== parent) parent.append(this.announcement);
-    if (this.host && this.host.parentElement !== parent) {
-      parent.append(this.host); this.host.showPopover?.();
+    if (this.host) {
+      if (this.toast) this.toast.move(parent);
+      else this.toast = mountToast(this.doc, this.host, {
+        host: parent, topLayer: true, persistent: true, removed: () => { this.toast = null; },
+      });
     }
   }
 
   show(words, more, ...actions) {
     if (!this.host) {
       this.host = this.doc.createElement('div'); this.host.className = 'release-toast connection-toast';
-      this.host.setAttribute('popover', 'manual');
       this.words = this.doc.createElement('span'); this.words.className = 'connection-copy';
       this.words.setAttribute('aria-hidden', 'true');
       this.host.append(this.words);
@@ -157,6 +160,7 @@ export class ReleaseToasts {
     this.place();
     this.host.classList.remove('connection-toast-fade');
     this.host.toggleAttribute('data-connecting', Boolean(this.gap));
+    this.host.dataset.tone = this.gap ? (words === 'Can’t reach Theseus.' ? 'trouble' : 'note') : 'done';
     const title = this.doc.createElement('strong'); title.textContent = words;
     this.words.replaceChildren(title);
     if (more) {
@@ -173,7 +177,7 @@ export class ReleaseToasts {
   }
 
   dismiss() {
-    this.host?.remove(); this.host = this.words = this.changed = this.phase = null;
+    this.toast?.dismiss(); this.toast = this.host = this.words = this.changed = this.phase = null;
     if (this.announcement) this.announcement.textContent = '';
   }
   dispose() { this.disposed = true; this.finish(false); this.dismiss(); this.announcement?.remove(); }
