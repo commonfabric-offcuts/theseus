@@ -32,13 +32,13 @@ test('887 title and action order; header has no pop-out and the card count stays
   assert.equal(s.popButton.hidden,true);
   assert.equal(s.head.querySelector('a'),null);
   assert.equal(p.bar.children.length,1);assert.ok(p.bar.children[0]===p.count);assert.equal(p.count.textContent,'2 cards');
-  assert.match(s.newButton.title,/Return/);assert.equal(s.newButton.hidden,false);
+  assert.match(s.newButton.getAttribute('aria-label'),/Return/);assert.equal(s.newButton.hidden,false);
 });
 test('887 title Rename and stateful star delegate to current page menu, including read-only and pending states',async t=>{
   const {sheet:s,p,acts}=await fixture(t);
   s.renameButton.onclick();s.starButton.onclick();assert.deepEqual(acts,['rename',['memory.star',{starred:true}]]);
   p.writing.pageState.starred=true;s.paintHeader(p);
-  assert.equal(s.starButton.getAttribute('aria-pressed'),'true');assert.equal(s.starButton.title,'Unstar');
+  assert.equal(s.starButton.getAttribute('aria-pressed'),'true');assert.equal(s.starButton.getAttribute('aria-label'),'Unstar');
   s.starButton.onclick();assert.deepEqual(acts.at(-1),['memory.star',{starred:false}]);
   p.readOnly=true;s.paintHeader(p);assert.equal(s.renameButton.hidden,true);assert.equal(s.newButton.hidden,true);
   s.renameButton.onclick();assert.equal(acts.filter(x=>x==='rename').length,1);

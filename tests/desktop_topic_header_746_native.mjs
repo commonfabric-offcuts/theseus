@@ -69,14 +69,14 @@ try {
         const bar = document.querySelector('.topic-header-bar');
         const row = document.querySelector('.title-row');
         return {
-          words: title.textContent.length, tooltip: title.title === title.textContent,
+          words: title.textContent.length, hasTitleAttribute: title.hasAttribute('title'),
           titleHeight: title.clientHeight, lineHeight: parseFloat(style.lineHeight), clamp: style.webkitLineClamp,
           height: bar.getBoundingClientRect().height,
           gap: bar.getBoundingClientRect().top - row.getBoundingClientRect().bottom,
           noSideways: document.documentElement.scrollWidth <= innerWidth,
         };
       });
-      assert.ok(layout.words > 300 && layout.tooltip);
+      assert.ok(layout.words > 300 && !layout.hasTitleAttribute);
       assert.equal(layout.clamp, '2');
       assert.ok(layout.titleHeight <= 2 * layout.lineHeight + 1);
       assert.equal(layout.height, 48);

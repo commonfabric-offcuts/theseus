@@ -64,7 +64,6 @@ export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
     // The agent card wraps its words in one button.
     for (const link of words.querySelectorAll('a')) link.replaceWith(...link.childNodes);
   }
-  if (!place) words.title = words.textContent;
   const meta = element(doc, 'span', 'agent-card-wait-meta');
   if (place) meta.append(place);
   else {
@@ -73,8 +72,7 @@ export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
   }
   const title = attachmentTitle(wait) || wait.dossier_title;
   if (title) meta.append(' · ', dossierLink ?? element(doc, 'span', 'agent-card-wait-dossier', title));
-  if (Number.isFinite(wait.sent_ms)) meta.append(' · ', timeNode(wait.sent_ms, doc, { hoverHint: !place }));
-  if (!place) meta.title = meta.textContent;
+  if (Number.isFinite(wait.sent_ms)) meta.append(' · ', timeNode(wait.sent_ms, doc));
   if (place) row.append(meta, words);
   else {
     const button = element(doc, 'button', 'agent-card-wait-open');

@@ -2,7 +2,7 @@
 // the reader has not read (docs/attention.md, "The New line"). Messages are
 // newest first, so the line sits under that message's card, with every
 // message newer than it above.
-import { datedTime, shownTime, timeNode } from './times.mjs';
+import { shownTime, timeNode } from './times.mjs';
 
 const integer = n => Number.isSafeInteger(n) && n >= 1;
 
@@ -23,10 +23,6 @@ export function oldestUnreadOf(answer) {
 // The line's label sits in an element of its own (span.new-line-label), apart
 // from the time the line shows after it.
 const LABELS = { new: 'New above', older: 'More new below' };
-const TITLES = {
-  new: sent => `Above: the messages you have not read, the oldest just above this line${sent}`,
-  older: sent => `Messages you have not read are further back${sent}: press to load down to the oldest`,
-};
 
 // Puts the line just below the card of message seq, or takes it away when
 // there is none. It says "New above": messages are newest first, so what the
@@ -83,10 +79,8 @@ export function placeNewLine(list, seq, doc = document, loadOlder, sent = null, 
 }
 
 
-// The line's words: its label, then when its message was sent; its title
-// keeps the date. Painted again only when they would change.
+// The line's words are its label and when the message was sent.
 function paintWords(line, kind, sent, doc) {
-  line.title = TITLES[kind](sent === null ? '' : ` (sent ${datedTime(sent)})`);
   const shows = JSON.stringify([kind, sent, sent === null ? null : shownTime(sent)]);
   if (line.dataset.shows === shows) return;
   line.dataset.shows = shows;
