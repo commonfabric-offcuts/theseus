@@ -437,9 +437,9 @@ export class StackFeed {
     const previousStacks = this.state.stacks;
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     const preview = this.singleDossierWorkflow?.pendingPreview;
-    if (preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries &&
+    if (preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
         this.sameReadingMembers(messages) &&
-        repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview })) {
+        repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages })) {
       // Paint the resident destination with the existing reading frame.
       // Restore the full feed projection after it has been shown.
       const current = () => !this.gone && this.list.isConnected &&
