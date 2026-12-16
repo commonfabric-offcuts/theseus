@@ -186,6 +186,9 @@ export class WorkspaceLinks {
         const anchor = linkNode(this.doc, '', target?.route ? target : { href: row.url });
         anchor.className = 'outcome-link';
         anchor.append(icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
+        if (this.rail.knowledgeResources) anchor.append(node(this.doc, 'span', {
+          className: 'knowledge-link-site', textContent: new URL(row.url).hostname,
+        }));
         anchor.setAttribute('aria-label', row.title);
         if (!privateShare) { anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; }
         if (handles?.bootstrap?.actor_kind === 'human' && row.revision > 0 && Number.isSafeInteger(row.seq)) {

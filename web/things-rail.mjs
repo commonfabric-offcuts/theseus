@@ -1393,7 +1393,10 @@ export class ThingsRail {
     const doc = this.doc, scope = { kind: 'topic', id: found.topicId }, more = found.notebookNext !== null;
     return { sum: `${items.length}${more ? '+' : ''}`, key: JSON.stringify(['note', scope, more, items.map(item => [item.id, item.title, item.revision, item.read_revision, item.draft === true, item.tags])]), node: () => {
       const list = element(doc, 'ul', { className: 'things-list' }, ...items.map(item => {
-        const link = this.placeLink({ ...scope, page: item.id }, this.notebookName(item));
+        const name = this.notebookName(item);
+        const link = this.placeLink({ ...scope, page: item.id }, name);
+        const title = this.knowledgeResources ? element(doc, 'span', { className: 'knowledge-page-title' }, name) : link;
+        if (title !== link) link.replaceChildren(glyph('knowledge', doc, 14), title);
         link.classList.add('ol-page'); link.dataset.pageId = item.id;
         if (this.newNotebookRows?.delete(item.id)) {
           link.classList.add('notebook-row-new');
@@ -1401,9 +1404,8 @@ export class ThingsRail {
         }
         if (item.id === this.notebookPage) link.setAttribute('aria-current', 'page');
         link.pageTarget = { ...scope, page: item.id }; link.notebookScope = scope;
-        paintChanged(link, item, { hoverHints: false });
-        // A page shows its own first words under its title, so it reads as a page rather than a link.
-        const words = openingWords(item.body, this.notebookName(item));
+        paintChanged(title, item, { hoverHints: false });
+        const words = openingWords(item.body, name);
         if (words) link.append(element(doc, 'span', { className: 'things-opening', textContent: words }));
         if (Array.isArray(item.tags)) {
           link.railTagResource = { target: { page_id: item.id, topic_id: found.topicId },
@@ -1479,7 +1481,7 @@ export class ThingsRail {
         const name = attachment.name;
         const link = paintFileTile(doc, element(doc, 'a', {
           href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }),
-        }), { name, kind: 'PDF', words: this.knowledgeResources ? name : name.replace(/\.pdf$/i, ''), hoverHint: false });
+        }), { name, kind: this.knowledgeResources ? '' : 'PDF', words: this.knowledgeResources ? name : name.replace(/\.pdf$/i, ''), hoverHint: false });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1501,7 +1503,7 @@ export class ThingsRail {
         const link = paintFileTile(doc, element(doc, 'a', {
           href: routeHref({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
         }),
-          { name, kind: 'FILE', hoverHint: false });
+          { name, kind: this.knowledgeResources ? '' : 'FILE', hoverHint: false });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&

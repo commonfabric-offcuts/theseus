@@ -87,7 +87,30 @@ try {
             assert.equal(await pages.locator('a.row:visible').count(), 3);
             assert.match(await pages.locator('a.row:visible').first().textContent(), /Resource page 49/);
             assert.equal(await files.locator('a.thumb:visible').count(), 3);
-            await files.locator('a.thumb[aria-label="' + longName + '"]').waitFor();
+            const longFile = files.locator('a.thumb[aria-label="' + longName + '"]');
+            await longFile.waitFor();
+            assert.deepEqual(await longFile.locator('.file-name').evaluate(el => {
+              const style = getComputedStyle(el);
+              return { whiteSpace: style.whiteSpace, overflow: style.textOverflow, truncated: el.scrollWidth > el.clientWidth };
+            }), { whiteSpace: 'nowrap', overflow: 'ellipsis', truncated: true });
+            assert.equal(await longFile.locator('.file-kind').textContent(), '');
+            await longFile.locator('.file-kind svg').waitFor();
+            const pageRow = pages.locator('a.row:visible').first();
+            await pageRow.locator('.knowledge-page-title').waitFor();
+            const opening = pageRow.locator('.things-opening');
+            assert.equal(await opening.evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
+            assert.equal(await opening.evaluate(el => getComputedStyle(el).fontFamily),
+              await pageRow.evaluate(el => getComputedStyle(el).fontFamily));
+            const linkTile = links.locator('.link-tile:visible').first();
+            await linkTile.getByText('example.invalid', { exact: true }).waitFor();
+            const menuBox = await linkTile.getByRole('button', { name: /^Menu for / }).boundingBox();
+            const linkBox = await linkTile.getByRole('link').boundingBox();
+            assert.ok(menuBox && linkBox && menuBox.x >= linkBox.x + linkBox.width - 1 &&
+              Math.abs(menuBox.y - linkBox.y) <= 1, 'the link menu shares the row at its right edge');
+            for (const row of [pageRow, longFile, linkTile]) {
+              const { height } = await row.boundingBox();
+              assert.ok(Math.abs(height - (phone ? 44 : 32)) <= 2, 'each resource row fits the requested height: ' + height);
+            }
             assert.equal(await files.locator('.sum').textContent(), '');
             await files.getByRole('button', { name: 'Add file', exact: true }).waitFor();
             await page.screenshot({ path: join(output, name + '-shelves.png'), fullPage: true });
