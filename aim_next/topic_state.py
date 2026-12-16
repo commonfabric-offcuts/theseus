@@ -398,7 +398,7 @@ class TopicState:
         return newly
 
     def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None,
-                           skip_settled=False, with_revision=False, authors=None):
+                           skip_settled=False, with_revision=False, authors=None, before_ms=None):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -427,7 +427,9 @@ class TopicState:
             "WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq>:after AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE
             + (" AND m.author_id=:author" if author is not None else "")
             + (" AND m.author_id IN (SELECT value FROM json_each(:authors))" if authors is not None else "") + settled
+            + (" AND m.sent_ms<:before_ms" if before_ms is not None else "")
             + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "after": after, "author": author,
+                                  "before_ms": before_ms,
                                   "authors": _json(authors)})
         for row in rows:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):

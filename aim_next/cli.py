@@ -21,6 +21,7 @@ import uuid
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal, StoreError, _identifier
 from .effects_watch import NativeWatch, WatchError, WatchStopped
+from .health import HEALTH_ACTOR
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
 from .store import StoreOpenError
@@ -411,6 +412,10 @@ def _parser(verbs_out=None):
     withdraw = verb("withdraw")
     withdraw.add_argument("message")
     withdraw.add_argument("--operation")
+    keep_ask = verb("keep-ask")
+    keep_ask.add_argument("message")
+    keep_ask.add_argument("--reason", required=True)
+    keep_ask.add_argument("--operation")
     archive = verb("archive-dossier")
     archive.add_argument("root")
     archive.add_argument("--for", dest="archive_reader", required=True)
@@ -1727,9 +1732,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         # A message of attachments alone, such as a screenshot, has no words to print.
         for line in body.split("\n") if body else ():
             self.out.plain("  " + line)
+        for line in (item.get("question") or {}).get("check_guidance", ()):
+            self.out.plain("  " + line)
         for attachment in item["attachments"]:
             self.out.plain(_attachment_line(attachment))
-        if item.get("whisper"):
+        if item.get("whisper") and item.get("author_id") != HEALTH_ACTOR:
             other = item["private_to"] if item["author_id"] == self.actor else item["author_id"]
             answer = "Answer with a whisper: whisper %s --to %s --reply-to %s -." % (topic_id, other, item["id"])
             if item["author_id"] != self.actor and item.get("author_kind") == "human":
@@ -2135,6 +2142,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         people = None
         if options.asks is not None and not saved_request:
             people = self.human_addressees(addressees, check_recipients=True)
+            if people and not getattr(options, "for_actor", None):
+                self.review_old_asks(people)
         decision_question = None
         if options.decide is not None:
             decision_question = _first_decision_question(args["body"])
@@ -2562,6 +2571,22 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         return [member["id"] for member in members if agent and member["kind"] == "human" and member["id"] in ids
                 and member["id"] != sender]
 
+    def review_old_asks(self, people):
+        older = self.view("old_asks", {"recipients": people})["items"]
+        if not older:
+            return
+        lines = ["Review your day-old Asks before sending a new one. Nothing was sent."]
+        for item in older:
+            ask, check = item["message_id"], item["check_id"]
+            if check:
+                keep = f"aim-next reply {check} --tells {shlex.quote(item['recipient'])} --without-quote 'Keeping the Ask.' -"
+                keep += " (give a one-line reason on stdin)"
+            else:
+                keep = f"aim-next keep-ask {ask} --reason 'One line saying why'"
+            lines.extend([f"#{item['seq']} to {item['recipient']}: {_shown(item['words'])}",
+                          f"  Keep: {keep}", f"  Withdraw: aim-next withdraw {ask}"])
+        self.refuse("OLD_ASKS_NEED_REVIEW", "\n".join(lines))
+
     def namer_hint(self, message_id):
         """After posting, offer the shared first-cover or naming act that the current read permits."""
         try:
@@ -2712,6 +2737,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def do_withdraw(self):
         result = self.command("message.withdraw", {"message_id": self.options.message}, {}, operation=self.operation_of())
         self.out.plain("Question withdrawn: %s%s" % (result["message_id"], "" if result["changed"] else " (already so)"))
+
+    def do_keep_ask(self):
+        result = self.command("message.keep_ask", {"message_id": self.options.message},
+                              {"reason": self.options.reason}, operation=self.operation_of())
+        self.out.plain("Ask kept: " + result["message_id"])
 
     def do_archive_dossier(self):
         target = {"message_id": self.options.root, "reader_id": self.options.archive_reader}

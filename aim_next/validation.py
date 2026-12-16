@@ -116,7 +116,8 @@ COMMANDS = {
     "topic.create_and_send": "_command_topic_create_and_send",
     "message.send": "_command_message_send",
     "message.post": "_command_message_post",
-    "message.withdraw": "_command_message_withdraw", "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
+    "message.withdraw": "_command_message_withdraw", "message.keep_ask": "_command_message_keep_ask",
+    "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
     "message.resolve": "_command_message_resolve",
     "message.edit": "_command_message_edit",
     "message.design": "_command_message_design",
@@ -292,6 +293,7 @@ EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
+EXPECTED["message.keep_ask"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
@@ -490,6 +492,7 @@ VIEWS = {
     "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "cover_trial": {"workspace_id", "actor_id"},
+    "old_asks": {"recipients"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},

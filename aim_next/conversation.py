@@ -640,7 +640,7 @@ class Conversation:
         return intent
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
-                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
+                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
                  message_id=None, addressed_only=False, label_key=None, cover_check=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
@@ -673,6 +673,13 @@ class Conversation:
                     or self._actor_kind(db, owner) != "human"):
                 raise Refusal("FORBIDDEN", "A private Health notice belongs to the outcome owner")
             private = owner
+        elif private_agent_notice:
+            addressees = snapshot["addressees"]
+            if (actor != HEALTH_ACTOR or not internal_notice or not record_only or parent is not None
+                    or snapshot.get("intent") is not None or not whispers.whispering(snapshot)
+                    or len(addressees) != 1 or self._actor_kind(db, addressees[0]) != "agent"):
+                raise Refusal("FORBIDDEN", "A private Health notice belongs to one agent")
+            private = addressees[0]
         else:
             private = whispers.check_publish(db, actor, snapshot, parent)
         design = snapshot.get("design")
@@ -779,7 +786,7 @@ class Conversation:
             linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private)
         checked_cover, cover_affected = cover_trial.apply_reply_check(self, db, actor, check)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
-        if owner_wait_notice:
+        if owner_wait_notice or private_agent_notice:
             counts = False
         else:
             counts = private is None or self._actor(db, actor)["kind"] == "human"
@@ -817,7 +824,11 @@ class Conversation:
                                                 "birth": {"nature": "Question" if intent == "ask" else "Tracking"}}, 1)
             cover_affected = [{"kind": "acts", "id": topic_id, "version": cover_version}]
         covered, superseded, replaced = [], [], []
-        if not record_only and supersede_questions:
+        replying_to_check = (intent == "ask" and parent is not None and parent["reply_to"] is not None
+                            and db.execute(
+                                "SELECT 1 FROM messages m JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
+                                "WHERE m.id=? AND o.kind='for_you.check'", (parent["id"],)).fetchone() is not None)
+        if not record_only and supersede_questions and not replying_to_check:
             covered, superseded, replaced = self._supersede_questions(db, actor, topic, message_id, label_key)
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
@@ -942,6 +953,15 @@ class Conversation:
         if (not record_only and parent is not None and parent['intent'] == 'ask' and parent['private_to'] is None
                 and parent['id'] not in {question['id'] for question in superseded}):
             self._question_changed(db, actor, parent, version)
+            if private is None and parent["reply_to"]:
+                from .for_you_checks import checking_records
+                original = parent["reply_to"]
+                marker = checking_records(db, parent["author_id"], {original}).get(original)
+                if marker and marker["question_id"] == parent["id"]:
+                    source = db.execute("SELECT * FROM messages WHERE id=? AND author_id=? AND private_to IS NULL",
+                                        (original, actor)).fetchone()
+                    if source is not None:
+                        self._question_changed(db, actor, source, version)
         for member in dict.fromkeys(waited + ([actor] if covered else [])):
             self._change(db, "actor", member, "waiting", topic_id, version)
         result = {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": version},

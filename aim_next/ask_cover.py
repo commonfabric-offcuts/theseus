@@ -287,10 +287,13 @@ class AskCover:
         return self._write_linked_cover(db, actor, root, before, dict(before, waiting=waiting))
 
     def _set_linked_wait(self, db, actor, ask_id, active, *, by=None, notify_writer=True):
+        from .stale_asks import silence_closed
+
         # actor identifies the person asked. Withdrawal is the asker's act,
         # while the ordinary answer/recovery path belongs to that person.
         row = db.execute('SELECT * FROM ask_cover_links WHERE ask_id=? AND actor_id=?', (ask_id, actor)).fetchone()
-        if active and (self._question_closed(db, ask_id) is not None or self._withdrawal_value(db, ask_id) is not None):
+        if active and (self._question_closed(db, ask_id) or self._withdrawal_value(db, ask_id)
+                       or silence_closed(db, ask_id, actor)):
             return []
         if row is None or bool(row['active']) == active:
             return []

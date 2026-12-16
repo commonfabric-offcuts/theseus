@@ -1,6 +1,7 @@
 import { isPictureAttachment } from './api.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
+import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -32,26 +33,11 @@ const composerGap = 8;
 const dockMinimumWidth = 280;
 const dockWidth = 344;
 const scopedMinimumHeight = 220;
-const checkFreshLimit = 4 * 60 * 60 * 1000;
-const checkDayLimit = 24 * 60 * 60 * 1000;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const answerKey = item => 'answer:' + item.message_id + ':' + item.revision;
 const isNotice = item => Boolean(item?.release || item?.wiki_deadline);
 const deadlineDate = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' });
 const deadlineTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
-
-function askSinceMs(wait) {
-  if (Number.isFinite(wait?.confirmed_ms)) return wait.confirmed_ms;
-  return Number.isFinite(wait?.edited_ms) ? wait.edited_ms : wait?.sent_ms;
-}
-
-function askCheckTier(item, now) {
-  if (item?.release || !item?.wait?.ask_id) return null;
-  const since = askSinceMs(item.wait);
-  const age = Number.isFinite(since) ? Math.max(0, now - since) : 0;
-  if (age < checkFreshLimit) return 'fresh';
-  return age < checkDayLimit ? 'outlined' : 'yellow';
-}
 
 function optionChipsOf(element) {
   return [...element.querySelectorAll('.ask-choice-group button.ask-choice-chip')]
