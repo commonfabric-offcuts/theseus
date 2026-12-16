@@ -11,13 +11,24 @@ class TeamInlineSetupCase(ReaderCase):
         return self.store.view(reader, "workspace_team_agent_setup",
                                {"workspace_id": "w1", "actor_id": agent, **args})
 
-    def ready_seat(self):
-        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
-        seat = self.committed(self.command("workspace.hosted_seat_add", {"name": "Runtime fixture", "role": "Read the work."},
-                                           {"workspace_id": "w1"}, {"workspace_revision": version}))["seat"]
-        self.sql("UPDATE hosted_seats SET state='ready',stage='ready',thread_id='thread-runtime-fixture' WHERE id=?",
-                 (seat["id"],))
+    def ready_seat(self, name="Runtime fixture", workspace="w1", owner="owner"):
+        target = {"workspace_id": workspace}
+        version = self.store.view(owner, "workspace", target)["workspace"]["version"]
+        seat = self.committed(self.command("workspace.hosted_seat_add", {"name": name, "role": "Read the work."},
+                                           target, {"workspace_revision": version}, actor=owner))["seat"]
+        self.sql("UPDATE hosted_seats SET state='ready',stage='ready',thread_id=? WHERE id=?",
+                 ("thread-" + seat["agent_id"], seat["id"]))
         return seat
+
+    def set_roles(self, agent, roles, version=0, owner="owner"):
+        self.committed(self.command("agent_roles.set", {"roles": roles}, {"actor_id": agent},
+                                    {"role_revision": version}, actor=owner))
+
+    def set_member(self, workspace, actor, present, owner="owner"):
+        target = {"workspace_id": workspace}
+        version = self.store.view(owner, "workspace", target)["workspace"]["version"]
+        return self.committed(self.command("workspace.member_set", {"actor_id": actor, "present": present},
+                                           target, {"workspace_revision": version}, actor=owner))
 
     def test_setup_facts_only_show_team_agents_and_the_readers_outcomes(self):
         self.committed(self.command("workspace.create", {"id": "other-outcome", "title": "Other outcome"}))
@@ -97,3 +108,86 @@ class TeamInlineSetupCase(ReaderCase):
         facts = self.setup_view(agent=actor, workspace_id="second")
         self.assertFalse(facts["runtime"]["may_edit"])
         self.assertTrue(facts["runtime"]["can_end"])
+
+    def test_own_operate_agent_can_edit_runtime_and_revocation_takes_effect(self):
+        seat = self.ready_seat()
+        operator = self.ready_seat("Runtime operator")["agent_id"]
+        target = {"workspace_id": "w1", "seat_request_id": seat["id"]}
+        expected = {"seat_revision": seat["version"]}
+        change = {"model": "gpt-6.1-terra"}
+        kind = "workspace.hosted_seat_runtime_set"
+        self.rejected(self.command(kind, change, target, expected, actor=operator), "FORBIDDEN")
+        self.assertFalse(self.setup_view(reader=operator, agent=seat["agent_id"])["runtime"]["may_edit"])
+
+        self.set_roles(operator, ["operate"])
+        self.assertNotEqual(self.store.view(operator, "workspace", {"workspace_id": "w1"})["workspace"]["coordinator_id"],
+                            operator)
+        runtime = self.setup_view(reader=operator, agent=seat["agent_id"])["runtime"]
+        self.assertTrue(runtime["may_edit"])
+        self.assertFalse(runtime["can_end"])
+        roster = self.store.view(operator, "workspace_members", {"workspace_id": "w1"})
+        member = next(row for row in roster["items"] if row["actor_id"] == seat["agent_id"])
+        self.assertTrue(member["can_edit_setup"])
+
+        changed = self.committed(self.command(kind, change, target, expected, actor=operator))["seat"]
+        self.assertEqual(changed["model"], change["model"])
+        self.assertEqual(changed.get("reasoning_effort"), seat.get("reasoning_effort"))
+        self.assertEqual(changed["version"], seat["version"] + 1)
+        self.rejected(self.command(kind, {"reasoning_effort": "high"}, target, expected, actor=operator),
+                      "REVISION_CONFLICT")
+
+        # A coordinator still needs to be the human owner for lifecycle actions.
+        workspace_target = {"workspace_id": "w1"}
+        version = self.store.view("owner", "workspace", workspace_target)["workspace"]["version"]
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": operator}, workspace_target,
+                                    {"workspace_revision": version}))
+        for verb in ("retry", "end"):
+            self.rejected(self.command("workspace.hosted_seat_" + verb, {}, target, {"seat_revision": changed["version"]},
+                                       actor=operator), "FORBIDDEN")
+        version = self.store.view(operator, "workspace", workspace_target)["workspace"]["version"]
+        self.rejected(self.command("workspace.hosted_seat_add", {"name": "Forbidden seat", "role": "Read"},
+                                   workspace_target, {"workspace_revision": version}, actor=operator), "FORBIDDEN")
+
+        self.set_roles(operator, [], version=1)
+        self.assertFalse(self.setup_view(reader=operator, agent=seat["agent_id"])["runtime"]["may_edit"])
+        self.rejected(self.command(kind, {"reasoning_effort": "high"}, target, {"seat_revision": changed["version"]},
+                                   actor=operator), "FORBIDDEN")
+        self.assertEqual(self.store.view(operator, "hosted_seat", target)["seat"], changed)
+
+    def test_operate_runtime_checks_the_origin_team_and_recorded_owner(self):
+        seat = self.ready_seat()
+        owned = self.ready_seat("Own operator")["agent_id"]
+        self.set_roles(owned, ["operate"])
+        other = "other-reader"
+        self.committed(self.command("workspace.create", {"id": "other-team", "title": "Other team"}, actor=other))
+        foreign = self.ready_seat("Foreign operator", "other-team", other)["agent_id"]
+        self.set_roles(foreign, ["operate"], owner=other)
+        self.set_member("w1", foreign, True)
+
+        target = {"workspace_id": "w1", "seat_request_id": seat["id"]}
+        expected = {"seat_revision": seat["version"]}
+        change = {"reasoning_effort": "high"}
+        kind = "workspace.hosted_seat_runtime_set"
+        self.assertFalse(self.setup_view(reader=foreign, agent=seat["agent_id"])["runtime"]["may_edit"])
+        self.rejected(self.command(kind, change, target, expected, actor=foreign), "FORBIDDEN")
+
+        self.committed(self.command("workspace.create", {"id": "second", "title": "Second team",
+                                                        "team": [owned, seat["agent_id"]]}))
+        self.set_member("w1", owned, False)
+        self.assertIsNone(self.setup_view(reader=owned, agent=seat["agent_id"], workspace_id="second")["runtime"])
+        self.rejected(self.command(kind, change, target, expected, actor=owned), "FORBIDDEN")
+
+    def test_operate_runtime_still_requires_a_ready_active_target(self):
+        seat = self.ready_seat()
+        operator = self.ready_seat("Runtime operator")["agent_id"]
+        self.set_roles(operator, ["operate"])
+        target = {"workspace_id": "w1", "seat_request_id": seat["id"]}
+        expected = {"seat_revision": seat["version"]}
+        for state, end_state, enabled in (("pending", None, 1), ("ready", "ending", 1), ("ready", None, 0)):
+            with self.subTest(state=state, end_state=end_state, enabled=enabled):
+                self.sql("UPDATE hosted_seats SET state=?,end_state=? WHERE id=?", (state, end_state, seat["id"]))
+                self.sql("UPDATE actors SET enabled=? WHERE id=?", (enabled, seat["agent_id"]))
+                runtime = self.setup_view(reader=operator, agent=seat["agent_id"])["runtime"]
+                self.assertFalse(runtime["may_edit"])
+                self.rejected(self.command("workspace.hosted_seat_runtime_set", {"reasoning_effort": "high"},
+                                           target, expected, actor=operator), "SEAT_UNAVAILABLE")

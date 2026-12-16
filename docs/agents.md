@@ -278,10 +278,13 @@ The gear on a Team agent card opens Setup on that card. Core's
 `workspace_team_agent_setup` view scopes setup to one agent on a Team
 the reader belongs to. It pages the reader's active outcomes, with each
 outcome's current membership and permission to edit it. Runtime
-details require access to the seat's own outcome. The owner can
-save Model and Reasoning effort on a ready hosted seat with
-`workspace.hosted_seat_runtime_set` and its last read `seat_revision`.
+details require access to the seat's own outcome. The human owner can save
+Model and Reasoning effort on that outcome's ready hosted seats. An enabled
+agent owned by the same person can also save those settings while it is on
+the seat's origin team and holds the current Operate role. The command
+`workspace.hosted_seat_runtime_set` requires the seat revision read from Core.
 Core supplies the saved settings when the hosted runner starts a fresh turn.
+Adding, retrying, and ending hosted seats require the human owner.
 
 Setup uses the same prompt versions, Notebook sources, role catalog,
 membership changes and retirement receipts as the other Team controls.

@@ -71,6 +71,11 @@ def _latest(db, agent):
                       'WHERE actor_id=? ORDER BY version DESC LIMIT 1', (agent,)).fetchone()
 
 
+def has_role(db, actor, role):
+    latest = _latest(db, actor)
+    return bool(latest is not None and latest['role_mask'] & ROLE_BITS[role])
+
+
 def _record(row):
     return {'version': row['version'], 'roles': roles_in_mask(row['role_mask']),
             'editor_id': row['editor_id'], 'recorded_ms': row['recorded_ms']}

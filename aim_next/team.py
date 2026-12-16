@@ -1435,12 +1435,13 @@ class Team(TeamOutputs):
             origin = self._workspace(db, actor, seat["workspace_id"])
             may_end = (actor == origin["owner_id"] and self._actor_kind(db, actor) == "human"
                        and seat["end_state"] is None)
+            ready = seat["state"] == "ready" and seat["end_state"] is None and enabled and seat["origin_member"]
+            may_edit = ready and (may_end or self._is_operate_runtime_editor(db, actor, origin))
             runtime = {
                 "seat_request_id": seat["id"], "workspace_id": origin["id"], "seat_revision": seat["version"],
                 "model": seat["model"], "reasoning_effort": seat["reasoning_effort"],
                 "state": seat["end_state"] or seat["state"],
-                "can_end": may_end, "may_edit": bool(
-                    may_end and seat["state"] == "ready" and enabled and seat["origin_member"]),
+                "can_end": may_end, "may_edit": bool(may_edit),
                 "models": list(SEAT_MODELS), "efforts": list(HOSTED_EFFORTS),
             }
         return runtime
