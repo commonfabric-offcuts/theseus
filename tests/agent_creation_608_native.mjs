@@ -60,8 +60,7 @@ for (const look of ['black', 'paper']) {
       const chip = draft.locator('[data-outcome="health-work"]');
       await chip.click();
       assert.equal(await chip.getAttribute('aria-pressed'), 'true');
-      await page.mouse.move(1, 1);
-      const colors = await chip.evaluate(node => {
+      const colorsOfChip = () => chip.evaluate(node => {
         const css = getComputedStyle(node);
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 1;
@@ -74,10 +73,19 @@ for (const look of ['black', 'paper']) {
           return { rgb: `rgb(${r}, ${g}, ${b})`, alpha };
         });
       });
-      assert.ok(colors.every(color => color.alpha === 255), 'chip text and background are opaque');
-      const ratio = contrast(...colors.map(color => color.rgb));
-      t.diagnostic(`${look} chosen outcome contrast: ${ratio}:1`);
-      assert.ok(ratio >= 4.5, `${look} chosen outcome contrast is ${ratio}:1`);
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        for (const state of ['rest', 'hover']) {
+          if (state === 'hover') await chip.hover();
+          else await page.mouse.move(1, 1);
+          const colors = await colorsOfChip();
+          assert.ok(colors.every(color => color.alpha === 255), 'chip text and background are opaque');
+          const ratio = contrast(...colors.map(color => color.rgb));
+          const cell = `${look}, ${colorScheme} system, ${state}`;
+          t.diagnostic(`${cell}: ${ratio}:1`);
+          assert.ok(ratio >= 4.5, `${cell} chosen outcome contrast is ${ratio}:1`);
+        }
+      }
     }, '?team=w1');
   });
 
