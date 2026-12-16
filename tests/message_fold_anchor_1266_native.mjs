@@ -113,14 +113,18 @@ try {
               // Bring in the long endpoint after the middle-card cases.
               await header(id).scrollIntoViewIfNeeded();
               await card(id).getByText('Last paragraph 60 from the workshop.', { exact: true }).waitFor();
-              await card(id).evaluate(async node => {
-                node.focus({ preventScroll: true });
-                // Let the full-source and focus repaints settle before positioning the endpoint.
-                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              await card(id).evaluate(node => node.focus({ preventScroll: true }));
+              // Loading the full endpoint can repaint the dossier while it is
+              // being positioned. Wait for its lower part to enter the viewport.
+              await page.waitForFunction(id => {
+                const node = document.querySelector(`#messages .message-card[data-id="${id}"]`);
+                if (!node) return false;
+                const { top, bottom } = node.getBoundingClientRect();
                 const end = document.scrollingElement.scrollHeight - innerHeight;
-                const lowerEdge = node.getBoundingClientRect().bottom + scrollY;
-                scrollTo({ top: Math.min(end, lowerEdge - 160), behavior: 'instant' });
-              });
+                if (top < 0 && bottom > 0 && end - scrollY < innerHeight / 2) return true;
+                scrollTo({ top: Math.min(end, bottom + scrollY - 160), behavior: 'instant' });
+                return false;
+              }, id);
             } else {
               await placeAt(id, target);
               if (action === 'menu') {
