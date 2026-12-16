@@ -333,11 +333,15 @@ class Delivery:
 
         A correction (reason `correction`, docs/message-edit.md) delivers the message again at a later revision,
         in the recipient's one correction group, which nothing counts as unread or addressed."""
-        direct = any(reason != "subscription" for reason in reasons)
-        kind = "retraction" if retraction_id is not None else "answer" if answer_id is not None else "request" if request_id is not None else "correction" if "correction" in reasons else "direct" if direct else "subscription"
-        key = (recipient, kind, "" if direct else topic_id, 0 if direct else reasons["subscription"])
-        db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,?,?,?) ON CONFLICT DO NOTHING", key)
-        group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind=? AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
+        if "dossier" in reasons:
+            kind = "dossier"
+            group = self._dossier_delivery_group(db, recipient, topic_id)
+        else:
+            direct = any(reason != "subscription" for reason in reasons)
+            kind = "retraction" if retraction_id is not None else "answer" if answer_id is not None else "request" if request_id is not None else "correction" if "correction" in reasons else "direct" if direct else "subscription"
+            key = (recipient, kind, "" if direct else topic_id, 0 if direct else reasons["subscription"])
+            db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,?,?,?) ON CONFLICT DO NOTHING", key)
+            group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind=? AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
         delivery_id = "d-" + uuid.uuid4().hex
         # A message its author has open in Edit is holding (docs/message-edit.md): an agent's unsettled delivery of it
         # waits in the state 'held', counted nowhere, and its release counts it as an arrival. The one session row's
@@ -496,11 +500,12 @@ class Delivery:
             scope, direct_scope = scope + " AND t.archived=0", direct_scope + " AND " + NAMED_OUTSIDE_LISTS
             mark_scope += " AND t.archived=0"
         index = "sqlite_autoindex_delivery_groups_1" if topics is not None else "eligible_groups"
+        person = self._actor_kind(db, actor) == "human"
         listeners = (
             "FROM delivery_groups g INDEXED BY " + index + " CROSS JOIN topics t ON t.id=g.topic_id "
             "WHERE " + SUBSCRIBED + " AND g.pending_count>0" + scope
         )
-        if self._actor_kind(db, actor) == "human":
+        if person:
             from .stacks import StackRoots, dossiers_started_by
 
             unjoined = "NOT g.has_joins"
@@ -581,9 +586,8 @@ class Delivery:
 
         Deliveries are queued in the transaction that writes their message, so
         delivery order is message order. The actor's pending deliveries that
-        count are in two groups at most: the topic's active subscription group,
-        which is their current participation's, and the actor's one direct
-        group. Each is found by its key, and its first eligible pending row
+        count are in the topic's active subscription and dossier groups and
+        the actor's one direct group. Each is found by its key, and its first eligible pending row
         in the topic, in the (group, topic, delivery) index, is its oldest; rows a
         cancelled subscription left pending are in other groups and never read.
         The marks are read through the actor's marked index in sequence order,
@@ -798,6 +802,9 @@ class Delivery:
         start_group, start_seq = _position(args.get("cursor"))
         outside_topic = self._outside_request_topic(db, actor) if self._outside_access is not None else None
         groups = db.execute("SELECT id FROM delivery_groups INDEXED BY eligible_groups WHERE recipient_id=? AND active=1 AND pending_count>0 AND id>=? ORDER BY id LIMIT 100", (actor, start_group)).fetchall()
+        dossier_groups = set() if not groups or outside_topic is not None else {row[0] for row in db.execute(
+            "SELECT wanted.value FROM json_each(?) wanted CROSS JOIN delivery_groups g ON g.id=wanted.value "
+            "WHERE g.kind='dossier'", (_json([group["id"] for group in groups]),))}
         answer = {"instance_id": self.instance_id, "items": [], "next_cursor": None}
         last = (start_group, start_seq)
         for group in groups:
@@ -819,6 +826,14 @@ class Delivery:
                         # A correction of a message the actor can no longer read is never shown, even in a preview.
                         last = (group_id, row["seq"])
                         continue
+                    if group_id in dossier_groups:
+                        try:
+                            self._topic(db, actor, row["topic_id"])
+                        except Refusal as error:
+                            if error.code != "FORBIDDEN":
+                                raise
+                            last = (group_id, row["seq"])
+                            continue
                     item = self._delivery_item(db, row)
                     candidate = dict(answer, items=answer["items"] + [item], next_cursor=_cursor(group_id, row["seq"]))
                     if len(_json(plain(candidate)).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:

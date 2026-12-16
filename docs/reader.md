@@ -403,6 +403,13 @@ The composer can help resolve an unmatched or ambiguous leading @word.
 With someone named, the composer offers Ask by default. A reply keeps its
 usual way of choosing Ask, Tell or Whisper (docs/whispers.md).
 
+During the dossier wake trial, a public message with nobody selected names
+the agents who will be notified in this dossier, or its coordinator when
+the dossier is empty of other eligible agents. People can still read the
+message in the topic. **Everyone here** puts `@everyone` into this draft's
+words. Removing it returns this send to dossier routing. Typing `@all` or
+`@here` has the same effect. A name is still required to ask a question.
+
 The message box on an agent's page keeps that agent as the first recipient.
 Prose @names can add recipients there. The preview and the prepared send
 apply the same rule. If the selected agent becomes unavailable before

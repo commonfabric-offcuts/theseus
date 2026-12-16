@@ -284,7 +284,7 @@ _PENDING_TOPICS = """
     SELECT t.id FROM delivery_groups g INDEXED BY eligible_groups
     CROSS JOIN topics t ON t.id=g.topic_id
     WHERE EXISTS (SELECT 1 FROM workspace_scope)
-      AND g.recipient_id=:actor AND g.active=1 AND g.pending_count>0 AND g.kind='subscription'
+      AND g.pending_count>0 AND """ + SUBSCRIBED.replace("?", ":actor") + """
       AND t.workspace_id IN (SELECT id FROM workspace_scope)
     UNION
     SELECT t.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1

@@ -180,7 +180,7 @@ class Changes:
             affected = set()
             if deliveries:
                 for row in db.execute('SELECT d.topic_id,EXISTS(SELECT 1 FROM delivery_reasons r WHERE r.delivery_id=d.id '
-                                      "AND r.reason!='subscription') AS direct FROM deliveries d WHERE d.recipient_id=? AND d.id IN (%s)"
+                                      "AND r.reason NOT IN ('subscription','dossier')) AS direct FROM deliveries d WHERE d.recipient_id=? AND d.id IN (%s)"
                                       % ','.join('?'*len(deliveries)), (actor,)+tuple(deliveries)):
                     affected.add(row['topic_id'])
                     answer['attention_changed'] |= bool(row['direct'])

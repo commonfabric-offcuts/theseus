@@ -38,7 +38,7 @@ from .whispers import VISIBLE
 # New reads an eligible pending delivery in an active subscription or direct
 # group, or a personal mark (marks.MARKED). Leaving the topic deactivates its
 # subscription. A person's New is limited to messages for them.
-SUBSCRIBED = "g.recipient_id=? AND g.kind='subscription' AND g.active=1"
+SUBSCRIBED = "g.recipient_id=? AND g.kind IN ('subscription','dossier') AND g.active=1"
 ADDRESSED = "g.recipient_id=? AND g.kind='direct' AND g.topic_id='' AND g.participant_epoch=0 AND g.active=1"
 
 

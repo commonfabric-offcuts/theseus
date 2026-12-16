@@ -21,6 +21,7 @@ import { deferFencePaint, fenceCopyButton } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
 import { interactiveHTML } from './interactive-html.mjs';
+import { broadcastTokens } from './at-names.mjs';
 
 // ---- Words and where each of their characters is in the message
 
@@ -1295,6 +1296,7 @@ export function formatWords(host, text, options = {}) {
   });
   host.classList.toggle('edit-plain-flow', plainFlow);
   host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
+  if (options.broadcastWords) paintBroadcastWords(host, text, doc);
   if (marker) placeInlineReplyMarker(host, marker);
   if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
   host.classList.add('formatted');
@@ -1406,8 +1408,8 @@ export function composeFormattedWords(host, text, revision, parts) {
 // one passage, shown as a block. A passage never cuts a link, code or a
 // mark: the sentences one spans join, as the line's own reading says. images, for a Notebook page: images.of(line)
 // names the image a line puts there, and that line is a passage of its own holding images.node(image, doc).
-export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, editablePlain = false, afterDraw } = {}) {
-  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, editablePlain, afterDraw }))) return;
+export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, editablePlain = false, broadcastWords = false, afterDraw } = {}) {
+  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, editablePlain, broadcastWords, afterDraw }))) return;
   body = String(body ?? '');
   host.replaceChildren();
   const basis = notebook ? null : replyBasisPresentation(body, { replyBasis, agentReply });
@@ -1465,10 +1467,36 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
     if (!SOURCE.has(node)) placed(node, { start, end });
     host.append(node);
   });
+  if (broadcastWords) paintBroadcastWords(host, body, doc);
   if (showChanges) { strike(host, struck); mark(host, struck?.added); }
   DRAWN.set(host, body);
   DISPLAY_RULES.set(host, displayRules);
   afterDraw?.();
+}
+
+function paintBroadcastWords(host, body, doc) {
+  if (!body?.includes('@')) return;
+  const tokens = new Map(broadcastTokens(body));
+  if (!tokens.size) return;
+  for (const node of textsIn(host)) {
+    const mapped = SOURCE.get(node)?.words;
+    if (!mapped?.text.includes('@') || node.parentElement?.closest('code, pre, blockquote, .md-quote, strong')) continue;
+    const parts = [];
+    const text = (start, end) => placed(doc.createTextNode(mapped.text.slice(start, end)), { words: mapped.slice(start, end) });
+    let at = 0;
+    for (const [from, to] of broadcastTokens(mapped.text)) {
+      if (tokens.get(mapped.pos(from)) !== mapped.at(to)) continue;
+      if (at < from) parts.push(text(at, from));
+      const bold = placed(doc.createElement('strong'), { start: mapped.pos(from), end: mapped.at(to) });
+      bold.append(text(from, to));
+      parts.push(bold);
+      at = to;
+    }
+    if (parts.length) {
+      if (at < mapped.text.length) parts.push(text(at, mapped.text.length));
+      node.replaceWith(...parts);
+    }
+  }
 }
 
 // Words a person had read that its agent author's edit took away (item 614,

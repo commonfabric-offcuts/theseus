@@ -4095,7 +4095,7 @@ function wikiDiscussionControls(current) {
       if (!still()) return null;
       return { api, bootstrap, journal: registry.journal, template: cardReplies.template,
         review: (...args) => run(() => showVersions(...args)), callbacks: {
-        actorLabel, reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience, people: whisperPeople,
+        actorLabel, reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience, people: whisperPeople, dossierWakeScope,
         ...roster, reviewState,
         images: async editor => checkedView(await api.view('topic_images', {
           topic_id: editor.context.topicId,
@@ -4184,12 +4184,14 @@ function paintViews(kind, reactionId = null) {
     keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null,
       { coverChange: true, openingActs: true });
     forYouWindow?.syncPoppedOut();
+    if (topic.dossier_wake) paintVisitorRecipients(true);
     return;
   }
   // A message edited, here or elsewhere: its card and the lines that read its words (docs/message-edit.md).
   if (kind === 'edited') {
     const revised = views.takeRevised(), edits = views.takeEdits();
     keepListAnchor(() => repaintEdited(revised, edits), null, { revised, incoming: true });
+    if (topic.dossier_wake && [...edits.values()].some(item => item.added_edit_asks?.length)) paintVisitorRecipients(true);
     noteRead(); return;
   }
   // The person's own note or saved reply on a message, saved, emptied or sent here or elsewhere: its card's marks (item 127).
@@ -5851,6 +5853,13 @@ function whisperPeople() {
       ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
     }));
   return { kindOf: name => kinds.get(name), everyone, members };
+}
+let dossierWakeRevision = 0;
+let dossierWakeRoster = null;
+function dossierWakeScope() {
+  return { enabled: topic?.dossier_wake === true && !topicUnavailable, revision: dossierWakeRevision,
+    read: (args, current) => api.view('dossier_wake_audience', args, { readClass: 'foreground', whileBusy: current })
+      .then(answer => checkedView(answer, bootstrap.instance_id)) };
 }
 // What the page knows of the person's marks: the topic's line, each loaded
 // card's pill and the Reader's button.
@@ -8043,7 +8052,8 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     const preview = card.querySelector(':scope > .message-preview');
     const keepingWhole = reader?.card === card && item.preview;
     if (preview && !keepingWhole) {
-      formatWords(preview, item.body, { partial: item.preview === true, replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed', revision: revisionOf(item), struck: item.struck, showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() });
+      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item),
+        showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() }));
       preview.classList.remove('scroll-in-place');
       const cue = card.querySelector(':scope > .message-preview-cue');
       if (item.preview && !cue) preview.after(node('span', CUE, 'message-preview-cue'));
@@ -10436,7 +10446,7 @@ async function initialize() {
       ? showReplyDraftHistory(null, p, opener) : showVersions(editor, opener, p)),
     renderPending: () => paintReview(),
     retry: () => run(() => holdCardReplyRestores ? recoverTopicWriting() : retryInline()),
-    people: whisperPeople,
+    people: whisperPeople, dossierWakeScope,
     composerClosed: () => {
       topicAgents?.day?.paintComposer();
       topicAgents?.page?.topicRoster?.paintFirst();
@@ -10464,7 +10474,7 @@ async function initialize() {
     writes: (p, editor) => registry?.isWritable(p, editor),
     closing: p => registry?.isClosing(p),
     reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience,
-    revisionOffer,
+    revisionOffer, dossierWakeScope,
     retrySource: () => run(retrySource),
     uploads: editor => registry?.sessionFor(editor).uploads,
     edit: editor => run(() => { if (registry.isWritable(reader.presentation, editor)) return registry.edited(editor); }), status: editor => registry.status(editor),
@@ -11486,7 +11496,14 @@ function paintParticipants(current, participants) {
     (person.outside !== true || person.receiving !== false))
     .map(person => ({ ...person, id: person.actor_id })), personChoice);
   // Who may be addressed changed: repaint the recipient chips and choice.
-  paintVisitorRecipients();
+  const wakeRoster = current.dossier_wake ? JSON.stringify([
+    current.id, current.version, current.coordinator_id,
+    participants.map(person => [person.actor_id, person.receiving]),
+    outcomeMembers?.map(person => [person.actor_id, person.enabled]),
+  ]) : null;
+  const wakeChanged = wakeRoster !== dossierWakeRoster;
+  dossierWakeRoster = wakeRoster;
+  paintVisitorRecipients(wakeChanged);
   coverAsks?.paintRecipients(current.id);
 }
 function topicVisitingAgents() {
@@ -11494,7 +11511,8 @@ function topicVisitingAgents() {
   return (outcomeMembers ?? []).filter(person => person.kind === 'agent' && !person.seat_ended && person.enabled !== false &&
     Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
 }
-function paintVisitorRecipients() {
+function paintVisitorRecipients(wakeChanged = false) {
+  if (wakeChanged) dossierWakeRevision++;
   if (reader?.sessions) {
     reader.paintRecipients(); reader.paintChoice?.();
     if (reader.input?.mentions?.open) reader.input.mentions.update();
@@ -13651,7 +13669,7 @@ async function scopedReplyRecipients(opened, read, owns) {
       if (readFailure(error).kind === 'forbidden') return [];
       throw error;
     });
-  let projection, participants, roster, offered;
+  let projection, participants, roster, offered, wakeEnabled = destination.dossier_wake === true, revision = destination.version;
   const project = records => {
     projection = records;
     participants = records.filter(person => person.actor_id !== bootstrap.actor && person.enabled &&
@@ -13663,6 +13681,8 @@ async function scopedReplyRecipients(opened, read, owns) {
   };
   project(opened.participants);
   return {
+    dossierWakeScope: id => ({ enabled: id === destination.id && wakeEnabled, revision,
+      read: async args => checkedView(await read('dossier_wake_audience', args, { readClass: 'foreground' }), bootstrap.instance_id) }),
     addressable: () => participants.map(person => person.actor_id),
     actorLabel: id => roster.get(id)?.name || actorLabel(id),
     outsidePerson: id => outsidePerson(id, projection),
@@ -13679,6 +13699,8 @@ async function scopedReplyRecipients(opened, read, owns) {
         const next = checkedView(await read('topic', { topic_id: destination.id }, { readClass: 'background' }), bootstrap.instance_id);
         if (!current() || next.topic.id !== destination.id || !Array.isArray(next.participants)) return;
         project(next.participants);
+        revision = next.topic.version;
+        wakeEnabled = next.topic.dossier_wake === true;
         if (ui.editor && !ui.root.hidden) {
           ui.paintRecipients();
           ui.paintChoice();

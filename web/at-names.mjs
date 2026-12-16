@@ -25,7 +25,7 @@ function resolvedName(key, byId, byName) {
 
 // members: [{ id, name? }]. Return the leading addressees once each, in order.
 // A composer can also report the first leading mention that has no recipient.
-export function leadingNames(body, members, report, onMention) {
+export function leadingNames(body, members, report, onMention, ignoreBroadcast = false) {
   LEAD.lastIndex = 0; LEAD.exec(body);
   let at = LEAD.lastIndex;
   if (body?.[at] !== '@') {
@@ -40,6 +40,10 @@ export function leadingNames(body, members, report, onMention) {
     const word = WORD.exec(body);
     if (!word) break;
     const key = word[1].replace(/\.+$/, '').toLowerCase(), shared = byName.get(key);
+    if (ignoreBroadcast && BROADCAST_NAMES.has(key)) {
+      at = WORD.lastIndex;
+      continue;
+    }
     const member = resolvedName(key, byId, byName);
     if (member === undefined) {
       if (key && report) problem = {
@@ -63,6 +67,8 @@ export function leadingNames(body, members, report, onMention) {
 const QUOTE = /^ {0,3}>/u;
 const BLANK = new RegExp(`^[${SPACE}]*$`, 'u');
 const PROSE_NAME = new RegExp(`(?<![\\p{L}\\p{N}_.@/=\\\\-])@([A-Za-z0-9_.-]+)(?=[${SPACE},:;!?)\\]}>*]|$)`, 'gu');
+const BROADCAST_NAMES = new Set(['everyone', 'all', 'here']);
+export const broadcastName = token => BROADCAST_NAMES.has(token.toLowerCase());
 
 function escaped(prose, at) {
   let before = at;
@@ -114,28 +120,48 @@ function* proseParts(body) {
   if (lines.length) yield* outsideCode(lines.join('\n'));
 }
 
-export function proseNames(body, members, onMention) {
+function* proseTokens(body) {
+  for (const text of proseParts(body)) {
+    for (const word of text.matchAll(PROSE_NAME)) yield word[1].replace(/\.+$/u, '');
+  }
+}
+
+export function broadcasts(body) {
+  if (!body?.includes('@')) return false;
+  for (const token of proseTokens(body)) if (BROADCAST_NAMES.has(token.toLowerCase())) return true;
+  return false;
+}
+
+// Exact source ranges for the displayed aliases. Block/inline code and
+// quotes stay literal in the message renderer.
+export function* broadcastTokens(text) {
+  for (const word of text.matchAll(PROSE_NAME)) {
+    const token = word[1].replace(/\.+$/u, '');
+    if (BROADCAST_NAMES.has(token.toLowerCase())) yield [word.index, word.index + token.length + 1];
+  }
+}
+
+export function proseNames(body, members, onMention, ignoreBroadcast = false) {
   if (!body?.includes('@')) return [];
   const { byId, byName } = namesOf(members);
   const named = new Set();
-  for (const text of proseParts(body)) {
-    for (const word of text.matchAll(PROSE_NAME)) {
-      const token = word[1].replace(/\.+$/u, '');
-      const member = resolvedName(token.toLowerCase(), byId, byName);
-      if (member === undefined || named.has(member)) continue;
-      named.add(member);
-      onMention?.('@' + token, member);
-    }
+  for (const token of proseTokens(body)) {
+    const key = token.toLowerCase();
+    if (ignoreBroadcast && BROADCAST_NAMES.has(key)) continue;
+    const member = resolvedName(key, byId, byName);
+    if (member === undefined || named.has(member)) continue;
+    named.add(member);
+    onMention?.('@' + token, member);
   }
   return [...named];
 }
 
 // Preserve explicitly named people. The saved exclusions govern inference only.
-export function addressedTo(body, members, names, report, kept, exclusions = []) {
+export function addressedTo(body, members, names, report, kept, exclusions = [], ignoreBroadcast = false) {
   if (report) {
-    leadingNames(body ?? '', members ?? [], problem => report(problem && { ...problem, leading: false }));
+    leadingNames(body ?? '', members ?? [], problem => report(problem && { ...problem, leading: false }), undefined, ignoreBroadcast);
   }
-  const inferred = proseNames(body, members ?? []).filter(id => !exclusions.includes(id));
+  const inferred = proseNames(body, members ?? [], undefined, ignoreBroadcast).filter(id => !exclusions.includes(id));
   return [...new Set([...(kept ? [kept] : []), ...names, ...inferred])];
 }
 

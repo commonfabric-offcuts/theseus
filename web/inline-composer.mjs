@@ -6,6 +6,7 @@ import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
 import { addressedTo, excludeMention, pickedMention, proseNames } from './at-names.mjs';
+import { broadcastChoice, broadcastWriting, wakeAudience, wakeScope } from './dossier-wake.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
 import { showAgentSendReceipt } from './agent-send-receipt.mjs';
@@ -239,6 +240,7 @@ export class InlineComposer {
     if (!cardReply) this.pencilInput = new PencilInput(this);
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
       members:()=>this.members(),mentions:()=>this.kind==='message',
+      broadcast:()=>broadcastChoice(this),
       changed: editor => {
         this.clearAgentSendReceipt?.();
         this.addressAgentDay(editor);
@@ -935,10 +937,8 @@ export class InlineComposer {
       const names = draftNames(editor, this.firstOfferEditor);
       return [...new Set(names)];
     }
-    if (editor && (exclusions || kept || report || this.firstOfferEditor === editor)) {
-      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report, kept, exclusions ?? []);
-    }
-    return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
+    return editor ? addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor),
+      report, kept, exclusions ?? [], true) : [];
   }
   designRecipients(names, draft = this.editor?.draft) {
     const { editor } = this;
@@ -987,19 +987,21 @@ export class InlineComposer {
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
       : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
     const privateMessage = whisperDraft(draft, Boolean(this.cardReply && this.presentation?.source?.whisper));
+    const wake = privateMessage || day ? null : wakeAudience(this, editor, this.presentation?.source, draft, names);
     const outside = this.callbacks.outsideAudience?.(editor.context?.topicId) ?? [];
     paintOutsideWriting(this.field, privateMessage ? outside.filter(person => names.length === 1 && names[0] === person.actor_id) : outside);
     const everyone = this.$('recipient-everyone');
     if (everyone) {
-      everyone.hidden = Boolean(day) || !names.length || whisperDraft(draft, Boolean(this.cardReply && this.presentation?.source?.whisper));
+      everyone.hidden = Boolean(day) || privateMessage || (wake ? Boolean(wake.broadcast) && !names.length : !names.length);
+      everyone.textContent = wake ? '@everyone' : 'Everyone here';
       everyone.disabled = readOnly;
     }
     const choice = paintChoice(this.$('intent-row'), { draft,
-      names, kindOf: this.kindOf,
+      names, kindOf: this.kindOf, wake,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
-      to: this.cardReply || day ? null : this.$('writing-to'),
+      to: day || this.cardReply && !wake ? null : this.$('writing-to'),
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
     this.$('send').disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true;
@@ -1077,7 +1079,9 @@ export class InlineComposer {
     editor.offerAddressees([]);
     this.naming.field.value = '';
     const excluded = excludeMention(editor.draft.mention_exclusions, ...proseNames(editor.draft.body, this.members(editor)));
-    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed });
+    const broadcast = wakeScope(this, editor)?.enabled ? broadcastWriting(editor.draft) : {};
+    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed, ...broadcast });
+    if (broadcast.body !== undefined) this.drawEditor();
     this.callbacks.edit(editor, p, { addressEveryone: true });
     this.paintRecipients(); this.paintChoice();
     this.$('who-done').focus({ preventScroll: true });

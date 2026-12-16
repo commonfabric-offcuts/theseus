@@ -29,6 +29,7 @@ import { pageImages } from './page-image.mjs';
 import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, canWhisper,
   CHECKING_WHISPER_RECIPIENT, list, whisperDraft } from './whisper-choice.mjs';
 import { addressedTo, excludeMention, pickedMention, proseNames } from './at-names.mjs';
+import { broadcastChoice, broadcastWriting, wakeAudience, wakeScope } from './dossier-wake.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { ComposeBar, revealCardReply } from './compose-bar.mjs';
 import { copyText, copySelectedText, COPY_REFUSED, SELECTION_COPY_REFUSED } from './message-menu.mjs';
@@ -291,6 +292,7 @@ export class Reader {
     // A notice says what last happened; writing on is the next thing, so it goes.
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.writes(),
       members:()=>this.members(),mentions:()=>this.mode==='reply',
+      broadcast:()=>broadcastChoice(this),
       beforeEdit:()=>this.disarm(),changed: editor => {
         if (!this.quoting) this.notice('');
         this.callbacks.edit(editor); this.paintStatus();
@@ -684,6 +686,7 @@ export class Reader {
     drawPassages(this.sourceBody, body, document, { editablePlain, replyBasis: source?.source_ref?.kind === 'message' ? source.reply_basis : undefined, agentReply: source?.author_kind === 'agent' && Boolean(source?.reply_to), copyFences: true, struck: source?.source_ref?.kind === 'message' ? source.struck : null,
       showChanges: source?.source_ref?.kind !== 'message' || (this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true),
       notebook: source?.source_ref?.kind === 'memory',
+      broadcastWords: source?.source_ref?.kind === 'message' && !source.whisper && !source.outside,
       displayRules: source?.source_ref?.kind === 'message' ? this.callbacks.displayRules?.() ?? [] : [],
       images: page ? pageImages(source, attachment => this.callbacks.pageImage(attachment, source.source_ref),
         (figure, attachment) => this.callbacks.notebookPictureMenu?.(figure, attachment, source,
@@ -1269,7 +1272,9 @@ export class Reader {
     editor.offerAddressees([]);
     this.naming.field.value = '';
     const excluded = excludeMention(editor.draft.mention_exclusions, ...proseNames(editor.draft.body, this.members(editor)));
-    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed });
+    const broadcast = wakeScope(this, editor)?.enabled ? broadcastWriting(editor.draft) : {};
+    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed, ...broadcast });
+    if (broadcast.body !== undefined) this.drawEditor();
     this.callbacks.edit(editor); this.paintRecipients(); this.paintChoice();
     this.$('who-done').focus({ preventScroll: true });
   }
@@ -1283,10 +1288,7 @@ export class Reader {
       const names = this.own(editor);
       return [...new Set(names)];
     }
-    if (editor && (report || exclusions)) {
-      return addressedTo(editor.draft.body, this.members(editor), this.own(editor), report, undefined, exclusions ?? []);
-    }
-    return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor)) : [];
+    return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor), report, undefined, exclusions ?? [], true) : [];
   }
   // Who the writing's destination can be sent to by name (app.mjs whisperPeople).
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
@@ -1318,14 +1320,16 @@ export class Reader {
     const names = this.names(editor, problem => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem,
       matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); })));
     const privateMessage = whisperDraft(editor.draft, Boolean(this.source?.whisper));
+    const wake = privateMessage ? null : wakeAudience(this, editor, this.source, editor.draft, names);
     const outside = this.callbacks.outsideAudience?.(editor.context?.topicId) ?? [];
     paintOutsideWriting(this.field, privateMessage ? outside.filter(person => names.length === 1 && names[0] === person.actor_id) : outside);
     const everyone = this.$('recipient-everyone');
     if (everyone) {
-      everyone.hidden = !names.length || privateMessage;
+      everyone.hidden = privateMessage || (wake ? Boolean(wake.broadcast) && !names.length : !names.length);
+      everyone.textContent = wake ? '@everyone' : 'Everyone here';
       everyone.disabled = Boolean(this.field?.readOnly);
     }
-    paintChoice(row, { draft: editor.draft, names, kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [],
+    paintChoice(row, { draft: editor.draft, names, kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [], wake,
       nameOf: this.callbacks.actorLabel,
       send: this.$('send-reply'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: Boolean(this.field?.readOnly), ...this.answering(),
       place: place?.name ?? null, to: this.$('writing-to'),
