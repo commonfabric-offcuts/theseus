@@ -113,8 +113,10 @@ try {
             await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 2, knowledgeY);
 
             const singlePage = await showTopic(page, origin, seed.blank_topic);
-            await singlePage.getByRole('link', { name: /Resource page 01/ }).waitFor();
+            const singleRow = singlePage.locator('[data-key=notebook] a.row').filter({ hasText: 'Resource page 01' });
+            await singleRow.waitFor();
             assert.equal(await singlePage.locator('[data-key=notebook] a.row:visible').count(), 1);
+            assert.ok(await singleRow.getAttribute('href'));
             await singlePage.getByText('No recent files', { exact: true }).waitFor();
             const empty = await showTopic(page, origin, seed.shared_topic);
             await empty.getByText('No pages yet', { exact: true }).waitFor();
@@ -137,7 +139,8 @@ try {
             console.log(name + ' passed');
           } catch (error) {
             const shelves = await page.locator('.knowledge-resources details').evaluateAll(cards =>
-              cards.map(card => ({ key: card.dataset.key, hidden: card.hidden, text: card.textContent })));
+              cards.map(card => ({ key: card.dataset.key, hidden: card.hidden, open: card.open,
+                inert: Boolean(card.closest('[inert], [aria-hidden=true]')), text: card.textContent })));
             await writeFile(join(output, name + '-failure.json'), JSON.stringify(shelves, null, 2) + '\n');
             await page.screenshot({ path: join(output, name + '-failure.png') });
             throw error;
