@@ -116,7 +116,6 @@ try {
     await page.screenshot({ path: join(out, `${width}-${colorScheme}-archive-undo.png`) });
 
     await row(creek).click({ modifiers: ['Meta', 'Shift'] });
-    await row(creek).click({ modifiers: ['Meta', 'Shift'] });
     await row(trail).press('Space');
     const setTrash = await after('stack.batch', () => row(trail).press('Meta+Backspace'));
     assert.equal(setTrash.receipt.status, 'committed');

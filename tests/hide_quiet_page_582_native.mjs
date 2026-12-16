@@ -140,7 +140,7 @@ try {
         if (look === 'paper' && colorScheme === 'light') {
           const railRow = id => rail.locator(`[data-open-dossier="${id}"]`);
           const select = id => railRow(id).press('Space');
-          await railRow(shown).click({ modifiers: ['Meta', 'Shift'] });
+          await railRow(shown).click({ modifiers: ['Shift'] });
           await select(starred);
           await railRow(starred).press('Shift+F10');
           const closed = page.getByRole('menu', { name: '2 dossiers selected', exact: true });
@@ -309,7 +309,7 @@ try {
           await press(row(id));
           await row(id).and(roster.locator('[data-kept]')).waitFor();
         }
-        await row(shown).click({ modifiers: ['Meta', 'Shift'] });
+        await row(shown).click({ modifiers: ['Shift'] });
         await row(starred).press('Space');
         assert.equal(await roster.locator('[aria-selected=true]').count(), 2);
         await row(starred).press('Shift+F10');

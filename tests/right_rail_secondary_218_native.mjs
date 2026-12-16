@@ -619,7 +619,7 @@ try {
     const ids = [first, second, third].map(row => row.message_id).sort((a, b) => labels.indexOf(a) - labels.indexOf(b));
     await open(ids[0]).click();
     const startedCommands = commands.length;
-    await open(ids[2]).click({ modifiers: ['Meta', 'Shift'] });
+    await open(ids[2]).click({ modifiers: ['Shift'] });
     await expectSelection(3);
     if (engine === 'chromium') {
       await page.setViewportSize({ width: 1280, height: 990 });

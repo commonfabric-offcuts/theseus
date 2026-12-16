@@ -152,8 +152,6 @@ try {
     await undo(() => page.keyboard.press('Meta+z'), `Took “${trashName}” out of Trash`);
     await row(creek).waitFor();
 
-    // The first click sets the range anchor. The next selects only that row.
-    await row(creek).click({ modifiers: ['Meta', 'Shift'] });
     await row(creek).click({ modifiers: ['Meta', 'Shift'] });
     await row(trail).press('Space');
     const openBefore = await section.locator('button[data-open-dossier]').evaluateAll(rows =>

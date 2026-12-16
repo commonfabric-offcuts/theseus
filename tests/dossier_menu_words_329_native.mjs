@@ -255,7 +255,6 @@ try {
     const rail = page.locator('#things');
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
     await row(a).click({ modifiers: ['Meta', 'Shift'] });
-    await row(a).click({ modifiers: ['Meta', 'Shift'] });
     await row(b).press('Space');
     await row(c).press('Space');
     await row(c).press('Shift+F10');

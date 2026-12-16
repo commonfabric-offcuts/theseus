@@ -685,12 +685,11 @@ export class OpenDossiers {
     return this.projectPlacement(this.pageFor(row).items.get(row?.dataset.openDossier));
   }
 
-  linkClickMode(event) {
+  isLinkClick(event) {
     if (!this.openLink || event.defaultPrevented || event.button !== 0 || !event.detail ||
-        event.altKey || event.ctrlKey || event.metaKey === event.shiftKey) return null;
+        !event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return false;
     const row = event.target.closest?.(ROW);
-    if (!row || !this.rowProjection(row)) return null;
-    return event.shiftKey ? 'window' : 'tab';
+    return Boolean(row && this.rowProjection(row));
   }
 
   projectPlacement(row) {
@@ -1655,14 +1654,13 @@ export class OpenDossiers {
       };
     }
     controls.button.onmousedown = event => {
-      if (this.linkClickMode(event)) event.preventDefault();
+      if (this.isLinkClick(event)) event.preventDefault();
     };
     controls.button.onclick = event => {
-      const mode = this.linkClickMode(event);
-      if (mode) {
+      if (this.isLinkClick(event)) {
         event.preventDefault();
         event.stopPropagation();
-        if (this.readCurrent()) this.openLink(id, mode);
+        if (this.readCurrent()) this.openLink(id);
         return;
       }
       const unread = !controls.unreadAction && rail && landsOnUnread(event.target, event);

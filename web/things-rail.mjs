@@ -352,7 +352,7 @@ export class ThingsRail {
     }, { signal });
     host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), { capture: true, signal });
     host.addEventListener('click', event => {
-      if (!this.handles?.openDossiers?.linkClickMode?.(event)) this.dossierSelection.click(event);
+      if (!this.handles?.openDossiers?.isLinkClick?.(event)) this.dossierSelection.click(event);
     }, { capture: true, signal });
   }
   build() {

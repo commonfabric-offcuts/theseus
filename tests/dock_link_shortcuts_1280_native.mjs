@@ -15,11 +15,12 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [1440, 390].filter(width => !onlyWidth || width === Number(onlyWidth))) {
-    const topic = 'dock-shortcuts-' + width;
+  for (const width of [1440, 390].filter(width => !onlyWidth || width === Number(onlyWidth))) for (const single of [false, true]) {
+    const topic = `dock-shortcuts-${width}-${single}`;
+    process.stdout.write(`Checking ${engine} at ${width}px, one dossier at a time: ${single}\n`);
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Dock shortcuts' }] });
     const roots = [];
-    for (const body of ['Field notes', 'Trail notes', 'Weather notes']) {
+    for (const body of ['Field notes', 'Trail notes', 'Weather notes', 'River notes']) {
       const receipt = await control({ method: 'agent_message', topic_id: topic,
         operation_id: topic + '-' + roots.length, sender: agent, source: 'topic',
         body, addressees: [actor], read: true, join: roots.length === 0,
@@ -30,9 +31,13 @@ try {
         operation_id: topic + '-reply-' + roots.length, reply_to: root,
         body: 'A note on this dossier.', reply_without_quote: 'A fixture reply to open a dossier.', read: true });
       assert.equal(reply.status, 'committed', JSON.stringify(reply));
+      if (single) {
+        const star = await control({ method: 'stack_act', topic_id: topic, sender: actor, message_id: root,
+          operation_id: topic + '-star-' + roots.length, kind: 'message.star', args: { starred: true } });
+        assert.equal(star.status, 'committed', JSON.stringify(star));
+      }
       roots.push(root);
     }
-    const [first, destination] = roots;
     const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce',
       isMobile: width === 390, hasTouch: width === 390 });
     try {
@@ -67,46 +72,80 @@ try {
         center: [...document.querySelectorAll('#messages .reply-stack:not([hidden])')]
           .filter(stack => stack.getClientRects().length).map(stack => stack.dataset.dossier),
       }));
-      for (const single of [false, true]) {
-        const feed = page.locator('#messages');
-        if (single) {
-          const toggle = page.getByRole('button', { name: 'One dossier at a time' });
-          await expose(toggle);
-          await toggle.click();
-          await page.locator('#messages[data-single-dossier-view]').waitFor();
-        }
+      const feed = page.locator('#messages');
+      if (single) {
+        const toggle = page.getByRole('button', { name: 'One dossier at a time' });
+        await expose(toggle);
+        await toggle.click();
+        await feed.and(page.locator('[data-single-dossier-view]')).waitFor();
+      }
+      await expose(row(roots[0]));
+      const [first, middle, last, outside] = await rail.locator('button[data-open-dossier]:visible')
+        .evaluateAll((rows, roots) => rows.map(row => row.dataset.openDossier).filter(id => roots.includes(id)), roots);
+      assert.ok(outside, 'four Dock rows are available');
+
+      const selectRange = async () => {
         await expose(row(first));
         await row(first).click();
-        await feed.locator(`.reply-stack[data-dossier="${first}"]:visible`).waitFor();
-        if (!single && width === 1440) {
-          await row(roots[2]).click({ modifiers: ['Meta', 'Shift'] });
-          assert.ok((await state()).selected.length > 0, 'the Dock has an active selection to preserve');
-        }
-        for (const [modifier, popup] of [['Meta', false], ['Shift', true]]) {
-          const target = row(destination);
-          await expose(target);
-          const before = await state();
-          assert.equal(await target.getAttribute('title'), null);
-          assert.ok(await target.getAttribute('aria-label'));
-          const link = new URL('?' + new URLSearchParams({ topic, message: destination, land: 'dossier' }), origin);
-          await target.hover();
-          const [opened] = await Promise.all([
-            context.waitForEvent('page', { timeout: 5000 }),
-            target.click({ modifiers: [modifier] }),
-          ]);
-          await opened.waitForURL(link.href);
-          assert.equal(context.pages().length, 2, 'each click opens one destination');
-          const calls = await page.evaluate(() => window.dockLinkOpens.splice(0));
-          assert.deepEqual(calls, [[link.search, '_blank', popup ? 'popup,noopener,noreferrer' : 'noopener,noreferrer']]);
-          assert.deepEqual(await state(), before, 'the source keeps its selected and visible dossiers');
-          observed.push({ width, single, modifier, destination, popup });
-          await opened.close();
-        }
-        await expose(row(destination));
-        await row(destination).click();
-        await feed.locator(`.reply-stack[data-dossier="${destination}"]:visible`).waitFor();
-        assert.equal(context.pages().length, 1, 'plain click stays in the source page');
+        await expose(row(last));
+        await row(last).hover();
+        await row(last).click({ modifiers: ['Shift'] });
+        assert.deepEqual((await state()).selected, [first, middle, last], 'Shift-click selects the full range');
+      };
+      await selectRange();
+      assert.deepEqual(await page.evaluate(() => window.dockLinkOpens), [], 'selection never opens a window');
+      await row(first).click({ modifiers: ['Meta', 'Shift'] });
+      assert.deepEqual((await state()).selected, [middle, last], 'Command-Shift-click drops only the clicked row');
+      await row(first).click({ modifiers: ['Meta', 'Shift'] });
+      assert.deepEqual((await state()).selected, [first, middle, last], 'Command-Shift-click adds only the clicked row');
+      await row(middle).press('Space');
+      assert.deepEqual((await state()).selected, [first, last], 'Space toggles only the focused row');
+
+      const target = row(outside);
+      const before = await state();
+      assert.equal(await target.getAttribute('title'), null);
+      assert.ok(await target.getAttribute('aria-label'));
+      const link = new URL('?' + new URLSearchParams({ topic, message: outside, land: 'dossier' }), origin);
+      await target.hover();
+      const [opened] = await Promise.all([
+        context.waitForEvent('page', { timeout: 5000 }),
+        target.click({ modifiers: ['Meta'] }),
+      ]);
+      await opened.waitForURL(link.href);
+      assert.equal(context.pages().length, 2, 'Command-click opens one destination');
+      assert.deepEqual(await page.evaluate(() => window.dockLinkOpens.splice(0)),
+        [[link.search, '_blank', 'noopener,noreferrer']]);
+      assert.deepEqual(await state(), before, 'the source keeps its selected and visible dossiers');
+      await opened.close();
+
+      await page.keyboard.press('Escape');
+      assert.deepEqual((await state()).selected, []);
+      await expose(target);
+      await target.click();
+      await feed.locator(`.reply-stack[data-dossier="${outside}"]:visible`).waitFor();
+      assert.equal(context.pages().length, 1, 'plain click stays in the source page');
+      await selectRange();
+
+      const label = single ? 'Close 3' : 'Archive 3';
+      await row(last).press('Shift+F10');
+      const menu = page.getByRole('menu', { name: '3 dossiers selected', exact: true });
+      const [batch] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith('/api/command') &&
+          response.request().postDataJSON()?.kind === 'stack.batch'),
+        menu.getByRole('menuitem', { name: label, exact: true }).click(),
+      ]);
+      const receipt = await batch.json();
+      const { args } = batch.request().postDataJSON();
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      assert.equal(args.act, 'stack.aside');
+      assert.deepEqual(new Set(args.targets.map(target => target.message_id)), new Set([first, middle, last]));
+      await expose(row(outside));
+      for (const root of [first, middle, last]) {
+        if (single) await row(root).and(rail.locator('[data-kept]')).waitFor();
+        else await row(root).waitFor({ state: 'detached' });
       }
+      assert.deepEqual(await page.evaluate(() => window.dockLinkOpens), []);
+      observed.push({ width, single, commandClick: outside, range: [first, middle, last], action: label });
     } finally {
       await context.close();
     }
