@@ -186,7 +186,7 @@ try {
     : [390, 1024, 1440].flatMap(width => ['light', 'dark'].flatMap(theme =>
       ['paper', 'black'].map(look => [width, theme, look, 60])))
       .concat([[390, 'dark', 'black', 1], [1024, 'light', 'paper', 2], [1440, 'dark', 'paper', 15],
-        [1024, 'light', 'paper', 2, true]]);
+        [1024, 'light', 'paper', 1, true]]);
   const requestedSize = Number(process.env.AIM_SINGLE_DOSSIER_CASE);
   let run = 0;
   for (const [width, colorScheme, look, size, touch = width === 390] of matrix) {
