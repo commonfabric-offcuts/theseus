@@ -23,13 +23,17 @@ for (const [name, value, ctx, expected] of [
   ['both identities unknown', { default: null }, { viewer: null, owner: null }, generic],
 ]) test('1272 formatter: ' + name, () => assert.equal(waitWords(value, ctx), expected));
 
-test('1272 hides the three system reasons and shows the authored reason to both readers', () => {
+test('1272 generic note performs no identity lookup or mutation', () => {
   const reasons = [
     'No choices or default were supplied; waiting for your response.',
     'No choices were supplied; waiting for your response.',
     'The topic started waiting for your reply.',
   ];
   const reason = 'Only you know the name. Please use the wording printed on the certificate.';
+  const privateWait = { ...wait, actor_id: 'private-actor', options: [], reason };
+  const before = JSON.stringify(privateWait);
+  assert.equal(waitWords(privateWait, { viewer: 'other', nameOf() { throw Error('unexpected identity lookup'); } }), reason);
+  assert.equal(JSON.stringify(privateWait), before);
   for (const viewer of ['owner', 'other']) {
     const ctx = context(viewer);
     for (const generated of reasons) {
@@ -67,15 +71,16 @@ test('1272 actual sheet and hover tooltip use the current awaited reader', () =>
   assert.equal(JSON.stringify(value), before);
 });
 
-test('1215 the linked Ask names what happens if the person does not answer', () => {
-  const value = { ...wait, options: ['Friday', 'Saturday'], default: 'Friday', reason: 'Already booked', can_choose: true };
+test('1272 choices, default and authored reason retain their exact words', () => {
+  const value = { ...wait, options: ['Friday', 'Saturday'], default: 'Friday', reason: 'Already booked' };
   for (const [viewer, label] of [['owner', "If you don't answer"], ['other', "If Casey doesn't answer"], [null, "If Casey doesn't answer"]]) {
-    assert.equal(waitWords(value, context(viewer)),
-      `Options: Friday | Saturday · ${label}: Friday. · Already booked`);
+    const expected = `Options: Friday | Saturday · ${label}: Friday. · Already booked`;
+    assert.equal(waitWords(value, context(viewer)), expected);
+    assert.equal(coverSheet(miniDocument(), cover([value]), context(viewer)).querySelector('.cover-note').text, expected);
     const doc = miniDocument(), create = doc.createElement;
     doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
     for (const fallback of ['Friday', 'Next week']) {
-      const sheet = coverSheet(doc, cover([{ ...value, default: fallback }]), context(viewer));
+      const sheet = coverSheet(doc, cover([{ ...value, can_choose: true, default: fallback }]), context(viewer));
       assert.equal(sheet.querySelector('.cover-note').text, `${label}: ${fallback}.`);
       assert.equal(sheet.querySelector('.ask-choice-detail').text, value.reason);
     }
