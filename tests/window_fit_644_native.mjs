@@ -20,7 +20,8 @@ try {
   const link = 'https://example.invalid/'.padEnd(200, 'r');
   const sha = '2c2498ce' + 'a'.repeat(32);
   const longWord = 'W'.repeat(300);
-  await control({ method: 'actor_name', actor_id: agent, name: 'WideWriter' + 'W'.repeat(30) });
+  const authorName = 'WideWriter' + 'W'.repeat(30);
+  await control({ method: 'actor_name', actor_id: agent, name: authorName });
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop plans' }] });
   const commit = async args => {
     const receipt = await control({ topic_id: topic, sender: agent, ...args });
@@ -71,11 +72,23 @@ try {
     const linkStyle = link && getComputedStyle(link);
     const author = window.querySelector('.cover-window-author');
     const authorStyle = author && getComputedStyle(author);
+    let authorLines = 0;
+    if (author) {
+      const bounds = author.getBoundingClientRect();
+      const text = author.ownerDocument.createRange();
+      text.selectNodeContents(author);
+      const visibleLines = [...text.getClientRects()].filter(line => {
+        const center = (line.top + line.bottom) / 2;
+        return center >= bounds.top && center <= bounds.bottom;
+      });
+      authorLines = new Set(visibleLines.map(line => line.top)).size;
+    }
     return { width: bounds.width, right: bounds.right, widest,
       scrollWidth: body.scrollWidth, clientWidth: body.clientWidth,
       linkEllipsizes: linkStyle?.textOverflow === 'ellipsis' && linkStyle.whiteSpace === 'nowrap',
-      authorEllipsizes: authorStyle?.textOverflow === 'ellipsis' && authorStyle.whiteSpace === 'nowrap' &&
-        author.clientWidth < author.scrollWidth };
+      authorText: author?.textContent, authorLines,
+      authorClamps: authorStyle?.webkitLineClamp === '2' && authorStyle.overflowY === 'hidden' &&
+        author.scrollHeight > author.clientHeight && !author.hasAttribute('title') };
   });
 
   for (const [kind, id, button] of [
@@ -106,7 +119,8 @@ try {
         await page.mouse.up();
       }
       const geometry = await inspect(panel);
-      const coverContentFits = kind !== 'cover' || geometry.linkEllipsizes && geometry.authorEllipsizes;
+      const coverContentFits = kind !== 'cover' || geometry.linkEllipsizes && geometry.authorText === authorName &&
+        geometry.authorLines === 2 && geometry.authorClamps;
       const passed = Math.abs(geometry.width - target) <= 1 && geometry.scrollWidth <= geometry.clientWidth &&
         (geometry.widest?.right ?? 0) <= geometry.right + 1 && coverContentFits && feedInk === windowInk;
       rows.push({ kind, theme, target, ...geometry, feedInk, windowInk, passed });
