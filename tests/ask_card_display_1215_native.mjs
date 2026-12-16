@@ -42,25 +42,30 @@ try {
   const paragraphs = ['The workshop starts early.', 'Send the file before people book their travel.'];
   const distinctOpening = 'The coordinators have copies already.';
   const explicit = 'Only you can check the certificate, so please copy the name and spelling from the original record. Include the registration number and any notes printed below it so that we can tell it apart from the older registration.';
-  const post = async (key, text, body, options = [], fallback = null, reason = null) => {
+  const post = async (key, text, body, { options = [], fallback = null, reason = null, goAhead = false } = {}) => {
     const result = await control({ method: 'agent_message', operation_id: '1215-' + key,
       topic_id: topic, sender: agent, join: true, whole_topic: true, read: true, body,
-      post_args: { addressees: [actor], intent: 'ask', go_ahead: false,
+      post_args: { addressees: [actor], intent: 'ask', go_ahead: goAhead,
         divergence_reason: 'Keep each workshop decision in its own dossier.',
         ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text, options, default: fallback, reason }] },
       } });
     assert.equal(result.status, 'committed', JSON.stringify(result));
     return result.result.message_id;
   };
+  const permission = 'We need your approval before sending the registration.';
   const ids = {
     repeated: await post('repeated', repeated, ['', repeated, ...paragraphs].join('\n\n'),
-      ['Morning schedule', 'Afternoon schedule'], 'Morning schedule'),
-    different: await post('different', different, [distinctOpening, different].join('\n\n'), [], null, explicit),
-    fallback: await post('fallback', repeated, repeated, ['Morning schedule', 'Afternoon schedule'], 'Next week'),
+      { options: ['Morning schedule', 'Afternoon schedule'], fallback: 'Morning schedule' }),
+    different: await post('different', different, [distinctOpening, different].join('\n\n'), { reason: explicit }),
+    fallback: await post('fallback', repeated, repeated,
+      { options: ['Morning schedule', 'Afternoon schedule'], fallback: 'Next week' }),
+    permission: await post('permission', 'Can we send it?', 'Can we send it?', { reason: permission, goAhead: true }),
+    legacyDefault: await post('legacy-default', 'Which day works?', 'Which day works?',
+      { fallback: 'Tuesday', reason: generated[1] }),
   };
   for (const [index, reason] of generated.entries()) {
     const question = 'Which registration does the desk need for session ' + (index + 1) + '?';
-    ids[index] = await post('placeholder-' + index, question, question, [], null, reason);
+    ids[index] = await post('placeholder-' + index, question, question, { reason });
   }
 
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -83,13 +88,16 @@ try {
 
       const fallback = question.locator('.cover-note');
       receipt.defaultText = await fallback.innerText();
-      const recipient = role === 'asked' ? null : (await question.locator('.topic-state').innerText()).replace(/^Waits on /, '');
+      const defaultLabel = role === 'asked' ? "If you don't answer" : `If ${actor} doesn't answer`;
       assert.equal(receipt.defaultText,
-        role === 'asked' ? "If you don't answer: Morning schedule." : "If " + recipient + " doesn't answer: Morning schedule.");
+        `${defaultLabel}: Morning schedule.`);
       const literalFallback = wait(ids.fallback);
       assert.equal(await literalFallback.locator('.cover-note').innerText(),
-        role === 'asked' ? "If you don't answer: Next week." : "If " + recipient + " doesn't answer: Next week.");
+        `${defaultLabel}: Next week.`);
       assert.doesNotMatch(await literalFallback.innerText(), /Default: Next week/);
+      const legacyDefault = await wait(ids.legacyDefault).innerText();
+      assert.ok(legacyDefault.includes(`${defaultLabel}: Tuesday.`));
+      assert.ok(!legacyDefault.includes(generated[1]));
 
       if (role === 'asked') {
         assert.equal(await question.locator('.cover-wait-question').innerText(), repeated);
@@ -100,6 +108,9 @@ try {
       }
       const note = withReason.locator('.cover-open-answer-reason');
       assert.equal(await note.innerText(), explicit);
+      const permissionAsk = wait(ids.permission);
+      assert.equal(await permissionAsk.locator('.cover-open-answer-reason').innerText(), permission);
+      assert.equal(await permissionAsk.locator('button.cover-answer').count(), role === 'asked' ? 2 : 0);
       receipt.reasonLayout = await note.evaluate(node => {
         const range = document.createRange();
         range.selectNodeContents(node);

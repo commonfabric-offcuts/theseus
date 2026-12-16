@@ -335,11 +335,7 @@ const systemWaitReasons = new Set([
   'The topic started waiting for your reply.',
 ]);
 
-function openAnswerReason(wait) {
-  if (wait.options?.length || wait.default != null || wait.go_ahead || wait.go_ahead_changed ||
-      systemWaitReasons.has(wait.reason)) return null;
-  return wait.reason || null;
-}
+const writtenWaitReason = reason => reason && !systemWaitReasons.has(reason.trim()) ? reason : null;
 
 function defaultLabel(wait, { viewer, owner, nameOf }) {
   if (!wait.ask_id) return 'Default';
@@ -353,15 +349,16 @@ const optionWords = options => options.length ? `Options: ${options.join(' | ')}
 
 // The written details beside a cover's question and in its hover summary.
 export function waitWords(wait, context = {}) {
+  const reason = writtenWaitReason(wait.reason);
   if (!wait.options?.length && wait.default == null) {
     const actor = wait.actor_id ?? context.owner;
-    return openAnswerReason(wait) ??
+    return reason ??
       (context.viewer && actor === context.viewer ? 'Waiting for your answer.' : 'Waiting for an answer.');
   }
   const details = [];
   if ('options' in wait) details.push(optionWords(wait.options));
   details.push(wait.default == null ? 'No default promised' : `${defaultLabel(wait, context)}: ${wait.default}.`);
-  if (wait.reason) details.push(wait.reason);
+  if (reason) details.push(reason);
   return details.join(' · ');
 }
 
@@ -1313,9 +1310,10 @@ export function coverSheet(doc, cover, context, previous = null) {
       ask: { id: wait.ask_id, topic_id: ctx.topicId, sent_ms: wait.check.sent_ms,
         edited_ms: wait.check.edited_ms, revision: wait.revision, body: wait.text } }, waitContext);
     if (review?.position === 'before' && review.line) row.append(review.line);
-    const showOpenAnswerReason = !wait.options?.length && wait.default == null && !wait.go_ahead && !wait.go_ahead_changed;
+    const reason = writtenWaitReason(wait.reason);
+    const openAnswer = !wait.options?.length && wait.default == null;
     const choices = choiceControls(doc, wait, { ...waitContext, answering: afterAnswer, review,
-      showLiteralDefault: !wait.ask_id, showReason: !showOpenAnswerReason });
+      showLiteralDefault: !wait.ask_id, showReason: Boolean(reason) && !openAnswer });
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
       group.prepend(link);
@@ -1327,14 +1325,12 @@ export function coverSheet(doc, cover, context, previous = null) {
       cue.textContent = `Choose in ${destination} below.`;
       row.append(markSourceDecoration(cue));
     }
-    const reason = openAnswerReason(wait);
-    if (inBlock && reason) row.append(element(doc, 'span', 'cover-note cover-open-answer-reason', reason));
+    if (openAnswer && reason) row.append(element(doc, 'span', 'cover-note cover-open-answer-reason', reason));
     else if ((!choices && (wait.default != null || !destination && !inBlock)) ||
         (choices && wait.ask_id && wait.default != null)) {
       const { options: waitOptions, reason: waitReason, ...plainWait } = wait;
       const detailWait = choices ? plainWait : destination && !waitOptions?.length ? { ...plainWait, reason: waitReason } : wait;
-      const detail = waitWords(detailWait, ctx), note = element(doc, 'span',
-        reason ? 'cover-note cover-open-answer-reason' : 'cover-note');
+      const detail = waitWords(detailWait, ctx), note = element(doc, 'span', 'cover-note');
       if (!quote || wait.default == null) note.textContent = detail;
       else {
         const options = 'options' in detailWait ? `${optionWords(waitOptions)} · ` : '';
