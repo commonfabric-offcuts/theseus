@@ -1,3 +1,4 @@
+import { afterPaint } from './after-paint.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { paintAddress, visitingAddressTip } from './people.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
@@ -376,7 +377,7 @@ export class InlineComposer {
   }
   // Only the single-dossier center supplies a Reply destination.
   defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
-  setDossierReply(target) {
+  setDossierReply(target, { afterFirstPaint = false } = {}) {
     if (this.dossierReply?.root === target?.root) return;
     this.dossierReply = target;
     const tab = this.$('kind-dossier-reply');
@@ -395,7 +396,11 @@ export class InlineComposer {
       this.kinds = this.kinds.filter(kind => kind !== 'dossier-reply');
     }
     const host = this.$('center-dossier-reply');
-    if (host) host.hidden = true;
+    if (host) {
+      host.hidden = true;
+      // Retire this mount while its editor read is still cancellable.
+      host.replaceChildren();
+    }
     const mode = this.mode ?? this.kind;
     if (target && (mode === 'message' || mode === 'dossier-reply')) {
       this.mode = 'dossier-reply';
@@ -403,14 +408,20 @@ export class InlineComposer {
     } else if (!target && mode === 'dossier-reply') {
       this.mode = this.kind = 'message';
     }
-    this.paintStatus();
+    if (!afterFirstPaint) this.paintStatus();
+    else afterPaint(this.root.ownerDocument.defaultView, () => () => {
+      if (!this.disposed && this.dossierReply === target) this.paintStatus();
+    });
   }
   mainField() {
     if (this.mode === 'search') return this.search.input;
     return this.hostedReplyField ?? this.field;
   }
   get hostedReplyField() {
-    if (this.mode === 'dossier-reply') return this.$('center-dossier-reply')?.querySelector('textarea:not([hidden])');
+    if (this.mode === 'dossier-reply') {
+      const host = this.$('center-dossier-reply');
+      return host?.hidden ? null : host?.querySelector('textarea:not([hidden])');
+    }
     return this.mode === 'conversation' ? this.dossier?.reply.editingField : null;
   }
   chooseKind(kind, { fromStrip = false } = {}) {
