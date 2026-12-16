@@ -3689,14 +3689,14 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
   // scroll range missing at that end, through the same temporary-room owner.
   if (acted) {
     if (short > .5) {
-      const padding = parseFloat(getComputedStyle(list).paddingTop) || 0;
+      const padding = parseFloat(getComputedStyle(list).getPropertyValue('padding-top')) || 0;
       keep(list, 'padding-top', padding + short);
     }
     const delta = short > .5 ? position() - top : moved;
     const wanted = window.scrollY + delta;
     const extra = wanted - Math.max(0, document.documentElement.scrollHeight - innerHeight);
     if (extra > .5) {
-      const padding = parseFloat(getComputedStyle(list).paddingBottom) || 0;
+      const padding = parseFloat(getComputedStyle(list).getPropertyValue('padding-bottom')) || 0;
       keep(list, 'padding-bottom', padding + extra, wanted);
     }
     return position() - top;
