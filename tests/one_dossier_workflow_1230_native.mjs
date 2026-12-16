@@ -71,6 +71,47 @@ try {
     const off = page.getByRole('button', { name: 'Every dossier in the feed' });
     const on = page.getByRole('button', { name: 'One dossier at a time' });
     const press = locator => phone ? locator.tap() : locator.click();
+    const swipeBand = page.locator('.one-dossier-swipe-band');
+    const cdp = phone && engine === 'chromium' ? await context.newCDPSession(page) : null;
+    async function swipeRight(surface, { archive = false } = {}) {
+      if (phone) {
+        await surface.scrollIntoViewIfNeeded();
+        const box = await surface.boundingBox();
+        const x = Math.round(box.x + 10), y = Math.round(box.y + box.height / 2);
+        const send = async (type, dx) => {
+          const point = { x: x + dx, y };
+          if (cdp) {
+            await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [point] });
+          } else {
+            // WebKit exposes taps through Playwright. Dispatch touch events for its drag.
+            await surface.evaluate((target, { type, x, y }) => {
+              const touch = { identifier: 1, target, clientX: x, clientY: y };
+              const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true });
+              Object.defineProperties(event, { touches: { value: type === 'touchEnd' ? [] : [touch] },
+                changedTouches: { value: [touch] } });
+              target.dispatchEvent(event);
+            }, { type, ...point });
+          }
+        };
+        await send('touchStart', 0);
+        await send('touchMove', 40);
+        assert.match(await swipeBand.textContent(), /Dock/);
+        await send('touchMove', 91);
+        await send('touchEnd', 91);
+        return;
+      }
+      await surface.hover();
+      await page.mouse.wheel(-45, 0);
+      assert.match(await swipeBand.textContent(), /Dock/);
+      if (archive) {
+        await page.keyboard.down('Meta');
+        assert.match(await swipeBand.textContent(), /Archive/);
+        await page.keyboard.up('Meta');
+        assert.match(await swipeBand.textContent(), /Dock/);
+        await page.keyboard.down('Meta');
+      }
+      await page.mouse.wheel(-46, 0);
+    }
     const exposeDock = async control => {
       if (await control.isVisible()) return;
       const button = page.locator('#things-open');
@@ -81,10 +122,10 @@ try {
       await page.goto(`${origin}/?topic=${target}`);
       await page.locator('body[data-ready=true]').waitFor();
     };
-    const moveInPage = async target => {
+    const moveInPage = async (target, back = false) => {
       const marker = await page.evaluate(() => (window.dossierFixtureMarker ??= Math.random()));
-      const link = page.locator(`#rail a[href$="topic=${target}"]`).first();
-      await link.evaluate(node => node.click());
+      if (back) await page.evaluate(() => history.back());
+      else await page.locator(`#rail a[href$="topic=${target}"]`).first().evaluate(node => node.click());
       await page.waitForURL(url => url.searchParams.get('topic') === target);
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.evaluate(() => window.dossierFixtureMarker), marker, 'the topic changes within the page');
@@ -123,15 +164,15 @@ try {
       args: { topic_id: topic, message_ids: [folded.message_id, ask.message_id] } });
     assert.ok(anchor.items.some(row => row.id === folded.message_id && row.unread === false));
     if (!await dockRow(ask.message_id).count()) {
-      const dockButton = page.locator('#open-dossiers-count');
+      const dockButton = page.locator('.pinned-dock-button:visible, #open-dossiers-count:visible').first();
       if (await dockButton.isVisible()) await press(dockButton);
       else await exposeDock(off);
     }
     await dockRow(ask.message_id).locator('.open-dossier-reply-draft').first().waitFor();
     assert.match(await dockRow(ask.message_id).first().getAttribute('aria-label'), /unsent reply/);
     if (await page.locator('#open-dossiers-popup').isVisible()) await page.keyboard.press('Escape');
-    await press(put());
     const caught = page.locator('.one-dossier-caught-up');
+    await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first());
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     await page.keyboard.press('Meta+z');
@@ -141,9 +182,14 @@ try {
     if (!phone) {
       await moveInPage(otherTopic);
       await caught.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
-      await moveInPage(topic);
+      await moveInPage(topic, true);
       await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     }
+    await page.reload();
+    await page.locator('body[data-ready=true]').waitFor();
+    await section(ask.message_id).waitFor();
+    await press(put());
+    await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     await page.route('**/api/command', async route => {
       const envelope = route.request().postDataJSON();
       if (!late && envelope?.kind === 'stack.clear_new' && envelope.target.message_id === ask.message_id) {
@@ -169,9 +215,23 @@ try {
       args: { topic_id: topic, message_ids: [late.message_id] } });
     assert.ok(arrival.items[0].seq > lateCleared.result.cleared_new.through, 'the clear stops before the late arrival');
     assert.equal(arrival.items[0].unread, true, 'the later reply in the same dossier remains new');
-    await page.reload();
-    await page.locator('body[data-ready=true]').waitFor();
-    await section(ask.message_id).waitFor();
+    if (!phone) {
+      const waiting = dockRow(ask.message_id).first();
+      if (!await waiting.count()) await exposeDock(off);
+      await press(waiting);
+      await section(ask.message_id).waitFor();
+      const retired = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
+      retired.catch(() => {});
+      try {
+        await swipeRight(section(ask.message_id).locator('.dossier-cover'), { archive: true });
+        const archived = await retired;
+        assert.equal(archived.status, 'committed', JSON.stringify(archived));
+        assert.equal(archived.result.message_id, ask.message_id);
+        const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Archived' });
+        await notice.getByRole('button', { name: 'Undo' }).waitFor();
+      } finally { await page.keyboard.up('Meta'); }
+    }
     await exposeDock(off);
     await press(off);
     if (phone && await off.isVisible()) await page.keyboard.press('Escape');
