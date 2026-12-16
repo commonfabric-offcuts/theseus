@@ -284,8 +284,10 @@ the message.
 
 The pencil's New message sheet instead floats at the bottom, over a clear,
 unblurred page (items 673, 670, 671). Its field starts at one line and grows
-with the text up to twelve lines or 40% of the window, then scrolls. The
-open sheet keeps the tallest height it has reached across Dossier, Note,
+with the text, then scrolls. With a desktop pointer, the Message and
+Conversation fields grow up to 80% of the visible window, with room for
+Send and Close (item 1248). Note and phone fields keep the twelve-line or
+40% limit. The open sheet keeps the tallest height it has reached across Dossier, Note,
 Search and Conversation. The current field, results or thread uses the
 held room. The bottom stays anchored as the top moves up over 120 ms, or
 instantly under reduced motion. Closing resets the held height. The sheet
