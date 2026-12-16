@@ -3654,11 +3654,18 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
   { naturalLimit = false } = {}) {
   const moved = position() - top;
   if (naturalLimit) return moved;
-  const previous = retainRoom ? roomy : null;
-  const keep = (room, side, padding, wantedEnd) => {
+  let previous = retainRoom ? roomy : null;
+  const keep = (room, side, padding, wantedEnd = 0) => {
+    const retained = previous;
     const before = room.style.getPropertyValue(side), priority = room.style.getPropertyPriority(side);
     const set = value => room.style.setProperty(side, `${value}px`);
     set(padding);
+    if (acted && side === 'padding-top') {
+      // Top padding can also uncollapse a margin. Measure that space before
+      // asking the short page to scroll back to the acted card.
+      const excess = window.scrollY + position() - top;
+      if (excess > .5 && excess < short) set(padding - excess);
+    }
     if (wantedEnd > 0 && wantedEnd > document.documentElement.scrollHeight - innerHeight + .5) {
       // A short page can absorb some padding before it scrolls at all.
       const probe = padding + innerHeight;
@@ -3671,29 +3678,33 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
           room.style.getPropertyPriority(side) !== installedPriority) return;
       if (before) room.style.setProperty(side, before, priority);
       else room.style.removeProperty(side);
-      if (previous) { roomy = previous; previous(); }
+      if (retained) { roomy = retained; retained(); }
     };
     release.scrollY = window.scrollY;
     release.field = typingField(hold) ? hold : null;
-    roomy = release;
+    roomy = previous = release;
   };
   const short = -(window.scrollY + moved);
   // An acted card can cross More or move to either end. Supply only the
   // scroll range missing at that end, through the same temporary-room owner.
   if (acted) {
-    const end = Math.max(0, document.documentElement.scrollHeight - innerHeight);
-    const extra = short > 0 ? short : window.scrollY + moved - end;
+    if (short > .5) {
+      const padding = parseFloat(getComputedStyle(list).paddingTop) || 0;
+      keep(list, 'padding-top', padding + short);
+    }
+    const delta = short > .5 ? position() - top : moved;
+    const wanted = window.scrollY + delta;
+    const extra = wanted - Math.max(0, document.documentElement.scrollHeight - innerHeight);
     if (extra > .5) {
-      const side = short > 0 ? 'padding-top' : 'padding-bottom';
-      const padding = parseFloat(getComputedStyle(list).getPropertyValue(side)) || 0;
-      keep(list, side, padding + extra, side === 'padding-bottom' ? window.scrollY + moved : 0);
+      const padding = parseFloat(getComputedStyle(list).paddingBottom) || 0;
+      keep(list, 'padding-bottom', padding + extra, wanted);
     }
     return position() - top;
   }
   const home = $('new-message-sheet'), resting = home.parentElement === list && !home.open && home.contains(hold);
   if (!(short > 0) || !resting && !list.contains(hold) && !(list.compareDocumentPosition(hold) & Node.DOCUMENT_POSITION_FOLLOWING)) return moved;
   const [room, side] = resting ? [home, '--hold-room'] : [list, list.contains(hold) ? 'padding-top' : 'padding-bottom'];
-  keep(room, side, short, 0);
+  keep(room, side, short);
   return position() - top;
 }
 function inView(node) { const box = node.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }
