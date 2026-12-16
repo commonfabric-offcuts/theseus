@@ -23,7 +23,10 @@ export function wakeAudience(composer, editor, source, draft, names) {
   const topic_id = editor.context.topicId;
   const reply_to = draft.reply_to ?? (!source?.whisper && source?.topic_id === topic_id && editor.sourceRef?.kind === 'message'
     ? editor.sourceRef.id : undefined);
-  const key = JSON.stringify([topic_id, reply_to, scope.revision, names]);
+  // The audience of a new dossier depends on the roster. A reply also
+  // follows changes to public history, including joins and edited asks.
+  const key = JSON.stringify([topic_id, reply_to, scope.rosterRevision ?? scope.revision,
+    reply_to ? scope.revision : null, names]);
   if (composer.dossierWakeRead?.key !== key || composer.dossierWakeRead.editor !== editor) {
     const request = { key, editor, value: null };
     composer.dossierWakeRead = request;

@@ -4184,7 +4184,6 @@ function paintViews(kind, reactionId = null) {
     keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null,
       { coverChange: true, openingActs: true });
     forYouWindow?.syncPoppedOut();
-    if (topic.dossier_wake) paintVisitorRecipients(true);
     return;
   }
   // A message edited, here or elsewhere: its card and the lines that read its words (docs/message-edit.md).
@@ -5853,10 +5852,10 @@ function whisperPeople() {
     }));
   return { kindOf: name => kinds.get(name), everyone, members };
 }
-let dossierWakeRevision = 0;
 let dossierWakeRoster = null;
 function dossierWakeScope() {
-  return { enabled: topic?.dossier_wake === true && !topicUnavailable, revision: dossierWakeRevision,
+  return { enabled: topic?.dossier_wake === true && !topicUnavailable,
+    revision: topic?.version, rosterRevision: dossierWakeRoster,
     read: (args, current) => api.view('dossier_wake_audience', args, { readClass: 'foreground', whileBusy: current })
       .then(answer => checkedView(answer, bootstrap.instance_id)) };
 }
@@ -11495,14 +11494,12 @@ function paintParticipants(current, participants) {
     (person.outside !== true || person.receiving !== false))
     .map(person => ({ ...person, id: person.actor_id })), personChoice);
   // Who may be addressed changed: repaint the recipient chips and choice.
-  const wakeRoster = current.dossier_wake ? JSON.stringify([
-    current.id, current.version, current.coordinator_id,
-    participants.map(person => [person.actor_id, person.receiving]),
-    outcomeMembers?.map(person => [person.actor_id, person.enabled]),
+  dossierWakeRoster = current.dossier_wake ? JSON.stringify([
+    current.id, current.coordinator_id,
+    participants.map(person => [person.actor_id, person.enabled, person.receiving]),
+    outcomeMembers?.map(person => [person.actor_id, person.enabled, person.seat_ended]),
   ]) : null;
-  const wakeChanged = wakeRoster !== dossierWakeRoster;
-  dossierWakeRoster = wakeRoster;
-  paintVisitorRecipients(wakeChanged);
+  paintVisitorRecipients();
   coverAsks?.paintRecipients(current.id);
 }
 function topicVisitingAgents() {
@@ -11510,8 +11507,7 @@ function topicVisitingAgents() {
   return (outcomeMembers ?? []).filter(person => person.kind === 'agent' && !person.seat_ended && person.enabled !== false &&
     Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
 }
-function paintVisitorRecipients(wakeChanged = false) {
-  if (wakeChanged) dossierWakeRevision++;
+function paintVisitorRecipients() {
   if (reader?.sessions) {
     reader.paintRecipients(); reader.paintChoice?.();
     if (reader.input?.mentions?.open) reader.input.mentions.update();
