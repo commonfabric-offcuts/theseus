@@ -150,6 +150,7 @@ export class OneDossierWorkflow {
           stillPreviewing = this.sameInteraction();
           pendingUndo = this.undo(restoreDossier, () => {
             if (restoreQueue) return true;
+            this.followUp = null;
             undoRequested = true;
             stillPreviewing = this.sameInteraction();
             return false;
@@ -165,7 +166,7 @@ export class OneDossierWorkflow {
         if (previewing) {
           await previewing;
           if (this.centered(preview)) {
-            if (undoRequested && stillPreviewing()) pendingUndo?.();
+            if (undoRequested && stillPreviewing() && !this.followUp?.still()) pendingUndo?.();
             return true;
           }
         }
@@ -180,7 +181,9 @@ export class OneDossierWorkflow {
       return true;
     } catch (error) {
       if (!confirmed) pendingUndo?.discard?.();
-      if (preview && this.centered(preview) && stillPreviewing()) {
+      // A fresh trackpad swipe can commit on the preview without changing
+      // the pointer or keyboard reading-intent counter.
+      if (preview && this.centered(preview) && stillPreviewing() && !this.followUp?.still()) {
         try { await view.open(root, { focus: false }); }
         catch { /* The failed clear still needs its own notice. */ }
       }

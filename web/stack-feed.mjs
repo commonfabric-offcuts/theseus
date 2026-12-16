@@ -2489,7 +2489,7 @@ export class StackFeed {
   singleDossierSwipe(target, desktop = false) {
     const workflow = this.singleDossierWorkflow;
     const view = workflow.view, root = view.root, section = view.section();
-    if (!section?.contains(target) || workflow.pending || writing(this.doc.activeElement) ||
+    if (!section?.contains(target) || (workflow.pending && root !== workflow.pendingPreview) || writing(this.doc.activeElement) ||
         this.doc.getSelection()?.isCollapsed === false) return null;
     if (target.closest('input,textarea,select,[contenteditable]')) return null;
     const current = () => !this.gone && view.enabled && view.root === root && view.section() === section &&

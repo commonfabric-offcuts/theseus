@@ -118,7 +118,7 @@ test('a resident next dossier opens before Core answers and waits to apply Undo'
 });
 
 test('a refused clear restores the prior center unless a later gesture owns the reading place', async () => {
-  for (const laterGesture of [false, true]) {
+  for (const laterGesture of ['none', 'new reading place', 'queued swipe']) {
     const saving = Promise.withResolvers(), errors = [], preloaded = [];
     const queue = new OneDossierQueue();
     const first = row('first', { questions: 1 }), next = row('next', { unread: 1 });
@@ -128,17 +128,18 @@ test('a refused clear restores the prior center unless a later gesture owns the 
       open(root) { this.root = root; },
       preload: root => preloaded.push(root),
     };
-    let readingGesture = false, discarded = false;
+    let readingGesture = false, discarded = false, clearCount = 0;
     const undo = Object.assign(assert.fail.bind(assert), { discard() { discarded = true; } });
     const flow = new OneDossierWorkflow({
       view, topic: 'here', queue, preloaded: () => true, sameInteraction: () => () => !readingGesture,
-      clearNew: () => saving.promise, undo: () => undo,
+      clearNew: () => { clearCount++; return saving.promise; }, undo: () => undo,
       leaving: () => {}, onChange: () => {}, failed: error => errors.push(error),
     });
     const moving = flow.putAway();
     assert.equal(view.root, 'next');
     const refused = Error('Core refused the clear.');
-    readingGesture = laterGesture;
+    readingGesture = laterGesture === 'new reading place';
+    if (laterGesture === 'queued swipe') await flow.putAway();
     rows.unshift(row('arrived', { questions: 1 }));
     flow.changed();
     assert.deepEqual(preloaded, []);
@@ -146,16 +147,18 @@ test('a refused clear restores the prior center unless a later gesture owns the 
     assert.equal(await moving, false);
     assert.deepEqual(errors, [refused]);
     assert.equal(discarded, true);
-    assert.equal(view.root, laterGesture ? 'next' : 'first');
-    assert.deepEqual(preloaded, laterGesture ? ['arrived'] : []);
+    assert.equal(clearCount, 1);
+    assert.equal(view.root, laterGesture === 'none' ? 'first' : 'next');
+    assert.deepEqual(preloaded, laterGesture === 'none' ? [] : ['arrived']);
     assert.equal(queue.choose('here', [first, next]).next, first);
   }
 });
 
-test('a second put-away follows the confirmed clear on the dossier where it was pressed', async () => {
+test('a second put-away supersedes early Undo and follows the confirmed clear at its captured boundary', async () => {
   const saving = Promise.withResolvers(), cleared = [];
   const rows = [row('first', { questions: 1 }), row('next', { unread: 1 }), row('third', { unread: 1 })];
   let lastShown = 'last-shown';
+  let undo;
   const view = {
     enabled: true, root: 'first', rows: () => rows, lastMessage: () => lastShown,
     open(root) { this.root = root; },
@@ -167,11 +170,15 @@ test('a second put-away follows the confirmed clear on the dossier where it was 
       cleared.push([root, observed]);
       return root === 'first' ? saving.promise : Promise.resolve(1);
     },
-    undo: (restore, ready) => () => ready() ? restore() : false,
+    undo: (restore, ready) => {
+      undo = () => ready() ? restore() : false;
+      return undo;
+    },
     leaving: () => {}, onChange: () => {}, failed: assert.fail,
   });
   const first = flow.putAway();
   assert.equal(view.root, 'next');
+  assert.equal(undo(), false);
   const followUp = flow.putAway();
   assert.deepEqual(cleared, [['first', 'last-shown']]);
   lastShown = 'a-later-reply';
