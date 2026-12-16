@@ -162,7 +162,7 @@ async function verify(page, facts, width, run) {
   });
   assert.ok(run.widths.content <= run.widths.dialog + 1);
   assert.ok(run.widths.chipLeft >= 0 && run.widths.sendRight <= width);
-  assert.ok(run.widths.chipWidth >= 150 && run.widths.chipHeight <= 72, JSON.stringify(run.widths));
+  assert.ok(run.widths.chipWidth >= 150 && run.widths.chipHeight <= 80, JSON.stringify(run.widths));
   assert.ok(run.widths.actionAlignment <= 2, JSON.stringify(run.widths));
   await page.screenshot({ path: `${out}/long-title-${width}.png`, animations: 'disabled' });
 

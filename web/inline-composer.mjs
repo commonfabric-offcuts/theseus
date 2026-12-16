@@ -1,3 +1,4 @@
+import { afterPaint } from './after-paint.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { paintAddress, visitingAddressTip } from './people.mjs';
 import { paintOutsideWriting } from './outside-agent.mjs';
@@ -140,32 +141,7 @@ export class InlineComposer {
         this.field.focus({ preventScroll: true });
       });
     }
-    for (const kind of this.kinds) {
-      const button = this.$('kind-' + kind);
-      button?.addEventListener('click', () => {
-        const leavingSearch = this.mode === 'search' && kind !== 'search';
-        if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch) button.focus({ preventScroll: true });
-      });
-      button?.addEventListener('keydown', event => {
-        if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-          event.preventDefault(); event.stopPropagation();
-          if (!event.repeat) reach(button, event.key === 'ArrowUp' ? 'up' : 'down');
-          return;
-        }
-        if (event.key === 'Escape' && !this.sheet?.open) {
-          event.preventDefault(); event.stopPropagation(); this.mainField().focus(); return;
-        }
-        const kinds = this.kinds.filter(kind => !this.$('kind-' + kind).disabled);
-        const index = kinds.indexOf(kind);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? kinds.length - 1
-          : event.key === 'ArrowRight' ? Math.min(index + 1, kinds.length - 1)
-          : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : null;
-        if (next === null) return;
-        event.preventDefault(); event.stopPropagation();
-        if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true })) this.$('kind-' + kinds[next]).focus();
-      });
-    }
+    for (const kind of this.kinds) this.bindKindTab(kind);
     // The Reader's composer, with no message above it (docs/reader.md).
     // Naming someone on a phone: the who panel's named chips and + Someone,
     // then the naming sheet (docs/reader.md).
@@ -442,20 +418,112 @@ export class InlineComposer {
     }
     return state;
   }
-  // Every opening starts on Dossier; a Note takes a press (item 925).
-  defaultKind() { return this.outcome ? 'conversation' : 'message'; }
+  bindKindTab(kind) {
+    const button = this.$('kind-' + kind);
+    button?.addEventListener('click', () => {
+      const leavingSearch = this.mode === 'search' && kind !== 'search';
+      if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch) button.focus({ preventScroll: true });
+    });
+    button?.addEventListener('keydown', event => {
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) reach(button, event.key === 'ArrowUp' ? 'up' : 'down');
+        return;
+      }
+      if (event.key === 'Escape' && !this.sheet?.open) {
+        event.preventDefault(); event.stopPropagation(); this.mainField().focus(); return;
+      }
+      const kinds = this.kinds.filter(kind => !this.$('kind-' + kind).disabled);
+      const index = kinds.indexOf(kind);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? kinds.length - 1
+        : event.key === 'ArrowRight' ? Math.min(index + 1, kinds.length - 1)
+        : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : null;
+      if (next === null) return;
+      event.preventDefault(); event.stopPropagation();
+      if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true })) this.$('kind-' + kinds[next]).focus();
+    });
+  }
+  // Only the single-dossier center supplies a Reply destination.
+  defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
+  setDossierReply(target, { afterFirstPaint = false } = {}) {
+    if (this.dossierReply?.root === target?.root) return;
+    this.dossierReply = target;
+    const tab = this.$('kind-dossier-reply');
+    if (target && !tab) {
+      const button = this.root.ownerDocument.createElement('button');
+      button.id = `${this.prefix ?? 'inline-'}kind-dossier-reply`;
+      button.type = 'button';
+      button.textContent = 'Reply';
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-controls', this.$('mode-panel').id);
+      this.$('kind').prepend(button);
+      this.kinds.unshift('dossier-reply');
+      this.bindKindTab('dossier-reply');
+    } else if (!target && tab) {
+      tab.remove();
+      this.kinds = this.kinds.filter(kind => kind !== 'dossier-reply');
+    }
+    let heldHeight = 0;
+    if (afterFirstPaint) {
+      const width = this.root.ownerDocument.defaultView.innerWidth;
+      const footprint = this.replyFootprint?.width === width ? this.replyFootprint : this.shownReplyFootprint;
+      heldHeight = footprint?.width === width ? footprint.height : this.root.offsetHeight;
+    }
+    const host = this.$('center-dossier-reply');
+    if (host) {
+      // Retire this mount while its editor read is still cancellable.
+      host.replaceChildren();
+      host.hidden = true;
+    }
+    const mode = this.mode ?? this.kind;
+    if (target && (mode === 'message' || mode === 'dossier-reply')) {
+      this.mode = 'dossier-reply';
+      this.kind = 'message';
+    } else if (!target && mode === 'dossier-reply') {
+      this.mode = this.kind = 'message';
+    }
+    if (!afterFirstPaint || this.mode !== 'dossier-reply') this.paintStatus();
+    else {
+      // Switch the writing surface immediately. Its editor can follow the card.
+      if (this.root.dataset.kind !== this.mode) this.root.dataset.kind = this.mode;
+      // The box keeps its height until then, so it doesn't fold and spring back.
+      if (heldHeight) this.root.style.minBlockSize = heldHeight + 'px';
+      afterPaint(this.root.ownerDocument.defaultView, () => () => {
+        if (!this.disposed && this.dossierReply === target) this.paintStatus();
+      });
+    }
+  }
+  dossierReplyReady(resting) {
+    this.root.style.minBlockSize = '';
+    // Learn the height when the editor is ready. Reusing it on put-away
+    // avoids forcing the old and new boxes through layout in the gesture.
+    if (this.hostedReplyField) {
+      const width = this.root.ownerDocument.defaultView.innerWidth;
+      this.shownReplyFootprint = { width, height: this.root.offsetHeight };
+      if (resting) this.replyFootprint = this.shownReplyFootprint;
+    }
+  }
   mainField() {
     if (this.mode === 'search') return this.search.input;
     return this.hostedReplyField ?? this.field;
   }
-  get hostedReplyField() { return this.mode === 'conversation' ? this.dossier?.reply.editingField : null; }
+  get hostedReplyField() {
+    if (this.mode === 'dossier-reply') {
+      const host = this.$('center-dossier-reply');
+      return host?.hidden ? null : host?.querySelector('textarea:not([hidden])');
+    }
+    return this.mode === 'conversation' ? this.dossier?.reply.editingField : null;
+  }
   chooseKind(kind, { fromStrip = false } = {}) {
-    if (this.agentDay || (!this.callbacks.notebook && !this.search && !this.conversation) || !this.admits() || this.waitingImageSend() ||
+    if (this.agentDay || (!this.callbacks.notebook && !this.search && !this.conversation && !this.dossierReply) ||
+        kind === 'dossier-reply' && !this.dossierReply || !this.admits() || this.waitingImageSend() ||
         this.pageBusy() || this.destinationClearing || this.conversation?.sending || !this.kinds.includes(kind) ||
         kind === 'note-card' && this.callbacks.notebook?.mayWrite !== true) return false;
     const previousField = this.mainField();
     this.mode = kind;
-    if (kind !== 'search' && kind !== 'conversation') this.kind = kind;
+    if (kind === 'dossier-reply') this.kind = 'message';
+    else if (kind !== 'search' && kind !== 'conversation') this.kind = kind;
     this.bar.close(); this.images?.close(); this.input?.mentions?.close(); this.destinationPick?.close();
     if (kind === 'note-card') this.loadNotePages();
     if (kind === 'conversation' || this.selectedPost()) this.recoverConversationWriting();
@@ -466,6 +534,7 @@ export class InlineComposer {
     this.paintStatus();
     const field = this.mainField();
     if (!fromStrip && (field !== previousField || this.hostedReplyField)) field.focus({ preventScroll: true });
+    if (!fromStrip && kind === 'dossier-reply' && !this.hostedReplyField) this.dossierReply.focusWhenReady?.();
     return true;
   }
   recoverConversationWriting() {
@@ -531,16 +600,25 @@ export class InlineComposer {
     const mode = this.mode ?? this.kind;
     const searching = mode === 'search';
     const conversing = mode === 'conversation';
-    const note = this.kind === 'note-card' && !conversing;
+    const replying = mode === 'dossier-reply' && Boolean(this.dossierReply);
+    const note = this.kind === 'note-card' && !conversing && !replying;
     const canNote = this.callbacks.notebook?.mayWrite === true;
     const fixedDestination = this.agentDay;
-    const canChoose = !fixedDestination && (canNote || Boolean(this.search || this.conversation));
+    const canChoose = !fixedDestination && (canNote || Boolean(this.search || this.conversation || this.dossierReply));
     if (this.callbacks.headerNote) {
       this.callbacks.headerNote.hidden = fixedDestination || !canNote;
       this.callbacks.headerNote.disabled = this.pageBusy() || !this.admits();
     }
     // A Note is written on the Notebook's paper (paper-flight.css).
-    document.getElementById('inline-composer')?.setAttribute('data-kind', mode);
+    const pencil = document.getElementById('inline-composer');
+    if (!this.cardReply || pencil?.dataset.kind !== 'dossier-reply') pencil?.setAttribute('data-kind', mode);
+    const replyHost = this.$('center-dossier-reply');
+    if (replyHost && !this.cardReply) {
+      const showing = !replyHost.hidden;
+      replyHost.hidden = !replying;
+      if (replying && !showing) this.dossierReply.show(replyHost);
+      if (!replying) this.root.style.minBlockSize = '';
+    }
     if (this.search) {
       this.root.toggleAttribute('data-searching', searching);
       this.search.setActive(searching);
@@ -549,7 +627,7 @@ export class InlineComposer {
     for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
       button.setAttribute('aria-selected', String(kind === mode)); button.tabIndex = kind === mode ? 0 : -1;
-      button.hidden = kind === 'note-card' && !canNote;
+      button.hidden = kind === 'note-card' && !canNote || kind === 'dossier-reply' && !this.dossierReply;
       button.disabled = this.pageBusy() || button.hidden;
     }
     if (!this.cardReply) {
@@ -924,7 +1002,9 @@ export class InlineComposer {
   show(p, { keepOpen = false } = {}) {
     if (this.presentation !== p && !keepOpen) {
       this.discardEmptyWikiMessage();
-      this.mode = this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = [];
+      this.mode = this.defaultKind();
+      this.kind = this.mode === 'dossier-reply' ? 'message' : this.mode;
+      this.opening = Symbol(); this.noteTarget = ''; this.notePages = [];
       if (this.sheet?.open) this.sheet.close();
     }
     this.presentation = p; this.root.hidden = false;
@@ -1094,7 +1174,7 @@ export class InlineComposer {
       names, kindOf: this.kindOf, wake,
       nameOf: this.callbacks.actorLabel,
       everyone: selected ? [] : this.callbacks.people?.().everyone ?? [],
-      place: selected ? destinationName(selected) : null,
+      place: selected ? 'the destination' : null,
       send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: day || this.cardReply && !wake ? null : this.$('writing-to'),
@@ -1377,7 +1457,7 @@ export class InlineComposer {
   }
   async send() {
     const p = this.presentation, editor = this.editor, opening = this.opening;
-    if (this.mode === 'search' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
+    if (this.mode === 'search' || this.mode === 'dossier-reply' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
     const openSent = this.popSent;
     const { sendDisabled, imageWork } = this.state();
     if (sendDisabled) return;

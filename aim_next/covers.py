@@ -507,9 +507,14 @@ class Covers:
                 authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))
         return authors
 
-    def _dossier_wait_kinds(self, db, actor, topic_id):
-        return {row["message_id"]: kind
-                for row, _, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id)}
+    def _dossier_wait_kinds(self, db, actor, topic_id, question_counts=None):
+        kinds = {}
+        for row, authors, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id):
+            root = row["message_id"]
+            kinds[root] = kind
+            if question_counts is not None and kind == "questions":
+                question_counts[root] = len(set(dossier_question_ids(authors)))
+        return kinds
 
     def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
         """Project the reader's actionable waits, retaining other sources in a Checking dossier."""
