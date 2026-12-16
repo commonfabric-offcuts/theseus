@@ -418,8 +418,8 @@ export class ArchiveShelf {
       button.setAttribute('aria-pressed', String(button.dataset.value === this.mode));
       // Under Auto, the view it chose is marked, quietly.
       button.dataset.current = String(this.mode === 'auto' && button.dataset.value === view);
-      button.title = button.dataset.value === 'auto' ? `Auto: Grid up to ${AUTO_LIST}, List after (now ${view === 'list' ? 'List' : 'Grid'})`
-        : button.getAttribute('aria-label');
+      if (button.dataset.value === 'auto')
+        button.setAttribute('aria-description', `Grid up to ${AUTO_LIST}, List after (now ${view === 'list' ? 'List' : 'Grid'})`);
     }
     this.retarget();
   }
@@ -485,13 +485,11 @@ export class ArchiveShelf {
     const size = replica.querySelector('.shelf-size');
     if (size) {
       size.textContent = replies ? String(replies) : '';
-      size.title = replies ? replyWords : '';
       if (replies) size.setAttribute('aria-label', replyWords);
       else size.removeAttribute('aria-label');
     }
     const mark = replica.querySelector('.shelf-new'); mark.hidden = !fresh; mark.textContent = fresh ? `${fresh} new` : '';
     const words = `${replyWords}${fresh ? `, ${fresh} new` : ''}${attribution ? `, ${attribution}` : ''}`;
-    replica.title = `${title}: ${words}. Click to bring it back.`;
     replica.setAttribute('aria-label', `${done ? 'Done, ' : ''}${title}${starred ? ', starred' : ''}, ${words}`);
     replica.dataset.archiveStarred = String(Boolean(starred));
     replica.dataset.sheets = String(Math.min(count, SHEETS));

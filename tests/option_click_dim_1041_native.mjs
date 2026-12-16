@@ -36,7 +36,7 @@ try{
   page.on('pageerror',e=>{const detail={message:e.message,stack:e.stack,phase:leaving?'leaving':'active'};if(engine==='webkit'&&leaving&&/^Fetch API cannot load \S+ due to access control checks\.$/.test(e.stack?.split('\n')[0]??''))leavingReadCancellations.push(detail);else pageErrors.push(detail);});
   page.on('request',r=>{if(r.url().endsWith('/api/command')){const envelope=r.postDataJSON();if(envelope.kind==='rail.dimming_set')requests.push(envelope);}});
   page.on('download',d=>downloads.push({suggestedFilename:d.suggestedFilename()}));context.on('page',p=>{if(p!==page)newPages.push(p);});
-  const saved=()=>page.waitForFunction(()=>document.querySelector('.rail-dim')?.title.includes('kept in Core'));
+  const saved=()=>page.waitForFunction(()=>document.querySelector('.rail-dim')?.getAttribute('aria-description')?.includes('kept in Core'));
   const visit=async()=>{leaving=true;await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();leaving=false;await page.locator(selector).waitFor({state:'visible'});await saved();};
   try{
    await visit();children(owned);await writeFile(`${evidence}/owned-latest.json`,JSON.stringify({engine,profile,ownedPids:[...owned],fixturePid:fixture.pid,origin}));
@@ -58,7 +58,7 @@ try{
    await row.click({modifiers,position:{x:20,y:10}});
    if(gesture==='command'){
     const opened=await popup;observations.push({phase:'native Command-click actual tab event',newPageCount:newPages.length,url:opened?.url()??null,core:await view(),requests});
-    assert.ok(opened,'Command-click must create an actual browser page');await opened.waitForURL(new URL(href,origin).href);await opened.locator('body[data-ready=true]').waitFor();await opened.waitForFunction(()=>document.querySelector('.rail-dim')?.title.includes('kept in Core'));assert.deepEqual(await view(),before,'Command-click writes no kept Dim fact');assert.deepEqual(requests,[]);observations.push({phase:'actual new page loaded with unchanged kept choice',url:opened.url(),core:await view()});await opened.close();
+    assert.ok(opened,'Command-click must create an actual browser page');await opened.waitForURL(new URL(href,origin).href);await opened.locator('body[data-ready=true]').waitFor();await opened.waitForFunction(()=>document.querySelector('.rail-dim')?.getAttribute('aria-description')?.includes('kept in Core'));assert.deepEqual(await view(),before,'Command-click writes no kept Dim fact');assert.deepEqual(requests,[]);observations.push({phase:'actual new page loaded with unchanged kept choice',url:opened.url(),core:await view()});await opened.close();
    }else{
     const response=await receipt;observations.push({phase:'native modified click actual Core receipt',response,core:await view(),downloads,newPageCount:newPages.length});assert.equal(response.waitError,undefined,'native Option gesture must reach the existing Core writer');assert.equal(response.body.status,'committed');await saved();
     const core=await view();assert.equal(core.value.selected,1);const set=core.value.sets[0];

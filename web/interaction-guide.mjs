@@ -60,7 +60,7 @@ export class InteractionGuide {
     if (!label || (there && there === this.button)) return;
     const button = this.button = this.doc.createElement('button');
     button.type = 'button'; button.className = 'guide-open quiet'; button.textContent = '? ' + TITLE;
-    button.title = TITLE; button.setAttribute('aria-label', 'How Theseus answers the pointer, keys and taps');
+    button.setAttribute('aria-label', 'How Theseus answers the pointer, keys and taps');
     button.onclick = () => this.open();
     if (there) there.replaceWith(button); else label.after(button);
   }

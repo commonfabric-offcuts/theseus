@@ -587,8 +587,9 @@ export class ComposeBar {
     taller.setAttribute('aria-pressed', String(tall));
     taller.firstElementChild.textContent = tall ? '⌄' : '⌃';
     const reply = taller.classList.contains('reply-height');
-    taller.title = reply ? (tall ? 'Restore reply height' : 'Double reply height') : (tall ? 'Compact writing' : 'Taller writing');
-    taller.setAttribute('aria-label', taller.title);
+    const label = reply ? (tall ? 'Restore reply height' : 'Double reply height') : (tall ? 'Compact writing' : 'Taller writing');
+    if (!root.closest?.('.for-you-reply')) taller.title = label;
+    taller.setAttribute('aria-label', label);
   }
 
   // Fit the writing to the compact cap, then the expanded cap as needed.

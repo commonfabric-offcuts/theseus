@@ -73,6 +73,17 @@ export class CardReplies {
     const focused = ui.root.contains(ui.root.ownerDocument.activeElement) ? ui.root.ownerDocument.activeElement : null;
     const selection = typeof focused?.selectionStart === 'number'
       ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+    // This composer can move between the feed and For you while it keeps a draft.
+    if (host.classList.contains('for-you-reply')) {
+      row.hoverTitles ??= new Map();
+      for (const element of ui.root.querySelectorAll('[title]')) {
+        row.hoverTitles.set(element, element.getAttribute('title'));
+        element.removeAttribute('title');
+      }
+    } else if (row.hoverTitles) {
+      for (const [element, title] of row.hoverTitles) element.setAttribute('title', title);
+      row.hoverTitles = null;
+    }
     host.insertBefore(ui.root, host === card ? card.querySelector(':scope > .note-corner') : null);
     if (focused) {
       focused.focus({ preventScroll: true });
