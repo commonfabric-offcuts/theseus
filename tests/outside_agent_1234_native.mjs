@@ -36,6 +36,9 @@ try {
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => failures.push(error.message));
     const press = control => width === 390 ? control.tap() : control.click();
+    const outsidePress = () => width === 390 ? page.touchscreen.tap(4, 4) : page.mouse.click(4, 4);
+    const keyErased = token => page.evaluate(value => [document.body.textContent, ...Object.values(localStorage),
+      ...Object.values(sessionStorage), location.href].every(words => !words.includes(value)), token);
     const add = browserPage => browserPage.getByRole('button', { name: 'Add to this topic', exact: true }).filter({ visible: true }).first();
     const entry = browserPage => browserPage.getByRole('button', { name: 'Someone else’s agent…' });
     const card = browserPage => browserPage.locator('.outside-agent-card');
@@ -66,6 +69,11 @@ try {
       });
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
+      await press(add(page));
+      await press(entry(page));
+      await name.waitFor();
+      await outsidePress();
+      await sheet.waitFor({ state: 'detached' });
       await press(add(page));
       await press(entry(page));
       await name.fill('Gideon');
@@ -101,14 +109,17 @@ try {
       await key.waitFor();
       const issued = await key.textContent();
       assert.ok(issued && !issued.includes(' '), 'Missing fixture key');
+      phase = 'outside press with one-time key';
+      await outsidePress();
+      assert.ok(await sheet.isVisible(), 'An outside press dismissed the one-time key');
+      assert.ok(await key.textContent() === issued, 'An outside press changed the one-time key');
       await press(sheet.getByRole('button', { name: 'Copy' }));
       await sheet.getByText('Copied.', { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => window.copiedFixtureKey), true);
       await page.screenshot({ path: join(output, scenario + '-key.png'), mask: [key], maskColor: '#777777' });
       await page.keyboard.press('Escape');
       await sheet.waitFor({ state: 'detached' });
-      assert.equal(await page.evaluate(token => [document.body.textContent, ...Object.values(localStorage),
-        ...Object.values(sessionStorage), location.href].some(value => value.includes(token)), issued), false);
+      assert.ok(await keyErased(issued), 'Escape left the key in the page or browser storage');
       phase = 'duplicate name';
       await press(add(page));
       await press(entry(page));
@@ -143,6 +154,8 @@ try {
       await key.waitFor();
       const corrected = await key.textContent();
       await press(sheet.getByRole('button', { name: 'Done' }));
+      await sheet.waitFor({ state: 'detached' });
+      assert.ok(await keyErased(corrected), 'Done left the key in the page or browser storage');
       assert.equal(await control({ method: 'invite_exchange', token: corrected, login: 'THIRD@example.test' }), 'morgan-agent');
       if (scenario === '1440-black-dark') {
         phase = 'recovery preserves a newer login';

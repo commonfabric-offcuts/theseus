@@ -191,6 +191,8 @@ export class OutsideAgentInvite {
   }
 
   reveal(token, expires) {
+    // The key shows once, so only Done or Escape may put it away.
+    this.stopOutsideClick();
     const doc = this.doc, key = this.key = node(doc, 'code', token);
     key.className = 'outside-invite-key';
     const copy = button(doc, 'Copy');

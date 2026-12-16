@@ -2582,7 +2582,7 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 }
 .outside-invite ul { padding: 0; margin: 0; list-style: none; }
 .outside-invite li { display: flex; gap: .7rem; margin-block-end: .25rem; overflow-wrap: anywhere; }
-.outside-invite-allowed, .outside-invite-denied { font-weight: 750; }
+.outside-invite-allowed, .outside-invite-denied { flex: none; inline-size: 1rem; text-align: center; font-weight: 750; }
 .outside-invite-allowed { color: var(--ink); }
 .outside-invite-denied, .outside-invite-error { color: var(--outside-cut-ink); }
 .outside-invite-actions { display: flex; gap: .45rem; flex-wrap: wrap; }
