@@ -349,6 +349,16 @@ export class PeoplePanel {
       this.directory.onclick = () => { this.toggle(false); topicAdd.showAll(this.opener); };
       const hint = element('p', { className: 'topic-add-hint', textContent: 'Press a name to add it. Type its first letters to jump.' });
       this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.followHeading, this.choices, this.directory, hint);
+      if (topicAdd.inviteOutside) {
+        this.outsideInvite = element('button', { type: 'button', className: 'topic-add-directory',
+          textContent: 'Someone else’s agent…', hidden: true });
+        this.outsideInvite.onclick = () => {
+          if (!topicAdd.mayInviteOutside()) return;
+          this.toggle(false, false);
+          topicAdd.inviteOutside(this.opener);
+        };
+        this.row.append(this.outsideInvite);
+      }
       if (placement) {
         this.row.id = 'topic-add-people';
         this.opener.setAttribute('aria-controls', this.row.id);
@@ -469,6 +479,7 @@ export class PeoplePanel {
     const hasTeam = this.topicAdd?.hasTeam?.() !== false;
     if (this.heading) this.heading.textContent = hasTeam ? `On ${this.topicAdd.title()}` : 'People and agents';
     if (this.directory) this.directory.hidden = !hasTeam;
+    if (this.outsideInvite) this.outsideInvite.hidden = !this.topicAdd.mayInviteOutside();
     if (this.followHeading) this.followHeading.hidden = !addable.some(person => person.kind === 'agent');
     const was = new Map([...this.choices.children].filter(chip => chip.dataset?.id !== undefined).map(chip => [chip.dataset.id, chip]));
     const at = document.activeElement, held = this.choices.contains(at) ? at.dataset?.id : undefined;

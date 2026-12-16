@@ -91,6 +91,7 @@ import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
 import { appendOutside, OutsideAgentCard, outsideAudience, paintOutsideWarning } from './outside-agent.mjs';
+import { OutsideAgentInvite } from './outside-agent-invite.mjs';
 import { answerCountWords, TopicHeaderBar } from './topic-header-bar.mjs';
 import { SingleDossierView } from './single-dossier.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
@@ -9528,6 +9529,7 @@ async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
+  closeOutsideInvite();
   imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
   if (reader?.pendingSource) reader.finishClose();
   stopPeopleAdminSessionCheck?.();
@@ -10247,6 +10249,8 @@ async function initialize() {
       hasTeam: () => outcomeMembers !== null,
       title: () => $('workspace-name').textContent,
       showAll: opener => run(() => showTopicAgents({ opener, outside: true })),
+      mayInviteOutside: () => topic?.id === topicId && mayInviteOutsideAgent(topic),
+      inviteOutside: opener => run(() => openOutsideAgentInvite(topic, opener)),
       current: () => topic?.id === topicId && !retired && !topicUnavailable &&
         !shell.peopleFenced && !api.signedOut && !authorityReviewPending(),
       changed: () => {
@@ -11371,6 +11375,7 @@ function openSent(item) {
 // The topic's participants and the names the composer offers. Readers may
 // add participants. The topic creator and outcome organisers may remove them.
 function paintParticipants(current, participants) {
+  if (outsideInvite?.topicId === current.id && !mayInviteOutsideAgent(current)) closeOutsideInvite();
   outsideParticipants = new Map(participants.filter(person => person.outside === true).map(person => [actorId(person), person]));
   paintOutsideWarning($('outside-topic-warning'), outsideAudience(participants),
     (person, opener) => run(() => showOutsideAgentCard(person.actor_id, current.id, opener)));
@@ -12793,6 +12798,89 @@ async function showMessageAuthorCard(item, name, card) {
   }
 }
 
+let outsideInvite = null, outsideInviteOpening = 0;
+
+function mayInviteOutsideAgent(record) {
+  return Boolean(record && record.kind !== 'conversation' && record.owner_id === bootstrap.actor &&
+    bootstrap.actor_kind === 'human' && !retired && !topicUnavailable &&
+    !shell.peopleFenced && !api.signedOut && !authorityReviewPending());
+}
+
+function closeOutsideInvite() {
+  outsideInviteOpening += 1;
+  outsideInvite?.dismiss();
+}
+
+async function openOutsideAgentInvite(targetTopic, anchor, person = null) {
+  if (!mayInviteOutsideAgent(targetTopic) || !anchor?.isConnected) return;
+  closeOutsideInvite();
+  const opening = outsideInviteOpening;
+  const origin = topic?.id, access = listAccessEpoch, activeApi = api;
+  const current = () => opening === outsideInviteOpening && origin === topic?.id &&
+    access === listAccessEpoch && activeApi === api && anchor.isConnected && mayInviteOutsideAgent(targetTopic);
+  const read = async (view, args) => checkedView(
+    await activeApi.view(view, args, { readClass: 'foreground' }), bootstrap.instance_id);
+  const target = targetTopic.id;
+  let reissueTopic = person ? (await read('topic', { topic_id: target })).topic : null;
+  if (!current() || reissueTopic && !mayInviteOutsideAgent(reissueTopic)) return;
+  const owned = person ? await read('outside_agent', { agent_id: person.actor_id }) : null;
+  if (!current()) return;
+  if (person && (owned?.agent_id !== person.actor_id || owned.topic_id !== target ||
+      owned.invited_by !== bootstrap.actor || (owned.revoked_at == null && owned.last_seen != null))) return;
+  closeOutsideAgentCard();
+  outsideInvite = new OutsideAgentInvite({
+    anchor, topicId: target, title: targetTopic.title, person, email: owned?.tailnet_login, current,
+    closed: () => {
+      if (opening === outsideInviteOpening) outsideInviteOpening += 1;
+      outsideInvite = null;
+    },
+    send: async attempt => {
+      if (!current()) throw Error('This topic is no longer available.');
+      const replacement = attempt.person;
+      const kind = replacement ? 'outside_agent.reissue' : 'outside_agent.invite';
+      if (!attempt.operation) {
+        const latest = reissueTopic ?? (await read('topic', { topic_id: target })).topic;
+        if (!current() || latest.id !== target || !mayInviteOutsideAgent(latest) ||
+            !Number.isSafeInteger(latest.version)) throw Error('This topic is no longer available.');
+        attempt.revision = latest.version;
+        attempt.operation = crypto.randomUUID();
+      }
+      const operation = attempt.operation;
+      const args = replacement ? { tailnet_login: attempt.login }
+        : { name: attempt.name + ' agent', owner_label: attempt.name, tailnet_login: attempt.login };
+      const receipt = await pipelineSend(kind, replacement ? { agent_id: replacement.actor_id } : { topic_id: target },
+        args, { topic_revision: attempt.revision }, operation);
+      if (receipt?.instance_id !== bootstrap.instance_id || receipt.operation_id !== operation || receipt.kind !== kind)
+        throw Error('The reply did not confirm this request.');
+      if (receipt.status === 'rejected') {
+        const error = reissueTopic && receipt.error?.code === 'REVISION_CONFLICT'
+          ? 'The topic changed. Close this sheet and reopen it to check the saved email.'
+          : receipt.error?.message || 'Theseus refused the request.';
+        return { error };
+      }
+      const { onboarding_token: token, ...result } = receipt.result ?? {};
+      const agent = replacement ? result : result.agent;
+      const actor = replacement ? agent?.agent_id : agent?.id;
+      if (receipt.status !== 'committed' || !actor || agent.topic_id !== target || agent.outside !== true ||
+          (replacement && actor !== replacement.actor_id) || !Number.isSafeInteger(result.onboarding_expires_at))
+        throw Error('The reply did not confirm this request.');
+      const version = receipt.affected?.find(row => row.kind === 'topic' && row.id === target)?.version;
+      if (!Number.isSafeInteger(version)) throw Error('The reply did not confirm the topic revision.');
+      if (origin === target && topic?.id === target && activeApi === api) {
+        freshness?.invalidate('topic', version, true);
+        freshness?.request();
+      }
+      // Recovery still shows the email from this operation. Require its exact
+      // revision so a newer key or corrected email stays in place.
+      reissueTopic = { ...targetTopic, version };
+      return {
+        person: { ...agent, actor_id: actor }, expires: result.onboarding_expires_at,
+        token: typeof token === 'string' && token ? token : null,
+      };
+    },
+  });
+}
+
 let outsideAgentCard = null, outsideCardOpen = 0;
 function closeOutsideAgentCard(restore = false) {
   outsideCardOpen += 1;
@@ -12806,14 +12894,16 @@ async function showOutsideAgentCard(id, topicId, anchor) {
   closeWindowAgentCard();
   const opening = outsideCardOpen, access = listAccessEpoch, view = views, activeApi = api;
   const current = () => outsideCardOpen === opening && !retired && views === view && access === listAccessEpoch &&
-    anchor.isConnected && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
+    (anchor.isConnected || outsideAgentCard?.anchor === anchor && outsideAgentCard.host.isConnected) &&
+    !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const read = async (name, args) =>
     checkedView(await activeApi.view(name, args, { readClass: 'foreground' }), bootstrap.instance_id);
   const ownerCard = async () => {
     if (bootstrap.actor_kind !== 'human') return null;
     try {
       const person = await read('outside_agent', { agent_id: id });
-      return person.agent_id === id && person.outside === true ? { ...person, actor_id: id } : null;
+      const { tailnet_login: privateLogin, ...card } = person;
+      return card.agent_id === id && card.outside === true ? { ...card, actor_id: id } : null;
     } catch (error) {
       if (readFailure(error).kind === 'forbidden') return null;
       throw error;
@@ -12821,7 +12911,7 @@ async function showOutsideAgentCard(id, topicId, anchor) {
   };
   if (!current()) return;
   let record = topicId === topic?.id ? views?.participants?.find(person => person.actor_id === id && person.outside === true) : null;
-  let title = topicId === topic?.id ? topic.title : '';
+  let cardTopic = topicId === topic?.id ? topic : null;
   if (!record) {
     const owned = await ownerCard();
     if (!current()) return;
@@ -12829,13 +12919,16 @@ async function showOutsideAgentCard(id, topicId, anchor) {
     const opened = await read('topic', { topic_id: topicId });
     if (!current() || opened.topic.id !== topicId) return;
     record = opened.participants.find(person => person.actor_id === id && person.outside === true) ?? owned;
-    title = opened.topic.title;
+    cardTopic = opened.topic;
   }
   if (!record || record.topic_id !== topicId || !current()) return;
   const mayCutOff = person => current() && bootstrap.actor_kind === 'human' && person.invited_by === bootstrap.actor;
   const operations = outsideRevokeOperations;
   const card = new OutsideAgentCard({
-    anchor, name: displayActor(id), person: record, title, nameOf: displayActor, reader: bootstrap.actor, mayCutOff,
+    anchor, name: displayActor(id), person: record, title: cardTopic.title, nameOf: displayActor, reader: bootstrap.actor, mayCutOff,
+    mayReissue: person => mayCutOff(person) && mayInviteOutsideAgent(cardTopic),
+    reissue: person => run(() => openOutsideAgentInvite(cardTopic,
+      anchor.isConnected ? anchor : participantsPanel?.opener ?? document.querySelector('main'), person)),
     close: restore => { if (outsideAgentCard === card) closeOutsideAgentCard(restore); },
     revoke: async person => {
       if (outsideAgentCard !== card || !mayCutOff(person)) return null;
@@ -12945,6 +13038,7 @@ function wireWindowAgentPill(pill, actor, anchor = () => pill) {
 }
 
 function closeWindowAgentCard(surface) {
+  if (!surface || outsideInvite && surface.contains(outsideInvite.anchor)) closeOutsideInvite();
   if (windowAgentCard && (!surface || surface.contains(windowAgentCard.anchor()))) windowAgentCard.close(false);
   if (!surface || outsideAgentCard && surface.contains(outsideAgentCard.anchor)) closeOutsideAgentCard();
 }
