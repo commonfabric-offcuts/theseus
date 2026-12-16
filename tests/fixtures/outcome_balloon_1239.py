@@ -16,18 +16,26 @@ LONG_TITLE = "The outcome title remains readable while the balloon stays beside 
 
 
 class BalloonFixture(OutsideFixture):
-    def __init__(self, root):
+    def __init__(self, root, phone_creation=False):
         super().__init__(root)
         wide = self.command("workspace.create", "wide", {
             "id": "wide", "title": LONG_TITLE, "team": [OWNER], "coordinator": AGENT,
         }, sender=AGENT)
-        empty = self.command("workspace.create", "empty", {"id": "empty", "title": "Empty outcome", "team": []})
+        title = "Good life" if phone_creation else "Empty outcome"
+        empty = self.command("workspace.create", "empty", {"id": "empty", "title": title, "team": []})
         short = self.command("workspace.create", "short", {
             "id": "short", "title": "Theseus Design", "team": [OWNER], "coordinator": AGENT,
         }, sender=AGENT)
         self.short_conversation = short["conversation_id"]
         self.conversation = wide["conversation_id"]
         self.empty_conversation = empty["conversation_id"]
+        if phone_creation:
+            self.command("opening.save", "quiet-save", {
+                "workspace_id": "empty", "topic_id": "quiet-topic", "title": "A quiet topic",
+                "body": "We finished the plan.", "participants": [], "attachments": [],
+            }, {"opening_id": "quiet-opening"}, {"opening_revision": 0})
+            self.command("opening.publish", "quiet-publish", {}, {"opening_id": "quiet-opening"},
+                         {"opening_revision": 1})
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO workspaces(id,owner_id,title,purpose,version) VALUES ('legacy',?,'Legacy outcome','',1)", (OWNER,))
             db.execute("INSERT INTO workspace_members VALUES ('legacy',?)", (OWNER,))
@@ -80,7 +88,7 @@ class BalloonFixture(OutsideFixture):
 
 def main():
     with owned_scratch_directory(prefix="outcome-balloon-") as directory:
-        fixture = BalloonFixture(Path(directory).resolve())
+        fixture = BalloonFixture(Path(directory).resolve(), phone_creation="--phone-creation" in sys.argv)
         server = fixture.server
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
