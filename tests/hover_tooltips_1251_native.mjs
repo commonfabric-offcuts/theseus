@@ -66,6 +66,15 @@ try {
       await open('');
       const outcome = page.locator('a[data-workspace-id="no-peek-1251"]').filter({ visible: true }).first();
       await outcome.waitFor();
+      if (phone) {
+        const standing = outcome.locator('small.standing');
+        await standing.getByText('Worked on', { exact: true }).waitFor();
+        assert.match(await standing.textContent(), /^Worked on at \d{1,2}:\d{2} [AP]M$/);
+        assert.ok(await standing.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= innerWidth;
+        }), 'the status words are visible within the phone viewport');
+      }
       await hover(outcome.locator('.outcome-light'));
       await checked('Outcomes');
 
