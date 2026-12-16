@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeTopicCloseRecord } from '../web/topic-close-storage.mjs';
+import { mergeTopicCloseRecord, openTopicCloseJournal } from '../web/topic-close-storage.mjs';
 import { TopicCloseActions } from '../web/topic-close.mjs';
 import { topicUpdateEnvelope, topicFieldFences } from '../web/topic-state.mjs';
 import { TopicPages, TopicRail } from '../web/topic-navigation.mjs';
 import { closingTopics } from '../web/topic-close-projection.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { journalEnvironment } from './fixtures/item_721_idb.mjs';
 const binding={instanceId:'scratch',actor:'person',authority:{authority_id:'a',authority_epoch:'e'}};
 const original={id:'t',workspace_id:'w',title:'A topic',state:'waiting',waiting_on:['agent'],state_note:'Keep these words',archived:false,version:4,list_position:10};
 const envelope=(args={state:'done',keep_note:true},id='op')=>topicUpdateEnvelope({instance_id:binding.instanceId,authority:binding.authority},original,args,topicFieldFences(original,'archived' in args?'archived':'state'),id);
@@ -146,4 +147,160 @@ test('refusing one of two independently kept acts cannot clear the other pending
  const archive={...row,id:'archive',envelope:envelope({archived:true},'archive')};
  projection.set(row);projection.set(archive);projection.set({...archive,phase:'rejected'});
  assert.deepEqual(projection.project('scratch','w',[original]),[],'Done is still durably pending');
+});
+
+test('late forward failure keeps the confirmed Done or Archive receipt and its Undo deadline', async () => {
+  for (const args of [{ state: 'done', keep_note: true }, { archived: true }]) {
+    const request = envelope(args);
+    const f = setup(req => committed(req, args));
+    await f.actions.act(original, request);
+    const confirmed = f.actions.rows.get('op');
+    const stale = f.journal.saved[0];
+    const merged = await f.journal.put({ ...stale, phase: 'uncertain', error: 'Sign in with a passkey.' });
+    assert.equal(merged.phase, 'committed');
+    assert.deepEqual(merged.receipt, confirmed.receipt);
+    assert.equal(merged.committedAt, confirmed.committedAt);
+    assert.equal(merged.error, null);
+    assert.equal(f.actions.canUndo(merged, confirmed.committedAt + 599_999), true);
+    assert.equal(f.actions.canUndo(merged, confirmed.committedAt + 600_000), false);
+  }
+});
+
+test('a failed forward flight after sync leaves the confirmed or restoring row alone', async () => {
+  for (const restoring of [false, true]) {
+    const reply = gate();
+    const f = setup(() => reply.promise.then(() => { throw Error('Sign in with a passkey.'); }));
+    const flight = f.actions.act(original, envelope());
+    await turns();
+    const forward = f.journal.saved[0];
+    const inverse = envelope({ state: 'waiting', waiting_on: ['agent'] }, 'inverse');
+    const synced = await f.journal.put({
+      ...forward,
+      receipt: committed(forward.envelope),
+      committedAt: Date.now(),
+      undo: restoring ? { id: inverse.operation_id, envelope: inverse, receipt: null } : null,
+      phase: restoring ? 'undo_pending' : 'committed',
+      error: restoring ? 'The Undo connection was lost.' : null,
+    });
+    await f.actions.sync('op');
+    const saved = f.journal.saved.length;
+    reply.resolve();
+    await flight;
+    assert.deepEqual(f.actions.rows.get('op'), synced);
+    assert.equal(f.journal.saved.length, saved, 'a superseded attempt has nothing to write');
+  }
+});
+
+test('a stale forward write cannot replace a genuine pending or rejected Undo error', async () => {
+  let undoNetworkDown = true;
+  const f = setup(request => {
+    if (request.operation_id === 'op') return committed(request);
+    if (undoNetworkDown) throw Error('The Undo connection was lost.');
+    return refused(request);
+  });
+  await f.actions.act(original, envelope());
+  const forward = f.journal.saved[0];
+  await f.actions.undo('op');
+  const pendingUndo = f.actions.rows.get('op');
+  assert.equal(pendingUndo.phase, 'undo_pending');
+  assert.equal(pendingUndo.error, 'The Undo connection was lost.');
+
+  for (const late of [forward, pendingUndo]) {
+    const merged = await f.journal.put({ ...late, phase: 'uncertain', error: 'Sign in with a passkey.' });
+    assert.equal(merged.phase, 'undo_pending');
+    assert.equal(merged.error, 'The Undo connection was lost.');
+  }
+  undoNetworkDown = false;
+  await f.actions.sync('op');
+  await f.actions.drive('op');
+  const rejectedUndo = await f.journal.put({ ...forward, phase: 'uncertain', error: 'Sign in with a passkey.' });
+  assert.equal(rejectedUndo.phase, 'committed');
+  assert.equal(rejectedUndo.undo.receipt.status, 'rejected');
+  assert.equal(rejectedUndo.error, 'The topic changed on another device.');
+});
+
+test('a saved dismissal survives a stale writer and reload, then gives way to a newer Undo error', async () => {
+  const f = setup(request => {
+    if (request.operation_id === 'op') return committed(request);
+    throw Error('The Undo connection was lost.');
+  });
+  await f.actions.act(original, envelope());
+  const confirmed = f.actions.rows.get('op');
+  await f.actions.dismiss('op');
+  const dismissed = f.journal.rows.get('op');
+  await f.journal.put(confirmed);
+  const resumed = new TopicCloseActions({ journal: f.journal, binding, send: f.actions.send });
+  await resumed.load();
+  assert.equal(resumed.rows.get('op').dismissed, true);
+  assert.equal(resumed.canUndo(resumed.rows.get('op')), true);
+  await resumed.undo('op');
+
+  const merged = await f.journal.put(dismissed);
+  assert.equal(merged.dismissed, false);
+  assert.equal(merged.phase, 'undo_pending');
+  assert.equal(merged.error, 'The Undo connection was lost.');
+  assert.deepEqual(merged.receipt, confirmed.receipt);
+});
+
+test('an overlapping foreground refresh leaves a cross-tab dismissal in effect', async () => {
+  const f = setup(refused);
+  await f.actions.act(original, envelope());
+  const pendingScan = gate();
+  const scanStarted = gate();
+  const list = f.journal.list.bind(f.journal);
+  f.journal.list = async (pending, ...args) => {
+    if (pending) {
+      scanStarted.resolve();
+      await pendingScan.promise;
+    }
+    return list(pending, ...args);
+  };
+
+  const refresh = f.actions.load();
+  await scanStarted.promise;
+  await f.journal.put({ ...f.actions.rows.get('op'), dismissed: true });
+  const update = f.actions.sync('op');
+  await turns();
+  pendingScan.resolve();
+  await Promise.all([refresh, update]);
+  assert.equal(f.actions.rows.get('op').dismissed, true);
+});
+
+test('a stale Undo request keeps a dismissed forward rejection hidden', async () => {
+  const f = setup(refused);
+  await f.actions.act(original, envelope());
+  const stale = f.journal.saved[0];
+  await f.actions.dismiss('op');
+  f.actions.rows.set('op', stale);
+
+  await f.actions.undo('op');
+  const kept = f.actions.rows.get('op');
+  assert.equal(kept.phase, 'rejected');
+  assert.equal(kept.dismissed, true);
+  assert.deepEqual(kept.receipt, refused(stale.envelope));
+  assert.equal(kept.error, 'The topic changed on another device.');
+});
+
+test('reading a legacy confirmed notice removes its stale error while preserving Undo', async t => {
+  const { rows } = journalEnvironment(t);
+  const request = envelope();
+  const receipt = committed(request);
+  const scope = JSON.stringify([binding.instanceId, binding.actor]);
+  const key = JSON.stringify([scope, request.operation_id]);
+  const at = Date.now();
+  rows.set(key, {
+    ...binding, format: 1, id: request.operation_id, key, scope, pending: 0,
+    workspaceId: 'w', topic: original, envelope: request, phase: 'committed',
+    at, committedAt: at, undo: null, receipt, error: 'Sign in with a passkey.',
+  });
+
+  const journal = await openTopicCloseJournal(binding);
+  t.after(() => journal.close());
+  const row = await journal.get(request.operation_id);
+  assert.equal(row.error, null);
+  assert.deepEqual(row.receipt, receipt);
+  assert.equal(row.committedAt, at);
+  const actions = new TopicCloseActions({ journal, binding });
+  assert.equal(actions.canUndo(row, at + 599_999), true);
+  assert.equal(rows.get(key).error, 'Sign in with a passkey.', 'reading requires no storage repair write');
 });

@@ -273,6 +273,7 @@ export class StackFeed {
     // sideways scrolls it instead. Native selection handles keep their drag.
     this.cancelSwipe = touchSwipe(list, target => {
       if (scrollsSideways(target, list)) return null;
+      if (this.noticePage) return this.noticeSwipe(target);
       if (this.singleDossierWorkflow?.view.enabled) return this.singleDossierSwipe(target);
       const gesture = this.gestureTarget(target);
       const title = dossierHandle(gesture?.found.section);
@@ -440,7 +441,7 @@ export class StackFeed {
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     const workflow = this.singleDossierWorkflow;
     const preview = workflow?.pendingPreview;
-    if (preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
+    if (!this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
         this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
           activateCenter: section => this.releasePreparedLayout(section) })) {
@@ -464,7 +465,8 @@ export class StackFeed {
     }
     const preparedRoot = this.preparedDossier?.dataset.dossier;
     this.prepareDossierLayout(null);
-    const paint = () => arrangeStacks(this.list, this.shownMessages(), { singleDossierRoot: this.singleDossierRoot, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
+    const paint = () => arrangeStacks(this.list, this.shownMessages(), { singleDossierRoot: this.singleDossierRoot,
+      noticePage: this.noticePage, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
       coordinationCount: (count, news) => this.paintCoordination(count, news),
@@ -898,6 +900,7 @@ export class StackFeed {
   // the reader does next, and what it says lands on the page it left
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
+    this.noticePage?.header.remove();
     this.singleDossierWorkflow?.dispose();
     if (this.dossierKeysFromPage) this.doc.removeEventListener('keydown', this.dossierKeysFromPage);
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
@@ -2558,6 +2561,17 @@ export class StackFeed {
     });
   }
 
+  noticeSwipe(target, desktop = false) {
+    const page = this.noticePage;
+    if (!target?.closest('.notices-page-heading, [data-notice-card]') ||
+        target.closest('a, button, input, textarea, select, [contenteditable]') ||
+        this.doc.getSelection()?.isCollapsed === false) return null;
+    const current = () => !this.gone && this.noticePage === page && !page.busy && !writing(this.doc.activeElement);
+    if (!current()) return null;
+    return oneDossierSwipe(this.list, { current, desktop, capture: () => null,
+      putAway: ({ archived }) => page.putAway(archived) });
+  }
+
   departSingleDossier(section) {
     const departure = this.archiveShelf()?.departing(section, { dock: true, viewport: true });
     if (departure) {
@@ -2579,6 +2593,11 @@ export class StackFeed {
 
   // A wheel gesture can fold the feed card where it began.
   wheeled(event) {
+    if (this.noticePage) {
+      wheelSwipe(this.list, event, target => scrollsSideways(target, this.list) ? null : this.noticeSwipe(target, true),
+        across => across < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true });
+      return;
+    }
     if (this.singleDossierWorkflow?.view.enabled) {
       // In the center the gesture commits at its threshold. Wheel momentum
       // remains consumed by wheelSwipe after the next dossier replaces it.
@@ -2625,6 +2644,12 @@ export class StackFeed {
     const extend = event.key === 'ArrowDown' && event.shiftKey && !event.metaKey && !event.altKey &&
       !event.ctrlKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
     const action = keyAction(event);
+    if (this.noticePage && action === 'open' && at?.closest('.notices-page-heading, [data-notice-card]') &&
+        !this.doc.querySelector('dialog[open]')) {
+      event.preventDefault();
+      if (!event.repeat) this.noticePage.putAway(false);
+      return;
+    }
     const done = action === 'open-all';
     if ((!trash && !extend && !done && !FEED_ACTIONS.includes(action)) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     if (!at || !this.list.contains(at)) return;

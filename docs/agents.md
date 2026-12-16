@@ -10,7 +10,14 @@ topic, acknowledge, and wait for the next change without polling.
 
 One act that carries its content, for a topic that already exists.
 
-- `target`: `{topic_id}`. `expected`: `{}` beyond the captured authority.
+- `target` names the `topic_id`. The pencil can set `expected.open_destination`
+  to `"topic"` or `"conversation"` for a new public dossier. Core checks the
+  selected destination in the posting transaction and refuses if it has
+  closed or the Conversation has lost its coordinator. Core also checks that
+  prose mentions resolve within the recipients shown by the pencil. The
+  matching `expected.pencil_draft` carries the saved draft's `id`,
+  `generation` and `revision`. A committed post advances that draft in
+  the same transaction and returns its empty successor as `next_draft`.
 - `args`: `{body, attachments, addressees, intent, reply_to, quotes}`. `body`
   is required. The others are optional and default to empty or absent, except
   that a message naming addressees says whether it asks or tells them:

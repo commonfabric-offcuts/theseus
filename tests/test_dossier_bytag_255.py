@@ -91,7 +91,7 @@ class NarrowedDossiersCase(ReaderCase):
         self.assertEqual(self.narrowed(ARCHIVE)["items"], [])
         self.assertEqual([row["root_id"] for row in self.narrowed(OPEN)["items"]], [archived])
 
-    def test_conversation_has_no_open_section_but_can_show_archived_matches(self):
+    def test_conversation_shows_tagged_open_and_archived_dossiers(self):
         topic = self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
         open_item = self.post("A Conversation item", topic=topic)
         archived = self.post("An archived Conversation item", topic=topic)
@@ -99,7 +99,8 @@ class NarrowedDossiersCase(ReaderCase):
         self.tag(archived)
         self.aside(archived)
         opened = self.narrowed(OPEN, topic=topic)
-        self.assertEqual((opened["items"], opened["next_cursor"]), ([], None))
+        self.assertEqual([row["root_id"] for row in opened["items"]], [open_item])
+        self.assertIsNone(opened["next_cursor"])
         self.assertEqual([row["message_id"] for row in self.narrowed(ARCHIVE, topic=topic)["items"]], [archived])
 
     def test_reads_use_one_human_reader_topic_and_section_cursor(self):

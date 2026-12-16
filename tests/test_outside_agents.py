@@ -149,6 +149,7 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
 
     def test_http_scopes_reads_and_posts_and_replays_exact_writes(self):
         _, listener, key = self.external_fixture()
+        conversation_id = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
         status, receipt, _ = self.call(listener, key, "binding")
         self.assertEqual(status, 200)
         self.assertEqual(set(receipt["result"]["binding"]),
@@ -157,6 +158,10 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
         self.assertEqual(status, 200, receipt)
         for name, args in (
                 ("topic_messages", {"topic_id": "another-topic"}),
+                ("conversation", {"workspace_id": "w1"}),
+                ("topic_opening", {"topic_id": conversation_id}),
+                ("topic_dossiers", {"topic_id": conversation_id}),
+                ("topic_open_dossiers", {"topic_id": conversation_id}),
                 ("actors", {}), ("health", {}), ("releases", {}), ("tools", {}),
                 ("outside_agent", {"agent_id": "morgan-agent"})):
             with self.subTest(name=name, args=args):

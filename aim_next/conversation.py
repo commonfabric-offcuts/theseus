@@ -247,6 +247,12 @@ def _reply_words_preview(whole, cut, basis):
     return {"tail": body[visible:], "partial": len(body) < len(words)}
 
 
+def _topic_display_title(db, topic):
+    if topic["kind"] == "conversation":
+        return db.execute("SELECT title FROM workspaces WHERE id=?", (topic["workspace_id"],)).fetchone()[0]
+    return topic["title"]
+
+
 class Conversation:
     def _topic(self, db, actor, topic_id, manage=False):
         _identifier(topic_id, "topic_id")
@@ -462,7 +468,8 @@ class Conversation:
 
     def _command_message_post(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"topic_id"} or "body" not in args or set(args) - POST_FIELDS:
+        fields = POST_FIELDS | {"mention_exclusions"} if "pencil_draft" in envelope["expected"] else POST_FIELDS
+        if set(target) != {"topic_id"} or "body" not in args or set(args) - fields:
             raise Refusal("INVALID_ARGUMENT", "A post names one topic and carries its body, and optionally attachments, addressees, intent, reply_to, quotes and whisper")
         if "cover_check" in args and not isinstance(args["cover_check"], dict):
             raise Refusal("INVALID_ARGUMENT", "cover_check is an object")
@@ -482,6 +489,22 @@ class Conversation:
         if snapshot.get("reply_to") is not None:
             _identifier(snapshot["reply_to"], "reply_to")
         topic_id = _identifier(target["topic_id"], "topic_id")
+        expected = envelope["expected"]
+        pencil_draft = None
+        if "open_destination" in expected or "pencil_draft" in expected:
+            destination_kind = expected.get("open_destination")
+            if (destination_kind is None or "pencil_draft" not in expected or snapshot.get("reply_to")
+                    or whispers.whispering(snapshot)):
+                raise Refusal("INVALID_ARGUMENT", "An open destination is for a new public dossier")
+            destination = self._topic(db, actor, topic_id)
+            self._refuse_if_closed(db, actor, destination["workspace_id"])
+            if (destination["archived"] or destination["replaced_by"] or destination["kind"] != destination_kind
+                    or (destination_kind == "conversation" and destination["coordinator_id"] is None)):
+                raise Refusal("DESTINATION_UNAVAILABLE", "This destination is unavailable. Your draft is kept.")
+            pencil_draft = self._pencil_post_draft(db, actor, expected["pencil_draft"], destination, snapshot)
+            if addressing.addressed(db, topic_id, actor, snapshot) != snapshot["addressees"]:
+                raise Refusal("DESTINATION_AUDIENCE_CHANGED",
+                              "The selected destination has different people named in the writing. Your draft is kept.")
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
         deferred_superseded = [] if blocks is not None else None
         deferred_reopened = [] if blocks is not None else None
@@ -516,6 +539,11 @@ class Conversation:
                 result["warnings"] = [*result.get("warnings", []), *notes]
         if confirmation is not None:
             result = dict(result, no_decision=confirmation)
+        if pencil_draft is not None:
+            row, ref = pencil_draft
+            next_draft = self._clear_draft(db, actor, row, ref)
+            result["next_draft"] = next_draft
+            affected.append({"kind": "draft", "id": next_draft["id"], "version": next_draft["revision"]})
         return result, affected
 
     def _command_message_design(self, db, actor, envelope):
@@ -1226,7 +1254,7 @@ class Conversation:
 
     def _view_reply_destination(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
-        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": topic["title"],
+        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, topic),
                 "archived": bool(topic["archived"])}}
 
     def _view_topic(self, db, actor, args):
@@ -1268,6 +1296,8 @@ class Conversation:
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
+        if topic["kind"] == "conversation":
+            topic["outcome_title"] = _topic_display_title(db, topic)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
         target = None if self._outside_access is not None else self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
@@ -1300,10 +1330,7 @@ class Conversation:
 
     def _view_topic_opening(self, db, actor, args):
         header = self._view_topic(db, actor, args)
-        topic = header["topic"]
-        if topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "Opening snapshots require a canonical topic")
-        topic_id = topic["id"]
+        topic_id = header["topic"]["id"]
         answer = {
             "instance_id": self.instance_id,
             "topic_id": topic_id,
@@ -1409,21 +1436,21 @@ class Conversation:
         return self._open_dossier_page(db, actor, topic, args)
 
     def _open_dossier_page(self, db, actor, topic, args, *, tag=None):
-        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, open_list_items, page_roots
+        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, notice_read_counts, open_list_items, page_roots
 
         limit = min(OPEN_LIST_SIZE, _page_size(args))
         before = cursor_key(args.get("cursor"))
+        notice_summary = [] if before is None and args.get("include_notices") and not args.get("one_dossier") else None
         context = {}
-        if tag is not None and topic["kind"] == "conversation":
-            roots, counts = [], {"open": 0, "archived": 0}
-        else:
-            roots, counts, _ = page_roots(db, actor, topic, limit, before,
-                                         include_kept=True, context=context, tag=tag, binding=self.binding)
-        stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots and topic["kind"] == "topic" else None
-        question_counts = {} if args.get("one_dossier") and topic["kind"] == "topic" else None
+        roots, counts, _ = page_roots(db, actor, topic, limit, before,
+                                     include_kept=True, context=context, tag=tag, binding=self.binding,
+                                     collect_open=notice_summary)
+        stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
+        question_counts = {} if args.get("one_dossier") else None
         waits = self._dossier_wait_kinds(db, actor, topic["id"], question_counts) if roots else {}
         items = open_list_items(db, actor, topic, roots[:limit], waits,
-                                include_placement=topic["kind"] == "topic", newest_unread=question_counts is not None, stars=stars)
+                                include_placement=True, include_notices=args.get("include_notices", False),
+                                newest_unread=question_counts is not None, stars=stars)
         if question_counts is not None:
             visible = [item for item in items if "placement" in item]
             writing = [{"id": item["root_id"]} for item in visible]
@@ -1433,8 +1460,15 @@ class Conversation:
                 if item["root_id"] in question_counts:
                     item["wait_counts"]["questions"] = question_counts[item["root_id"]]
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
-        return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
-                "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
+        result = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
+                  "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
+        if notice_summary is not None:
+            if len(roots) > limit:
+                result.update(notice_read_counts(db, actor, topic["id"], notice_summary, waits))
+            else:
+                visible_notices = [row for row in items if "notice" in row]
+                result.update(notice_count=len(visible_notices), notice_unread=sum(row["unread"] for row in visible_notices))
+        return result
 
     def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None,
                              dossier_layouts=None, opening_budget=None):
@@ -1657,7 +1691,7 @@ class Conversation:
                 if item["id"] in extras:
                     item["dossier_layout_extra"] = True
             dossier_exchanges.add_feed_fields(self, db, actor, topic, items, dossier_layouts)
-        elif (dossier_preview_ids is None and topic["kind"] == "topic" and dossier is None and
+        elif (dossier_preview_ids is None and dossier is None and
               (not backwards or args.get("message_ids") is not None) and self._actor_kind(db, actor) == "human"):
             dossier_exchanges.add_feed_fields(self, db, actor, topic, items)
         from .edit_placement import edit_placement_fields
@@ -1669,7 +1703,8 @@ class Conversation:
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
-            answer.update(topic_id=topic["id"], topic_title=topic["title"], newest_seq=_seen_seq(db, actor, topic["id"]))
+            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, topic),
+                          newest_seq=_seen_seq(db, actor, topic["id"]))
         # The early body bound cannot account for reaction, removal, reading,
         # private-writing and act fields added afterward. Bound the final plain
         # envelope too, dropping only the far end of this traversal. Markers

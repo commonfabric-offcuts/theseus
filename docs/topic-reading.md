@@ -648,7 +648,7 @@ without shifting the reader's current position.
 
 ## Opening a topic by dossier
 
-`topic_opening {topic_id}` opens a canonical topic in one authenticated
+`topic_opening {topic_id}` opens a topic or outcome Conversation in one authenticated
 snapshot. `header` is the ordinary topic view, `feed` is its first dossier
 page, and `topic_changes` and `actor_changes` are the two cursorless changes
 views at that snapshot. The result includes the instance and topic id. Both
@@ -658,8 +658,8 @@ visibility, exposure and removal checks as the separate reads.
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
 submissions, or null when it cannot fit. The complete projection has one
 128 KiB JSON limit. If the required views cannot fit, Core refuses the combined
-read and the browser uses the separate reads. Conversation topics and links
-that first resolve a message or Notebook page retain their own opening paths.
+read and the browser uses the separate reads. Links that first resolve a
+message or Notebook page retain their own opening paths.
 
 `topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
 dossier order, starting with their highest-ranked dossiers. A cursor is the
@@ -738,12 +738,20 @@ when the topic or the choice itself refreshes. An omitted
 array leaves the projection pending for a delayed count refresh and preserves
 a complete array already read at the same commit.
 
-`topic_open_dossiers {topic_id, cursor?, limit?}` pages both the feed roots
+`topic_open_dossiers {topic_id, cursor?, limit?, include_notices?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
+With `include_notices: true`, an open public agent post that makes no ask
+and is the only visible message in its dossier carries
+`notice: {seq, aside_revision}`. This includes Theseus's runner notices.
+The sequence is the opening's, so a client can order notices by when they
+were posted and archive through the same message it showed.
+The first page in the ordinary feed also returns `notice_count` and
+`notice_unread` for the whole Dock. The feed uses these counts with the
+first 40 rows. Opening Notices loads the remaining Dock pages when needed.
 For an unnamed, wordless picture opening, `title_from` carries the sender
 identity and label, `sent_ms`, and the picture count. The client formats the
 timestamp in the reader's time zone. A wordless file uses its filename as

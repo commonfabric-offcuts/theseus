@@ -44,11 +44,16 @@ try {
     await page.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
     const frame = page.locator('.wiki-page-frame');
     assert.ok(!reads.includes('knowledge_page_note_mentions'));
+    if (width === 390) await frame.getByRole('button', { name: /^Contents · 6/ }).tap();
     await frame.getByRole('link', { name: seed.project_name + ' New ✓ done' }).click();
     await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
     const editor = frame.locator('.wiki-notes-editor');
-    const cards = () => editor.getByRole('button', { name: 'Cards', exact: true }).click();
-    const text = () => editor.getByRole('button', { name: 'Text', exact: true }).click();
+    const view = async mode => {
+      await editor.getByRole('button', { name: 'This page', exact: true }).click();
+      await page.locator('[data-notebook-action="' + mode + '"]').click();
+    };
+    const cards = () => view('cards');
+    const text = () => view('text');
     const writing = editor.getByLabel('Notebook writing', { exact: true });
     await editor.locator('.deck-opening').getByText('The survey ends here.').waitFor();
     const watcher = width === 1280 ? await browser.newPage() : null;

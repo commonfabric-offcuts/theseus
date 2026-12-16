@@ -54,8 +54,9 @@ export class DeckPage {
   // read(name, args): a view's answer. send(kind, target, args, expected, operation_id): a command's receipt.
   // header: the page's {eyebrow, title, description}. place(scope): {href, title} of the topic or outcome the page is in.
   // askIn(scope): where a card's ask goes, {topicId, agents}, or null when there is nowhere.
-  // shortKeys: the lines of keys in their short form, the long form their tooltip.
-  constructor({ host, header, item, read, send, place, askIn, shortKeys = false, interactiveHTML = false, doc = globalThis.document, idSuffix = '' }) {
+  // shortKeys: show the short form. keyTooltips: expose the long form on hover.
+  constructor({ host, header, item, read, send, place, askIn, shortKeys = false, keyTooltips = shortKeys,
+    interactiveHTML = false, doc = globalThis.document, idSuffix = '' }) {
     Object.assign(this, { host, header, item, read, send, place, askIn, doc, interactiveHTML });
     // The listeners on the document go with the page when it closes (close()).
     this.listening = new AbortController();
@@ -92,7 +93,7 @@ export class DeckPage {
     this.keys = this.node('p', 'deck-keys muted');
     this.keyLines = [KEYS, WRITING_KEYS, ASKING_KEYS].map((words, i) => {
       const line = this.node('span', '', shortKeys ? SHORT_KEYS[i] : words);
-      if (shortKeys) line.title = words;
+      if (keyTooltips) line.title = words;
       return line;
     });
     this.keys.append(...this.keyLines);
