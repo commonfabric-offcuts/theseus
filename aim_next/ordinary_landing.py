@@ -86,14 +86,14 @@ def _build_actor(db, workspace):
     return None
 
 
-def _audit_verdict(db, piece, members, freeze, carry, authors, approval, *, visible_at=None):
+def _audit_verdict(db, piece, members, freeze, carry, authors, approval, *, visible_at=None, exact_head=None):
     if not authors:
         return None
     review = db.execute("SELECT round FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
                         (approval["seq"], piece["id"])).fetchone()
     if review is None:
         return None
-    heads = {freeze["head_commit"], carry}
+    heads = {exact_head} if exact_head is not None else {freeze["head_commit"], carry}
     wanted = set(members)
     found = {}
     for row in audit_messages(db, piece["topic_id"], authors, freeze["at_ms"]):
@@ -118,6 +118,21 @@ def _audit_verdict(db, piece, members, freeze, carry, authors, approval, *, visi
     if len(found) != len(members) or len({head for _, _, head in found.values()}) != 1:
         return None
     return "ship", [dict(found[number][1], item=number) for number in members]
+
+
+def _separate_carry_audits(db, piece, members, freeze, carry, authors, approval):
+    frozen = freeze["head_commit"]
+    if len(members) != 1 or frozen == carry:
+        return {}
+    checks = {}
+    visible_at = _now_ms()
+    for label, head in (("frozen_audit", frozen), ("carry_audit", carry)):
+        verdict = _audit_verdict(db, piece, members, freeze, carry, authors, approval,
+                                 visible_at=visible_at, exact_head=head)
+        if verdict is None or verdict[0] != "ship":
+            return {}
+        checks[label] = verdict[1]
+    return checks
 
 
 def landing_live_base(db, cache):
@@ -179,15 +194,16 @@ def _ordinary_member_state(store, db, workspace, piece, freeze, reading, members
     if verdict != "ship" or stage["stage_id"] != "wait":
         return None
     offer = {"item": item, "head": carry, "base": reading["base_commit"], "recipient": recipient}
+    separate = _separate_carry_audits(db, piece, members, freeze, carry, authors, observation["approval"])
     if not require_comparison:
-        return dict(offer, status="batch_ready", audit=audit)
+        return dict(offer, status="batch_ready", audit=audit, **separate)
     identity = [piece["id"], offer]
     if len(members) == 2:
         offer["items"] = members
         identity.append(audit)
     key = OFFER_KEY + hashlib.sha256(_json(identity).encode()).hexdigest()
     sent = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
-    return dict(offer, status="ready", key=key, audit=audit, message_id=sent[0] if sent else None)
+    return dict(offer, status="ready", key=key, audit=audit, message_id=sent[0] if sent else None, **separate)
 
 
 def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *, comparison_at_ms=None):

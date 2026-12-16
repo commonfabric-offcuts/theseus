@@ -17,6 +17,7 @@ from aim_next import web_build
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'landing'))
 import verify_published_release as verification  # noqa: E402
+from release_group import verify_compared_carry  # noqa: E402
 
 
 class VerifyPublishedRelease(unittest.TestCase):
@@ -170,7 +171,7 @@ class VerifyPublishedRelease(unittest.TestCase):
         with self.assertRaisesRegex(verification.Refused, 'carry for item 499 differs'):
             self.verify(folder)
 
-    def test_group_conflict_needs_approval_of_the_recorded_carry(self):
+    def resolved_group(self):
         css = self.live / 'web' / 'aim.css'
         self.git('checkout', '-qb', 'frozen', self.base)
         css.write_text('p {color: green;}\n')
@@ -187,16 +188,20 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.git('checkout', '--detach', '-q', carry)
         self.git('merge', '-q', '--no-ff', '-m', 'Group both carries', second)
         source, tree = self.git('rev-parse', 'HEAD'), self.git('rev-parse', 'HEAD^{tree}')
+        spec = {'base': base, 'source': source, 'tree': tree, 'source_piece_ids': ['a', 'b'], 'wt': str(self.live)}
+        return spec, frozen, carry, second
+
+    def test_group_conflict_needs_approval_of_the_recorded_carry(self):
+        spec, frozen, carry, second = self.resolved_group()
         review_id = 'm-carry-review'
         rows = [{'item': 498, 'approved_head': frozen, 'review': review_id},
                 {'item': 499, 'approved_head': second, 'review': 'm-guide-review'}]
         sources = [{'number': 498, 'frozen_head': frozen, 'carry': carry,
                     'audit': {'message_id': review_id, 'revision': 2}},
                    {'number': 499, 'frozen_head': second, 'carry': second}]
-        spec = {'base': base, 'source': source, 'tree': tree, 'source_piece_ids': ['a', 'b']}
-        record = {'measurements': {'train': {'kind': 'ordinary', 'group_head': source, 'items': rows}}}
-        comparison = {'status': 'passed', 'base_commit': base, 'candidate_commit': source,
-                      'tree': tree, 'sources': sources}
+        record = {'measurements': {'train': {'kind': 'ordinary', 'group_head': spec['source'], 'items': rows}}}
+        comparison = {'status': 'passed', 'base_commit': spec['base'], 'candidate_commit': spec['source'],
+                      'tree': spec['tree'], 'sources': sources}
         digest = hashlib.sha256(verification._json_bytes(comparison)).hexdigest()
         packet = {'comparison': comparison, 'offer': {'comparison_sha256': digest}}
         self.write(self.work / 'GROUP-PREMERGE.json', packet)
@@ -220,6 +225,100 @@ class VerifyPublishedRelease(unittest.TestCase):
         review['body'] = f'(codex) ship — item 498, round 1 at {frozen}\n'
         with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
             verification.check_approved_tree(self.live, self.work, spec, rows, frozen, recorded_review, record)
+
+    def reviewed_group_packet(self, spec, frozen, carry, second):
+        original = {'message_id': 'm-original-audit', 'revision': 1}
+        approval = {'message_id': 'm-resolution-audit', 'revision': 2}
+        rows = [{'item': 498, 'approved_head': frozen, 'review': original['message_id']},
+                {'item': 499, 'approved_head': second, 'review': 'm-guide-review'}]
+        sources = [{'number': 498, 'piece_id': 'a', 'frozen_head': frozen, 'carry': carry, 'base': spec['base'],
+                    'audit': original},
+                   {'number': 499, 'frozen_head': second, 'carry': second, 'base': spec['base']}]
+        comparison = {'status': 'passed', 'base_commit': spec['base'], 'candidate_commit': spec['source'],
+                      'tree': spec['tree'], 'sources': sources}
+        proof = dict(approval, item=498, carry=carry, base=spec['base'], tree=self.git('rev-parse', carry + '^{tree}'))
+        return rows, comparison, proof
+
+    def seal_comparison(self, comparison):
+        digest = hashlib.sha256(verification._json_bytes(comparison)).hexdigest()
+        self.write(self.work / 'GROUP-PREMERGE.json', {'comparison': comparison, 'offer': {'comparison_sha256': digest}})
+
+    def test_premerge_requires_the_separate_audit_and_its_exact_binding(self):
+        spec, frozen, carry, second = self.resolved_group()
+        _, comparison, proof = self.reviewed_group_packet(spec, frozen, carry, second)
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            verify_compared_carry(spec, comparison)
+        comparison['sources'][0]['carry_audit'] = {'message_id': proof['message_id'], 'revision': proof['revision']}
+        with self.assertRaisesRegex(verification.Refused, 'sealed group comparison'):
+            verify_compared_carry(spec, comparison)
+        comparison['carry_audits'] = [proof]
+        verify_compared_carry(spec, comparison)
+        for field, wrong in (('carry', second), ('base', self.base),
+                             ('tree', spec['tree']), ('revision', proof['revision'] + 1)):
+            with self.subTest(field=field):
+                comparison['carry_audits'] = [dict(proof, **{field: wrong})]
+                with self.assertRaisesRegex(verification.Refused, 'sealed group comparison'):
+                    verify_compared_carry(spec, comparison)
+
+    def test_publication_reads_the_separate_carry_verdict_from_the_train(self):
+        spec, frozen, carry, second = self.resolved_group()
+        rows, comparison, proof = self.reviewed_group_packet(spec, frozen, carry, second)
+        comparison['sources'][0]['carry_audit'] = {'message_id': proof['message_id'], 'revision': proof['revision']}
+        comparison['carry_audits'] = [proof]
+        self.seal_comparison(comparison)
+        train = {'kind': 'ordinary', 'group_head': spec['source'], 'items': rows, 'carry_audits': [proof]}
+        record = {'measurements': {'train': train}}
+        reviewer = Mock()
+        reviewer.view.return_value = {'revision': 2, 'author_kind': 'agent',
+                                      'body': f'(codex) ship — item 498, round 1 at {carry}'}
+        verified = verification.check_approved_tree(self.live, self.work, spec, rows, frozen, reviewer, record)
+        self.assertEqual(verified['carry_audits'], [proof])
+        reviewer.view.assert_called_once_with('source', {'source_ref': {'kind': 'message', 'id': proof['message_id']}})
+        train.pop('carry_audits')
+        with self.assertRaisesRegex(verification.Refused, 'train and group comparison disagree'):
+            verification.check_approved_tree(self.live, self.work, spec, rows, frozen, reviewer, record)
+        train['carry_audits'] = [proof]
+        reviewer.view.return_value['revision'] = 3
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            verification.check_approved_tree(self.live, self.work, spec, rows, frozen, reviewer, record)
+
+    def test_recovery_keeps_the_original_receipts_and_requires_a_bound_public_recheck(self):
+        spec, frozen, carry, second = self.resolved_group()
+        rows, comparison, proof = self.reviewed_group_packet(spec, frozen, carry, second)
+        self.seal_comparison(comparison)
+        train = {'kind': 'ordinary', 'group_head': spec['source'], 'items': rows}
+        train_path = self.work / 'TRAIN.json'
+        packet_path = self.work / 'GROUP-PREMERGE.json'
+        self.write(train_path, train)
+        originals = {path: path.read_bytes() for path in (train_path, packet_path)}
+        record = {'release': 9, 'commit': 'c' * 40, 'measurements': {'train': train}}
+        recovery = {'release': record['release'], 'commit': record['commit'], 'carry_audits': [proof],
+                    'train_sha256': hashlib.sha256(originals[train_path]).hexdigest(),
+                    'premerge_sha256': hashlib.sha256(originals[packet_path]).hexdigest()}
+        self.write(self.work / 'CARRY-AUDIT-RECOVERY.json', recovery)
+        line = 'Publication recovery 9 %s %s %s' % (record['commit'], recovery['premerge_sha256'], recovery['train_sha256'])
+        public = {'author_kind': 'agent', 'author': 'audit', 'topic_id': 't-build'}
+        original = dict(public, revision=1, body=f'(codex) ship — item 498, round 1 at {frozen}')
+        resolution = dict(public, revision=2, body=f'(codex) ship — item 498, round 1 at {carry}\n\n{line}')
+        reviewer = Mock(settings={'workspace': 'work'}, binding={'actor_id': 'landing'})
+
+        def read(name, args):
+            if name == 'role_stations':
+                return {'holders': [{'actor_id': 'audit'}], 'stations': {'audit': [0]}}
+            if name == 'pipeline_clock':
+                return {'record': {'lane': 'builder'}}
+            if name == 'pipeline_landing_path':
+                return {'freeze': {'by': 'builder', 'head_commit': frozen}}
+            return original if args['source_ref']['id'] == rows[0]['review'] else resolution
+
+        reviewer.view.side_effect = read
+        result = verification.check_approved_tree(self.live, self.work, spec, rows, frozen, reviewer, record)
+        self.assertEqual(result['carry_audit_recovery'], recovery)
+        for path, raw in originals.items():
+            self.assertEqual(path.read_bytes(), raw)
+        resolution['body'] = f'(codex) ship — item 498, round 1 at {carry}'
+        with self.assertRaisesRegex(verification.Refused, 'independent current Audit for publication recovery'):
+            verification.check_approved_tree(self.live, self.work, spec, rows, frozen, reviewer, record)
 
     def test_historical_retry_uses_the_original_runner_receipt(self):
         folder = self.source()

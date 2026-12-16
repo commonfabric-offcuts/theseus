@@ -238,6 +238,30 @@ class DeployGroup(TrainCase):
                                  [[482], [481], [481, 482]])
         self.assertEqual(self.git(self.live, "rev-parse", "HEAD"), self.L)
 
+    def test_group_train_retains_a_separate_carry_audit_and_checks_its_git_objects(self):
+        _, train = self.group(("Pipeline: 481", "Pipeline: 482"), "Pipeline: 481, 482")
+        original_group = self.pull["head"]["sha"]
+        frozen, second = (item["approved_head"] for item in json.loads(train.read_text())["items"])
+        carry_tree = self.tree(frozen)
+        carry = self.git(self.work, "commit-tree", carry_tree, "-p", frozen, "-p", self.L,
+                         "-m", "Reviewed resolution")
+        tree = self.tree(original_group)
+        group = self.git(self.work, "commit-tree", tree, "-p", carry, "-p", second, "-m", "Selected group")
+        merge = self.git(self.work, "commit-tree", tree, "-p", self.L, "-p", group,
+                         "-m", "Merge approved group\n\nPipeline: 481, 482")
+        self.git(self.work, "push", "-q", "--force", "origin", f"{merge}:refs/heads/{BRANCH}")
+        self.git(self.live, "fetch", "-q", "origin")
+        self.pull = pulled(merge, BRANCH, group)
+        proof = {"item": 481, "carry": carry, "base": self.L, "tree": carry_tree,
+                 "message_id": "m-carry-review", "revision": 2}
+        wrong = self.train(merge, [frozen, second], ordinary_group=True, carry_audits=[dict(proof, tree=tree)])
+        self.refused_train(wrong, merge, self.hub(), "names different Git objects")
+        exact = self.train(merge, [frozen, second], ordinary_group=True, carry_audits=[proof])
+        self.trained(self.host(), exact, merge, self.hub())
+        stored = self.evidence_of("02-release")["record"]["measurements"]["train"]
+        self.assertEqual(stored["carry_audits"], [proof])
+        self.assertEqual(stored["items"][0]["review"], "m-review-0")
+
     def test_group_refuses_missing_extra_or_inconsistent_claims_before_stopping(self):
         for claims, trailer, refusal in (
             (("Pipeline: 481", "Docs"), "Pipeline: 481, 482", "missing approved items [482]"),

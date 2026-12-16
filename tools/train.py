@@ -95,6 +95,25 @@ def _words(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def carry_audit_rows(rows, items):
+    """Read the ordered subset of group items with a separate carry verdict."""
+    if not isinstance(rows, list) or not rows:
+        raise Refused("carry_audits lists the manually resolved group members")
+    keys = {"item", "carry", "base", "tree", "message_id", "revision"}
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != keys or not _number(row["item"])
+                or not all(_sha(row[key]) for key in ("carry", "base", "tree"))
+                or not _words(row["message_id"]) or not _number(row["revision"])):
+            raise Refused("Each carry Audit binds an item, carry, base, tree, and verdict message revision")
+    numbers = [row["item"] for row in rows]
+    if numbers != [item["item"] for item in items if item["item"] in numbers]:
+        raise Refused("Carry Audit verdicts name distinct members in group order")
+    source_reviews = {item["item"]: item["review"] for item in items}
+    if any(row["message_id"] == source_reviews[row["item"]] for row in rows):
+        raise Refused("The frozen source and its exact carry need separate Audit verdicts")
+    return rows
+
+
 def load(path):
     """The train file, or Refused naming what is wrong with it."""
     if not Path(path).is_absolute():
@@ -105,7 +124,7 @@ def load(path):
         raise Refused("no readable train at %s: %s" % (path, error))
     if not isinstance(train, dict) or set(train) not in (
             set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}, set(KEYS) | {"lookahead"},
-            set(KEYS) | {"ordinary_group"}):
+            set(KEYS) | {"ordinary_group"}, set(KEYS) | {"ordinary_group", "carry_audits"}):
         raise Refused("the train is a JSON object with exactly %s, optionally base_move, scoped, lookahead or ordinary_group "
                       "(mutually exclusive)" % ", ".join(KEYS))
     if not _number(train["pr"]):
@@ -128,6 +147,8 @@ def load(path):
                                       or len({item["item"] for item in items}) != len(items)):
         raise Refused("ordinary_group is true for 2 to %d distinct approved ordinary items in group order"
                       % MAX_ORDINARY_GROUP_ITEMS)
+    if "carry_audits" in train:
+        carry_audit_rows(train["carry_audits"], items)
     if train["hosted_run"] is not None and not _number(train["hosted_run"]):
         raise Refused("hosted_run is the merged head's run id, or null until GitHub lists it, not %r" % (train["hosted_run"],))
     judgment = train["judgment"]
@@ -309,6 +330,13 @@ def judge(path, sha, live, release_branch, repository, git, github):
                               or not all(_contains(git, live, carry, "group carry descends from live")
                                          for carry in carries)):
             raise Refused("an ordinary group merge must join the live predecessor and the unchanged pull request tree")
+        base = parents_of(git, merge)[0]
+        audits = {row["item"]: row for row in train.get("carry_audits", ())}
+        for item, carry in zip(train["items"], carries):
+            audit = audits.get(item["item"])
+            if audit and ((audit["carry"], audit["base"], audit["tree"]) != (carry, base, tree_of(git, carry))
+                          or parents_of(git, carry) != [item["approved_head"], base]):
+                raise Refused("The train's carry Audit for item %d names different Git objects" % item["item"])
     hosted = None
     if train["hosted_run"] is not None:
         hosted = listed(github, repository, "run", train["hosted_run"])
@@ -364,6 +392,8 @@ def judge(path, sha, live, release_branch, repository, git, github):
     if train.get("ordinary_group"):
         result["group_head"] = group_head
         result["group_carries"] = carries
+        if "carry_audits" in train:
+            result["carry_audits"] = train["carry_audits"]
     return result
 
 
