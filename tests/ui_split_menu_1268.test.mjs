@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { TopicViews } from '../web/topic-views.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 
 for (const phone of [false, true]) test(`1268 header and reply menu reach unloaded/folded joins; phone=${phone}`, () => {
@@ -61,6 +62,43 @@ for (const phone of [false, true]) test(`1282 Split back out… follows joined s
   assert.ok(!keys().includes('split'));
   assert.ok(f.feed.menuItems(f.messages.get('source'), { phone }).first.some(item => item.key === 'split'));
   assert.deepEqual(f.reads, [], 'opening the menu does not search topic history');
+});
+
+test('1282 a removal before the first floating page finds the other off-page join once', async () => {
+  const f = fixture(), invalidations = [];
+  const views = new TopicViews({ instanceId: 'instance', topicId: 'topic', window: () => ({ pins: ['destination'] }),
+    invalidate: (...args) => invalidations.push([...args, views.messages.size]) });
+  const options = { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, draw: false,
+    windowEpoch: views.windowEpoch, windowReadStart: views.windowKnowledge };
+  const pending = { instance_id: 'instance', next_cursor: 10, relevant_versions: { topic: 1 },
+    items: Array.from({ length: 30 }, (_, i) => ({
+      id: i ? 'r' + i : 'destination', seq: i ? i + 10 : 1, reply_to: i ? 'destination' : null,
+      body: 'Words', topic_id: 'topic', author_id: 'reader', acts: {}, stack_position: f.position,
+    })) };
+  views.learnRemoval('source', { kind: 'retracted' });
+  assert.equal(views.messagesPage(structuredClone(pending), { ...options, windowEpoch: -1 }), false);
+  assert.deepEqual(invalidations, [], 'no loaded source or admitted page yet');
+  assert.equal(views.messagesPage(structuredClone(pending), options), true);
+  assert.deepEqual(invalidations, [['acts', 0, true, 30]], 'one refresh after all rows land');
+  const picker = () => {
+    for (const item of f.messages.values()) item.stack_position = views.messages.get('destination').stack_position;
+    f.add([]);
+    return f.feed.menuItems(f.messages.get('destination')).first.some(item => item.key === 'split-sources');
+  };
+  assert.equal(picker(), false, 'the removed join cannot offer a split');
+  await views.readPositions(async (name, { message_ids }) => {
+    assert.equal(name, 'stack_positions');
+    assert.equal(message_ids.length, 30);
+    assert.ok(!message_ids.includes('source') && !message_ids.includes('second'));
+    return { instance_id: 'instance', topic_id: 'topic', items: message_ids.map(message_id => ({
+      message_id, stack_position: { ...f.position, joined_source_id: 'second' },
+    })) };
+  });
+  assert.equal(picker(), true);
+  assert.equal(views.messagesPage(pending, options), true);
+  assert.equal(picker(), true, 'a late copy keeps the replacement');
+  assert.equal(invalidations.length, 1, 'a known replacement needs no extra read');
+  assert.deepEqual(f.reads, [], 'opening the menu never reads history');
 });
 
 for (const state of ['unloaded', 'folded', 'only-new', 'archive', 'older-page']) test('1268 real feed menu splits source in ' + state + ' state and preserves dossier facts', async () => {

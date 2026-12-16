@@ -65,8 +65,8 @@ export class TopicViews {
   // reading(what): a read of what shows the cards ('acts', 'reaction:<id>')
   // begins; the function it returns is called once that read has landed, so
   // what was said of an act on a card goes (stack-feed.mjs answered).
-  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, audienceChanged = null, window = null, evicted = () => {}, offPageActs = () => {} }) {
-    Object.assign(this, { instanceId, topicId, reader, paint, invalidate, holds, reading, actMessages, arrived, audienceChanged, offPageActs });
+  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, requestRefresh = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, audienceChanged = null, window = null, evicted = () => {}, offPageActs = () => {} }) {
+    Object.assign(this, { instanceId, topicId, reader, paint, invalidate, requestRefresh, holds, reading, actMessages, arrived, audienceChanged, offPageActs });
     this.windowOptions = window; this.evicted = evicted; this.windowEpoch = 0;
     this.windowHints = new Map(); this.windowGaps = []; this.windowRoots = new Set(); this.windowPressure = null;
     this.windowKnowledge = 0; this.windowReadFloor = 0; this.windowAt = 0;
@@ -434,6 +434,13 @@ export class TopicViews {
     }
     if (live) this.arrived(answer.items);
     this.trimWindow(preferred, windowOptions);
+    // A removal can arrive before the first page that names its source.
+    // Core omits an absent join. Only a masked source without a replacement
+    // has null here. Refresh once for the retained page, even on idle Live.
+    if (this.removals.size && answer.items.some(({ id }) => this.messages.get(id)?.stack_position?.joined_source_id === null)) {
+      this.invalidate('acts', 0, true);
+      this.requestRefresh({ changes: false });
+    }
     if (draw) this.paintMessages();
     return true;
   }
