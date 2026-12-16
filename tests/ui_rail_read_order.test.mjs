@@ -199,11 +199,11 @@ test('411 a busy Tools read falls back to fresh Files reads', async () => {
 
 test('411 the rail drops saved Files on an agent reader’s return', () => {
   for (const actor_kind of ['human', 'agent']) {
-    const rail = {
+    const rail = Object.assign(Object.create(ThingsRail.prototype), {
       kept: new Map([['a', {}], ['b', {}]]), clear() {}, shows: () => false,
       folds: {}, sections: new Map([['notebook', { details: {} }]]), creators: new Map(),
-    };
-    ThingsRail.prototype.ready.call(rail, {
+    });
+    rail.ready({
       route: { kind: 'topic' }, topic: { id: 'a' }, bootstrap: { actor_kind },
     });
     assert.equal(rail.kept.has('a'), actor_kind === 'human');

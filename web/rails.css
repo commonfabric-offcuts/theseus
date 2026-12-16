@@ -329,7 +329,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   [data-rails] .workspace-layout{grid-template-columns:18rem minmax(0,1fr) 18rem}
   /* Outcome homes and Knowledge keep the outline and use the right rail's
      column for the main page. */
-  [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards),
+  [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:18rem minmax(0,1fr)}
   [data-rails] body[data-topic-knowledge] .workspace-layout{grid-template-columns:18rem minmax(0,1fr)}
   [data-rails] .things{position:sticky;top:0;align-self:start;max-height:100dvh;overflow-y:auto;border-left:1px solid var(--line)}
   .things-close{display:none}

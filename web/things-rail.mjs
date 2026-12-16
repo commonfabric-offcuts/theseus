@@ -969,7 +969,7 @@ export class ThingsRail {
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;
     const tag = this.knowledgeResources ? null : handles.pickedTag?.();
-    if (this.host.hasAttribute('data-topic-dock') && !tag && !this.knowledgeResources) {
+    if (this.host.getAttribute('data-topic-dock') !== null && !tag && !this.knowledgeResources) {
       for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
       this.lastFound = null;
       this.holder.removeAttribute('aria-busy');
