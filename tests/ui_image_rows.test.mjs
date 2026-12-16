@@ -72,7 +72,7 @@ const rows = () => {
   return { host, presses, paint: (choices, enabled = true) => paintImageRows(host, choices, enabled, press) };
 };
 
-test('an existing attachment stays named without a title when its composer moves', () => {
+test('an existing attachment follows the hover setting when its composer moves', () => {
   const { host, paint } = rows();
   const choices = [choice('a', 'Ready')];
   const reply = new Node('div');

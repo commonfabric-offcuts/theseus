@@ -14,7 +14,7 @@ const render = (body, doc = document1178()) => formatWords(doc.createElement('di
 const shape = node => ({ tag: node.tagName, text: node.textContent, className: node.className,
   href: node.href, target: node.target, rel: node.rel, title: node.title, attributes: node.attributes });
 
-test('1178 the reported local angle link displays its label without a native tooltip', () => {
+test('1178 the reported local angle link displays its label and retains the whole path title', () => {
   const host = render(reportedLink);
   assert.equal(host.textContent, 'Saved dose plan', 'the reported angle-local link displays only its authored label');
   const [reference] = refs(host);

@@ -354,6 +354,18 @@ test('"Also waiting on you" names other outcomes\' questions once, in the sideba
   assert.deepEqual(host.children, []);
 });
 
+test('on a phone there is no peek: the row\'s words are always there', t => {
+  dom(t, { hover: false, width: 390 });
+  const row = new Element('a'), standing = new Element('small');
+  row.append(standing);
+  paintRowLight(standing, light('quiet', { kind: 'since', ms: YESTERDAY_315 }));
+  for (const gesture of ['mouseenter', 'focus']) {
+    row.dispatch(gesture);
+    assert.equal(row.text, 'Quiet since yesterday 3:15 PM');
+    assert.equal(row.children.length, 1, 'the words stay in the row');
+  }
+});
+
 test('the light sets no timer: the page reads it again on each commit, and spoken times follow the day through repaintTimes', t => {
   dom(t);
   const scheduled = [], real = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval };

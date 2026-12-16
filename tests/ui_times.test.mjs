@@ -67,7 +67,7 @@ function timers(start) {
   };
 }
 
-test('a shown time is a <time> whose words follow the day and whose datetime keeps the timestamp', t => {
+test('a shown time is a <time> whose words follow the day and whose title keeps the date', t => {
   const now = clock.now; t.after(() => { clock.now = now; });
   const { doc } = page(), sent = at(2026, 10, 5, 16, 40);
   clock.now = () => at(2026, 10, 5, 20, 0);

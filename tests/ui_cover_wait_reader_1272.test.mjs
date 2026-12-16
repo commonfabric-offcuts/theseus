@@ -57,7 +57,7 @@ test('1272 generic note performs no identity lookup or mutation', () => {
   }
 });
 
-test('1272 actual sheet uses the current awaited reader', () => {
+test('1272 actual sheet and hover tooltip use the current awaited reader', () => {
   const doc = miniDocument(), value = cover([wait]), before = JSON.stringify(value);
   const reader = coverSheet(doc, value, context('owner'));
   assert.equal(reader.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');

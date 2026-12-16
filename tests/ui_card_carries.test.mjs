@@ -44,7 +44,7 @@ test('a message carries its images, and the reader\'s own note and saved reply o
   assert.deepEqual(carriesOf(item('m1', 1, { withheld: true, attachments: [] })), { images: 0, note: false, reply: false });
 });
 
-test('the marks sit in the card\'s line just after its time, each a named glyph and never a control', t => {
+test('the marks sit in the card\'s line just after its time, each a named, titled glyph and never a control', t => {
   withDocument(t);
   const author = document.createElement('span');
   const sent = Date.UTC(2026, 10, 14, 15, 4);

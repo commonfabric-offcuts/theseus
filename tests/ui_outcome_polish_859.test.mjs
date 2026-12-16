@@ -60,7 +60,7 @@ test('859 dismissing a pending invitation keeps its request and shows its comple
  f.invite.dispose();f.panel.toggle(true);assert.equal(f.panel.choices.contains(f.invite.opener),false);
  assert.equal(f.panel.row.contains(f.invite.line),false);assert.equal(f.panel.extraChoice,null);
 });
-test('859 a long Notebook title retains its accessible full name and adjacent count',async t=>{
+test('859 a long Notebook title retains its tooltip, accessible full name and adjacent count',async t=>{
  const f=fixture(t),list=f.node(),title='A long Notebook title that should occupy only two lines in its icon cell';
  const refs=new OutcomeReferences({scope:'w',host:f.node(),list,more:f.node(),message:Object.assign(f.node(),{hidden:true}),viewPreference:{get:()=> 'cards',listen(){}},
  read:async()=>({items:[{id:'p',seq:1,title,revision:3,read_revision:1,owner_scope:{kind:'workspace',id:'w'},source_ref:{kind:'memory',id:'p',revision:3}}],next_cursor:null}),open(){},denied:()=>false});

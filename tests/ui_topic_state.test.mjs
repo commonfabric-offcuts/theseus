@@ -411,7 +411,7 @@ test('labels name who a topic waits on, the reader as you', () => {
   assert.equal(stateLabel(topic({ state: 'unknown' }), 'tony'), 'Active');
 });
 
-test('a row is marked unless its topic is simply active, marked as mine when it waits on the reader, and described with its additional state note', t => {
+test('a row is marked unless its topic is simply active, marked as mine when it waits on the reader, and titled with its whole words', t => {
   dom(t);
   const row = item => { const host = new Element('a'); paintState(host, item, 'tony'); return host.children.map(c => [c.className, c.textContent, c.dataset.state, c.attributes['aria-description'] ?? null]); };
   assert.deepEqual(row(topic()), []);
@@ -540,7 +540,7 @@ test('a row with observed work carries a dot, and every row says a state and a t
   assert.deepEqual([unknown.children, unknown.attributes.title], [[], undefined]);
 });
 
-test('a waiting row\'s screen-reader words name whom it waits on as its pill does, then its time', t => {
+test('a waiting row\'s title and screen-reader words name whom it waits on as its pill does, then its time', t => {
   dom(t);
   const at = new Date(2026, 10, 6, 7, 41).getTime(), when = '7:41 AM';
   const work = { observed: true, seen_ms: at, by: 'aim-lead', how: 'posted', waits: true };
