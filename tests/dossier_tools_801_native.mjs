@@ -83,13 +83,12 @@ for (const width of [1280, 390]) {
       const ownWriting = page.locator(`#reply-${phone ? own : ownLatest}-writing-body`);
       await ownAsk.waitFor({ state: 'attached' });
       assert.equal(await ownAsk.isVisible(), false);
-      const fallbackLabel = 'Reply';
       if (phone) {
         await openMore(own);
-        await menu.getByRole('menuitem', { name: fallbackLabel, exact: true }).waitFor();
+        await menu.getByRole('menuitem', { name: 'Reply', exact: true }).waitFor();
         assert.equal(await menu.getByRole('menuitem', { name: 'Ask about this dossier' }).count(), 0);
         await menu.screenshot({ path: join(output, '390-self-cover-more.png') });
-        await menu.getByRole('menuitem', { name: fallbackLabel, exact: true }).tap();
+        await menu.getByRole('menuitem', { name: 'Reply', exact: true }).tap();
       } else {
         await reply(own);
         await ownWriting.waitFor();
@@ -282,8 +281,8 @@ for (const width of [1280, 390]) {
         await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         await panel.waitFor({ state: 'detached' });
 
-        await tools(partial).getByRole('button', { name: 'More for this dossier' }).hover();
-        await popPartial.click();
+        await openMore(partial);
+        await pop.click();
         const historyPanel = page.locator(`[data-window-dossier="${partial}"]`);
         const recordRows = historyPanel.locator('.cover-window-record');
         const earlierMessages = recordRows.getByRole('button', { name: 'Earlier messages', exact: true });

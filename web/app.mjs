@@ -5126,7 +5126,8 @@ function openTopicDossierMenu(item, anchor, first = [], at = null) {
   const stack = stackFeed?.stackFor(item.id);
   if (!stack || stack.dossier !== item.id) return;
   const putAway = singleDossier?.enabled && singleDossier.root === stack.dossier;
-  const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
+  const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover') ??
+    messageWindows?.findCover(item.id);
   const items = sharedMessageMenuItems(item, { anchor, dossier: true });
   const coverRecord = !topicUnavailable && !outcomeReached && !topic?.archived &&
     stackCover(stack, { alone: true, provenance: true });

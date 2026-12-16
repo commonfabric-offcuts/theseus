@@ -2487,9 +2487,13 @@ export class StackFeed {
         event.preventDefault();
         this.undo();
       } else if ((action === 'open' || archiveDossierKey(event)) && workflow.view.root) {
-        const archived = archiveDossierKey(event);
+        const root = workflow.view.root, archived = archiveDossierKey(event);
+        if (archived) {
+          const stack = this.stackFor(root), position = stack && positionOf(stack);
+          if (!position || position.below || position.trashed) return;
+        }
         event.preventDefault();
-        if (!event.repeat) this.putDossierAway(workflow.view.root, { archived });
+        if (!event.repeat) this.putDossierAway(root, { archived });
       }
     };
     doc.addEventListener('keydown', this.dossierKeysFromPage);

@@ -180,9 +180,14 @@ try {
             assert.equal(await choice('Window').count(), 1);
             assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌃⌘→');
             assert.equal(await menu.locator('[data-menu-key=move-up]').count(), 1);
-            await page.keyboard.press('Escape');
+            assert.equal(await choice('Floating window').isEnabled(), true);
+            await activate(choice('Floating window'));
+            const fromDock = page.locator('#message-windows [data-window-cover="' + other + '"]:visible').first();
+            await fromDock.waitFor();
+            await activate(fromDock.locator('.message-window-close'));
+            await fromDock.waitFor({ state: 'hidden' });
             await open(other);
-            result.checks.push('Dock row opens dossier menu with Dock move controls');
+            result.checks.push('Dock menu retains Dock moves and opens the covered dossier in a floating window');
             for (const name of ['Tab', 'Window']) {
               const [opened] = await Promise.all([context.waitForEvent('page'), activate(choice(name))]);
               await opened.waitForURL(origin + '/?topic=' + topic + '&message=' + other + '&land=dossier');

@@ -116,7 +116,7 @@ test('840 authority changes preserve the unconfirmed first-cover request and sen
 test('840 the dossier bar gives its four controls room independently of cover activity', () => {
   const css = readFileSync(new URL('../web/stack-look.css', import.meta.url), 'utf8');
   assert.match(css, /--stack-tools-w:calc\(4 \* var\(--stack-tool-size\) \+ 3 \* var\(--stack-tool-gap\)/);
-  assert.match(css, /\.reply-stack>\.stack-tools>\*\{opacity:var\(--stack-tools-shown\);clip-path:inset/);
+  assert.match(css, /\.reply-stack>\.stack-tools>\*\{pointer-events:auto;opacity:var\(--stack-tools-shown\);clip-path:inset/);
   assert.match(css, /\.reply-stack\{[^}]*--stack-tools-shown:0;/);
   assert.match(css, /\.reply-stack\{[^}]*--stack-tools-held:var\(--stack-tools-shown\)/);
   assert.doesNotMatch(css, /\.stack-cover-request/);
