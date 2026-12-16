@@ -210,6 +210,8 @@ export class CardReplies {
     } else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
     this.mount(() => { row.p.hidden = false; this.paint(); });
+    // The center's box is always ready to write in, so it never rests on one clipped line.
+    if (keepOpen) row.ui.bar.expand();
     this.changed(id);
     if (focus && !this.registry.current) {
       row.ui.bar.expand(); row.ui.field.focus({ preventScroll: true }); revealCardReply(row.ui.field);
