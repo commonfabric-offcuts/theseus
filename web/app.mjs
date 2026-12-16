@@ -3357,7 +3357,7 @@ function watchListAnchor() {
       if (roomy) roomy.scrollY = window.scrollY;
     },
   });
-  let observedFrame = 0, feedHoldRest = null;
+  let observedFrame = 0, feedHoldRest = null, settlingCenter = false;
   const settleFeedHolds = () => {
     feedHoldRest = null;
     if (!canJumpNew(list)) return;
@@ -3375,6 +3375,18 @@ function watchListAnchor() {
   };
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
+    if (stackFeed?.centerFramePending) {
+      // The center has already landed at its reading anchor. Let it draw
+      // before checking the whole feed's arrivals and writing room again.
+      if (!settlingCenter) {
+        settlingCenter = true;
+        afterPaint(window, () => () => {
+          settlingCenter = false;
+          if (anchorWatch?.interaction === interaction) settle();
+        });
+      }
+      return;
+    }
     // A deliberate action or a visible Feed can already have settled this layout.
     if (observedFrame) {
       cancelAnimationFrame(observedFrame);
