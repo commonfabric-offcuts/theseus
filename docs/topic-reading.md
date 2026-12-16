@@ -477,7 +477,11 @@ punctuation shows it as written, and before anything else stays.
 - **Code.** A fence closes only on a line of its own marker, at least as long,
   with nothing after it, so a line like `` ```js `` inside it stays code; its
   language is kept on the block (`data-lang`). Lines ending in CR LF read as
-  lines. Wide lines scroll inside the code block.
+  lines. Wide lines scroll inside the code block, beside the Copy control.
+  A clipped fence directs the reader to open the message to copy. A click
+  on inline code in a reading view copies the displayed code. Where a click
+  opens editing, the inline Copy button leaves editing closed. Dragging
+  over code still selects text for copying or quoting.
 - **Quotes** hold blocks (lists, headings, code, quotes) up to nine deep;
   deeper, the words are one paragraph.
 - **In a line** (a paragraph, a heading, a list item or a table cell) the
@@ -644,7 +648,7 @@ without shifting the reader's current position.
 
 ## Opening a topic by dossier
 
-`topic_opening {topic_id}` opens a canonical topic in one authenticated
+`topic_opening {topic_id}` opens a topic or outcome Conversation in one authenticated
 snapshot. `header` is the ordinary topic view, `feed` is its first dossier
 page, and `topic_changes` and `actor_changes` are the two cursorless changes
 views at that snapshot. The result includes the instance and topic id. Both
@@ -654,8 +658,8 @@ visibility, exposure and removal checks as the separate reads.
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
 submissions, or null when it cannot fit. The complete projection has one
 128 KiB JSON limit. If the required views cannot fit, Core refuses the combined
-read and the browser uses the separate reads. Conversation topics and links
-that first resolve a message or Notebook page retain their own opening paths.
+read and the browser uses the separate reads. Links that first resolve a
+message or Notebook page retain their own opening paths.
 
 `topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
 dossier order, starting with their highest-ranked dossiers. A cursor is the

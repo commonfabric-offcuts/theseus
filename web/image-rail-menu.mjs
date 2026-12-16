@@ -148,9 +148,10 @@ export const fileArchive = new ImageArchive();
 export class ImageRailMenu {
   constructor(rail) {
     this.rail = rail; this.serial = 0; this.archive = fileArchive;
-    this.cancelDoor = menuDoor(rail.holder, target => {
+    const files = rail.sections.get('images').body;
+    this.cancelDoor = menuDoor(files, target => {
       const row = target.closest?.('[data-rail-image], [data-rail-file]');
-      return rail.handles && row && rail.holder.contains(row) &&
+      return rail.handles && row && files.contains(row) &&
         (row.railImage || row.railFile || row.getAttribute('aria-selected') === 'true' || phoneRailSelection(row)) ? row : null;
     }, (row, at) => {
       if (row.railImage || row.railFile) this.open(row, at);
@@ -161,7 +162,7 @@ export class ImageRailMenu {
     }, { clearSecondarySelection: true });
     rail.doc.addEventListener('pointerdown', event => {
       this.holdOpened = false;
-      this.touchDown = event.pointerType === 'touch' && rail.holder.contains(event.target);
+      this.touchDown = event.pointerType === 'touch' && files.contains(event.target);
       if (this.pending && !this.pending.contains(event.target)) this.cancelPending();
     }, true);
     rail.doc.addEventListener('pointerup', () => { this.touchDown = false; }, true);
@@ -182,7 +183,8 @@ export class ImageRailMenu {
     const handles = rail.handles;
     this.noticeNode ??= rail.doc.createElement('p');
     this.noticeNode.className = 'notice image-menu-notice'; this.noticeNode.setAttribute('role', 'status');
-    this.noticeNode.replaceChildren(words instanceof Error ? words.message : words); rail.host.append(this.noticeNode);
+    this.noticeNode.replaceChildren(words instanceof Error ? words.message : words);
+    (rail.knowledgeResources?.nextElementSibling ?? rail.host).append(this.noticeNode);
     if (undo) {
       const button = rail.doc.createElement('button'); button.type = 'button'; button.textContent = 'Undo';
       button.onclick = async () => { button.disabled = true; try { await undo(); if (rail.handles === handles) { this.notice('Message action undone.'); handles?.menuChanged?.(); } } catch (error) { if (rail.handles === handles) this.notice(error.message, undo); } };

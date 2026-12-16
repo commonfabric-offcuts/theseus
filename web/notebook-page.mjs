@@ -455,7 +455,8 @@ export class NotebookPage extends DeckPage {
       this.writing.base?.source === source && this.writing.value.body === source.body && this.mode === 'cards';
     const openingText = drawnText(this.opening);
     if (openingText !== undefined) {
-      if (drawnRevision(this.opening) !== revision) formatWords(this.opening, openingText, { copyFences: true, interactiveHTML: true, revision });
+      if (drawnRevision(this.opening) !== revision) formatWords(this.opening, openingText,
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: true, revision });
       this.passages.bind(this.opening, { source, current, bounds: { start: 0, end: saved.opening.length } });
     }
     for (const row of this.list.querySelectorAll('.deck-card:not(.deck-writing):not(.deck-asking)')) {
@@ -466,7 +467,8 @@ export class NotebookPage extends DeckPage {
       const words = row.querySelector(':scope > .deck-words');
       const text = drawnText(words);
       if (text === undefined) continue;
-      if (drawnRevision(words) !== revision) formatWords(words, text, { copyFences: true, interactiveHTML: true, revision });
+      if (drawnRevision(words) !== revision) formatWords(words, text,
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: true, revision });
       const title = row.querySelector(':scope > .deck-title');
       const heading = `${'#'.repeat(card.depth + 2)}${card.title ? ' ' + card.title : ''}`;
       const whole = heading + (text ? '\n\n' + text : '');

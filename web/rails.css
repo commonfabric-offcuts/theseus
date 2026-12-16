@@ -328,15 +328,18 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 /* Wide: three columns, each rail scrolling on its own. */
 @media(min-width:1181px){
   [data-rails] .workspace-layout{grid-template-columns:18rem minmax(0,1fr) 18rem}
-  /* Outcome homes retain the outline but give the hidden right rail's
-     column to their topic grid (879). Topic pages keep three columns. */
+  /* Outcome homes and Knowledge keep the outline and use the right rail's
+     column for the main page. */
   [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:18rem minmax(0,1fr)}
+  [data-rails] body[data-topic-knowledge] .workspace-layout{grid-template-columns:18rem minmax(0,1fr)}
   [data-rails] .things{position:sticky;top:0;align-self:start;max-height:100dvh;overflow-y:auto;border-left:1px solid var(--line)}
   .things-close{display:none}
 }
 /* The outcome grid fills the space returned by its absent right rail. */
 [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards) #main{max-width:none}
 [data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards){max-width:none}
+[data-rails] body[data-topic-knowledge] #main{max-width:none}
+[data-rails] body[data-topic-knowledge] :is(#things,#things-open,#things-backdrop){display:none}
 /* Middle widths and phones: the things open from the header's "Pipeline & pages". */
 @media(max-width:1180px){
   /* The outcome's name takes what room is left, down to none; where even then "☰ Outcomes", one gap and "Pipeline &
@@ -543,14 +546,14 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
   .things-quiet,.things-empty{margin:.1rem;font-size:.76rem;color:var(--things-quiet)}
   .things-more{min-height:0;height:1.8rem;font-size:.76rem}
   /* Notebook pages: each a small page, its title and its own first words in the book face. */
-  .things-sec[data-key=notebook] .things-list{display:grid;gap:.45rem}
-  .things-sec[data-key=notebook] .things-list li{margin:0}
-  .things-sec[data-key=notebook] .things-list a.row{display:block;padding:.55rem .65rem .6rem;border:1px solid var(--things-hair);border-radius:.55rem;
+  #things .things-sec[data-key=notebook] .things-list{display:grid;gap:.45rem}
+  #things .things-sec[data-key=notebook] .things-list li{margin:0}
+  #things .things-sec[data-key=notebook] .things-list a.row{display:block;padding:.55rem .65rem .6rem;border:1px solid var(--things-hair);border-radius:.55rem;
     background:var(--things-tile);font-size:.82rem;font-weight:650;line-height:1.3;color:var(--ink)}
-  .things-sec[data-key=notebook] .things-list a.row:not([aria-current]):hover{border-color:var(--tile-hover-ring,var(--muted));background:var(--row-hover)}
-  .things-sec[data-key=notebook] .things-list a.row[aria-current=page]{background:var(--things-tile);border-color:var(--focus);box-shadow:0 0 0 1px var(--focus);color:var(--ink)}
-  .things-sec[data-key=notebook] .things-list a.row[aria-current=page]:focus-visible{outline:none}
-  .things-opening{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin-top:.3rem;
+  #things .things-sec[data-key=notebook] .things-list a.row:not([aria-current]):hover{border-color:var(--tile-hover-ring,var(--muted));background:var(--row-hover)}
+  #things .things-sec[data-key=notebook] .things-list a.row[aria-current=page]{background:var(--things-tile);border-color:var(--focus);box-shadow:0 0 0 1px var(--focus);color:var(--ink)}
+  #things .things-sec[data-key=notebook] .things-list a.row[aria-current=page]:focus-visible{outline:none}
+  #things .things-opening{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin-top:.3rem;
     font-family:"Iowan Old Style","Charter","Palatino Linotype",Georgia,serif;font-size:.74rem;font-weight:400;line-height:1.42;color:var(--things-quiet)}
   /* Images: three to a row. */
   .things-thumbs{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -571,10 +574,10 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 }
 /* Paper: the Notebook's pages are paper on the rail's dark floor, as in the outcome page's Notebook column. */
 @media all{
-  :root[data-look=paper] .things-sec[data-key=notebook] .things-body:not(:empty){padding:.55rem;border-radius:.7rem;background:#f2eee5}
-  :root[data-look=paper] .things-sec[data-key=notebook]{--things-tile:#fbf8f1;--things-hair:#ddd5c5;--things-quiet:#6f685c;--ink:#27241f;--accent:#3d7a62}
+  :root[data-look=paper] #things .things-sec[data-key=notebook] .things-body:not(:empty){padding:.55rem;border-radius:.7rem;background:#f2eee5}
+  :root[data-look=paper] #things .things-sec[data-key=notebook]{--things-tile:#fbf8f1;--things-hair:#ddd5c5;--things-quiet:#6f685c;--ink:#27241f;--accent:#3d7a62}
   /* The title field uses this Notebook section's paper as well as its ink. */
-  :root[data-look=paper] .things-sec[data-key=notebook] .rail-line input{background:var(--things-tile);border-color:var(--things-hair);--muted:var(--things-quiet)}
+  :root[data-look=paper] #things .things-sec[data-key=notebook] .rail-line input{background:var(--things-tile);border-color:var(--things-hair);--muted:var(--things-quiet)}
 }
 
 /* 973: words quieten without changing a row's layout or its rail line. */
