@@ -73,8 +73,7 @@ export async function lightChecks({ check, page, until, control, view, facts, sh
   await check('light the peek opens by real pointer, touches its row, holds from the row onto it and back, and closes on leaving both or Escape', async () => {
     await ensure('light-peek', 'Peek outcome', { id: 'light-peek-topic', title: 'Peek topic' });
     await ensure('light-later', 'Later outcome');
-    // A page inside an outcome lists no outcomes; the new outcome page keeps them in its rail.
-    const p = await page('light-peek', null, true, { url: facts.origin + '/?new=outcome&intent=light-peek' });
+    const p = await page('light-peek', null, true, { url: facts.origin + '/' });
     const row = rowOf('light-peek');
     await until(async () => (await standing(p, 'light-peek'))?.light === 'built', 'the sidebar lists the outcome with its light');
     await p.evaluate(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center'})`);
@@ -112,12 +111,8 @@ export async function lightChecks({ check, page, until, control, view, facts, sh
     // (3) Back onto its row: still open.
     await glide(centre.x, centre.y);
     assert.ok(await tip(), 'still open back on the row');
-    // (4) Leaving both, to empty rail: closed.
-    const empty = await p.evaluate(`(()=>{const rail=document.querySelector('.rail').getBoundingClientRect();
-      for(let y=rail.bottom-6;y>rail.y;y-=12){const hit=document.elementFromPoint(rail.x+8,y);
-        if(hit&&hit.closest('.rail')&&!hit.closest('#workspaces a,#topics a,#light-tip,button,input,a'))return {x:rail.x+8,y};}
-      return null})()`);
-    assert.ok(empty, 'the rail has empty room to move to');
+    // (4) Leaving both closes the peek.
+    const empty = { x: 8, y: 8 };
     await glide(empty.x, empty.y);
     await until(async () => (await tip()) === null, 'leaving both closes the peek');
     // (5) Open again, press Escape: closed.

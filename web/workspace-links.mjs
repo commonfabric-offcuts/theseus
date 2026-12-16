@@ -54,7 +54,7 @@ export class WorkspaceLinks {
     this.rail = rail; this.doc = rail.doc; this.commands = new RailMenuCommands();
     this.records = []; this.mayWrite = false; this.serial = 0;
     const doc = this.doc, part = rail.sections.get('previews');
-    this.pencil = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add link-create', title: 'Add link', hidden: true }, glyph('add', doc));
+    this.pencil = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add link-create', hidden: true }, glyph('add', doc));
     this.pencil.setAttribute('aria-label', 'Add link'); this.pencil.setAttribute('aria-expanded', 'false');
     part.summary.append(this.pencil); this.pencil.onclick = event => {
       event.preventDefault(); event.stopPropagation();
@@ -180,7 +180,6 @@ export class WorkspaceLinks {
         const target = row.shared && sharedLinkTarget(row.shared);
         const anchor = linkNode(this.doc, '', target?.route ? target : { href: row.url });
         anchor.className = 'outcome-link';
-        anchor.title = `${row.title}\n${row.url}`;
         anchor.append(icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
         anchor.setAttribute('aria-label', row.title);
         if (!privateShare) { anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; }

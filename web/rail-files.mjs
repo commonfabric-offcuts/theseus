@@ -33,7 +33,7 @@ export class RailFiles {
     const doc = rail.doc, { summary } = rail.sections.get('images');
     this.rail = rail;
     this.batches = new Map();
-    this.add = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add file-create', title: 'Add file', hidden: true });
+    this.add = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add file-create', hidden: true });
     this.add.setAttribute('aria-label', 'Add file');
     this.add.append(glyph('add', doc));
     this.input = node(doc, 'input', { type: 'file', multiple: true, hidden: true });

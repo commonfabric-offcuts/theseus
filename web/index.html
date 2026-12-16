@@ -153,6 +153,7 @@
           <button id="inline-who-chip" type="button" class="who-chip" aria-haspopup="dialog" title="Who sees this message"></button>
           <div class="save-status"><span id="inline-save-state" role="status" tabindex="-1"></span></div>
           <div class="compose-actions">
+            <button id="inline-post-destination" type="button" class="pencil-post-destination" hidden><span></span><span aria-hidden="true">×</span></button>
             <button id="inline-design" type="button" class="design-picker-toggle" aria-pressed="false" aria-controls="inline-design-options" hidden>✦ Design</button>
             <button id="inline-send" type="button" class="primary compose-send"><span class="send-word">Send</span> <span aria-hidden="true">⌘↵</span></button>
             <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
@@ -186,6 +187,7 @@
           <div id="inline-conversation-feedback" class="pencil-conversation-feedback" hidden>
             <p id="inline-conversation-to" class="muted"></p>
             <p id="inline-conversation-status" role="status"></p>
+            <a id="inline-post-destination-open" hidden>Open dossier</a>
             <button id="inline-conversation-new" type="button" hidden>New question</button>
           </div>
           <section id="inline-sheet-dossier" class="sheet-dossier" aria-label="Posted dossier" hidden>
