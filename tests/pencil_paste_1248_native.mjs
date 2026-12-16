@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { setTimeout as suspend } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
@@ -124,6 +125,29 @@ try {
       assert.ok(tall.scrollHeight > tall.clientHeight);
       assert.ok(tall.scrollTop >= tall.scrollHeight - tall.clientHeight - 2,
         'the end caret stays visible after the pencil grows');
+      if (kind === 'conversation' && height === 480) {
+        // Old WebKit restores its earlier scroll after the sheet has settled.
+        await suspend(650);
+        const late = await read();
+        assert.ok(late.scrollTop >= late.scrollHeight - late.clientHeight - 2,
+          'the entire pasted last line stays visible after the save repaint');
+        await field.hover();
+        await page.mouse.wheel(0, -200);
+        await page.waitForFunction(() => {
+          const field = document.querySelector('#inline-writing-body');
+          return field.scrollTop < field.scrollHeight - field.clientHeight - 80;
+        });
+        await suspend(650);
+        const scrolled = await read();
+        assert.ok(scrolled.focused && scrolled.start === long.length);
+        assert.ok(scrolled.scrollTop < scrolled.scrollHeight - scrolled.clientHeight - 80,
+          'a wheel scroll can leave the pasted end while the textarea stays focused');
+        await page.mouse.wheel(0, 260);
+        await page.waitForFunction(() => {
+          const field = document.querySelector('#inline-writing-body');
+          return field.scrollTop >= field.scrollHeight - field.clientHeight - 2;
+        });
+      }
       await page.screenshot({ path: join(out, `pencil-${kind}-${height}.png`) });
       await field.press('ArrowLeft');
       await page.keyboard.insertText('x');

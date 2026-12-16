@@ -292,10 +292,14 @@ export class ComposeBar {
       // composer on its focus would move it from under the press.
       if (event.target === field || Object.values(panels).some(panel => panel.contains(event.target))) this.expand();
     });
-    field.addEventListener('input', () => {
+    field.addEventListener('input', event => {
       if (taller && !field.value) rememberHeight(win, this.editor?.());
-      this.fit({ editing: true });
+      this.fit({ editing: true, pasted: event.inputType === 'insertFromPaste' });
     });
+    field.addEventListener('scroll', () => this.holdPastedEnd());
+    for (const type of ['blur', 'keydown', 'pointerdown', 'wheel']) {
+      field.addEventListener(type, () => this.releasePencilCaret(), { passive: true });
+    }
     for (const [name, opener] of Object.entries(openers)) {
       opener.setAttribute('aria-controls', panels[name].id);
       opener.setAttribute('aria-expanded', 'false');
@@ -362,7 +366,7 @@ export class ComposeBar {
     this.win.removeEventListener('click', this.outsideClick, true);
     this.phone.removeEventListener('change', this.widthChanged); this.observer.disconnect();
     if (this.fitFrame != null) { this.win.cancelAnimationFrame(this.fitFrame); this.fitFrame = null; }
-    if (this.caretFrame != null) { this.win.cancelAnimationFrame(this.caretFrame); this.caretFrame = null; }
+    this.releasePencilCaret();
   }
 
   // Naming someone on a phone is two steps (docs/reader.md). The who panel
@@ -601,8 +605,9 @@ export class ComposeBar {
   // the wide column), aim.css says --fit: none and the height is left alone.
   // A hidden twin measures natural height without collapsing the active
   // field under its caret. The existing hold still retains adjacent content.
-  fit({ editing = false } = {}) {
+  fit({ editing = false, pasted = false } = {}) {
     const field = this.field, style = this.win.getComputedStyle(field);
+    if (editing) this.pastedEnd = false;
     const editor = this.editor?.();
     if (this.taller && !field.value && editor?.draft.body === '') rememberHeight(this.win, editor);
     let fit = style.getPropertyValue('--fit').trim();
@@ -639,7 +644,30 @@ export class ComposeBar {
     field.style.height = `${height}px`;
     field.scrollTop = keep;
     back();
-    if (editing && fit === 'css-limit') this.queuePencilCaret();
+    if (editing && fit === 'css-limit') {
+      this.pastedEnd = pasted && field.selectionStart === field.value.length;
+      this.queuePencilCaret();
+    }
+  }
+
+  releasePencilCaret() {
+    this.pastedEnd = false;
+    if (this.caretFrame == null) return;
+    this.win.cancelAnimationFrame(this.caretFrame);
+    this.caretFrame = null;
+  }
+
+  holdPastedEnd() {
+    if (!this.pastedEnd) return;
+    const { field } = this;
+    if (this.doc.activeElement !== field || field.selectionStart !== field.value.length ||
+        this.win.getComputedStyle(field).getPropertyValue('--fit').trim() !== 'css-limit') {
+      this.releasePencilCaret();
+      return;
+    }
+    // WebKit can move the scroll after a later repaint while the caret stays
+    // at the pasted end. Hold that end until the reader acts on the field.
+    if (field.scrollTop < field.scrollHeight - field.clientHeight - 1) field.scrollTop = field.scrollHeight;
   }
 
   queuePencilCaret() {
