@@ -412,10 +412,17 @@ export class InlineComposer {
     else {
       // Switch the writing surface immediately. Its editor can follow the card.
       this.root.dataset.kind = this.mode;
+      // The box keeps its height until then, so it doesn't fold and spring back.
+      if (this.replyHeight) this.root.style.minBlockSize = this.replyHeight + 'px';
       afterPaint(this.root.ownerDocument.defaultView, () => () => {
         if (!this.disposed && this.dossierReply === target) this.paintStatus();
       });
     }
+  }
+  dossierReplyReady() {
+    this.root.style.minBlockSize = '';
+    // A grown draft's height is not the next dossier's.
+    if (this.hostedReplyField?.value === '') this.replyHeight = this.root.offsetHeight;
   }
   mainField() {
     if (this.mode === 'search') return this.search.input;
@@ -528,6 +535,7 @@ export class InlineComposer {
       const showing = !replyHost.hidden;
       replyHost.hidden = !replying;
       if (replying && !showing) this.dossierReply.show(replyHost);
+      if (!replying) this.root.style.minBlockSize = '';
     }
     if (this.search) {
       this.root.toggleAttribute('data-searching', searching);

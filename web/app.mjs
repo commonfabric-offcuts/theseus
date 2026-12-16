@@ -4722,6 +4722,7 @@ function registerOneDossierWorkflow(view) {
         if (current()) status(error);
       } finally {
         opening.loading = false;
+        if (current()) composer.dossierReplyReady();
       }
     }
     composer.setDossierReply(root && {
@@ -4742,8 +4743,27 @@ function registerOneDossierWorkflow(view) {
         { dock: () => target() && view.enabled && view.flightTarget(root) === node, viewport: true });
     },
     arrived: departure => {
+      const section = view.section();
+      if (!section) return;
       if (departure && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-        view.section()?.animate?.([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+        section.animate?.([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+      // Focusing during the switch can lay out the old dossier before the
+      // preloaded one paints. Leave any subsequent navigation or typing alone.
+      const root = view.root, gesture = readingGesture, serial = landingSerial;
+      const still = () => target() && view.enabled && view.root === root &&
+        readingGesture === gesture && landingSerial === serial && section.isConnected;
+      afterPaint(window, () => {
+        if (!still()) return;
+        const title = section.querySelector('.stack-head') ?? section;
+        const place = view.positions.get(root);
+        const entry = place?.id && messageEntries.get(place.id);
+        const stop = entry && section.contains(entry) && entry.getClientRects().length ? cardIn(entry) ?? title : title;
+        return () => {
+          if (!still() || !stop.isConnected) return;
+          title.tabIndex = -1;
+          stop.focus({ preventScroll: true });
+        };
+      });
     },
     onChange: choices => {
       if (!target()) return;

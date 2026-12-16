@@ -276,6 +276,7 @@ try {
     assert.equal(await plusButton.getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Escape');
     await plusPanel.waitFor({ state: 'hidden' });
+    const idleReplyHeight = await page.locator('#inline-composer').evaluate(el => el.offsetHeight);
     const draft = 'A draft that stays with the first dossier. '.repeat(12).trim();
     await reply.fill(draft);
     assert.ok(await reply.evaluate(field => {
@@ -347,7 +348,10 @@ try {
       const timing = window.dossierPaint = {};
       const tick = () => {
         const section = document.querySelector(`#messages [data-center-dossier][data-dossier="${root}"]`);
-        if (section?.getClientRects().length) timing.painted = performance.now();
+        if (section?.getClientRects().length) {
+          timing.painted = performance.now();
+          timing.replyHeight = document.querySelector('#inline-composer').offsetHeight;
+        }
         else if (performance.now() - timing.start < 3000) requestAnimationFrame(tick);
       };
       if (swiping) document.addEventListener('wheel', event => {
@@ -377,6 +381,9 @@ try {
         requestToHeadersMs: headers - dispatched, headersToPaintMs: painted - headers };
     });
     assert.ok(Object.values(paintTiming).every(Number.isFinite), 'record the input, clear receipt, and next paint');
+    const firstComposerHeight = await page.evaluate(() => window.dossierPaint.replyHeight);
+    assert.ok(firstComposerHeight >= idleReplyHeight - 2,
+      `the Reply box keeps its height while the next editor mounts (${firstComposerHeight} px, resting ${idleReplyHeight} px)`);
     assert.equal(cleared.result.message_id, ask.message_id);
     assert.ok(cleared.result.cleared_new.through > 0);
     const anchor = await control({ method: 'agent_view', actor, name: 'topic_messages',
@@ -499,7 +506,7 @@ try {
     assert.deepEqual(errors, []);
     if (discarded.errors.length) assert.ok(discarded.cancelled.length,
       `WebKit reported a reload cancellation without a departing view request: ${JSON.stringify(discarded)}`);
-    results.push({ key, nextMs, ...paintTiming, cleared: cleared.result.cleared_new, longDossier: rich,
+    results.push({ key, nextMs, ...paintTiming, firstComposerHeight, idleReplyHeight, cleared: cleared.result.cleared_new, longDossier: rich,
       ...(discarded.errors.length && { discardedWebKitViews: discarded }) });
     await context.close();
   }

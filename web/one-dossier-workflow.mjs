@@ -117,7 +117,7 @@ export class OneDossierWorkflow {
       if (!current()) return true;
       const { next } = this.choices();
       if (next) {
-        await view.open(next.root_id);
+        await view.open(next.root_id, { focus: false });
         if (this.disposed || !view.enabled || view.root !== next.root_id) return true;
         this.arrived(departure);
       } else view.clear();
