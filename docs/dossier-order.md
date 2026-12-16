@@ -65,6 +65,17 @@ placement and open asks alone. New in other dossiers or after the boundary
 is preserved. The transaction publishes the ordinary private delivery and
 mark changes.
 
+The exact unmodified LIVE94 public Build is frozen in
+`tests/fixtures/item_731_original_web.{json,tar.gz}`. Native comparisons run it
+on the isolated candidate Core records, then restore every candidate public
+byte. Three Core record/routing/return mutants run one focused file each in
+fresh Python caches, restore bytes and run a restored control.
+
+Native cases named `item 415` measure actual dossier identities and order.
+They exercise personal moves, Archive, and starring, and capture
+unmodified before/after pages at 320, 375, 390 and laptop widths in both themes
+and engines. Desktop WebKit is engine evidence, not a real phone.
+
 ### Single-dossier workflow (1230)
 
 The center and Dock view provide the active root, the newest message displayed
@@ -84,14 +95,3 @@ sequence of the newest unread member, and the signed-in reader’s saved reply
 indicator for this topic. Those extra fields let the Dock show a pencil
 before the dossier is loaded and let the queue ignore New marks already
 cleared by putting it away.
-
-The exact unmodified LIVE94 public Build is frozen in
-`tests/fixtures/item_731_original_web.{json,tar.gz}`. Native comparisons run it
-on the isolated candidate Core records, then restore every candidate public
-byte. Three Core record/routing/return mutants run one focused file each in
-fresh Python caches, restore bytes and run a restored control.
-
-Native cases named `item 415` measure actual dossier identities and order.
-They exercise personal moves, Archive, and starring, and capture
-unmodified before/after pages at 320, 375, 390 and laptop widths in both themes
-and engines. Desktop WebKit is engine evidence, not a real phone.
