@@ -10713,6 +10713,8 @@ async function initialize() {
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
       writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
+      openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
+        'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: syncForYouDossier, chooseView: chooseDossierView,
       openNotices: openDockNotices,

@@ -254,9 +254,9 @@ try {
     if (phone) await press(page.locator('#things-open'));
     const rail = page.locator('#things');
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
-    await row(a).click({ modifiers: ['Shift'] });
-    await row(b).click({ modifiers: ['Meta'] });
-    await row(c).click({ modifiers: ['Meta'] });
+    await row(a).click({ modifiers: ['Meta', 'Shift'] });
+    await row(b).press('Space');
+    await row(c).press('Space');
     await row(c).press('Shift+F10');
     const setMenu = page.getByRole('menu', { name: '3 dossiers selected', exact: true });
     const choice = setMenu.getByRole('menuitem', { name: 'Archive 2, close 1', exact: true });
