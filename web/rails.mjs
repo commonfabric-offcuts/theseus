@@ -48,7 +48,7 @@ shell.extend((doc, win) => {
     listen(win, 'storage', event => { if (isPeopleSessionChange(event)) rail.clearSnapshot(); });
     panes.outline = rail;
     // The phone's drawer opens on the outline's place (rail-drawer.mjs).
-    shell.drawerFocus = () => rail.drawerOpened();
+    shell.drawerFocus = pointer => rail.drawerOpened(pointer);
   }
   if (things) {
     const rail = new ThingsRail({ host: things, backdrop: doc.getElementById('things-backdrop'), storage: storage(win) });
