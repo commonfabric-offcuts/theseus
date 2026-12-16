@@ -16,6 +16,7 @@ function stateOf(doc) {
   documents.set(doc, state);
   const clearNotice = () => {
     state.feedback?.remove(); state.feedback = null; state.feedbackFence = null;
+    state.moveBadge = null;
     if (!state.notice) return;
     state.notice.classList.add('sr-only');
     state.notice.textContent = '';
@@ -90,6 +91,8 @@ function stateOf(doc) {
   add(doc, 'click', dismissAfterTouch);
   add(doc, 'contextmenu', () => release(false), true);
   add(doc, 'contextmenu', dismissAfterTouch);
+  add(doc, 'scroll', () => state.moveBadge?.(), { capture: true, passive: true });
+  add(doc.defaultView, 'resize', () => state.moveBadge?.());
   add(doc.defaultView, 'blur', () => release(false));
   return state;
 }
@@ -141,6 +144,28 @@ function copyNotice(doc, target, state) {
   state.clearNotice();
   state.notice = notice;
   return notice;
+}
+
+function inlineBadge(code, notice, state) {
+  const doc = code.ownerDocument, win = doc.defaultView;
+  const badge = doc.createElement('span');
+  badge.className = 'inline-code-badge';
+  badge.setAttribute('aria-hidden', 'true');
+  badge.textContent = '✓ Copied';
+  notice.parentElement.append(badge);
+  state.feedback = badge;
+  state.moveBadge = () => {
+    const preview = code.closest('.message-preview');
+    const clip = preview && win.getComputedStyle(preview).overflowY !== 'visible' ? preview.getBoundingClientRect() : null;
+    const top = Math.max(0, clip?.top ?? 0), bottom = Math.min(win.innerHeight, clip?.bottom ?? win.innerHeight);
+    const chip = [...code.getClientRects()].find(rect => rect.bottom > top && rect.top < bottom);
+    badge.hidden = !chip;
+    if (!chip) return;
+    badge.style.left = Math.max(0, Math.min(chip.left, win.innerWidth - badge.offsetWidth)) + 'px';
+    badge.style.top = Math.max(badge.offsetHeight, chip.top - 3) + 'px';
+  };
+  state.moveBadge();
+  return badge;
 }
 
 export function fenceCopyButton(doc, text) {
@@ -197,12 +222,18 @@ export function wireInlineCode(code, { editable, external }) {
   const copy = () => {
     const serial = ++state.serial, writing = writeCode(doc, text);
     const notice = copyNotice(doc, code, state);
+    delete code.dataset.copied;
     writing.then(() => {
       if (state.serial !== serial || state.notice !== notice || !code.isConnected) return;
       code.dataset.copied = '';
       notice.textContent = 'Copied';
+      const badge = inlineBadge(code, notice, state);
       doc.defaultView.clearTimeout(timer);
-      timer = doc.defaultView.setTimeout(() => { delete code.dataset.copied; }, 1200);
+      timer = doc.defaultView.setTimeout(() => {
+        delete code.dataset.copied;
+        badge.remove();
+        if (state.feedback === badge) { state.feedback = null; state.moveBadge = null; }
+      }, 1200);
     }, () => {
       if (state.serial === serial && state.notice === notice) {
         notice.classList.remove('sr-only');
@@ -225,7 +256,7 @@ export function wireInlineCode(code, { editable, external }) {
     });
   }
   // A code span in a link leaves the rest of the link and its keyboard stop intact.
-  if (code.closest('a')) return;
+  if (code.closest?.('a')) return;
   const { button } = copyButton(doc, 'inline-code-copy');
   code.classList.toggle('inline-code-editable', editable);
   if (editable) button.dataset.editable = '';
@@ -235,5 +266,5 @@ export function wireInlineCode(code, { editable, external }) {
     copy();
   });
   if (external) pairFeedFence(code, button);
-  else code.append(button);
+  else return button;
 }

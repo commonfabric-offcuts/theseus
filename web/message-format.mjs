@@ -1248,7 +1248,13 @@ export function wireCodeWords(host, { editable = false, external = false, design
       if (!wrap.querySelector('.fence-copy-unavailable')) addFenceCopy(wrap, wrap.firstChild, external);
     }
   }
-  for (const code of host.querySelectorAll?.('.md-code') ?? []) wireInlineCode(code, { editable, external });
+  for (const code of host.querySelectorAll?.('.md-code') ?? []) {
+    const button = wireInlineCode(code, { editable, external });
+    if (button) {
+      const end = SOURCE.get(code).end;
+      code.append(placed(button, { start: end, end }));
+    }
+  }
 }
 
 // A Notebook revision opened in place shows its source verbatim, with links.

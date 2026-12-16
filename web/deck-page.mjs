@@ -414,7 +414,7 @@ export class DeckPage {
   // Escape belongs to the focused editor, Ask, or card selection before it
   // belongs to the sheet that hosts the deck.
   escapeAction(target) {
-    if (this.host.hidden || target?.closest?.('.fence-copy, [data-card-image-control], [data-deck-read-control]')) return null;
+    if (this.host.hidden || target?.closest?.('.fence-copy, .inline-code-copy, [data-card-image-control], [data-deck-read-control]')) return null;
     let action;
     if (this.editing) {
       if (target !== this.editing.field) return null;
@@ -442,7 +442,7 @@ export class DeckPage {
   // and keyCode 229.
   key(event) {
     if (this.host.hidden || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    if (event.target.closest?.('.fence-copy, [data-card-image-control], [data-deck-read-control]')) return;
+    if (event.target.closest?.('.fence-copy, .inline-code-copy, [data-card-image-control], [data-deck-read-control]')) return;
     const command = event.metaKey || event.ctrlKey, up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
     if (event.key === 'Escape' && this.handleEscape(event.target, !command && !event.altKey)) {
       event.preventDefault();

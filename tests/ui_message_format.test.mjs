@@ -935,7 +935,7 @@ test('the Reader draws plain words as written, whitespace at the end aside, and 
   }
 });
 
-test('fence copy is opt-in, preserves payload and quote mapping, and excludes inline code and box tables', () => {
+test('fence copy is opt-in, preserves payload and quote mapping, and excludes box tables', () => {
   const body = '> ~~~~ text\r\n> \t  α <tag> & `literal`  \r\n> \r\n> end\r\n> ~~~~\r\n\r\nAfter `inline`.';
   assert.equal(byClass(render(body), 'fence-copy').length, 0);
   const host = render(body, { copyFences: true });
@@ -950,6 +950,18 @@ test('fence copy is opt-in, preserves payload and quote mapping, and excludes in
     for (const end of [false, true]) assert.equal(format.sourcePosition(text, n, end), format.sourcePosition(oldCode.childNodes[0], n, end));
   }
   assert.equal(byClass(render(BOX_TABLE, { copyFences: true }), 'fence-copy').length, 0);
+});
+
+test('a Copy button inside inline code leaves both backticks in the quoted range', () => {
+  const body = 'Before `exact words` after.';
+  const host = doc.createElement('article');
+  host.querySelectorAll = selector => byClass(host, selector.slice(1));
+  format.drawPassages(host, body, doc, { copyFences: true });
+  const code = byClass(host, 'md-code')[0], words = code.childNodes[0];
+  assert.equal(byClass(code, 'inline-code-copy').length, 1);
+  const start = format.sourcePosition(words, 0);
+  const end = format.sourcePosition(words, words.data.length, true);
+  assert.equal(body.slice(start, end), '`exact words`');
 });
 
 test('only a terminated closing line proves a fence complete in an excerpt, including quoted fences', () => {

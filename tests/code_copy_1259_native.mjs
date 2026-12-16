@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fixtureControl } from './fixture_control.mjs';
@@ -20,7 +20,8 @@ const body = [
   'A longer block:', fence + '\n' + multiple + '\n' + fence,
   'The flag is \x60--grep\x60, not \x60-g\x60.',
 ].join('\n\n');
-const ticket = 'look into the way we\'re handling fencing.\n\nCode such as \x60those cases\x60 should have a clean copy.\n\n' +
+const ticket = process.env.AIM_TONY_CODE_SOURCE ? await readFile(process.env.AIM_TONY_CODE_SOURCE, 'utf8') :
+  'Code such as \x60those cases\x60 should have a clean copy.\n\n' +
   fence + 'blocks\n' + fence + '\n\n' + fence + '\nblocks\n' + fence;
 const design = { family: 'poster', face: 'anton', crop: 'headline', loudness: 1, seed: 42,
   palette: { ground: '#f5f0e4', ink: '#282225', accent: '#8b2e3f' } };
@@ -62,7 +63,7 @@ async function copy(p, locator, expected, options, phone = p.phone) {
 async function copyControl(p, anchor, selector) {
   const id = await anchor.getAttribute('id');
   await anchor.scrollIntoViewIfNeeded();
-  if (!p.phone) await anchor.hover();
+  if (!p.phone) await anchor.hover(selector === '.inline-code-copy' ? { position: await textPoint(anchor) } : {});
   const control = id
     ? p.locator('button[aria-controls="' + id + '"]')
     : anchor.locator(selector);
@@ -95,10 +96,10 @@ async function open(context, route) {
   return page;
 }
 
-async function verifyFences(p, host) {
+async function verifyFences(p, host, payloads = [block, block, multiple]) {
   const fences = host.locator('.md-fence');
-  assert.equal(await fences.count(), 3);
-  for (const [index, payload] of [block, block, multiple].entries()) {
+  assert.equal(await fences.count(), payloads.length);
+  for (const [index, payload] of payloads.entries()) {
     const anchor = fences.nth(index);
     assert.equal(await anchor.locator('.md-pre').textContent(), payload);
     const control = await copyControl(p, anchor, '.fence-copy');
@@ -132,6 +133,7 @@ async function verifyReadOnly(p, host, name) {
   await copy(p, code, script, { position: await textPoint(code) });
   await p.waitForFunction(() => document.querySelector('.md-code[data-copied]') &&
     document.querySelector('[role=status].fence-copy-announcement')?.textContent === 'Copied');
+  assert.equal(await p.locator('.inline-code-badge').textContent(), '✓ Copied');
   assert.deepEqual(await place(), beforeCopy, 'Copy feedback leaves the line in place');
   await p.screenshot({ path: join(output, name + '.png') });
   await host.locator('.md-code[data-copied]').waitFor({ state: 'detached' });
@@ -194,7 +196,18 @@ try {
       assert.deepEqual(reader.errors, []);
       await reader.close();
       const own = fixtures.own, message = await open(context, '/?topic=' + own.topic);
-      await verifyEditing(message, cardOf(message, own), 'those cases', message.locator('.message-edit-in-card textarea'), ticket);
+      const ownCard = cardOf(message, own), edit = message.locator('.message-edit-in-card textarea');
+      await verifyFences(message, ownCard, ['blocks', 'blocks']);
+      await verifyEditing(message, ownCard, 'those cases', edit, ticket);
+      if (width === 390 && look === 'paper') {
+        await edit.fill(ticket.replace('those cases', 'fresh code'));
+        await ownCard.getByRole('button', { name: 'Save the edit' }).click();
+        const fresh = chip(ownCard, 'fresh code');
+        await fresh.waitFor();
+        assert.equal(await fresh.evaluate(e => e.classList.contains('inline-code-editable')), true);
+        assert.ok(await fresh.getAttribute('id'), 'the edited card keeps its external Copy control');
+        await copy(message, await copyControl(message, fresh, '.inline-code-copy'), 'fresh code');
+      }
       assert.deepEqual(message.errors, []);
       await message.close();
       const notebook = await open(context, '/?cards=code-copy-notebook');
