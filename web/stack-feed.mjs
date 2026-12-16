@@ -2219,14 +2219,10 @@ export class StackFeed {
     const restore = (at, report) => {
       dismiss?.();
       if (archivingCenter && view.enabled) {
-        const current = view.root;
-        const still = () => !this.gone && view.enabled && view.root === current;
-        return this.setAside(stack, false, {
+        return this.setAside(stack, position.through !== null, {
           undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
-          focus: false, at, undoRevision: asideRevision,
-          committed: result => {
-            if (result.through === null && still()) Promise.resolve(view.open(root, { still })).catch(this.status);
-          },
+          keep: position.aside_keep === true, focus: false, at, undoRevision: asideRevision,
+          committed: this.reopenArchivedDossier(root, position.through),
         });
       }
       if (!done && !report && !landInRail) return this.setAside(stack, position.through !== null, {
@@ -2437,8 +2433,9 @@ export class StackFeed {
     }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
-  installOneDossierWorkflow(workflow) {
+  installOneDossierWorkflow(workflow, reopenArchivedDossier) {
     this.singleDossierWorkflow = workflow;
+    this.reopenArchivedDossier = reopenArchivedDossier;
     const { doc } = this;
     this.dossierKeysFromPage = event => {
       const at = doc.activeElement;
@@ -2556,7 +2553,7 @@ export class StackFeed {
       const section = workflow.view.section();
       if (action === 'open' && section?.contains(at)) {
         event.preventDefault();
-        this.putDossierAway(workflow.view.root);
+        if (!event.repeat) this.putDossierAway(workflow.view.root);
         return;
       }
     }

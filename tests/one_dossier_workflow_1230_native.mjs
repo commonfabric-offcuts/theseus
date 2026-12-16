@@ -243,6 +243,30 @@ try {
     await reply.waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').getAttribute('aria-selected'), 'true');
     assert.match(await reply.getAttribute('placeholder'), /Which trail opens first/);
+    const replyBox = page.locator('#inline-center-dossier-reply');
+    const whoChip = replyBox.locator('.who-chip');
+    const plusButton = replyBox.locator('.plus-button');
+    const whoPanel = replyBox.locator('.who-panel');
+    const plusPanel = replyBox.locator('.plus-panel');
+    await press(whoChip);
+    await whoPanel.waitFor();
+    const namingField = replyBox.locator('input[id$="-recipient-input"]');
+    if (phone) await press(replyBox.locator('button[id$="-recipient-open"]'));
+    await namingField.fill('draft-recipient');
+    await namingField.press('End');
+    assert.equal(await namingField.inputValue(), 'draft-recipient');
+    assert.equal(await whoChip.getAttribute('aria-expanded'), 'true');
+    await namingField.fill('');
+    await page.keyboard.press('Escape');
+    if (phone) await page.keyboard.press('Escape');
+    await whoPanel.waitFor({ state: 'hidden' });
+    await press(plusButton);
+    await plusPanel.waitFor();
+    await plusPanel.getByRole('button').first().focus();
+    await page.keyboard.press('Tab');
+    assert.equal(await plusButton.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    await plusPanel.waitFor({ state: 'hidden' });
     const draft = 'A draft that stays with the first dossier. '.repeat(12).trim();
     await reply.fill(draft);
     assert.ok(await reply.evaluate(field => {
@@ -391,6 +415,7 @@ try {
     await section(ask.message_id).waitFor();
     assert.equal(await reply.inputValue(), draft);
     await page.screenshot({ path: join(out, `${key}-reply.png`), animations: 'disabled' });
+    await page.locator('#inline-composer').screenshot({ path: join(out, `${key}-composer.png`), animations: 'disabled' });
     const lateClear = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
     await press(put());
