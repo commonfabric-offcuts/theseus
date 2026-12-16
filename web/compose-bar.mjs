@@ -607,7 +607,7 @@ export class ComposeBar {
   // field under its caret. The existing hold still retains adjacent content.
   fit({ editing = false, pasted = false } = {}) {
     const field = this.field, style = this.win.getComputedStyle(field);
-    if (editing) this.pastedEnd = false;
+    if (editing) this.pastedEnd = null;
     const editor = this.editor?.();
     if (this.taller && !field.value && editor?.draft.body === '') rememberHeight(this.win, editor);
     let fit = style.getPropertyValue('--fit').trim();
@@ -645,29 +645,46 @@ export class ComposeBar {
     field.scrollTop = keep;
     back();
     if (editing && fit === 'css-limit') {
-      this.pastedEnd = pasted && field.selectionStart === field.value.length;
+      if (pasted && this.root.dataset.kind === 'conversation' && field.selectionStart === field.value.length) {
+        this.pastedEnd = { body: field.value, editor, revealed: false };
+      }
       this.queuePencilCaret();
     }
   }
 
   releasePencilCaret() {
-    this.pastedEnd = false;
+    this.pastedEnd = null;
     if (this.caretFrame == null) return;
     this.win.cancelAnimationFrame(this.caretFrame);
     this.caretFrame = null;
   }
 
+  matchesPastedEnd() {
+    const { field, pastedEnd } = this;
+    return pastedEnd && pastedEnd.editor === this.editor?.() && pastedEnd.body === field.value
+      && this.doc.activeElement === field && field.selectionStart === field.value.length;
+  }
+
   holdPastedEnd() {
     if (!this.pastedEnd) return;
     const { field } = this;
-    if (this.doc.activeElement !== field || field.selectionStart !== field.value.length ||
-        this.win.getComputedStyle(field).getPropertyValue('--fit').trim() !== 'css-limit') {
+    const style = this.win.getComputedStyle(field);
+    if (!this.matchesPastedEnd() || this.root.dataset.kind !== 'conversation' ||
+        style.getPropertyValue('--fit').trim() !== 'css-limit') {
       this.releasePencilCaret();
       return;
     }
-    // WebKit can move the scroll after a later repaint while the caret stays
-    // at the pasted end. Hold that end until the reader acts on the field.
-    if (field.scrollTop < field.scrollHeight - field.clientHeight - 1) field.scrollTop = field.scrollHeight;
+    // WebKit can restore an offset that omits the Conversation feedback row
+    // on later paints. A larger scroll moves through the draft on purpose.
+    const feedback = this.root.querySelector('.pencil-conversation-feedback');
+    const repaintRange = Math.max(feedback?.offsetHeight ?? 0, parseFloat(style.lineHeight)) + 1;
+    const remaining = field.scrollHeight - field.clientHeight - field.scrollTop;
+    if (remaining > repaintRange && this.pastedEnd.revealed) {
+      this.releasePencilCaret();
+      return;
+    }
+    if (remaining > 1) field.scrollTop = field.scrollHeight;
+    this.pastedEnd.revealed = true;
   }
 
   queuePencilCaret() {
@@ -685,6 +702,7 @@ export class ComposeBar {
         if (maximum <= 0) return;
         if (field.selectionStart === field.value.length) {
           field.scrollTop = field.scrollHeight;
+          if (this.pastedEnd) this.pastedEnd.revealed = true;
           return;
         }
         const box = field.getBoundingClientRect();

@@ -41,6 +41,18 @@ try {
       });
       const short = 'One\nTwo\nThree\nFour\nFive\nSix';
       const long = Array.from({ length: 32 }, (_, i) => `Paragraph ${i + 1} of the draft.\nThe next line stays intact.`).join('\n\n');
+      const shortConversation = kind === 'conversation' && height === 480;
+      let delayedLongSave = false;
+      if (shortConversation) {
+        await page.route('**/api/command', async route => {
+          const command = route.request().postDataJSON();
+          if (['draft.start', 'draft.save'].includes(command.kind) && command.args?.body === long) {
+            delayedLongSave = true;
+            await suspend(1500);
+          }
+          await route.continue();
+        });
+      }
       const read = (settle = false) => page.evaluate(async settle => {
         const painted = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
         await painted();
@@ -125,8 +137,10 @@ try {
       assert.ok(tall.scrollHeight > tall.clientHeight);
       assert.ok(tall.scrollTop >= tall.scrollHeight - tall.clientHeight - 2,
         'the end caret stays visible after the pencil grows');
-      if (kind === 'conversation' && height === 480) {
+      if (shortConversation) {
         // Old WebKit restores its earlier scroll after the sheet has settled.
+        await page.locator('#inline-save-state[data-save="saved"]').waitFor({ state: 'attached' });
+        assert.ok(delayedLongSave, 'the full pasted draft went through the delayed save');
         await suspend(650);
         const late = await read();
         assert.ok(late.scrollTop >= late.scrollHeight - late.clientHeight - 2,
@@ -143,6 +157,19 @@ try {
         assert.ok(scrolled.scrollTop < scrolled.scrollHeight - scrolled.clientHeight - 80,
           'a wheel scroll can leave the pasted end while the textarea stays focused');
         await page.mouse.wheel(0, 260);
+        await page.waitForFunction(() => {
+          const field = document.querySelector('#inline-writing-body');
+          return field.scrollTop >= field.scrollHeight - field.clientHeight - 2;
+        });
+        await field.press('Meta+a');
+        await field.press('Meta+v');
+        await read();
+        await field.evaluate(el => { el.scrollTop -= el.clientHeight; });
+        const paged = await read();
+        assert.ok(paged.focused && paged.start === long.length);
+        assert.ok(paged.scrollTop <= paged.scrollHeight - paged.clientHeight * 1.5,
+          'a page-sized scroll can move back without a wheel or pointer event');
+        await page.mouse.wheel(0, 480);
         await page.waitForFunction(() => {
           const field = document.querySelector('#inline-writing-body');
           return field.scrollTop >= field.scrollHeight - field.clientHeight - 2;
