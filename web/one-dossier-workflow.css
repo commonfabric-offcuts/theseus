@@ -57,11 +57,15 @@
 #inline-center-dossier-reply:not([hidden]) {
   min-inline-size: 0;
 }
-.reply-stack > .stack-tools > [data-center-put-away] {
+.reply-stack > .stack-tools > .stack-tool[data-center-put-away]:not([hidden]) {
+  display: grid;
   opacity: 1;
   clip-path: none;
 }
 .open-dossier-reply-draft { flex: none; color: var(--muted); }
+@media (max-width: 760px) {
+  .reply-stack:has(> .stack-tools > [data-center-put-away]) { --stack-base-tools: 3; }
+}
 @media (pointer: coarse) {
   [data-center-put-away] { min-inline-size: 44px; min-block-size: 44px; }
 }
