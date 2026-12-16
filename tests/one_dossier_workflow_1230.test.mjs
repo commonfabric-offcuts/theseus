@@ -66,7 +66,7 @@ test('put-away clears the last displayed message, advances, and returns via Undo
   view.changed();
   assert.equal(await flow.putAway(), true);
   assert.deepEqual(calls, [
-    ['preload', 'next'], ['clear', 'root', 'last-loaded-reply'], ['flight', 'root'], ['open', 'next', undefined],
+    ['preload', 'next'], ['clear', 'root', 'last-loaded-reply'], ['open', 'next', undefined], ['flight', 'root'],
   ]);
   assert.equal(flow.choices().next, null);
   assert.equal(flow.choices().passed[0].root_id, 'root');

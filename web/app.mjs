@@ -1,6 +1,7 @@
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
+import { afterPaint } from './after-paint.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
@@ -4666,11 +4667,15 @@ function registerOneDossierWorkflow(view) {
     if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
         receipt.result?.topic_id !== topicId || receipt.result?.message_id !== root)
       throw Error(receipt?.error?.message || 'Putting this dossier away was not confirmed. Try again.');
-    if (target()) {
-      attention?.refresh();
-      openDossiers?.invalidate();
-      freshness?.request();
-    }
+    afterPaint(window, () => {
+      if (!target()) return;
+      return () => {
+        if (!target()) return;
+        attention?.refresh();
+        openDossiers?.invalidate();
+        freshness?.request();
+      };
+    });
     return receipt.result.cleared_new?.through;
   };
 
