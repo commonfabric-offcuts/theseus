@@ -14537,7 +14537,8 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
         if (topicKnowledgeHost || topicAgents) desktopTopicBar?.feed();
         if (topicKnowledgeHost || topicAgents) return;
         if (forYouWindow.sheet?.open && !await forYouWindow.closeSheet()) return;
-        if (!current()) return;
+        if (!current() || !singleDossier?.enabled || singleDossier.root !== id) return;
+        if (inline?.chooseKind('dossier-reply') === false) return;
         host = $('inline-center-dossier-reply');
       }
       await openScopedCardReply(id, item.topic_id, item.workspace_id, host, opener, current);

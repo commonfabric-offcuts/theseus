@@ -194,6 +194,10 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       assert.ok(here.includes(root));
       const reply = page.locator('#inline-center-dossier-reply textarea[id$="-writing-body"]');
       await reply.waitFor();
+      const draft = 'Keep this centered reply.';
+      await reply.fill(draft);
+      await page.locator('#inline-kind-message').click();
+      await reply.waitFor({ state: 'hidden' });
       await page.getByRole('tab', { name: /^Knowledge/ }).click();
       await reply.waitFor({ state: 'hidden' });
       await activate(trigger);
@@ -202,6 +206,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       assert.equal(await row.locator('.for-you-open-now').isVisible(), false);
       await row.getByRole('button', { name: 'Reply…', exact: true }).click();
       await reply.and(page.locator(':focus')).waitFor();
+      assert.equal(await reply.inputValue(), draft);
       assert.deepEqual(errors, []);
       results.push({ label, centeredReplyFocused: true });
       continue;
