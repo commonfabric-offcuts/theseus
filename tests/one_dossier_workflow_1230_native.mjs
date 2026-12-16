@@ -152,6 +152,12 @@ try {
       if (await button.isVisible()) await press(button);
       await control.waitFor();
     };
+    const closeDockOverlay = async () => {
+      const popup = page.locator('#open-dossiers-popup');
+      if (await popup.isVisible()) await page.keyboard.press('Escape');
+      const backdrop = page.locator('#things-backdrop');
+      if (await backdrop.isVisible()) await press(backdrop);
+    };
     const open = async target => {
       await page.goto(`${origin}/?topic=${target}`);
       await page.locator('body[data-ready=true]').waitFor();
@@ -176,7 +182,7 @@ try {
     }
     await exposeDock(on);
     await press(on);
-    if (phone && await on.isVisible()) await page.keyboard.press('Escape');
+    await closeDockOverlay();
     await section(ask.message_id).waitFor();
     assert.equal(await center.count(), 1);
     const reply = page.locator('#inline-center-dossier-reply textarea:visible');
@@ -265,7 +271,7 @@ try {
     }
     await dockRow(ask.message_id).locator('.open-dossier-reply-draft').first().waitFor();
     assert.match(await dockRow(ask.message_id).first().getAttribute('aria-label'), /unsent reply/);
-    if (await page.locator('#open-dossiers-popup').isVisible()) await page.keyboard.press('Escape');
+    await closeDockOverlay();
     const caught = page.locator('.one-dossier-caught-up');
     await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first());
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
@@ -321,6 +327,7 @@ try {
       const ordinary = dockRow(seen.message_id).first();
       if (!await ordinary.count()) await exposeDock(off);
       await press(ordinary);
+      await closeDockOverlay();
       await section(seen.message_id).waitFor();
       const retired = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
         response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
@@ -356,7 +363,7 @@ try {
     assert.equal(await center.count(), 1);
     await exposeDock(off);
     await press(off);
-    if (phone && await off.isVisible()) await page.keyboard.press('Escape');
+    await closeDockOverlay();
     await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.deepEqual(errors, []);
