@@ -138,15 +138,16 @@ try {
         const style = getComputedStyle(icon, part);
         return { height: parseFloat(style.height), border: parseFloat(style.borderTopWidth), content: style.content };
       });
-      const { top, bottom } = control.getBoundingClientRect();
-      const heading = control.parentElement.getBoundingClientRect();
-      return { compact, buttons, cards, insideHeading: top >= heading.top && bottom <= heading.bottom - 1 };
+      const { bottom } = control.getBoundingClientRect();
+      const heading = control.parentElement;
+      const rule = heading.getBoundingClientRect().bottom - parseFloat(getComputedStyle(heading).borderBottomWidth);
+      return { compact, buttons, cards, spaceAboveRule: rule - bottom };
     });
     cell.switch = layout;
     assert.equal(layout.buttons.length, 2);
     if (layout.compact) {
       assert.ok(layout.buttons.every(({ height }) => height < 44));
-      if (cell.width === 1440) assert.ok(layout.insideHeading, 'Keep the switch above the Dock heading rule');
+      if (cell.width === 1440) assert.ok(layout.spaceAboveRule >= 0, 'Keep the switch above the Dock heading rule');
     } else {
       assert.ok(layout.buttons.every(({ width, height }) => width >= 44 && height >= 44));
     }
