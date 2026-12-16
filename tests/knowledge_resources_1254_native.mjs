@@ -144,9 +144,14 @@ try {
               await page.locator('#new-message-sheet[open] #inline-kind-note-card[aria-selected=true]').waitFor();
               await page.locator('#inline-writing-body').fill('A note for Knowledge\nThis note belongs to the topic.');
               await page.locator('#inline-send').tap();
-              const editor = page.locator('#notebook-sheet-dialog[open]');
-              await editor.getByText('A note for Knowledge', { exact: true }).first().waitFor();
-              await editor.locator('.notebook-sheet-close').tap();
+              const editor = page.locator('.notebook-window-mobile[open]');
+              const firstCard = editor.getByRole('textbox', { name: 'First card' });
+              await firstCard.waitFor();
+              assert.equal(await firstCard.inputValue(), 'A note for Knowledge\nThis note belongs to the topic.');
+              await editor.getByRole('button', { name: 'Done', exact: true }).tap();
+              const saved = page.locator('#notebook-sheet-dialog[open]');
+              await saved.getByText('This note belongs to the topic.', { exact: true }).waitFor();
+              await saved.getByRole('button', { name: 'Back, keeping your writing' }).tap();
               await page.getByRole('tab', { name: /^Knowledge/ }).tap();
               await page.locator('.knowledge-resources [data-key=notebook]').getByRole('link', { name: /A note for Knowledge/ }).waitFor();
             }
