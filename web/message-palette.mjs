@@ -3,7 +3,7 @@ import {glyph} from './glyphs.mjs';
 const keyOf=item=>item.key??item.label;
 const pressed=new Set(['Unstar','Mark read','Bring back']);
 const keyItems=new Set(['fold','fold-stack','open-stack','level','move-up','move-down','join-up','join-down','undo','reset','moves']);
-const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Tags…','Start a topic from this','Start a new dossier','Add to pipeline','Move dossier to a new topic','Move to topic…','Withdraw question','Show full message','split'];
+const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Tags…','pin-dossier','pin-cover','pin-message','Start a topic from this','Start a new dossier','Add to pipeline','Move dossier to a new topic','Move to topic…','Withdraw question','Show full message','split'];
 const families=[['fold',['fold','fold-stack','open-stack','level']],['move',['move-up','move-down']],['join',['join-up','join-down']],['',['undo','reset','moves']]];
 const short={reset:'reset place',moves:'move or join…'};
 
@@ -12,6 +12,9 @@ const quote = { label: 'Quote in', glyph: 'topic', choices: new Map([
 ]) };
 const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
   ['Move dossier to a new topic', 'New topic…'], ['Move to topic…', 'Another…'],
+]) };
+const pin = { label: 'Pin to top', glyph: 'pin', choices: new Map([
+  ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'],
 ]) };
 
 // Classification changes presentation only; exact offered items/acts stay owned
@@ -35,7 +38,7 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
   const groups = new Map();
   const groupedRows = rows.flatMap(item => {
     const key = keyOf(item);
-    const group = [quote, move].find(group => group.choices.has(key));
+    const group = [pin, quote, move].find(group => group.choices.has(key));
     if (!group) return [item];
     if (groups.has(group)) return [];
     const entries = [...group.choices.keys()].flatMap(choice => rows.filter(row => keyOf(row) === choice));
@@ -54,7 +57,8 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
     button.setAttribute('aria-label',item.label);
     if(item.description)button.setAttribute('aria-description',item.description);
-    button.title=item.tooltip??item.label;return button;
+    if (!item.noTooltip) button.title=item.tooltip??item.label;
+    return button;
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
@@ -74,10 +78,11 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     if(entry.group) {
       const pair=element('div','palette-pair'),words=element('span','palette-pair-words'),choices=element('span','palette-seg');
       const { group, entries } = entry;
-      pair.setAttribute('role','group');pair.setAttribute('aria-label',group.label);words.textContent=group.label;
+      const groupLabel = group === pin && entries.every(item => item.glyph === 'unpin') ? 'Unpin' : group.label;
+      pair.setAttribute('role','group');pair.setAttribute('aria-label',groupLabel);words.textContent=groupLabel;
       words.append(glyph(group.glyph,doc));
       for (const item of entries) {
-        const button = buttonFor(item), label = group.choices.get(keyOf(item));
+        const button = buttonFor(item), label = group === pin ? item.label : group.choices.get(keyOf(item));
         button.replaceChildren(label);
         button.setAttribute('aria-label', label);
         choices.append(button);rowButtons.push(button);

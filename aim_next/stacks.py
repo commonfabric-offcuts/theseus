@@ -521,11 +521,11 @@ class StackRoots:
         self.db, self.actor, self.roots = db, actor, {}
         self.parents = {}
 
-    def prefetch(self, ids):
+    def prefetch(self, ids, *, minimum=_MIN_ROOT_BATCH):
         # Read only the distinct edges reached from the opening window. Leave
         # ordering, memoization and cycle/depth decisions to root().
         frontier = {mid for mid in ids if mid not in self.parents and mid not in self.roots}
-        if len(frontier) < _MIN_ROOT_BATCH:
+        if len(frontier) < minimum:
             return
         for _ in range(JOIN_DEPTH):
             if not frontier:
@@ -721,7 +721,7 @@ def _dossier(db, actor, root, *, archive_roots=None):
     return row[0], row[1]
 
 
-def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
+def dossier_unread_for_roots(db, actor, topic_id, roots, wanted, *, eligible=None):
     """Unread counts and first messages for the requested dossier roots.
 
     Read this topic's eligible pending deliveries and marks, not its message
@@ -740,7 +740,8 @@ def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
         if entry["oldest_unread"] is None or row["seq"] < entry["oldest_unread"]["seq"]:
             entry["oldest_unread"] = {key: row[key] for key in ("id", "seq", "sent_ms")}
 
-    eligible = list(dossier_unread_rows(db, actor, topic_id, roots=roots))
+    if eligible is None:
+        eligible = list(dossier_unread_rows(db, actor, topic_id, roots=roots))
     roots.prefetch([row["id"] for row in eligible])
     for row in eligible:
         count(row)
