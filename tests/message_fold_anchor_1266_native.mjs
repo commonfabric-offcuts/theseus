@@ -193,6 +193,9 @@ try {
               assert.equal(painted.ghost.length, 1, JSON.stringify(evidence));
               assert.ok(Math.abs(painted.ghost[0] - before.top) <= 1, JSON.stringify(evidence));
             }
+            if (action === 'keyboard-visible' && mode === 'dossier') {
+              assert.ok(parseFloat(after.room) > 0, JSON.stringify(evidence));
+            }
             if (action === 'keyboard-visible' && after.room) {
               await page.mouse.move(width / 2, 300);
               await page.mouse.wheel(0, -160);

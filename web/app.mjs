@@ -2529,7 +2529,7 @@ function restoreListAnchor(saved, { painted = false } = {}) {
       if (roomy) roomy.scrollY = window.scrollY;
       // A bounded feed can add its next gap control after the message paint.
       // Reuse the same reading position if that paint restores scroll range.
-      if (saved.retryEnd && !section && hold === anchor && wanted - window.scrollY > 1) {
+      if (saved.retryEnd && !atNaturalLimit && !section && hold === anchor && wanted - window.scrollY > 1) {
         listEndHold = { anchor, views, y: window.scrollY, top: tops.get(anchor), point: line, gesture: readingGesture };
       }
     }
