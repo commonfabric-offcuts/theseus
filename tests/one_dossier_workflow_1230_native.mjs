@@ -243,6 +243,7 @@ try {
     assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.kept-dossier-toast').count(), 0, 'put-away does not show a toast');
     await page.screenshot({ path: join(out, `${key}-caught.png`), animations: 'disabled' });
+    if (phone) await page.locator('.pinned-dock-button').focus();
     await page.keyboard.press('Meta+z');
     await section(nextAtDepth.message_id).waitFor();
     await press(put());

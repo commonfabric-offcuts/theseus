@@ -29,7 +29,7 @@ import { dismissMenuIn } from './message-menu.mjs';
 import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
-import { keyAction, writing } from './pane-keys.mjs';
+import { keyAction, pageItself, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
 import { dossierPreview } from './message-preview.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -857,7 +857,7 @@ export class StackFeed {
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
     this.singleDossierWorkflow?.dispose();
-    if (this.undoDossierFromBody) this.doc.removeEventListener('keydown', this.undoDossierFromBody);
+    if (this.undoDossierFromPage) this.doc.removeEventListener('keydown', this.undoDossierFromPage);
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
     for (const dismiss of this.dossierNotices?.values() ?? []) dismiss();
     this.cancelArchiveFlights();
@@ -2424,15 +2424,16 @@ export class StackFeed {
   installOneDossierWorkflow(workflow) {
     this.singleDossierWorkflow = workflow;
     const { doc } = this;
-    this.undoDossierFromBody = event => {
-      if (workflow.view.enabled && doc.activeElement === doc.body &&
+    this.undoDossierFromPage = event => {
+      const at = doc.activeElement;
+      if (workflow.view.enabled && (pageItself(at, doc) || at?.matches('.pinned-dock-button')) &&
           this.undos.at(-1)?.kind === 'put-dossier-away' && keyAction(event) === 'undo' &&
           !doc.querySelector('dialog[open]')) {
         event.preventDefault();
         this.undo();
       }
     };
-    doc.addEventListener('keydown', this.undoDossierFromBody);
+    doc.addEventListener('keydown', this.undoDossierFromPage);
   }
 
   putDossierAway(root) {
