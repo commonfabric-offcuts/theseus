@@ -197,7 +197,7 @@ function tableOfferPanel({ host, status, list, more, retryRead, retry, limit, ad
       const unavailable = Boolean(pending || queue.cursor || queue.error || changed);
       for (const { accept, option } of controls) {
         accept.disabled = unavailable || option.facts.length > limit || option.facts.some(fact => fact.available === false);
-        accept.title = option.facts.length > limit ? 'An option can include up to ' + limit + ' facts.' : '';
+        accept.setAttribute('aria-description', option.facts.length > limit ? 'An option can include up to ' + limit + ' facts.' : '');
       }
       status.textContent = pending ? (saving ? 'Saving…' : 'The change was not confirmed. Retry the same request.')
         : queue.error || (changed ? 'The offer changed. Read it again.'

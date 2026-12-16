@@ -68,7 +68,7 @@ test('853 waits render Markdown while preserving source links, explicit answers 
   assert.match(sheet.querySelector('.cover-wait-reply').href, /message=source/);
   assert.equal(waitWords({ text: 'Legacy wait', default: null }), 'Waiting for an answer.');
   assert.equal(waitWords({ options: ['Friday', 'Saturday'], default: 'Friday', reason: 'Already booked' }), 'Options: Friday | Saturday · Default: Friday. · Already booked');
-  assert.match(coverPills(f.doc, value, f.context).querySelector('.pill-waits').title, /Waiting for your answer\./);
+  assert.equal(coverPills(f.doc, value, f.context).querySelector('.pill-waits').getAttribute('title'), null);
   assert.equal(JSON.stringify(value), before);
 });
 
@@ -240,6 +240,6 @@ test('894 a legacy pending update keeps its link in the window header', t => {
   const link = host.querySelector('.message-window-update');
   assert.equal(link.tagName, 'A');
   assert.equal(link.href, '?topic=topic&message=request');
-  assert.equal(link.title, 'Asked writer to update this message. Open the request');
+  assert.equal(link.getAttribute('aria-label'), 'Asked writer to update this message. Open the request');
   assert.equal(link.querySelector('.item-waiting').getAttribute('role'), 'status');
 });

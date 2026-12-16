@@ -12,7 +12,7 @@ function colorSwatch(doc, name, own, resetLabel) {
   if (name === null) return element(doc, 'button', {
     type: 'button', className: `swatch-default${own ? ' agent-' + own : ''}`, textContent: resetLabel,
   });
-  const button = element(doc, 'button', { type: 'button', className: `swatch agent-${name}`, title: name });
+  const button = element(doc, 'button', { type: 'button', className: `swatch agent-${name}` });
   button.setAttribute('aria-label', name);
   button.append(element(doc, 'span', { className: 'swatch-tag' }), element(doc, 'span', { className: 'swatch-name', textContent: name }));
   return button;
@@ -55,7 +55,6 @@ export function menuColorSwatches({ palette, chosen, own, resetLabel, choose, lo
       const button = colorSwatch(doc, name, own, resetLabel);
       if (name === null) {
         button.replaceChildren(element(doc, 'span', { className: 'swatch-tag' }));
-        button.title = resetLabel;
         button.setAttribute('aria-label', resetLabel);
       }
       button.setAttribute('role', 'radio');

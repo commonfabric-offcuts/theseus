@@ -453,6 +453,7 @@ VIEWS = {
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
+    "topic_files": {"topic_id", "cursor", "limit"},
     "topic_files_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
@@ -713,9 +714,9 @@ def _view_arguments(name, args):
         elif name == "topic_links":
             from .message_links import cursor_key
             cursor_key(cursor)
-        elif name == "topic_files_by_tag":
+        elif name in ("topic_files", "topic_files_by_tag"):
             from .file_tags import file_cursor
-            file_cursor(cursor)
+            file_cursor(cursor, message_boundary=name == "topic_files")
         elif name in ("dossier_archive", "dossier_archive_by_tag"):
             from .archive_projection import _cursor
             _cursor(args)
