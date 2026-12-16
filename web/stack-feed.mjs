@@ -2216,10 +2216,10 @@ export class StackFeed {
     const restore = (at, report) => {
       dismiss?.();
       if (archivingCenter && view.enabled) {
-        return this.setAside(stack, false, {
+        return this.setAside(stack, position.through !== null, {
           undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
-          focus: false, at, undoRevision: asideRevision,
-          committed: this.reopenArchivedDossier(root),
+          keep: position.aside_keep === true, focus: false, at, undoRevision: asideRevision,
+          committed: this.reopenArchivedDossier(root, position.through),
         });
       }
       if (!done && !report && !landInRail) return this.setAside(stack, position.through !== null, {

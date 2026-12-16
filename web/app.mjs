@@ -4761,11 +4761,11 @@ function registerOneDossierWorkflow(view) {
     },
     failed: status,
   });
-  feed.installOneDossierWorkflow(workflow, root => {
+  feed.installOneDossierWorkflow(workflow, (root, through) => {
     const center = view.root, atUndo = landingSerial;
     const still = () => target() && view.enabled && view.root === center;
     return result => {
-      if (result.through === null && still() && landingSerial === atUndo)
+      if (result.through === through && still() && landingSerial === atUndo)
         void Promise.resolve(view.open(root, { still })).catch(status);
     };
   });
