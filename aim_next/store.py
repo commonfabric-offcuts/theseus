@@ -104,6 +104,7 @@ from .passkey_setup import PasskeySetup
 from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
 from .passkey_end import PasskeyEnd
 from .people_admin import PeopleAdmin
+from .outside_agents import OutsideAgents, records_for as outside_records, require_admission
 from .message_links import MESSAGE_LINK_SCHEMA
 from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
@@ -279,7 +280,7 @@ from .team_calendar import TeamCalendar
 from .team import Team
 
 
-class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverTrial, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
@@ -292,6 +293,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         self._authority = Authority(self.path, self.instance_id, expected_binding)
         self._person_access = None
         self._people_operator = None
+        self._outside_access = None
         opening_error = None
         try:
             with self._authority.shared() as fence:
@@ -448,7 +450,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     db.rollback()
                 db.close()
 
-    def _passkey_read(self, read):
+    def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
             db, _ = _connect(self.path)
             try:
@@ -459,7 +461,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             except sqlite3.OperationalError as error:
                 if "locked" in str(error).lower() or "busy" in str(error).lower():
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
-                raise StoreError("The passkey records could not be read") from error
+                raise StoreError("The %s could not be read" % noun) from error
             finally:
                 db.close()
 
@@ -562,6 +564,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         return self._receipt(envelope, "rejected", recorded, error=error)
 
     def command(self, actor, envelope, *, defer_wiki_notice=False):
+        if isinstance(envelope, dict) and envelope.get("kind") in ("outside_agent.invite", "outside_agent.reissue"):
+            return self._outside_agent_onboard(actor, envelope)
         if isinstance(envelope, dict) and envelope.get("kind") in ("people.register", "people.setup_link"):
             return self._people_link_command(actor, envelope)
         if isinstance(envelope, dict) and envelope.get('kind') == 'agent_prompt.save':
@@ -610,6 +614,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             identity = self._actor(db, actor)
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
+            self._outside_command_scope(db, actor, envelope)
             if kind in PEOPLE_COMMANDS:
                 self._require_people_operator(db, actor)
                 if "for_actor" in envelope:
@@ -746,6 +751,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             self._require_session_actor(actor)
             identity = self._actor(db, actor)
             kind = identity["kind"]
+            self._outside_view_scope(db, actor, view_name, args)
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
@@ -869,6 +875,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         fence.verify()
         self._check_instance(db)
         kind = self._actor(db, actor)["kind"]
+        if self._outside_access is not None:
+            self._outside_request_topic(db, actor)
         answer, pairs, now = self._read_once(db, actor, kind, args, handler, marks)
         grows = message_edit.growing(db, actor, pairs) if kind == 'agent' else []
         first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args))
@@ -946,6 +954,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         if not isinstance(team, list):
             raise Refusal("INVALID_ARGUMENT", "Choose a bounded workspace team")
         team = self._recipients(db, [actor] + team)
+        for member in team:
+            require_admission(db, actor, member)
         if len(team) > LIMITS["workspace_members"]:
             raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
         coordinator = args.get("coordinator")
@@ -1142,12 +1152,17 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                           directory_filter + " ORDER BY id LIMIT ?",
                           (args.get("cursor", ""),) + ((kind,) if kind else ()) + filter_values + (limit + 1,)).fetchall()
 
+        outside_by_id = outside_records(db, (row["id"] for row in rows if row["kind"] == "agent"))
+
         def item(row):
             name, truncated = _prefix(row["name_prefix"])
             result = {"id": row["id"], "kind": row["kind"], "name": name, "name_truncated": truncated}
             if row["seat_ended"]:
                 result["seat_ended"] = True
-            if runtime:
+            outside = outside_by_id.get(row["id"])
+            if outside is not None:
+                result.update(outside=True, outside_owner=outside["owner_label"])
+            elif runtime:
                 from .route_pins import RoutePinError
                 try:
                     hosted = row["has_seat"] or self._hosted_thread(db, row["id"]) is not None
@@ -1200,6 +1215,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         _revision(envelope["expected"], "workspace_revision", workspace["version"])
         present = args["present"]
         member = self._recipients(db, [args["actor_id"]], require_enabled=present)[0]
+        if present:
+            require_admission(db, actor, member)
         if member == workspace["owner_id"] and not present:
             raise Refusal("OWNER_REQUIRED", "The workspace owner cannot be removed")
         version = workspace["version"]

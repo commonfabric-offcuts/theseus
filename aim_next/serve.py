@@ -11,10 +11,11 @@ from threading import Thread
 from aim_next.profile import load_profile, ProfileError
 from aim_next.server import create_people_listener, create_server, tailnet_authority
 from aim_next.store import StoreError
+from aim_next.outside_http import DEFAULT_AGENTS_PORT, create_outside_listener
 from aim_next.tailnet_route import verify_tailnet_route
 
 
-def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None, people_port=None):
+def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None, people_port=None, agents_port=None):
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("Choose an explicit loopback port from 0 through 65535")
     if people_port is not None and tailnet_origin is None:
@@ -42,6 +43,8 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
         if people_port is not None:
             verify_tailnet_route(tailnet_origin, local.server_port, people_port)
             create_people_listener(local, people_port, tailnet_origin)
+        if agents_port is not None:
+            create_outside_listener(local, agents_port)
         profile.store().register_link_origins(local.link_origins)
     except BaseException:
         local.server_close()
@@ -79,11 +82,14 @@ def serve_pair(local, announce):
     people = local.people_listener
     running = []
     try:
-        for server in (local, people):
+        for server in (local, people, local.outside_listener):
+            if server is None:
+                continue
             worker = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
             worker.start()
             running.append((server, worker))
-        check_listener_fences(local, people)
+        if people is not None:
+            check_listener_fences(local, people)
         announce()
         while all(worker.is_alive() for _, worker in running):
             running[0][1].join(0.2)
@@ -100,9 +106,15 @@ def main(argv=None):
     parser.add_argument("--port", required=True, type=int, help="Explicit loopback port; 0 asks the OS for a free port")
     parser.add_argument("--tailnet-origin", help="One explicit HTTPS .ts.net origin served by Tailscale Serve")
     parser.add_argument("--people-port", type=int, help="Separate loopback port for the people listener")
+    parser.add_argument("--agents-port", type=int, nargs="?", const=DEFAULT_AGENTS_PORT,
+                        help="Enable the separate loopback listener for outside agents (default port 5295)")
     args = parser.parse_args(argv)
+    agents_port = args.agents_port
+    if agents_port is None and args.people_port is not None:
+        agents_port = DEFAULT_AGENTS_PORT
     try:
-        server = server_for_profile(args.profile, args.port, tailnet_origin=args.tailnet_origin, people_port=args.people_port)
+        server = server_for_profile(args.profile, args.port, tailnet_origin=args.tailnet_origin,
+                                    people_port=args.people_port, agents_port=agents_port)
     except (ProfileError, StoreError, OSError, ValueError) as error:
         print("AIM Next did not start: %s%s" % ("%s: " % error.code if getattr(error, "code", None) else "", error),
               file=sys.stderr)
@@ -118,9 +130,11 @@ def main(argv=None):
         if server.people_listener is not None:
             ready["tailnet_url"] = server.people_listener.origin
             ready["people_port"] = server.people_listener.server_port
+        if server.outside_listener is not None:
+            ready["agents_port"] = server.outside_listener.server_port
         print(json.dumps(ready), flush=True)
     try:
-        if server.people_listener is None:
+        if server.people_listener is None and server.outside_listener is None:
             announce()
             server.serve_forever(poll_interval=0.2)
         else:

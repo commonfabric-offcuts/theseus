@@ -97,6 +97,9 @@ COMMANDS = {
     "workspace.delegation_set": "_command_workspace_delegation_set",
     "workspace.member_set": "_command_workspace_member_set",
     "workspace.agent_invite": "_command_workspace_agent_invite",
+    "outside_agent.invite": "_issue_outside_agent",
+    "outside_agent.revoke": "_command_outside_agent_revoke",
+    "outside_agent.reissue": "_reissue_outside_agent",
     "workspace.hosted_seat_add": "_command_workspace_hosted_seat_add",
     "workspace.hosted_seat_retry": "_command_workspace_hosted_seat_retry",
     "workspace.hosted_seat_end": "_command_workspace_hosted_seat_end",
@@ -207,6 +210,8 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "media.begin": {"media_revision"}, "media.publish": {"media_revision"},
             "workspace.member_set": {"workspace_revision"}, "workspace.owner_set": {"workspace_revision"},
             "workspace.agent_invite": {"workspace_revision"},
+            "outside_agent.invite": {"topic_revision"},
+            "outside_agent.reissue": {"topic_revision"},
             "workspace.hosted_seat_add": {"workspace_revision"},
             "workspace.hosted_seat_retry": {"seat_revision"},
             "workspace.hosted_seat_end": {"seat_revision"},
@@ -270,6 +275,8 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "media.begin": "media_revision", "media.publish": "media_revision",
                      "workspace.member_set": "workspace_revision", "workspace.owner_set": "workspace_revision",
                      "workspace.agent_invite": "workspace_revision",
+                     "outside_agent.invite": "topic_revision",
+                     "outside_agent.reissue": "topic_revision",
                      "workspace.hosted_seat_add": "workspace_revision",
                      "workspace.hosted_seat_retry": "seat_revision",
                      "workspace.hosted_seat_end": "seat_revision",
@@ -304,6 +311,7 @@ EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
+EXPECTED["outside_agent.revoke"] = set()
 for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo", "folder.edit_undo"):
     EXPECTED[kind] = set()
 for kind in ("folder.rename", "folder.delete", "folder.move"):
@@ -357,6 +365,7 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "outside_agent": {"agent_id"},
     "knowledge": {"topic_id", "cursor", "limit"},
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_research": {"wiki_id", "section", "cursor"},

@@ -361,6 +361,7 @@ class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
     people_listener = None
+    outside_listener = None
     passkey_health = None
     owns_passkey_health = False
     daemon_threads = False
@@ -434,6 +435,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
             self.people_listener.server_close()
         if self.live_feed is not None:
             self.live_feed.stop()
+        if self.outside_listener is not None:
+            self.outside_listener.server_close()
         if self.owns_passkey_health:
             self.passkey_health.stop()
         super().server_close()
