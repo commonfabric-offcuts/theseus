@@ -2,7 +2,7 @@
 // the repaint; these cursors confer no authority and persist nowhere.
 import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
-export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors']);
+export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors', 'knowledge']);
 export function outcomeInvalidation(workspace, actor) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
   for (const item of workspace) {
@@ -12,6 +12,7 @@ export function outcomeInvalidation(workspace, actor) {
     if (kind === 'topic') add('topics', 'standing', 'targets', 'pipeline', 'counts');
     else if (kind === 'folder') add('topics', 'counts');
     else if (kind === 'memory') add('references');
+    else if (kind === 'knowledge' || kind.startsWith('knowledge_')) add('knowledge');
     else if (kind === 'checks') add('targets', 'standing', 'counts');
     else if (kind === 'pipeline') add('pipeline', 'targets', 'topics', 'counts');
     else if (kind === 'hosted_seat') add('team');

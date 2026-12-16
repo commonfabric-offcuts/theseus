@@ -218,7 +218,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -10703,6 +10703,7 @@ async function initialize() {
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, title: topic.outcome_title ?? topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
+  document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
   } : null;
@@ -13470,9 +13471,21 @@ function showTopicKnowledge(restoreScroll = false) {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
     const controls = knowledgeControls(current);
+    const outcome = topic.kind === 'conversation';
     let keeper, researcher;
     const shown = new TopicKnowledge({
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
+      outcome: outcome ? {
+        makePage: notebookCreator,
+        openPage: (id, opener) => run(() => openNotebook(id, { opener })),
+        openTag: bootstrap.actor_kind === 'human' ? (name, opener) => {
+          if (!current()) return;
+          inline?.pop('search', { returnFocus: opener });
+          if (!$('new-message-sheet').open) return;
+          inline?.search?.setEverywhere(false);
+          inline?.search?.chooseTag(name);
+        } : null,
+      } : null,
       beginWikiChoice,
       rememberWiki: (wiki, page, explicit) => {
         if (!current()) return;
@@ -13482,18 +13495,45 @@ function showTopicKnowledge(restoreScroll = false) {
       },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
-      updateKeeper: id => {
+      updateKeeper: outcome ? null : id => {
         if (!current()) return;
         keeper = id;
         desktopTopicBar?.setKnowledgePeople(keeper, researcher);
       },
     });
     topicKnowledge = shown;
-    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
-    return Promise.all([shown.load(), shown.loadWikis()]).then(async () => {
+    const sections = shown.outcomeSections;
+    const resources = outcome ? null :
+      panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    if (sections) {
+      const changes = new OutcomeChanges({ api, bootstrap, workspaceId: topic.workspace_id, current });
+      const baseline = changes.baseline().catch(() => false);
+      const refresh = reloader(async () => {
+        await baseline;
+        if (!current()) return true;
+        try {
+          const { dirty, accept } = await changes.next();
+          const updated = await Promise.all([
+            dirty.has('knowledge') ? shown.reread(shown.view.bind(shown)) : null,
+            dirty.has('references') ? sections.loadPages() : null,
+            dirty.has('tags') ? sections.tags?.load() : null,
+          ]);
+          if (updated.some(result => result === false)) return false;
+          accept();
+          return true;
+        } catch (error) {
+          if (current() && readFailure(error).kind === 'forbidden') closeTopicKnowledge(true);
+          return false;
+        }
+      });
+      sections.stopWatching = live?.listen(event => {
+        if (current() && refreshesContent(event)) void refresh();
+      });
+    }
+    return Promise.all([shown.load(), shown.loadWikis(), sections?.loadPages(), sections?.tags?.load()]).then(async () => {
       if (!current()) return;
       if (restoreScroll && topicTabScroll.factsOpen) shown.showFacts(true, false);
-      void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
+      if (!outcome) void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
         .then(answer => {
           if (!current() || answer.topic_id !== topicId) return;
           researcher = answer.research_agent?.id;
@@ -15155,7 +15195,10 @@ function notebookWindowsOf() {
     readSource: ref => pipelineView('source', ref),
     created: (id, scope) => {
       if (scope.kind === 'topic' && scope.id === topic?.id) panes.things?.createdNotebookPage?.(id);
-      else if (scope.kind === 'workspace' && scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);
+      else if (scope.kind === 'workspace') {
+        if (scope.id === topicKnowledge?.outcomeSections?.workspace) void topicKnowledge.outcomeSections.createdPage(id);
+        else if (scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);
+      }
     },
   });
   shell.guard(() => windows.holds());
