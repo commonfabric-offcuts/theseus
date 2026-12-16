@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+assert.ok(out, 'pass an evidence directory');
+await mkdir(out, { recursive: true });
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+const observations = [], failures = [];
+let browser;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const mode of ['feed', 'dossier']) {
+    const devices = [['no-preference', 1280], ['reduce', 1280]];
+    if (mode === 'feed' && engine === 'chromium') devices.push(['reduce', 390]);
+    for (const [reducedMotion, width] of devices) {
+      const phone = width === 390;
+      const topic = `fold-anchor-${mode}-${reducedMotion}-${width}`;
+      const context = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion, hasTouch: phone, isMobile: phone });
+      const page = await context.newPage();
+      page.setDefaultTimeout(8_500);
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const press = locator => phone ? locator.tap() : locator.click();
+      try {
+        const post = async (label, paragraphs, parent) => {
+          const body = Array.from({ length: paragraphs }, (_, i) => `${label} paragraph ${i + 1} from the workshop.`).join('\n\n');
+          const receipt = await control({ method: 'agent_message', operation_id: `${topic}-${label}`,
+            topic_id: topic, source: 'topic', sender: agent, join: true, body,
+            ...(parent ? { reply_to: parent, reply_without_quote: 'Add to the workshop record.', addressees: [actor], intent: 'tell' }
+              : { divergence_reason: 'Independent workshop dossier.' }) });
+          assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+          return receipt.result.message_id;
+        };
+        await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop notes' }] });
+        const root = await post('Opening', 5);
+        const middle = await post('Middle', 32, root);
+        const menuTarget = await post('Menu', 32, root);
+        const swipeTarget = await post('Swipe', 32, root);
+        const last = await post('Last', 60, root);
+        await page.goto(`${origin}/?topic=${topic}`);
+        await page.locator('body[data-ready=true]').waitFor();
+        if (mode === 'dossier') {
+          const switchMode = page.getByRole('button', { name: 'One dossier at a time' });
+          if (!await switchMode.isVisible()) await press(page.locator('#things-open'));
+          await press(switchMode);
+          const section = page.locator(`#messages [data-center-dossier][data-dossier="${root}"]:visible`);
+          const dock = page.locator(`button[data-open-dossier="${root}"]:visible`);
+          await section.or(dock).first().waitFor();
+          if (!await section.isVisible()) await press(dock);
+          await section.waitFor();
+          const closeDock = page.locator('#things-close:visible');
+          if (await closeDock.isVisible()) await press(closeDock);
+        } else {
+          const toggle = page.locator(`#messages [data-stack="${root}"] > .stack-toggle`);
+          if (await toggle.getAttribute('data-state') !== 'open') await press(toggle);
+        }
+        const card = id => page.locator(`#messages .message-card[data-id="${id}"]`);
+        const header = id => card(id).locator(':scope > .message-fold-header');
+        const read = id => card(id).evaluate(node => {
+          const visible = node.hidden ? node.parentElement : node;
+          const { top, height } = visible.getBoundingClientRect();
+          return { top, height, y: scrollY, end: document.scrollingElement.scrollHeight - innerHeight,
+            focused: visible.contains(document.activeElement),
+            ghost: [...document.querySelectorAll('.fold-ghost')].map(ghost => ghost.getBoundingClientRect().top) };
+        });
+        const placeAt = (id, top) => card(id).evaluate((node, top) =>
+          scrollBy({ top: node.getBoundingClientRect().top - top, behavior: 'instant' }), top);
+        const clickHeader = async (id, button) => {
+          const { x, y, width, height } = await header(id).boundingBox();
+          await page.mouse.click(x + width / 2, y + height / 2, { button });
+        };
+        const touchRight = async id => {
+          const cdp = await context.newCDPSession(page), bounds = await card(id).boundingBox();
+          const x = Math.round(bounds.x + 42), y = 145;
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          for (const dx of [35, 70, 105, 140]) {
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y }] });
+          }
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        const actions = phone ? [[swipeTarget, 'touch']]
+          : [[middle, 'header'], [menuTarget, 'menu'], ...(mode === 'feed' ? [[swipeTarget, 'wheel']] : []), [last, 'keyboard']];
+        for (const [id, action] of actions) {
+          try {
+            const target = action === 'wheel' || action === 'touch' ? -90 : 205;
+            if (action === 'keyboard') {
+              // Bring in the long endpoint after the middle-card cases.
+              await header(id).scrollIntoViewIfNeeded();
+              await card(id).getByText('Last paragraph 60 from the workshop.', { exact: true }).waitFor();
+              await card(id).evaluate(node => {
+                const end = document.scrollingElement.scrollHeight - innerHeight;
+                const lowerEdge = node.getBoundingClientRect().bottom + scrollY;
+                scrollTo({ top: Math.min(end, lowerEdge - 160), behavior: 'instant' });
+                node.focus({ preventScroll: true });
+              });
+            } else {
+              await placeAt(id, target);
+              if (action === 'menu') {
+                await clickHeader(id, 'right');
+                await page.locator('.message-menu-list [data-menu-label="Fold"]').waitFor();
+              }
+              if (action === 'wheel') {
+                const { x, width } = await card(id).boundingBox();
+                await page.mouse.move(x + width / 2, 145);
+              }
+            }
+            const before = await read(id);
+            if (action === 'keyboard') {
+              assert.ok(before.end - before.y < page.viewportSize().height / 2, JSON.stringify(before));
+              assert.ok(before.top < 0 && before.top + before.height > 0, JSON.stringify(before));
+            } else {
+              assert.ok(Math.abs(before.top - target) <= 1, JSON.stringify(before));
+            }
+            const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+              response.request().postDataJSON()?.kind === 'message.fold', { timeout: 8_500 });
+            saved.catch(() => {});
+            if (action === 'header') await clickHeader(id, 'left');
+            if (action === 'menu') await page.locator('.message-menu-list [data-menu-label="Fold"]').click();
+            if (action === 'wheel') await page.mouse.wheel(-150, 0);
+            if (action === 'touch') await touchRight(id);
+            if (action === 'keyboard') await page.keyboard.press('x');
+            await card(id).locator('.message-folded').waitFor();
+            const painted = await read(id);
+            assert.equal((await (await saved).json()).status, 'committed');
+            await page.evaluate(async () => {
+              await Promise.all(document.getAnimations().filter(animation =>
+                animation.effect?.target?.classList.contains('fold-ghost')).map(animation => animation.finished.catch(() => {})));
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            });
+            const after = await read(id);
+            const evidence = { mode, width, reducedMotion, action, before, painted, after };
+            observations.push(evidence);
+            assert.ok(painted.height < before.height, JSON.stringify(evidence));
+            assert.ok(Math.abs(painted.top - before.top) <= 1 && Math.abs(after.top - before.top) <= 1, JSON.stringify(evidence));
+            if (action === 'keyboard') assert.ok(painted.focused && after.focused, JSON.stringify(evidence));
+            if (reducedMotion === 'reduce') assert.deepEqual(painted.ghost, []);
+            else if (action === 'header' || action === 'keyboard') {
+              assert.equal(painted.ghost.length, 1, JSON.stringify(evidence));
+              assert.ok(Math.abs(painted.ghost[0] - before.top) <= 1, JSON.stringify(evidence));
+            }
+          } catch (error) {
+            failures.push(`${topic} ${action}: ${error.message}`);
+          }
+        }
+        assert.deepEqual(errors, []);
+      } catch (error) {
+        failures.push(`${topic}: ${error.message}`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+} finally {
+  if (browser) await browser.close();
+  fixture.kill();
+  await exit;
+  await writeFile(join(out, 'fold-anchor.json'), JSON.stringify({ engine, observations, failures }, null, 2) + '\n');
+}
+assert.deepEqual(failures, []);
+console.log(`${engine}: ${observations.length} fold anchor cases passed`);

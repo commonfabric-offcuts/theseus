@@ -1714,9 +1714,11 @@ export class StackFeed {
       if (this.actsOf(item.id, item).folded && closeReply()) this.arrange();
     } : null });
     if (undoable) this.remember(() => { this.setFold(item, !on, { undoable: false }); });
-    // In motion (fold-motion.mjs): the message closes to its row, or opens out of it.
-    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), on);
-    if (focus) this.focusOn(item.id);
+    if (on) this.paintMessageFold(item.id, focus);
+    else {
+      foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), false);
+      if (focus) this.focusOn(item.id);
+    }
     this.say(on ? item.yours?.note === true ? NOTE_FOLD : 'Folded to one line, for you only' : 'Unfolded');
     return sent;
   }
@@ -1727,11 +1729,22 @@ export class StackFeed {
     return this.setFold(item, on, { focus });
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
+  paintMessageFold(id, focus) {
+    const paint = () => {
+      this.arrange();
+      if (focus) this.focusOn(id);
+    };
+    // Restore the acted card's top, with temporary scroll room if the feed
+    // shrank past it. The focus transfer inside the hold needs no reveal.
+    const floating = this.floatingEntry?.(id)?.isConnected;
+    const change = floating ? paint : () => this.cardAct(id, paint);
+    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(id), change, true,
+      { afterHold: !floating && this.acting });
+  }
   applySavedFold(item, focus) {
     const timing = timingCall(this, 'beginTiming', 'fold');
     this.state.peeked.delete(item.id);
-    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), true);
-    if (focus) this.focusOn(item.id);
+    this.paintMessageFold(item.id, focus);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
     finishPaint(timing, 'fold_dom');
     return true;
@@ -1841,7 +1854,7 @@ export class StackFeed {
       this.say(!each.length ? 'Nothing to fold' : each.some(one => one.yours?.note === true) ? 'Folds saved; messages with your private notes stay whole' : each.length === 1 ? 'Folded to one line, for you only' : `${each.length} messages folded to one line, for you only`);
     }, () => {});
     this.remember(() => folded.then(each => { for (const one of each) this.setFold(one, false, { focus: false, undoable: false }); }, () => {}));
-    this.arrange();
+    this.cardAct(item.id, () => this.arrange());
     return true;
   }
   // The explicit gesture is saved through the same queue/retry/refusal path
