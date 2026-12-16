@@ -169,7 +169,7 @@ import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, fo
 import { cardImages, paintCardImages, layoutCardPictures, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
 import { PencilResearch } from './pencil-research.mjs';
-import { newestNew, rowFolded } from './stack-order.mjs';
+import { newestNew, rowFolded, stackCover, stackName } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { attachmentTitle, dossierPreview, messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
@@ -177,7 +177,7 @@ import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
-import { headerClick, refreshFoldCue } from './reply-stacks.mjs';
+import { headerClick, refreshFoldCue, dossierHandle } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -2562,7 +2562,7 @@ function clearScrolledRoom() {
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -2583,7 +2583,8 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       anchorHold = null;
       const entry = entries(list).find(node => node.dataset.id === act.id);
       listActAnchor = entry ? { list, views, id: act.id,
-        title: Boolean(act.anchor?.closest?.('.stack-tools, .stack-head')) || entry.getBoundingClientRect().height === 0,
+        title: Boolean(act.anchor?.closest?.('.reply-stack:not([data-unframed=true]) > .stack-tools, .stack-head')) ||
+          entry.getBoundingClientRect().height === 0,
         dossier: stackState(list).stacks.find(stack => stack.id === entry.closest('.reply-stack')?.dataset.stack)?.dossier } : null;
       const captured = actedListCard(listActAnchor);
       if (captured && inView(captured.node)) listActAnchor.top = captured.node.getBoundingClientRect().top;
@@ -2616,6 +2617,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
       drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
     const saved = captureListAnchor({ closingWriting, reading, coverChange, recordReading, interaction });
+    const opening = openingActs && captureActOpening(list, interaction, openingActs);
     if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;
     const end = listEndHold;
     listEndHold = null;
@@ -2646,6 +2648,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
         }
       }
       anchorDepth--; restoreListAnchor(saved, { painted: true });
+      if (opening) restoreOpeningFrame(opening);
       restoreWindows?.();
       // A passive repaint only needs a baseline for later frames. Keep
       // the current baseline synchronous when a person owns the place.
@@ -3163,6 +3166,84 @@ function followRecordArrival(entry, { current, interrupted, offerBelow }) {
   requestAnimationFrame(follow);
 }
 
+function neighboringDossiers(section, side) {
+  const neighbors = [];
+  for (let row = section[side]; row; row = row[side]) {
+    if (row.matches('.reply-stack')) neighbors.push(row);
+  }
+  return neighbors;
+}
+
+function captureActOpening(list, interaction, ids) {
+  const roots = [];
+  const { sections: placed } = stackState(list);
+  const sections = ids === true ? list.querySelectorAll(':scope > .reply-stack[data-unframed=true]')
+    : ids.map(id => placed.get(id));
+  let messages;
+  for (const section of sections) {
+    if (section?.dataset.unframed !== 'true') continue;
+    messages ??= feedMessages();
+    const head = messages.get(section.dataset.stack);
+    if (!head) continue;
+    const stack = { head, replies: [] };
+    if (stackName(stack)?.text || stackCover(stack, { alone: true })) roots.push(head.id);
+  }
+  return roots.length ? captureOpeningFrame(roots, interaction) : null;
+}
+
+function captureOpeningFrame(roots, interaction) {
+  const landing = savedDossierHold;
+  if (actedListCard(listActAnchor) || landing && landing.serial === landingSerial &&
+      Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root)) return null;
+  const top = feedViewportTop(), middle = (top + innerHeight) / 2;
+  let nearest = null;
+  for (const id of roots) {
+    const entry = messageEntries.get(id), card = cardIn(entry), section = card?.closest('.reply-stack[data-unframed=true]');
+    if (!section || card.hidden || interaction && (interaction.node !== card || interaction.selection)) continue;
+    if (!interaction) {
+      const rect = card.getBoundingClientRect();
+      const crossesMiddle = rect.top <= middle + 1 && rect.bottom >= middle - 1;
+      if (!crossesMiddle && !(rect.top >= top && rect.bottom <= innerHeight && firstInView() === entry)) continue;
+    }
+    const parts = card.querySelectorAll(':scope > .message-preview .md-block, :scope > .card-images .card-image');
+    for (const part of parts) {
+      const box = part.getBoundingClientRect();
+      if (!box.height || box.bottom <= top || box.top >= innerHeight) continue;
+      const distance = Math.abs((Math.max(top, box.top) + Math.min(innerHeight, box.bottom) - top - innerHeight) / 2);
+      if (!nearest || distance < nearest.distance) nearest = { section, part, distance, top: box.top };
+    }
+  }
+  return nearest && { ...nearest, list: nearest.section.parentElement,
+    before: neighboringDossiers(nearest.section, 'previousElementSibling'),
+    after: neighboringDossiers(nearest.section, 'nextElementSibling') };
+}
+
+function restoreOpeningFrame(frame) {
+  // A dossier whose order changed is still owned by the feed. Keep only the
+  // reading point displaced by drawing a new frame in its existing place.
+  const box = frame?.part.getClientRects()[0];
+  if (!box?.height || frame.section.parentElement !== frame.list ||
+      frame.scroll !== undefined && frame.scroll !== window.scrollY ||
+      frame.section.dataset.unframed !== 'false') return false;
+  if (frame.scroll === undefined) {
+    const present = row => row.parentElement === frame.list;
+    const earlier = frame.before.find(present), later = frame.after.find(present);
+    if (earlier && !(earlier.compareDocumentPosition(frame.section) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+        later && !(frame.section.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+  }
+  const delta = box.top - frame.top;
+  if (Math.abs(delta) >= .5) {
+    const port = document.scrollingElement;
+    if (delta > 0 && window.scrollY + Math.round(delta) > port.scrollHeight - port.clientHeight) {
+      holdRoom(frame.list, frame.part, frame.top, undefined, true, true);
+    }
+    window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
+    if (roomy) roomy.scrollY = window.scrollY;
+  }
+  frame.scroll = window.scrollY;
+  return Math.abs(frame.part.getBoundingClientRect().top - frame.top) <= 1;
+}
+
 function beforeRecordArrival(ids, interaction = null, holdHeader = false) {
   recordFoldEnd?.();
   recordFoldEnd = null;
@@ -3197,7 +3278,8 @@ function beforeRecordArrival(ids, interaction = null, holdHeader = false) {
     });
   }
   return { ids, before, visible, interaction, holdHeader, top: interaction?.node.getBoundingClientRect().top,
-    roots, source, gesture, nearBottom: !holdHeader && !interaction && !state.replyLineHeld && feedDistance() <= 120,
+    roots, source, gesture, opening: holdHeader ? null : captureOpeningFrame(roots, interaction),
+    nearBottom: !holdHeader && !interaction && !state.replyLineHeld && feedDistance() <= 120,
     prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
 }
 
@@ -3271,6 +3353,9 @@ function afterRecordArrival(saved) {
     !authorityReviewPending() && views === saved.source;
   const interrupted = () => readingGesture !== saved.gesture;
   const untouched = () => current() && !interrupted();
+  const preferred = saved.before?.preferred?.node;
+  const lineOwnsFold = folded.size && preferred && state.replyLineHeld === preferred;
+  const openingHeld = !lineOwnsFold && untouched() && restoreOpeningFrame(saved.opening);
   const feedArrivals = [];
   for (const id of saved.ids) {
     const item = views.messages.get(id), entry = messageEntries.get(id);
@@ -3283,7 +3368,7 @@ function afterRecordArrival(saved) {
     } else if (drawn(list, id)) feedArrivals.push(entry);
   }
   const newest = feedArrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
-  const follow = Boolean(saved.nearBottom && untouched() && newest && canFollowRecord());
+  const follow = Boolean(!openingHeld && saved.nearBottom && untouched() && newest && canFollowRecord());
   const offerBelow = (covered = null) => {
     if (!current()) return;
     for (const entry of feedArrivals) {
@@ -3306,7 +3391,6 @@ function afterRecordArrival(saved) {
   };
   if (folded.size && saved.before && !saved.interaction && !saved.holdHeader) {
     anchorHold = null;
-    const preferred = saved.before.preferred?.node;
     if (preferred && state.replyLineHeld !== preferred) saved.before.preferred = null;
     const ownsFold = () => current() && (!saved.before.preferred || state.replyLineHeld === preferred);
     recordFoldEnd = animateRecordFolds(saved.before, folded, (node, top) => {
@@ -3315,6 +3399,7 @@ function afterRecordArrival(saved) {
         settleWritingPlace();
         return;
       }
+      if (openingHeld && !interrupted()) { restoreOpeningFrame(saved.opening); return; }
       const delta = node.getBoundingClientRect().top - top;
       if (Math.abs(delta) >= .5) window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
       if (roomy) roomy.scrollY = window.scrollY;
@@ -4064,7 +4149,7 @@ function paintViews(kind, reactionId = null) {
       paintAnswerLinks(card, item);
       if (item.added_edit_asks?.length) {
         paintAwaiting(card, item);
-        keepListAnchor(() => feedOf().updateReading([reactionId]));
+        keepListAnchor(() => feedOf().updateReading([reactionId]), null, { openingActs: true });
       }
     }
     if (item && reader?.source?.source_ref?.id === reactionId) {
@@ -4095,7 +4180,8 @@ function paintViews(kind, reactionId = null) {
   // An act changes marks/positions, not the admitted original's body. Keep
   // its entry for the acted-card anchor; sync retires only changed membership.
   if (kind === 'acts') {
-    keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null, { coverChange: true });
+    keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null,
+      { coverChange: true, openingActs: true });
     forYouWindow?.syncPoppedOut();
     return;
   }
@@ -4713,6 +4799,7 @@ function feedOf() {
     openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
     canOpenLoadedDossier: root => messageWindows?.canOpenLoadedDossier(root),
     openLoadedDossier: (root, opener) => messageWindows?.openLoadedDossier(root, { opener }),
+    popUnframed: item => window.open(routeHref(topicTarget(item.topic_id, item.id)), '_blank', 'noopener,noreferrer'),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     floatingEntry: id => messageWindows?.entryOf(id) ?? null,
     heldReply: () => {
@@ -4868,7 +4955,7 @@ function paintReadChanges(ids) {
     feedOf().updateReading(ids);
     paintMessageUpdates(ids);
     messageWindows?.paintReading();
-  });
+  }, null, { openingActs: true });
 }
 function clearVisitNew(id) {
   if (!visitNew?.clear(id)) return;
@@ -7541,7 +7628,7 @@ function learnQuestionState({ message_id, question }) {
     paintCardChoiceRows(card, item);
     paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
-  if (waitingChanged) keepListAnchor(() => feedOf().updateReading([message_id]));
+  if (waitingChanged) keepListAnchor(() => feedOf().updateReading([message_id]), null, { openingActs: true });
   paintReaderThumb$();
 }
 // The actor's withdrawal event also covers replies whose original is outside
@@ -8310,7 +8397,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
     const entry = messageEntries.get(wanted);
     if (entry) opened(reveal(entry, { full: true, open: true, landing: true }));
   }
-  const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
+  const anchor = offset === null ? dossierHandle(section) ?? section : section;
   if (roomy) { roomy(); roomy = null; }
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   if (roomy) roomy.scrollY = window.scrollY;
@@ -8468,7 +8555,7 @@ async function chooseDossierView(enabled) {
 function dossierHeaderVisible(root) {
   if (!stackFeed?.dossierInFeed(root) || (panes.things?.isOpen() && !panes.things.wide?.matches)) return false;
   if (openDossiers?.popup.open && !panes.things?.wide?.matches) return false;
-  const header = dossierSection(root)?.querySelector('.stack-head');
+  const header = dossierHandle(dossierSection(root));
   const rect = header?.getBoundingClientRect(), viewport = window.visualViewport;
   const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
   if (!rect?.height || rect.top < feedViewportTop() || rect.bottom > bottom) return false;
@@ -8502,7 +8589,8 @@ async function jumpOpenDossier(root, still = () => true, { focus = true } = {}) 
     return;
   }
   const section = dossierSection(root);
-  const header = section.querySelector('.stack-head') ?? section;
+  const card = section.dataset.unframed === 'true' && cardIn(messageEntries.get(root));
+  const header = card && !card.hidden ? card : dossierHandle(section) ?? section;
   if (!header.hasAttribute('tabindex')) header.tabIndex = -1;
   header.focus({ preventScroll: true });
   openDossiers?.setCurrent(root);
@@ -11382,6 +11470,8 @@ function paintParticipants(current, participants) {
         next.outside_owner !== card.person.outside_owner || current.title !== card.title) card.paint(next, current.title);
   }
   const people = participants.map(person => !person.seat_ended && actorSeatEnded(person.actor_id) ? { ...person, seat_ended: true } : person);
+  const otherHuman = people.some(person => person.kind === 'human' && person.enabled && person.actor_id !== bootstrap.actor);
+  $('messages').toggleAttribute('data-hide-unwatched', bootstrap.actor_kind !== 'human' || otherHuman);
   const mayAdd = canAddTopicParticipants(current);
   participantsPanel?.paint(people, mayAdd && managesTopic(current, bootstrap.actor), current.version, mayAdd);
   topicAgents?.page?.paint();
