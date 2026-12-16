@@ -77,11 +77,12 @@ function dossierPage(tag = null) {
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
     mayMove, planMove, writeMove,
-    focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, openNotices,
+    focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, openNotices,
     doc = title.ownerDocument, win = doc.defaultView }) {
     Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
     this.openNotices = openNotices;
+    this.openLink = openLink;
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
     this.undoNotices = new Map();
@@ -682,6 +683,14 @@ export class OpenDossiers {
 
   rowProjection(row) {
     return this.projectPlacement(this.pageFor(row).items.get(row?.dataset.openDossier));
+  }
+
+  linkClickMode(event) {
+    if (!this.openLink || event.defaultPrevented || event.button !== 0 || !event.detail ||
+        event.altKey || event.ctrlKey || event.metaKey === event.shiftKey) return null;
+    const row = event.target.closest?.(ROW);
+    if (!row || !this.rowProjection(row)) return null;
+    return event.shiftKey ? 'window' : 'tab';
   }
 
   projectPlacement(row) {
@@ -1645,7 +1654,17 @@ export class OpenDossiers {
         this.land(controls.button, unread).catch(this.failed);
       };
     }
+    controls.button.onmousedown = event => {
+      if (this.linkClickMode(event)) event.preventDefault();
+    };
     controls.button.onclick = event => {
+      const mode = this.linkClickMode(event);
+      if (mode) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.readCurrent()) this.openLink(id, mode);
+        return;
+      }
       const unread = !controls.unreadAction && rail && landsOnUnread(event.target, event);
       this.land(controls.button, unread, { focus: event.detail === 0 }).catch(this.failed);
     };

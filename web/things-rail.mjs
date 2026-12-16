@@ -351,7 +351,9 @@ export class ThingsRail {
       this.dossierSetMenu.open(event.target, event.detail.at);
     }, { signal });
     host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), { capture: true, signal });
-    host.addEventListener('click', event => this.dossierSelection.click(event), { capture: true, signal });
+    host.addEventListener('click', event => {
+      if (!this.handles?.openDossiers?.linkClickMode?.(event)) this.dossierSelection.click(event);
+    }, { capture: true, signal });
   }
   build() {
     const doc = this.doc;

@@ -139,8 +139,8 @@ try {
         await page.screenshot({ path: join(output, `rail-${cell}.png`) });
         if (look === 'paper' && colorScheme === 'light') {
           const railRow = id => rail.locator(`[data-open-dossier="${id}"]`);
-          const select = id => railRow(id).click({ modifiers: ['Meta'] });
-          await railRow(shown).click({ modifiers: ['Shift'] });
+          const select = id => railRow(id).press('Space');
+          await railRow(shown).click({ modifiers: ['Meta', 'Shift'] });
           await select(starred);
           await railRow(starred).press('Shift+F10');
           const closed = page.getByRole('menu', { name: '2 dossiers selected', exact: true });
