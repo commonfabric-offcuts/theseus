@@ -12,7 +12,7 @@ from aim_next.host_work import owned_scratch_directory
 
 
 AGENT = "fixture-agent"
-LONG_TITLE = "The outcome title remains readable while the balloon stays beside it. ".ljust(100, "X")
+LONG_TITLE = "LongOutcomeName" * 20
 
 
 class BalloonFixture(OutsideFixture):
