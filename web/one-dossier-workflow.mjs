@@ -1,4 +1,4 @@
-const hasQuestion = row => (row.wait_counts?.questions ?? 0) > 0;
+const hasQuestion = row => row.waits !== false && (row.wait_counts?.questions ?? 0) > 0;
 const pageQueues = new WeakMap();
 
 export function oneDossierQueueFor(page, bootstrap) {

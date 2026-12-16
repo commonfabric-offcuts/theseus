@@ -12,6 +12,7 @@ test('next dossier reads the entire Dock and gives open questions priority', () 
   const queue = new OneDossierQueue();
   const rows = Array.from({ length: 60 }, (_, index) => row(String(index + 1)));
   rows[0] = row('1', { unread: 3 });
+  rows[8] = { ...row('9', { questions: 1 }), waits: false };
   rows[17] = row('18', { questions: 1, kept: true });
   rows[54] = row('55', { questions: 1 });
   rows[58] = row('59', { questions: 1 });
