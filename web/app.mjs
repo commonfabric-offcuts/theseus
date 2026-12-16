@@ -2517,8 +2517,8 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     const foldDelta = folding ? hold.getBoundingClientRect().top - top : 0;
     const atNaturalLimit = folding && (afterAct.mark.foldedFromAbove || window.scrollY + foldDelta < 0);
     const previousRoom = roomy;
-    const delta = atNaturalLimit ? foldDelta
-      : holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction), Boolean(section || interaction || foldRoom));
+    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction),
+      Boolean(section || interaction || foldRoom), { naturalLimit: atNaturalLimit });
     if (roomy && roomy !== previousRoom && afterAct?.mark.folding) roomy.folding = afterAct.mark;
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
@@ -3652,7 +3652,10 @@ function watchListAnchor() {
 // sheet's --hold-room, aim.css), at the list's top for a card, or at the
 // list's end for a hold below it. The
 // next hold gives that room back, and keeps only what it needs.
-function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false) {
+function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false,
+  { naturalLimit = false } = {}) {
+  const moved = position() - top;
+  if (naturalLimit) return moved;
   const previous = retainRoom ? roomy : null;
   const keep = (room, side, padding, wantedEnd) => {
     const before = room.style.getPropertyValue(side), priority = room.style.getPropertyPriority(side);
@@ -3676,7 +3679,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
     release.field = typingField(hold) ? hold : null;
     roomy = release;
   };
-  const moved = position() - top, short = -(window.scrollY + moved);
+  const short = -(window.scrollY + moved);
   // An acted card can cross More or move to either end. Supply only the
   // scroll range missing at that end, through the same temporary-room owner.
   if (acted) {

@@ -121,7 +121,8 @@ try {
               await header(id).scrollIntoViewIfNeeded();
               await card(id).getByText('Last paragraph 60 from the workshop.', { exact: true }).waitFor();
               await card(id).evaluate(node => node.focus({ preventScroll: true }));
-              await page.keyboard.press('End');
+              // Start a fresh reading gesture before placing the next fold.
+              await page.keyboard.press('Shift');
               // Loading the full endpoint can repaint the dossier while it is
               // being positioned. Wait for its lower part to enter the viewport.
               await page.waitForFunction(({ id, action, target }) => {
