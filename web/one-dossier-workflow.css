@@ -35,6 +35,16 @@
 }
 .one-dossier-caught-up button:hover { border-color: var(--muted); background: var(--row-hover); }
 .reply-stack[data-one-dossier-swipe] { translate: var(--one-dossier-swipe-x, 0px) 0; }
+#messages > .reply-stack[data-prepared-dossier] {
+  display: flex !important;
+  position: fixed;
+  inset-block-start: -100000px;
+  inset-inline-start: 0;
+  inline-size: var(--prepared-dossier-width);
+  visibility: hidden;
+  pointer-events: none;
+}
+#messages > .reply-stack[data-prepared-dossier] > .stack-frame-head { display: block; }
 .one-dossier-swipe-band {
   position: fixed;
   display: flex;

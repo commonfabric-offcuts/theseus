@@ -57,7 +57,7 @@ export class OneDossierQueue {
 
 export class OneDossierWorkflow {
   constructor({ view, topic, queue, clearNew, archive, undo, leaving, arrived = () => {},
-    preloaded = () => false, sameInteraction = () => () => true, onChange, failed }) {
+    preloaded = () => false, prepareLayout = () => {}, sameInteraction = () => () => true, onChange, failed }) {
     this.view = view;
     this.topic = topic;
     this.queue = queue;
@@ -67,6 +67,7 @@ export class OneDossierWorkflow {
     this.leaving = leaving;
     this.arrived = arrived;
     this.preloaded = preloaded;
+    this.prepareLayout = prepareLayout;
     this.sameInteraction = sameInteraction;
     this.onChange = onChange;
     this.failed = failed;
@@ -87,6 +88,7 @@ export class OneDossierWorkflow {
     if (this.disposed) return;
     const { view } = this;
     if (view.enabled && view.root && view.root === this.pendingPreview) {
+      this.preloading = null;
       // Retarget Reply now. Rebuilding the full choice list can follow the
       // first frame and the clear receipt.
       this.onChange(null);
@@ -94,15 +96,18 @@ export class OneDossierWorkflow {
     }
     const choices = view.enabled ? this.choices() : null;
     const next = view.root ? choices?.next?.root_id : null;
-    if (next && next !== this.preloading) {
+    if (next !== this.preloading) {
       this.preloading = next;
-      const current = () => !this.disposed && view.enabled && this.preloading === next;
-      Promise.resolve(view.preload(next, current)).catch(() => {
-        // Preloading is an optimization. Opening the dossier can retry.
-        if (current()) this.preloading = null;
-      });
-    } else if (!next) {
-      this.preloading = null;
+      this.prepareLayout(null);
+      if (next) {
+        const current = () => !this.disposed && view.enabled && this.preloading === next;
+        Promise.resolve(view.preload(next, current)).then(loaded => {
+          if (loaded && current()) this.prepareLayout(next);
+        }).catch(() => {
+          // Preloading is an optimization. Opening the dossier can retry.
+          if (current()) this.preloading = null;
+        });
+      }
     }
     this.onChange(choices);
   }
@@ -207,6 +212,7 @@ export class OneDossierWorkflow {
   dispose() {
     this.disposed = true;
     this.preloading = null;
+    this.prepareLayout(null);
   }
 }
 

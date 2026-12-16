@@ -32,7 +32,7 @@ import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibl
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
-import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
+import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow, preparedDossierOf } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -503,6 +503,7 @@ export class MessageMenu {
     this.claim(event.target);
   }
   light(entry) {
+    if (preparedDossierOf(entry)) entry = null;
     if (this.lit && this.lit !== entry) {
       this.lit.classList.remove('lit'); cardIn(this.lit).classList.remove('lit');
       // "Link copied" was said of the message the light leaves.
@@ -516,6 +517,7 @@ export class MessageMenu {
     this.paintBar();
   }
   paintBar() {
+    if (preparedDossierOf(this.lit)) { this.light(null); return; }
     const item = this.lit && this.item(this.lit.dataset.id);
     if (!item || this.barless()) {
       this.bar.hidden = true;
@@ -612,7 +614,7 @@ export class MessageMenu {
   // (gone from the page, or folded away in its stack) has no box to sit
   // over: its light goes, so no bar is left over the stack's fold line.
   place() {
-    if (this.lit && !this.lit.getClientRects().length) { this.light(null); return; }
+    if (this.lit && (preparedDossierOf(this.lit) || !this.lit.getClientRects().length)) { this.light(null); return; }
     if (this.bar.hidden || !this.lit) return;
     const body = this.lit.closest('.message-window-body');
     const clip = body?.getBoundingClientRect();
@@ -820,6 +822,7 @@ export class MessageMenu {
     if (this.lit?.dataset.id === id) this.paintBar();
   }
   act(name, entry = this.lit) {
+    if (preparedDossierOf(entry)) return;
     const item = entry && this.item(entry.dataset.id);
     if (!item) return;
     const card = cardIn(entry);
@@ -1001,7 +1004,8 @@ export class MessageMenu {
   // feature's drawing at that event). Writing, a pop-up or no lit message also
   // leave the key alone. Whether it took the key.
   copies(event) {
-    if (event.defaultPrevented || event.isComposing || !copyKey(event, this.mac) || !this.lit?.isConnected) return false;
+    if (event.defaultPrevented || event.isComposing || !copyKey(event, this.mac) ||
+        !this.lit?.isConnected || preparedDossierOf(this.lit)) return false;
     if (this.doc.querySelector('dialog[open]:not([data-card-reply])') || this.host.closest('[inert]') || writing(this.doc.activeElement)) return false;
     if (this.doc.getSelection?.()?.isCollapsed === false) return false;
     const item = this.item(this.lit.dataset.id);
@@ -1027,7 +1031,7 @@ export class MessageMenu {
   // (StackFeed.paintStar), the bar through ⋯, and the message's inline
   // controls, including the reaction row. Shift-Tab comes back the same way.
   tab(event) {
-    if (!this.lit?.isConnected) return;
+    if (!this.lit?.isConnected || preparedDossierOf(this.lit)) return;
     const byline = this.bylineTools(this.lit);
     if (!byline && this.bar.style.visibility === 'hidden') return;
     const card = cardIn(this.lit), at = this.doc.activeElement;
