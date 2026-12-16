@@ -1122,17 +1122,21 @@ export class ThingsRail {
     const exact = answer.total !== undefined;
     const count = exact ? answer.total : answer.total_at_least;
     if (answer.topic_id !== place.id || !Array.isArray(answer.items) || answer.items.length > 24 ||
-        !validCursor || answer.items.some(row => row?.topic_id !== place.id ||
+        !validCursor || answer.items.some((row, index, rows) => row?.topic_id !== place.id ||
           typeof row.attachment?.id !== 'string' || !row.attachment.id || row.source_ref?.kind !== 'message' ||
           typeof row.source_ref.id !== 'string' || !row.source_ref.id || !validFileCursor(row.cursor) ||
-          row.cursor[1] !== row.attachment.id || cursor !== null && !olderFileCursor(row.cursor, cursor)) ||
+          row.cursor[1] !== row.attachment.id ||
+          (index > 0 ? !olderFileCursor(row.cursor, rows[index - 1].cursor) :
+            cursor !== null && !olderFileCursor(row.cursor, cursor))) ||
+        next !== null && next[1] === null && last && !olderFileCursor(next, last.cursor) ||
         cursor === null && (!Number.isSafeInteger(count) || count < answer.items.length))
       throw Error('Could not confirm the Files page.');
     return { place, messages: [], images: answer.items, imagesNext: next,
       filesCount: cursor === null ? { exact, count, label: exact ? String(count) : `${count}+` } : null };
   }
   async readKnowledgeFileShelf(view, place, topicAccess) {
-    const serial = this.serial, kept = this.keptKnowledgeFiles, progress = this.knowledgeFilesProgress;
+    const serial = this.serial, kept = this.keptKnowledgeFiles;
+    let progress = this.knowledgeFilesProgress;
     const current = () => serial === this.serial && this.handles?.readable?.() !== false;
     const covered = () => this.handles?.fileChangesCovered?.() ?? true;
     // New messages can move a sparse page boundary. On refresh reach the
@@ -1152,6 +1156,8 @@ export class ThingsRail {
     const pending = this.pendingMessages = new Set();
     try {
       shelf ??= await this.readKnowledgeFiles(view, place);
+      // All files can be opened on the previous rows while this read is in flight.
+      progress ??= this.knowledgeFilesProgress;
       const images = [...shelf.images];
       const ids = new Set(images.map(image => image.attachment.id));
       let { imagesNext, filesCount } = shelf;

@@ -190,6 +190,40 @@ test('Knowledge Files leaves rows past the saved position for the next Show more
   assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [7, 5, 3]);
 });
 
+test('Knowledge Files honors All files opened during a refresh', async () => {
+  const { rail, topic, started, release } = knowledgeFilesFixture();
+  rail.handles.view = async (name, { cursor }) => {
+    if (name === 'topic_tools') return { linked: [] };
+    if (topic.version === 1) return { topic_id: topic.id,
+      items: [knowledgeFile(topic, 8), knowledgeFile(topic, 5)], next_cursor: [5, null], total_at_least: 2 };
+    if (cursor) {
+      assert.deepEqual(cursor, [6, null]);
+      return { topic_id: topic.id, items: [knowledgeFile(topic, 5)], next_cursor: [5, null] };
+    }
+    started.resolve();
+    await release.promise;
+    return { topic_id: topic.id, items: [knowledgeFile(topic, 8)], next_cursor: [6, null], total_at_least: 1 };
+  };
+  await rail.reload();
+  topic.version = 2;
+  const refresh = rail.reload();
+  await started.promise;
+  rail.knowledgeFilesProgress = { through: rail.lastFound.imagesNext, advance: false };
+  release.resolve();
+  await refresh;
+  assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [8, 5]);
+});
+
+test('Knowledge Files rejects misplaced rows and sparse continuations', async () => {
+  const { rail, topic } = knowledgeFilesFixture();
+  const read = (positions, next_cursor) => rail.readKnowledgeFiles(async () => ({
+    topic_id: topic.id, total_at_least: positions.length, next_cursor,
+    items: positions.map(seq => knowledgeFile(topic, seq)),
+  }), topic);
+  await assert.rejects(read([5, 7], [4, null]), /Could not confirm/);
+  await assert.rejects(read([7, 5], [6, null]), /Could not confirm/);
+});
+
 test('Knowledge Files discards delayed pagination after loss of topic access', async () => {
   const { rail, started, release } = knowledgeFilesFixture();
   await rail.reload();
