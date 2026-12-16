@@ -204,6 +204,7 @@ export class OutlineMenus {
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace?.id !== workspaceId) throw Error('The outcome could not be confirmed.');
         items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor, dimmed: outline.dimming?.dimmed(row),
+          unfollowed: outline.following?.has(workspaceId),
           act: key => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles)) });
       } else if (topicId) {
         const cached = outline.loadedTopic?.(row);
@@ -287,6 +288,7 @@ export class OutlineMenus {
     if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
     if (key === 'new-folder') { this.outline.createFolder(workspace.id); return; }
     if (key === 'dim') return this.outline.dimming?.toggle(row);
+    if (key === 'unfollow' || key === 'follow') return this.outline.setUnfollowed(workspace.id, key === 'unfollow');
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }
     if (key === 'rename') {
       if (handles.route?.kind === 'workspace' && handles.route.id === workspace.id && handles.outcomeMenuChoice) {

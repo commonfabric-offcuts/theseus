@@ -60,6 +60,7 @@ import { OutlineDossiers, OutlineStarPages } from './outline-dossiers.mjs';
 import { glyph } from './glyphs.mjs';
 import { topicWaitFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { RailDimming } from './rail-dimming.mjs';
+import { OutcomeFollowing } from './outcome-following.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
 import { OutlineReturn } from './outline-return.mjs';
 import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
@@ -106,8 +107,8 @@ export function elsewhereWords({ fresh, where, waiting }) {
   return [fresh ? `${fresh} new in ${plural(where, 'other outcome', 'other outcomes')}` : '', waiting ? `${waiting} waiting on you` : ''].filter(Boolean).join(' · ');
 }
 // Only New hides outcomes. Waiting uses the existing row marks as a dim layer.
-export function shownUnder(filter, item) {
-  if (filter === 'new') return count(item?.unread) > 0;
+export function shownUnder(filter, item, following) {
+  if (filter === 'new') return count(item?.unread) > 0 && (!following || following.has(item.id) === false);
   return true;
 }
 
@@ -228,7 +229,7 @@ function creationButton(doc, { id, className, label }, glyph) {
 // A topic row's title, without its count and the words read out for it.
 function rowTitle(link) {
   const copy = link.cloneNode(true);
-  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow')) part.remove();
+  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow, .ol-unfollowed')) part.remove();
   return copy.textContent.replace(/\s+/g, ' ').trim();
 }
 const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -301,7 +302,7 @@ export class OutlineRail {
     }
     const sums = element(doc, 'div', { className: 'ol-sums' }, this.onlyNew, this.onlyWaiting);
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
-    sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across every outcome');
+    sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across followed outcomes');
     // New outcome is the heading's pencil, the first row of the outline's keys.
     this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome' }, glyph('pencil', doc));
     const heading = element(doc, 'div', { className: 'rail-heading ol-heading' }, element(doc, 'h2', { textContent: 'Outcomes', id: 'outline-heading' }),
@@ -600,6 +601,7 @@ export class OutlineRail {
     if (this.started && this.identity === identity) return;
     if (this.started) this.clearRows();
     this.started = true; this.bootstrap = bootstrap; this.pageMax = pageMax; this.identity = identity;
+    this.following = bootstrap.actor_kind === 'human' ? new OutcomeFollowing() : null;
     this.listRead = false; this.failed = false;
     this.opened = new Opened(this.storage, `aim-next.outline-open.${JSON.stringify([bootstrap.instance_id, bootstrap.actor])}`);
     this.folderOpened = new Opened(this.storage, `aim-next.folder-open.${JSON.stringify([bootstrap.instance_id, bootstrap.actor])}`);
@@ -662,6 +664,28 @@ export class OutlineRail {
   // the side rail did. A run's own reads go through that run (handles.view):
   // one still waiting for its turn when the run goes is never sent.
   own(handles) { return (name, args) => handles.view(name, args, 'foreground'); }
+  followedItems() {
+    const items = this.pages?.items ?? [];
+    return this.following?.included(items) ?? items;
+  }
+  async setUnfollowed(id, unfollowed) {
+    const handles = this.handles;
+    if (!handles || !this.following || this.following.has(id) === unfollowed) return;
+    const request = this.following.request(handles.bootstrap, id, unfollowed);
+    let conflict = false;
+    try { await this.menus.commands.send(handles, request); }
+    catch (error) {
+      if (error.receipt?.error?.code !== 'REVISION_CONFLICT') throw error;
+      conflict = true;
+    }
+    if (this.handles !== handles) return;
+    // The revision fences the entire list. Recover other devices' changes,
+    // including on conflict, without inverting the newer setting.
+    handles.followingChanged?.();
+    await this.reload(new Set(['following']));
+    if (conflict && this.handles === handles && this.following.has(id) !== unfollowed)
+      throw Error('Your followed outcomes changed on another device. Open the menu and choose again.');
+  }
   // The current outcome's cards first, then the outcomes and open rail lists,
   // for the run that is up. Settles false when any of them could not be read;
   // what it read lands only while its run is still the page.
@@ -678,7 +702,22 @@ export class OutlineRail {
     const firstRead = first ? await (handles.outcomeTopics ? this.cardsFor(first).load() : this.loadTopics(first)) : true;
     if (!mine()) return true;
     this.starting = false;
+    const following = this.following, previous = following?.ids;
     try {
+      // A membership change can alter the readable subset at the same revision.
+      if (following && (wants('following') || wants('outcomes') || following.revision === null)) {
+        try {
+          const preference = await view('unfollowed_outcomes', {});
+          if (!mine()) return true;
+          following.accept(preference, handles.bootstrap.instance_id);
+        } catch (error) {
+          // An older Core has no setting. Never drop a confirmed preference
+          // because a later request failed.
+          if (following.revision !== null || readFailure(error).code !== 'UNKNOWN_VIEW') throw error;
+          if (!mine()) return true;
+          this.following = null;
+        }
+      }
       if (wants('outcomes')) await reread(this.pages, read, max);
       book.learn(scopeOf(null), this.pages.order);
       // The outcome being read is in the outline, however far down the list it is.
@@ -711,7 +750,9 @@ export class OutlineRail {
     // A directly reached outcome can be readable without being in the
     // person's workspaces list. Its provisional outline row owns its topics too.
     for (const item of this.shownItems()) {
-      if (!wants('topics') || dirty?.topicWorkspaces && !dirty.topicWorkspaces.has(item.id) || !this.isOpen(item.id) || !shownUnder(this.filter, item)) continue;
+      const newlyShown = this.filter === 'new' && previous?.has(item.id) && !this.following?.has(item.id);
+      if (!newlyShown && (!wants('topics') || dirty?.topicWorkspaces && !dirty.topicWorkspaces.has(item.id))) continue;
+      if (!this.isOpen(item.id) || !shownUnder(this.filter, item, this.following)) continue;
       const outcome = this.outcome(item);
       if (outcome === first && !handles.outcomeTopics) continue;
       reads.push(this.loadTopics(outcome));
@@ -790,8 +831,9 @@ export class OutlineRail {
     const doc = this.doc, id = item.id;
     const title = element(doc, 'span', { className: 'ol-title' }), standing = element(doc, 'small', { className: 'standing' });
     const unreadMark = element(doc, 'span', { className: 'ol-outcome-unread', hidden: true });
+    const unfollowedMark = element(doc, 'span', { className: 'ol-unfollowed', hidden: true });
     const name = element(doc, 'a', { className: 'ol-name' },
-      element(doc, 'span', { className: 'ol-name-line' }, title, unreadMark), standing);
+      element(doc, 'span', { className: 'ol-name-line' }, title, unreadMark, unfollowedMark), standing);
     name.dataset.workspaceId = id;
     const disclosure = element(doc, 'button', { type: 'button', className: 'ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
     const balloon = element(doc, 'a', { className: 'ol-conversation-control', tabIndex: -1,
@@ -829,7 +871,7 @@ export class OutlineRail {
     footer.append(more, retry, glyphs, done.details, archived.details);
     own.append(message, conversationStars, host, foldButton, footer);
     topics.append(own);
-    outcome = { id, item, li, row, disclosure, name, title, unreadMark, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
+    outcome = { id, item, li, row, disclosure, name, title, unreadMark, unfollowedMark, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
       parts: { host, foldButton, more, retry, message, done, archived }, balloon, waitingBadge, conversationStars };
     balloon.addEventListener('click', event => {
       if (!plainClick(event)) return;
@@ -1909,15 +1951,21 @@ export class OutlineRail {
     // The outcome that holds the focus stays where it is, and the others move around it, so the focus stays.
     const focused = [...this.list.children].find(li => li.contains(this.doc.activeElement)) ?? null;
     items.forEach(item => {
-      const outcome = this.outcome(item), open = this.isOpen(item.id), visible = shownUnder(this.filter, item);
+      const outcome = this.outcome(item), open = this.isOpen(item.id), visible = shownUnder(this.filter, item, this.following);
+      const unfollowed = this.following?.has(item.id);
+      const showActivity = !this.following || unfollowed === false;
+      if (outcome.unfollowedMark.hidden !== !unfollowed) {
+        outcome.unfollowedMark.hidden = !unfollowed;
+        outcome.unfollowedMark.textContent = unfollowed ? 'Unfollowed' : '';
+      }
       this.phoneQuestionControl(outcome);
       const choice = outcomeColors.forDisplay(item);
       if (choice?.color) outcome.li.dataset.color = choice.color; else delete outcome.li.dataset.color;
       shown.add(item.id);
       outcome.li.hidden = !visible;
       outcome.li.toggleAttribute('data-open', open);
-      outcome.li.toggleAttribute('data-fresh', count(item.unread) > 0);
-      outcome.li.toggleAttribute('data-waiting', waitingIn(item) > 0);
+      outcome.li.toggleAttribute('data-fresh', showActivity && count(item.unread) > 0);
+      outcome.li.toggleAttribute('data-waiting', showActivity && waitingIn(item) > 0);
       if (outcome.topics.hidden !== !open) outcome.topics.hidden = !open;
       outcome.disclosure.setAttribute('aria-expanded', String(open));
       outcome.disclosure.setAttribute('aria-label', `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
@@ -1930,8 +1978,8 @@ export class OutlineRail {
       outcome.name.href = routeHref(target);
       if (route?.kind === 'workspace' && route.id === item.id) outcome.name.setAttribute('aria-current', 'page'); else outcome.name.removeAttribute('aria-current');
       // The words only when they change, so the pointer's hover stays on what it was on.
-      const counted = rowCount(item, { open });
-      const said = JSON.stringify([item.title, item.title_truncated, counted, item.light, open]);
+      const counted = rowCount(item, { open: open || !showActivity });
+      const said = JSON.stringify([item.title, item.title_truncated, counted, item.light, open, showActivity]);
       if (outcome.said !== said) {
         outcome.said = said;
         outcome.title.textContent = item.title + (item.title_truncated ? '…' : '');
@@ -1942,14 +1990,14 @@ export class OutlineRail {
           badge.dataset.lands = 'unread';
           outcome.row.style?.setProperty('--ol-unread-extra-digits', String(Math.max(0, badge.textContent.length - 2)));
         }
-        if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light);
+        if (item.provisional || !showActivity) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light);
         // The light leads the name; its words stay on the line under it.
         const lamp = outcome.standing.querySelector('.outcome-light');
         const line = outcome.name.firstChild;
         line.querySelector(':scope > .outcome-light')?.remove(); line.querySelector(':scope > .topic-state')?.remove();
         if (lamp) line.prepend(lamp);
         // A separate control reaches the question.
-        const waits = asksIn(item) > 0;
+        const waits = showActivity && asksIn(item) > 0;
         if (outcome.waiting) {
           outcome.waiting.hidden = !waits;
           outcome.waiting.setAttribute('aria-label', `Open a question waiting on you in ${item.title}`);
@@ -1964,13 +2012,13 @@ export class OutlineRail {
       outcome.folders.dispose(); outcome.fold.dispose(); outcome.li.remove(); this.outcomes.delete(id);
     }
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
-    const sum = totals(this.pages?.items ?? []);
+    const sum = totals(this.followedItems());
     this.newCount.textContent = String(sum.fresh);
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
     this.onlyWaiting.setAttribute('aria-pressed', String(this.filter === 'waiting'));
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';
     this.host.dataset.only = this.filter ?? '';
-    const anyShown = items.some(item => shownUnder(this.filter, item));
+    const anyShown = items.some(item => shownUnder(this.filter, item, this.following));
     this.empty.hidden = !this.pages?.started || anyShown && items.length > 0;
     this.empty.textContent = this.filter === 'waiting' ? 'Nothing is waiting on you.' : this.filter === 'new' ? 'Nothing new anywhere.' : 'No outcomes are available yet.';
     const failure = this.failed;
@@ -1983,7 +2031,7 @@ export class OutlineRail {
     if (this.host.hidden) this.host.hidden = false;
     for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.();
     if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); }
-    if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.pages.items, this.failed || null, () => this.reload());
+    if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.followedItems(), this.failed || null, () => this.reload());
     this.publishTopics();
     this.dimming.paintRows();
     for (const outcome of this.outcomes.values()) outcome.fold.soon();
@@ -1993,6 +2041,7 @@ export class OutlineRail {
   waitingCountFor(items) {
     const total = totals(items).waiting;
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
+    if (this.following?.has(topic?.workspace_id)) { this.waitCountAtPress = null; return total; }
     const projected = topicWaitFeedback(this.doc, topic, this.bootstrap?.actor,
       this.handles?.askRevision, this.handles?.askDossier);
     const pending = projected === topic ? 0 : validWaitCounts(topic.wait_counts)
@@ -2008,13 +2057,14 @@ export class OutlineRail {
   }
 
   paintWaitingCount() {
-    const items = this.pages?.items ?? [], waiting = this.waitingCountFor(items);
+    const items = this.followedItems(), waiting = this.waitingCountFor(items);
     const sum = totals(items);
     const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
     for (const outcome of this.outcomes.values()) {
       this.paintConversation(outcome);
       const { item, balloon, waitingBadge } = outcome;
-      const number = waitingIn(item) + (item.id === topic?.workspace_id ? waiting - sum.waiting : 0);
+      const number = this.following && this.following.has(item.id) !== false ? 0 :
+        waitingIn(item) + (item.id === topic?.workspace_id ? waiting - sum.waiting : 0);
       const label = `${item.title}, its page${number ? `, ${number} waiting on you` : ''}`;
       if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
       if (waitingBadge.hidden !== !number) waitingBadge.hidden = !number;
@@ -2048,7 +2098,7 @@ export class OutlineRail {
   // The phone button shows one mark. The line below the header keeps the
   // separate counts from other outcomes. Navigation can replace either node.
   paintHeader() {
-    const doc = this.doc, items = this.pages?.items ?? [], sum = totals(items);
+    const doc = this.doc, items = this.followedItems(), sum = totals(items);
     const control = doc.getElementById('rail-open');
     if (control) {
       let badge = control.querySelector('.unread-count'), lamp = control.querySelector('.outcome-light');
@@ -2066,7 +2116,7 @@ export class OutlineRail {
     // the outcome's Build topics, which only the right rail lists (item 297).
     const things = doc.getElementById('things-open');
     if (things) {
-      const fresh = count(items.find(item => item.id === this.here)?.build?.unread);
+      const fresh = count(this.pages?.items.find(item => item.id === this.here)?.build?.unread);
       let badge = things.querySelector('.unread-count');
       if (!badge) { badge = element(doc, 'span', { className: 'unread-count' }); badge.setAttribute('aria-hidden', 'true'); things.append(badge); }
       badge.textContent = String(fresh); badge.hidden = !fresh;

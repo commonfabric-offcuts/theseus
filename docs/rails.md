@@ -160,7 +160,13 @@ right rail's Now. Pages that keep the side rail they had (the
 outcome's own page, its pipeline) list every topic, since they have no right
 rail.
 
-- **Counts.** A folded outcome counts everything new inside it, and what was
+- **Unfollow.** In an outcome’s page or rail menu, Unfollow turns off its
+  global New and waiting counts, including direct questions. Its rail row
+  says Unfollowed in place of activity badges. Its topics and dossiers still
+  show their own unread messages and waits when opened. Follow restores the
+  counts. This personal setting follows the reader across devices and leaves
+  Dim choices alone.
+- **Counts.** A folded, followed outcome counts everything new inside it, and what was
   sent to the reader by name. An expanded outcome has no outcome-level unread
   badge, visually or in its accessible name (1164). Each topic under it shows
   its own count; Build topics keep theirs in the right rail. Folding restores
@@ -169,9 +175,9 @@ rail.
   opens the first unread topic. On a phone and at middle widths "Pipeline & pages" still carries the
   Build-topic count to the right rail (`workspaces.build`,
   docs/workspaces-query.md).
-- **Chips.** "N new" and "N waiting on you" at the top add up every outcome
-  listed. Pressing one shows only the outcomes, and in them only the topics,
-  that hold what it counts. An outcome with only Build-topic unread remains
+- **Chips.** "N new" and "N waiting on you" at the top add up followed outcomes.
+  New shows only followed outcomes with new messages. Waiting dims rows
+  without a wait. A followed outcome with only Build-topic unread remains
   included, with its Build counts in the right rail. Pressing it again shows
   everything.
 - **Waiting favicon.** The main page uses the outline's waiting count, including

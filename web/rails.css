@@ -47,6 +47,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-name-line{display:flex;align-items:center;min-width:0;font-weight:600}
 .ol-name-line>.outcome-light{flex:none}
 .ol-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ol-unfollowed{flex:none;margin-inline-start:.45rem;color:var(--muted);font-size:.72rem;font-weight:500}
 .ol-outcome-unread{flex:none;margin-inline-start:.25rem}
 .ol-name-line .topic-state{font-weight:500}
 .ol-outcome[data-fresh]:not([data-open])>.ol-row .ol-title,.ol-name:has(.unread-count) .ol-title{font-weight:700}
