@@ -1,3 +1,4 @@
+import { outsideMark } from './outside-agent.mjs';
 import { coverWithChoices, currentQuestionCover } from './question-state.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverExampleControl } from './cover-example.mjs';
@@ -801,9 +802,12 @@ const WAIT_RECEIPT_MS = 3000;
 function waitByline(doc, row, source, verb, cover, ctx) {
   const bar = element(doc, 'span', 'cover-wait-byline');
   const author = source.author_id ?? cover.writer ?? cover.by;
-  const tag = author && coverActions?.colorOf?.(author);
+  const provenance = source.outside === true ? source : author && coverActions?.outsidePerson?.(author);
+  const tag = provenance?.outside !== true && author && coverActions?.colorOf?.(author);
   if (tag) row.classList.add('cover-wait-tagged', 'agent-' + tag);
   if (author) bar.append(element(doc, 'span', 'cover-wait-author', whom(author, ctx)));
+  const outside = outsideMark(doc, provenance);
+  if (outside) bar.append(outside);
   const target = source.message_id ?? source.ask_id ?? ctx.rootId;
   const lead = ctx.readOnly || !target ? element(doc, 'span', '', verb)
     : waitLink(doc, verb, source, ctx);
@@ -811,7 +815,7 @@ function waitByline(doc, row, source, verb, cover, ctx) {
   bar.append(lead);
   const sent = source.sent_ms ?? cover.at_ms;
   if (Number.isSafeInteger(sent)) bar.append(timeNode(sent, doc));
-  bar.dataset.credit = JSON.stringify([author, tag, verb, target, sent]);
+  bar.dataset.credit = JSON.stringify([author, tag, verb, target, sent, outside?.textContent]);
   return markSourceDecoration(bar);
 }
 

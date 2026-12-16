@@ -21,6 +21,7 @@ from .data_subjects import answer_dismissals, discussion_answers
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .covers import dossier_question_ids
 from .delivery import _now_ms
+from .outside_agents import records_for as outside_records
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .dossier_feed import addressed_open_roots, dossier_title, public_open_roots
 from .for_you_checks import check_confirmations, checking_key, checking_records, pending_checks, wait_order
@@ -659,6 +660,8 @@ class Team(TeamOutputs):
             row["root_id"] for row in candidates[:6] if "deadline" not in row)))
         budget = LIMITS["summary_utf8_bytes"] // 3
         items = []
+        outside_authors = outside_records(db, (row["source"][0]["author_id"] for row in candidates[:6]
+                                                if for_you and "source" in row))
         for row in candidates[:6]:
             if "deadline" in row:
                 deadline = row["deadline"]
@@ -680,6 +683,9 @@ class Team(TeamOutputs):
             else:
                 source, prompt, preview = row["source"]
                 wait = self._team_wait_row(db, actor, source, prompt, preview, for_you=for_you)
+                outside = outside_authors.get(wait.get("author_id"))
+                if outside is not None:
+                    wait.update(outside=True, outside_owner=outside["owner_label"])
                 if wait.get("ask_id"):
                     if "edited_ms" not in wait:
                         wait["text"] = prompt.get("text") or wait["text"]
@@ -712,6 +718,7 @@ class Team(TeamOutputs):
         rows = nsmallest(7, rows, key=lambda row: tuple(-value for value in row["position"]))
         page = rows[:6]
         titles = self._team_agent_titles(db, actor, list({row["root_id"] for row in page})) if page else {}
+        outside_authors = outside_records(db, (row["source"][0]["author_id"] for row in page))
         items = []
         for row in page:
             source, prompt, preview = row["source"]
@@ -720,6 +727,9 @@ class Team(TeamOutputs):
             view = dict(row["check"], root_id=row["root_id"], topic_id=row["topic_id"],
                         ask_id=prompt["ask_id"], text=text, sent_ms=source["sent_ms"],
                         title=self._team_agent_title(title))
+            outside = outside_authors.get(source["author_id"])
+            if outside is not None:
+                view.update(outside=True, outside_owner=outside["owner_label"], author_id=source["author_id"])
             if "title_from" in title:
                 view["title_from"] = title["title_from"]
             items.append(view)

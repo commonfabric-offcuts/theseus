@@ -21,7 +21,7 @@ export function defaultColor(id, kind = 'agent') {
 // Attribution controls the palette. The byline can still name the writer.
 export function messageColor(item, reader, color = defaultColor) {
   const author = item.author_id ?? item.author;
-  return author && author !== reader ? color(author, item.author_kind ?? 'human') : null;
+  return author && author !== reader && item.outside !== true ? color(author, item.author_kind ?? 'human') : null;
 }
 
 export function cardClass(item, actor, color = defaultColor) {

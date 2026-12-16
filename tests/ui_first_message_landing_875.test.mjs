@@ -72,7 +72,7 @@ const landingSource = app.slice(app.indexOf('function revealLanding('), app.inde
 test('875 actual starred rail handler and app landing draw newest seven and the earlier-replies row', async () => {
   const f = fixture(); let result, requested, scope;
   const stackFeed = Object.assign(Object.create(StackFeed.prototype), { list: f.list });
-  const context = vm.createContext({ desktopTopicBar: null, entries, reveal, opened, stackFeed, $: () => f.list, releaseTopArrivals() {},
+  const context = vm.createContext({ desktopTopicBar: null, singleDossier: null, entries, reveal, opened, stackFeed, $: () => f.list, releaseTopArrivals() {},
     windowReadSerial: 0, messageWindows: null, anchorHold: null, rememberListAnchor() {}, listAccessEpoch: 1,
     registry: { generation: 1, disposed: false, cleanup: { foreground: () => ({ read: work => work({}), release() {} }) } },
     retired: false, topicUnavailable: false, topic: { id: 'isolated-topic' }, windowTargets: new Set(),

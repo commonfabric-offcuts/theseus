@@ -1,6 +1,7 @@
 import { opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { leadingNames } from './at-names.mjs';
 import { markSeatEnded } from './people.mjs';
+import { appendOutside } from './outside-agent.mjs';
 
 // Completion changes only writing. Core still owns leading-@ addressing.
 export function mentionQuery(value, start, end = start) {
@@ -83,6 +84,7 @@ export class MentionPick {
       const label = person.choiceLabel?.() ?? token;
       row.dataset.label = label;
       paintActorChoice(row, person.id, `@${label}${detail && detail !== token ? ' · ' + detail : ''}`);
+      appendOutside(row, person);
       markSeatEnded(row, person.seat_ended);
       row.onclick = () => this.pick(row); return row;
     });
