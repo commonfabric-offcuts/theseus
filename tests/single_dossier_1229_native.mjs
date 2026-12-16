@@ -133,8 +133,10 @@ try {
     : [390, 1024, 1440].flatMap(width => ['light', 'dark'].flatMap(theme =>
       ['paper', 'black'].map(look => [width, theme, look, 60])))
       .concat([[390, 'dark', 'black', 1], [1024, 'light', 'paper', 2], [1440, 'dark', 'paper', 15]]);
+  const requestedSize = Number(process.env.AIM_SINGLE_DOSSIER_CASE);
   let run = 0;
   for (const [width, colorScheme, look, size] of matrix) {
+    if (requestedSize && requestedSize !== size) continue;
     const cell = { width, colorScheme, look, size, errors: [] };
     report.cases.push(cell);
     const context = await trialContext(width, colorScheme, look);
@@ -170,6 +172,7 @@ try {
           roots.toReversed());
         assert.equal(await full.getByRole('button', { name: 'Hide quiet' }).count(), 0);
         assert.equal(await full.locator('.open-dossiers-more:visible,.open-dossiers-below:visible').count(), 0);
+        if (width === 390 && size === 60) await page.screenshot({ path: join(out, `dock-${width}-${look}-${colorScheme}.png`) });
         if (size > 1) {
           const other = roots[0];
           const cold = await openRow(page, width, other);
@@ -216,7 +219,7 @@ try {
         if (size === 2) {
           const linkWords = 'Open the first survey';
           await post(topic, `[${linkWords}](${url}&message=${roots[0]})`, roots.at(-1));
-          await page.locator(center).getByRole('link', { name: linkWords }).click();
+          await page.locator(center + ' .message-card').getByRole('link', { name: linkWords, exact: true }).click();
           await page.locator('#reader[open]').waitFor();
           await page.waitForFunction(id => document.querySelector('#messages [data-center-dossier]')?.dataset.dossier === id, roots[0]);
           await page.locator('#reader-close').click();
