@@ -444,12 +444,16 @@ export class StackFeed {
       // Restore the full feed projection after it has been shown.
       const current = () => !this.gone && this.list.isConnected &&
         this.arrangement === arrangement && this.singleDossierRoot === preview;
+      this.centerFramePending = arrangement;
       const settle = () => {
         if (!current()) return;
         if (this.press.down) void this.press.over().then(settle);
         else this.arrange();
       };
-      afterPaint(this.doc.defaultView, () => settle);
+      afterPaint(this.doc.defaultView, () => {
+        if (this.centerFramePending === arrangement) this.centerFramePending = null;
+        return settle;
+      });
       return;
     }
     const paint = () => arrangeStacks(this.list, this.shownMessages(), { singleDossierRoot: this.singleDossierRoot, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
