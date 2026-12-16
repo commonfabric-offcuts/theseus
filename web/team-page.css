@@ -2078,7 +2078,7 @@ dialog.wiki-filing {
 .knowledge-resources .things-quiet { margin: .45rem 0; }
 .knowledge-resources .things-list a.row { padding-inline: .25rem; }
 .knowledge-resources .things-sec:not([data-resource-expanded]) :is(.things-list, .things-thumbs) > :nth-child(n+4) { display: none; }
-.knowledge-resources .things-thumbs { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
+.knowledge-resources .things-sec .things-thumbs { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
 .knowledge-resources :is(.things-thumbs a.thumb, .outcome-link) {
   display: flex; align-items: center; gap: .45rem; padding: .25rem; min-block-size: 2.35rem;
   aspect-ratio: auto; border: 0; border-radius: .375rem; background: transparent; color: var(--ink);

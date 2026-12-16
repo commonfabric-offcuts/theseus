@@ -48,6 +48,7 @@ try {
             isMobile: phone, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
           const page = await context.newPage();
           try {
+            await page.bringToFront();
             page.setDefaultTimeout(12000);
             const pageErrors = [];
             page.on('pageerror', error => pageErrors.push(error.message));
@@ -57,8 +58,12 @@ try {
             const pages = shelf.locator('[data-key=notebook]');
             const files = shelf.locator('[data-key=images]');
             const links = shelf.locator('[data-key=previews]');
-            await pages.getByRole('button', { name: 'All 50 ›' }).waitFor();
-            await files.getByRole('button', { name: 'More recent files ›' }).waitFor();
+            await page.waitForFunction(() =>
+              ['notebook', 'images', 'previews'].every(key => document.querySelector(
+                '.knowledge-resources [data-key=' + key + '] .knowledge-resource-more')?.getClientRects().length),
+            null, { polling: 100, timeout: 12000 });
+            assert.equal(await pages.locator('.knowledge-resource-more').textContent(), 'All 50 ›');
+            assert.equal(await files.locator('.knowledge-resource-more').textContent(), 'More recent files ›');
             assert.equal(await page.locator('#things').isVisible(), false);
             assert.equal(await page.locator('#things-open').isVisible(), false);
             if (!phone) assert.ok(await page.locator('#main').evaluate(el => innerWidth - el.getBoundingClientRect().right <= 20));
@@ -85,10 +90,11 @@ try {
             assert.equal(await files.locator('.sum').textContent(), '');
             assert.ok(await files.getByRole('button', { name: 'Add file', exact: true }).isVisible());
             await page.screenshot({ path: join(output, name + '-shelves.png') });
-            await pages.getByRole('button', { name: 'All 50 ›' }).click();
+            await pages.locator('.knowledge-resource-more').click();
             assert.equal(await pages.locator('a.row:visible').count(), 50);
-            await pages.getByRole('button', { name: 'Show fewer' }).click();
-            await files.getByRole('button', { name: 'More recent files ›' }).click();
+            assert.equal(await pages.locator('.knowledge-resource-more').getAttribute('aria-expanded'), 'true');
+            await pages.locator('.knowledge-resource-more').click();
+            await files.locator('.knowledge-resource-more').click();
             assert.equal(await files.locator('a.thumb:visible').count(), 4);
             await links.getByRole('button', { name: /^All \d+ ›$/ }).click();
             assert.ok(await links.locator('.outcome-link:visible').count() >= 4);
@@ -96,12 +102,13 @@ try {
             const feed = page.getByRole('tab', { name: 'Feed' });
             const knowledge = page.getByRole('tab', { name: /^Knowledge/ });
             await feed.click();
+            await page.locator('#topic-knowledge').waitFor({ state: 'hidden' });
             await page.evaluate(() => window.scrollTo(0, 230));
             const feedY = await page.evaluate(() => window.scrollY);
             assert.ok(feedY > 0, 'the fixture can scroll on Feed');
             await knowledge.evaluate(el => el.focus({ preventScroll: true }));
             await knowledge.press('Enter');
-            await pages.getByRole('button', { name: 'All 50 ›' }).waitFor();
+            await pages.locator('.knowledge-resource-more').waitFor();
             await page.evaluate(() => window.scrollTo(0, 130));
             const knowledgeY = await page.evaluate(() => window.scrollY);
             assert.ok(knowledgeY > 0, 'the fixture can scroll on Knowledge');
@@ -143,7 +150,8 @@ try {
                 inert: Boolean(card.closest('[inert], [aria-hidden=true]')), text: card.textContent })));
             await writeFile(join(output, name + '-failure.json'), JSON.stringify(shelves, null, 2) + '\n');
             await page.screenshot({ path: join(output, name + '-failure.png') });
-            throw error;
+            results.push({ engine, width, look, status: 'failed', error: error.message });
+            console.error(name, error.message);
           } finally {
             await context.close();
           }
@@ -159,3 +167,4 @@ try {
   await writeFile(join(output, 'results.json'), JSON.stringify({ results, fixtureExit }, null, 2) + '\n');
   if (fixtureExit.code !== 0) console.error(errors());
 }
+assert.ok(results.length && results.every(result => result.status === 'passed'), 'every selected browser case passed');
