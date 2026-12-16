@@ -116,23 +116,24 @@ export class OneDossierWorkflow {
     return !this.disposed && this.view.enabled && this.view.root === root;
   }
 
-  async advance(root, next, departure, archived) {
+  async advance(root, next, departure, removed) {
     await this.view.open(next, { focus: false });
     if (!this.centered(next)) return;
     this.arrived(departure);
-    if (!archived) this.leaving(root, departure);
+    if (!removed) this.leaving(root, departure);
   }
 
-  async putAway({ archived = false, departure = null, observedMessage } = {}) {
+  async putAway({ archived = false, trash = null, departure = null, observedMessage } = {}) {
     const { view } = this;
     const root = view.root, through = observedMessage ?? view.lastMessage();
     if (!root || !through || !this.centered(root)) return false;
     if (this.pending) {
       // The newly visible dossier can take one deliberate follow-up action.
       if (root === this.pendingPreview)
-        this.followUp = { root, archived, departure, observedMessage: through, still: this.sameInteraction() };
+        this.followUp = { root, archived, trash, departure, observedMessage: through, still: this.sameInteraction() };
       return false;
     }
+    const removed = archived || Boolean(trash);
     this.pending = true;
     let preview, previewing, stillPreviewing, pendingUndo, restoreQueue;
     let confirmed = false, undoRequested = false;
@@ -141,8 +142,9 @@ export class OneDossierWorkflow {
       return view.open(root);
     };
     try {
-      if (archived) {
-        if (!await this.archive(root, departure)) return false;
+      if (removed) {
+        const saved = trash ? await trash() : await this.archive(root, departure);
+        if (!saved) return false;
         confirmed = true;
       } else {
         const saving = this.clearNew(root, through);
@@ -178,10 +180,10 @@ export class OneDossierWorkflow {
       }
       if (!this.centered(root)) return true;
       const { next } = this.choices();
-      if (next) await this.advance(root, next.root_id, departure, archived);
+      if (next) await this.advance(root, next.root_id, departure, removed);
       else {
         view.clear();
-        if (!archived) this.leaving(root, departure);
+        if (!removed) this.leaving(root, departure);
       }
       return true;
     } catch (error) {
