@@ -2562,7 +2562,7 @@ function clearScrolledRoom() {
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -2617,6 +2617,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
       drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
     const saved = captureListAnchor({ closingWriting, reading, coverChange, recordReading, interaction });
+    const opening = openingActs && captureActOpening(list, interaction, openingActs);
     if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;
     const end = listEndHold;
     listEndHold = null;
@@ -2647,6 +2648,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
         }
       }
       anchorDepth--; restoreListAnchor(saved, { painted: true });
+      if (opening) restoreOpeningFrame(opening);
       restoreWindows?.();
       // A passive repaint only needs a baseline for later frames. Keep
       // the current baseline synchronous when a person owns the place.
@@ -3172,6 +3174,23 @@ function neighboringDossiers(section, side) {
   return neighbors;
 }
 
+function captureActOpening(list, interaction, ids) {
+  const roots = [];
+  const { sections: placed } = stackState(list);
+  const sections = ids === true ? list.querySelectorAll(':scope > .reply-stack[data-unframed=true]')
+    : ids.map(id => placed.get(id));
+  let messages;
+  for (const section of sections) {
+    if (section?.dataset.unframed !== 'true') continue;
+    messages ??= feedMessages();
+    const head = messages.get(section.dataset.stack);
+    if (!head) continue;
+    const stack = { head, replies: [] };
+    if (stackName(stack)?.text || stackCover(stack, { alone: true })) roots.push(head.id);
+  }
+  return roots.length ? captureOpeningFrame(roots, interaction) : null;
+}
+
 function captureOpeningFrame(roots, interaction) {
   const landing = savedDossierHold;
   if (actedListCard(listActAnchor) || landing && landing.serial === landingSerial &&
@@ -3183,7 +3202,7 @@ function captureOpeningFrame(roots, interaction) {
     if (!section || card.hidden || interaction && (interaction.node !== card || interaction.selection)) continue;
     if (!interaction) {
       const rect = card.getBoundingClientRect();
-      const crossesMiddle = rect.top <= middle && rect.bottom >= middle;
+      const crossesMiddle = rect.top <= middle + 1 && rect.bottom >= middle - 1;
       if (!crossesMiddle && !(rect.top >= top && rect.bottom <= innerHeight && firstInView() === entry)) continue;
     }
     const parts = card.querySelectorAll(':scope > .message-preview .md-block, :scope > .card-images .card-image');
@@ -4130,7 +4149,7 @@ function paintViews(kind, reactionId = null) {
       paintAnswerLinks(card, item);
       if (item.added_edit_asks?.length) {
         paintAwaiting(card, item);
-        keepListAnchor(() => feedOf().updateReading([reactionId]));
+        keepListAnchor(() => feedOf().updateReading([reactionId]), null, { openingActs: true });
       }
     }
     if (item && reader?.source?.source_ref?.id === reactionId) {
@@ -4161,16 +4180,8 @@ function paintViews(kind, reactionId = null) {
   // An act changes marks/positions, not the admitted original's body. Keep
   // its entry for the acted-card anchor; sync retires only changed membership.
   if (kind === 'acts') {
-    const list = $('messages'), messages = feedMessages(), roots = [];
-    for (const section of list.querySelectorAll(':scope > .reply-stack[data-unframed=true]')) {
-      const head = messages.get(section.dataset.stack);
-      if (!head) continue;
-      const stack = { head, replies: [] };
-      if (stackName(stack)?.text || stackCover(stack, { alone: true })) roots.push(head.id);
-    }
-    const opening = roots.length ? captureOpeningFrame(roots, feedInteraction(list)) : null;
-    keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null, { coverChange: true });
-    restoreOpeningFrame(opening);
+    keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null,
+      { coverChange: true, openingActs: true });
     forYouWindow?.syncPoppedOut();
     return;
   }
@@ -4944,7 +4955,7 @@ function paintReadChanges(ids) {
     feedOf().updateReading(ids);
     paintMessageUpdates(ids);
     messageWindows?.paintReading();
-  });
+  }, null, { openingActs: true });
 }
 function clearVisitNew(id) {
   if (!visitNew?.clear(id)) return;
@@ -7617,7 +7628,7 @@ function learnQuestionState({ message_id, question }) {
     paintCardChoiceRows(card, item);
     paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
-  if (waitingChanged) keepListAnchor(() => feedOf().updateReading([message_id]));
+  if (waitingChanged) keepListAnchor(() => feedOf().updateReading([message_id]), null, { openingActs: true });
   paintReaderThumb$();
 }
 // The actor's withdrawal event also covers replies whose original is outside

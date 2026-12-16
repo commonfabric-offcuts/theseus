@@ -499,7 +499,7 @@ export class StackFeed {
       dismissMenu: dismissMenuIn,
       landedBelow: (id, mark) => this.landedBelow(id, mark),
     } });
-    if (keepAnchor) this.hold(paint);
+    if (keepAnchor) this.hold(paint, null, { openingActs: true });
     else paint();
     if (focusedEntry && this.state.trashed?.has(focusedEntry.dataset.id) &&
         [active, this.doc.body, null].includes(this.doc.activeElement)) {
@@ -571,7 +571,9 @@ export class StackFeed {
       if (!this.readingMembers || this.readingMembers.size !== messages.size ||
           [...messages.keys()].some(id => !this.readingMembers.has(id))) return this.arrange();
       let painted;
-      this.hold(() => { painted = repaintStackReading(this.list, ids, this.shownMessages()); });
+      // A receipt can paint a name that arrived before the acts repaint.
+      this.hold(() => { painted = repaintStackReading(this.list, ids, this.shownMessages()); },
+        null, { openingActs: ids });
       if (!painted) return this.arrange();
     } finally { this.arrangeMessages = before; }
   }

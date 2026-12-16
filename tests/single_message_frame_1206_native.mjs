@@ -48,7 +48,11 @@ try {
         secondOrigin ??= (await control({ method: 'second_reader', actor_id: secondReader, workspace_id: 'w1' })).origin;
       };
       if (!author) await addReader();
-      const paper = await post('The berth beside the harbor office remains open.');
+      const paper = await post([
+        'The berth beside the harbor office remains open.',
+        ...['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
+          .map(day => `The crew posts the ${day} schedule at the ticket office.`),
+      ].join('\n\n'));
       const named = await post('A separate berth with a title.');
       const covered = await post('A separate berth with a cover.');
       const oldNeighbor = await post('The old harbor master keeps a paper schedule.');
@@ -214,9 +218,15 @@ try {
           continue;
         }
         const checkFrame = async (id, arrive, shown) => {
-          const words = card(id).locator('.message-preview .md-block').first();
+          const target = card(id), words = target.locator('.message-preview .md-block').first();
           await words.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+          assert.equal(await target.evaluate(node => {
+            const box = node.getBoundingClientRect();
+            const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+            const middle = (innerHeight + padding) / 2;
+            return box.top <= middle && box.bottom >= middle;
+          }), true, 'The reader is centered on the message acquiring a name or cover.');
           const before = await words.boundingBox();
           await arrive();
           await shown.waitFor();
@@ -225,6 +235,8 @@ try {
           assert.ok(before && after && Math.abs(before.y - after.y) <= 1 && Math.abs(before.x - after.x) <= 1,
             `Frame moved opening words. ${JSON.stringify({ before, after })}`);
         };
+        // Settle any picture above the name/cover targets before measuring their positions.
+        await card(opening).locator('.card-image[data-picture-loaded]').waitFor();
         await checkFrame(named, () => name(named, 'The East Dock'), stack(named).locator(frame).getByText('The East Dock'));
         await checkFrame(covered, () => cover(covered), stack(covered).locator(':scope > .dossier-cover'));
 
