@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
@@ -22,6 +22,8 @@ async function showTopic(page, origin, topic) {
   return page.locator('.knowledge-resources');
 }
 
+const shelfHeight = shelf => shelf.evaluate(el => el.getBoundingClientRect().height);
+
 try {
   const { origin } = await control({ method: 'ready' });
   const seed = await control({ method: 'item_757', action: 'knowledge_home_setup' });
@@ -33,6 +35,20 @@ try {
       body: '[Resource link ' + index + '](https://example.invalid/preview/resource-' + index + ')',
       attachments: [{ name, text: 'The resource contents for ' + name }] });
   }
+  const { conversation_id: pagedTopic } = await control({ method: 'item_757', action: 'knowledge_paged_files_topic' });
+  for (let batch = 0; batch < 4; batch++) {
+    const names = Array.from({ length: 7 }, (_, index) => 'Archive-' + (batch * 7 + index + 1) + '.txt');
+    await control({ method: 'agent_message', sender: 'person', source: 'topic',
+      operation_id: 'knowledge-paged-file-' + batch, topic_id: pagedTopic, body: 'Archived Files',
+      attachments: names.map(name => ({ name, text: 'Archived content for ' + name })) });
+  }
+  await control({ method: 'item_757', action: 'knowledge_paged_files_gap', topic: pagedTopic });
+  await control({ method: 'agent_message', sender: 'person', source: 'topic',
+    operation_id: 'knowledge-paged-file-recent', topic_id: pagedTopic, body: 'Recent file',
+    attachments: [{ name: 'Recent.txt', text: 'One recent file' }] });
+  await control({ method: 'agent_message', sender: 'person', whole_topic: true,
+    operation_id: 'knowledge-paged-file-repost', topic_id: pagedTopic, body: 'Archive file resurfaced',
+    post_args: { attachments: [{ id: 'knowledge-paged-file-3-media-6' }] } });
 
   for (const engine of ['chromium', 'webkit']) {
     if (process.env.AIM_ENGINE && engine !== process.env.AIM_ENGINE) continue;
@@ -63,7 +79,7 @@ try {
                 '.knowledge-resources [data-key=' + key + '] .knowledge-resource-more')?.getClientRects().length),
             null, { polling: 100, timeout: 12000 });
             assert.equal(await pages.locator('.knowledge-resource-more').textContent(), 'All 50 ›');
-            assert.equal(await files.locator('.knowledge-resource-more').textContent(), 'More recent files ›');
+            assert.equal(await files.locator('.knowledge-resource-more').textContent(), 'All 4 ›');
             assert.equal(await page.locator('#things').isVisible(), false);
             assert.equal(await page.locator('#things-open').isVisible(), false);
             if (!phone) assert.ok(await page.locator('#main').evaluate(el => innerWidth - el.getBoundingClientRect().right <= 20));
@@ -118,11 +134,16 @@ try {
               });
               assert.ok(Math.abs(dimensions.height - (phone ? 44 : 32)) <= 2, JSON.stringify(dimensions));
             }
-            assert.equal(await files.locator('.sum').textContent(), '');
+            assert.equal(await files.locator('.sum').textContent(), '4');
+            assert.equal(await files.locator('.things-section-name').textContent(), 'FILES 4');
             await files.getByRole('button', { name: 'Add file', exact: true }).waitFor();
             await page.screenshot({ path: join(output, name + '-shelves.png'), fullPage: true });
+            const collapsedFileHeight = await shelfHeight(files);
+            const collapsedLinkHeight = await shelfHeight(links);
             await pages.locator('.knowledge-resource-more').click();
             assert.equal(await pages.locator('a.row:visible').count(), 50);
+            assert.ok(Math.abs(await shelfHeight(files) - collapsedFileHeight) <= 1, 'opening Pages keeps the Files card at its own height');
+            assert.ok(Math.abs(await shelfHeight(links) - collapsedLinkHeight) <= 1, 'opening Pages keeps the Links card at its own height');
             await pages.locator('a.row').first().press('Shift+ArrowDown');
             assert.equal(await pages.locator('a.row[aria-selected=true]').count(), 2);
             await pages.locator('a.row[aria-selected=true]').first().click({ button: 'right' });
@@ -172,9 +193,58 @@ try {
             await singleRow.waitFor();
             assert.equal(await singlePage.locator('[data-key=notebook] a.row:visible').count(), 1);
             assert.ok(await singleRow.getAttribute('href'));
-            await singlePage.getByText('No recent files', { exact: true }).waitFor();
+            await singlePage.getByText('No files yet', { exact: true }).waitFor();
             const empty = await showTopic(page, origin, seed.shared_topic);
             await empty.getByText('No pages yet', { exact: true }).waitFor();
+
+            const pagedShelf = await showTopic(page, origin, pagedTopic);
+            const pagedFiles = pagedShelf.locator('[data-key=images]');
+            let retriedFiles = false;
+            if (engine === 'chromium' && width === 1280 && look === 'paper') {
+              await page.route('**/api/view', route => {
+                const request = route.request().postDataJSON();
+                if (retriedFiles || request.name !== 'topic_files' || !request.args.cursor) return route.continue();
+                retriedFiles = true;
+                return route.fulfill({ status: 503, json: { error: { code: 'CAPABILITIES_UNAVAILABLE' } } });
+              });
+            }
+            await pagedFiles.getByText('2+', { exact: true }).waitFor();
+            assert.equal(await pagedFiles.locator('a.thumb:visible').count(), 2);
+            const pagedPages = pagedShelf.locator('[data-key=notebook]');
+            const pagedLinks = pagedShelf.locator('[data-key=previews]');
+            await pagedPages.getByText('No pages yet', { exact: true }).waitFor();
+            await pagedLinks.getByText('No links yet', { exact: true }).waitFor();
+            const emptyPageHeight = await shelfHeight(pagedPages);
+            const emptyLinkHeight = await shelfHeight(pagedLinks);
+            const allFiles = pagedFiles.getByRole('button', { name: 'All files ›', exact: true });
+            const showMore = pagedFiles.getByRole('button', { name: 'Show more files', exact: true });
+            await allFiles.click();
+            await showMore.click(); // The next 1,000 messages have no files.
+            await showMore.click();
+            await pagedFiles.locator('a.thumb:visible').nth(24).waitFor();
+            assert.equal(await pagedFiles.locator('a.thumb:visible').count(), 25);
+            await pagedFiles.getByText('25+', { exact: true }).waitFor();
+            await showMore.click();
+            await pagedFiles.getByRole('link', { name: 'Archive-1.txt', exact: true }).waitFor();
+            assert.equal(await pagedFiles.locator('a.thumb:visible').count(), 29);
+            await pagedFiles.getByText('29', { exact: true }).waitFor();
+            assert.equal(await pagedFiles.getByRole('link', { name: 'Archive-28.txt', exact: true }).count(), 1);
+            await showMore.waitFor({ state: 'hidden' });
+            assert.ok(Math.abs(await shelfHeight(pagedPages) - emptyPageHeight) <= 1, 'opening all Files keeps the Pages card at its own height');
+            assert.ok(Math.abs(await shelfHeight(pagedLinks) - emptyLinkHeight) <= 1, 'opening all Files keeps the Links card at its own height');
+            if (engine === 'chromium' && width === 1280 && look === 'paper') assert.ok(retriedFiles);
+            await page.screenshot({ path: join(output, name + '-all-files.png'), fullPage: true });
+            await page.getByRole('tab', { name: /^Feed/ }).click();
+            await page.getByRole('tab', { name: /^Knowledge/ }).click();
+            await pagedFiles.getByRole('link', { name: 'Archive-1.txt', exact: true }).waitFor();
+            const [fileTab] = await Promise.all([context.waitForEvent('page'),
+              pagedFiles.getByRole('link', { name: 'Archive-1.txt', exact: true }).click()]);
+            await fileTab.getByRole('heading', { name: 'Archive-1.txt', exact: true }).waitFor();
+            const [download] = await Promise.all([fileTab.waitForEvent('download'),
+              fileTab.getByRole('link', { name: 'Download', exact: true }).click()]);
+            assert.equal(download.suggestedFilename(), 'Archive-1.txt');
+            assert.equal(await readFile(await download.path(), 'utf8'), 'Archived content for Archive-1.txt');
+            await fileTab.close();
             // Leave this write until the final case so the seeded page totals stay exact.
             if (engine === 'webkit' && phone && look === 'paper') {
               await page.goto(origin + '/?topic=t1');

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from urllib.parse import urlencode
 
 
@@ -67,6 +68,19 @@ if __name__ == "__main__":
     original_control = ui_http.item_757_control
 
     def control(store, command, actor, request):
+        if request.get("action") == "knowledge_paged_files_topic":
+            return command("workspace.create", "knowledge-paged-files", {
+                "id": "knowledge-paged-files", "title": "Older files", "team": [],
+            })["result"]
+        if request.get("action") == "knowledge_paged_files_gap":
+            with sqlite3.connect(store().path) as db:
+                db.executemany(
+                    "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id)"
+                    " VALUES (?,?,?,'Additional writing','[]','[]','[]',?)",
+                    [(f"file-gap-{number}", request["topic"], actor, f"file-gap-op-{number}")
+                     for number in range(2050)],
+                )
+            return {"count": 2050}
         if request.get("action") == "knowledge_resource_pages":
             topic = request["topic"]
             for number in range(request["count"]):
