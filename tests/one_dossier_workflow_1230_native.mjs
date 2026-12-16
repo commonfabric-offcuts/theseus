@@ -409,8 +409,17 @@ try {
         await section(nextAtDepth.message_id).waitFor();
         await Promise.race([firstClear.promise, receipt.then(() => assert.fail('the first clear was not held'))]);
         if (!phone) {
-          await page.evaluate(() => document.activeElement?.blur());
+          await page.evaluate(() => {
+            document.activeElement?.blur();
+            const observeUndo = event => {
+              if (!event.metaKey || event.key.toLowerCase() !== 'z') return;
+              document.removeEventListener('keydown', observeUndo, true);
+              queueMicrotask(() => { window.dossierPaint.earlyUndo = event.defaultPrevented; });
+            };
+            document.addEventListener('keydown', observeUndo, true);
+          });
           await page.keyboard.press('Meta+z');
+          assert.equal(await page.evaluate(() => window.dossierPaint.earlyUndo), true);
           await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, wheelGestureGap);
         }
         followUpReceipt = clearReceipt(nextAtDepth.message_id);
