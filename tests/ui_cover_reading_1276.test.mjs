@@ -81,9 +81,9 @@ function fixture(placement = 'visible', stands = 'Initial cover words') {
   doc.documentElement={scrollHeight:5000};doc.body={};doc.defaultView=win;doc.caretPositionFromPoint=()=>null;
   doc.querySelectorAll = selector => selector.startsWith('#messages') ? [...list.descendants()].filter(n=>n.dataset.id||n.classList.contains('dossier-cover')||n.classList.contains('stack-earlier')||n.dataset.line==='older') : list.querySelectorAll(selector);
   const Observer=class{observe(){}disconnect(){}takeRecords(){return[]}};
-  const context=vm.createContext({window:win,document:doc,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},
+  const context=vm.createContext({window:win,document:doc,queueMicrotask,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},
     windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,captureInteraction,interactionTarget,menu:null,messageWindows:null,
-    inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,
+    inline:null,stackFeed:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,
     entries,drawn,typingField:()=>false,views:{messages},bootstrap:{actor:'reader'},messageEntries:cards,topic:{id:'isolated-1276'},stackState,
     cardIn:n=>n,opened:n=>n,reveal(){},button:()=>doc.createElement('button'),$:id=>({main,messages:list,'new-message-sheet':home})[id],
     ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++frame,f);return frame;},cancelAnimationFrame:id=>frames.delete(id),
@@ -155,7 +155,7 @@ for(const fence of ['retired','disconnected','hidden'])test('1276 '+fence+' snap
   f.api.restoreListAnchor(saved);assert.equal(f.scrolls.length,0);
 });
 test('1276 deliberate action bypasses passive hold and does not reverse its destination',()=>{
-  const f=fixture();f.api.watchListAnchor();for(const callback of f.events.get('wheel')??[])callback();
+  const f=fixture();f.api.watchListAnchor();for(const callback of f.events.get('wheel')??[])callback({type:'wheel',deltaX:0,deltaY:100});
   f.win.scrollY+=100;const wanted=f.win.scrollY;f.api.keepListAnchor(()=>f.revise({stands:'Current words'}));
   assert.equal(f.win.scrollY,wanted);assert.equal(f.sheet().querySelector('.cover-stands').textContent,'Current words');
 });

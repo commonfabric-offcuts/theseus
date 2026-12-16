@@ -455,7 +455,9 @@ export class ComposeBar {
   // what is shown now. Told as the composer's size changes (constructor) and
   // checked again as a key arrives (heard). Returns whether it put one away.
   unseen() {
-    if (!this.panel || shown(this.root)) return false;
+    // The inline dossier Reply shares the surrounding box's grid. Its
+    // display-contents wrapper has no rectangle of its own.
+    if (!this.panel || shown(this.root) || shown(this.field) || shown(this.panels[this.panel])) return false;
     this.close();
     return true;
   }

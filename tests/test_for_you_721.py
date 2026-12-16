@@ -489,6 +489,11 @@ class ForYouCase(ReaderCase):
         self.rejected(self.check_ask(ask, actor="outsider"), "FORBIDDEN")
         self.rejected(self.check_ask(ask, actor="agent-a"), "FORBIDDEN")
         newer = self.ask("One more question", root=ask, author="agent-b")
+        args = {"topic_id": "t1"}
+        ordinary = self.store.view("owner", "topic_open_dossiers", args)["items"]
+        single = self.store.view("owner", "topic_open_dossiers", dict(args, one_dossier=True))["items"]
+        self.assertEqual(next(row["wait_counts"]["questions"] for row in ordinary if row["root_id"] == ask), 1)
+        self.assertEqual(next(row["wait_counts"]["questions"] for row in single if row["root_id"] == ask), 2)
         older = self.committed(self.check_ask(ask))
         self.assertEqual(self.for_you()["items"][0]["wait"]["ask_id"], newer)
         repeated = self.committed(self.check_ask(ask))
