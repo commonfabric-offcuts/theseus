@@ -2100,8 +2100,11 @@ const desktopTextClick = event => editPointer?.type === 'mouse' && !editPointer.
   plainPointerClick(event) &&
   window.matchMedia('(hover:hover) and (pointer:fine)').matches;
 const cardEditWords = target => {
-  const words = target?.closest?.('.message-preview');
-  return words?.parentElement?.classList.contains('message-card') && !editClickControl(target) ? words : null;
+  if (editClickControl(target)) return null;
+  const plain = target?.closest?.('.message-preview');
+  if (plain?.parentElement?.classList.contains('message-card')) return plain;
+  const designed = target?.closest?.('.inline-code-editable')?.closest('[data-designed-words]');
+  return designed?.closest('.message-card') ? designed : null;
 };
 const messageEditShowing = () => Boolean(messageEdit?.host || reader?.editing);
 
@@ -2112,8 +2115,8 @@ function editOwnWords(event, cardWords) {
   const presentation = reader.dialog.open ? readerTextEdit(event) : null;
   const words = presentation ? reader.sourceBody : cardWords;
   if (!words) return false;
-  const id = presentation ? presentation.source.source_ref.id : words.parentElement.dataset.id;
-  const card = !presentation && words.parentElement;
+  const card = !presentation && words.closest('.message-card');
+  const id = presentation ? presentation.source.source_ref.id : card?.dataset.id;
   const openingReply = card && card.hasAttribute('data-agent-day-reply');
   const surface = openingReply ? topicAgents?.day?.openingReplySurface(card) : null;
   if (!presentation && (reader.dialog.open || (openingReply && !surface?.current()) ||
@@ -2206,11 +2209,15 @@ document.addEventListener('mousedown', event => {
   pending.point.gesture = readingGesture;
 }, true);
 document.addEventListener('click', event => {
+  if (event.target?.closest?.('.inline-code-click') && plainPointerClick(event)) {
+    editBodyClick = null;
+    return;
+  }
   const desktop = desktopTextClick(event);
   const words = desktop && cardEditWords(event.target);
   if (desktop && editOwnWords(event, words)) return;
   if (words && event.detail > 0) {
-    const card = words.parentElement;
+    const card = words.closest('.message-card');
     if (card.hasAttribute('data-agent-day-reply')) return;
     const readyReply = cardReplies?.shown(card.dataset.id);
     const defer = readyReply && !mayEdit(feedMessages().get(card.dataset.id), editRights()) &&
@@ -3776,7 +3783,7 @@ const messageCards = {
       const author = card.querySelector(':scope > .message-author') ?? node('span', undefined, 'message-author');
       if (author.parentElement !== card) card.prepend(author);
       paintCardAuthor(author, item);
-      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item),
+      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: 'feed',
         showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() }));
       paintReleaseCard(card, item);
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
@@ -3828,6 +3835,7 @@ function paintFeedDesign(card, item) {
     ? { ...item, body: whole, revision: drawnRevision(preview), preview: false } : item;
   const name = item.acts?.name?.text;
   const drawn = paintDesignedCard(card, presented, {
+    editableCode: mayEdit(item, editRights()),
     title: name || dossierPreview(presented) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(item.author_id),
@@ -3873,6 +3881,7 @@ function paintReaderDesign(host, source) {
   const name = item ? item.stack_position.name?.text : source.dossier?.name?.text;
   return paintDesignedCard(host, { ...source, id, design }, {
     reader: true,
+    editableCode: editableReaderSource(source),
     title: name || dossierPreview(source) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(source.author) ?? '',

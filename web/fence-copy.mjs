@@ -1,4 +1,4 @@
-import { feedFence } from './feed-fence-copy.mjs';
+import { feedFence, pairFeedFence } from './feed-fence-copy.mjs';
 // Reading controls have no DOM text: native selection, Reader quotations and
 // Notebook click-to-edit mapping must see only the author's words.
 import { listen, shell } from './in-place-navigation.mjs';
@@ -32,7 +32,7 @@ function stateOf(doc) {
     for (const [host, paint] of paints) if (host.isConnected) paint();
   };
   const add = (target, name, fn, options) => { if (target instanceof EventTarget) listen(target, name, fn, options); };
-  shell.follow({ begin() { ++state.release; state.held = null; state.paints.clear(); ++state.serial; clearNotice(); } });
+  shell.follow({ begin() { ++state.release; state.held = null; state.inlinePress = null; state.paints.clear(); ++state.serial; clearNotice(); } });
   const release = afterClick => {
     if (!state.held) return;
     const revision = ++state.release;
@@ -47,7 +47,10 @@ function stateOf(doc) {
   };
   add(doc, 'pointerdown', event => {
     state.dismissAfterTouch = null;
-    const button = event.target.closest?.('.fence-copy');
+    const button = event.target.closest?.('.fence-copy, .inline-code-copy');
+    const code = !button && event.target.closest?.('.inline-code-click');
+    if (event.isPrimary) state.inlinePress = code && event.button === 0
+      ? { code, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
     // Removing an inline message here would move the words under a finger
     // before the browser selects them on a long press.
     if (!button && !state.feedbackFence?.contains(event.target)) {
@@ -62,14 +65,21 @@ function stateOf(doc) {
       ++state.release; state.held = { button, pointer: event.pointerId };
     }
   }, true);
+  const inlineTravel = event => {
+    const press = state.inlinePress;
+    if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press.dragged = true;
+  };
+  add(doc, 'pointermove', inlineTravel, { capture: true, passive: true });
   add(doc, 'pointerup', event => {
+    inlineTravel(event);
     if (state.held?.pointer === event.pointerId) release(true);
   }, true);
   add(doc, 'pointercancel', event => {
+    if (state.inlinePress?.id === event.pointerId) state.inlinePress.dragged = true;
     if (state.held?.pointer === event.pointerId) release(false);
   }, true);
   add(doc, 'keydown', event => {
-    const button = event.target.closest?.('.fence-copy');
+    const button = event.target.closest?.('.fence-copy, .inline-code-copy');
     if (button && event.key === ' ' && !event.repeat) {
       ++state.release; state.held = { button, space: true };
     }
@@ -93,17 +103,14 @@ export function deferFencePaint(host, paint) {
   return true;
 }
 
-export function fenceCopyButton(doc, text) {
-  const state = stateOf(doc), button = doc.createElement('button');
-  button.type = 'button'; button.className = 'fence-copy';
-  button.dataset.label = 'Copy';
-  button.setAttribute('aria-label', 'Copy fenced text');
-  button.title = 'Copy fenced text';
+function copyButton(doc, className) {
+  const button = doc.createElement('button');
+  button.type = 'button'; button.className = className;
+  button.setAttribute('aria-label', 'Copy');
   const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
   const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', COPY); svg.append(path); button.append(svg);
-  let attempt = 0;
   button.addEventListener('pointerdown', event => event.stopPropagation());
   // Keep native text selection and a phone's writing focus. Cancelling
   // pointerdown instead would suppress WebKit's tap-generated click.
@@ -114,32 +121,42 @@ export function fenceCopyButton(doc, text) {
     if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
   });
   button.addEventListener('keyup', event => { if (['Enter', ' '].includes(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) event.stopPropagation(); });
+  return { button, path };
+}
+
+function writeCode(doc, text) {
+  // Keep the native clipboard call inside the gesture.
+  try { return Promise.resolve(doc.defaultView.navigator.clipboard.writeText(text)); }
+  catch (failure) { return Promise.reject(failure); }
+}
+
+function copyNotice(doc, target, state) {
+  const root = target.closest('.reading-pane, dialog') ?? doc.body;
+  let notice = root.querySelector(':scope > .fence-copy-announcement');
+  if (!notice) {
+    notice = doc.createElement('span'); notice.className = 'sr-only fence-copy-announcement';
+    notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite');
+    root.append(notice);
+  }
+  state.clearNotice();
+  state.notice = notice;
+  return notice;
+}
+
+export function fenceCopyButton(doc, text) {
+  const state = stateOf(doc), { button, path } = copyButton(doc, 'fence-copy');
+  button.dataset.label = 'Copy';
+  let attempt = 0;
   button.addEventListener('click', event => {
     event.preventDefault(); event.stopPropagation();
     if (button.isContentEditable) return;
     const current = ++attempt, serial = ++state.serial;
-    // No awaited permission query, fetch or timer before this native gesture's
-    // write. Rejected/missing APIs are ordinary failures, never false success.
-    let writing;
-    try { writing = doc.defaultView.navigator.clipboard.writeText(text); }
-    catch { writing = Promise.reject(); }
+    const writing = writeCode(doc, text);
     button.dataset.label = 'Copying…'; path.setAttribute('d', COPY);
-    button.title = 'Copying fenced text…';
-    button.setAttribute('aria-label', button.title);
     const pane = button.closest('.reading-pane');
-    const root = pane ?? button.closest('dialog') ?? doc.body;
     const anchor = feedFence(button);
     const fence = !pane && (anchor ?? button.closest('.md-fence'));
-    let notice = root.querySelector(':scope > .fence-copy-announcement');
-    if (!notice) {
-      notice = doc.createElement('span'); notice.className = 'sr-only fence-copy-announcement';
-      notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite');
-      root.append(notice);
-    }
-    state.clearNotice();
-    state.notice = notice;
-    notice.classList.add('sr-only');
-    notice.textContent = '';
+    const notice = copyNotice(doc, button, state);
     // The status is mounted empty before a result arrives; a fresh result is
     // announced even when the previous press also succeeded.
 
@@ -151,7 +168,6 @@ export function fenceCopyButton(doc, text) {
         : 'Could not copy. Select the text and use Copy.';
       button.dataset.label = copied ? 'Copied' : 'Copy failed';
       path.setAttribute('d', copied ? DONE : FAILED);
-      button.title = words; button.setAttribute('aria-label', words + ' Press to copy again.');
       if (state.serial !== serial || state.notice !== notice) return;
       notice.classList.toggle('sr-only', copied || Boolean(fence));
       notice.textContent = words;
@@ -168,7 +184,56 @@ export function fenceCopyButton(doc, text) {
         feedback.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
       }
     };
-    Promise.resolve(writing).then(() => finish(true), () => finish(false));
+    writing.then(() => finish(true), () => finish(false));
   });
   return button;
+}
+
+export function wireInlineCode(code, { editable, external }) {
+  const doc = code.ownerDocument, text = code.textContent;
+  if (!text) return;
+  const state = stateOf(doc);
+  let timer;
+  const copy = () => {
+    const serial = ++state.serial, writing = writeCode(doc, text);
+    const notice = copyNotice(doc, code, state);
+    writing.then(() => {
+      if (state.serial !== serial || state.notice !== notice || !code.isConnected) return;
+      code.dataset.copied = '';
+      notice.textContent = 'Copied';
+      doc.defaultView.clearTimeout(timer);
+      timer = doc.defaultView.setTimeout(() => { delete code.dataset.copied; }, 1200);
+    }, () => {
+      if (state.serial === serial && state.notice === notice) {
+        notice.classList.remove('sr-only');
+        notice.textContent = 'Could not copy. Select the text and use Copy.';
+      }
+    });
+  };
+  if (!editable) {
+    code.classList.add('inline-code-click');
+    code.addEventListener('click', event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const press = state.inlinePress;
+      if ((press?.code === code && press.dragged) || doc.getSelection()?.isCollapsed === false) {
+        event.stopPropagation();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      copy();
+    });
+  }
+  // A code span in a link leaves the rest of the link and its keyboard stop intact.
+  if (code.closest('a')) return;
+  const { button } = copyButton(doc, 'inline-code-copy');
+  code.classList.toggle('inline-code-editable', editable);
+  if (editable) button.dataset.editable = '';
+  button.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    copy();
+  });
+  if (external) pairFeedFence(code, button);
+  else code.append(button);
 }

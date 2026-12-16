@@ -237,10 +237,11 @@ export class CardScroll {
     // the page scrolls by as much as the box's own scroll gives back.
     const top = preview.getBoundingClientRect().top;
     const revision = item.preview ? this.revisions.get(item.id) : revisionOf(item);
-    formatWords(preview, body, cardWordOptions({ ...item, preview: false,
+    formatWords(preview, body, { ...cardWordOptions({ ...item, preview: false,
       reply_basis: item.preview ? this.bases.get(item.id) : item.reply_basis,
       struck: item.preview ? this.strikes.get(item.id) : item.struck },
-    { revision, displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, revision) ?? true }));
+    { revision, copyFences: 'feed', displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, revision) ?? true }),
+      editableCode: card.classList.contains('own-message') });
     preview.classList.add('scroll-in-place');
     card.dataset.whole = 'shown'; card.dataset.full = 'shown'; this.changed(card, item);
     card.classList.remove('scroll-in-place'); card.classList.add('show-full');
@@ -348,9 +349,10 @@ export class CardScroll {
       }
       const paint = () => {
         card.style.maxHeight = cap;
-        formatWords(preview, body, cardWordOptions({ ...item, preview: false,
+        formatWords(preview, body, { ...cardWordOptions({ ...item, preview: false,
           reply_basis: this.bases.get(item.id), struck: this.strikes.get(item.id) },
-        { revision: this.revisions.get(item.id), displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, revisionOf(item)) ?? true }));
+        { revision: this.revisions.get(item.id), copyFences: 'feed', displayRules: this.displayRules(),
+          showChanges: this.changes?.shown(item.id, revisionOf(item)) ?? true }), editableCode: card.classList.contains('own-message') });
         preview.classList.add('scroll-in-place');
         card.classList.add('scroll-in-place');
         edges(card);

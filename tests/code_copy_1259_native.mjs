@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine] = process.argv.slice(2);
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const fence = '\x60'.repeat(3);
+const script = 'npm test -- --grep fence';
+const block = '  blocks  ';
+const multiple = 'cd ~/theseus/designer\n./an inbox\n./an watch --once';
+const body = [
+  "Here's the fix. Run \x60" + script + "\x60 first, then set \x60AIM_ENGINE=webkit\x60 to repeat it in Safari.",
+  'The one-line form:', fence + block + '\n' + fence,
+  'The three-line form:', fence + '\n' + block + '\n' + fence,
+  'A longer block:', fence + '\n' + multiple + '\n' + fence,
+  'The flag is \x60--grep\x60, not \x60-g\x60.',
+].join('\n\n');
+const ticket = 'look into the way we\'re handling fencing.\n\nCode such as \x60those cases\x60 should have a clean copy.\n\n' +
+  fence + 'blocks\n' + fence + '\n\n' + fence + '\nblocks\n' + fence;
+const design = { family: 'poster', face: 'anton', crop: 'headline', loudness: 1, seed: 42,
+  palette: { ground: '#f5f0e4', ink: '#282225', accent: '#8b2e3f' } };
+const results = [];
+let browser;
+
+await mkdir(output, { recursive: true });
+const note = await control({ method: 'wiki_frame_setup', notes: true, notes_suffix: '\n\n## Code example\n' + body });
+const { origin } = await control({ method: 'ready' });
+const fixtures = {};
+for (const [name, words] of Object.entries({ plain: body, designed: body, own: ticket })) {
+  const topic = 'code-copy-' + name;
+  await control({ method: 'navigation_topics', topics: [{ id: topic, title: topic }] });
+  const sent = await control({ method: 'agent_message', topic_id: topic, operation_id: topic, join: name !== 'own',
+    sender: name === 'own' ? 'person' : undefined, source: 'topic', body: words, whole_topic: true,
+    post_args: { divergence_reason: 'Put the code sample in its own dossier.' } });
+  assert.equal(sent.status, 'committed', JSON.stringify(sent));
+  fixtures[name] = { topic, id: sent.result.message_id };
+}
+await control({ method: 'outcome_reference', operation_id: 'code-copy-notebook', item_id: 'code-copy-notebook',
+  title: 'Notebook code', body: '## Command\n' + body });
+
+const chip = (host, words = script) => host.locator('code.md-code').filter({ hasText: words }).first();
+const cardOf = (p, { id }) => p.locator('#messages .message-card[data-id="' + id + '"]');
+const gesture = (locator, phone, options) => phone ? locator.tap(options) : locator.click(options);
+
+async function copy(p, locator, expected, options, phone = p.phone) {
+  const before = await p.evaluate(() => window.writes.length);
+  await gesture(locator, phone, options);
+  await p.waitForFunction(n => window.writes.length === n + 1, before);
+  const last = await p.evaluate(() => window.writes.at(-1));
+  assert.deepEqual(last, { text: expected, activation: true });
+}
+
+async function copyControl(p, anchor, selector) {
+  const id = await anchor.getAttribute('id');
+  await anchor.scrollIntoViewIfNeeded();
+  if (!p.phone) await anchor.hover();
+  const control = id
+    ? p.locator('button[aria-controls="' + id + '"]')
+    : anchor.locator(selector);
+  await control.waitFor();
+  assert.equal(await control.getAttribute('aria-label'), 'Copy');
+  assert.equal(await control.getAttribute('title'), null);
+  return control;
+}
+
+async function open(context, route) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(7500);
+  page.phone = context.phone;
+  page.errors = [];
+  page.on('pageerror', failure => page.errors.push(failure.message));
+  await page.route('**/api/view', async route => {
+    const query = route.request().postDataJSON();
+    if (!['topic_opening', 'topic_dossiers', 'topic_messages', 'source'].includes(query.name)) return route.continue();
+    const { id, topic } = fixtures.designed;
+    if (query.args?.topic_id !== topic && query.args?.source_ref?.id !== id) return route.continue();
+    const response = await route.fetch();
+    const data = await response.json();
+    const item = (data.feed?.items ?? data.items)?.find(item => item.id === id) ??
+      (data.source_ref?.id === id ? data : null);
+    if (item) { item.design = design; item.design_revision = 1; }
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto(origin + route);
+  await page.locator('body[data-ready=true]').waitFor();
+  return page;
+}
+
+async function verifyFences(p, host) {
+  const fences = host.locator('.md-fence');
+  assert.equal(await fences.count(), 3);
+  for (const [index, payload] of [block, block, multiple].entries()) {
+    const anchor = fences.nth(index);
+    assert.equal(await anchor.locator('.md-pre').textContent(), payload);
+    const control = await copyControl(p, anchor, '.fence-copy');
+    const layout = await anchor.evaluate((element, id) => {
+      const button = id ? document.querySelector('button[aria-controls="' + id + '"]') : element.querySelector('button');
+      const rect = button.getBoundingClientRect();
+      const pre = element.querySelector('.md-pre').getBoundingClientRect();
+      const wrap = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height, beside: pre.right <= rect.left + 1,
+        noBand: pre.top - wrap.top < 2, overflow: document.documentElement.scrollWidth > innerWidth };
+    }, await anchor.getAttribute('id'));
+    assert.ok(layout.beside && layout.noBand && !layout.overflow, JSON.stringify(layout));
+    if (p.phone) assert.ok(layout.width >= 44 && layout.height >= 44, JSON.stringify(layout));
+    await copy(p, control, payload);
+    await p.waitForFunction(() => document.querySelector('[role=status].fence-copy-announcement')?.textContent === 'Copied fenced text.');
+  }
+}
+
+async function verifyReadOnly(p, host, name) {
+  const code = chip(host);
+  await code.waitFor();
+  await code.scrollIntoViewIfNeeded();
+  await p.evaluate(() => document.fonts.ready);
+  assert.equal(await code.getAttribute('title'), null);
+  assert.notEqual(await code.evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)');
+  const place = () => code.evaluate(element => {
+    const chip = element.getBoundingClientRect(), line = element.parentElement.getBoundingClientRect();
+    return [chip.left - line.left, chip.top - line.top, chip.width, chip.height].map(value => Math.round(value * 100) / 100);
+  });
+  const beforeCopy = await place();
+  await copy(p, code, script);
+  await p.waitForFunction(() => document.querySelector('.md-code[data-copied]') &&
+    document.querySelector('[role=status].fence-copy-announcement')?.textContent === 'Copied');
+  assert.deepEqual(await place(), beforeCopy, 'Copy feedback leaves the line in place');
+  await p.screenshot({ path: join(output, name + '.png') });
+  await host.locator('.md-code[data-copied]').waitFor({ state: 'detached' });
+  if (!p.phone) {
+    const anchor = await code.boundingBox();
+    const before = await p.evaluate(() => window.writes.length);
+    await p.mouse.move(anchor.x + 9, anchor.y + anchor.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(anchor.x + Math.min(83, anchor.width - 6), anchor.y + anchor.height / 2, { steps: 7 });
+    await p.mouse.up();
+    assert.ok((await p.evaluate(() => getSelection().toString())).length > 1, 'drag still selects the code');
+    assert.equal(await p.evaluate(() => window.writes.length), before);
+    await p.evaluate(() => getSelection().removeAllRanges());
+  }
+  await verifyFences(p, host);
+}
+
+async function verifyEditing(p, host, words, field, body) {
+  const code = chip(host, words);
+  const button = await copyControl(p, code, '.inline-code-copy');
+  await copy(p, button, words);
+  assert.equal(await field.isVisible(), false, 'the button leaves editing closed');
+  await gesture(code, p.phone, { position: { x: 14, y: 7 } });
+  await field.waitFor();
+  const value = await field.inputValue();
+  assert.equal(value, body ?? value);
+  const caret = await field.evaluate(element => element.selectionStart);
+  assert.ok(caret > value.indexOf(words) - 2 && caret <= value.indexOf(words) + words.length,
+    'caret is inside the clicked code: ' + JSON.stringify({ caret, value }));
+}
+
+try {
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1280, 390]) for (const look of ['black', 'paper']) {
+    const context = await browser.newContext({ viewport: { width, height: 900 },
+      hasTouch: width === 390, isMobile: width === 390, colorScheme: look === 'black' ? 'dark' : 'light' });
+    context.phone = width === 390;
+    await context.addInitScript(look => {
+      localStorage.setItem('theseus-look', look);
+      window.writes = [];
+      const native = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = text => {
+        window.writes.push({ text, activation: navigator.userActivation.isActive });
+        return native(text);
+      };
+    }, look);
+    const name = width + '-' + look;
+    try {
+      for (const kind of ['plain', 'designed']) {
+        const data = fixtures[kind], p = await open(context, '/?topic=' + data.topic);
+        const card = cardOf(p, data);
+        const host = card.locator(kind === 'designed' ? '.designed-card [data-designed-words]:not(a)' : '.message-preview');
+        await verifyReadOnly(p, host, name + '-' + kind);
+        assert.equal(await p.locator('#reader').evaluate(e => e.open), false);
+        assert.deepEqual(p.errors, []);
+        await p.close();
+      }
+      const plain = fixtures.plain, reader = await open(context, '/?topic=' + plain.topic + '&message=' + plain.id);
+      await verifyReadOnly(reader, reader.locator('#source-body'), name + '-reader');
+      assert.deepEqual(reader.errors, []);
+      await reader.close();
+      const own = fixtures.own, message = await open(context, '/?topic=' + own.topic);
+      await verifyEditing(message, cardOf(message, own), 'those cases', message.locator('.message-edit-in-card textarea'), ticket);
+      assert.deepEqual(message.errors, []);
+      await message.close();
+      const notebook = await open(context, '/?cards=code-copy-notebook');
+      const notebookCard = notebook.locator('.deck-card:not(.deck-writing)').first();
+      await verifyFences(notebook, notebookCard);
+      await verifyEditing(notebook, notebookCard, script, notebook.locator('.deck-editor'));
+      assert.deepEqual(notebook.errors, []);
+      await notebook.close();
+      const wiki = await open(context, '/?topic=t1');
+      await wiki.getByRole('tab', { name: /^Knowledge/ }).click();
+      await wiki.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
+      const frame = wiki.locator('.wiki-page-frame');
+      await frame.getByRole('link', { name: note.project_name + ' New ✓ done' }).click();
+      await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
+      const notes = frame.locator('.wiki-notes-editor');
+      await verifyEditing(wiki, notes, script, notes.locator('.deck-editor'));
+      assert.deepEqual(wiki.errors, []);
+      await wiki.close();
+      results.push({ width, look, passed: true });
+      console.log(engine, name, 'passed');
+    } catch (error) {
+      results.push({ width, look, error: String(error.stack) });
+      for (const page of context.pages()) await page.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});
+      console.error(engine, name, error);
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  const closed = await exit;
+  await writeFile(join(output, 'results.json'), JSON.stringify({ engine, results, closed }, null, 2));
+  assert.equal(closed.code, 0, errors());
+}
+assert.ok(results.length === 4 && results.every(result => result.passed), 'Every theme and viewport passed.');

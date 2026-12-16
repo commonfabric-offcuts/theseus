@@ -8,16 +8,30 @@ export const feedFence = control => fences.get(control);
 export const feedControl = anchor => controls.get(anchor);
 
 export function pairFeedFence(anchor, control) {
-  const name = '--feed-fence-' + ++nextAnchor;
-  anchor.id = 'feed-fence-' + nextAnchor;
+  anchor.id = 'feed-fence-' + ++nextAnchor;
   control.setAttribute('aria-controls', anchor.id);
-  anchor.style.setProperty('anchor-name', name);
   anchor.classList.add('feed-fence-anchor');
-  control.style.setProperty('position-anchor', name);
   control.classList.add('feed-fence-copy');
-  control.tabIndex = -1; // MessageMenu inserts it at the fence's source position.
+  control.tabIndex = -1; // MessageMenu inserts it at the code's source position.
   controls.set(anchor, control);
   fences.set(control, anchor);
+}
+
+export function feedCopyBounds(anchor, control) {
+  const inline = anchor.classList.contains('md-code');
+  const rect = inline ? [...anchor.getClientRects()].at(-1) : anchor.getBoundingClientRect();
+  if (!rect?.width || !rect.height) return null;
+  const win = anchor.ownerDocument.defaultView;
+  const style = win.getComputedStyle(control);
+  const width = parseFloat(style.width), height = parseFloat(style.height);
+  const left = style.direction === 'rtl' ? rect.left : rect.right - width;
+  const top = inline ? rect.top + (rect.height - height) / 2 : rect.top;
+  return { left, top, right: left + width, bottom: top + height };
+}
+
+export function positionFeedCopy(control, bounds) {
+  control.style.top = bounds.top + 'px';
+  control.style.left = bounds.left + 'px';
 }
 
 export function mountFeedFences(host) {
@@ -27,34 +41,22 @@ export function mountFeedFences(host) {
   layer.className = 'feed-fence-controls';
   host.after(layer);
   const active = new Map(), observedCards = new Set();
-  const cssAnchors = win.CSS?.supports('anchor-name', '--fence') && win.CSS.supports('top', 'anchor(top)');
   let frame = 0;
   function position() {
     frame = 0;
     for (const [anchor, control] of active) {
       const card = anchor.closest('.message-card');
       if (!card) continue;
-      const r = anchor.getBoundingClientRect();
+      const bounds = feedCopyBounds(anchor, control);
       const clip = card.getBoundingClientRect();
       const preview = anchor.closest('.message-preview');
-      const previewClip = win.getComputedStyle(preview).overflowY === 'hidden' ? preview.getBoundingClientRect() : clip;
-      const size = parseFloat(win.getComputedStyle(anchor).paddingTop);
-      // Only the reserved top corner belongs to Copy. A tall fence can still
-      // be on screen after its control has scrolled out of its card.
-      control.hidden = !r.width || !size || r.top < Math.max(clip.top, previewClip.top) - 1 ||
-        r.top + size > Math.min(clip.bottom, previewClip.bottom) + 1 ||
-        r.right <= clip.left || r.left >= clip.right;
-      if (control.hidden) continue;
-      // Chromium can resolve a fixed anchor against the wrong scroll origin.
-      // Use the anchor coordinates natively when they match; otherwise pin this
-      // control to the measured corner for the rest of its lifetime.
-      const gap = parseFloat(win.getComputedStyle(control).marginRight) || 0;
-      const actual = control.getBoundingClientRect();
-      if (!cssAnchors || control.hasAttribute('data-measured') ||
-          Math.abs(actual.right - r.right + gap) > 1 || Math.abs(actual.top - r.top) > 1) {
-        control.setAttribute('data-measured', '');
-        control.style.top = r.top + 'px'; control.style.left = r.right + 'px';
-      }
+      const previewClip = preview && win.getComputedStyle(preview).overflowY === 'hidden' ? preview.getBoundingClientRect() : clip;
+      // The control can scroll out while some of its code is still visible.
+      control.hidden = !bounds || Boolean(anchor.closest('[hidden], [inert]')) ||
+        bounds.top < Math.max(clip.top, previewClip.top) - 1 ||
+        bounds.bottom > Math.min(clip.bottom, previewClip.bottom) + 1 ||
+        bounds.left < clip.left - 1 || bounds.right > clip.right + 1;
+      if (!control.hidden) positionFeedCopy(control, bounds);
     }
   }
   const schedule = () => { if (!frame) frame = win.requestAnimationFrame(position); };
@@ -65,6 +67,7 @@ export function mountFeedFences(host) {
       const control = controls.get(anchor);
       if (!control) continue;
       const card = anchor.closest('.message-card');
+      if (!card) continue;
       cards.add(card);
       seen.add(anchor);
       if (!active.has(anchor)) {
