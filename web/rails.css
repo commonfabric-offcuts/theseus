@@ -89,9 +89,10 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
   color:var(--ol-glyph-rest);text-decoration:none;font:inherit}
 .ol-topics .ol-footer-control[hidden],.ol-footer-count[hidden]{display:none}
 .ol-footer-control>.glyph{width:17px;height:17px;flex:none}
-.ol-topics .ol-footer-control:is(:hover,:focus,[aria-expanded=true],[aria-current=page],[data-fresh]){color:var(--ink)}
-.ol-topics .ol-footer-control:hover{background:var(--rail-hover,var(--row-hover))}
-.ol-topics .ol-footer-control[aria-current=page]{background:var(--row-current)}
+.ol-topics .ol-footer-control:is(:focus-visible:not([data-pointer-focus]),[aria-expanded=true]){color:var(--ink)}
+.ol-topics .ol-footer-control[data-pointer-focus]:focus{outline:none}
+@media(hover:hover){.ol-topics .ol-footer-control:hover{color:var(--ink)}}
+.ol-topics .ol-footer-control[aria-expanded=true]{background:var(--row-current)}
 .ol-footer-count{font-size:.75rem;line-height:1}
 .ol-topic-foot>.topic-group:not([open]){display:none}
 .ol-conversation-control{display:inline-flex;align-items:center;justify-content:center;min-width:30px;min-height:2.75rem;

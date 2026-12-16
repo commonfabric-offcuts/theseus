@@ -203,8 +203,14 @@ function topicFooter(doc, done, archived, pick) {
     },
   };
   for (const { control } of entries) {
+    // A press selects the tree row. The footer only shows the ring for keys.
+    const clearPointerFocus = () => { delete control.dataset.pointerFocus; };
+    control.addEventListener('keydown', clearPointerFocus);
+    control.addEventListener('blur', clearPointerFocus);
     control.addEventListener('click', event => {
-      if (plainClick(event)) pick(row, control);
+      if (!plainClick(event)) return;
+      pick(row, control);
+      control.toggleAttribute('data-pointer-focus', event.detail > 0);
     });
   }
   controls.railFooter = row;
@@ -815,15 +821,16 @@ export class OutlineRail {
     message.setAttribute('role', 'status');
     const done = closedTopicGroup(doc, 'done', item.title), archived = closedTopicGroup(doc, 'archived', item.title);
     const own = part('div', { className: 'ol-own' });
+    const conversationStars = part('div', { className: 'ol-conversation-stars' });
     const foldButton = part('button', { type: 'button', className: 'ol-topic-more', hidden: true });
     foldButton.dataset.foldToggle = 'true';
     const footer = part('div', { className: 'ol-topic-foot' });
     const glyphs = topicFooter(doc, done, archived, (row, control) => this.pickFooter(row, control));
     footer.append(more, retry, glyphs, done.details, archived.details);
-    own.append(message, host, foldButton, footer);
+    own.append(message, conversationStars, host, foldButton, footer);
     topics.append(own);
     outcome = { id, item, li, row, disclosure, name, title, unreadMark, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
-      parts: { host, foldButton, more, retry, message, done, archived }, balloon, waitingBadge, conversationStars: glyphs };
+      parts: { host, foldButton, more, retry, message, done, archived }, balloon, waitingBadge, conversationStars };
     balloon.addEventListener('click', event => {
       if (!plainClick(event)) return;
       event.preventDefault();
@@ -1054,7 +1061,7 @@ export class OutlineRail {
         if (dossiers) {
           parent = dossiers.previousElementSibling;
           while (parent?.classList.contains('ol-dossiers')) parent = parent.previousElementSibling;
-          if (parent?.railFooter) parent = outcome.balloon;
+          if (parent === outcome.conversationStars) parent = outcome.balloon;
         }
         const folder = el.closest('.ol-folder'), folderName = folder?.firstElementChild;
         const isFolder = el === folderName;
@@ -1424,7 +1431,12 @@ export class OutlineRail {
     return this.tree.focus(reading ? row => row.el.getAttribute('aria-current') === 'page' : null, { ring: reading });
   }
   // The phone's drawer opens (rail-drawer.mjs): on the outline's own place, ringed while the person's choice stands.
-  drawerOpened() { return this.tree.show(); }
+  drawerOpened(pointer) {
+    if (!this.tree.show()) return false;
+    const row = this.doc.activeElement;
+    if (row?.matches('.ol-footer-control')) row.toggleAttribute('data-pointer-focus', pointer === true);
+    return true;
+  }
   // A move begins (in-place-navigation.mjs): one begun from elsewhere than the
   // outline (from: what a press was on, the focus for a key, null for back and
   // forward) leaves the row chosen there no longer the person's last choice.

@@ -297,7 +297,7 @@ export class Shell {
       this.leave(href.href);
     });
     this.heed();
-    this.drawer = railDrawer(doc, this.win, listen, () => Boolean(this.drawerFocus?.()));
+    this.drawer = railDrawer(doc, this.win, listen, pointer => Boolean(this.drawerFocus?.(pointer)));
     for (const make of this.makers) make(doc, this.win);
   }
   // A run of app.mjs starts: from here, what it adds is its own. The place it
