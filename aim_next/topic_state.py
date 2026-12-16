@@ -517,7 +517,7 @@ class TopicState:
                 ask["checking"] = True
         return waits
 
-    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5):
+    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5, *, quiet=(), uncovered=None):
         """Count the reader's visible waiting topics and show the newest few."""
         from .dossier_feed import VisibleWaitDossiers
 
@@ -529,7 +529,13 @@ class TopicState:
         visible_topics, items, outcomes = [], [], set()
         for row in rows:
             ask_id, state_ms = row["ask_message_id"], row["state_ms"]
-            if ask_id is not None and not visibility.includes(row["id"], ask_id):
+            if row["workspace_id"] in quiet:
+                visible = uncovered.get(row["id"])
+                if visible is None:
+                    continue
+                ask_id, state_ms = visible["id"], visible["sent_ms"]
+                row = dict(row, said=False)
+            elif ask_id is not None and not visibility.includes(row["id"], ask_id):
                 visible = next((ask for ask in self._iter_waiting_asks(db, row, actor)
                                 if visibility.includes(row["id"], ask["id"])), None)
                 ask_id = visible["id"] if visible is not None else None

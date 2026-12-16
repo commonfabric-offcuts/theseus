@@ -373,6 +373,27 @@ class Delivery:
         self._eligibility_changed(db, recipient, 1, seq)
         return delivery_id
 
+    def _renew_agent_delivery(self, db, message, agent, row, group, reason, now):
+        # Keep the delivery row and its order. A new identity prevents a late ack
+        # of the subscription or retirement copy from settling this new ask.
+        delivery_id = "d-" + uuid.uuid4().hex
+        if row["state"] == "pending" and row["active"]:
+            self._acknowledge(db, agent, row)
+        held = holding(db, message["id"])
+        db.execute("DELETE FROM delivery_reasons WHERE delivery_id=?", (row["id"],))
+        db.execute("UPDATE deliveries SET id=?,group_id=?,state=?,retirement_id=NULL WHERE id=?",
+                   (delivery_id, group, "held" if held else "pending", row["id"]))
+        if row["state"] == "pending" and not row["active"]:
+            self._acknowledged_group(db, row["group_id"], 1)
+        db.execute("INSERT INTO delivery_reasons VALUES (?,?,?,NULL)", (delivery_id, reason, message["topic_id"]))
+        self._ensure_recipient_schedule(db, agent)
+        if not held:
+            db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=min(coalesce(first_pending_seq,?),?) WHERE id=?",
+                       (row["seq"], row["seq"], group))
+            self._eligibility_changed(db, agent, 1, row["seq"])
+            self._rearm_released_deliveries(db, agent, row["seq"], now)
+        return delivery_id
+
     def _cancel_subscription(self, db, actor, topic_id, epoch):
         group = db.execute("SELECT id,pending_count FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id=? AND participant_epoch=? AND active=1", (actor, topic_id, epoch)).fetchone()
         if group is not None:
@@ -462,7 +483,7 @@ class Delivery:
             self._change(db, "actor", actor, "delivery", row["id"], 2)
         return [row["id"] for row in rows]
 
-    def _unread(self, db, actor, topics=None, workspaces=None):
+    def _unread(self, db, actor, topics=None, workspaces=None, *, quiet=(), exceptions=()):
         """{topic_id: [unread, addressed, workspace_id]} for this actor's pending deliveries and marks.
 
         Unread is what has not been acknowledged, which for a person means not
@@ -499,6 +520,16 @@ class Delivery:
         if topics is None:
             scope, direct_scope = scope + " AND t.archived=0", direct_scope + " AND " + NAMED_OUTSIDE_LISTS
             mark_scope += " AND t.archived=0"
+        listener_values = values
+        if quiet:
+            # Only the global attention read filters these. Exceptions are
+            # direct Asks, so a subscription never supplies one.
+            allowed = "t.workspace_id NOT IN (SELECT value FROM json_each(?))"
+            scope += " AND " + allowed
+            direct_scope += " AND (" + allowed + " OR m.id IN (SELECT value FROM json_each(?)))"
+            mark_scope += " AND (" + allowed + " OR k.message_id IN (SELECT value FROM json_each(?)))"
+            listener_values += (_json(sorted(quiet)),)
+            values = listener_values + (_json(sorted(exceptions)),)
         index = "sqlite_autoindex_delivery_groups_1" if topics is not None else "eligible_groups"
         person = self._actor_kind(db, actor) == "human"
         listening = SUBSCRIBED if person else LISTENING
@@ -539,7 +570,7 @@ class Delivery:
                 "          ELSE (SELECT count(*) FROM directed_deliveries dd INDEXED BY pending_directed_group_deliveries"
                 "                WHERE dd.group_id=g.id AND dd.state='pending' AND dd.unjoined_for_reader=1) END),'[]' "
                 "FROM listeners g WHERE g.creator_id=g.recipient_id OR NOT (g.has_joins OR g.needs_live_ancestry) "
-                "GROUP BY g.topic_id", (actor,) + values).fetchall()
+                "GROUP BY g.topic_id", (actor,) + listener_values).fetchall()
             parsed = [(row, json.loads(row["unresolved"])) for row in exact]
             all_unresolved = [mid for _, ids in parsed for mid in ids]
             owned = dossiers_started_by(db, actor, all_unresolved, StackRoots(db, actor)) if all_unresolved else set()
@@ -551,7 +582,7 @@ class Delivery:
         else:
             subscriptions = db.execute(
                 "SELECT g.topic_id,t.workspace_id,SUM(g.pending_count) AS pending " + listeners +
-                " GROUP BY g.topic_id", (actor,) + values)
+                " GROUP BY g.topic_id", (actor,) + listener_values)
         for row in subscriptions:
             entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
             entry[0] += row["pending"]
@@ -669,15 +700,32 @@ class Delivery:
         here_id = args.get("workspace_id")
         if here_id is not None:
             _identifier(here_id, "workspace_id")
-        counts = self._unread(db, actor)
-        waiting, waiting_topics, waiting_outcomes = self._waiting_on_reader(db, actor, here_id)
+        from .dossier_feed import VisibleWaitDossiers
+        from .unfollow import Routes
+
+        routes = Routes(db, actor)
+        exceptions, uncovered = set(), {}
+        if routes.quiet:
+            visibility = VisibleWaitDossiers(db, actor)
+            for workspace, ask in self._unfollow_questions(db, actor, routes.quiet, uncovered=routes):
+                if visibility.includes(ask["topic_id"], ask["id"]):
+                    exceptions.add(ask["id"])
+                    uncovered.setdefault(ask["topic_id"], ask)
+        counts = self._unread(db, actor, quiet=routes.quiet, exceptions=exceptions)
+        waiting, waiting_topics, waiting_outcomes = self._waiting_on_reader(
+            db, actor, here_id, quiet=routes.quiet, uncovered=uncovered)
         group = self._addressed_group(db, actor)
         # Newest first in index order, passing over messages in archived topics the
         # outcome's list holds for the reader, as the totals do.
+        scope, params = "", ()
+        if routes.quiet:
+            scope = (" AND (t.workspace_id NOT IN (SELECT value FROM json_each(?)) "
+                     "OR m.id IN (SELECT value FROM json_each(?)))")
+            params = (_json(sorted(routes.quiet)), _json(sorted(exceptions)))
         rows = [] if group is None else db.execute(
             "SELECT d.* FROM deliveries d INDEXED BY pending_group_deliveries CROSS JOIN messages m ON m.id=d.message_id "
-            "CROSS JOIN topics t ON t.id=m.topic_id WHERE d.group_id=? AND d.state='pending' AND " + NAMED_OUTSIDE_LISTS + " ORDER BY d.seq DESC LIMIT 5",
-            (group["id"],)).fetchall()
+            "CROSS JOIN topics t ON t.id=m.topic_id WHERE d.group_id=? AND d.state='pending' AND " + NAMED_OUTSIDE_LISTS
+            + scope + " ORDER BY d.seq DESC LIMIT 5", (group["id"],) + params).fetchall()
         items = []
         for row in rows:
             item = self._delivery_item(db, row)
@@ -694,7 +742,8 @@ class Delivery:
                 "latest_addressed": items,
                 "waiting_on_me": waiting, "latest_waiting": waiting_topics,
                 # The asks that hold a piece or a release, listed first (item 259, blocking.py).
-                "blocking": self._blocking_on(db, actor)[:5],
+                "blocking": [item for item in self._blocking_on(db, actor)
+                             if item["workspace"]["id"] not in routes.quiet or item["message_id"] in exceptions][:5],
                 "waiting_outcomes": waiting_outcomes}
 
     def _addressed_group(self, db, actor):
