@@ -47,7 +47,9 @@ so a redundant set or an exact operation retry leaves the order alone.
 
 Enabling clears that reader's saved ranks in the same transaction as changing
 the preference. Each visible canonical root then uses its original sequence as
-its initial position. Later hand moves stay in place when an open dossier
+its initial position. Earlier placement acts retain their revisions for
+retry and conflict detection, and no longer supply a position. Later hand
+moves stay in place when an open dossier
 receives a reply. New dossiers still open at the top. The first qualifying
 reply after an archive returns its dossier at the top, using the existing
 visibility and archive rules. Turning the setting off preserves the saved

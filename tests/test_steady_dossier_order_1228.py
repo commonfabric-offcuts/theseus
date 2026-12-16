@@ -104,6 +104,32 @@ class SteadyDossierOrderCase(StackCase):
         self.post("New addressed return", reply_to=root, addressees=["owner"], intent="tell")
         self.assertEqual(self.order([root, latest]), [root, latest])
 
+    def test_reset_position_cannot_restore_a_pre_switch_joined_place(self):
+        source, destination = self.post("Source"), self.post("Destination")
+        self.place(source, 1000)
+        self.committed(self.join(source, destination))
+        self.committed(self.switch(True))
+        self.assertIsNone(self.acts(source)["placed"])
+        self.assertEqual(self.acts(source)["place_revision"], 1)
+        self.assertEqual(self.position(destination)["places"], [])
+        self.place(destination, 2000)
+        self.place(destination, None, revision=1)
+        self.assertEqual(self.position(destination)["order_key"], self.position(destination)["order_entry_key"])
+        self.committed(self.switch(False, 1))
+        self.place(destination, 3000, revision=2)
+        self.place(destination, None, revision=3)
+        self.assertEqual(self.position(destination)["order_key"], self.position(destination)["order_entry_key"])
+
+    def test_enable_does_not_raise_a_dossier_that_had_already_returned(self):
+        old = self.post("Old")
+        self.committed(self.aside(old, self.latest()))
+        self.post("The first directed reply returns it", reply_to=old, addressees=["owner"], intent="tell")
+        self.assertFalse(self.position(old)["below"])
+        self.committed(self.switch(True))
+        newest = self.post("New top dossier")
+        self.post("Another directed reply", reply_to=old, addressees=["owner"], intent="tell")
+        self.assertEqual(self.order([old, newest]), [newest, old])
+
     def test_only_a_person_can_set_their_own_switch(self):
         self.rejected(self.switch(True, actor="agent-a"), "FORBIDDEN")
         self.rejected(self.switch(1), "INVALID_ARGUMENT")
@@ -127,6 +153,7 @@ class SteadyDossierOrderCase(StackCase):
         self.committed(self.switch(True))
         first = self.post("Folded reply", reply_to=root)
         self.committed(self.fold(first))
+        self.committed(self.command("message.mark", {"marked": True}, {"message_id": first}, {"mark_revision": 0}))
         for i in range(58):
             self.post("Unloaded reply %s" % i, reply_to=root)
         last_seen = self.post("An open ask for the reader?", reply_to=root, addressees=["owner"], intent="ask")
@@ -137,7 +164,7 @@ class SteadyDossierOrderCase(StackCase):
         self.assertEqual(self.unread(), 63)
         receipt = self.clear(root, last_seen, op="put-away-seen-root")
         self.assertEqual(self.committed(receipt)["cleared_new"],
-                         {"through": self.latest() - 1, "deliveries": 61, "marks": 0})
+                         {"through": self.latest() - 1, "deliveries": 61, "marks": 1})
         self.assertEqual(self.unread(), 2)
         self.assertEqual(self.position(root), before)
         self.assertEqual(self.sql("SELECT active,value FROM ask_cover_links WHERE ask_id=?", (last_seen,)), asks)
