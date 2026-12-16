@@ -830,6 +830,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   color: inherit;
   padding: 12px;
 }
+/* Dark tinted cards keep their light accent. Black uses its own neutral accent. */
+@media (prefers-color-scheme: light) {
+  .team-card.team-agent-card.agent-creation-card { --accent: inherit; }
+}
+:root[data-look=black] .team-card.team-agent-card.agent-creation-card { --accent: inherit; }
 .agent-creation-form, .agent-creation-fields, .agent-creation-section,
 .agent-creation-advanced, .agent-creation-footer { display: grid; gap: .45rem; min-width: 0; }
 .agent-creation-fields { border: 0; margin: 0; padding: 0; gap: .8rem; }
