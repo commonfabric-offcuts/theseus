@@ -731,12 +731,14 @@ def main():
                         if long_labels and topic == "t1":
                             words = ((words + " in a long dossier ") * 12)[:300]
                         sent = now + index + (10 if request.get("recent") and index < 2 else 0)
+                        no_default = request.get("mixed_defaults") and index == 0
                         roots.append(case.post(words, ms=sent, actor="agent-a", topic=topic,
                                                addressees=["owner"], intent="ask",
                                                divergence_reason="A separate fixture question.", ask_wait={
                                                    "root_id": None, "cover_revision": 0, "questions": [{
                                                        "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
-                                                       "default": "Later", "reason": None,
+                                                       "default": None if no_default else "Later",
+                                                       "reason": "No default was supplied." if no_default else None,
                                                    }]}))
                     answer = {"here": roots[:2], "elsewhere": roots[2:]}
                 elif request["method"] == "for-you-move-wait":

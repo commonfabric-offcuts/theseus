@@ -137,9 +137,10 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     const globalDraft = label === 'global-draft';
     const combinedAnchors = label === 'combined-anchors';
     const partial = label === 'partial-count' || combinedAnchors;
+    const openRow = label.startsWith('open-row-');
     const { here, elsewhere, first } = await fixture.control(globalDraft
       ? { method: 'agent-card-waits' }
-      : { method: 'for-you-topic-header', recent: partial, moved_reply: movedReply });
+      : { method: 'for-you-topic-header', recent: partial, moved_reply: movedReply, mixed_defaults: openRow });
     const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme,
       hasTouch: phone, reducedMotion: 'reduce' });
     page.setDefaultTimeout(12000);
@@ -158,7 +159,6 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       }
       return route.continue();
     });
-    const openRow = label.startsWith('open-row-');
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     const surface = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
@@ -193,7 +193,13 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       const root = await row.getAttribute('data-dossier');
       assert.ok(here.includes(root));
       assert.deepEqual((await rows()).sort(), [...here].sort());
-      assert.equal(await row.getByRole('button', { name: 'Reply…', exact: true }).count(), 0);
+      await row.getByRole('button', { name: 'Yes', exact: true }).waitFor();
+      await row.getByRole('button', { name: /Later/ }).waitFor();
+      await row.getByRole('button', { name: 'Reply…', exact: true }).waitFor();
+      await row.getByRole('button', { name: 'Ask if still needed', exact: true }).waitFor();
+      await row.locator('.for-you-pop').waitFor({ state: 'hidden' });
+      const suffixes = await row.locator('.ask-choice-suffix').allTextContents();
+      assert.equal(suffixes.some(words => words.includes('default')), root !== here[0]);
       assert.ok(reads.length > 0 && reads.every(args => !Object.hasOwn(args, 'exclude_root')));
       await page.screenshot({ path: join(output, label + '.png') });
       await activate(row.locator('.agent-card-wait-source'));
@@ -216,10 +222,19 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
         const window = page.locator(`.message-window[data-window-message="${other}"]`);
         await window.waitFor();
         await otherRow.getByRole('button', { name: /^popped out/ }).waitFor();
+        await otherRow.getByRole('button', { name: 'Yes', exact: true }).waitFor();
+        await otherRow.getByRole('button', { name: 'Reply…', exact: true }).waitFor();
+        await otherRow.locator('.for-you-pop').waitFor({ state: 'hidden' });
         assert.deepEqual((await rows()).sort(), [...here].sort());
         assert.equal(await surface.locator('.floating-window-name').textContent(), 'For you · 2');
         assert.equal(await trigger.getByText('2', { exact: true }).isVisible(), true);
         await page.screenshot({ path: join(output, label + '-popped-out.png') });
+        for (const name of [/^Knowledge/, /^Agents$/]) {
+          await page.getByRole('tab', { name }).click();
+          await page.waitForFunction(() => !document.querySelector('.for-you-window [data-open-now]'));
+          await page.getByRole('tab', { name: /^Feed/ }).click();
+          await surface.locator(`[data-dossier="${root}"][data-open-now]`).waitFor({ state: 'attached' });
+        }
       }
       assert.deepEqual(errors, []);
       results.push({ label, keptOpenRow: true, landedInFeed: true,

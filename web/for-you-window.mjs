@@ -2000,7 +2000,7 @@ export class ForYouWindow {
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
     const openReply = opener => {
-      if (context.current() && !this.openRow(item) && !this.poppedRow(item)) {
+      if (context.current()) {
         this.reply(item, host, opener).catch(error => { status.textContent = error.message; });
       }
     };
