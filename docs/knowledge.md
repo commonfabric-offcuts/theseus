@@ -1396,7 +1396,9 @@ the actor who set it and advances its revision when its options change.
 | `checklist` | Current tasks in the page section | `owner_id`, `done` | Open first, then `due` or `recent` |
 | `chart` | Dated amounts for one field, including that Wiki's open offers | Required `field`, optional `from_ms` and `through_ms` | `date` or `reverse_date` |
 
-A Chart setting also takes `expected_unit`, such as `"$"`, `"kg"`, or
+Set a Chart with `page view PAGE --section SECTION --kind chart --field FIELD
+--expected-unit UNIT`. Read its points with `page view PAGE --section SECTION
+--wiki WIKI`. A Chart setting takes `expected_unit`, such as `"$"`, `"kg"`, or
 `""` for unitless values. The field name is the basis for the series.
 The value must be a signed or unsigned decimal, optionally with correctly
 grouped thousands and a unit. A currency symbol can precede the amount.
