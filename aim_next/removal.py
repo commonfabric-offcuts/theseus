@@ -169,9 +169,17 @@ class Removal:
         from .delivery import _now_ms
         now = _now_ms()
         readers = self._message_readers(db, message, actor)
+        former_root = None
         if kind == 'unsent':
+            from . import dossier_wakes
             affected_waits = self._cover_wait_roots(db, [message['id']])
+            if message['private_to'] is None:
+                workspace_id = db.execute('SELECT workspace_id FROM topics WHERE id=?', (message['topic_id'],)).fetchone()[0]
+                if dossier_wakes.enabled(db, workspace_id):
+                    former_root = dossier_wakes.public_root(db, message['id'])
         db.execute('INSERT INTO message_removals VALUES (?,?,?,?,?)', (message['id'], kind, actor, now, operation_id))
+        if former_root is not None:
+            dossier_wakes.refresh_public_dossiers(db, workspace_id, former_root, None, message['id'])
         from .health_watchers import edit_watch_removed
         for source_id in edit_watch_removed(db, message["id"]):
             author = db.execute("SELECT author_id FROM messages WHERE id=?", (source_id,)).fetchone()[0]

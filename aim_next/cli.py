@@ -206,6 +206,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover-trial OUTCOME AGENT [on|off] [--operation ID] "
+         "| dossier-wake OUTCOME [on|off] [--operation ID] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--settled TEXT] [--log TEXT] "
          "[--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
@@ -564,6 +565,10 @@ def _parser(verbs_out=None):
     register_targets(verb)
     register_tools(verb)
     register_covers(verb)
+    wake = verb("dossier-wake")
+    wake.add_argument("outcome")
+    wake.add_argument("state", nargs="?", choices=("on", "off"))
+    wake.add_argument("--operation")
     register_links(verb)
     register_folders(verb, Parser)
     register_knowledge(verb)
@@ -1593,6 +1598,18 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         answer = self.view("health", {})
         for line in report_lines(answer, lambda ms: time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000.0))):
             self.out.plain(line)
+
+    def do_dossier_wake(self):
+        options = self.options
+        target = {"workspace_id": options.outcome}
+        if options.state is not None:
+            current = self.command("dossier_wake.set", target, {"enabled": options.state == "on"},
+                                   operation=self.operation_of())
+        else:
+            current = self.view("dossier_wake", target)
+        state = "on" if current["enabled"] else "off"
+        when = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(current["at_ms"] / 1000)) if current["at_ms"] is not None else None
+        self.out.plain(f"Dossier wakes for {options.outcome} are {state}" + (f" since {when}." if when else "."))
 
     def do_opens(self):
         args = {} if self.options.reader is None else {"reader": self.options.reader}
