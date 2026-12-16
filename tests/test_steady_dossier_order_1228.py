@@ -9,14 +9,14 @@ from aim_next.people_http import bearer
 from aim_next.store import Store
 import test_dossier_order as dossier
 import test_people_http_352 as people
-import test_stack_aside as aside
+import test_stack_aside as aside_fixtures
 from test_stacks import StackCase
 
 
 class SteadyDossierOrderCase(StackCase):
-    aside = aside.AsideCase.aside
-    latest = aside.AsideCase.latest
-    position = aside.AsideCase.position
+    aside = aside_fixtures.AsideCase.aside
+    latest = aside_fixtures.AsideCase.latest
+    position = aside_fixtures.AsideCase.position
     order = dossier.DossierOrderCase.order
 
     def switch(self, enabled, revision=0, *, actor="owner", op=None):
@@ -99,10 +99,10 @@ class SteadyDossierOrderCase(StackCase):
         for i in range(64):
             latest = self.post("New dossier %s" % i)
         self.post("Addressed long after the return", reply_to=root, addressees=["owner"], intent="tell")
-        self.assertEqual(self.order([root, latest]), [latest, root])
+        self.assertLess(self.position(root)["order_key"], self.position(latest)["order_key"])
         self.committed(self.aside(root, self.latest(), revision=1))
         self.post("New addressed return", reply_to=root, addressees=["owner"], intent="tell")
-        self.assertEqual(self.order([root, latest]), [root, latest])
+        self.assertGreater(self.position(root)["order_key"], self.position(latest)["order_key"])
 
     def test_reset_position_cannot_restore_a_pre_switch_joined_place(self):
         source, destination = self.post("Source"), self.post("Destination")
