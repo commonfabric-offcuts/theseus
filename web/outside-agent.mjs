@@ -100,8 +100,8 @@ export function paintOutsideWriting(field, audience) {
 }
 
 export class OutsideAgentCard {
-  constructor({ anchor, name, person, title, nameOf, reader, mayCutOff, revoke, close }) {
-    Object.assign(this, { anchor, name, person, title, nameOf, reader, mayCutOff, revoke, close });
+  constructor({ anchor, name, person, title, nameOf, reader, mayCutOff, mayReissue = () => false, reissue, revoke, close }) {
+    Object.assign(this, { anchor, name, person, title, nameOf, reader, mayCutOff, mayReissue, reissue, revoke, close });
     const doc = anchor.ownerDocument, win = doc.defaultView;
     this.host = element(doc, 'div', 'outside-agent-card');
     this.host.tabIndex = -1;
@@ -113,12 +113,17 @@ export class OutsideAgentCard {
     this.action = element(doc, 'button', 'outside-cut-off', 'Cut off now');
     this.action.type = 'button';
     this.action.onclick = () => this.cutOff();
+    this.newKey = element(doc, 'button', '', 'New key…');
+    this.newKey.type = 'button';
+    this.newKey.onclick = () => this.reissue(this.person);
+    this.actions = element(doc, 'div', 'outside-invite-actions');
+    this.actions.append(this.action, this.newKey);
     this.status = element(doc, 'p', 'outside-card-status');
     this.status.tabIndex = -1;
     this.status.setAttribute('role', 'status');
     this.details = element(doc, 'div', 'outside-card-details');
     this.details.append(this.heading, this.owner, this.fields);
-    this.host.append(this.details, this.action, this.status);
+    this.host.append(this.details, this.actions, this.status);
     (anchor.closest('dialog[open], #message-windows') ?? doc.body).append(this.host);
     anchor.setAttribute('aria-expanded', 'true');
     this.dismiss = dismissPopoverOnPress(doc, this.host,
@@ -163,17 +168,20 @@ export class OutsideAgentCard {
     const active = doc.activeElement === this.action;
     this.action.hidden = cut || !this.mayCutOff(person);
     this.action.disabled = Boolean(this.busy);
+    this.newKey.hidden = !this.mayReissue(person) || (!cut && person.last_seen != null);
+    this.newKey.disabled = Boolean(this.busy);
+    this.newKey.textContent = cut ? 'Let back in…' : 'New key…';
     this.status.textContent = cut
-      ? `Cut off at ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(person.revoked_at)}. Letting it back in needs a new key.`
+      ? `Cut off at ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(person.revoked_at)}.${this.newKey.hidden ? ' Letting it back in needs a new key.' : ''}`
       : this.action.hidden ? '' : `Cutting off works at once. What it has already read stays with ${outsideOwner(person)}.`;
-    if (cut && active) this.status.focus({ preventScroll: true });
+    if (cut && active) (this.newKey.hidden ? this.status : this.newKey).focus({ preventScroll: true });
     this.place();
   }
 
   async cutOff() {
     if (this.busy || this.action.hidden || !this.mayCutOff(this.person)) return;
     this.busy = true;
-    this.action.disabled = true;
+    this.action.disabled = this.newKey.disabled = true;
     this.status.textContent = 'Cutting off…';
     try {
       const person = await this.revoke(this.person);
@@ -182,7 +190,7 @@ export class OutsideAgentCard {
       if (this.host.isConnected) this.status.textContent = error.message || 'Could not confirm the cut-off.';
     } finally {
       this.busy = false;
-      this.action.disabled = false;
+      this.action.disabled = this.newKey.disabled = false;
     }
   }
 
