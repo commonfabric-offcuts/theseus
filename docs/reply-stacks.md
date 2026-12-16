@@ -713,6 +713,11 @@ their acts.
   Manual Fold/Unfold still records the person's own act. Agent answers follow
   item 955 below. The page keeps the folded row, reading place, keys and open
   Reader. ⌘Z restores page acts; it does not take back a reply's Core fold.
+- **Dossiers that open with a picture (item 1206).** A reply leaves the
+  opening picture in view for the person replying or the person whose
+  message an agent answers. A manual fold is saved and still applies after
+  a reply or reload. A picture in a later message follows the ordinary fold
+  rules.
 - **An agent's answer (item 955).** An agent replying publicly to a person's
   message in a topic dossier folds that message for its human author, leaving
   the answer open. A star, a private note with words, or an existing personal
