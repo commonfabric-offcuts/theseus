@@ -73,6 +73,7 @@ def topic_members(db, topic_id, writer, *, with_kind=False):
 _QUOTE = re.compile(r"^ {0,3}>")
 _TICKS = re.compile(r"`+")
 _PROSE_NAME = re.compile(r"(?<![\w.@/=\\-])@([A-Za-z0-9_.-]+)(?=[" + _SPACE + r",:;!?)\]}>*]|\Z)")
+BROADCAST_NAMES = frozenset(("everyone", "all", "here"))
 
 
 def _escaped(prose, at):
@@ -129,11 +130,17 @@ def prose_mention_tokens(body):
             yield match[1].rstrip(".")
 
 
-def prose_names(body, members):
+def broadcasts(body):
+    return "@" in body and any(token.lower() in BROADCAST_NAMES for token in prose_mention_tokens(body))
+
+
+def prose_names(body, members, *, ignore_broadcast=False):
     """Resolve names in prose in order, omitting duplicates."""
     if "@" not in body:
         return []
-    return list(dict.fromkeys(resolve_mention_tokens(prose_mention_tokens(body), members).values()))
+    tokens = (token for token in prose_mention_tokens(body)
+              if not ignore_broadcast or token.lower() not in BROADCAST_NAMES)
+    return list(dict.fromkeys(resolve_mention_tokens(tokens, members).values()))
 
 
 def resolve_mention_tokens(tokens, members):
@@ -149,5 +156,5 @@ def addressed(db, topic_id, writer, writing):
     exclusions = writing.get("mention_exclusions", [])
     if writing.get("whisper") is True or "@" not in body:
         return recipients
-    named = prose_names(body, topic_members(db, topic_id, writer))
+    named = prose_names(body, topic_members(db, topic_id, writer), ignore_broadcast=True)
     return list(dict.fromkeys([*recipients, *(name for name in named if name not in exclusions)]))

@@ -5,6 +5,7 @@ from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, rec
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
+from . import addressing, dossier_wakes
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects
@@ -323,6 +324,7 @@ class Conversation:
             self._refresh_tag_access(db, member, topic=topic["id"])
         unwaited = [] if present else self._unwait(db, actor, member, "id", topic["id"])
         if not present:
+            self._cancel_dossier_deliveries(db, member, topic_id=topic["id"])
             # Ordinary removal ends the Wiki reading mode too. Rejoining as a
             # participant requires a fresh mode choice before the keeper reads.
             db.execute("UPDATE knowledge_reading_modes SET mode='off' "
@@ -555,6 +557,13 @@ class Conversation:
                           "CROSS JOIN messages m ON m.id=d.message_id WHERE p.topic_id=? AND p.actor_id=? "
                           "AND g.pending_count>0 AND m.seq>=? AND m.seq<=?",
                           (topic["id"], actor, start, through)).fetchall()
+        if self._actor_kind(db, actor) == "agent":
+            rows.extend(db.execute("SELECT d.* FROM delivery_groups g "
+                                   "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries "
+                                   "ON d.group_id=g.id AND d.state='pending' CROSS JOIN messages m ON m.id=d.message_id "
+                                   "WHERE g.recipient_id=? AND g.kind='dossier' AND g.topic_id=? AND g.active=1 "
+                                   "AND g.pending_count>0 AND m.seq BETWEEN ? AND ?",
+                                   (actor, topic["id"], start, through)))
         rows = sorted(rows + self._pending_addressed(db, actor, topic["id"], start, through), key=lambda row: row["seq"])
         seen = None
         if "seen_revisions" in args or "from_seq" in args:
@@ -761,14 +770,18 @@ class Conversation:
             whispers.quote_allowed(db, actor, source, private)
         audience = {}
         unavailable = []
+        outside_subscribers = set()
+        subscribed_agents = set()
         # Whispers and addressed-only notices have no subscription audience.
         participants = () if private or addressed_only else db.execute(
-            "SELECT p.actor_id,p.epoch,a.enabled,json_extract(x.value,'$.revoked_at') AS revoked_at "
-            "FROM topic_participants p JOIN actors a ON a.id=p.actor_id "
-            "LEFT JOIN metadata x ON x.key=?||p.actor_id WHERE p.topic_id=? AND p.active=1", (OUTSIDE_PREFIX, topic_id))
+            dossier_wakes.SUBSCRIBERS, (OUTSIDE_PREFIX, topic_id))
         for row in participants:
             if row["enabled"] and row["revoked_at"] is None:
                 audience[row["actor_id"]] = {"subscription": row["epoch"]}
+                if row["kind"] == "agent":
+                    subscribed_agents.add(row["actor_id"])
+                if row["outside"]:
+                    outside_subscribers.add(row["actor_id"])
             else:
                 unavailable.append(row["actor_id"])
         addressees = self._recipients(db, snapshot["addressees"])
@@ -786,6 +799,24 @@ class Conversation:
                               "Recipient %s cannot reply in this topic; nobody was sent this message" % recipient)
             audience.setdefault(recipient, {})["addressed"] = None
         audience.pop(actor, None)
+        dossier = None
+        if private is None and dossier_wakes.enabled(db, topic["workspace_id"]):
+            routes_by_dossier = not internal_notice and not record_only
+            broadcast = (routes_by_dossier and addressing.broadcasts(authored)
+                         and actor not in outside_subscribers and outside_record(db, writer) is None)
+            dossier = dossier_wakes.DossierAudience(
+                db, topic["workspace_id"], parent["id"] if parent else None, resolve=routes_by_dossier and not broadcast)
+            if broadcast:
+                for recipient in outside_subscribers - set(addressees):
+                    audience.pop(recipient, None)
+            elif routes_by_dossier:
+                agents, coordinator = dossier_wakes.public_audience(db, actor, topic, dossier.people)
+                if not addressees and coordinator is not None:
+                    agents.add(coordinator)
+                for recipient in subscribed_agents - agents - set(addressees):
+                    audience.pop(recipient, None)
+                for recipient in agents - audience.keys():
+                    audience[recipient] = {"dossier": None}
         if len(audience) > LIMITS["recipients"]:
             raise Refusal("TOO_MANY_RECIPIENTS", "Resolved recipients exceed the limit; nobody was sent a partial message")
         self._recipients(db, list(audience))
@@ -825,6 +856,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if dossier is not None:
+            dossier.record_post(db, message_id, actor, snapshot["addressees"])
         if design is not None:
             message_design.append(db, message_id, 1, actor, stored_op, design, sent_ms)
         from .message_links import write_message_links
@@ -1223,6 +1256,14 @@ class Conversation:
         # The message that reopened or started it is named only to a reader who may see it (whispers.py).
         topic = dict(whispers.redact_topic(db, actor, topic), archived=bool(topic["archived"]), waiting_on=waiting_on, asks=asks, work=work_by_topic(db, waits, actor)[topic["id"]],
                      reader_may_say=self._may_say(db, topic, actor), build=topic["id"] in self._build_topics(db, topic["workspace_id"]))
+        topic["dossier_wake"] = dossier_wakes.enabled(db, topic["workspace_id"])
+        if topic["dossier_wake"] and self._outside_access is None:
+            _, fallback = dossier_wakes.public_audience(db, actor, topic, set())
+            topic["dossier_wake_coordinator"] = fallback
+            if actor == topic["owner_id"] or db.execute(
+                    "SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?",
+                    (topic["workspace_id"], actor)).fetchone():
+                topic["dossier_wake_team"] = dossier_wakes.team_revision(db, topic["workspace_id"])
         retired_revision = self._retired_label_revision(db, topic)
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision

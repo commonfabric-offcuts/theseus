@@ -4095,7 +4095,7 @@ function wikiDiscussionControls(current) {
       if (!still()) return null;
       return { api, bootstrap, journal: registry.journal, template: cardReplies.template,
         review: (...args) => run(() => showVersions(...args)), callbacks: {
-        actorLabel, reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience, people: whisperPeople,
+        actorLabel, reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience, people: whisperPeople, dossierWakeScope,
         ...roster, reviewState,
         images: async editor => checkedView(await api.view('topic_images', {
           topic_id: editor.context.topicId,
@@ -5851,6 +5851,13 @@ function whisperPeople() {
       ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
     }));
   return { kindOf: name => kinds.get(name), everyone, members };
+}
+let dossierWakeRoster = null;
+function dossierWakeScope() {
+  return { enabled: topic?.dossier_wake === true && !topicUnavailable,
+    revision: topic?.version, rosterRevision: dossierWakeRoster,
+    read: (args, current) => api.view('dossier_wake_audience', args, { readClass: 'foreground', whileBusy: current })
+      .then(answer => checkedView(answer, bootstrap.instance_id)) };
 }
 // What the page knows of the person's marks: the topic's line, each loaded
 // card's pill and the Reader's button.
@@ -8043,7 +8050,8 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     const preview = card.querySelector(':scope > .message-preview');
     const keepingWhole = reader?.card === card && item.preview;
     if (preview && !keepingWhole) {
-      formatWords(preview, item.body, { partial: item.preview === true, replyBasis: item.reply_basis, agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed', revision: revisionOf(item), struck: item.struck, showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() });
+      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item),
+        showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() }));
       preview.classList.remove('scroll-in-place');
       const cue = card.querySelector(':scope > .message-preview-cue');
       if (item.preview && !cue) preview.after(node('span', CUE, 'message-preview-cue'));
@@ -10445,7 +10453,7 @@ async function initialize() {
       ? showReplyDraftHistory(null, p, opener) : showVersions(editor, opener, p)),
     renderPending: () => paintReview(),
     retry: () => run(() => holdCardReplyRestores ? recoverTopicWriting() : retryInline()),
-    people: whisperPeople,
+    people: whisperPeople, dossierWakeScope,
     composerClosed: () => {
       topicAgents?.day?.paintComposer();
       topicAgents?.page?.topicRoster?.paintFirst();
@@ -10473,7 +10481,7 @@ async function initialize() {
     writes: (p, editor) => registry?.isWritable(p, editor),
     closing: p => registry?.isClosing(p),
     reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience,
-    revisionOffer,
+    revisionOffer, dossierWakeScope,
     retrySource: () => run(retrySource),
     uploads: editor => registry?.sessionFor(editor).uploads,
     edit: editor => run(() => { if (registry.isWritable(reader.presentation, editor)) return registry.edited(editor); }), status: editor => registry.status(editor),
@@ -11495,8 +11503,15 @@ function paintParticipants(current, participants) {
     (person.outside !== true || person.receiving !== false))
     .map(person => ({ ...person, id: person.actor_id })), personChoice);
   // Who may be addressed changed: repaint the recipient chips and choice.
+  dossierWakeRoster = wakeRosterRevision(current, participants);
   paintVisitorRecipients();
   coverAsks?.paintRecipients(current.id);
+}
+function wakeRosterRevision(current, participants) {
+  return current.dossier_wake ? JSON.stringify([
+    current.id, current.dossier_wake_coordinator, current.owner_id, current.creator_id, current.dossier_wake_team,
+    participants.map(person => [person.actor_id, person.enabled, person.receiving]),
+  ]) : null;
 }
 function topicVisitingAgents() {
   const waiting = views?.dossierPaging?.agentAttention?.waiting_by_author ?? {};
@@ -13657,13 +13672,15 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
 }
 async function scopedReplyRecipients(opened, read, owns) {
   const destination = opened.topic;
-  const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
-    await readMembers({ view: read }, bootstrap.instance_id,
-      destination.workspace_id).catch(error => {
-      if (readFailure(error).kind === 'forbidden') return [];
-      throw error;
-    });
-  let projection, participants, roster, offered;
+  const readTeam = () => readMembers({ view: read }, bootstrap.instance_id, destination.workspace_id).catch(error => {
+    if (readFailure(error).kind === 'forbidden') return [];
+    throw error;
+  });
+  let members = !destination.dossier_wake && destination.workspace_id === topic.workspace_id && outcomeMembers
+    ? outcomeMembers : await readTeam();
+  let wakeTeam = destination.dossier_wake_team;
+  let rosterRevision = wakeRosterRevision(destination, opened.participants);
+  let projection, participants, roster, offered, wakeEnabled = destination.dossier_wake === true, revision = destination.version;
   const project = records => {
     projection = records;
     participants = records.filter(person => person.actor_id !== bootstrap.actor && person.enabled &&
@@ -13675,6 +13692,8 @@ async function scopedReplyRecipients(opened, read, owns) {
   };
   project(opened.participants);
   return {
+    dossierWakeScope: id => ({ enabled: id === destination.id && wakeEnabled, revision, rosterRevision,
+      read: async args => checkedView(await read('dossier_wake_audience', args, { readClass: 'foreground' }), bootstrap.instance_id) }),
     addressable: () => participants.map(person => person.actor_id),
     actorLabel: id => roster.get(id)?.name || actorLabel(id),
     outsidePerson: id => outsidePerson(id, projection),
@@ -13690,7 +13709,16 @@ async function scopedReplyRecipients(opened, read, owns) {
         if (!current()) return;
         const next = checkedView(await read('topic', { topic_id: destination.id }, { readClass: 'background' }), bootstrap.instance_id);
         if (!current() || next.topic.id !== destination.id || !Array.isArray(next.participants)) return;
+        if (next.topic.dossier_wake && next.topic.dossier_wake_team !== wakeTeam) {
+          const latestTeam = await readTeam();
+          if (!current()) return;
+          members = latestTeam;
+        }
+        wakeTeam = next.topic.dossier_wake_team;
+        rosterRevision = wakeRosterRevision(next.topic, next.participants);
         project(next.participants);
+        revision = next.topic.version;
+        wakeEnabled = next.topic.dossier_wake === true;
         if (ui.editor && !ui.root.hidden) {
           ui.paintRecipients();
           ui.paintChoice();
