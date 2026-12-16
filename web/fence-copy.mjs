@@ -180,6 +180,7 @@ export function fenceCopyButton(doc, text) {
     button.dataset.label = 'Copying…'; path.setAttribute('d', COPY);
     const pane = button.closest('.reading-pane');
     const anchor = feedFence(button);
+    (anchor ?? button).dispatchEvent(new CustomEvent('code-copy', { bubbles: true }));
     const fence = !pane && (anchor ?? button.closest('.md-fence'));
     const notice = copyNotice(doc, button, state);
     // The status is mounted empty before a result arrives; a fresh result is
@@ -221,7 +222,7 @@ export function wireInlineCode(code, { editable, external }) {
   let timer;
   const copy = () => {
     const serial = ++state.serial, writing = writeCode(doc, text);
-    code.dispatchEvent(new CustomEvent('inline-code-copy', { bubbles: true }));
+    code.dispatchEvent(new CustomEvent('code-copy', { bubbles: true }));
     const notice = copyNotice(doc, code, state);
     delete code.dataset.copied;
     writing.then(() => {

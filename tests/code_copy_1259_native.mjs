@@ -48,6 +48,8 @@ await control({ method: 'outcome_reference', operation_id: 'code-copy-notebook',
 const chip = (host, words = script) => host.locator('code.md-code').filter({ hasText: words }).first();
 const cardOf = (p, { id }) => p.locator('#messages .message-card[data-id="' + id + '"]');
 const gesture = (locator, phone, options) => phone ? locator.tap(options) : locator.click(options);
+const litPassages = page => page.evaluate(() => ['lit-passage', 'reader-lit-passage', 'reader-designed-passage']
+  .reduce((count, name) => count + (CSS.highlights?.get(name)?.size ?? 0), 0));
 const textPoint = code => code.evaluate(element => {
   const box = element.getBoundingClientRect(), first = element.getClientRects()[0];
   return { x: first.left - box.left + Math.min(12, first.width / 2), y: first.top - box.top + first.height / 2 };
@@ -126,6 +128,7 @@ async function verifyFences(p, host, payloads = [block, block, multiple]) {
     if (p.phone) assert.ok(layout.width >= 44 && layout.height >= 44, JSON.stringify(layout));
     await copy(p, control, payload);
     await p.waitForFunction(() => document.querySelector('[role=status].fence-copy-announcement')?.textContent === 'Copied fenced text.');
+    assert.equal(await litPassages(p), 0, 'the fence Copy button clears the passage light');
   }
   assert.equal(new Set(insets).size, 1, 'short and long fences share the same left padding');
 }
@@ -142,15 +145,13 @@ async function verifyReadOnly(p, host, name) {
     return [chip.left - line.left, chip.top - line.top, chip.width, chip.height].map(value => Math.round(value * 100) / 100);
   });
   const position = await textPoint(code);
-  const lit = () => p.evaluate(() => ['lit-passage', 'reader-lit-passage', 'reader-designed-passage']
-    .reduce((count, name) => count + (CSS.highlights?.get(name)?.size ?? 0), 0));
   if (!p.phone) await code.hover({ position });
-  const beforeCopy = await place(), litBeforeCopy = await lit();
+  const beforeCopy = await place(), litBeforeCopy = await litPassages(p);
   await copy(p, code, script, { position });
   await p.waitForFunction(() => document.querySelector('.md-code[data-copied]') &&
     document.querySelector('[role=status].fence-copy-announcement')?.textContent === 'Copied');
   assert.equal(await p.locator('.inline-code-badge').textContent(), '✓ Copied');
-  assert.equal(await lit(), 0, 'the Copy click clears the passage light');
+  assert.equal(await litPassages(p), 0, 'the Copy click clears the passage light');
   assert.equal(await p.locator('#quote-selection:visible').count(), 0, 'Copy leaves the Reader quote closed');
   assert.deepEqual(await place(), beforeCopy, 'Copy feedback leaves the line in place');
   await p.screenshot({ path: join(output, name + '.png') });
@@ -159,7 +160,7 @@ async function verifyReadOnly(p, host, name) {
     if (litBeforeCopy) {
       await p.mouse.move(0, 0);
       await code.hover({ position: await textPoint(code) });
-      assert.equal(await lit(), litBeforeCopy, 'the pointer can light the passage again');
+      assert.equal(await litPassages(p), litBeforeCopy, 'the pointer can light the passage again');
     }
     const anchor = await code.boundingBox();
     const before = await p.evaluate(() => window.writes.length);

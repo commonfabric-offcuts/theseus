@@ -317,7 +317,7 @@ export class Reader {
       this.sourceBody.focus({ preventScroll: true });
       if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
     });
-    this.sourceBody.addEventListener('inline-code-copy', () => {
+    this.sourceBody.addEventListener('code-copy', () => {
       const here = this.pointer;
       this.disarm();
       this.pointer = here;
