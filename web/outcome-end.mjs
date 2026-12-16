@@ -32,14 +32,13 @@ export function keptLine(kind, ms) {
   return 'This outcome is archived; its topics are kept to read';
 }
 
-// One quiet word button: a real button, named and titled, at least 44px tall on a phone (aim.css .end-word). Every
+// One quiet word button: a real button, named, at least 44px tall on a phone (aim.css .end-word). Every
 // property is an attribute, and the press is set with on(), so a repaint (repaint.mjs) carries both onto the button
 // already shown and a press held across a commit still lands.
 export function wordButton(doc, { word, title, name = title, key, onclick, busy = false }) {
   const button = doc.createElement('button');
   button.setAttribute('type', 'button');
   button.setAttribute('class', 'link-button end-word');
-  button.setAttribute('title', title);
   button.setAttribute('aria-label', name);
   if (key) button.setAttribute('data-key', key);
   if (busy) button.setAttribute('aria-disabled', 'true');

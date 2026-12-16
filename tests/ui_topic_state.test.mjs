@@ -138,7 +138,7 @@ test('the quiet line under the note says who set it and when, each open ask, and
   const by = controls(host).by;
   assert.equal(by.text, 'Set by you, 7:41 AM · you asked tony, since Yesterday 7:41 AM · Archived');
   assert.deepEqual(by.all().filter(node => node.classes.has('together')).map(node => node.text), ['7:41 AM', 'Yesterday 7:41 AM'], 'a time never breaks inside itself');
-  assert.equal(by.find(node => node.tag === 'time').title, '7:41 AM Fri Nov 6', 'its title keeps the date');
+  assert.equal(by.find(node => node.tag === 'time').attributes.title, undefined);
   const quiet = live({}, [{ actor_id: 'tony' }]);
   assert.equal(controls(quiet.host).by.hidden, true, 'nothing said, no line');
 });
@@ -413,14 +413,14 @@ test('labels name who a topic waits on, the reader as you', () => {
 
 test('a row is marked unless its topic is simply active, marked as mine when it waits on the reader, and titled with its whole words', t => {
   dom(t);
-  const row = item => { const host = new Element('a'); paintState(host, item, 'tony'); return host.children.map(c => [c.className, c.textContent, c.dataset.state, c.title ?? null]); };
+  const row = item => { const host = new Element('a'); paintState(host, item, 'tony'); return host.children.map(c => [c.className, c.textContent, c.dataset.state, c.attributes['aria-description'] ?? null]); };
   assert.deepEqual(row(topic()), []);
   assert.deepEqual(row({}), []);
   assert.deepEqual(row(topic({ state: 'waiting', waiting_on: ['tony'], state_note: 'Pick one' })), [['topic-state mine', 'Waiting on you', 'waiting', 'Waiting on you · Pick one']]);
-  assert.deepEqual(row(topic({ state: 'waiting', waiting_on: ['fable'] })), [['topic-state', 'Waiting on fable', 'waiting', 'Waiting on fable']]);
-  assert.deepEqual(row(topic({ state: 'done' })), [['topic-state', 'Done', 'done', 'Done']]);
+  assert.deepEqual(row(topic({ state: 'waiting', waiting_on: ['fable'] })), [['topic-state', 'Waiting on fable', 'waiting', null]]);
+  assert.deepEqual(row(topic({ state: 'done' })), [['topic-state', 'Done', 'done', null]]);
   // Core sends the list sorted; the reader still comes first, so a list cut short never cuts them.
-  assert.deepEqual(row(topic({ state: 'waiting', waiting_on: ['aim-ux', 'fable', 'tony'] })), [['topic-state mine', 'Waiting on you, aim-ux, fable', 'waiting', 'Waiting on you, aim-ux, fable']]);
+  assert.deepEqual(row(topic({ state: 'waiting', waiting_on: ['aim-ux', 'fable', 'tony'] })), [['topic-state mine', 'Waiting on you, aim-ux, fable', 'waiting', null]]);
 });
 
 // "owner building-theseus tony": tony owns it, fable coordinates it, warp is on its team.
@@ -478,7 +478,7 @@ test('an open ask makes a topic wait on whoever it asks, whatever its state, and
   const host = new Element('a');
   paintState(host, topic({ asks: [asked('tony')] }), 'tony');
   const [mark] = host.children;
-  assert.deepEqual([mark.textContent, mark.dataset.state, mark.classes.has('mine'), mark.title],
+  assert.deepEqual([mark.textContent, mark.dataset.state, mark.classes.has('mine'), mark.attributes['aria-description'] ?? null],
     ['Waiting on you', 'waiting', true, 'Waiting on you · fable asked you, since 7:41 AM Thu Nov 5']);
   const other = new Element('a');
   paintState(other, topic({ asks: [asked('codex')] }), 'tony');
@@ -504,8 +504,7 @@ test('the waiting list says who asked and since when, and leaves out a state it 
   // that also says the topic waits keeps its words before the ask, joined by " · ".
   assert.deepEqual(host.all().filter(node => node.tag === 'li').map(node => node.text),
     ['Speaker notes, in Pitch deck — fable asked at 6:20 AM', 'Both, in Building Theseus… — Pick one — codex, 4:00 PM Tue Nov 3 · fable asked yesterday at 7:41 AM']);
-  assert.deepEqual(host.all().filter(node => node.tag === 'time').map(node => node.title), ['6:20 AM Fri Nov 6', '4:00 PM Tue Nov 3', '7:41 AM Thu Nov 5'],
-    'each time\'s title keeps its date');
+  assert.equal(host.all().filter(node => node.tag === 'time').length, 3);
 });
 
 test('a row with observed work carries a dot, and every row says a state and a time, never that nobody works', t => {
@@ -531,21 +530,18 @@ test('a row with observed work carries a dot, and every row says a state and a t
   paintWork(busy, { work: work(true) }, 'tony');
   assert.deepEqual(busy.children.map(node => [node.className, node.attributes['aria-hidden'] ?? null, node.textContent ?? null]),
     [['topic-work', 'true', null], ['sr-only', null, ` · fable · ${when}`]]);
-  assert.equal(busy.attributes.title, `fable · ${when}`);
+  assert.equal(busy.attributes.title, undefined);
   const quiet = new Element('a');
-  quiet.setAttribute('title', 'stale');
   paintWork(quiet, { work: work(false) }, 'tony');
   assert.deepEqual(quiet.children.map(node => node.className), ['sr-only'], 'no dot without observed work');
-  assert.equal(quiet.attributes.title, `Quiet since ${when}`);
+  assert.equal(quiet.children[0].textContent, ` · Quiet since ${when}`);
   const unknown = new Element('a');
-  unknown.setAttribute('title', 'stale');
   paintWork(unknown, {}, 'tony');
   assert.deepEqual([unknown.children, unknown.attributes.title], [[], undefined]);
 });
 
 test('a waiting row\'s title and screen-reader words name whom it waits on as its pill does, then its time', t => {
   dom(t);
-  // Seen today: a title and screen-reader words still say the day.
   const at = new Date(2026, 10, 6, 7, 41).getTime(), when = '7:41 AM';
   const work = { observed: true, seen_ms: at, by: 'aim-lead', how: 'posted', waits: true };
   const ask = (actor_id, by = 'aim-lead') => ({ actor_id, by, message_id: 'm-' + actor_id, since_ms: at });
@@ -561,20 +557,18 @@ test('a waiting row\'s title and screen-reader words name whom it waits on as it
     const mark = row.children.find(node => String(node.className).startsWith('topic-state'));
     assert.equal(mark.textContent, pill);
     const note = `${pill} · ${when}`;
-    assert.equal(row.attributes.title, note, 'the row\'s title says what its pill says, then when');
+    assert.equal(row.attributes.title, undefined);
     // A screen reader hears the pill, then the rest of the note, once.
     assert.equal(mark.textContent + row.children.find(node => node.className === 'sr-only').textContent, note);
-    assert.doesNotMatch(row.attributes.title, /someone|asked|posted/);
+    assert.doesNotMatch(note, /someone|asked|posted/);
   }
   // A server that counts a wait the page cannot name still says there is one.
   const unnamed = new Element('a');
   paintState(unnamed, { state: 'active', work }, 'tony'); paintWork(unnamed, { state: 'active', work }, 'tony');
-  assert.equal(unnamed.attributes.title, `Waiting on someone · ${when}`);
   assert.equal(unnamed.children.find(node => node.className === 'sr-only').textContent, ` · Waiting on someone · ${when}`);
   // Without a time, a waiting row's words are its pill's alone, said once.
   const untimed = new Element('a'), quiet = { state: 'active', asks: [ask('tony')], work: { ...work, seen_ms: null } };
   paintState(untimed, quiet, 'tony'); paintWork(untimed, quiet, 'tony');
-  assert.equal(untimed.attributes.title, 'Waiting on you');
   assert.deepEqual(untimed.children.map(node => String(node.className)), ['topic-state mine', 'topic-work']);
 });
 

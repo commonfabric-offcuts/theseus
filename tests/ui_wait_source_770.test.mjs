@@ -34,7 +34,7 @@ test('770 summary follows first wait and retains per-person words, choices and a
   const pills=coverPills(doc,cover(waiting),context), link=pills.querySelector('a.pill-waits');
   assert.equal(target(link),'ask');
   assert.match(link.text,/2 wait on you, another/);
-  assert.match(link.title,/Options: Keep \| Move/);
+  assert.equal(link.getAttribute('title'), null);
   assert.ok(pills.querySelectorAll('button').length>0,'existing answer controls remain siblings, not inside the link');
   assert.equal(link.querySelectorAll('button').length,0);
   await pills.querySelectorAll('button')[0].onclick({stopPropagation(){}});

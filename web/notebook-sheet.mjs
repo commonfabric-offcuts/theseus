@@ -114,7 +114,7 @@ export class NotebookSheet {
     this.saved.setAttribute('aria-live', 'polite');
     const control = (name, icon, act) => {
       const button = node('button', 'sheet-glyph'); button.type = 'button';
-      this.labelControl(button, name); if (icon) button.append(glyph(icon, doc)); else button.textContent = '+'; button.onclick = act; return button;
+      button.setAttribute('aria-label', name); if (icon) button.append(glyph(icon, doc)); else button.textContent = '+'; button.onclick = act; return button;
     };
     this.renameButton = control('Rename', 'pencil', () => this.pageChoice('rename'));
     this.starButton = control('Star', 'star', () => this.pageChoice('star'));
@@ -124,7 +124,7 @@ export class NotebookSheet {
     });
     this.actions = node('div', 'notebook-sheet-actions');
     this.closer = node('button', 'sheet-glyph notebook-sheet-close', '✕'); this.closer.type = 'button';
-    this.labelControl(this.closer, 'Close, keeping your writing');
+    this.closer.setAttribute('aria-label', 'Close, keeping your writing');
     this.closer.onclick = () => this.close();
     this.dockButton = node('button', 'sheet-glyph notebook-sheet-dock'); this.dockButton.type = 'button';
     this.dockButton.append(glyph('layout', doc));
@@ -186,10 +186,6 @@ export class NotebookSheet {
     // The Reader opened from a card's bubble: closing it, by any way, brings the page back.
     this.reader?.addEventListener('close', () => { if (this.aside) this.back(); });
   }
-  labelControl(control, name) {
-    control.setAttribute('aria-label', name);
-    if (!this.inlineHost) control.title = name;
-  }
   pages() { return [...(this.current ? [this.current] : []), ...this.leaving.values()]; }
   applyActorStarBatch(starBatch) {
     if (!starBatch) return;
@@ -234,7 +230,7 @@ export class NotebookSheet {
     this.dockButton.hidden = !this.canDock(); this.dockButton.setAttribute('aria-pressed', String(this.docked));
     this.popButton.hidden = !this.current || this.fullScreen || !this.popOut;
     const layout = 'Side by side';
-    this.labelControl(this.dockButton, layout);
+    this.dockButton.setAttribute('aria-label', layout);
     this.dialog.classList.toggle('notebook-docked', this.docked);
     if (!this.inlineHost) this.doc.body.classList.toggle('notebook-docked', this.docked);
     this.queueSaveTimeFit();
@@ -325,7 +321,6 @@ export class NotebookSheet {
   bindPage(page) {
     page.host.classList.remove('notebook-window-page');
     page.more.classList.remove('floating-window-action');
-    if (this.inlineHost) page.more.removeAttribute('title');
     page.more.onclick = () => page.openPageMenu();
     page.host.insertBefore(page.keys, page.list);
     page.inNotebookSheet = true;
@@ -581,7 +576,7 @@ export class NotebookSheet {
     this.starButton.hidden = this.fullScreen || !available;
     this.starButton.disabled = this.newButton.disabled;
     const starred = Boolean(w?.pageState?.starred), name = starred ? 'Unstar' : 'Star';
-    this.labelControl(this.starButton, name);
+    this.starButton.setAttribute('aria-label', name);
     this.starButton.setAttribute('aria-pressed', String(starred));
     this.starButton.replaceChildren(glyph(starred ? 'starred' : 'star', this.doc));
     this.queueSaveTimeFit();
@@ -605,7 +600,6 @@ export class NotebookSheet {
       const dot = this.node('span', 'notebook-save-dot'); dot.dataset.save = state; dot.setAttribute('role', 'img');
       const time = page.lastSavedAt == null ? null : timeNode(page.lastSavedAt, this.doc);
       dot.setAttribute('aria-label', state === 'saved' ? `Saved at ${time.textContent}` : 'Saving');
-      if (!this.inlineHost) dot.title = dot.getAttribute('aria-label');
       nodes.push(dot);
       if (time) { time.classList.add('save-time'); nodes.push(time); }
     }
@@ -789,7 +783,6 @@ export class NotebookSheet {
     const title = this.aside?.title ?? 'Notebook page';
     this.backButton.textContent = `← ${title}`;
     this.backButton.setAttribute('aria-label', `Back to the Notebook page ${title}`);
-    this.backButton.title = `Back to ${title}, as you left it`;
     if (parent) { parent.hidden = true; parent.before(this.backButton); } else header?.prepend(this.backButton);
     this.backButton.hidden = false;
   }

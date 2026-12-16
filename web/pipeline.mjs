@@ -10,7 +10,6 @@ import { agentColor } from './author-colors.mjs';
 import { isBusy, unconfirmed } from './api.mjs';
 import { shell } from './in-place-navigation.mjs';
 import { clock, datedTime, shownTime } from './times.mjs';
-import { workNote } from './topic-state.mjs';
 import { glyph as menuGlyph } from './glyphs.mjs';
 import {
   BUSY_WORDS, EMPTY_WORDS, SIZE_WORDS, checkPipeline, duration, eventRuns, factBoxes, gatheringWords, glyphWords, heldWords, historyLine, landingPathWords, listWords, missedWords,
@@ -37,7 +36,7 @@ function el(tag, attrs, ...kids) {
   node.append(...kids.flat().filter(present));
   return node;
 }
-const time = (ms, now) => el('time', { datetime: new Date(ms).toISOString(), title: datedTime(ms), 'data-ms': String(ms), text: shownTime(ms, now) });
+const time = (ms, now) => el('time', { datetime: new Date(ms).toISOString(), 'data-ms': String(ms), text: shownTime(ms, now) });
 
 function landingPath(piece, pipeline, workspace, now) {
   const words = landingPathWords(piece, pipeline, now);
@@ -318,7 +317,7 @@ export class PipelinePage {
       const known = byNumber.get(number);
       const item = known ?? { number, title: piece.titles?.[String(number)] ?? '', glyph: 'building', sources: null, raised_by: null, raised_note: '', size: null, asks: [] };
       const ring = index === 0 && piece.topic?.work?.observed
-        ? el('span', { class: 'topic-work', 'aria-hidden': 'true', title: workNote(piece.topic.work, this.reader) }) : null;
+        ? el('span', { class: 'topic-work', 'aria-hidden': 'true' }) : null;
       // Each item being built keeps its own ⋯ (9.1.3, D3): Open its record, Set aside to Later… (183) when the server would
       // take it from this reader, and Drop…, which asks first.
       const key = `item:${number}`;
@@ -354,7 +353,7 @@ export class PipelinePage {
       ...piece.ahead.map(name => ['ahead', name, 'Not reached yet']),
     ];
     box.append(el('ol', { class: 'pl-stages', 'aria-label': 'Stages' }, ...chips.map(([kind, words, title], index) => el('li', {},
-      el('span', { class: `pl-chip ${kind}`, title, 'aria-current': kind === 'now' ? 'step' : null, text: words }),
+      el('span', { class: `pl-chip ${kind}`, 'aria-description': title, 'aria-current': kind === 'now' ? 'step' : null, text: words }),
       index < chips.length - 1 ? el('span', { class: 'pl-sep', 'aria-hidden': 'true', text: '›' }) : null))));
     const line = stageLine(stage, now);
     const current = el('p', { class: 'pl-current' }, el('strong', { text: line.name }), ` ${line.since} · ${line.soFar}`);
@@ -384,7 +383,7 @@ export class PipelinePage {
   }
 
   head(item, glyphKind, extra) {
-    const words = el('span', { class: 'pl-words' }, el('a', { class: 'pl-title', href: pipelineHref(this.workspace, item.number), title: item.description || null, text: item.title }));
+    const words = el('span', { class: 'pl-words' }, el('a', { class: 'pl-title', href: pipelineHref(this.workspace, item.number), text: item.title }));
     if (glyphKind === 'decide' || item.glyph === 'decide') words.append(el('span', { class: 'topic-state mine', 'data-state': 'waiting', text: 'Waiting on you' }));
     if (extra) words.append('⁠', extra);
     return el('div', { class: 'pl-head' }, glyph(glyphKind ?? item.glyph), el('span', { class: 'pl-num', text: String(item.number) }), words);
@@ -402,7 +401,7 @@ export class PipelinePage {
   origin(item) {
     if (!item.sources) return [];
     const runs = sourceRuns(item.sources, this.reader);
-    const linked = runs.parts.map(part => part.message ? el('a', { href: topicHref(part.message.topic_id), title: `Open ${part.message.topic_title}`, text: part.text }) : part.text);
+    const linked = runs.parts.map(part => part.message ? el('a', { href: topicHref(part.message.topic_id), text: part.text }) : part.text);
     const nodes = [];
     if (!runs.parts.length) return nodes;
     if (!runs.folds) nodes.push(el('p', { class: 'pl-origin' }, el('span', { class: 'sr-only', text: 'Where this came from: ' }), 'From ', ...linked));
@@ -762,9 +761,9 @@ export class PipelinePage {
     const stages = pipeline.stages, owner = sentenceName(pipeline.owner === this.reader ? 'you' : pipeline.owner), mine = pipeline.you_own;
     const list = el('ol', { class: 'pl-stagedefs pl-stage-lines', 'aria-label': 'Change stages' }, ...stages.map((stage, index) => {
       const id = stage.stage_id, key = `stage:${id}`, name = stage.name || `stage ${index + 1}`;
-      const chip = (role, words, pressed, title, change) => el('button', { type: 'button', class: 'pl-pick', 'data-role': role, 'aria-pressed': pressed ? 'true' : 'false', title, text: words,
+      const chip = (role, words, pressed, title, change) => el('button', { type: 'button', class: 'pl-pick', 'data-role': role, 'aria-pressed': pressed ? 'true' : 'false', 'aria-description': title, text: words,
         onclick: () => { if (change) this.stageAct(id, change, role); } });
-      const move = (role, words, label, change, saved) => el('button', { type: 'button', class: 'pl-stage-move', 'data-role': role, 'aria-label': label, title: label, text: words,
+      const move = (role, words, label, change, saved) => el('button', { type: 'button', class: 'pl-stage-move', 'data-role': role, 'aria-label': label, text: words,
         onclick: () => this.stageAct(id, change, role, saved) });
       // Where the missed read's line says the change is saved (missedLine), its quiet Saved does not say it again.
       const note = this.stageNote?.id === id && !this.missedSaidAt(key) ? el('p', { class: 'pl-stage-note muted', role: 'status', text: this.stageNote.text }) : null;
@@ -781,7 +780,7 @@ export class PipelinePage {
             mine ? chip('gate-owner', `${owner === 'You' ? 'Your' : `${owner}’s`} word`, !!stage.gate?.owner,
               stage.gate?.owner ? `Only ${owner === 'You' ? 'you move' : `${owner} moves`} an item past this stage. Tap to let it pass without.` : `Tap so that only ${owner === 'You' ? 'you move' : `${owner} moves`} an item past this stage.`,
               list => { const gate = stageIn(list, id).gate; gate.owner = !gate.owner; })
-              : stage.gate?.owner ? el('span', { class: 'pl-word muted', 'data-role': 'gate-owner', title: `Only ${owner} moves an item past this stage, and only ${owner} changes that.`, text: `${owner}’s word` }) : null,
+              : stage.gate?.owner ? el('span', { class: 'pl-word muted', 'data-role': 'gate-owner', 'aria-description': `Only ${owner} moves an item past this stage, and only ${owner} changes that.`, text: `${owner}’s word` }) : null,
             this.stageField(stage, 'checks', { 'aria-label': `Who or what checks ${name}`, placeholder: 'Checked by…', maxlength: '1000' }),
             el('span', { class: 'pl-stage-moves' },
               index ? move('stage-up', '↑', `Move ${name} up`, list => { list.splice(index - 1, 0, list.splice(index, 1)[0]); }) : null,
@@ -953,7 +952,7 @@ export class PipelinePage {
       panel.append(el('div', { class: 'pl-sizes', role: 'group', 'aria-label': `Size of ${number}` }, el('span', { class: 'muted', text: 'Size' }),
         ...['small', 'medium', 'large'].map(size => el('button', {
           type: 'button', class: 'pl-size', 'data-role': `size-${size}`, 'aria-pressed': item.size === size ? 'true' : 'false', 'aria-label': SIZE_WORDS[size],
-          title: item.size === size ? `${SIZE_WORDS[size]}. Tap again for no size.` : SIZE_WORDS[size], text: size[0].toUpperCase(),
+          text: size[0].toUpperCase(),
           onclick: () => this.act(key, () => this.edit(number, { size: item.size === size ? null : size }), `size-${size}`),
         }))));
     }
@@ -961,7 +960,7 @@ export class PipelinePage {
       panel.append(el('div', { class: 'pl-sizes' }, el('span', { class: 'muted', text: 'Forecast' }),
         el('button', { type: 'button', class: 'pl-size pl-work-kind', 'data-role': 'hands-on',
           'aria-pressed': String(Boolean(item.hands_on)), text: 'Hands-on',
-          title: 'Use the size estimate for work without a code landing',
+          'aria-description': 'Use the size estimate for work without a code landing',
           onclick: () => this.act(key, () => this.edit(number, { hands_on: !this.current(number)?.hands_on }), 'hands-on'),
         })));
     }
@@ -1017,8 +1016,7 @@ export class PipelinePage {
   // The owner's title, edited where it stands in the page header: Return or blur saves it,
   // Escape saves too. The same element stays across repaints, so typing is never lost.
   titleInPlace(pipeline) {
-    const field = this.titleField ??= el('input', { type: 'text', class: 'pl-title-input', 'aria-label': 'Pipeline title', title: 'Return or Escape saves',
-      autocomplete: 'off', enterkeyhint: 'done', maxlength: '200', spellcheck: 'true' });
+    const field = this.titleField ??= el('input', { type: 'text', class: 'pl-title-input', 'aria-label': 'Pipeline title', autocomplete: 'off', enterkeyhint: 'done', maxlength: '200', spellcheck: 'true' });
     field.oninput = () => { this.titleDraft = field.value; this.settingsNote = null; };
     field.onblur = () => this.saveTitle();
     field.onkeydown = event => {
@@ -1053,7 +1051,7 @@ export class PipelinePage {
   settingsLine(pipeline) {
     return el('div', { class: 'pl-settings', 'data-key': 'settings' },
       el('button', { type: 'button', class: 'pl-pick', 'data-role': 'sized', 'aria-pressed': pipeline.sized ? 'true' : 'false',
-        title: pipeline.sized ? 'Items can be small, medium or large. Tap to stop sizing them.' : 'Tap so that items can be small, medium or large.',
+        'aria-description': pipeline.sized ? 'Items can be small, medium or large. Tap to stop sizing them.' : 'Tap so that items can be small, medium or large.',
         text: 'Sized S · M · L',
         onclick: () => this.act('settings', async () => {
           const now = this.answer.pipeline;
@@ -1128,7 +1126,7 @@ export function titleLine({ key, value = '', label, hint, placeholder = 'Add an 
 
 function glyph(kind) {
   const [mark, words] = glyphWords(kind);
-  return el('span', { class: 'pl-glyph', 'data-glyph': kind, role: 'img', 'aria-label': words, title: words, text: mark });
+  return el('span', { class: 'pl-glyph', 'data-glyph': kind, role: 'img', 'aria-label': words, text: mark });
 }
 
 function section(title, note, ...kids) {
@@ -1180,7 +1178,6 @@ export class PipelineRow {
     const link = el('a', { class: 'nav-item', href: pipelineHref(this.workspace), 'aria-current': this.current ? 'page' : null }, row.title);
     if (row.asks) link.append(el('span', { class: 'topic-state mine', 'data-state': 'waiting', text: 'Waiting on you' }));
     if (row.work?.observed) {
-      link.title = workNote(row.work, this.reader);
       link.append(el('span', { class: 'topic-work', 'aria-hidden': 'true' }), el('span', { class: 'sr-only', text: ` · ${link.title}` }));
     }
     this.host.replaceChildren(link);

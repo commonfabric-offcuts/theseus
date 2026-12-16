@@ -17,7 +17,7 @@
       // enforcement. A missing report is failure, even if the network is down.
       if (!await isolated()) { send({ kind: 'refused' }); return; }
       frame = document.createElement('iframe');
-      frame.title = 'Interactive content'; frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('aria-label', 'Interactive content'); frame.setAttribute('sandbox', 'allow-scripts');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.style.cssText = 'display:block;width:100%;height:100%;border:0';
       // The trusted bridge runs before source scripts. Its nonce grants no data

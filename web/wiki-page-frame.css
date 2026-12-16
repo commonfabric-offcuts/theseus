@@ -1543,12 +1543,14 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
 .wiki-page-offer .wiki-proposal-list { grid-template-columns: minmax(0, 1fr); }
 .wiki-page-offer .wiki-proposal-group-head { flex-wrap: nowrap; padding-block: .1rem .5rem; }
 .wiki-page-offer .wiki-offer-source {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-width: 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--knowledge-muted);
   font: 400 12.5px/1.3 var(--look-ui, system-ui, sans-serif);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .wiki-page-offer .wiki-proposal-group-head a { flex: none; }
 /* The reading column is narrow beside Contents: each row's source goes under its words. */

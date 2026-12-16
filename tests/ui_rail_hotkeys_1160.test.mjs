@@ -123,7 +123,7 @@ test('1160 the Key row retains its menu buttons and exposes reassignment, clear 
   f.hotkeys.decorateMenu({root,anchor:f.rows[1]},items);
   const chips=root.querySelector('.rail-hotkey-chips');assert.ok(chips);assert.equal(chips.children.length,11);
   assert.equal(chips.children[0].textContent,'1');assert.equal(chips.children[0].classList.contains('taken'),true);
-  assert.match(chips.children[0].title,/Topic 0.*move it here/);
+  assert.match(chips.children[0].getAttribute('aria-description'),/Topic 0.*move it here/);
   assert.equal(chips.children[10].textContent,'×');assert.equal(chips.children[10].getAttribute('aria-checked'),'true');
   chips.children[0].focus();chips.listeners.keydown({key:'ArrowRight',preventDefault(){},stopPropagation(){}});
   assert.equal(f.doc.activeElement,chips.children[1]);

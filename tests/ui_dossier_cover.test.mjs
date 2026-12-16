@@ -197,7 +197,7 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   assert.equal(of(sheet, 'cover-delivery-kind')[0].text, 'ANSWER');
   const cite = of(sheet, 'cover-src')[0];
   assert.match(cite.text, /^Scout · /);
-  assert.equal(cite.title, 'Open source message');
+  assert.equal(cite.getAttribute('aria-description'), 'Open source message');
   const acceptance = of(sheet, 'cover-payload-acceptance')[0];
   assert.equal(acceptance.text, 'Waiting for Ana');
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
@@ -263,7 +263,7 @@ test('the pill says proposed until Core says done, then how and by whom in the r
   assert.match(pill.text, /^done · your 👍 at /, 'with when');
   assert.equal([...pill.descendants()].filter(node => node.tag === 'time').length, 1, 'its time follows the day');
   const proposed = payloadPill(doc, COVER.payload, { ...context('agent-a'), owner: 'owner' });
-  assert.equal(proposed.title, "Proposed: done by Ana's thumbs up on its message, or a reply of Ana's to it named as the word");
+  assert.equal(proposed.text, 'payload proposed');
   // Done by a word the reader can open cites it; Core leaves a whisper's id out for a reader outside it, and nothing is cited.
   const word = coverSheet(doc, { ...COVER, payload: { ...COVER.payload, done: DONE_BY_WORD } }, context());
   assert.match(of(word, 'cover-src')[0].href, /m-answer/);
@@ -285,7 +285,7 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.equal(pills.className, 'row-pills');
   assert.deepEqual(pills.children.map(pill => pill.className), ['row-pill pill-payload', 'row-pill pill-waits', 'cover-revision-line']);
   assert.deepEqual(of(pills, 'row-pill').map(pill => [pill.dataset.state, of(pill, 'pill-words')[0].text]), [['proposed', 'payload proposed'], ['waiting', 'waits on you']]);
-  assert.equal(pills.title, 'Answered: the second weekend', 'where it stands, on the pills');
+  assert.equal(pills.getAttribute('title'), null);
   assert.equal(of(pills, 'dossier-cover').length, 0);
   const many = coverPills(doc, { ...COVER, payload: null, waiting: [COVER.waiting[0], COVER.waiting[0]] }, context('agent-a'));
   assert.deepEqual(many.children.map(pill => pill.className), ['row-pill pill-waits', 'cover-revision-line']);

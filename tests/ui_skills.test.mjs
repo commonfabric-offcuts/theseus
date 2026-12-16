@@ -97,7 +97,7 @@ test('the tool page: kind, name and summary at the top, then Home, Its check, Us
   assert.equal(host.querySelector('.tool-went-back'), null, 'Went back shows only when a version went back');
   assert.deepEqual(texts(host, '.tool-topic'), ['Faster spools · Waiting×'], 'each topic with its state and, for a reader who may unlink it, a ×');
   const unlink = host.querySelector('.glyph-button');
-  assert.deepEqual([unlink.getAttribute('aria-label'), unlink.title], ['Take Faster spools off this tool', 'Take Faster spools off this tool'], 'the × has a name and a tooltip');
+  assert.deepEqual([unlink.getAttribute('aria-label'), unlink.title], ['Take Faster spools off this tool', undefined], 'the × has a name and no title');
   assert.ok(texts(host, 'p').includes('and 2 topics you cannot open'), 'topics the reader cannot read are counted, never named');
   const files = host.querySelector('.tool-files');
   assert.equal(files.open, false, 'the files are folded');

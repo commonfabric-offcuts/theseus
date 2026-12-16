@@ -20,7 +20,10 @@ try {
   const link = 'https://example.invalid/'.padEnd(200, 'r');
   const sha = '2c2498ce' + 'a'.repeat(32);
   const longWord = 'W'.repeat(300);
-  await control({ method: 'actor_name', actor_id: agent, name: 'WideWriter' + 'W'.repeat(30) });
+  const authorName = 'WideWriter'.padEnd(300, 'W');
+  const shortAgent = 'fixture-reviewing-agent', shortName = 'Al';
+  await control({ method: 'actor_name', actor_id: agent, name: authorName });
+  await control({ method: 'actor_name', actor_id: shortAgent, name: shortName });
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop plans' }] });
   const commit = async args => {
     const receipt = await control({ topic_id: topic, sender: agent, ...args });
@@ -32,19 +35,23 @@ try {
     divergence_reason: 'An independent pop-out test subject.', ...args,
   });
   const message = (await post('-message', `${longWord}\n\n${sha}\n\n${link}`)).message_id;
-  const root = (await post('-cover', 'Workshop plan')).message_id;
-  const cover = await commit({
-    method: 'stack_act', kind: 'stack.cover', message_id: root, operation_id: topic + '-write-cover',
-    args: { stands: `${longWord}\n\n${sha}` },
-  });
   const question = 'Could you check ' + link;
-  await post('-ask', question, {
-    whole_topic: true, post_args: {
-      reply_to: root, intent: 'ask', addressees: [actor], reply_without_quote: 'The link is the question.',
-      ask_wait: { root_id: root, cover_revision: cover.cover_revision,
-        questions: [{ actor_id: actor, text: question, options: ['Read it', 'Later'], default: 'Read it', reason: null }] },
-    },
-  });
+  const addCover = async (tag, sender) => {
+    const root = (await post(`-${tag}-cover`, 'Workshop plan', { sender })).message_id;
+    const cover = await commit({
+      method: 'stack_act', kind: 'stack.cover', message_id: root, operation_id: `${topic}-${tag}-write-cover`,
+      sender, args: { stands: `${longWord}\n\n${sha}` },
+    });
+    await post(`-${tag}-ask`, question, {
+      sender, whole_topic: true, post_args: {
+        reply_to: root, intent: 'ask', addressees: [actor], reply_without_quote: 'The link is the question.',
+        ask_wait: { root_id: root, cover_revision: cover.cover_revision,
+          questions: [{ actor_id: actor, text: question, options: ['Read it', 'Later'], default: 'Read it', reason: null }] },
+      },
+    });
+    return root;
+  };
+  const longCover = await addCover('long', agent), shortCover = await addCover('short', shortAgent);
 
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME || process.env.AIM_CHROME_FOR_TESTING });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: theme, reducedMotion: 'reduce' });
@@ -71,16 +78,39 @@ try {
     const linkStyle = link && getComputedStyle(link);
     const author = window.querySelector('.cover-window-author');
     const authorStyle = author && getComputedStyle(author);
+    let authorLines = 0;
+    if (author) {
+      const bounds = author.getBoundingClientRect();
+      const text = author.ownerDocument.createRange();
+      text.selectNodeContents(author);
+      const visibleLines = [...text.getClientRects()].filter(line => {
+        const center = (line.top + line.bottom) / 2;
+        return center >= bounds.top && center <= bounds.bottom;
+      });
+      authorLines = new Set(visibleLines.map(line => line.top)).size;
+    }
     return { width: bounds.width, right: bounds.right, widest,
       scrollWidth: body.scrollWidth, clientWidth: body.clientWidth,
       linkEllipsizes: linkStyle?.textOverflow === 'ellipsis' && linkStyle.whiteSpace === 'nowrap',
-      authorEllipsizes: authorStyle?.textOverflow === 'ellipsis' && authorStyle.whiteSpace === 'nowrap' &&
-        author.clientWidth < author.scrollWidth };
+      authorText: author?.textContent, authorLines,
+      authorTitle: author?.hasAttribute('title'),
+      authorClamps: authorStyle?.webkitLineClamp === '2' && authorStyle.textOverflow === 'ellipsis' &&
+        authorStyle.overflowY === 'hidden' &&
+        author.scrollHeight > author.clientHeight,
+      controlsFit: [...window.querySelectorAll('.message-window-close, .message-window-actions button, .cover-window-open')]
+        .filter(control => control.getClientRects().length).every(control => {
+          const box = control.getBoundingClientRect();
+          return box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1 &&
+            box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
+        }) };
   });
 
-  for (const [kind, id, button] of [
-    ['message', message, 'Pop out message'], ['cover', root, 'Pop out cover'],
+  for (const [kind, id, button, author] of [
+    ['message', message, 'Pop out message'],
+    ['cover', longCover, 'Pop out cover', authorName],
+    ['cover', shortCover, 'Pop out cover', shortName],
   ]) {
+    const label = author === shortName ? 'short-cover' : kind;
     const source = kind === 'message' ? page.locator(`#messages .message-card[data-id="${id}"]`)
       : page.locator(`[data-cover-window-source="${id}"]`);
     await source.hover();
@@ -106,12 +136,16 @@ try {
         await page.mouse.up();
       }
       const geometry = await inspect(panel);
-      const coverContentFits = kind !== 'cover' || geometry.linkEllipsizes && geometry.authorEllipsizes;
+      const authorAccessible = author ? (await panel.locator('.cover-window-author').ariaSnapshot()).includes(author) : null;
+      const authorFits = author === authorName ? geometry.authorLines === 2 && geometry.authorClamps
+        : geometry.authorLines === 1 && !geometry.authorClamps;
+      const coverContentFits = kind !== 'cover' || geometry.linkEllipsizes && geometry.authorText === author &&
+        authorAccessible && !geometry.authorTitle && authorFits && geometry.controlsFit;
       const passed = Math.abs(geometry.width - target) <= 1 && geometry.scrollWidth <= geometry.clientWidth &&
         (geometry.widest?.right ?? 0) <= geometry.right + 1 && coverContentFits && feedInk === windowInk;
-      rows.push({ kind, theme, target, ...geometry, feedInk, windowInk, passed });
-      console.log(`${passed ? 'PASS' : 'FAIL'} ${kind} ${target}px: ${JSON.stringify(geometry)}`);
-      await panel.screenshot({ path: join(output, `${kind}-${Math.round(target)}-${theme}.png`) });
+      rows.push({ kind: label, theme, target, ...geometry, authorAccessible, feedInk, windowInk, passed });
+      console.log(`${passed ? 'PASS' : 'FAIL'} ${label} ${target}px: ${JSON.stringify(geometry)}`);
+      await panel.screenshot({ path: join(output, `${label}-${Math.round(target)}-${theme}.png`) });
     }
     await panel.getByRole('button', { name: /^(Close|Bring back) \(Esc\)$/ }).click();
   }
