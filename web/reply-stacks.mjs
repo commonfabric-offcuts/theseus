@@ -2843,13 +2843,12 @@ export function repaintStackReading(list, ids, messages, { center = null, record
   }
   const { keep = () => false, unread = () => false, nameOf = id => id, colorOf = () => null, doc = list.ownerDocument } = frame.options;
   forgetClosedReplySources(state);
-  const active = list.contains(doc.activeElement) ? doc.activeElement : null, moved = [];
+  const focused = doc.activeElement;
+  const active = list.contains(focused) && !departing?.contains(focused) ? focused : null, moved = [];
   const restoreFocus = keepArrangementFocus(doc, active);
   try {
   if (center) {
     state.singleDossierRoot = center;
-    departing.hidden = true;
-    departing.removeAttribute('data-center-dossier');
     // The following full arrangement will capture the new presentation.
     readingFrames.delete(list);
   }
@@ -2862,7 +2861,6 @@ export function repaintStackReading(list, ids, messages, { center = null, record
       else state.folded.delete(item.id);
     }
     paintStack(section, stack, byId, { state, messages, keep, unread, nameOf, colorOf, doc, moved });
-    if (center) section.hidden = false;
     const heads = stack.replies.length && !state.only;
     for (const [id, entry] of byId) {
       if (Object.hasOwn(entry.dataset, 'exchangePlaceholder')) continue;
@@ -2873,6 +2871,15 @@ export function repaintStackReading(list, ids, messages, { center = null, record
       placeReplyMarker(entry);
       paintFoldHeader(entry, doc);
     }
+    if (!center) paintFoldedNames(list, messages, state, [section]);
+  }
+  if (center) {
+    // Keep the departing layout in place while preparing the hidden
+    // destination, then switch visibility in one write phase.
+    departing.hidden = true;
+    departing.removeAttribute('data-center-dossier');
+    const section = state.sections.get(center);
+    section.hidden = false;
     paintFoldedNames(list, messages, state, [section]);
   }
   if (!ready.length) return true;
