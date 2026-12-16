@@ -795,7 +795,7 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 .open-dossiers-popup[data-single-dossier-dock]{overflow:auto;overscroll-behavior:contain}
 .pinned-dock-button{margin-inline-start:auto}
 .pinned-dock-button[data-new]::before{content:"";position:absolute;inset-block-start:11px;inset-inline-end:9px;
-  inline-size:7px;block-size:7px;border-radius:50%;background:var(--accent)}
+  inline-size:7px;block-size:7px;border-radius:50%;background:var(--highlight)}
 .pinned-dock-button[hidden],
 body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pinned-dock-button{display:none}
 @media(min-width:1181px){

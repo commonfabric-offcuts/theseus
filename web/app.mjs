@@ -8351,11 +8351,15 @@ function paintSingleDossier({ modeChanged = false } = {}) {
     freshness?.request();
   }
   openDossiers.setCurrent(root ?? null, true);
-  if (stackFeed) keepListAnchor(() => {
-    if (root) stackFeed.state.waiting.delete(root);
-    stackFeed.singleDossierRoot = root;
-    stackMessages();
-  });
+  if (!stackFeed) return;
+  if (root) stackFeed.state.waiting.delete(root);
+  stackFeed.singleDossierRoot = root;
+  if (modeChanged) keepListAnchor(stackMessages);
+  else {
+    stackFeed.arrange(null, null, null, { keepAnchor: false });
+    paintDossierSourceStatus();
+    if (hasPendingSendCards(list)) paintSubmittedWriting();
+  }
 }
 
 async function startSingleDossier({ serial = ++landingSerial, saved = null, explicit = null } = {}) {
@@ -8375,7 +8379,7 @@ async function startSingleDossier({ serial = ++landingSerial, saved = null, expl
   const workflow = singleDossier.workflow;
   const next = workflow.next ? workflow.next(rows)
     : (rows.find(row => row.waits) ?? rows.find(row => row.unread))?.root_id;
-  if (next) await openSingleDossier(next, { still, serial });
+  if (next) await openSingleDossier(next, { focus: false, still, serial });
 }
 
 async function refreshDossierViewPreference() {
@@ -8441,10 +8445,10 @@ async function openDockDossierWindow(root, point, opener, still) {
   windows.openDossierFromDock(root, point, opener);
 }
 
-async function jumpOpenDossier(root, still = () => true) {
+async function jumpOpenDossier(root, still = () => true, { focus = true } = {}) {
   if (singleDossier?.enabled) {
     panes.things?.leave();
-    return openSingleDossier(root, { still });
+    return openSingleDossier(root, { focus, still });
   }
   const serial = ++landingSerial;
   const current = () => canReadOpenDossiers() && landingSerial === serial && still();

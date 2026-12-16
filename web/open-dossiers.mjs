@@ -621,8 +621,7 @@ export class OpenDossiers {
       button.title = words;
       button.setAttribute('aria-label', words);
     }
-    button.toggleAttribute('data-new', this.unfiltered.items.size > 0 &&
-      [...this.unfiltered.items.values()].some(row => row.unread || row.waits));
+    button.toggleAttribute('data-new', [...this.unfiltered.items.values()].some(row => row.unread));
   }
   get dirty() { return this.railPage.dirty; }
   get busy() { return this.railPage.busy; }
@@ -1309,13 +1308,13 @@ export class OpenDossiers {
     this.undoNotices.get(notice)?.dismiss();
   }
 
-  async land(row, unread = false) {
+  async land(row, unread = false, { focus = true } = {}) {
     const id = row.dataset.openDossier, projection = this.rowProjection(row);
     if (!projection || !this.readCurrent() || this.placements.get(id)?.pending) return;
     if (!this.singleDossier && projection.kept === true) return this.restore(projection, row, unread);
     if (!this.singleDossier && !unread && this.headerVisible?.(id)) return this.quietDossier(projection, row);
     this.close(false);
-    await (unread ? this.jumpUnread(id) : this.jump(id));
+    await (unread ? this.jumpUnread(id) : this.singleDossier ? this.jump(id, undefined, { focus }) : this.jump(id));
   }
 
   closeRailArchiveGap(ids) {
@@ -1365,8 +1364,21 @@ export class OpenDossiers {
   }
 
   paintRow(controls, row) {
-    paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
+    const shown = this.projectWait?.(row) ?? row;
+    paintDossierListRow(controls, shown, this.current === row.root_id,
       { starInTitle: true, inWindow: this.inWindow?.(row.root_id), singleDossier: this.singleDossier });
+    if (this.singleDossier) {
+      const showBadge = Boolean(shown.unread || shown.waits);
+      if (showBadge) controls.unread.dataset.lands = 'unread';
+      else delete controls.unread.dataset.lands;
+      if (controls.unreadAction) {
+        controls.unreadAction.hidden = !showBadge;
+        controls.unreadAction.title = shown.unread ? UNREAD_TIP : 'Open this waiting dossier';
+        const name = shown.unread ? `Go to first unread in ${row.title}` : `Open ${row.title} with a wait`;
+        if (controls.unreadAction.getAttribute('aria-label') !== name)
+          controls.unreadAction.setAttribute('aria-label', name);
+      }
+    }
   }
 
   syncDossierWindow(root) {
@@ -1466,15 +1478,18 @@ export class OpenDossiers {
       const paint = () => this.paintRow(controls, row);
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
       else paint();
-      if (view === this.rail?.list || this.hideDossiers) {
+      if (!this.singleDossier && (view === this.rail?.list || this.hideDossiers)) {
         if (row.unread) {
           if (controls.unread.dataset.lands !== 'unread') controls.unread.dataset.lands = 'unread';
         } else delete controls.unread.dataset.lands;
       }
-      if (controls.unreadAction) {
+      if (controls.unreadAction && this.singleDossier && controls.unreadAction.hidden && controls.unreadAction === focused)
+        restoreFocus = controls.button;
+      if (controls.unreadAction && !this.singleDossier) {
         if (controls.unreadAction === focused && !row.unread) restoreFocus = controls.button;
         const hidden = !row.unread;
         if (controls.unreadAction.hidden !== hidden) controls.unreadAction.hidden = hidden;
+        if (controls.unreadAction.title !== UNREAD_TIP) controls.unreadAction.title = UNREAD_TIP;
         const name = `Go to first unread in ${row.title}`;
         if (controls.unreadAction.getAttribute('aria-label') !== name)
           controls.unreadAction.setAttribute('aria-label', name);
@@ -1542,7 +1557,7 @@ export class OpenDossiers {
     }
     controls.button.onclick = event => {
       const unread = !controls.unreadAction && rail && landsOnUnread(event.target, event);
-      this.land(controls.button, unread).catch(this.failed);
+      this.land(controls.button, unread, { focus: event.detail === 0 }).catch(this.failed);
     };
     return { item, ...controls };
   }
@@ -1550,20 +1565,20 @@ export class OpenDossiers {
   setCurrent(id, fromCenter = false) {
     if (this.current === id || this.singleDossier && !fromCenter) return;
     if (this.keptSwipe?.root !== id) this.keptSwipe = null;
+    const before = this.current;
+    this.current = id;
     for (const view of [this.popList, this.rail?.list]) {
       if (this.singleDossier) {
-        for (const root of [this.current, id]) {
+        for (const root of [before, id]) {
           const controls = view?.rows.get(root);
           const row = controls && this.rowProjection(controls.button);
-          if (row) paintDossierListRow(controls, this.projectWait?.(row) ?? row, root === id,
-            { starInTitle: true, inWindow: this.inWindow?.(root), singleDossier: true });
+          if (row) this.paintRow(controls, row);
         }
       } else {
-        view?.rows.get(this.current)?.button.removeAttribute('aria-current');
+        view?.rows.get(before)?.button.removeAttribute('aria-current');
         view?.rows.get(id)?.button.setAttribute('aria-current', 'true');
       }
     }
-    this.current = id;
     this.currentChanged?.(id);
   }
 

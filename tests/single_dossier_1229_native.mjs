@@ -22,6 +22,7 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  report.browser = browser.version();
   let serial = 0;
   async function post(topic, body, replyTo, read = false) {
     const answer = await control({ method: 'agent_message', operation_id: 'single-dossier-' + ++serial,
@@ -107,25 +108,21 @@ try {
     const dockPanel = await dock(page, width, true);
     const resident = await page.evaluate(id => window[Symbol.for('theseus.topicWorkingSet')]().loaded.includes(id), root);
     await page.evaluate(id => {
+      window.pick1229 = null;
       const watchClick = event => {
         if (event.target.closest('button[data-open-dossier]')?.dataset.openDossier !== id) return;
         document.removeEventListener('click', watchClick, true);
-        const then = performance.now();
-        window.pick1229 = new Promise(resolve => {
-          const painted = () => {
-            const shown = document.querySelector('#messages [data-center-dossier]');
-            if (shown?.dataset.dossier === id && shown.getClientRects().length)
-              resolve(performance.now() - then);
-            else requestAnimationFrame(painted);
-          };
-          requestAnimationFrame(painted);
-        });
+        window.pick1229 = performance.now();
       };
       document.addEventListener('click', watchClick, true);
     }, root);
-    await dockPanel.locator(`button[data-open-dossier="${root}"]`).click();
-    await page.waitForFunction(id => document.querySelector('#messages [data-center-dossier]')?.dataset.dossier === id, root);
-    const ms = await page.evaluate(() => window.pick1229);
+    const observed = page.waitForFunction(id => {
+      const shown = document.querySelector('#messages [data-center-dossier]');
+      return window.pick1229 !== null && shown?.dataset.dossier === id && shown.getClientRects().length ?
+        performance.now() - window.pick1229 : false;
+    }, root);
+    const [time] = await Promise.all([observed, dockPanel.locator(`button[data-open-dossier="${root}"]`).click()]);
+    const ms = await time.jsonValue();
     return { resident, ms };
   }
 
@@ -137,6 +134,8 @@ try {
   let run = 0;
   for (const [width, colorScheme, look, size] of matrix) {
     if (requestedSize && requestedSize !== size) continue;
+    if (process.env.AIM_SINGLE_DOSSIER_WIDTH && Number(process.env.AIM_SINGLE_DOSSIER_WIDTH) !== width) continue;
+    if (process.env.AIM_SINGLE_DOSSIER_LOOK && process.env.AIM_SINGLE_DOSSIER_LOOK !== look) continue;
     const cell = { width, colorScheme, look, size, errors: [] };
     report.cases.push(cell);
     const context = await trialContext(width, colorScheme, look);
@@ -146,6 +145,11 @@ try {
       const { roots, topic, url } = await seed(size, 'run-' + ++run);
       await page.goto(url);
       await ready(page);
+      if (await page.locator('#messages').getAttribute('data-single-dossier-view') !== null) {
+        const selected = await dock(page, width, true);
+        await selected.getByRole('button', { name: 'Every dossier in the feed', exact: true }).click();
+        await mode(page, false);
+      }
       const originalDock = await dock(page, width, false);
       const enable = originalDock.getByRole('button', { name: 'One dossier at a time', exact: true });
       assert.ok((await enable.boundingBox()).height >= 44);
@@ -171,6 +175,9 @@ try {
         assert.deepEqual(await full.locator('button[data-open-dossier]').evaluateAll(rows => rows.map(row => row.dataset.openDossier)),
           roots.toReversed());
         assert.equal(await full.getByRole('button', { name: 'Hide quiet' }).count(), 0);
+        const waiting = full.locator(`li:has(> button[data-open-dossier="${roots.at(-1)}"])`)
+          .locator('.open-dossier-unread[data-signal=waiting]:visible');
+        assert.equal(await waiting.textContent(), '1');
         assert.equal(await full.locator('.open-dossiers-more:visible,.open-dossiers-below:visible').count(), 0);
         if (width === 390 && size === 60) await page.screenshot({ path: join(out, `dock-${width}-${look}-${colorScheme}.png`) });
         if (size > 1) {
@@ -184,8 +191,8 @@ try {
           cell.clicks = { cold, warm };
           if (size === 60) assert.equal(cold.resident, false);
           assert.equal(warm.resident, true);
-          if (!cold.resident) assert.ok(cold.ms < 300, JSON.stringify(cold));
-          assert.ok(warm.ms < 100, JSON.stringify(warm));
+          if (!cold.resident) assert.ok(cold.ms <= 300, JSON.stringify(cold));
+          assert.ok(warm.ms <= 100, JSON.stringify(warm));
         }
         if (size === 60) {
           const section = page.locator(center);
@@ -244,7 +251,10 @@ try {
       } finally { await mirrorContext.close(); }
     } catch (error) {
       cell.failure = error.stack;
-    } finally { await context.close(); }
+    } finally {
+      await context.close();
+      await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2));
+    }
   }
 } catch (error) {
   report.failure = error.stack;
