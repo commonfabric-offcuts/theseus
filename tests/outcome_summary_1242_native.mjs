@@ -43,6 +43,7 @@ try {
       isMobile: width === 390, reducedMotion: 'reduce' });
     let page;
     const steady = look === 'black';
+    const auditCases = width === 1440 && look === 'paper' && colorScheme === 'light';
     const result = { key, steady, errors: [], resizeNotices: 0 };
     results.push(result);
     const open = async path => {
@@ -82,12 +83,13 @@ try {
       }, { opening_revision: 0 });
       await command('opening.publish', { opening_id: key + '-opening' }, {}, { opening_revision: 1 });
       await post(feed, 'This post belongs in the Feed only', {}, 'person');
-      const ask = await post(topic, 'Which route should stay open?', {
+      const askRoute = words => post(topic, words, {
         intent: 'ask', go_ahead: false, addressees: [actor], divergence_reason: 'A separate choice for the fixture.', ask_wait: { root_id: null, cover_revision: 0, questions: [
-          { actor_id: actor, text: 'Which route should stay open?', options: ['River', 'Hill'],
+          { actor_id: actor, text: words, options: ['River', 'Hill'],
             default: 'River', reason: null },
         ] },
       });
+      const ask = await askRoute('Which route should stay open?');
       const buildTopic = key + '-build';
       await control({ method: 'light_outcome', exists: true, outcome: key, topic: { id: buildTopic, title: 'Build the crossing' } });
       await command('pipeline.configure', { workspace_id: key }, { enabled: true, sized: false }, { pipeline_revision: 0 });
@@ -130,6 +132,56 @@ try {
       assert.equal(await sheet.getByRole('button', { name: 'Answer', exact: true }).count(), 0);
       await press(sheet.getByRole('button', { name: 'Close', exact: true }));
       await summary.getByRole('button', { name: /waits on you/ }).waitFor({ state: 'hidden' });
+      if (auditCases) {
+        const firstWords = 'Which route should open on Monday?';
+        const secondWords = 'Which route should open on Friday?';
+        const first = await askRoute(firstWords);
+        const second = await askRoute(secondWords);
+        async function tag(id, applied) {
+          const result = await control({ method: 'stack_act', kind: 'stack.tag', topic_id: topic,
+            message_id: id, sender: actor, args: { name: 'Seed', applied }, operation_id: randomUUID() });
+          assert.equal(result.status, 'committed', JSON.stringify(result));
+        }
+        await tag(first, true);
+        await tag(second, true);
+        const tags = page.locator('#outcome-tags');
+        await tags.getByRole('button', { name: 'Seed, 2 items' }).waitFor();
+        await tag(first, false);
+        await tags.getByRole('button', { name: 'Seed, 1 item' }).waitFor();
+
+        const release = Promise.withResolvers();
+        const isFirstEditor = request => request?.name === 'editor_state' && request?.args?.source_ref?.id === first;
+        const delayFirstEditor = async route => {
+          if (isFirstEditor(route.request().postDataJSON())) await release.promise;
+          await route.continue();
+        };
+        await page.route('**/api/view', delayFirstEditor);
+        try {
+          await press(summary.getByRole('button', { name: '2 wait on you' }));
+          const answer = words => sheet.locator('li').filter({ hasText: words }).getByRole('button', { name: 'Answer', exact: true });
+          const firstRequested = page.waitForRequest(request => request.url().endsWith('/api/view') &&
+            isFirstEditor(request.postDataJSON()));
+          firstRequested.catch(() => {});
+          await press(answer(firstWords));
+          await firstRequested;
+          await press(answer(secondWords));
+          const secondReply = sheet.locator(`[id="reply-${second}-writing-body"]`);
+          await secondReply.fill('The Friday reply is still being written.');
+          const firstReturned = page.waitForResponse(response => response.url().endsWith('/api/view') &&
+            isFirstEditor(response.request().postDataJSON()));
+          release.resolve();
+          await firstReturned;
+          await answer(firstWords).and(page.locator(':enabled')).waitFor();
+          assert.equal(await sheet.locator(`[id="reply-${first}-writing-body"]:visible`).count(), 0);
+          assert.equal(await secondReply.evaluate(field => field === document.activeElement), true);
+          assert.equal(await secondReply.inputValue(), 'The Friday reply is still being written.');
+          await press(sheet.getByRole('button', { name: 'Close', exact: true }));
+          await sheet.waitFor({ state: 'hidden' });
+        } finally {
+          release.resolve();
+          await page.unroute('**/api/view', delayFirstEditor);
+        }
+      }
 
       await press(summary.getByRole('button', { name: '1 being built' }));
       await sheet.getByRole('button', { name: `${number} · Build the crossing` }).waitFor();
@@ -162,11 +214,34 @@ try {
       await colors.waitFor();
       await press(colors.getByRole('button', { name: 'Blue', exact: true }));
       await colors.waitFor({ state: 'hidden' });
+      if (auditCases) {
+        let failNextCheck = true;
+        const failCheck = async route => {
+          if (failNextCheck && route.request().postDataJSON()?.name === 'outcome_checks') {
+            failNextCheck = false;
+            return route.fulfill({ status: 503, json: { error: { code: 'TEST_REFUSAL', message: 'Fixture read refused.' } } });
+          }
+          await route.continue();
+        };
+        await page.route('**/api/view', failCheck);
+        await press(page.getByRole('button', { name: 'More for this outcome' }));
+        await press(page.getByRole('menuitem', { name: 'Archive…' }));
+        await page.locator('#app-status').filter({ hasText: 'The outcome could not be read. Try again.' }).waitFor();
+        await page.unroute('**/api/view', failCheck);
+      }
       await press(page.getByRole('button', { name: 'More for this outcome' }));
       await press(page.getByRole('menuitem', { name: 'Archive…' }));
       const bringBack = page.locator('#outcome-kept').getByRole('button', { name: /Bring back/ });
       await bringBack.waitFor();
-      await press(bringBack);
+      if (auditCases) {
+        await press(page.locator('#outcome-details'));
+        const standing = details.locator('#outcome-standing');
+        const restore = standing.locator('button[data-key="bring-back"]');
+        await press(restore);
+        await restore.waitFor({ state: 'hidden' });
+        assert.equal(await standing.getByText(/Bringing back/).count(), 0);
+        await press(details.getByRole('button', { name: 'Close', exact: true }));
+      } else await press(bringBack);
       await bringBack.waitFor({ state: 'hidden' });
       await press(page.getByRole('button', { name: 'More for this outcome' }));
       await press(page.getByRole('menuitem', { name: 'Complete…' }));

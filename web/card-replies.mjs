@@ -117,14 +117,15 @@ export class CardReplies {
     }
   }
   async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false, opener = null,
-    destination = null, recipientScope = null, keepOpen = false, onSent = null } = {}) {
-    if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
+    destination = null, recipientScope = null, keepOpen = false, onSent = null, current = () => true } = {}) {
+    const canMount = () => current() && card?.isConnected && !this.disposed && !this.registry.disposed;
+    if (!canMount()) return null;
     let row = this.rows.get(id);
     if (!row) {
       let load = this.loads.get(id);
       if (!load) {
         load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
-          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load) {
+          if (!p || !canMount() || this.loads.get(id) !== load) {
             if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
             return null;
           }
@@ -189,7 +190,7 @@ export class CardReplies {
       try { row = await load; } finally { waited?.(); }
     }
     // A shared load can finish after this particular caller's host left.
-    if (!row || !card.isConnected || this.disposed || this.registry.disposed) return null;
+    if (!row || !canMount()) return null;
     if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
     if (row.keepOpen && !keepOpen) {
       if (focus && row.ui.field.getClientRects().length && !this.registry.current) {
@@ -218,8 +219,10 @@ export class CardReplies {
       row.opener = opener;
       for (const [otherId, other] of this.rows) {
         const editor = other.p.editors.reply;
-        if (other !== row && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(editor))
+        if (other !== row && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(editor)) {
           await this.close(otherId, { focus: false });
+          if (!canMount()) return null;
+        }
       }
       row.coverOnly = false;
     } else if (coverOnly && row.p.hidden) row.coverOnly = true;

@@ -2,7 +2,7 @@
 // local command name never proves that another recorded consequence is absent.
 import { scopedChangesPage, supportsAdmission, readFailure, bindingOf, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
-export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']);
+export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'tagRows', 'tags', 'read', 'shown', 'wakes', 'participants']);
 
 export function recordedInvalidation(windows) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
@@ -25,6 +25,7 @@ export function recordedInvalidation(windows) {
       else if (kind === 'hosted_seat') add('wakes', 'participants', 'seatPeople');
       else if (kind === 'agent_execution') add('wakes', 'participants');
       else return all();
+      if (kind === 'acts' || kind === 'dossier_move') add('tags');
     } else {
       if (kind === 'workspace') return all();
       if (kind === 'topic') add('pipeline', 'topics', 'conversation', 'unread', 'read', 'participants', 'wakes');
@@ -122,6 +123,7 @@ export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId,
     if (!current()) return false;
     const selected = dirty ?? recordedReads(), results = [];
     if (selected.has('pipeline') || selected.has('topics')) results.push(await owners.sections(dirty, openingTrigger));
+    if (current() && selected.has('tags')) results.push(await owners.tags?.(openingTrigger));
     for (const name of ['conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']) {
       if (!current()) return false;
       if (selected.has(name)) results.push(await (name === 'participants'

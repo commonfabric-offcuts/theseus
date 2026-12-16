@@ -39,7 +39,7 @@ function fixture(bootstrap = offered, openingMessageLink = false) {
     registry: { disposed: false, current: null, runtime: { current: { ...offered.authority } } },
     attention: { refresh() {} }, Marks, openingMessageLink,
     authorityReviewPending: () => context.denied, reloader, recordedActionRefresh, checkedView, outcomeScope: scope,
-    outcomeSummary: null, outcomeFeedHeader: null, outcomeReferences: null,
+    outcomeSummary: null, outcomeFeedHeader: null, outcomeReferences: null, outcomeFeedTags: { load: load('tags') },
     refreshesContent, refreshesReading, checkpoint: null, actorCheckpoint: null,
     loadConversation: load('conversation'), loadMarks: load('marks'), loadUnread: load('unread'), loadReadState: load('read'),
     views: { unreadAt: 0 }, stackFeed: { shelf: { tags: { refreshRows: load('tagRows') } } },
@@ -90,6 +90,18 @@ test('1246 actual local recorded path and socket path leave private writing proj
   assert.deepEqual(f.loads, []);
   f.set([key('actor', 'note', 3)], 3); f.emit(); await f.flush(); assert.deepEqual(f.loads, []);
   assert.equal(f.calls.length, 6);
+});
+
+test('1242 outcome Tags reload for actor acts, dossier moves and a full refresh', async () => {
+  const f = fixture(); await ready(f);
+  for (const [index, kind] of ['acts', 'dossier_move'].entries()) {
+    f.set([key('actor', kind, index + 1)], index + 1);
+    await f.reload();
+    assert.equal(f.loads.filter(name => name === 'tags').length, 1, kind);
+    f.loads.length = 0;
+  }
+  await f.reload(true);
+  assert.equal(f.loads.filter(name => name === 'tags').length, 1);
 });
 
 test('1246 reaction-only does not reread marks but recorded mark/delivery consequences still refresh New and Conversation', async () => {

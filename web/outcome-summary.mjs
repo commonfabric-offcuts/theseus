@@ -82,7 +82,9 @@ export class OutcomeSummary {
   }
 
   async close() {
+    const closing = this.answerOpening = {};
     if (this.openReply && !await this.keepReply(this.openReply)) return false;
+    if (this.answerOpening !== closing) return false;
     this.generation += 1;
     this.openReply = null;
     this.dialog.close();
@@ -163,9 +165,12 @@ export class OutcomeSummary {
     const replyHost = this.make('div');
     answer.onclick = async () => {
       if (!current() || answer.disabled) return;
+      const opening = this.answerOpening = {};
+      const ownsReply = () => current() && this.answerOpening === opening;
       answer.disabled = true;
       try {
         if (this.openReply && this.openReply !== item.message_id && !await this.keepReply(this.openReply)) return;
+        if (!ownsReply()) return;
         this.openReply = item.message_id;
         const settle = () => {
           if (!current()) return;
@@ -176,9 +181,9 @@ export class OutcomeSummary {
           if (!this.list.childElementCount) this.notice.textContent = 'Nothing to show.';
           void this.update();
         };
-        if (await this.reply(item, replyHost, answer, current, settle) === false) settle();
+        if (await this.reply(item, replyHost, answer, ownsReply, settle) === false && ownsReply()) settle();
       } catch (error) {
-        if (current()) this.notice.textContent = error.message;
+        if (ownsReply()) this.notice.textContent = error.message;
       } finally {
         if (current()) answer.disabled = false;
       }

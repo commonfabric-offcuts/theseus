@@ -8867,7 +8867,8 @@ for (const conversation of [false, true]) test(`923 actual app read trace reache
   if (failed) throw failed;
   t.diagnostic(JSON.stringify({ conversation, roundsToTopics: painted, totalReads: trace.length, foregroundMaximum: max, trace }));
   assert.ok(complete);
-  assert.ok(painted > 0 && painted <= 6, `first content initializes by round 6, observed ${painted}`);
+  const budget = conversation ? 6 : 5;
+  assert.ok(painted > 0 && painted <= budget, `first content initializes by round ${budget}, observed ${painted}`);
   assert.ok(max <= 4, `actual API foreground maximum ${max}`);
   assert.equal(trace.filter(call => call.name === 'conversation').length, 1);
 });

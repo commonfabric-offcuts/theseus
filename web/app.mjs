@@ -207,7 +207,7 @@ import { showLine, showLineVisibility, lineText } from './lines.mjs';
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null, dossierLift = null;
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
-let outcomePageLayout = null, outcomeSummary = null, outcomeFeedHeader = null, disposeOutcomeNotes = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
+let outcomePageLayout = null, outcomeSummary = null, outcomeFeedHeader = null, outcomeFeedTags = null, disposeOutcomeNotes = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 let topicKnowledge = null;
@@ -11636,7 +11636,8 @@ async function initialize() {
       unread: loadUnread, read: openingTrigger => {
         if (outcomeReferences && imageWindowsCurrent()) void outcomeReferences.load();
         return loadReadState(openingTrigger);
-      }, shown: loadShownPage, wakes: () => wakeLights.load(),
+    }, shown: loadShownPage, wakes: () => wakeLights.load(),
+      tags: () => outcomeFeedTags?.load(),
       tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {
         if (seatChanged) return refreshSeatPeople();
@@ -12684,14 +12685,17 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
   const pencil = $('topic-title-rename');
   const current = () => shell.page === thisRun && imageWindowsCurrent() &&
     topic?.workspace_id === id && topic.kind === 'conversation';
-  let workspace, trigger = opener, readSerial = 0;
+  let workspace, trigger = opener, readSerial = 0, standingSerial = 0, checkingEnd = false;
   const standing = $('outcome-standing');
   const refresh = async () => {
     const serial = ++readSerial;
     try {
       const answer = checkedView(await api.view('workspace', { workspace_id: id },
         { readClass: 'background', whileBusy: current }), bootstrap.instance_id);
-      if (serial === readSerial && current() && answer.workspace.id === id) repaintWorkspace(answer.workspace);
+      if (serial === readSerial && current() && answer.workspace.id === id) {
+        repaintWorkspace(answer.workspace);
+        await standings();
+      }
     } catch (error) {
       if (serial === readSerial && current() && readFailure(error).kind === 'forbidden') {
         opener.hidden = true;
@@ -12722,6 +12726,22 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
     },
   });
   details.append($('outcome-purpose'), standing, ...Object.values(targets.hosts));
+  const endOutcome = async state => {
+    if (!current() || checkingEnd || targets.ending !== null) return;
+    checkingEnd = true;
+    const loaded = await targets.load().finally(() => { checkingEnd = false; });
+    if (!current()) return;
+    if (loaded) {
+      if (details.open) showLine(notice, '');
+      else status('');
+      return targets.endAs(state);
+    }
+    const words = 'The outcome could not be read. Try again.';
+    if (details.open) {
+      showLine(notice, words);
+      await standings();
+    } else status(words);
+  };
   const onboarding = new OnboardingPrompt({
     button: $('outcome-menu'), reader: bootstrap.actor, read: pipelineView,
     menuItems: saved => outcomeMenuItems(saved, {
@@ -12741,9 +12761,7 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
         if (key === 'copy') return run(() => copyOutcomeLink(id));
         if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(id, key === 'up' ? -1 : 1);
         if (key === 'onboarding') return onboarding.open();
-        return run(async () => {
-          if (await targets.load() && current()) await targets.endAs(key);
-        });
+        return run(() => endOutcome(key));
       },
     }),
   });
@@ -12762,18 +12780,22 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
   const cancel = event => { event.preventDefault(); closeDetails(); };
   details.addEventListener('cancel', cancel);
   const standings = async () => {
+    if (!current() || !details.open || !workspace) return;
+    const serial = ++standingSerial;
+    const still = () => serial === standingSerial && current() && details.open;
     const retry = () => run(standings);
     try {
-      const answer = checkedView(await api.view('outcome_light', { workspace_id: id }, { readClass: 'foreground' }), bootstrap.instance_id);
-      if (current() && details.open) paintStanding(standing, answer, {
+      const answer = checkedView(await api.view('outcome_light', { workspace_id: id },
+        { readClass: 'foreground', whileBusy: still }), bootstrap.instance_id);
+      if (still()) paintStanding(standing, answer, {
         retry, outcome: workspace.title, place: 'outcome:' + id,
         open: (topicId, title, message, at) => {
           if (closeDetails()) return openDestination(topicTarget(topicId, message, at), title);
         },
-        bringBack: workspace.owner_id === bootstrap.actor ? () => targets.bringBack() : null,
+        bringBack: workspace.owner_id === bootstrap.actor ? () => run(() => endOutcome('open')) : null,
       });
     } catch {
-      if (current() && details.open) paintStandingFailed(standing, retry);
+      if (still()) paintStandingFailed(standing, retry);
     }
   };
   const showDetails = (from = opener) => {
@@ -12875,10 +12897,11 @@ function initializeOutcomeNotes(workspace, current) {
     parentNode.insertBefore(referencesHost, nextSibling?.parentNode === parentNode ? nextSibling : null);
     tags?.clear();
     tags?.section.remove();
+    if (outcomeFeedTags === tags) outcomeFeedTags = null;
   };
   void run(() => references.load());
   if (bootstrap.actor_kind === 'human') {
-    tags = new OutcomeTags({
+    tags = outcomeFeedTags = new OutcomeTags({
       host: $('things'), anchor: referencesHost, current,
       read: async (cursor, whileBusy) => {
         const answer = checkedView(await api.view('dossier_tag_names',
@@ -14559,7 +14582,7 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
       destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
   const recipientScope = elsewhere ? await scopedReplyRecipients(opened, read, owns) : null;
   if (!owns()) return;
-  return cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener, onSent });
+  return cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener, onSent, current: owns });
 }
 
 function imageWindowsCurrent() {
