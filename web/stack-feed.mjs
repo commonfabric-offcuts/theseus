@@ -429,6 +429,7 @@ export class StackFeed {
   // and deferred gestures use the ordinary current provider after it returns.
   paintArrangement(reading, firstEntries, arrivals, keepAnchor = true) {
     const messages = this.arrangeMessages ?? this.messages();
+    const arrangement = this.arrangement = {};
     const active = this.doc.activeElement;
     const keyboardFocus = active?.matches?.(':focus-visible');
     const focusedEntry = this.list.contains(active) && (entryOf(this.list, active) ??
@@ -437,11 +438,14 @@ export class StackFeed {
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     const preview = this.singleDossierWorkflow?.pendingPreview;
     if (preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries &&
+        this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview })) {
       // Paint the resident destination with the existing reading frame.
       // Restore the full feed projection after it has been shown.
+      const current = () => !this.gone && this.list.isConnected &&
+        this.arrangement === arrangement && this.singleDossierRoot === preview;
       afterPaint(this.doc.defaultView, () => () => {
-        if (!this.gone && this.list.isConnected && this.singleDossierRoot === preview) this.arrange();
+        if (current()) void this.press.over().then(() => { if (current()) this.arrange(); });
       });
       return;
     }
@@ -576,13 +580,15 @@ export class StackFeed {
   }
   // A read-only paint must not hide an admission/retirement or current key,
   // place, join or head change. Current records and renderer preflight decide.
+  sameReadingMembers(messages) {
+    return this.readingMembers?.size === messages.size && [...messages.keys()].every(id => this.readingMembers.has(id));
+  }
   updateReading(ids) {
     if (!this.list.isConnected) return;
     const messages = this.messages(), before = this.arrangeMessages;
     this.arrangeMessages = messages;
     try {
-      if (!this.readingMembers || this.readingMembers.size !== messages.size ||
-          [...messages.keys()].some(id => !this.readingMembers.has(id))) return this.arrange();
+      if (!this.sameReadingMembers(messages)) return this.arrange();
       let painted;
       this.hold(() => { painted = repaintStackReading(this.list, ids, this.shownMessages()); });
       if (!painted) return this.arrange();

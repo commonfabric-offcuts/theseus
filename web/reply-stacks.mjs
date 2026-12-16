@@ -2811,6 +2811,9 @@ export function repaintStackReading(list, ids, messages, { center = null } = {})
         state.stacks.some(stack => stack.id !== center && stack.dossier === center) ||
         [state.apart, state.filled, state.waitingMembers].some(group =>
           [...group].some(id => messages.get(id)?.stack_position?.root_id === center))) return false;
+    const members = new Set([next.head.id, ...next.replies.map(item => item.id)]);
+    const currentRoots = dossiersOf([...messages.values()]);
+    for (const [id, root] of currentRoots) if (root === center && !members.has(id)) return false;
     departing = state.sections.get(previous.id);
     if (!departing?.hasAttribute('data-center-dossier')) return false;
   }
@@ -2873,15 +2876,17 @@ export function repaintStackReading(list, ids, messages, { center = null } = {})
     paintFoldedNames(list, messages, state, [section]);
   }
   if (!ready.length) return true;
-  const coordinationNews = state.stacks.some(stack => state.coordination.has(stack.id) && [stack.head, ...stack.replies].some(unread));
-  state.on?.coordinationCount?.(state.coordination.size, coordinationNews);
-  if (ready.some(({ stack }) => state.below.has(stack.id))) state.on?.archived?.(archiveRows(state));
+  if (!center) {
+    const coordinationNews = state.stacks.some(stack => state.coordination.has(stack.id) && [stack.head, ...stack.replies].some(unread));
+    state.on?.coordinationCount?.(state.coordination.size, coordinationNews);
+    if (ready.some(({ stack }) => state.below.has(stack.id))) state.on?.archived?.(archiveRows(state));
+  }
   for (const [box, position] of state.scrolled) {
     if (!list.contains(box)) { state.scrolled.delete(box); continue; }
     if (!moved.some(node => node.contains(box))) continue;
     box.scrollLeft = position.left; box.scrollTop = position.top; state.scrolled.delete(box);
   }
-  state.on?.arranged?.();
+  if (!center) state.on?.arranged?.();
   return true;
   } finally { restoreFocus(); }
 }
