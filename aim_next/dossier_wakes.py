@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
@@ -27,6 +28,16 @@ def enabled(db, workspace_id):
     row = db.execute("SELECT json_extract(value,'$.enabled') FROM metadata WHERE key=?",
                      (KEY + workspace_id,)).fetchone()
     return row is not None and row[0] == 1
+
+
+def team_revision(db, workspace_id):
+    """An opaque key for composer scopes which don't watch this outcome's team."""
+    rows = db.execute(
+        "SELECT a.id,a.enabled,json_extract(x.value,'$.revoked_at') FROM workspace_members w "
+        "JOIN actors a ON a.id=w.actor_id LEFT JOIN metadata x ON x.key=?||a.id "
+        "WHERE w.workspace_id=? ORDER BY a.id",
+        (OUTSIDE_PREFIX, workspace_id))
+    return hashlib.sha256(_json([tuple(row) for row in rows]).encode()).hexdigest()
 
 
 def _audience_prefix(workspace_id):

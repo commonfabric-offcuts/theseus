@@ -157,6 +157,14 @@ class DossierWakesTest(AgentVerbCase):
         self.assertIsNone(after["topic"]["dossier_wake_coordinator"])
         self.assertIsNone(self.preview()["coordinator"])
 
+    def test_team_changes_invalidate_reply_previews_even_without_a_topic_change(self):
+        self.committed(self.setting())
+        before = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
+        self.team("outsider", True)
+        after = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
+        self.assertEqual(before["version"], after["version"])
+        self.assertNotEqual(before["dossier_wake_team"], after["dossier_wake_team"])
+
     def test_join_split_and_move_update_the_public_audience(self):
         self.committed(self.setting())
         self.committed(self.post("Warm the first dossier.", self.root))

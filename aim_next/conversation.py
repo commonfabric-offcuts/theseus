@@ -1258,6 +1258,7 @@ class Conversation:
         if topic["dossier_wake"]:
             _, fallback = dossier_wakes.public_audience(db, actor, topic, set())
             topic["dossier_wake_coordinator"] = fallback
+            topic["dossier_wake_team"] = dossier_wakes.team_revision(db, topic["workspace_id"])
         retired_revision = self._retired_label_revision(db, topic)
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision

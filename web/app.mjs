@@ -11494,13 +11494,15 @@ function paintParticipants(current, participants) {
     (person.outside !== true || person.receiving !== false))
     .map(person => ({ ...person, id: person.actor_id })), personChoice);
   // Who may be addressed changed: repaint the recipient chips and choice.
-  dossierWakeRoster = current.dossier_wake ? JSON.stringify([
-    current.id, current.dossier_wake_coordinator, current.owner_id, current.creator_id,
-    participants.map(person => [person.actor_id, person.enabled, person.receiving]),
-    outcomeMembers?.map(person => [person.actor_id, person.enabled, person.seat_ended]),
-  ]) : null;
+  dossierWakeRoster = wakeRosterRevision(current, participants);
   paintVisitorRecipients();
   coverAsks?.paintRecipients(current.id);
+}
+function wakeRosterRevision(current, participants) {
+  return current.dossier_wake ? JSON.stringify([
+    current.id, current.dossier_wake_coordinator, current.owner_id, current.creator_id, current.dossier_wake_team,
+    participants.map(person => [person.actor_id, person.enabled, person.receiving]),
+  ]) : null;
 }
 function topicVisitingAgents() {
   const waiting = views?.dossierPaging?.agentAttention?.waiting_by_author ?? {};
@@ -13658,12 +13660,14 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
 }
 async function scopedReplyRecipients(opened, read, owns) {
   const destination = opened.topic;
-  const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
-    await readMembers({ view: read }, bootstrap.instance_id,
-      destination.workspace_id).catch(error => {
-      if (readFailure(error).kind === 'forbidden') return [];
-      throw error;
-    });
+  const readTeam = () => readMembers({ view: read }, bootstrap.instance_id, destination.workspace_id).catch(error => {
+    if (readFailure(error).kind === 'forbidden') return [];
+    throw error;
+  });
+  let members = !destination.dossier_wake && destination.workspace_id === topic.workspace_id && outcomeMembers
+    ? outcomeMembers : await readTeam();
+  let wakeTeam = destination.dossier_wake_team;
+  let rosterRevision = wakeRosterRevision(destination, opened.participants);
   let projection, participants, roster, offered, wakeEnabled = destination.dossier_wake === true, revision = destination.version;
   const project = records => {
     projection = records;
@@ -13676,7 +13680,7 @@ async function scopedReplyRecipients(opened, read, owns) {
   };
   project(opened.participants);
   return {
-    dossierWakeScope: id => ({ enabled: id === destination.id && wakeEnabled, revision,
+    dossierWakeScope: id => ({ enabled: id === destination.id && wakeEnabled, revision, rosterRevision,
       read: async args => checkedView(await read('dossier_wake_audience', args, { readClass: 'foreground' }), bootstrap.instance_id) }),
     addressable: () => participants.map(person => person.actor_id),
     actorLabel: id => roster.get(id)?.name || actorLabel(id),
@@ -13693,6 +13697,13 @@ async function scopedReplyRecipients(opened, read, owns) {
         if (!current()) return;
         const next = checkedView(await read('topic', { topic_id: destination.id }, { readClass: 'background' }), bootstrap.instance_id);
         if (!current() || next.topic.id !== destination.id || !Array.isArray(next.participants)) return;
+        if (next.topic.dossier_wake && next.topic.dossier_wake_team !== wakeTeam) {
+          const latestTeam = await readTeam();
+          if (!current()) return;
+          members = latestTeam;
+        }
+        wakeTeam = next.topic.dossier_wake_team;
+        rosterRevision = wakeRosterRevision(next.topic, next.participants);
         project(next.participants);
         revision = next.topic.version;
         wakeEnabled = next.topic.dossier_wake === true;
