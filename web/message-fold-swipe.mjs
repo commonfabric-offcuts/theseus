@@ -55,7 +55,9 @@ export function finishRailWheel(surface, accept = true, caughtOnly = false) {
   return true;
 }
 
-export function wheelSwipe(surface, event, prepare, accepts = () => true, { release = false, strictVertical = false, allowMeta = false } = {}) {
+export function wheelSwipe(surface, event, prepare, accepts = () => true, {
+  release = false, strictVertical = false, allowMeta = false, commitAtThreshold = false,
+} = {}) {
   const doc = surface.ownerDocument;
   const unitX = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientWidth : 1;
   const unitY = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? doc.defaultView.innerHeight : 1;
@@ -126,7 +128,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
     burst.drag?.move(across ? -burst.x : 0, ready);
     burst.trailing = draws(x) && Math.abs(x) < 2 ? burst.trailing + 1 : 0;
     clearTimeout(burst.timer);
-    if (ready && burst.trailing >= FLICK_TAIL) settleWheel(doc, burst, true);
+    if (ready && (commitAtThreshold || burst.trailing >= FLICK_TAIL)) settleWheel(doc, burst, true);
     else burst.timer = setTimeout(() => {
       if (bursts.get(doc) !== burst) return;
       // Start holding the tail when the pull releases, even after a pause.
