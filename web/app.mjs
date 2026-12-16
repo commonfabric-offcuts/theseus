@@ -4191,7 +4191,6 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'edited') {
     const revised = views.takeRevised(), edits = views.takeEdits();
     keepListAnchor(() => repaintEdited(revised, edits), null, { revised, incoming: true });
-    if (topic.dossier_wake && [...edits.values()].some(item => item.added_edit_asks?.length)) paintVisitorRecipients(true);
     noteRead(); return;
   }
   // The person's own note or saved reply on a message, saved, emptied or sent here or elsewhere: its card's marks (item 127).

@@ -124,8 +124,12 @@ class DossierWakesTest(AgentVerbCase):
 
     def test_public_edit_can_name_an_agent_in_the_dossier(self):
         self.committed(self.setting())
+        topic_args = {"topic_id": "t1"}
+        prior = self.store.view("owner", "topic", topic_args)["topic"]["version"]
         self.committed(self.command("message.edit", {"body": "Opening. @agent-a can you check?", "asks": ["agent-a"]},
                                     {"message_id": self.root}, {"message_revision": 1}))
+        self.assertGreater(self.store.view("owner", "topic", topic_args)["topic"]["version"], prior,
+                           "a draft watching the topic must update even when the edited card is outside its loaded window")
         self.assertEqual(self.preview(self.root)["agents"], ["agent-a"])
         self.assertEqual(self.delivery_reasons(self.committed(self.post("Next step.", self.root))),
                          [("agent-a", "subscription"), ("other-reader", "subscription")])
