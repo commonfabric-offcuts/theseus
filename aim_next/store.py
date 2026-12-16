@@ -66,7 +66,7 @@ from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
 from .cover_trial import CoverTrial, CheckStopped, stopped as cover_check_stopped
-from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA
+from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA, STEADY_ORDER, set_steady_order, steady_order
 from .cover_refresh import CoverRefresh, WRITER_SCHEMA
 from .dossier_move import DossierMove, IMAGE_EDIT_UP, MOVE_SCHEMA
 from .dossier_tags import DossierTags, TAG_SCHEMA, RESOURCE_TAG_SCHEMA, TAG_COUNTS_UP
@@ -755,7 +755,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
-                        "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled()
+                        "actor_name": identity["name"],
+                        **({STEADY_ORDER: steady_order(db, actor)} if kind == "human" else {}),
+                        **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
                         **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
             if view_name == "operation":
@@ -1098,6 +1100,23 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 folder_counts[workspace] = rollup
                 room -= encoded_size
         return answer
+
+    def _command_dossier_order_set(self, db, actor, envelope):
+        if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can change their own dossier order preference")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"enabled"} or type(args["enabled"]) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Set the signed-in person's steady dossier order to true or false")
+        current = steady_order(db, actor)
+        revision, enabled = current["revision"], args["enabled"]
+        _revision(envelope["expected"], "order_revision", revision)
+        if enabled == current["enabled"]:
+            return dict(current, changed=False), []
+        revision += 1
+        set_steady_order(db, actor, enabled, revision)
+        self._change(db, "actor", actor, STEADY_ORDER, actor, revision)
+        return {"enabled": enabled, "revision": revision, "changed": True}, [
+            {"kind": STEADY_ORDER, "id": actor, "version": revision}]
 
     def _view_actors(self, db, actor, args):
         """The instance's enabled people and agents, in id order: who can be added to a team or topic.
