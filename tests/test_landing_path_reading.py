@@ -85,6 +85,7 @@ class LandingPathReadingCase(unittest.TestCase):
                 with patch.object(release_group, "_head", side_effect=heads.__getitem__), \
                         patch.object(release_group, "inside_admission", return_value=False), \
                         patch.object(release_group, "verify_carry", return_value=(spec["tree"], None)), \
+                        patch.object(release_group, "carry_audits", return_value=[]), \
                         patch.object(release_group, "Recorder", return_value=recorder), \
                         patch.object(release_group.config, "load", return_value=settings), \
                         patch.object(release_group, "current_options", return_value={"revision": 7}), \
@@ -199,10 +200,12 @@ class LandingPathReadingCase(unittest.TestCase):
             selected = {"option": "group", "status": "ready",
                         "group": {"comparison_sha256": digest, "sources": sources}}
             options = {"revision": 9, "selected": selected, "selected_offer": offer}
-            with patch.object(release_group, "verify_carry", return_value=(spec["tree"], None)) as verify:
+            with patch.object(release_group, "verify_carry", return_value=(spec["tree"], None)) as verify, \
+                    patch.object(release_group, "carry_audits", return_value=[]) as audits:
                 self.assertEqual(release_group.checked_group(folder, spec, options, require_message=True),
                                  (dict(offer, comparison_sha256=digest), comparison))
                 verify.assert_called_once_with(folder, CANDIDATE, BASE, sources)
+                audits.assert_called_once_with(folder, BASE, sources, {})
             with self.assertRaisesRegex(release_group.Refused, "no longer offers"):
                 release_group.checked_group(folder, spec, dict(options, revision=10), require_message=True)
             path.write_bytes(evidence + b" ")
@@ -264,7 +267,27 @@ class LandingPathReadingCase(unittest.TestCase):
                 view.return_value = {"items": [{"release": 13, "commit": base}]}
                 with self.assertRaisesRegex(release_group.Refused, "without this verified release record"):
                     release_group.verified_release(folder, settings, spec)
+                git("commit", "-qm", "Later deployment", "--allow-empty")
+                current = git("rev-parse", "HEAD")
+                git("push", "-q", str(remote), "HEAD:refs/heads/release")
+                newer = {"release": 15, "commit": current, "source": "deploy"}
+                view.return_value = {"items": [newer]}
+                with self.assertRaisesRegex(release_group.Refused, "without this verified release record"):
+                    release_group.verified_release(folder, settings, spec)
+                published = folder / "publish-original"
+                published.mkdir()
+                (published / "published-release").write_text("14\n")
+                view.side_effect = lambda _, args: ({"items": [newer, record], "next_cursor": None}
+                                                     if args.get("order") == "deployment" else {"items": [newer]})
+                self.assertEqual(release_group.verified_release(folder, settings, spec), dict(expected, historical=True))
+                (attempt / "node-suite.exit").write_text("1\n")
+                with self.assertRaisesRegex(release_group.Refused, "original group attempt"):
+                    release_group.verified_release(folder, settings, spec)
+                self.assertEqual(git("rev-parse", "HEAD"), current)
+                recorder.return_value.group.assert_not_called()
                 start.unlink()
+                view.side_effect = None
+                view.return_value = {"items": [{"release": 13, "commit": base}]}
                 self.assertIsNone(release_group.verified_release(folder, settings, spec))
 
     def test_resumed_group_uses_the_transferred_offer_and_refuses_a_new_hold(self):
@@ -284,7 +307,8 @@ class LandingPathReadingCase(unittest.TestCase):
                       "topic": {"id": "t-group"}, "landing_offer": dict(offer, merge_commit=merge)}
             recorder = Mock(settings={"workspace": "w"})
             recorder.view.return_value = {"item": {"piece": record, "stage": {"stage_id": "checks"}}}
-            with patch.object(release_group, "verify_carry", return_value=(tree, None)) as verify:
+            with patch.object(release_group, "verify_carry", return_value=(tree, None)) as verify, \
+                    patch.object(release_group, "carry_audits", return_value=[]):
                 self.assertEqual(release_group.resumed_group(folder, spec, recorder, merge), (offer, comparison))
                 verify.assert_called_once_with(folder, CANDIDATE, BASE, sources)
             recorder.view.assert_called_once_with("pipeline_item", {"workspace_id": "w", "number": 4})

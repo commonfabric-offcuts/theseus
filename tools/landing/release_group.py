@@ -430,13 +430,52 @@ def require_group_archive(comparison, proof):
         raise Refused("The sealed group comparison does not bind the checked startup archive")
 
 
+def carry_audits(repository, base, sources, archives):
+    """Bind manual resolutions to their independently read Core verdicts and Git objects."""
+    if not isinstance(archives, dict) or set(archives) - {str(member["number"]) for member in sources}:
+        raise Refused("The startup archive receipts must name group members")
+    objects = git(repository, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    approvals = []
+    with TemporaryDirectory(prefix="carry-audit-") as scratch:
+        env = dict(os.environ, GIT_OBJECT_DIRECTORY=scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
+        for member in sources:
+            number, frozen, carry = member["number"], member["frozen_head"], member["carry"]
+            if str(number) in archives:
+                startup_archive_carry.verify(repository, frozen, base, carry, archives[str(number)])
+                continue
+            merged = subprocess.run(
+                ["git", "-C", str(repository), "merge-tree", "--write-tree", base, frozen],
+                env=env, capture_output=True, text=True,
+            )
+            tree = git(repository, "rev-parse", carry + "^{tree}")
+            if merged.returncode == 0:
+                if merged.stdout.strip() != tree:
+                    raise Refused(f"The carry for item {number} differs from its approved change")
+                continue
+            if merged.returncode != 1:
+                raise Refused(f"Git could not verify the carry for item {number}: {merged.stderr.strip()[:400]}")
+            audit, frozen_audit = member.get("carry_audit") or {}, member.get("audit") or {}
+            review, revision = audit.get("message_id"), audit.get("revision")
+            if (not isinstance(review, str) or not review or not frozen_audit.get("message_id")
+                    or review == frozen_audit["message_id"] or type(revision) is not int or revision < 1
+                    or git(repository, "rev-parse", carry + "^@").splitlines() != [frozen, base]):
+                raise Refused(f"The conflict in item {number} needs Audit approval of its exact carry")
+            approvals.append({"item": number, "carry": carry, "base": base, "tree": tree,
+                              "message_id": review, "revision": revision})
+    return approvals
+
+
 def verify_compared_carry(spec, comparison):
-    tree, proof = verify_carry(Path(spec["wt"]), spec["source"], spec["base"], comparison["sources"])
+    repository = Path(spec["wt"])
+    tree, proof = verify_carry(repository, spec["source"], spec["base"], comparison["sources"])
     if tree != spec["tree"]:
         raise Refused("The group specification names a different tree")
     require_group_archive(comparison, proof)
     if "group_startup_archive" in spec and spec["group_startup_archive"] != proof:
         raise Refused("The group specification startup archive differs from the saved comparison")
+    if comparison.get("carry_audits", []) != carry_audits(
+            repository, spec["base"], comparison["sources"], comparison.get("startup_archives", {})):
+        raise Refused("The sealed group comparison does not bind the exact carry Audit verdicts")
 
 
 def current_options(recorder):
@@ -1237,6 +1276,9 @@ def _bisect_failed_compare(settings, folder, receipts, spec, recorder, live, car
         }
         if sub_archives:
             sub_receipt["startup_archives"] = sub_archives
+        sub_audits = carry_audits(sub_wt, base, passing, sub_archives)
+        if sub_audits:
+            sub_receipt["carry_audits"] = sub_audits
         if sub_group_archive is not None:
             sub_receipt["group_startup_archive"] = sub_group_archive
         sub_evidence = _json_bytes(sub_receipt)
@@ -1372,6 +1414,7 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
                    != [(source["number"], source["piece_id"], source["carry"], "passed") for source in sources]):
             raise Refused("The individual Node comparison receipts belong to a different group")
     archives = source_archives(folder.parent, carry, base, sources)
+    exact_audits = carry_audits(carry, base, sources, archives)
     comparison, node_digest = run_suite(folder, receipts, carry, live)
     if (_head(live), _head(carry)) != (base, candidate):
         raise Refused("The combined Node comparison must pass on the same candidate and live predecessor")
@@ -1381,6 +1424,8 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
                "node_output_sha256": node_digest, "status": comparison["status"], "reason": comparison["reason"]}
     if archives:
         receipt["startup_archives"] = archives
+    if exact_audits:
+        receipt["carry_audits"] = exact_audits
     if group_archive is not None:
         receipt["group_startup_archive"] = group_archive
     evidence = _json_bytes(receipt)
@@ -1431,13 +1476,29 @@ def offer(folder):
                           options["revision"])
 
 
+def publication_marker(folder, name, release):
+    return any(path.is_file() and not path.parent.is_symlink() and not path.is_symlink()
+               and path.read_text().strip() == str(release) for path in folder.glob(f"publish-*/{name}"))
+
+
 def verified_release(folder, settings, spec):
     """Recover only the verification this group already recorded in Core."""
     if folder != group_folder(settings["work"], spec):
         raise Refused("Use the landing folder named by both ordered items")
-    records = Recorder(settings).view("releases", {"limit": 1})["items"]
+    recorder = Recorder(settings)
+    records = recorder.view("releases", {"limit": 1})["items"]
     start = folder / "DEPLOY-START.json"
-    deployed = records[0] if records else {}
+    latest = records[0] if records else {}
+    deployed = latest
+    historical = False
+    if (type(latest.get("release")) is int and latest["release"] > spec["release"]
+            and publication_marker(folder, "published-release", spec["release"])):
+        from cleanup_released_work import releases
+        history = releases(settings, {spec["release"]}, recorder=recorder)
+        if not history or (history[0]["release"], history[0]["commit"]) != (latest["release"], latest["commit"]):
+            raise Refused("Live changed while reading the group deployment record")
+        deployed = next((row for row in history if row["release"] == spec["release"]), {})
+        historical = True
     if deployed.get("release") != spec["release"]:
         if start.exists():
             raise Refused("A group deploy started without this verified release record. Read the deploy receipts before retrying.")
@@ -1453,12 +1514,15 @@ def verified_release(folder, settings, spec):
             spec["release"], merge, spec["base"], spec["source"], spec["tree"]):
         raise Refused("The saved deploy start belongs to a different group")
     live = Path(settings["live"])
-    if (_head(live) != merge or git(live, "rev-parse", merge + "^@").splitlines() != [spec["base"], spec["source"]]
+    live_head = latest["commit"] if historical else merge
+    if (_head(live) != live_head or git(live, "rev-parse", merge + "^@").splitlines() != [spec["base"], spec["source"]]
             or git(live, "rev-parse", merge + "^{tree}") != spec["tree"]):
         raise Refused("Live no longer has the verified merge of this group")
+    if historical and (latest.get("source") != "deploy" or not _is_ancestor(live, merge, live_head)):
+        raise Refused("The historical group merge must be in the current verified deployment")
     refs = git(live, "ls-remote", "--refs", settings["remote"], "refs/heads/" + settings["release_branch"])
-    if refs.split() != [merge, "refs/heads/" + settings["release_branch"]]:
-        raise Refused("The release branch does not name the verified group merge")
+    if refs.split() != [live_head, "refs/heads/" + settings["release_branch"]]:
+        raise Refused("The release branch does not name the current verified deployment")
     verification = json.loads((evidence / "10-verify.json").read_text())
     if (verification.get("root_status"), verification.get("cli_exit"), verification.get("server_alive"),
             verification.get("runner_alive"), verification.get("deployed_at")) != (
@@ -1470,7 +1534,10 @@ def verified_release(folder, settings, spec):
     attempt = Path(started["attempt"]).resolve()
     if attempt.parent != folder / "attempts" or (attempt / "node-suite.exit").read_text().strip() != "0":
         raise Refused("The original group attempt has no successful Node comparison")
-    return {"merge": merge, "schema": migration, "attempt": attempt}
+    result = {"merge": merge, "schema": migration, "attempt": attempt}
+    if historical:
+        result["historical"] = True
+    return result
 
 
 def publish_recorded(folder):
@@ -1479,13 +1546,11 @@ def publish_recorded(folder):
     result = verified_release(folder, settings, spec)
     if result is None:
         return 3
-    complete = any(path.is_file() and not path.parent.is_symlink() and not path.is_symlink()
-                   and path.read_text().strip() == str(spec["release"])
-                   for path in folder.glob("publish-*/postpublication-complete"))
-    if complete:
-        print(f"Release {spec['release']} is already live and published.")
+    if publication_marker(folder, "postpublication-complete", spec["release"]):
+        print(f"Release {spec['release']} is already verified and published.")
         return 0
-    print(f"Release {spec['release']} is already verified live. Resuming publication from {result['attempt']}.", flush=True)
+    deployed = "an earlier verified deploy" if result.get("historical") else "the verified live deploy"
+    print(f"Release {spec['release']} is {deployed}. Resuming publication from {result['attempt']}.", flush=True)
     status = subprocess.run(("/bin/bash", str(KIT / "publish.sh"), str(spec["items"][0]), str(result["attempt"]),
                              "--verified-group"), check=False).returncode
     # Exit 3 is reserved for a group without a verified release to resume.

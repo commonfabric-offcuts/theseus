@@ -69,6 +69,10 @@ def require_offer(observed):
 def read_group_offer():
     return checked_group(OUT, SPEC, current_options(Recorder(SETTINGS)), require_message=True)
 
+def require_carry_audit_guard(comparison):
+    if comparison.get('carry_audits') and not callable(getattr(train, 'carry_audit_rows', None)):
+        raise RuntimeError('Install a release guard that preserves exact carry Audit verdicts before merging')
+
 def require_free_group_gate(observed):
     if observed.get('release_merge_pending'):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
@@ -102,6 +106,7 @@ def before_merge(attempt):
                 != (PR, 'OPEN', SOURCE, BRANCH, BASE) or remote_base() != BASE):
             raise RuntimeError('The group pull request or release predecessor changed before merge admission')
         group_offer, comparison = read_group_offer()
+        require_carry_audit_guard(comparison)
         packet = {'offer': group_offer, 'comparison': comparison}
         path = OUT / 'GROUP-PREMERGE.json'
         if attempt > 1 and json.loads(path.read_text()) != packet:
@@ -188,11 +193,11 @@ try:
                                                               tree=TREE, read_merge=read_merge)
             if merge_record.exists() and json.loads(merge_record.read_text())['mergeCommit']['oid'] != group_resume_merge:
                 raise RuntimeError('The saved group merge differs from the verified pull request')
-            resumed_group(OUT, SPEC, Recorder(SETTINGS), group_resume_merge)
+            _, group_comparison = resumed_group(OUT, SPEC, Recorder(SETTINGS), group_resume_merge)
             _atomic_write(merge_record, _json_bytes(pr))
         else:
             assert not merge_record.exists(), 'The saved group merge no longer matches GitHub'
-            read_group_offer()
+            _, group_comparison = read_group_offer()
     assert remote_base() == (group_resume_merge or BASE)
     latest = json.loads(run(CLI+['releases','--limit','1']))['items'][0]
     assert latest['release']==RELEASE-1 and latest['commit']==BASE, latest
@@ -207,6 +212,7 @@ try:
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
     if GROUP_ORDINARY:
+        require_carry_audit_guard(group_comparison)
         if not callable(getattr(releases, 'shipped_group', None)):
             raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
         guard_max = getattr(train, 'MAX_ORDINARY_GROUP_ITEMS', 2)
@@ -417,6 +423,8 @@ try:
                     'items':train_items,'hosted_run':None,'judgment':JUDGMENT}
     if GROUP_ORDINARY:
         train_record['ordinary_group'] = True
+        if 'carry_audits' in comparison:
+            train_record['carry_audits'] = comparison['carry_audits']
     if 'lookahead' in SPEC:
         train_record['lookahead'] = SPEC['lookahead']
     save('TRAIN.json', train_record)

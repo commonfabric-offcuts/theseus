@@ -59,7 +59,7 @@ SECTION_BYTES = MAX_MEASUREMENTS_BYTES // 32
 INLINE_VALUES = frozenset((
     "release_check", "python_units", "node_units", "native", "known_reds", "skipped", "scoped",
     "judged_tree", "reverts", "steps_beyond_policy", "steps_beyond_policy_unread",
-    "items", "judgment", "hosted_run", "review", "audit", "controller", "output", "refusals",
+    "items", "judgment", "hosted_run", "review", "audit", "carry_audits", "controller", "output", "refusals",
     "conclusion", "status", "passed", "exit",
 ))
 INLINE_MARKERS = INLINE_VALUES | {"count", "counts", "run", "attempt"}
@@ -409,6 +409,8 @@ def train_measurements(train):
         result["train"]["base_move"] = train["base_move"]
     if "group_head" in train:
         result["train"]["group_head"] = train["group_head"]
+        if "carry_audits" in train:
+            result["train"]["carry_audits"] = train["carry_audits"]
     if "scoped" in train:
         result["scoped"] = train["scoped"]
     return result

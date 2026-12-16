@@ -12,7 +12,8 @@ PLAN_KEY = "pipeline.release_plan.v1:"
 MIN_GROUP_PIECES = 2
 MAX_GROUP_PIECES = 8
 GROUP_FALLBACK_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
-_SOURCE_IDENTITY_KEYS = ("piece_id", "number", "entry", "observation", "frozen_head", "carry", "base", "audit")
+_SOURCE_IDENTITY_KEYS = ("piece_id", "number", "entry", "observation", "frozen_head", "carry", "base", "audit",
+                         "carry_audit")
 
 
 def read_plan(db, workspace_id):
@@ -36,11 +37,14 @@ def source_snapshot(piece, members, freeze, reading, entry, offer):
     else:
         expires_ms = None
         comparison_sha = None
-    return {"piece_id": piece["id"], "number": members[0], "entry": entry["seq"],
-            "observation": reading["observation"], "frozen_head": freeze["head_commit"],
-            "carry": offer["head"], "base": offer["base"], "audit": offer["audit"],
-            "comparison_expires_ms": expires_ms,
-            "node_comparison_sha256": comparison_sha}
+    source = {"piece_id": piece["id"], "number": members[0], "entry": entry["seq"],
+              "observation": reading["observation"], "frozen_head": freeze["head_commit"],
+              "carry": offer["head"], "base": offer["base"], "audit": offer.get("frozen_audit", offer["audit"]),
+              "comparison_expires_ms": expires_ms,
+              "node_comparison_sha256": comparison_sha}
+    if "carry_audit" in offer:
+        source["carry_audit"] = offer["carry_audit"]
+    return source
 
 
 def group_source_matches(recorded, current):

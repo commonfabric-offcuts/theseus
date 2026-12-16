@@ -208,6 +208,36 @@ class LandingPathCase(PipelineCase):
         self.verdict("hold", head="d" * 40)
         self.assertEqual(self.view_reading()["offer"]["status"], "held")
 
+    def test_group_source_keeps_the_frozen_audit_and_current_exact_carry_verdict_separate(self):
+        self.offer_fixture()
+        frozen = self.verdict("ship")
+        carry = "d" * 40
+        self.committed(self.record(carry_commit=carry))
+        self.verdict("ship", head="c" * 40)
+        incomplete = self.view_reading()["release_group_source"]
+        self.assertEqual(incomplete["audit"], {"message_id": frozen, "revision": 1})
+        self.assertNotIn("carry_audit", incomplete)
+        exact = self.verdict("ship", head=carry)
+        approved = self.view_reading()["release_group_source"]
+        self.assertEqual(approved["audit"], incomplete["audit"])
+        self.assertEqual(approved["carry_audit"], {"message_id": exact, "revision": 1})
+        self.verdict("hold", head=carry)
+        self.assertIsNone(self.view_reading()["release_group_source"])
+
+    def test_withdrawn_ask_cannot_supply_the_exact_carry_verdict(self):
+        self.offer_fixture()
+        self.verdict("ship")
+        carry = "d" * 40
+        self.committed(self.record(carry_commit=carry))
+        asked = self.post(f"(codex) ship item {self.number}, round 1 at {carry}",
+                          actor="agent-b", topic="landing-piece", intent="ask", addressees=["agent-a"],
+                          go_ahead=False, divergence_reason="Independently reviewed commit")
+        self.assertEqual(self.view_reading()["release_group_source"]["carry_audit"]["message_id"], asked)
+        self.committed(self.command("message.withdraw", target={"message_id": asked}, actor="agent-b"))
+        self.assertNotIn("carry_audit", self.view_reading()["release_group_source"])
+        approved = self.verdict("ship", head=carry)
+        self.assertEqual(self.view_reading()["release_group_source"]["carry_audit"]["message_id"], approved)
+
     def pair_offer_fixture(self, carry="b" * 40):
         self.build_topic("landing-pair")
         first = self.add("Switch on scoped tags", section="now", size="small")
@@ -390,11 +420,13 @@ class LandingPathCase(PipelineCase):
     def release_plan_options(self, actor="owner", store=None):
         return (store or self.store).view(actor, "pipeline", {"workspace_id": "w1"})["facts"]["release_options"]
 
-    def group_plan(self, *, cutoff_at_companion_expiry=False):
+    def group_plan(self, *, cutoff_at_companion_expiry=False, first_carry="b" * 40):
         self.offer_fixture()
-        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.record(carry_commit=first_carry))
         self.committed(self.compare(self.shown()))
-        self.committed(self.offer(self.verdict("ship")))
+        self.committed(self.offer(self.verdict("ship"), carry_commit=first_carry))
+        if first_carry != "b" * 40:
+            self.verdict("ship", head=first_carry)
         first = self.piece
         self.build_topic("companion")
         companion = self.add("A second approved fix", section="now", size="small")
@@ -475,6 +507,30 @@ class LandingPathCase(PipelineCase):
         moved = self.release_plan_options()
         self.assertEqual(moved["selected"]["status"], "predecessor_changed")
         self.assertIsNone(moved["single"])
+
+    def test_an_edited_carry_verdict_stops_the_chosen_group_at_merge_admission(self):
+        target = {"workspace_id": "w1"}
+        candidate = self.group_plan(first_carry="e" * 40)
+        self.committed(self.command("pipeline.release_group_record", candidate, target,
+                                    {"release_plan_revision": 0}, actor="agent-a"))
+        token = self.release_plan_options()["group"]["token"]
+        self.committed(self.command("pipeline.release_plan_choose", {"option": "group", "token": token},
+                                    target, {"release_plan_revision": 1}))
+        items = self.release_plan_options()["selected"]["items"]
+        argv = ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py",
+                "/fixture/work/" + "-".join(map(str, items)) + "-land"]
+        revision = {"release_plan_revision": 2}
+        offer = self.committed(self.command("pipeline.release_group_offer", {"topic_id": "landing-piece", "argv": argv},
+                                            target, revision, actor="agent-a"))
+        source = self.release_plan_options()["selected"]["sources"][0]
+        self.assertEqual(source["carry_audit"], candidate["sources"][0]["carry_audit"])
+        self.assertNotEqual(source["audit"]["message_id"], source["carry_audit"]["message_id"])
+        body = f"(codex) ship item {source['number']}, round 1 at {source['carry']}\n\nUpdated comparison."
+        self.committed(self.command("message.edit", {"body": body}, {"message_id": source["carry_audit"]["message_id"]},
+                                    {"message_revision": 1}, actor="agent-b"))
+        self.assertEqual(self.release_plan_options()["selected"]["status"], "source_changed")
+        self.rejected(self.command("pipeline.release_group_merge_gate", {"action": "admit", "message_id": offer["message_id"]},
+                                   target, revision, actor="agent-a"), "RELEASE_PLAN_STALE")
 
     def test_combine_transfers_the_chosen_group_and_rechecks_both_sources_after_reopen(self):
         self.check_group_recovery_at_comparison_expiry()
