@@ -498,8 +498,8 @@ export class StackFeed {
         const entry = this.entryFor(latest.id);
         if (entry) this.reply(latest.id, cardIn(Object.hasOwn(entry.dataset, 'exchangePlaceholder') ? reveal(entry) : entry));
       },
-      canReplyToDossier: this.canReplyToDossier(),
-      replyToDossier: this.replyToDossier && this.canReplyToDossier() ? (stack, anchor) => this.replyToDossier(stack.head, anchor) : null,
+      canReplyToDossier: this.canReplyToDossier?.() !== false,
+      replyToDossier: this.replyToDossier && this.canReplyToDossier?.() !== false ? (stack, anchor) => this.replyToDossier(stack.head, anchor) : null,
       aside: (stack, below) => {
         const entry = this.entryFor(stack.id);
         return this.placeDossierAside(stack, below, { at: lineOf(entry && cardIn(entry)) });

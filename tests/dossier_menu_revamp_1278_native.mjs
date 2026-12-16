@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out, engine = 'chromium'] = process.argv.slice(2);
+const [out, engine = 'chromium', only] = process.argv.slice(2);
 const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -38,6 +38,7 @@ try {
     for (const width of [1440, 390]) {
       for (const look of ['black', 'paper']) {
         const phone = width === 390, key = [single ? 'one' : 'full', width, look].join('-');
+        if (only && key !== only) continue;
         const topic = 'dossier-menu-' + key;
         const [created] = await control({ method: 'navigation_topics',
           topics: [{ id: topic, title: 'Field work', participants: [agent] }] });
@@ -200,18 +201,20 @@ try {
             const [refresh] = await Promise.all([command('stack.cover_refresh', other),
               activate(choice('Ask for update'))]);
             assert.equal((await refresh.json()).status, 'committed');
-            if (single) {
-              await post(agent, 'A new note for the next dossier', own);
-              const nextRow = page.locator('#things button[data-open-dossier="' + own + '"]');
-              await nextRow.locator('.open-dossier-unread[data-signal="new"]').waitFor();
-            }
+            const next = single && await post(agent, 'Unread survey awaits');
+            if (next) await page.locator('#things button[data-open-dossier="' + next + '"]').waitFor();
             await open(other);
             const [archived] = await Promise.all([command('stack.aside', other), page.keyboard.press('Control+Meta+ArrowRight')]);
             assert.equal((await archived.json()).status, 'committed');
             assert.equal(Boolean(archived.request().postDataJSON().args.keep), false);
             if (single) {
               await frame(other).waitFor({ state: 'hidden' });
-              await frame(own).waitFor();
+              await frame(next).waitFor();
+              const nextArchive = bar(next).locator('[data-tool=archive]');
+              await nextArchive.focus();
+              const [nextArchived] = await Promise.all([command('stack.aside', next), activate(nextArchive)]);
+              assert.equal((await nextArchived.json()).status, 'committed');
+              await frame(next).waitFor({ state: 'hidden' });
             }
             result.checks.push('Cover refresh and Archive shortcut');
             await load(own);
