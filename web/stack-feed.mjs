@@ -266,6 +266,15 @@ export class StackFeed {
     // Take a stack step before the document's pane navigation sees the key.
     // At either end the event bubbles untouched, so the next press leaves.
     list.addEventListener('keydown', event => this.key(event));
+    this.undoDossierFromBody = event => {
+      if (this.singleDossierWorkflow?.view.enabled && doc.activeElement === doc.body &&
+          this.undos.at(-1)?.kind === 'put-dossier-away' && keyAction(event) === 'undo' &&
+          !doc.querySelector('dialog[open]')) {
+        event.preventDefault();
+        this.undo();
+      }
+    };
+    doc.addEventListener('keydown', this.undoDossierFromBody);
     // A message swiped to the right on a phone folds to its row, and its row
     // swiped to the left unfolds it; a drag on something that scrolls
     // sideways scrolls it instead. Native selection handles keep their drag.
@@ -856,6 +865,7 @@ export class StackFeed {
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
     this.singleDossierWorkflow?.dispose();
+    this.doc.removeEventListener('keydown', this.undoDossierFromBody);
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
     for (const dismiss of this.dossierNotices?.values() ?? []) dismiss();
     this.cancelArchiveFlights();
@@ -2165,7 +2175,7 @@ export class StackFeed {
     return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
-  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle } = {}) {
+  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -2282,7 +2292,8 @@ export class StackFeed {
           const archived = current && latest.below && !latest.aside_keep &&
             (!this.keepArchivedStarred || !latest.starred?.length);
           if (below && (done ? matchesDone(latest, doneMark) || unconfirmed
-                           : archived || unconfirmed && !kept)) {
+                           : archived || noticeWhenKept && current && latest.below ||
+                             unconfirmed && (!kept || noticeWhenKept))) {
             dismiss = this.showDossierUndo(`${done ? 'Marked done' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
           } else if (!below) {
             this.dossierNotices?.get(root)?.();
@@ -2423,8 +2434,7 @@ export class StackFeed {
     const view = workflow.view, root = view.root, section = view.section();
     if (!section?.contains(target) || workflow.pending || writing(this.doc.activeElement) ||
         this.doc.getSelection()?.isCollapsed === false) return null;
-    const picture = target.matches('img') && target.closest('.card-image,.fold-picture');
-    if (!picture && target.closest('a,button,input,textarea,select,summary,[contenteditable]')) return null;
+    if (target.closest('input,textarea,select,[contenteditable]')) return null;
     const current = () => !this.gone && view.enabled && view.root === root && view.section() === section &&
       section.isConnected && !writing(this.doc.activeElement);
     return oneDossierSwipe(section, {
@@ -2447,7 +2457,7 @@ export class StackFeed {
     const stack = this.stackFor(root);
     if (!stack) return Promise.resolve(false);
     return new Promise((resolve, reject) => {
-      if (!this.setAside(stack, true, { focus: false, committed: () => resolve(true), refused: reject }))
+      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, committed: () => resolve(true), refused: reject }))
         resolve(false);
     });
   }

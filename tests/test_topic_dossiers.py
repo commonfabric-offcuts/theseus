@@ -91,6 +91,30 @@ def placement_counts(counts):
 
 
 class TopicDossiersCase(StackCase):
+    def test_open_dossier_draft_marker_is_opt_in_and_reader_owned(self):
+        root = self.post("Earlier dossier")
+        self.post("Later dossier")
+        draft = {"source_ref": {"kind": "message", "id": root}, "topic_id": "t1",
+                 "generation": "draft-1230", "body": "Private draft words",
+                 "attachments": [], "quotes": [], "addressees": []}
+        target = {"draft_id": "draft-1230"}
+        self.committed(self.command("draft.save", draft, target=target, expected={"draft_revision": 0}))
+        args = {"topic_id": "t1", "limit": 1, "reply_drafts": True}
+        first = self.store.view("owner", "topic_open_dossiers", args)
+        self.assertFalse(first["items"][0]["reply_draft"])
+        args["cursor"] = first["next_cursor"]
+        second = self.store.view("owner", "topic_open_dossiers", args)["items"][0]
+        self.assertEqual(second["root_id"], root)
+        self.assertIs(second["reply_draft"], True)
+        self.assertNotIn("Private draft words", json.dumps(second))
+        other = self.store.view("agent-a", "topic_open_dossiers", args)["items"][0]
+        self.assertIs(other["reply_draft"], False)
+        ordinary = self.store.view("owner", "topic_open_dossiers", dict(args, reply_drafts=False))["items"][0]
+        self.assertNotIn("reply_draft", ordinary)
+        self.committed(self.command("draft.save", dict(draft, body=""), target=target, expected={"draft_revision": 1}))
+        cleared = self.store.view("owner", "topic_open_dossiers", args)["items"][0]
+        self.assertIs(cleared["reply_draft"], False)
+
     def page(self, cursor=None, limit=2):
         args = {"topic_id": "t1", "limit": limit}
         if cursor is not None:

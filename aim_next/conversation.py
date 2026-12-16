@@ -1345,6 +1345,12 @@ class Conversation:
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots and topic["kind"] == "topic" else None
         items = open_list_items(db, actor, topic, roots[:limit], self._dossier_wait_kinds(db, actor, topic["id"]) if roots else {},
                                 include_placement=topic["kind"] == "topic", stars=stars)
+        if args.get("reply_drafts"):
+            visible = [item for item in items if "placement" in item]
+            writing = [{"id": item["root_id"]} for item in visible]
+            writing_fields(db, actor, writing)
+            for item, source in zip(visible, writing):
+                item["reply_draft"] = source["yours"]["reply"]
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
                 "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}

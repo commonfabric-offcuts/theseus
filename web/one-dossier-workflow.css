@@ -69,6 +69,7 @@
   cursor: pointer;
 }
 .one-dossier-put-away:hover { color: var(--ink); background: var(--row-hover); }
+.open-dossier-reply-draft { flex: none; color: var(--muted); }
 @media (pointer: coarse) {
   .one-dossier-put-away { min-inline-size: 44px; min-block-size: 44px; }
 }

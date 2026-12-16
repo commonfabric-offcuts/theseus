@@ -54,20 +54,20 @@ try {
               default: 'North trail', reason: null }] } },
       });
     }
-    for (let n = 0; n < (hidden ? 2 : 59); ++n)
-      await post(`Quiet dossier ${n + 1}`, { join: hidden && n === 0 });
-    let late;
+    let late, folded;
     if (ask) {
-      const folded = await post('Folded note on the trail case', { reply_to: ask.message_id, read: false,
+      folded = await post('Folded note on the trail case', { reply_to: ask.message_id,
         addressees: [actor], reply_without_quote: 'Another observation in the same test dossier.' });
       await commit({ method: 'stack_act', kind: 'message.fold', sender: actor,
         message_id: folded.message_id, args: { folded: true } });
-      await post('New on an older dossier', { reply_to: nextAtDepth.message_id, read: false,
-        addressees: [actor], reply_without_quote: 'New in the early dossier.' });
     }
+    for (let n = 0; n < (hidden ? 2 : 59); ++n) await post(`Quiet dossier ${n + 1}`);
+    if (ask) await control({ method: 'mark', operation_id: `${key}-new-on-old`,
+      message_ids: [nextAtDepth.message_id, folded.message_id], marked: true });
     const section = root => page.locator(`#messages .reply-stack[data-dossier="${root}"]:visible`);
     const center = page.locator('#messages .reply-stack:visible');
     const put = () => page.getByRole('button', { name: 'Put this dossier away' });
+    const dockRow = root => page.locator(`button[data-open-dossier="${root}"]:visible`);
     const off = page.getByRole('button', { name: 'Every dossier in the feed' });
     const on = page.getByRole('button', { name: 'One dossier at a time' });
     const press = locator => phone ? locator.tap() : locator.click();
@@ -80,6 +80,14 @@ try {
     const open = async target => {
       await page.goto(`${origin}/?topic=${target}`);
       await page.locator('body[data-ready=true]').waitFor();
+    };
+    const moveInPage = async target => {
+      const marker = await page.evaluate(() => (window.dossierFixtureMarker ??= Math.random()));
+      const link = page.locator(`#rail a[href$="topic=${target}"]`).first();
+      await link.evaluate(node => node.click());
+      await page.waitForURL(url => url.searchParams.get('topic') === target);
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await page.evaluate(() => window.dossierFixtureMarker), marker, 'the topic changes within the page');
     };
     await open(topic);
     if (hidden) {
@@ -98,6 +106,7 @@ try {
     assert.equal(await center.count(), 1);
     const reply = page.locator('#inline-center-dossier-reply textarea:visible');
     await reply.waitFor();
+    assert.equal(await page.locator('#inline-kind-dossier-reply').getAttribute('aria-selected'), 'true');
     assert.match(await reply.getAttribute('placeholder'), /Which trail opens first/);
     await reply.fill('A draft that stays with the first dossier.');
     const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&
@@ -110,17 +119,35 @@ try {
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
     assert.equal(cleared.result.message_id, ask.message_id);
     assert.ok(cleared.result.cleared_new.through > 0);
-    const waiting = await control({ method: 'agent_view', actor, name: 'dossier_cover',
-      args: { message_id: ask.message_id } });
-    assert.ok(waiting.cover.waiting.some(row => row.ask_id === ask.message_id && !row.met));
+    const anchor = await control({ method: 'agent_view', actor, name: 'topic_messages',
+      args: { topic_id: topic, message_ids: [folded.message_id, ask.message_id] } });
+    assert.ok(anchor.items.some(row => row.id === folded.message_id && row.unread === false));
+    if (!await dockRow(ask.message_id).count()) {
+      const dockButton = page.locator('#open-dossiers-count');
+      if (await dockButton.isVisible()) await press(dockButton);
+      else await exposeDock(off);
+    }
+    await dockRow(ask.message_id).locator('.open-dossier-reply-draft').first().waitFor();
+    assert.match(await dockRow(ask.message_id).first().getAttribute('aria-label'), /unsent reply/);
+    if (await page.locator('#open-dossiers-popup').isVisible()) await page.keyboard.press('Escape');
     await press(put());
     const caught = page.locator('.one-dossier-caught-up');
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
+    await page.keyboard.press('Meta+z');
+    await section(nextAtDepth.message_id).waitFor();
+    await press(put());
+    await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
+    if (!phone) {
+      await moveInPage(otherTopic);
+      await caught.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
+      await moveInPage(topic);
+      await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
+    }
     await page.route('**/api/command', async route => {
       const envelope = route.request().postDataJSON();
       if (!late && envelope?.kind === 'stack.clear_new' && envelope.target.message_id === ask.message_id) {
-        late = await post('Later than the loaded boundary', { reply_to: nextAtDepth.message_id, read: false,
+        late = await post('Later than the loaded boundary', { reply_to: ask.message_id, read: false,
           addressees: [actor], reply_without_quote: 'A reply after the observed browser boundary.' });
       }
       await route.continue();
@@ -141,6 +168,10 @@ try {
     const arrival = await control({ method: 'agent_view', actor, name: 'topic_messages',
       args: { topic_id: topic, message_ids: [late.message_id] } });
     assert.ok(arrival.items[0].seq > lateCleared.result.cleared_new.through, 'the clear stops before the late arrival');
+    assert.equal(arrival.items[0].unread, true, 'the later reply in the same dossier remains new');
+    await page.reload();
+    await page.locator('body[data-ready=true]').waitFor();
+    await section(ask.message_id).waitFor();
     await exposeDock(off);
     await press(off);
     if (phone && await off.isVisible()) await page.keyboard.press('Escape');

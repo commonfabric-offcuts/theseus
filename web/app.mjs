@@ -4668,7 +4668,7 @@ function registerOneDossierWorkflow(view) {
     return receipt.result.cleared_new?.through;
   };
 
-  let replyRoot = null, replyOpening = null, closeControl, caught, caughtKey;
+  let replyRoot = null, replyOpening = null, closeControl, caught, caughtKey, dockDrafts = false;
   function syncReply(root, title) {
     if (root === replyRoot) return;
     const previous = replyRoot, opening = replyOpening = {};
@@ -4701,7 +4701,7 @@ function registerOneDossierWorkflow(view) {
     archive: root => target() && feed.archiveSingleDossier(root),
     undo: restore => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
-    }),
+    }, { kind: 'put-dossier-away' }),
     leaving: (root, departure) => {
       const node = view.flightTarget(root);
       if (node) feed.archiveShelf()?.fly(departure, root, node, null,
@@ -4709,6 +4709,11 @@ function registerOneDossierWorkflow(view) {
     },
     onChange: choices => {
       if (!target()) return;
+      if (view.enabled !== dockDrafts) {
+        dockDrafts = view.enabled;
+        openDossiers?.paint();
+        openDossiers?.invalidate();
+      }
       const root = view.enabled ? view.root : null;
       const rows = view.enabled ? view.rows() : [];
       const title = rows.find(row => row.root_id === root)?.title ?? (root && openDossiers?.titleOf(root)) ?? 'this dossier';
@@ -4735,7 +4740,8 @@ function registerOneDossierWorkflow(view) {
         caught = null;
         return;
       }
-      const key = JSON.stringify([topic.title, rows.length, choices.next, choices.passed]);
+      const summary = row => [row.root_id, row.title, row.wait_counts?.questions];
+      const key = JSON.stringify([topic.title, rows.length, choices.next && summary(choices.next), choices.passed.map(summary)]);
       if (key === caughtKey && caught?.isConnected) return;
       caughtKey = key;
       const page = caughtUpDossierPage(document, {
@@ -8456,7 +8462,11 @@ function learnRailTagCount({ key, count, count_more: more }) {
   shell.tagChanged();
 }
 
-function projectOpenDossierWait(row) {
+function projectOpenDossierRow(row) {
+  const editor = registry?.cards.get(row.root_id)?.editors.reply;
+  const replyDraft = Boolean(stackFeed?.singleDossierWorkflow?.view.enabled &&
+    (row.reply_draft || editor && holdsWriting(editor.draft)));
+  if (replyDraft !== Boolean(row.reply_draft)) row = { ...row, reply_draft: replyDraft };
   if (!row.waits) return row;
   const cover = stackFeed?.dossierCover(row.root_id, { alone: true })?.cover;
   const checking = (topic?.asks ?? []).filter(ask => ask.checking);
@@ -8482,9 +8492,10 @@ function projectOpenDossierWait(row) {
 
 async function readOpenDossiers(args, current, tag) {
   const topicId = topic.id;
+  const drafts = stackFeed?.singleDossierWorkflow?.view.enabled ? { reply_drafts: true } : {};
   const answer = checkedView(await registry.cleanup.list(options =>
     api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
-      { topic_id: topicId, ...args, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
+      { topic_id: topicId, ...args, ...drafts, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
   if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
@@ -8492,6 +8503,7 @@ async function readOpenDossiers(args, current, tag) {
       !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
+        (row.reply_draft !== undefined && typeof row.reply_draft !== 'boolean') ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
         (row.kept !== undefined && row.kept !== true) || (row.placement !== undefined &&
           (!Number.isSafeInteger(row.placement?.observed_through) || row.placement.observed_through < 1 ||
@@ -9291,6 +9303,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
           paintedRetiredRevision = retiredRevision;
         }
         if (key.startsWith('yours:') && done !== false && current()) {
+          if (stackFeed?.singleDossierWorkflow?.view.enabled) openDossiers?.invalidate();
           const result = await registry.refreshSharedReply(key.slice(6), read, current);
           if (result === false) return false;
           if (result?.retired && current()) {
@@ -9897,7 +9910,7 @@ async function initialize() {
   } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
-    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
+    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
@@ -10353,6 +10366,7 @@ async function initialize() {
       if (id && messageWindows?.isMoved(id)) messageWindows.sync();
       forYouWindow?.replyChanged(id);
       const feed = stackFeed;
+      if (feed?.singleDossierWorkflow?.view.enabled) openDossiers?.syncDossierRow(id);
       // The Fold action arranges immediately after keeping its draft. Other
       // composer closes reapply the saved fold before the next paint.
       if (feed?.state.writing.has(id)) requestAnimationFrame(() => {
@@ -10504,7 +10518,7 @@ async function initialize() {
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
-      dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierWindow(root); },
+      dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierRow(root); },
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       markDossierDone: (id, target) => current() && stackFeed?.markDone(stackFeed.stackFor(id),
         { focus: false, focusId: id, focusNode: target }),
