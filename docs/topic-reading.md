@@ -734,12 +734,20 @@ when the topic or the choice itself refreshes. An omitted
 array leaves the projection pending for a delayed count refresh and preserves
 a complete array already read at the same commit.
 
-`topic_open_dossiers {topic_id, cursor?, limit?}` pages both the feed roots
+`topic_open_dossiers {topic_id, cursor?, limit?, include_notices?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
+With `include_notices: true`, an open public agent post that makes no ask
+and is the only visible message in its dossier carries
+`notice: {seq, aside_revision}`. This includes Theseus's runner notices.
+The sequence is the opening's, so a client can order notices by when they
+were posted and archive through the same message it showed.
+The first page in the ordinary feed also returns `notice_count` and
+`notice_unread` for the whole Dock. The feed uses these counts with the
+first 40 rows. Opening Notices loads the remaining Dock pages when needed.
 For an unnamed, wordless picture opening, `title_from` carries the sender
 identity and label, `sent_ms`, and the picture count. The client formats the
 timestamp in the reader's time zone. A wordless file uses its filename as

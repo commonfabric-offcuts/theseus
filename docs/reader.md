@@ -300,6 +300,20 @@ The Reader's own who panel and the separate phone naming sheet keep their
 existing layout. A Notebook page sharing the dialog keeps its full-height
 reading surface and backdrop.
 
+In the pencil, `#` followed by letters searches topics and outcomes where
+you can start a dossier. Return picks the first or highlighted result. You
+can use the arrow keys, click or tap a result, or press Escape to dismiss the
+list. Image searches, message numbers and Markdown headings keep their
+usual meaning. The chosen words leave the text, and the destination appears
+beside Send. Drafts keep that destination, including when a destination is
+unavailable and the post is refused.
+
+The `search` view accepts `{query, post_destinations: true, current_topic_id?, limit?}`.
+It returns `destinations` with `{kind, topicId, workspaceId, outcome, topic}` and
+a `partial` flag. Matches put the current topic first and then order by
+activity. An outcome match names its Conversation. The pencil keeps the
+chosen reference in its topic draft as `pencil_destination`.
+
 Shorter still, as on a 320-point phone with the keyboard up and an image
 whose Send was refused (its notice, the image's choices to Attach as
 download or Remove, the head, the field and Send), the composer scrolls

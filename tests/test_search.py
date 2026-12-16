@@ -42,6 +42,61 @@ class SearchCase(ReaderCase):
         self.committed(self.command('stack.tag', {'name': name, 'applied': True},
                                     target={'message_id': root}, expected={'tag_revision': 0}, actor=actor))
 
+    def test_pencil_destinations_prioritize_current_and_recent_postable_topics(self):
+        target = {"workspace_id": "w1"}
+        version = self.store.view("owner", "workspace", target)["workspace"]["version"]
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": "agent-a"},
+                                    target=target, expected={"workspace_revision": version}))
+        self.committed(self.save_draft("another", {"kind": "new_topic", "id": "another", "workspace_id": "w1"},
+                                       "t2", "Opening", opening={"workspace_id": "w1", "title": "Topic again"}))
+        self.committed(self.prepare("another", "t2", submission="another", send_op="another-post"))
+        self.committed(self.command("topic.create_and_send", {"submission_id": "another"},
+                                    target={"topic_id": "t2"}, op="another-post"))
+        self.post("An older topic's new activity")
+        query = {"query": "Topic", "post_destinations": True, "limit": 1}
+
+        def first(actor="owner", **args):
+            result = self.store.view(actor, "search", {**query, **args})
+            self.assertNotIn("error", result, result)
+            return [row["topicId"] for row in result["destinations"]]
+
+        self.assertEqual(first(), ["t1"])
+        self.assertEqual(first(current_topic_id="t2"), ["t2"])
+        self.assertEqual(first(actor="outsider"), [])
+        topic = self.store.view("owner", "topic", {"topic_id": "t2"})["topic"]
+        self.committed(self.command("topic.update", {"archived": True}, target={"topic_id": "t2"},
+                                    expected={"topic_revision": topic["version"]}))
+        self.assertEqual(first(current_topic_id="t2"), ["t1"])
+
+    def test_pencil_post_checks_destination_and_audience_and_keeps_draft(self):
+        topic = {"topic_id": "t1"}
+        source = {"kind": "topic", "id": "t1"}
+        destination = {"kind": "topic", "workspaceId": "w1", "topicId": "t1", "outcome": "Outcome", "topic": "Topic"}
+        writing = "@agent-a Can you read this?"
+        self.committed(self.save_draft("pencil-draft", source, "t1", writing, pencil_destination=destination))
+        self.rejected(self.prepare("pencil-draft", "t1"), "INVALID_ARGUMENT")
+        fence = {"open_destination": "topic", "pencil_draft": {"id": "pencil-draft", "generation": "gA", "revision": 1}}
+        self.rejected(self.command("message.post", {"body": writing}, target=topic, expected=fence),
+                      "DESTINATION_AUDIENCE_CHANGED")
+
+        def archive(on):
+            version = self.store.view("owner", "topic", topic)["topic"]["version"]
+            self.committed(self.command("topic.update", {"archived": on}, target=topic,
+                                        expected={"topic_revision": version}))
+
+        post = {"body": writing, "addressees": ["agent-a"], "intent": "ask"}
+        archive(True)
+        blocked = self.command("message.post", post, target=topic, expected=fence)
+        self.rejected(blocked, "DESTINATION_UNAVAILABLE")
+        self.assertEqual(self.sql("SELECT body FROM messages WHERE body=?", (writing,)), [])
+        draft = self.store.view("owner", "editor_state", {"source_ref": source, **topic})["draft"]
+        self.assertEqual((draft["body"], draft["pencil_destination"]), (writing, destination))
+        archive(False)
+        reply = self.committed(self.command("message.post", post, target=topic, expected=fence))
+        self.assertEqual(self.sql("SELECT reply_to,body FROM messages WHERE id=?", (reply["message_id"],)), [(None, writing)])
+        self.rejected(self.command("message.post", post, target=topic, expected=fence), "PENCIL_DRAFT_CHANGED")
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE body=?", (writing,)), [(1,)])
+
     def test_tag_search_finds_words_in_a_tagged_dossier_and_keeps_tags_personal(self):
         root = self.post('Greenhouse notes')
         hit = self.post('Perennial violet', reply_to=root)
