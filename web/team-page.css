@@ -2084,10 +2084,19 @@ dialog.wiki-filing {
   .topic-knowledge .knowledge-columns:has(.knowledge-card:not([hidden])) {
     grid-template-columns: minmax(0, 1.35fr) minmax(min(55%, 17.5rem), 1fr);
   }
+  .topic-knowledge .knowledge-card-actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, max-content);
+    align-items: start;
+    justify-content: start;
+  }
   .topic-knowledge .knowledge-card-actions > .knowledge-outline {
+    min-inline-size: 0;
     min-block-size: 1.75rem;
     padding: .2rem .45rem;
     font: 600 .78125rem/1.2 system-ui, sans-serif;
+    overflow-wrap: anywhere;
   }
 }
 @media (max-width: 760px), (pointer: coarse) {
