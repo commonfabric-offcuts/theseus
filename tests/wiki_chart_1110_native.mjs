@@ -15,14 +15,16 @@ const gaps = process.argv.includes('--gaps');
 const look = process.env.AIM_LOOK ?? 'black';
 const colorScheme = process.env.AIM_COLOR_SCHEME ?? 'dark';
 await mkdir(output, { recursive: true });
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-chart-fixture']);
+const fixtureArgs = ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-chart-fixture'];
+if (gaps) fixtureArgs.push('--wiki-chart-gaps');
+const fixture = spawn('/usr/bin/python3', fixtureArgs);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, look, colorScheme, pageErrors: [] };
 const reads = [];
 let browser;
 try {
   const { origin } = await control({ method: 'ready' });
-  const { page: wikiPage, offer } = await control({ method: 'wiki_chart_setup', paging, gaps });
+  const { page: wikiPage, offer } = await control({ method: 'wiki_chart_setup', paging });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const context = await browser.newContext({ viewport: { width: 1280, height: 920 }, colorScheme,
     timezoneId: 'America/Los_Angeles', locale: 'en-US' });

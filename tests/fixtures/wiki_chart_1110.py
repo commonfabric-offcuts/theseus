@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 import sqlite3
+import sys
 
 
 def timestamp(iso):
@@ -16,7 +17,7 @@ def add_point(command, page, key, section, field, subject, iso, value, *, offset
     }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
 
 
-def setup(command, path, keeper, gaps=False):
+def setup(command, path, keeper):
     wiki = command("wiki.create", "chart-wiki", {
         "name": "Solar pilot", "purpose": "keeps", "keeper_id": keeper,
     }, {"topic_id": "t1"})["result"]["wiki_id"]
@@ -25,7 +26,7 @@ def setup(command, path, keeper, gaps=False):
     }, {"topic_id": "t1"})["result"]["page_id"]
     with sqlite3.connect(str(path)) as db:
         db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)", (wiki, page))
-    if gaps:
+    if "--wiki-chart-gaps" in sys.argv:
         setup_gaps(command, page)
         return {"wiki": wiki, "page": page}
     source = command("message.post", "chart-source", {
