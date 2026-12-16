@@ -414,12 +414,12 @@ try {
             const observeUndo = event => {
               if (!event.metaKey || event.key.toLowerCase() !== 'z') return;
               document.removeEventListener('keydown', observeUndo, true);
-              queueMicrotask(() => { window.dossierPaint.earlyUndo = event.defaultPrevented; });
+              window.dossierPaint.earlyUndo = event;
             };
             document.addEventListener('keydown', observeUndo, true);
           });
           await page.keyboard.press('Meta+z');
-          assert.equal(await page.evaluate(() => window.dossierPaint.earlyUndo), true);
+          assert.equal(await page.evaluate(() => window.dossierPaint.earlyUndo?.defaultPrevented), true);
           await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, wheelGestureGap);
         }
         followUpReceipt = clearReceipt(nextAtDepth.message_id);
