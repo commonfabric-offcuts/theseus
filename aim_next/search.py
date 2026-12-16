@@ -990,10 +990,11 @@ class Search:
                 finally:
                     db.set_progress_handler(None, 0)
             from .outside_agents import records_for
-            outside_authors = records_for(db, (row["author"] for row in candidates if row.get("author")))
+            identities = [row.get("author") or row.get("match", {}).get("actor_id") for row in candidates]
+            outside_actors = records_for(db, (identity for identity in identities if identity))
             page, page_bytes = [], 0
-            for row in candidates:
-                outside = outside_authors.get(row.get("author"))
+            for row, identity in zip(candidates, identities):
+                outside = outside_actors.get(identity)
                 if outside is not None:
                     row.update(outside=True, outside_owner=outside["owner_label"])
                 if kind in FACT_KINDS:

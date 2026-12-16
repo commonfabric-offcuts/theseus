@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
-                             records_for as outside_records, require_admission)
+                             records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
 from .dossier_positions import pack_positions
@@ -507,6 +507,9 @@ class Conversation:
             from .ordinary_landing import review_verdict_advance
             topic = db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone()
             review_verdict_advance(self, db, actor, topic, result["message_id"], _now_ms())
+            notes = local_path_notes(db, actor, topic_id, args["body"])
+            if notes:
+                result["warnings"] = [*result.get("warnings", []), *notes]
         if confirmation is not None:
             result = dict(result, no_decision=confirmation)
         return result, affected

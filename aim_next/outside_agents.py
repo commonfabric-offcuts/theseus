@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _revision
@@ -14,6 +15,8 @@ PREFIX = "outside_agent:"
 TOKEN_LIFETIME = 24 * 60 * 60 * 1000
 SEEN_RESOLUTION_MS = 1000
 CARD_FIELDS = ("owner_label", "topic_id", "last_seen", "invited_by", "revoked_at")
+PATH_NOTE = "OUTSIDE_LOCAL_PATH"
+LOCAL_PATH = re.compile(r"""(?:^|[\s`('"=\[])(/(?:Users|Volumes|private)/)(?=[^/\s])""")
 
 
 def record_for(db, agent):
@@ -32,6 +35,24 @@ def records_for(db, agents):
 def card(record):
     return dict(outside=True, outside_owner=record["owner_label"],
                 **{key: record[key] for key in CARD_FIELDS})
+
+
+def local_path_notes(db, actor, topic_id, body):
+    path = LOCAL_PATH.search(body)
+    if path is None:
+        return []
+    author = db.execute("SELECT kind FROM actors WHERE id=?", (actor,)).fetchone()
+    if author is None or author["kind"] != "agent" or record_for(db, actor) is not None:
+        return []
+    records = (json.loads(row[0]) for row in db.execute(
+        "SELECT x.value FROM topic_participants p JOIN metadata x ON x.key=?||p.actor_id "
+        "WHERE p.topic_id=? AND p.active=1 ORDER BY p.actor_id", (PREFIX, topic_id)))
+    owners = dict.fromkeys(record["owner_label"] for record in records if record["revoked_at"] is None)
+    return [
+        {"code": PATH_NOTE, "message": "%s agent can't open %s… on this Mac. Attach the file if it needs it."
+         % (owner, path.group(1))}
+        for owner in owners
+    ]
 
 
 def cannot_settle_decision(db, actor, ask):
