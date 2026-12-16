@@ -367,7 +367,8 @@ export async function composerWidthCases(h) {
         const b = el.getBoundingClientRect(); return { label: el.getAttribute('aria-label'), title: el.title, width: b.width, height: b.height };
       }), a);
       for (const edge of edges) {
-        assert.ok(edge.label && edge.title, 'each edge has an accessible name and tooltip');
+        assert.ok(edge.label, 'each edge has an accessible name');
+        assert.equal(edge.title, '');
         assert.ok(edge.width >= 44 - TOUCH_PX && edge.height >= 44 - TOUCH_PX, `touch target tolerance ${TOUCH_PX}px: ${JSON.stringify(edge)}`);
       }
       await p.locator(`${a.dialog} > .composer-edge[data-edge=left]`).click();

@@ -56,8 +56,8 @@ test('For you mentions keep the ended marker through roster updates without a ti
 
   f.host.className = 'feed-reply';
   markMentionSeat(reopened, true);
-  assert.equal(reopened.title, 'seat ended');
-  assert.equal(reopened.getAttribute('aria-description'), null);
+  assert.equal(reopened.title, '');
+  assert.equal(reopened.getAttribute('aria-description'), 'Seat ended');
 });
 
 test('keys select, Return replaces only the token, and completion keeps the field focused', () => {

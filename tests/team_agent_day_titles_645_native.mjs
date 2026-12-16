@@ -85,9 +85,9 @@ try {
         assert.equal(layout.long.overflowing, true, 'the long title is clamped, leaving text for the ellipsis');
         assert.equal(layout.short.lines, 1);
         assert.equal(layout.short.overflowing, false);
-        assert.equal(layout.tooltip, title);
+        assert.equal(layout.tooltip, null);
         assert.equal(await long.textContent(), title);
-        assert.equal(await short.getAttribute('title'), 'QA');
+        assert.equal(await short.getAttribute('title'), null);
         assert.ok(layout.inline.every(link => link.color === link.expected && link.decoration === 'underline'));
         const href = new URL(await long.getAttribute('href'), origin);
         assert.equal(href.searchParams.get('topic'), 't1');

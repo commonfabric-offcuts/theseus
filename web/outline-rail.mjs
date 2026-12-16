@@ -1942,7 +1942,7 @@ export class OutlineRail {
           badge.dataset.lands = 'unread';
           outcome.row.style?.setProperty('--ol-unread-extra-digits', String(Math.max(0, badge.textContent.length - 2)));
         }
-        if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light, { hoverHint: false });
+        if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light);
         // The light leads the name; its words stay on the line under it.
         const lamp = outcome.standing.querySelector('.outcome-light');
         const line = outcome.name.firstChild;

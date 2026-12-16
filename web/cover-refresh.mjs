@@ -194,7 +194,6 @@ function activity(doc, target, context, existing = null) {
       : doc.createElement(pending && !inWindow ? 'span' : 'button');
     control.className = isCover ? 'cover-refresh-glyph' : inWindow ? 'message-window-update' : 'message-update-activity';
     const name = windowState ? windowState.label + open : label;
-    control.title = name;
     control.setAttribute('aria-label', name);
     control.dataset.pending = String(pending || busy);
     if (windowState) {

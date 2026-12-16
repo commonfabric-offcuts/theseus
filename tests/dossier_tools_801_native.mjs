@@ -108,7 +108,7 @@ for (const width of [1280, 390]) {
       const currentAsk = page.locator(`[data-cover-window-source="${root}"] .cover-ask-field`);
       const arrow = covered.locator('[data-tool=reply]');
       const arrowLabel = label => page.waitForFunction(([id, label]) =>
-        document.querySelector(`.reply-stack[data-stack="${id}"] [data-tool=reply]`)?.title === label, [root, label]);
+        document.querySelector(`.reply-stack[data-stack="${id}"] [data-tool=reply]`)?.getAttribute('aria-label') === label, [root, label]);
       if (phone) {
         await openMore(root);
         const menu = page.getByRole('menu', { name: 'This message', exact: true });
