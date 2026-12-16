@@ -5,6 +5,8 @@ import sqlite3
 from unittest.mock import patch
 
 import test_blocking_asks
+import test_for_you_721
+import test_wiki_deadline_notices_1155 as deadlines
 import test_wiki_data_subjects_1001
 from aim_next import message_edit, owner_signal
 from reader_fixture import ReaderCase
@@ -166,7 +168,7 @@ class UnfollowHandover(ReaderCase):
     def test_a_failed_handover_rolls_back_every_delivery_and_the_preference(self):
         self.post()
         self.post()
-        with patch("aim_next.unfollow.HANDOVER_LIMIT", 1):
+        with patch("aim_next.unfollow.HANDOVER_LIMIT", 1, create=True):
             self.rejected(self.set_choice(0, stand_in="agent-b"), "TOO_MANY_QUESTIONS")
         self.assertEqual(self.pending("agent-b"), [])
         self.assertEqual(self.preview()["unfollow_revision"], 0)
@@ -207,17 +209,34 @@ class UnfollowHandover(ReaderCase):
                                                                workspace_id="w1")["agents"]})
         self.assertEqual(self.view("attention")["addressed"], 0)
 
+    on = test_for_you_721.ForYouCase.on
+    ship = test_for_you_721.ForYouCase.ship
+    add = test_for_you_721.ForYouCase.add
+    place = deadlines.WikiDeadlineNotices.place
+    create_fact = deadlines.WikiDeadlineNotices.create_fact
+    for_you = deadlines.WikiDeadlineNotices.for_you
+
     def test_release_and_deadline_notices_are_filtered_before_paging(self):
+        self.committed(self.on(ships_in_releases=True))
+        item = self.add("Shipped", size="small", sources=[{"message_id": self.opening["id"]}])
+        self.ship(42, item)
+        wiki = self.committed(self.command("wiki.create", {"name": "Reference", "purpose": "learns"},
+                                           {"topic_id": "t1"}))["wiki_id"]
+        self.page = self.committed(self.command("knowledge.page_create", {"name": "Harbor", "kind": "Project"},
+                                                {"topic_id": "t1"}))["page_id"]
+        self.sql("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)", (wiki, self.page, 2))
+        self.place(self.create_fact(), deadlines.TODAY + 12 * deadlines.DAY_MS)
+        page = self.for_you()
+        self.assertEqual(page["wiki_deadline_count"], 1)
+        self.assertEqual([row["release"]["item"] for row in page["items"] if "release" in row], [item])
         self.committed(self.set_choice(0))
-        release = {"workspace_id": "w1", "shipping_workspace_id": None, "root_id": "quiet"}
-        shipping = dict(release, shipping_workspace_id="w1", workspace_id="other")
-        with patch("aim_next.team.release_notices", return_value=[release, shipping]), \
-                patch("aim_next.team.deadline_notices", return_value=[{"workspace_id": "w1"}]):
-            page = self.view("for_you", window=True, releases=True, wiki_deadlines=True)
-            self.assertEqual(page["items"], [])
-            self.assertEqual(page["wiki_deadline_count"], 0)
-            self.assertNotIn("wiki_deadline_refresh_in_ms", page)
-            self.assertEqual(self.view("for_you", window=True, releases=True, release_only=True)["items"], [])
+        quiet = self.for_you()
+        self.assertEqual(quiet["items"], [])
+        self.assertEqual(quiet["wiki_deadline_count"], 0)
+        self.assertNotIn("wiki_deadline_refresh_in_ms", quiet)
+        self.assertEqual(self.for_you(release_only=True, wiki_deadlines=False)["items"], [])
+        self.committed(self.set_choice(1, False))
+        self.assertEqual(self.for_you()["items"], page["items"])
 
     def test_daily_reminder_only_lists_uncovered_asks(self):
         from contextlib import closing
