@@ -125,6 +125,35 @@ try {
     return popup;
   }
 
+  async function checkSwitch(dockPanel, cell) {
+    const group = dockPanel.getByRole('group', { name: 'Dossier view' });
+    const layout = await group.evaluate(control => {
+      const compact = matchMedia('(pointer:fine) and (min-width:761px)').matches;
+      const buttons = Array.from(control.querySelectorAll('button'), button => {
+        const { width, height } = button.getBoundingClientRect();
+        return { width, height };
+      });
+      const icon = control.querySelector('[data-view=feed] .dock-view-icon');
+      const cards = [null, '::before', '::after'].map(part => {
+        const style = getComputedStyle(icon, part);
+        return { height: parseFloat(style.height), border: parseFloat(style.borderTopWidth), content: style.content };
+      });
+      const { top, bottom } = control.getBoundingClientRect();
+      const heading = control.parentElement.getBoundingClientRect();
+      return { compact, buttons, cards, insideHeading: top >= heading.top && bottom <= heading.bottom - 1 };
+    });
+    cell.switch = layout;
+    assert.equal(layout.buttons.length, 2);
+    if (layout.compact) {
+      assert.ok(layout.buttons.every(({ height }) => height < 44));
+      if (cell.width === 1440) assert.ok(layout.insideHeading, 'Keep the switch above the Dock heading rule');
+    } else {
+      assert.ok(layout.buttons.every(({ width, height }) => width >= 44 && height >= 44));
+    }
+    assert.ok(layout.cards.every(({ height, border }) => height >= 4 && border > 0));
+    assert.ok(layout.cards.slice(1).every(({ content }) => content === '""'));
+  }
+
   async function openRow(page, width, root) {
     const dockPanel = await dock(page, width, true);
     const resident = await page.evaluate(id => window[Symbol.for('theseus.topicWorkingSet')]().loaded.includes(id), root);
@@ -172,8 +201,8 @@ try {
         await mode(page, false);
       }
       const originalDock = await dock(page, width, false);
+      await checkSwitch(originalDock, cell);
       const enable = originalDock.getByRole('button', { name: 'One dossier at a time', exact: true });
-      assert.ok((await enable.boundingBox()).height >= 44);
       const mirrorContext = await trialContext(width, colorScheme, look);
       try {
         const mirror = await mirrorContext.newPage();
@@ -200,7 +229,7 @@ try {
           .locator('.open-dossier-unread[data-signal=waiting]:visible');
         assert.equal(await waiting.textContent(), '1');
         assert.equal(await full.locator('.open-dossiers-more:visible,.open-dossiers-below:visible').count(), 0);
-        if (width === 390 && size === 60) await page.screenshot({ path: join(out, `dock-${width}-${look}-${colorScheme}.png`) });
+        if (size === 60) await page.screenshot({ path: join(out, `dock-${width}-${look}-${colorScheme}.png`) });
         if (size > 1) {
           const other = roots[0];
           const cold = await openRow(page, width, other);
