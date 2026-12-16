@@ -350,9 +350,10 @@ class DossierBatch:
 
         prior, revision = _snapshot(db, actor, root, "aside")
         _revision({"aside_revision": target["revision"]}, "aside_revision", revision)
-        if options.get("notices_only") and prior["through"] is not None:
+        if options.get("notices_only"):
             from .dossier_feed import _archived
-            if _archived(db, actor, message["topic_id"], root, prior["through"], {}):
+            trashed, _ = _snapshot(db, actor, root, "trash")
+            if trashed["trashed"] or _archived(db, actor, message["topic_id"], root, prior["through"], {}):
                 raise Refusal("STACK_CHANGED", "This notice has already left the feed. Open the Dock again.")
         if prior["through"] == through and not prior.get("keep"):
             return []

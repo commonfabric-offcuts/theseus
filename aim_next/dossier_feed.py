@@ -18,7 +18,7 @@ from .outside_agents import records_for as outside_records
 from .message_edit import held_ids, mark, revision, withheld, words
 from .stacks import (
     ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred,
-    dossier_members, dossier_unread_for_roots, human_reader, topic_stars,
+    dossier_members, dossier_unread_for_roots, dossier_unread_rows, human_reader, topic_stars,
 )
 from .topic_preview import opening
 from .topic_reading import unread_delivery, unread_groups
@@ -52,6 +52,12 @@ def lone_notice_roots(db, actor, topic, roots, waits):
         {"roots": json.dumps(eligible), "actor": actor})]
     covers = current_acts(db, actor, alone, source_items=False, section_times=False) if alone else {}
     return {root for root in alone if not (covers.get(root, {}).get("cover") or {}).get("waiting")}
+
+
+def notice_read_counts(db, actor, topic, roots, waits):
+    notices = lone_notice_roots(db, actor, topic, roots, waits)
+    unread = sum(row["id"] in notices for row in dossier_unread_rows(db, actor, topic)) if notices else 0
+    return {"notice_count": len(notices), "notice_unread": unread}
 
 
 def _front_page_key(db, binding, actor, topic):

@@ -8935,7 +8935,8 @@ async function readOpenDossiers(args, current, tag) {
   if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
       !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
       (answer.notice_count !== undefined && (!Number.isSafeInteger(answer.notice_count) || answer.notice_count < 0 ||
-        answer.notice_count > (answer.counts.open_dossiers ?? answer.counts.open))) ||
+        answer.notice_count > (answer.counts.open_dossiers ?? answer.counts.open) ||
+        !Number.isSafeInteger(answer.notice_unread) || answer.notice_unread < 0)) ||
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
         (row.notice !== undefined && (!Number.isSafeInteger(row.notice?.seq) || row.notice.seq < 1 ||
@@ -8972,6 +8973,7 @@ function leaveDockNotices() {
 function syncDockNotices() {
   const feed = stackFeed, dock = openDossiers, page = feed?.noticePage;
   if (!page) return;
+  const request = page.sync = {};
   const rows = dock.noticeRows();
   if (rows.length < 2 && !page.busy && !page.action) {
     leaveDockNotices();
@@ -8980,7 +8982,7 @@ function syncDockNotices() {
     return;
   }
   if (rows.length === page.roots.size && rows.every(row => page.roots.has(row.root_id))) return;
-  const paging = views.dossierPaging, access = listAccessEpoch, request = page.sync = {};
+  const paging = views.dossierPaging, access = listAccessEpoch;
   const current = () => feed === stackFeed && dock === openDossiers && feed.noticePage === page && page.sync === request &&
     openDossierPage(paging, access);
   const roots = new Map(rows.map(row => [row.root_id, row.notice.seq]));
@@ -9036,6 +9038,12 @@ function admitDockNoticeCards(pages, roots, windowReadStart) {
 
 async function openDockNotices({ restorePrevious = true } = {}) {
   const dock = openDossiers, feed = feedOf(), paging = views.dossierPaging;
+  if (feed.noticePage) {
+    const header = feed.noticePage.header;
+    header.querySelector('h2').focus({ preventScroll: true });
+    header.scrollIntoView({ block: 'start', behavior: 'instant' });
+    return true;
+  }
   const serial = ++landingSerial, access = listAccessEpoch;
   const current = () => dock === openDossiers && feed === stackFeed && serial === landingSerial && openDossierPage(paging, access);
   try {
@@ -9048,7 +9056,7 @@ async function openDockNotices({ restorePrevious = true } = {}) {
     const latest = new Set(dock.noticeRows().map(row => row.root_id));
     for (const root of roots.keys()) if (!latest.has(root)) roots.delete(root);
     if (roots.size < 2) return false;
-    const previous = feed.noticePage?.previous ?? { scrollY: window.scrollY, root: restorePrevious ? singleDossier?.root : null };
+    const previous = { scrollY: window.scrollY, root: restorePrevious ? singleDossier?.root : null };
     const header = node('header', '', 'notices-page-heading');
     const title = node('h2', 'Notices');
     title.tabIndex = -1;
@@ -9062,7 +9070,6 @@ async function openDockNotices({ restorePrevious = true } = {}) {
     header.append(heading, close, archive);
     const { authority_id, authority_epoch } = registry.runtime.current;
     const authority = { authority_id, authority_epoch };
-    feed.noticePage?.header.remove();
     feed.noticePage = { roots, header, detail, previous, requests: new Map(), topicId: paging.topicId, authority,
       controls: [close, archive], putAway: archived => run(() => changeDockNotices(archived)) };
     feed.list.setAttribute('data-notices-page', '');

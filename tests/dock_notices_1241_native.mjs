@@ -75,10 +75,20 @@ try {
     const first = await post('Notice 1');
     await dock.locator(`[data-open-dossier="${first}"]`).waitFor();
     assert.equal(await notices.count(), 0);
-    const second = await post('Notice 2');
+    let second = await post('Notice 2');
     await notices.getByText('2 posts, no replies').waitFor();
     assert.equal(await dock.locator(`[data-open-dossier="${first}"]`).count(), 0);
     assert.ok(await notices.evaluate(el => el.parentElement === el.parentElement.parentElement.lastElementChild));
+    if (index === 0) {
+      await notices.click();
+      await header.getByRole('heading', { name: 'Notices' }).waitFor();
+      await post('The two-notice group drops back to one.', second);
+      await header.waitFor({ state: 'detached' });
+      await openDock();
+      await dock.locator(`[data-open-dossier="${first}"]`).waitFor();
+      assert.equal(await notices.count(), 0);
+      second = await post('A new second notice');
+    }
     const roots = [first, second];
     for (let n = 3; n <= 49; n++) roots.push(await post(`Notice ${n}`));
     await notices.getByText('49 posts, no replies').waitFor();

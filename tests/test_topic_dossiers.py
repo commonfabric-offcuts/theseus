@@ -383,6 +383,7 @@ class TopicDossiersCase(StackCase):
             front = self.store.view(reader, "topic_open_dossiers", dict(args, include_notices=True, limit=1))
             self.assertEqual([row["root_id"] for row in front["items"]], [foreground])
             self.assertEqual(front["notice_count"], len(expected))
+            self.assertEqual(front["notice_unread"], sum(row["unread"] for row in notices if "notice" in row))
 
     def test_open_list_displays_kinds_without_replacing_legacy_birth_words(self):
         recorded = {}

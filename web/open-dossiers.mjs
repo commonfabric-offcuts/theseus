@@ -639,7 +639,8 @@ export class OpenDossiers {
     }
     if (this.popCount) {
       this.popCount.hidden = !this.viewSwitchAvailable;
-      if (this.popCount.textContent !== String(this.count ?? '')) this.popCount.textContent = this.count ?? '';
+      const count = this.displayCount(this.count) ?? '';
+      if (this.popCount.textContent !== String(count)) this.popCount.textContent = count;
     }
     for (const button of [this.popupHide, this.rail?.hideQuiet]) if (button) button.hidden = Boolean(this.singleDossier);
     this.paintPinnedButton();
@@ -668,7 +669,8 @@ export class OpenDossiers {
       button.title = words;
       button.setAttribute('aria-label', words);
     }
-    button.toggleAttribute('data-new', [...this.unfiltered.items.values()].some(row => row.unread));
+    button.toggleAttribute('data-new', Boolean(this.unfiltered.noticeUnread) ||
+      [...this.unfiltered.items.values()].some(row => row.unread));
   }
   get dirty() { return this.railPage.dirty; }
   get busy() { return this.railPage.busy; }
@@ -848,7 +850,7 @@ export class OpenDossiers {
     if (loadingHold) this.paint(loadingHold);
     try {
       let answer;
-      let noticeCount = page.noticeCount;
+      let noticeCount = page.noticeCount, noticeUnread = page.noticeUnread;
       do {
         answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current, page.tag);
         if (!current()) return;
@@ -858,7 +860,10 @@ export class OpenDossiers {
           return;
         }
         for (const row of answer.items) items.set(row.root_id, row);
-        if (Number.isSafeInteger(answer.notice_count)) noticeCount = answer.notice_count;
+        if (Number.isSafeInteger(answer.notice_count)) {
+          noticeCount = answer.notice_count;
+          noticeUnread = answer.notice_unread;
+        }
         if (full && answer.next_cursor && answer.next_cursor.every((value, i) => value === cursor?.[i]))
           throw Error('The Dock cursor did not advance.');
         cursor = answer.next_cursor;
@@ -876,7 +881,9 @@ export class OpenDossiers {
         if (full) page.fullRetries = 0;
         // Keep the displayed extent and controls while replaying its pages.
         page.items = items;
-        page.noticeCount = cursor === null ? [...items.values()].filter(row => row.notice).length : noticeCount;
+        const notices = cursor === null ? [...items.values()].filter(row => row.notice) : null;
+        page.noticeCount = notices?.length ?? noticeCount;
+        page.noticeUnread = notices ? notices.reduce((count, row) => count + row.unread, 0) : noticeUnread;
         let foldHold;
         for (const [root, fold] of this.archiveFolds) {
           if (fold.settled && fold.page === page) {
@@ -1567,7 +1574,7 @@ export class OpenDossiers {
       restoreFocus.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
     if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body)
       (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
-    this.paintNoticesRow(view, noticeCount, notices);
+    this.paintNoticesRow(view, noticeCount);
     const { words, hideMore, moreWords } = this.listStatus(page);
     if (view.words !== words) { view.words = words; showLine(note, words); }
     if (more.hidden !== hideMore) more.hidden = hideMore;
@@ -1575,7 +1582,7 @@ export class OpenDossiers {
     view.below?.schedule();
   }
 
-  paintNoticesRow(view, count, notices) {
+  paintNoticesRow(view, count) {
     const { list } = view;
     if (count < 2) {
       const focused = this.doc.activeElement === view.notices?.button;
@@ -1596,7 +1603,7 @@ export class OpenDossiers {
       };
       view.notices = { ...controls, item };
     }
-    const unread = notices.reduce((count, row) => count + row.unread, 0);
+    const unread = this.unfiltered.noticeUnread ?? 0;
     const detail = `${count} posts, no replies`;
     const { item } = view.notices;
     paintDossierListRow(view.notices, { title: 'Notices', stage: detail, unread }, this.noticesOpen,

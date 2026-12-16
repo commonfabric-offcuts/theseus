@@ -1409,7 +1409,7 @@ class Conversation:
         return self._open_dossier_page(db, actor, topic, args)
 
     def _open_dossier_page(self, db, actor, topic, args, *, tag=None):
-        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, lone_notice_roots, open_list_items, page_roots
+        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, notice_read_counts, open_list_items, page_roots
 
         limit = min(OPEN_LIST_SIZE, _page_size(args))
         before = cursor_key(args.get("cursor"))
@@ -1439,8 +1439,11 @@ class Conversation:
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
         if notice_summary is not None:
-            result["notice_count"] = (len(lone_notice_roots(db, actor, topic["id"], notice_summary, waits))
-                                      if len(roots) > limit else sum("notice" in row for row in items))
+            if len(roots) > limit:
+                result.update(notice_read_counts(db, actor, topic["id"], notice_summary, waits))
+            else:
+                visible_notices = [row for row in items if "notice" in row]
+                result.update(notice_count=len(visible_notices), notice_unread=sum(row["unread"] for row in visible_notices))
         return result
 
     def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None,
