@@ -11,17 +11,17 @@ import tempfile
 source, evidence = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 evidence.mkdir(parents=True, exist_ok=True)
 roots = []
-original = tempfile.TemporaryDirectory
+make_directory = tempfile.mkdtemp
 
 
-class ObservedDirectory(original):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        roots.append(self.name)
-        (evidence / 'scratch-roots.json').write_text(json.dumps(roots))
+def observed_directory(*args, **kwargs):
+    directory = make_directory(*args, **kwargs)
+    roots.append(directory)
+    (evidence / 'scratch-roots.json').write_text(json.dumps(roots))
+    return directory
 
 
-tempfile.TemporaryDirectory = ObservedDirectory
+tempfile.mkdtemp = observed_directory
 sys.path.insert(0, str(source))
 sys.path.insert(0, str(source / 'tests' / 'fixtures'))
 sys.argv = [str(source / 'tests' / 'fixtures' / 'ui_http.py'), '--freshness', '--live']

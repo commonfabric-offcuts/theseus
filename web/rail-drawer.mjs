@@ -23,7 +23,7 @@ const OPENS = '#rail-open, [data-opens-rail]';
 // control and the page are found each time, since a move puts back fresh
 // ones, and the listeners are added by listen, which the shell gives so they
 // stay with it.
-// place(): puts the focus on the row the rail's own keys keep, answering
+// place(pointer): puts the focus on the row the rail's own keys keep, answering
 // whether it did; while none does, the drawer opens on the open topic.
 export function railDrawer(doc = document, win = doc.defaultView, listen = (target, type, listener) => target.addEventListener(type, listener), place = () => false) {
   const rail = doc.getElementById('rail'), backdrop = doc.getElementById('rail-backdrop');
@@ -31,7 +31,7 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
   if (!rail || !control() || !backdrop || !main()) throw Error('The phone rail needs its rail, its control, its backdrop and the page.');
   const phone = win.matchMedia('(max-width: 760px), (pointer: coarse)');
   const isOpen = () => rail.classList.contains('open');
-  const set = (open, restore = false) => {
+  const set = (open, restore = false, pointer = false) => {
     if (open === isOpen()) return;
     const inside = rail.contains(doc.activeElement);
     rail.classList.toggle('open', open);
@@ -44,13 +44,13 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
       // outline stands in for) or kept inert while a run draws its own (outline-rail.mjs) takes no focus.
       const shown = el => typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0;
       const live = selector => [...rail.querySelectorAll(selector)].find(el => !el.closest('[inert]') && shown(el)) ?? null;
-      const placed = place() && rail.contains(doc.activeElement) ? doc.activeElement : null;
+      const placed = place(pointer) && rail.contains(doc.activeElement) ? doc.activeElement : null;
       const here = placed ?? live('a[aria-current="page"]') ?? live('a[href], button:not([disabled])');
       if (!placed) here?.focus({ preventScroll: true });
       here?.scrollIntoView({ block: 'center' });
     } else if (restore || inside) control()?.focus({ preventScroll: true });
   };
-  listen(doc, 'click', event => { if (event.target?.closest?.(OPENS)) set(!isOpen()); });
+  listen(doc, 'click', event => { if (event.target?.closest?.(OPENS)) set(!isOpen(), false, event.detail > 0); });
   listen(backdrop, 'click', () => set(false, true));
   listen(rail, 'click', event => { if (isOpen() && event.target.closest?.(GOES)) set(false); });
   listen(doc, 'keydown', event => {
