@@ -54,7 +54,7 @@ export class OneDossierQueue {
 }
 
 export class OneDossierWorkflow {
-  constructor({ view, topic, queue, clearNew, archive, undo, leaving, onChange, failed }) {
+  constructor({ view, topic, queue, clearNew, archive, undo, leaving, arrived = () => {}, onChange, failed }) {
     this.view = view;
     this.topic = topic;
     this.queue = queue;
@@ -62,6 +62,7 @@ export class OneDossierWorkflow {
     this.archive = archive;
     this.undo = undo;
     this.leaving = leaving;
+    this.arrived = arrived;
     this.onChange = onChange;
     this.failed = failed;
   }
@@ -116,8 +117,10 @@ export class OneDossierWorkflow {
       if (!current()) return true;
       const { next } = this.choices();
       if (!archived) this.leaving(root, departure);
-      if (next) await view.open(next.root_id);
-      else view.clear();
+      if (next) {
+        await view.open(next.root_id);
+        if (!this.disposed && view.enabled && view.root === next.root_id) this.arrived(departure);
+      } else view.clear();
       return true;
     } catch (error) {
       if (current()) this.failed(error);

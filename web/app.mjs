@@ -1108,6 +1108,7 @@ function paintSubmittedWriting() {
 const submittedPlacements = new Map();
 const FOLD_DOSSIER_AFTER_SEND = true;
 const dossierSends = new WeakMap();
+const centerDossierSends = new WeakMap();
 
 function captureDossierSend(card, field) {
   if (bootstrap.actor_kind !== 'human') return;
@@ -1175,6 +1176,11 @@ function placeSubmittedWriting(editor, item) {
     } else if (regroup() || writingPlace?.item === item && !drawnSubmitted(id)) {
       keepListAnchor(() => stackFeed?.arrange());
     }
+    const openInCenter = centerDossierSends.get(item);
+    if (openInCenter && current() && views.messages.has(id)) {
+      centerDossierSends.delete(item);
+      await openInCenter(id, current);
+    }
     if (current()) {
       if (stackFeed?.state.sentRows.size && messageEntries.get(id)?.isConnected)
         keepListAnchor(() => stackFeed.replaceDossierReceipt(id), null, { incoming: true });
@@ -1193,7 +1199,8 @@ function placeSubmittedWriting(editor, item) {
   task.then(placed => {
     if (submittedPlacements.get(item.id) === task) submittedPlacements.delete(item.id);
     registry.placingSubmissions.delete(item);
-    if (!placed && current() && (pendingSendCard(item.id) || dossierSends.has(item))) paintSubmittedWriting();
+    if (!placed && current() && (pendingSendCard(item.id) || dossierSends.has(item) || centerDossierSends.has(item)))
+      paintSubmittedWriting();
   });
   return task;
 }
@@ -4677,7 +4684,7 @@ function registerOneDossierWorkflow(view) {
     if (previous) {
       const previousReply = replies.surface(owner.cards.get(previous));
       if (previousReply?.root.closest('#inline-center-dossier-reply'))
-        void replies.close(previous, { focus: false }).catch(status);
+        void replies.close(previous, { focus: false, releaseHost: true }).catch(status);
     }
     async function show(host) {
       if (!opening.mount) {
@@ -4721,6 +4728,10 @@ function registerOneDossierWorkflow(view) {
       const node = view.flightTarget(root);
       if (node) feed.archiveShelf()?.fly(departure, root, node, null,
         { dock: () => target() && view.enabled && view.flightTarget(root) === node, viewport: true });
+    },
+    arrived: departure => {
+      if (departure && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        view.section()?.animate?.([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
     },
     onChange: choices => {
       if (!target()) return;
@@ -6439,6 +6450,13 @@ async function openMessageReader(id, card) {
   return openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { fromCardReply });
 }
 async function replyInCard(id, card, timing = beginTiming('reply_open')) {
+  const center = stackFeed?.singleDossierWorkflow?.view;
+  if (center?.enabled && center.root === id && inline?.chooseKind('dossier-reply')) {
+    const focused = inline.hostedReplyField === document.activeElement;
+    if (focused) timingCall(timing, 'endpoint', 'reply_focused');
+    timingCall(timing, 'finish', focused ? 'complete' : 'incomplete', null);
+    return;
+  }
   const request = ++cardReplyRequest, readerRequest = opening;
   let entry = messageEntries.get(id);
   if (!card?.getClientRects?.().length) entry = stackFeed?.land(id) ?? entry;
@@ -8700,6 +8718,11 @@ function dossierPlace() {
   history.scrollRestoration = 'manual';
   const remember = () => {
     if (retired || topicUnavailable || topic?.id !== topicId) return;
+    const center = stackFeed?.singleDossierWorkflow?.view;
+    if (center?.enabled && center.root === null) {
+      try { sessionStorage.removeItem(key); } catch { /* private storage can be unavailable */ }
+      return;
+    }
     const section = [...$('messages').querySelectorAll(':scope > .reply-stack')].find(inView);
     if (!section) return;
     try { sessionStorage.setItem(key, JSON.stringify({ root: section.dataset.stack, offset: section.getBoundingClientRect().top })); }
@@ -10197,10 +10220,11 @@ async function initialize() {
       if (!single?.enabled && !pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic') {
         const gesture = readingGesture;
-        dossierSends.set(item, (id, current) => {
-          if (!current() || readingGesture !== gesture) return;
-          const single = stackFeed?.singleDossierWorkflow?.view;
-          if (single?.enabled) { void single.open(id, { restore: false }); return; }
+        const still = current => current() && readingGesture === gesture;
+        if (single?.enabled) centerDossierSends.set(item, (id, current) =>
+          single.enabled && still(current) && single.open(id, { restore: false, still: () => still(current) }));
+        else dossierSends.set(item, (id, current) => {
+          if (!still(current)) return;
           const entry = messageEntries.get(id);
           if (!entry || !$('messages').contains(entry)) return;
           revealLanding(cardIn(entry));

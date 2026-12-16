@@ -177,6 +177,7 @@ export class CardReplies {
     }
     if (!row || this.disposed || this.registry.disposed) return null;
     if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
+    if (row.keepOpen && !keepOpen) return row.p;
     if (recipientScope) Object.assign(row.ui.callbacks, recipientScope);
     if (row.card !== card && (inlineHost || (row.inlineHost && focus))) {
       row.card.removeAttribute('data-card-reply');
@@ -196,7 +197,8 @@ export class CardReplies {
       row.opener = opener;
       for (const [otherId, other] of this.rows) {
         const editor = other.p.editors.reply;
-        if (other !== row && other.clickOpened && !other.p.hidden && !keepsReply(editor)) await this.close(otherId, { focus: false });
+        if (other !== row && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(editor))
+          await this.close(otherId, { focus: false });
       }
       row.coverOnly = false;
     } else if (coverOnly && row.p.hidden) row.coverOnly = true;
@@ -209,12 +211,13 @@ export class CardReplies {
     }
     return row.p;
   }
-  async close(id, { focus = true } = {}) {
+  async close(id, { focus = true, releaseHost = false } = {}) {
     const row = this.rows.get(id);
     if (!row) return false;
     const opening = row.ui.opening;
     const current = () => this.rows.get(id) === row && row.ui.opening === opening && !this.disposed;
     if (!await this.registry.hideCard(row.p, { current }) || !current()) return false;
+    if (releaseHost) row.keepOpen = false;
     return this.hide(id, row, { focus });
   }
   async clear(id) {

@@ -24,6 +24,7 @@ try {
     const key = `one-${width}-${look}-${colorScheme}`;
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
+    const rich = !hidden && width === 1024 && look === 'black' && colorScheme === 'light';
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme,
       reducedMotion: width === 1024 ? 'no-preference' : 'reduce', hasTouch: phone, isMobile: phone });
     await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
@@ -55,11 +56,26 @@ try {
       });
     }
     let late, folded;
+    let table, picture, middle;
     if (ask) {
       folded = await post('Folded note on the trail case', { reply_to: ask.message_id,
         addressees: [actor], reply_without_quote: 'Another observation in the same test dossier.' });
       await commit({ method: 'stack_act', kind: 'message.fold', sender: actor,
         message_id: folded.message_id, args: { folded: true } });
+      if (rich) {
+        const cells = Array.from({ length: 12 }, (_, index) => `Column ${index + 1}`);
+        const wideTable = [cells, cells.map(() => '---'), cells.map(word => `${word} has a long value`)]
+          .map(row => `| ${row.join(' | ')} |`).join('\n');
+        for (let index = 0; index < 78; ++index) {
+          const reply = await post(index === 70 ? wideTable : `Trail observation ${index + 1}`, {
+            reply_to: ask.message_id, reply_without_quote: 'Another observation in the long test dossier.',
+            ...(index === 73 && { attachments: [{ name: 'Trail map.png', png: [640, 220] }] }),
+          });
+          if (index === 38) middle = reply.message_id;
+          if (index === 70) table = reply.message_id;
+          if (index === 73) picture = reply.message_id;
+        }
+      }
     }
     for (let n = 0; n < (hidden ? 2 : 59); ++n) await post(`Quiet dossier ${n + 1}`);
     if (ask) await control({ method: 'mark', operation_id: `${key}-new-on-old`,
@@ -150,10 +166,29 @@ try {
     assert.equal(await page.locator('#inline-kind-dossier-reply').getAttribute('aria-selected'), 'true');
     assert.match(await reply.getAttribute('placeholder'), /Which trail opens first/);
     await reply.fill('A draft that stays with the first dossier.');
+    if (rich) {
+      await reply.evaluate(field => field.blur());
+      const card = id => section(ask.message_id).locator(`[data-id="${id}"]`).first();
+      const wide = card(table).locator('.md-table-wrap').first();
+      await wide.hover();
+      assert.ok(await wide.evaluate(el => el.scrollWidth > el.clientWidth + 2));
+      await page.mouse.wheel(-95, 0);
+      assert.equal(await swipeBand.count(), 0, 'the wide table keeps horizontal scrolling');
+      const image = card(picture).locator('.card-image img, img.card-image').first();
+      await image.hover();
+      await page.mouse.wheel(-41, 0);
+      await swipeBand.waitFor();
+      await swipeBand.waitFor({ state: 'detached' });
+      assert.equal(await section(ask.message_id).count(), 1);
+      while (!await card(middle).count()) {
+        await press(section(ask.message_id).getByRole('button', { name: 'Load earlier replies' }).first());
+      }
+    }
     const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
     const started = performance.now();
-    await press(put());
+    if (rich) await swipeRight(section(ask.message_id).locator(`[data-id="${middle}"] .message-preview`).first());
+    else await press(put());
     const cleared = await receipt;
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
     await section(nextAtDepth.message_id).waitFor();
@@ -232,6 +267,17 @@ try {
         await notice.getByRole('button', { name: 'Undo' }).waitFor();
       } finally { await page.keyboard.up('Meta'); }
     }
+    await press(page.locator('#inline-kind-message'));
+    const dossierTitle = 'A separate dossier opened after publication';
+    await page.locator('#inline-writing-body').fill(dossierTitle);
+    const published = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === 'message.send').then(response => response.json());
+    published.catch(() => {});
+    await press(page.locator('#inline-send'));
+    const sent = await published;
+    assert.equal(sent.status, 'committed', JSON.stringify(sent));
+    await section(sent.result.message_id).waitFor();
+    assert.equal(await center.count(), 1);
     await exposeDock(off);
     await press(off);
     if (phone && await off.isVisible()) await page.keyboard.press('Escape');
