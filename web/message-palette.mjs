@@ -16,11 +16,11 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
 
 // Classification changes presentation only; exact offered items/acts stay owned
 // by their source. In particular two start buttons never share an action.
-export function messagePaletteParts(items) {
+export function messagePaletteParts(items, { showRename = false } = {}) {
   const marks=new Map(),keys=[],rows=[],danger=[],leading=[];let link=null,reply=null;
   for(const item of items) {
     const key=keyOf(item);
-    if(key==='rename'||item.label==='Rename'||/^Break out paragraphs/.test(item.label))continue;
+    if ((!showRename && (key === 'rename' || item.label === 'Rename')) || /^Break out paragraphs/.test(item.label)) continue;
     if(key==='reply')reply=item;
     else if(item.toolbarOverflow)leading.push(item);
     else if(key==='Copy Link')link=item;
@@ -47,8 +47,8 @@ export function messagePaletteParts(items) {
     rows: groupedRows};
 }
 
-export function renderMessagePalette({doc,root,items,makeButton,glyphFor}) {
-  const parts=messagePaletteParts(items),element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
+export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename}) {
+  const parts=messagePaletteParts(items,{showRename}),element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
