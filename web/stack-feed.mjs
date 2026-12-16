@@ -2474,10 +2474,11 @@ export class StackFeed {
   }
 
   departSingleDossier(section) {
-    const departure = this.archiveShelf()?.departing(section, { dock: true });
+    const departure = this.archiveShelf()?.departing(section, { dock: true, viewport: true });
     if (departure) {
-      delete departure.ghost.dataset.oneDossierSwipe;
-      departure.ghost.style.removeProperty('--one-dossier-swipe-x');
+      const content = departure.content ?? departure.ghost;
+      delete content.dataset.oneDossierSwipe;
+      content.style.removeProperty('--one-dossier-swipe-x');
     }
     return departure;
   }

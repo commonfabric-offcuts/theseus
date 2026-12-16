@@ -590,13 +590,24 @@ export class ArchiveShelf {
   // The dossier as it sits in the feed, before it moves: where, and a copy to fly.
   // Taken before the arrange that draws the replica, so it asks whether the rail stands beside the page, not whether the
   // shelf is drawn yet: the first archive into an empty shelf flies too (fly checks the replica after the arrange).
-  departing(section, { dock = false } = {}) {
+  departing(section, { dock = false, viewport = false } = {}) {
     const rect = box(section);
     if (!rect?.height) return null;
     if (dock) {
       const view = this.doc.defaultView;
       if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
           !rect.width || rect.bottom <= 0 || rect.top >= view.innerHeight) return null;
+      if (viewport && (rect.top < 0 || rect.bottom > view.innerHeight)) {
+        // Fly what's visible. A long dossier should not ask the compositor
+        // to scale a surface extending many screens past the viewport.
+        const top = Math.max(0, rect.top), bottom = Math.min(view.innerHeight, rect.bottom);
+        const ghost = element(this.doc, 'div', 'shelf-viewport-ghost'), content = copyOf(section);
+        ghost.style.contain = 'layout paint';
+        Object.assign(content.style, { position: 'absolute', left: '0', top: `${rect.top - top}px`,
+          width: `${rect.width}px`, margin: '0' });
+        ghost.append(content);
+        return { rect: { left: rect.left, top, width: rect.width, height: bottom - top }, ghost, content };
+      }
     } else if (!this.beside()) return null;
     return { rect, ghost: copyOf(section) };
   }
