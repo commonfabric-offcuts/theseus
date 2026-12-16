@@ -4974,6 +4974,10 @@ function registerOneDossierWorkflow(view) {
       }
       const root = view.enabled && view.root && view.section() ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
+      if (choices && view.enabled && view.root && !root && !feed.noticePage && !workflow.pending) {
+        view.clear();
+        return;
+      }
       if (!choices || view.root || feed.noticePage) {
         caught?.remove();
         caught = null;
@@ -5413,8 +5417,10 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (stackFeed?.noticePage) leaveDockNotices();
   if (singleDossier?.enabled) {
     const root = feedMessages().get(id)?.stack_position?.root_id;
-    if (!root || !await prepareSingleDossier(root, mine) || !mine()) return false;
-    if (!selectSingleDossier(root)) return Boolean(await openExact());
+    const prepared = root && prepareSingleDossier(root, mine);
+    if (!(prepared === true || await prepared) || !mine()) return false;
+    if (!await ensureSingleDossier(root, mine, prepared === true)) return Boolean(await openExact());
+    if (!mine()) return false;
   }
   if (waiting && stackFeed.landingEntry(id)?.dataset.id !== id) return Boolean(await openExact());
   const card = landOn(id, { full: true, record: Boolean(starRoot) });
@@ -8632,7 +8638,8 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (!root) return false;
   const loaded = singleDossier?.enabled ? views.dossierPaging?.replies.has(root) && views.messages.has(root)
     : dossierSection(root) || revealHeader && views.messages.has(root);
-  if (!loaded || wanted && !views.messages.has(wanted)) {
+  const needsRead = !loaded || wanted && !views.messages.has(wanted);
+  if (needsRead) {
     try {
       if (beforeRead) {
         if (!await beforeRead || !current()) return false;
@@ -8648,15 +8655,16 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (landWindow && await landWindow()) return true;
   if (!current()) return false;
   if (stackFeed?.noticePage) leaveDockNotices();
-  if (singleDossier?.enabled) {
-    if (!selectSingleDossier(root)) return false;
+  let section;
+  if (singleDossier?.enabled) section = await ensureSingleDossier(root, current, !needsRead);
+  else {
+    if (revealHeader && !dossierSection(root)) {
+      const position = views.messages.get(root)?.stack_position;
+      if (!position?.below || position.starred?.length) stackFeed?.land(root);
+    }
+    section = dossierSection(root);
   }
-  else if (revealHeader && !dossierSection(root)) {
-    const position = views.messages.get(root)?.stack_position;
-    if (!position?.below || position.starred?.length) stackFeed?.land(root);
-  }
-  const section = dossierSection(root);
-  if (!section) return false;
+  if (!section || !current()) return false;
   const top = offset ?? (feedViewportTop() + 16);
   const list = $('messages');
   if (wanted && !views.dossierPaging?.replies.get(root) &&
@@ -8702,6 +8710,16 @@ function selectSingleDossier(root) {
   return section;
 }
 
+function ensureSingleDossier(root, current, cached) {
+  if (!current()) return null;
+  const section = selectSingleDossier(root);
+  // A resident page can outlive its rendered cards. Refill it once for the
+  // current landing, while keeping the previously visible center in place.
+  if (section || !cached) return section;
+  return loadDossierMembers(root, null, null, current, { keepPage: true })
+    .then(loaded => loaded && current() ? selectSingleDossier(root) : null);
+}
+
 async function openSingleDossier(root, { restore = true, focus = true, still = () => true,
   savedPlace = null, serial = ++landingSerial } = {}) {
   const view = singleDossier, access = listAccessEpoch;
@@ -8721,12 +8739,9 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     if (!current()) return false;
   }
   if (stackFeed?.noticePage) leaveDockNotices();
-  let section = selectSingleDossier(root);
-  // Records can still be resident after their last drawn cards were retired.
-  if (!section && prepared === true && current() &&
-      await loadDossierMembers(root, null, null, current, { keepPage: true }) && current())
-    section = selectSingleDossier(root);
-  if (!section) return false;
+  const selected = ensureSingleDossier(root, current, prepared === true);
+  const section = selected instanceof Promise ? await selected : selected;
+  if (!section || !current()) return false;
   const title = section.querySelector('.stack-head') ?? section;
   const list = $('messages');
   let oldEntry = place?.id && messageEntries.get(place.id);

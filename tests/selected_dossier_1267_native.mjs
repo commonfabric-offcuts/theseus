@@ -69,11 +69,12 @@ try {
     const center = page.locator('#messages > .reply-stack[data-center-dossier]:visible');
     const reply = page.locator('#inline-center-dossier-reply textarea:visible');
 
-    async function check(root, message, scenario) {
+    async function check(root, message, scenario, foldedWords = null) {
       const section = center.and(page.locator(`[data-dossier="${root}"]`));
-      const entry = section.locator(`.message-card[data-id="${message}"]:visible`);
+      const entry = foldedWords ? section.getByText(foldedWords, { exact: false }).first()
+        : section.locator(`.message-card[data-id="${message}"]:visible`);
       await entry.waitFor();
-      await reply.waitFor();
+      await reply.and(page.locator(`[id="reply-${root}-writing-body"]`)).waitFor();
       assert.equal(await center.count(), 1);
       const beforeReply = await entry.evaluate(card => {
         const composer = document.querySelector('#inline-center-dossier-reply');
@@ -110,10 +111,13 @@ try {
       await check(paged, paged, 'paged');
       await select(coordination);
       await check(coordination, coordination, 'agent-only');
-      const { message_id: arrival } = await post('Coordination update for the survey team', {
+      assert.equal(await page.locator('#messages').getAttribute('data-show-coordination'), 'false');
+      const liveWords = `Coordination update for the survey team from the ${phone ? 'phone' : 'desktop'} check`;
+      const { message_id: arrival } = await post(liveWords, {
         sender: agent, reply_to: coordination, reply_without_quote: 'Another fixture observation.', addressees: [otherAgent],
       });
-      await check(coordination, arrival, 'live refresh');
+      await check(coordination, arrival, 'live refresh', liveWords);
+      await page.screenshot({ path: join(output, `${width}-coordination.png`) });
       await select(active);
       await check(active, active, 'return to active');
       const { message_id: moving } = await post('Survey report to move');
@@ -122,9 +126,12 @@ try {
       await act('stack.move', moving, { topic_id: destination });
       await center.waitFor({ state: 'hidden' });
       await reply.waitFor({ state: 'hidden' });
-      result.checked.push('no orphaned Reply after a live move');
+      await page.locator('#inline-kind-dossier-reply').waitFor({ state: 'detached' });
+      await page.locator('.one-dossier-caught-up').waitFor();
+      result.checked.push('selection and Reply clear after a live move');
       assert.deepEqual(result.errors, []);
     } catch (error) {
+      result.failure = String(error);
       await page.screenshot({ path: join(output, `${width}-failure.png`) }).catch(() => {});
       throw error;
     } finally {
