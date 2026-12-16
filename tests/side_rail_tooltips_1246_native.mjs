@@ -37,11 +37,6 @@ try {
   assert.equal(ask.status, 'committed', JSON.stringify(ask));
   await control({ method: 'light_outcome', outcome: 'rail-light-1246', title: 'Rail light check',
     topic: { id: 'rail-light-topic-1246', title: 'Rail light topic' } });
-  const seats = new Map();
-  for (const width of [1440, 390]) {
-    seats.set(width, await control({ method: 'mention_seat_1246', operation_id: `1246-seat-${width}`,
-      name: `Rail Mention ${width}` }));
-  }
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
   for (const width of [1440, 390]) {
@@ -119,26 +114,7 @@ try {
           await composer.getByRole('button', { name: 'Restore reply height', exact: true }).waitFor();
           await check('For you reply resized', [forYou]);
         }
-        const reply = composer.getByRole('textbox', { name: 'Reply', exact: true });
-        const seat = seats.get(width);
-        await reply.pressSequentially(`@${seat.agent_id}`);
-        const mentions = composer.getByRole('listbox', { name: 'People to mention' });
-        const option = mentions.getByRole('option').and(page.locator(`[data-actor-id="${seat.agent_id}"]`));
-        await option.waitFor();
-        if (repeat === 0) {
-          assert.equal(await option.getAttribute('data-seat-ended'), null);
-          const retired = await control({ method: 'mention_seat_end_1246', operation_id: `1246-end-${width}`,
-            seat_request_id: seat.id });
-          assert.equal(retired.state, 'ended');
-        }
-        await option.and(page.locator('[data-seat-ended]')).waitFor();
-        const label = repeat === 0 ? 'For you open mention refreshed after seat ends' : 'For you opened mention for ended seat';
-        await check(label, [forYou]);
-        assert.equal(await option.getAttribute('aria-description'), 'Seat ended');
-        await reply.press('Escape');
-        await mentions.waitFor({ state: 'hidden' });
-        await reply.fill('');
-        await reply.press('Escape');
+        await composer.getByRole('textbox', { name: 'Reply', exact: true }).press('Escape');
         await composer.waitFor({ state: 'hidden' });
         await press(phone ? forYou.locator('.for-you-sheet-close') : bar);
       }

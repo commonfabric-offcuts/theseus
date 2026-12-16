@@ -57,6 +57,16 @@ def main():
             assert prepared['status'] == 'committed', prepared
             opened = case.command('topic.create_and_send', {'submission_id': 'opening'}, {'topic_id': 'seat-check'}, op='open-topic')
             assert opened['status'] == 'committed', opened
+            if '--for-you' in sys.argv:
+                question = 'Which plan uses the research?'
+                asked = case.command('message.post', {
+                    'body': question, 'intent': 'ask', 'addressees': ['owner'], 'go_ahead': False,
+                    'ask_wait': {'root_id': None, 'cover_revision': 0, 'questions': [{
+                        'actor_id': 'owner', 'text': question, 'options': ['First plan', 'Second plan'],
+                        'default': 'First plan', 'reason': 'The first plan is ready.',
+                    }]},
+                }, {'topic_id': 'seat-check'}, actor='agent-a', op='for-you-ended-mention')
+                assert asked['status'] == 'committed', asked
 
             # A retained health failure from earlier wake attempts is the regression input.
             case.sql("INSERT INTO wake_facts(recipient_id,failed_wakes,failed_outcome,failed_reason) "

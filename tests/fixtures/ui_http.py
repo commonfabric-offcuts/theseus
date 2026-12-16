@@ -2411,32 +2411,6 @@ def main():
                             changed = db.execute("UPDATE actors SET enabled=0 WHERE id=?", (request["actor_id"],))
                             assert changed.rowcount == 1
                         answer = {"disabled": True}
-                    elif freshness and request["method"] == "mention_seat_1246":
-                        target = {"workspace_id": "w1"}
-                        version = store().view(actor, "workspace", target)["workspace"]["version"]
-                        added = command("workspace.hosted_seat_add", request["operation_id"],
-                                        {"name": request["name"], "role": "Fixture role"}, target,
-                                        {"workspace_revision": version})
-                        assert added["status"] == "committed", added
-                        answer = added["result"]["seat"]
-                    elif freshness and request["method"] == "mention_seat_end_1246":
-                        target = {"workspace_id": "w1", "seat_request_id": request["seat_request_id"]}
-                        instance_store = store()
-                        seat = instance_store.view(actor, "hosted_seat", target)["seat"]
-                        ended = command("workspace.hosted_seat_end", request["operation_id"], {}, target,
-                                        {"seat_revision": seat["version"]})
-                        assert ended["status"] == "committed", ended
-                        with instance_store.runner_guard("fixture-mention-seat") as guard:
-                            token = instance_store.acquire_runner(guard)["runner_token"]
-                            try:
-                                ending = next(row for row in instance_store.hosted_seat_endings(guard, token)["seats"]
-                                              if row["id"] == seat["id"])
-                                retired = instance_store.hosted_seat_retire(guard, token, ending["id"],
-                                                                          ending["version"], ending["drain"])
-                                assert retired["retired"], retired
-                            finally:
-                                instance_store.stop_runner(guard, token)
-                        answer = instance_store.view(actor, "hosted_seat", target)["seat"]
                     elif freshness and request["method"] == "actor_name":
                         # Fixture-only operator rename: the production picker must
                         # keep membership IDs while reading the registered name.
