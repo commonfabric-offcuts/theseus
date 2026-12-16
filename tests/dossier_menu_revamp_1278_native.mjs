@@ -215,9 +215,9 @@ try {
             if (single) {
               await frame(other).waitFor({ state: 'hidden' });
               await frame(next).waitFor();
-              const nextArchive = bar(next).locator('[data-tool=archive]');
-              await nextArchive.focus();
-              const [nextArchived] = await Promise.all([command('stack.aside', next), activate(nextArchive)]);
+              await frame(next).locator('.stack-head:focus').waitFor();
+              const [nextArchived] = await Promise.all([command('stack.aside', next),
+                page.keyboard.press('Control+Meta+ArrowRight')]);
               assert.equal((await nextArchived.json()).status, 'committed');
               await frame(next).waitFor({ state: 'hidden' });
             }
@@ -239,7 +239,7 @@ try {
                 page.keyboard.press('Control+Meta+ArrowRight')]);
               assert.equal((await archivedFromPage.json()).status, 'committed');
               await page.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
-              result.checks.push('Archive advances the center from the bar, menu and page keyboard');
+              result.checks.push('Archive advances from the bar, menu, focused title and page keyboard');
             } else {
               await open(own);
               const [kept] = await Promise.all([command('stack.aside', own),
