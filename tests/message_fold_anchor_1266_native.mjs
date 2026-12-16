@@ -41,11 +41,9 @@ try {
         await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop notes' }] });
         const root = await post('Opening', 5);
         const middle = await post('Middle', 32, root);
-        const menuTarget = await post('Menu', 32, root);
-        const swipeTarget = await post('Swipe', 32, root);
         const last = await post('Last', 60, root);
         await control({ method: 'mark', operation_id: `${topic}-new-replies`,
-          message_ids: [middle, menuTarget, swipeTarget, last], marked: true });
+          message_ids: [middle, last], marked: true });
         await page.goto(`${origin}/?topic=${topic}`);
         await page.locator('body[data-ready=true]').waitFor();
         if (mode === 'dossier') {
@@ -66,6 +64,15 @@ try {
         }
         const card = id => page.locator(`#messages .message-card[data-id="${id}"]`);
         const header = id => card(id).locator(':scope > .message-fold-header');
+        const waitFold = (id, folded) => {
+          const saved = page.waitForResponse(response => {
+            if (new URL(response.url()).pathname !== '/api/command') return false;
+            const command = response.request().postDataJSON();
+            return command?.kind === 'message.fold' && command.target.message_id === id && command.args.folded === folded;
+          });
+          saved.catch(() => {});
+          return saved;
+        };
         const read = id => card(id).evaluate(node => {
           const visible = node.hidden ? node.parentElement : node;
           const { top, height } = visible.getBoundingClientRect();
@@ -89,10 +96,18 @@ try {
           }
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         };
-        const actions = phone ? [[swipeTarget, 'touch']]
-          : [[middle, 'header'], [menuTarget, 'menu'], ...(mode === 'feed' ? [[swipeTarget, 'wheel']] : []), [last, 'keyboard']];
+        const actions = phone ? [[middle, 'touch']]
+          : [[middle, 'header'], [middle, 'menu'], ...(mode === 'feed' ? [[middle, 'wheel']] : []), [last, 'keyboard']];
         for (const [id, action] of actions) {
           try {
+            const row = card(id).locator('.message-folded');
+            if (await row.isVisible()) {
+              const unfolded = waitFold(id, false);
+              await card(id).evaluate(node => node.focus({ preventScroll: true }));
+              await page.keyboard.press('x');
+              await header(id).waitFor();
+              assert.equal((await (await unfolded).json()).status, 'committed');
+            }
             const target = action === 'wheel' || action === 'touch' ? -90 : 205;
             if (action === 'keyboard') {
               // Bring in the long endpoint after the middle-card cases.
@@ -122,15 +137,13 @@ try {
             } else {
               assert.ok(Math.abs(before.top - target) <= 1, JSON.stringify(before));
             }
-            const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
-              response.request().postDataJSON()?.kind === 'message.fold', { timeout: 8_500 });
-            saved.catch(() => {});
+            const saved = waitFold(id, true);
             if (action === 'header') await clickHeader(id, 'left');
             if (action === 'menu') await page.locator('.message-menu-list [data-menu-label="Fold"]').click();
             if (action === 'wheel') await page.mouse.wheel(-150, 0);
             if (action === 'touch') await touchRight(id);
             if (action === 'keyboard') await page.keyboard.press('x');
-            await card(id).locator('.message-folded').waitFor();
+            await row.waitFor();
             const painted = await read(id);
             assert.equal((await (await saved).json()).status, 'committed');
             await page.evaluate(async () => {

@@ -57,6 +57,7 @@ import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
 import { captureInteraction, interactionTarget, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
+import { continuingWheelSwipe } from './message-fold-swipe.mjs';
 import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf, changesPage } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
 import { OutlineReturn } from './outline-return.mjs';
@@ -2325,8 +2326,9 @@ for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
   document.addEventListener(kind, event => {
     clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart');
     // Horizontal momentum can still belong to the gesture that folded a card.
-    const horizontal = kind === 'wheel' && !event.ctrlKey && Math.abs(event.deltaX) > Math.abs(event.deltaY);
-    if (!horizontal || !listActAnchor?.folding) listActAnchor = null;
+    const foldTail = kind === 'wheel' && listActAnchor?.folding &&
+      Math.abs(event.deltaX) > Math.abs(event.deltaY) && continuingWheelSwipe(document, event);
+    if (!foldTail) listActAnchor = null;
     readingGesture++; savedDossierHold = null; listEndHold = null; windowReadSerial++;
     if (kind !== 'wheel') {
       if (!(kind === 'keydown' && event.repeat && event.metaKey && event.key === 'ArrowRight')) dossierIntent++;

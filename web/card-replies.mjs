@@ -236,14 +236,20 @@ export class CardReplies {
     }
     return row.p;
   }
-  async close(id, { focus = true, releaseHost = false, finish = hide => hide() } = {}) {
+  async close(id, { focus = true, releaseHost = false, finish = null } = {}) {
     const row = this.rows.get(id);
     if (!row) return false;
     const opening = row.ui.opening;
     const current = () => this.rows.get(id) === row && row.ui.opening === opening && !this.disposed;
+    const hide = () => {
+      if (releaseHost) row.keepOpen = false;
+      return this.hide(id, row, { focus });
+    };
+    // The registry's activity repaint observes the hidden presentation. Fold
+    // the card with the reply still in layout before that repaint can run.
+    if (finish) return this.registry.hideCard(row.p, { current, finish: () => finish(hide) });
     if (!await this.registry.hideCard(row.p, { current }) || !current()) return false;
-    if (releaseHost) row.keepOpen = false;
-    return finish(() => this.hide(id, row, { focus }));
+    return hide();
   }
   async clear(id) {
     const row = this.rows.get(id);

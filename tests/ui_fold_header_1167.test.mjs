@@ -50,6 +50,7 @@ function fixture({ count = 3, only = false, records = new Map(), wrapped = false
   if (only) { list.classList.add('only-new'); state.only = () => true; }
   const feed = Object.assign(Object.create(StackFeed.prototype), { doc, list, undos: [], messages: () => messages,
     actsOf: id => messages.get(id).acts, entryFor: id => entries.get(id), remember(action) { this.undos.push(action); },
+    hold: paint => paint(),
     focusOn() {}, say(words) { notices.push(words); }, status(words) { notices.push(words); },
     act(kind, item, args) {
       assert.equal(kind, 'message.fold');
