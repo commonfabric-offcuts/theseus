@@ -106,7 +106,6 @@ class SeatCLI(unittest.TestCase):
         self.assertEqual(self.sql('SELECT agent_id,state,stage FROM hosted_seats'), [('scribe', 'pending', 'profile')])
         self.assertEqual(self.sql("SELECT count(*) FROM actors WHERE id='scribe'"), [(1,)])
 
-
     def test_operate_agent_sets_seat_runtime_and_replays_the_original_revision(self):
         for name in ("Scribe", "Runtime operator"):
             added = self.invoke("seat-add", "w1", name, "--role", "-")
@@ -127,7 +126,7 @@ class SeatCLI(unittest.TestCase):
         args = (*target, "--model", "gpt-6.1-terra", "--operation", "set-model")
         first = self.invoke(*args, actor=operator)
         self.assertEqual(first[0], 0, first)
-        saved_path = profile.parent / "operator.outbox" / "set-model.request.json"
+        saved_path = profile.parent / (operator + ".outbox") / "set-model.request.json"
         saved = saved_path.read_bytes()
         envelope = json.loads(saved)["command"]
         self.assertEqual(envelope["expected"]["seat_revision"], revision)
