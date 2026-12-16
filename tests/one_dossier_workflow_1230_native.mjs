@@ -33,7 +33,19 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(8500);
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    let reloading = false;
+    const discarded = { errors: [], cancelled: [] };
+    const viewURL = origin + '/api/view';
+    page.on('pageerror', error => {
+      if (engine === 'webkit' && reloading &&
+          error.stack?.startsWith('Fetch API cannot load ' + viewURL + ' due to access control checks.'))
+        discarded.errors.push(error.message);
+      else errors.push(error.message);
+    });
+    page.on('requestfailed', request => {
+      if (engine === 'webkit' && reloading && request.url() === viewURL && request.failure()?.errorText === 'cancelled')
+        discarded.cancelled.push(request.postDataJSON()?.name);
+    });
     let id = 0;
     const commit = async request => {
       const receipt = await control({ ...request, operation_id: `${key}-${++id}` });
@@ -254,7 +266,10 @@ try {
       await moveInPage(topic, true);
       await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     }
-    await page.reload();
+    reloading = true;
+    try { await page.reload(); }
+    finally { reloading = false; }
+    if (discarded.errors.length) assert.ok(discarded.cancelled.length, 'the departing document cancelled a view read');
     await page.locator('body[data-ready=true]').waitFor();
     await section(ask.message_id).waitFor();
     await press(put());
@@ -327,7 +342,8 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.deepEqual(errors, []);
-    results.push({ key, nextMs, centerPaintMs, cleared: cleared.result.cleared_new, longDossier: rich });
+    results.push({ key, nextMs, centerPaintMs, cleared: cleared.result.cleared_new, longDossier: rich,
+      ...(discarded.errors.length && { discardedWebKitViews: discarded }) });
     await context.close();
   }
 } finally {
