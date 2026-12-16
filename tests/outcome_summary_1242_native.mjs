@@ -43,7 +43,8 @@ try {
       isMobile: width === 390, reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
-    const result = { key, errors: [] };
+    const steady = look === 'black';
+    const result = { key, steady, errors: [] };
     results.push(result);
     page.on('pageerror', error => result.errors.push(error.message));
     const ready = () => page.locator('body[data-ready="true"]').waitFor();
@@ -52,6 +53,8 @@ try {
     const sheet = page.locator('#outcome-summary-sheet');
     try {
       await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+      const { steady_dossier_order: order } = await control({ method: 'agent_view', actor, name: 'capabilities', args: {} });
+      if (order.enabled !== steady) await command('dossier_order.set', {}, { enabled: steady }, { order_revision: order.revision });
       const { conversation_id: feed } = await command('workspace.create', {}, {
         id: key, title: 'River access', purpose: 'Keep the river path open', team: [agent], coordinator: agent,
       });
@@ -93,7 +96,7 @@ try {
       await page.screenshot({ path: join(output, key + '-feed.png') });
       await press(summary.getByRole('button', { name: '1 new in its topics' }));
       await sheet.getByRole('button', { name: 'Path closures · 1 new' }).waitFor();
-      await press(sheet.getByRole('button', { name: 'Close' }));
+      await press(sheet.getByRole('button', { name: 'Close', exact: true }));
       await press(summary.getByRole('button', { name: '1 waits on you' }));
       await sheet.getByText('Which route should stay open?', { exact: false }).waitFor();
       await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
@@ -108,13 +111,15 @@ try {
       send.catch(() => {});
       await press(confirm.getByRole('button', { name: 'Send reply' }));
       assert.equal((await (await send).json()).status, 'committed');
-      await press(sheet.getByRole('button', { name: 'Close' }));
+      await sheet.getByText('Nothing to show.', { exact: true }).waitFor();
+      assert.equal(await sheet.getByRole('button', { name: 'Answer', exact: true }).count(), 0);
+      await press(sheet.getByRole('button', { name: 'Close', exact: true }));
       await summary.getByRole('button', { name: /waits on you/ }).waitFor({ state: 'hidden' });
 
       await press(summary.getByRole('button', { name: '1 being built' }));
       await sheet.getByRole('button', { name: `${number} · Build the crossing` }).waitFor();
       await page.screenshot({ path: join(output, key + '-sheet.png') });
-      await press(sheet.getByRole('button', { name: 'Close' }));
+      await press(sheet.getByRole('button', { name: 'Close', exact: true }));
 
       await press(page.locator('#outcome-details'));
       const details = page.locator('#outcome-details-sheet');

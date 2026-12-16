@@ -142,7 +142,8 @@ export class CardReplies {
             },
             pending: (p, editor, item) => {
               const current = this.rows.get(id);
-              if (current?.keepOpen || this.callbacks.pending?.(p, editor, item) !== true) return false;
+              // A reply in a summary sheet waits there for its own receipt.
+              if (current?.onSent || current?.keepOpen || this.callbacks.pending?.(p, editor, item) !== true) return false;
               if (current?.p === p && !holdsWriting(editor.draft)) this.holdSend(() => this.hide(id, current, { focus: false }));
               return true;
             }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });

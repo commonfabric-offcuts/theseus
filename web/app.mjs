@@ -11791,16 +11791,11 @@ async function initialize() {
   const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
   const showArrivingNote = () => {
     if (!stillArriving()) return null;
-    return run(async () => {
-      if (pageAnchor.revision && routedOutcome) {
-        return openSource(await pageSource(pageAnchor), $('main'));
-      }
-      return initialNote
-        ? openNotebook(pageAnchor.id, { opener: $('main'),
-          initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough,
-            currentAt: seq => live?.contentCurrentAt(seq) === true } })
-        : openNotebook(pageAnchor.id, { opener: $('main') });
-    });
+    return run(async () => (initialNote
+      ? openNotebook(pageAnchor.id, { opener: $('main'),
+        initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough,
+          currentAt: seq => live?.contentCurrentAt(seq) === true } })
+      : openNotebook(pageAnchor.id, { opener: $('main') })));
   };
   const showNoteFirst = pageAnchor && !pageAnchor.revision && !opening?.editor;
   // A bounded opening can omit editor state. Keep its standalone read and
@@ -12849,6 +12844,7 @@ function initializeOutcomeSummary(current) {
 
 function fenceOutcomeFeed() {
   outcomeFeedHeader?.fence();
+  if (outcomeSummary?.dialog.open) $('reply-target-confirm').close('cancel');
   outcomeSummary?.fence();
   disposeOutcomeNotes?.();
   disposeOutcomeNotes = null;
