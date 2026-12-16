@@ -317,15 +317,20 @@ try {
         return surface;
       }
       const wide = await showCard(table, '.md-table-wrap');
-      await wide.hover();
       assert.ok(await wide.evaluate(el => el.scrollWidth > el.clientWidth + 2));
-      const initialScroll = await wide.evaluate(el => { el.scrollLeft = el.scrollWidth; return el.scrollLeft; });
+      const initialScroll = await wide.evaluate(async el => {
+        el.scrollTo({ left: el.scrollWidth, behavior: 'instant' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return el.scrollLeft;
+      });
+      assert.ok(initialScroll > 0, 'the wide table has room to scroll back');
+      await wide.hover();
       await page.mouse.wheel(-95, 0);
-      await wide.evaluate(async (el, initial) => {
-        for (let frame = 0; frame < 12 && el.scrollLeft >= initial; ++frame)
-          await new Promise(resolve => requestAnimationFrame(resolve));
-        if (el.scrollLeft >= initial) throw Error('The table did not take the horizontal wheel movement.');
-      }, initialScroll);
+      await page.waitForFunction(({ id, initial }) => {
+        const table = [...document.querySelectorAll(`#messages [data-id="${id}"] .md-table-wrap`)]
+          .find(el => el.getClientRects().length);
+        return table && table.scrollLeft < initial;
+      }, { id: table, initial: initialScroll }, { timeout: 2500 });
       assert.equal(await swipeBand.count(), 0, 'the wide table keeps horizontal scrolling');
       const image = await showCard(picture, '.card-image img, img.card-image');
       await image.hover();
