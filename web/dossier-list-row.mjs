@@ -26,7 +26,7 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
   return { button, mark, title, done, detail, unread, folder };
 }
 
-export function paintDossierListRow(controls, row, current = false, { starInTitle = false, inWindow = false } = {}) {
+export function paintDossierListRow(controls, row, current = false, { starInTitle = false, inWindow = false, singleDossier = false } = {}) {
   const { button, mark, title, done, detail, unread, folder } = controls;
   const kind = row.stage?.startsWith('Live · Release ') ? null : dossierKind(row.kind);
   const closed = row.kept === true;
@@ -54,7 +54,8 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   if (unread.textContent !== visibleCount) unread.textContent = visibleCount;
   if (folder) {
     button.toggleAttribute('data-in-window', inWindow);
-    const icon = closed && !inWindow ? 'dossier-closed' : 'dossier-open';
+    const folderOpen = singleDossier ? current : !closed || inWindow;
+    const icon = folderOpen ? 'dossier-open' : 'dossier-closed';
     if (mark.firstElementChild?.dataset.glyph !== icon) mark.replaceChildren(glyph(icon, mark.ownerDocument, 14));
     const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
     if (mark.dataset.state !== state) mark.dataset.state = state;

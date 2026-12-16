@@ -432,7 +432,7 @@ export class StackFeed {
       this.entryFor(active?.closest?.('.reply-stack')?.dataset.stack));
     const previousStacks = this.state.stacks;
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
-    this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
+    this.hold(() => arrangeStacks(this.list, this.shownMessages(), { singleDossierRoot: this.singleDossierRoot, keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
       coordinationCount: (count, news) => this.paintCoordination(count, news),
@@ -1087,7 +1087,7 @@ export class StackFeed {
   }
   dossierInFeed(root) {
     const state = this.state, view = shownView(state);
-    return state.stacks.some(stack => dossierOf(stack) === root && !state.below.has(stack.id) && !view.hidden(stack));
+    return state.stacks.some(stack => dossierOf(stack) === root && !view.below(stack) && !view.hidden(stack));
   }
   showUnstarUndo(title, root, restore) {
     const undo = this.remember(() => { dismiss?.(); return restore(); }, { kind: 'kept-dossier' });
@@ -1798,6 +1798,7 @@ export class StackFeed {
   // as other personal acts. Undo restores the prior stored preference (null
   // means the applicable default), never a temporary link reveal or quiet head.
   setDossierLevel(stack, level, { undoable = true } = {}) {
+    if (stack?.dossier === this.singleDossierRoot && this.singleDossierRoot) return;
     if (level === 'open') (this.openedThisVisit ??= new Set()).add(dossierOf(stack));
     const root = this.rootOf(stack);
     this.state.levels.delete(stack.id);

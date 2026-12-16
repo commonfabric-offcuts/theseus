@@ -2819,3 +2819,7 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 .for-you-answer .for-you-result:empty, .for-you-answer .for-you-reply:empty { display: none; }
 
 .for-you-answer [hidden] { display: none; }
+
+#messages[data-single-dossier-view] > :is(.reply-stack:not([data-center-dossier]),.topic-window-gaps,.topic-dossier-gap,.stack-controls,.moved-dossiers),
+#messages[data-single-dossier-view] > .reply-stack > .stack-placed-line{display:none}
+#messages[data-single-dossier-view] .reply-stack[data-center-dossier] > .stack-frame-head{display:block}

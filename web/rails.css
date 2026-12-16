@@ -777,3 +777,31 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   text-overflow:ellipsis;
   white-space:nowrap;
 }
+
+.dock-view-switch{display:inline-flex;align-items:center;gap:.125rem;margin-inline-start:auto}
+.dock-view-switch[hidden],.dock-popup-count[hidden]{display:none}
+.dock-view-button,.pinned-dock-button{position:relative;display:inline-grid;place-items:center;flex:none;
+  min-inline-size:44px;min-block-size:44px;padding:0;border:0;border-radius:.45rem;background:transparent;color:var(--ink)}
+.dock-view-button[aria-pressed=true]{background:var(--row-current)}
+.dock-view-button[aria-disabled=true]{cursor:wait}
+.dock-view-button:focus-visible,.pinned-dock-button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.dock-view-icon{inline-size:14px;block-size:14px}
+.dock-view-button[data-view=one] .dock-view-icon{border:1.5px solid currentColor;border-radius:2px}
+.dock-view-button[data-view=feed] .dock-view-icon{block-size:2px;background:currentColor;
+  box-shadow:0 -5px currentColor,0 5px currentColor}
+.dock-popup-count{color:var(--muted);font-size:.82rem;padding-inline-end:.45rem}
+[data-single-dossier-dock] .open-dossiers-list{max-height:none;overflow:visible;mask-image:none}
+[data-single-dossier-dock] .open-dossiers-below,[data-single-dossier-dock] .open-dossiers-hide{display:none}
+.open-dossiers-popup[data-single-dossier-dock]{overflow:auto;overscroll-behavior:contain}
+.pinned-dock-button{margin-inline-start:auto}
+.pinned-dock-button[data-new]::before{content:"";position:absolute;inset-block-start:11px;inset-inline-end:9px;
+  inline-size:7px;block-size:7px;border-radius:50%;background:var(--accent)}
+.pinned-dock-button[hidden],
+body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pinned-dock-button{display:none}
+@media(min-width:1181px){
+  body:has(#things:not([hidden]) [data-key=dossiers]:not([hidden])) .pinned-dock-button{display:none}
+}
+@media(max-width:1180px){
+  body:not([data-topic-agents],[data-topic-knowledge]):has(#messages:not([hidden])):has(.topic-header-bar:not([hidden]) .pinned-dock-button:not([hidden]))
+    .open-dossiers-count{display:none}
+}
