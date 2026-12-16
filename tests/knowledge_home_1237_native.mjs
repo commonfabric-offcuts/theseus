@@ -20,6 +20,11 @@ async function showKnowledge(page, origin, topic) {
   return page.locator('#topic-knowledge');
 }
 
+function wikiRead(request) {
+  return request.method() === 'POST' && new URL(request.url()).pathname === '/api/view' &&
+    request.postDataJSON().name === 'knowledge_wikis';
+}
+
 async function assertCardFits(card, sources) {
   const list = card.locator('.knowledge-card-field .knowledge-source-list');
   await list.getByText(sources[1], { exact: true }).waitFor();
@@ -66,7 +71,23 @@ try {
               if (read.name === 'search') searches.push(read.args);
             });
             await page.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
-            const knowledge = await showKnowledge(page, origin, 't1');
+            let resumeWikis;
+            const delayedWikis = new Promise(resolve => { resumeWikis = resolve; });
+            await page.route('**/api/view', async route => {
+              if (wikiRead(route.request())) await delayedWikis;
+              await route.continue();
+            });
+            const wikiRequest = page.waitForRequest(wikiRead);
+            let knowledge;
+            try {
+              [knowledge] = await Promise.all([showKnowledge(page, origin, 't1'), wikiRequest]);
+              await knowledge.locator('.knowledge-summary').filter({ hasText: /3 facts/ }).waitFor();
+              assert.equal(await knowledge.locator('.knowledge-facts').isVisible(), false);
+              assert.equal(await knowledge.locator('.knowledge-facts-back').isVisible(), false);
+              assert.equal(await knowledge.locator('.knowledge-all-facts').isVisible(), false);
+            } finally {
+              resumeWikis();
+            }
             const wiki = knowledge.getByRole('button', { name: seed.wiki_name, exact: true });
             await wiki.waitFor();
             assert.equal(await knowledge.locator('.topic-wiki-choice').count(), 3);
@@ -126,12 +147,16 @@ try {
             await wiki.click();
             const tell = knowledge.locator('.wiki-overview-tell');
             await tell.waitFor();
-            const title = await knowledge.locator('.wiki-overview-header .wiki-page-title').boundingBox();
+            const titleText = knowledge.locator('.wiki-overview-header .wiki-page-title');
+            const title = await titleText.boundingBox();
+            const titleSize = await titleText.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
             const button = await tell.boundingBox();
             if (phone) {
               assert.ok(button.y >= title.y + title.height && button.height >= 44);
+              assert.ok(Math.abs(titleSize - 26.4) <= 0.1, String(titleSize));
             } else {
               assert.ok(button.x >= title.x + title.width && button.y < title.y + title.height);
+              assert.equal(titleSize, 36);
             }
             await page.screenshot({ path: join(output, name + '-front.png') });
             await tell.click();
@@ -148,16 +173,24 @@ try {
             await page.locator('#topic-knowledge .knowledge-facts-back:not([hidden])').waitFor();
             await assertCardFits(page.getByRole('complementary', { name: 'Fact card' }), seed.sources);
 
-            async function openOtherTopic(topic) {
+            async function openOtherTopic(topic, failFirstWikiRead = false) {
               const other = await context.newPage();
               other.setDefaultTimeout(15000);
               other.on('pageerror', error => pageErrors.push(error.message));
+              if (failFirstWikiRead) {
+                await other.route('**/api/view', async route => {
+                  if (!failFirstWikiRead || !wikiRead(route.request())) return route.continue();
+                  failFirstWikiRead = false;
+                  return route.fulfill({ status: 500, json: { error: { message: 'Wiki list is temporarily unavailable.' } } });
+                });
+              }
               return showKnowledge(other, origin, topic);
             }
 
-            const blank = await openOtherTopic(seed.blank_topic);
+            const blank = await openOtherTopic(seed.blank_topic, true);
+            await blank.getByText(seed.linked_words, { exact: true }).waitFor();
+            await blank.getByRole('button', { name: 'Retry wikis' }).click();
             await blank.getByRole('button', { name: /New wiki/ }).waitFor();
-            await blank.getByText('The paper copy is in the drawer.', { exact: true }).waitFor();
             const shared = await openOtherTopic(seed.shared_topic);
             await shared.getByRole('button', { name: 'Shared records', exact: true }).waitFor();
             assert.equal(await shared.getByRole('button', { name: /New wiki/ }).count(), 0);

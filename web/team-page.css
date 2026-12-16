@@ -2054,6 +2054,7 @@ dialog.wiki-filing {
 .knowledge-all-words > b { font-size: .875rem; font-weight: 650; }
 .knowledge-all-words > span { color: var(--knowledge-muted); font-size: .78125rem; overflow-wrap: anywhere; }
 .knowledge-all-facts > i { color: var(--knowledge-muted); font-style: normal; font-size: .875rem; }
+.topic-knowledge-home[data-view=opening] > :is(.knowledge-facts, .knowledge-all-facts),
 .topic-knowledge-home[data-view=cards] > .knowledge-facts,
 .topic-knowledge-home[data-view=facts] > .knowledge-all-facts,
 .topic-knowledge-home[data-view=facts][data-has-wikis=true] > :is(.topic-wikis, .knowledge-home-search) { display: none; }

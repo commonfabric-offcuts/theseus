@@ -2323,7 +2323,7 @@ dialog.wiki-fact-card-host[open] { animation: none; }
 .topic-knowledge .wiki-overview-tell { order: 1; min-block-size: 1.75rem; min-height: 1.75rem; margin-block-start: .45rem; padding: .2rem .65rem; border: 1px solid var(--knowledge-line); border-radius: .4rem; font: 600 .78125rem/1.2 system-ui, sans-serif; max-inline-size: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topic-knowledge .wiki-overview-tell[hidden] { display: none; }
 .wiki-overview-header > .wiki-links-tools { order: 2; margin-block-start: .2rem; }
-.topic-knowledge .wiki-overview-header .wiki-page-title { font-size: 2.25rem; }
+.topic-knowledge .wiki-overview-header .wiki-page-title { font-size: clamp(1.65rem, 3vw, 2.25rem); }
 .wiki-keeps { margin: .8rem 0 .9rem; }
 .wiki-keeps-line { display: block; max-inline-size: 42rem; margin: 0; font-size: .875rem; line-height: 1.55; }
 .wiki-keeps .knowledge-status { margin-block: .3rem 0; font-size: .75rem; color: var(--knowledge-muted); }

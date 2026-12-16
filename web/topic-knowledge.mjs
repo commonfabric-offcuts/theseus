@@ -159,7 +159,9 @@ export class TopicKnowledge {
     allWords.append(this.node('b', '', 'All facts'), this.allCount);
     this.allFacts.append(allGlyph, allWords, this.node('i', '', '›'));
     this.home.append(homeHead, this.homeSearch.root, this.wikis, this.allFacts, section);
-    this.home.dataset.view = 'facts';
+    // Wait for the wikis before choosing cards or facts, so the page doesn't show one and then the other.
+    this.home.dataset.view = 'opening';
+    this.factsBack.hidden = true;
     host.replaceChildren(this.home);
     this.phone = this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
     host.hidden = false;
@@ -358,6 +360,7 @@ export class TopicKnowledge {
           this.wikis.hidden = false;
           this.wikiMore.hidden = false;
           this.wikiMore.textContent = 'Retry wikis';
+          this.paintHomeView();
         }
       }
     };
