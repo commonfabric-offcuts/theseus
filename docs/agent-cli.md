@@ -754,7 +754,8 @@ the same operation ID and options to repeat an interrupted write.
 
 The outcome's human owner may change these settings. An enabled agent may do
 so when that person is the agent's recorded owner, the agent holds Operate,
-and it is on the seat's origin team.
+and it is on the seat's origin team. A hosted operator must have a ready,
+active seat of its own.
 
 ## The pipeline
 

@@ -461,8 +461,10 @@ class HostedSeats:
         return (self._actor(db, actor)["kind"] == "agent"
                 and recorded_agent_owner(db, actor) == workspace["owner_id"]
                 and has_role(db, actor, "operate")
-                and db.execute("SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?",
-                               (workspace["id"], actor)).fetchone() is not None)
+                and db.execute("SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=? "
+                               "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=? "
+                               "AND (state!='ready' OR end_state IS NOT NULL))",
+                               (workspace["id"], actor, actor)).fetchone() is not None)
 
     def _seat_runtime_editor(self, db, actor, workspace):
         if actor == workspace["owner_id"] and self._actor(db, actor)["kind"] == "human":

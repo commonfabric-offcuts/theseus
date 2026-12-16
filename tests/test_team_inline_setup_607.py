@@ -191,3 +191,33 @@ class TeamInlineSetupCase(ReaderCase):
                 self.assertFalse(runtime["may_edit"])
                 self.rejected(self.command("workspace.hosted_seat_runtime_set", {"reasoning_effort": "high"},
                                            target, expected, actor=operator), "SEAT_UNAVAILABLE")
+
+    def test_operate_agent_must_have_an_active_seat_when_hosted(self):
+        seat = self.ready_seat()
+        operator = self.ready_seat("Runtime operator")["agent_id"]
+        self.set_roles(operator, ["operate"])
+        target = {"workspace_id": "w1", "seat_request_id": seat["id"]}
+        expected = {"seat_revision": seat["version"]}
+        for state, end_state in (("pending", None), ("ready", "ending"), ("ready", "ended")):
+            with self.subTest(state=state, end_state=end_state):
+                self.sql("UPDATE hosted_seats SET state=?,end_state=? WHERE agent_id=?", (state, end_state, operator))
+                runtime = self.setup_view(reader=operator, agent=seat["agent_id"])["runtime"]
+                self.assertFalse(runtime["may_edit"])
+                self.rejected(self.command("workspace.hosted_seat_runtime_set", {"reasoning_effort": "high"},
+                                           target, expected, actor=operator), "FORBIDDEN")
+
+    def test_owned_operate_agent_without_a_hosted_seat_can_edit_runtime(self):
+        owner = "tony"
+        self.store.register_actor(owner, "human", "Fixture role owner")
+        self.committed(self.command("workspace.create", {"id": "operator-team", "title": "Operator team",
+                                                        "team": ["agent-b"]}, actor=owner))
+        seat = self.ready_seat("Runtime fixture", "operator-team", owner)
+        self.set_roles("agent-b", ["operate"], owner=owner)
+        self.assertEqual(self.sql("SELECT id FROM hosted_seats WHERE agent_id='agent-b'"), [])
+        runtime = self.setup_view(reader="agent-b", agent=seat["agent_id"], workspace_id="operator-team")["runtime"]
+        self.assertTrue(runtime["may_edit"])
+        self.assertFalse(runtime["can_end"])
+        target = {"workspace_id": "operator-team", "seat_request_id": seat["id"]}
+        changed = self.committed(self.command("workspace.hosted_seat_runtime_set", {"reasoning_effort": "high"},
+                                             target, {"seat_revision": seat["version"]}, actor="agent-b"))["seat"]
+        self.assertEqual(changed["reasoning_effort"], "high")
