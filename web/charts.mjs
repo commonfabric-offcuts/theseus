@@ -1,7 +1,7 @@
 // Small charts of a check's readings by release (item 104, D37; docs/targets.md):
 // inline SVG with one axis, a numbers table under every chart naming what
-// produced each reading, a <title> and keyboard focus on every mark, a line
-// under the chart saying the mark the pointer is on or the focus is in, colour
+// produced each reading, a named, focusable mark for each value, a line
+// under the chart showing the current reading, colour
 // from the --chart-* tokens and never colour alone. A candidate's reading (not
 // shipped) is drawn hollow, and the legend says so; a reading with words and
 // no number stands as its words.
@@ -79,15 +79,13 @@ function table(columns, names, check) {
   return details;
 }
 
-// The line under a chart: the reading of the mark under the pointer, else of the
-// mark holding the focus, in its <title>'s words, so a mouse and a keyboard both
-// read a mark without waiting on the browser's own tooltip. Screen readers have
-// the <title>, so the line is hidden from them.
+// The inline readout repeats the accessible label of the mark under the
+// pointer or holding keyboard focus.
 function readout(root) {
   const line = html('p', { class: 'chart-readout', 'aria-hidden': 'true' });
   const markOf = node => { for (let at = node; at && at !== root; at = at.parentElement) if (at.getAttribute?.('tabindex') !== null) return at; return null; };
   let pointed = null, focused = null;
-  const say = () => { line.textContent = (pointed ?? focused)?.querySelector('title')?.textContent ?? ''; };
+  const say = () => { line.textContent = (pointed ?? focused)?.getAttribute('aria-label') ?? ''; };
   root.addEventListener('pointerover', event => { pointed = markOf(event.target); say(); });
   root.addEventListener('pointerleave', () => { pointed = null; say(); });
   root.addEventListener('focusin', event => { focused = markOf(event.target); say(); });
@@ -117,7 +115,7 @@ function columnChart(check, columns) {
     if (values.every(value => typeof value !== 'number')) {
       const words = svg('text', { x: x0 + slot / 2, y: TOP + plotH / 2, 'text-anchor': 'middle', class: 'chart-words', tabindex: 0 },
         document.createTextNode(reading.words.length > 18 ? reading.words.slice(0, 17) + '…' : reading.words));
-      words.append(svg('title', null, document.createTextNode(`${shortLabel(reading)}: ${reading.words}`)));
+      words.setAttribute('aria-label', `${shortLabel(reading)}: ${reading.words}`);
       root.append(words);
       return;
     }
@@ -127,7 +125,7 @@ function columnChart(check, columns) {
       if (typeof value !== 'number') return;
       const height = plotH * value / max, y = TOP + plotH - height;
       const bar = svg('rect', { x: start + s * barW, y, width: barW - 2, height: Math.max(height, 1), class: `chart-mark s${s + 1}${reading.candidate ? ' hollow' : ''}`, tabindex: 0 });
-      bar.append(svg('title', null, document.createTextNode(`${shortLabel(reading)}${series[s] ? ', ' + series[s] : ''}: ${number(value)}${check.unit && check.unit.length < 4 ? ' ' + check.unit : ''}`)));
+      bar.setAttribute('aria-label', `${shortLabel(reading)}${series[s] ? ', ' + series[s] : ''}: ${number(value)}${check.unit && check.unit.length < 4 ? ' ' + check.unit : ''}`);
       root.append(bar);
       if (series.length === 1 || s === 0) root.append(svg('text', { x: start + s * barW + (barW - 2) / 2, y: y - 3, 'text-anchor': 'middle', class: 'chart-value' }, document.createTextNode(number(value))));
     });
@@ -154,7 +152,7 @@ function memberChart(check, columns) {
       if (typeof value !== 'number') return;
       const width = Math.max(plotW * value / max, 1), y = y0 + r * 12;
       const bar = svg('rect', { x: 70, y, width, height: 9, class: `chart-mark s${r + 1}${reading.candidate ? ' hollow' : ''}`, tabindex: 0 });
-      bar.append(svg('title', null, document.createTextNode(`${member}, ${shortLabel(reading)}: half within ${number(value)} ${check.unit}`)));
+      bar.setAttribute('aria-label', `${member}, ${shortLabel(reading)}: half within ${number(value)} ${check.unit}`);
       root.append(bar, svg('text', { x: 74 + width, y: y + 8, class: 'chart-value' }, document.createTextNode(`${number(value)} ${check.unit}`)));
     });
   });
@@ -191,7 +189,7 @@ export function problemsChart(problems) {
       const height = plotH * count / max;
       y -= height;
       const bar = svg('rect', { x, y, width: barW, height, class: `chart-mark s${s}`, tabindex: 0 });
-      bar.append(svg('title', null, document.createTextNode(`Release ${release.release}: ${count} ${count === 1 ? one : many}`)));
+      bar.setAttribute('aria-label', `Release ${release.release}: ${count} ${count === 1 ? one : many}`);
       root.append(bar);
     });
     root.append(svg('text', { x: x + barW / 2, y: y - 3, 'text-anchor': 'middle', class: 'chart-value' }, document.createTextNode(String(values[index]))));

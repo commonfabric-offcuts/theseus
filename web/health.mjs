@@ -578,7 +578,6 @@ export class HealthPage {
     const label = `Free disk space over ${plural(Math.max(1, Math.round((end - start) / 60_000)), 'minute', 'minutes')}: ${freeGB(first)} to ${freeGB(last)} GB${hasFloor ? `, ${floorGB(floor)} GB floor` : ''}`;
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', label);
-    canvas.title = label;
     const context = canvas.getContext('2d');
     if (context) {
       const style = this.doc.defaultView.getComputedStyle(this.doc.documentElement);

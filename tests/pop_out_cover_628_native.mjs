@@ -135,9 +135,9 @@ try {
       await popup.screenshot({ path: join(output, variant + '-cover-waiting.png') });
       await write('-refreshed', { stands: quote + ' The room is booked.' });
       await inside.getByText('The room is booked.', { exact: false }).first().waitFor();
-      await popup.locator('.message-window-actions .cover-refresh-glyph[title="Updated"]').waitFor();
+      await popup.locator('.message-window-actions .cover-refresh-glyph[aria-label="Updated"]').waitFor();
       assert.equal(await widthOf(update), widthBefore);
-      await popup.locator('.message-window-actions .cover-refresh-glyph[title="Ask for update"]').waitFor();
+      await popup.locator('.message-window-actions .cover-refresh-glyph[aria-label="Ask for update"]').waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
 
       await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));

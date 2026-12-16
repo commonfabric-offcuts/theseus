@@ -30,7 +30,7 @@ function stateMark(topic, reader, doc, openQuestion, nameOf) {
   mark.dataset.state = mine || waitsOn(topic).length ? 'waiting' : STATES.includes(topic.state) ? topic.state : 'active';
   if (mine || waitsOn(topic).includes(reader)) mark.classList.add('mine');
   mark.textContent = stateLabel(topic, reader, nameOf);
-  mark.title = mine || waitsOn(topic).length || topic.state === 'waiting' ? stateTitle(topic, reader, nameOf) : mark.textContent;
+  if (question || topic.state_note) mark.setAttribute('aria-description', stateTitle(topic, reader, nameOf));
   if (question) {
     mark.href = '?' + new URLSearchParams({ topic: topic.id, message: question });
     if (openQuestion) mark.onclick = event => {
@@ -47,7 +47,7 @@ function stateMark(topic, reader, doc, openQuestion, nameOf) {
 // answer takes the button away.
 function doneButton(done, doc) {
   const button = doc.createElement('button');
-  button.type = 'button'; button.className = 'mark-done'; button.title = 'Mark this topic done';
+  button.type = 'button'; button.className = 'mark-done';
   button.setAttribute('aria-label', 'Mark done');
   const glyph = doc.createElement('span');
   glyph.setAttribute('aria-hidden', 'true'); glyph.textContent = '✅';

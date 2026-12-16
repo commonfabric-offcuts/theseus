@@ -83,7 +83,7 @@ test('an existing attachment follows the hover setting when its composer moves',
   assert.equal(opener.getAttribute('title'), null);
   host.detach();
   paint(choices);
-  assert.equal(opener.getAttribute('title'), 'Image options');
+  assert.equal(opener.getAttribute('title'), null);
   reply.append(host);
   paint(choices);
   assert.equal(host.children[0].firstElementChild, opener);

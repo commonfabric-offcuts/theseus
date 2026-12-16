@@ -44,10 +44,10 @@ try {
       assert.ok(await noSideways(), 'the long title and the folded roster fit');
       const heading = await header.locator('#topic-title').evaluate(node => {
         const cs = getComputedStyle(node);
-        return { content: node.textContent, tooltip: node.title, clamp: cs.webkitLineClamp, size: cs.fontSize,
+        return { content: node.textContent, titleAttribute: node.getAttribute('title'), clamp: cs.webkitLineClamp, size: cs.fontSize,
           weight: cs.fontWeight, clipped: node.scrollHeight > node.clientHeight };
       });
-      assert.deepEqual(heading, { content: title, tooltip: title, clamp: '2', size: '24px', weight: '800', clipped: true });
+      assert.deepEqual(heading, { content: title, titleAttribute: null, clamp: '2', size: '24px', weight: '800', clipped: true });
       assert.ok(await topics.isVisible());
       const eyebrow = await header.evaluate(node => {
         const controls = node.querySelector('.phone-header-controls').getBoundingClientRect();

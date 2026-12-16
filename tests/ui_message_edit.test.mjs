@@ -1145,7 +1145,7 @@ test('another device took the edit: Open on your other device, no draft saves, S
   w.sessionChanged(core.sessionRevision);
   assert.equal(w.elsewhere, true);
   assert.equal(view.status.textContent, SAY.elsewhere); assert.equal(view.here.hidden, false);
-  assert.equal(view.here.textContent, 'Edit here'); assert.equal(view.here.title, 'Take the edit back to this device');
+  assert.equal(view.here.textContent, 'Edit here'); assert.equal(view.here.getAttribute('title'), null);
   w.edit('Laptop words'); await timers.advance(3000);
   assert.equal(core.of('message.edit_draft').length, 0, 'typing goes into the device row only');
   await w.save();
@@ -1205,7 +1205,7 @@ test('the edit mode paints each state: its words, its controls and what it says'
   assert.equal(view.here.hidden, true, 'Edit here only when another device holds the edit');
   const shown = () => ({ status: view.status.textContent || view.status.text, save: view.save.disabled, retry: !view.retry.hidden, conflict: !view.conflictBox.hidden, readOnly: view.field.readOnly });
   assert.deepEqual(shown(), { status: SAY.draft, save: false, retry: false, conflict: false, readOnly: false }, 'normal editing');
-  assert.equal(view.status.title, SAY.draft);
+  assert.equal(view.status.getAttribute('title'), null);
   view.field.value = '  '; view.field.listeners.input();
   assert.equal(shown().save, true, 'empty: Save is off');
   view.field.value = 'Ship 228 tomorrow'; view.field.listeners.input();

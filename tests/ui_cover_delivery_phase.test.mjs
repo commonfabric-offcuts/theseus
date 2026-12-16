@@ -155,7 +155,7 @@ test('908 a long first sentence has a bounded preview and its full text on hover
   const cover = { ...base, stands: lead + ' The crew is ready.' };
   const doc = miniDocument();
   const preview = coverPreview(doc, cover, context).querySelector('.stack-cover-lead');
-  assert.equal(preview.title, lead);
+  assert.equal(preview.getAttribute('title'), null);
   assert.equal([...preview.textContent].length, 160);
   assert.ok(preview.textContent.endsWith('🌲…'));
 
