@@ -100,6 +100,7 @@ test('526 one dossier count follows confirmed sighting while the card keeps its 
 test('526 only a recorded thumbs-up settlement clears the matching header revision', async () => {
   const viewer = 'fixture-reader';
   const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
+  views.dossierPaging = {};
   const painted = [], item = { ...middle, revision: 2 };
   views.messages.set(item.id, item);
   let receipt = { status: 'committed', recorded: true, result: {

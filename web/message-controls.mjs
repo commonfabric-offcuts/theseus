@@ -1,5 +1,5 @@
 // One source-order list and focus rule for controls in a message (Tab and arrows).
-import { feedControl, feedFence } from './feed-fence-copy.mjs';
+import { feedControl, feedFence, feedCopyBounds, positionFeedCopy } from './feed-fence-copy.mjs';
 import { revealSelection } from './reveal.mjs';
 
 // External Copy buttons take the place of their fences among a card's links.
@@ -8,7 +8,11 @@ export function inlineStops(card) {
   for (const node of card.querySelectorAll('a[href],button,[tabindex],.feed-fence-anchor')) {
     if (!node.getClientRects().length) continue;
     const external = feedControl(node);
-    if (external) stops.push(external);
+    if (external) {
+      if (external.dataset.linkedCode !== undefined &&
+          card.ownerDocument?.defaultView?.matchMedia?.('(hover:none),(pointer:coarse)')?.matches) continue;
+      stops.push(external);
+    }
     else if (node.tabIndex >= 0 && !node.disabled) stops.push(node);
   }
   return stops;
@@ -18,14 +22,15 @@ export function focusStop(target) {
   const anchor = feedFence(target);
   if (anchor) {
     const card = anchor.closest('.message-card').getBoundingClientRect();
-    const top = anchor.getBoundingClientRect().top;
     const win = anchor.ownerDocument.defaultView;
-    const height = parseFloat(win.getComputedStyle(anchor).paddingTop);
+    const bounds = feedCopyBounds(anchor, target);
     // The Copy button occupies the top lane. 'nearest' may leave that lane
     // clipped when the fence spans both edges of an inner scrolling card.
-    if (top < Math.max(0, card.top) || top + height > Math.min(win.innerHeight, card.bottom)) {
+    if (bounds && (bounds.top < Math.max(0, card.top) || bounds.bottom > Math.min(win.innerHeight, card.bottom))) {
       anchor.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
     }
+    const shown = feedCopyBounds(anchor, target);
+    if (shown) positionFeedCopy(target, shown);
     target.hidden = false;
   }
   target.focus({ preventScroll: true });

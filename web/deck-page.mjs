@@ -415,7 +415,7 @@ export class DeckPage {
   // Escape belongs to the focused editor, Ask, or card selection before it
   // belongs to the sheet that hosts the deck.
   escapeAction(target) {
-    if (this.host.hidden || target?.closest?.('.fence-copy, [data-card-image-control], [data-deck-read-control]')) return null;
+    if (this.host.hidden || target?.closest?.('.fence-copy, .inline-code-copy, [data-card-image-control], [data-deck-read-control]')) return null;
     let action;
     if (this.editing) {
       if (target !== this.editing.field) return null;
@@ -443,7 +443,7 @@ export class DeckPage {
   // and keyCode 229.
   key(event) {
     if (this.host.hidden || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    if (event.target.closest?.('.fence-copy, [data-card-image-control], [data-deck-read-control]')) return;
+    if (event.target.closest?.('.fence-copy, .inline-code-copy, [data-card-image-control], [data-deck-read-control]')) return;
     const command = event.metaKey || event.ctrlKey, up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
     if (event.key === 'Escape' && this.handleEscape(event.target, !command && !event.altKey)) {
       event.preventDefault();
@@ -1235,7 +1235,8 @@ export class DeckPage {
     const disclosureFocus=this.disclosure?.focused();
     this.disclosure?.begin(cards);
     this.opening.hidden = !/\S/.test(opening);
-    if (!this.opening.hidden) formatWords(this.opening, opening.trim(), { copyFences: true, interactiveHTML: this.interactiveHTML });
+    if (!this.opening.hidden) formatWords(this.opening, opening.trim(),
+      { copyFences: true, editableCode: !this.readOnly, interactiveHTML: this.interactiveHTML });
     // A card under a folded one is drawn hidden, so the rows stand where their cards do.
     const { shown, parents } = this.layout();
     while (!shown[this.picked] && parents[this.picked] >= 0) this.picked = parents[this.picked];
@@ -1248,7 +1249,8 @@ export class DeckPage {
       row.hidden = !shown[index];
       row.style.setProperty('--depth', String(card.depth));
       if (parents[index] >= 0) row.append(this.node('p', 'deck-under muted', cards[parents[index]].title || 'Untitled'));
-      const shownWords = formatWords(this.node('div', 'deck-words'), words, { copyFences: true, interactiveHTML: this.interactiveHTML });
+      const shownWords = formatWords(this.node('div', 'deck-words'), words,
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: this.interactiveHTML });
       row.append(title, shownWords, ...(images.length ? [this.pictures(images)] : []), this.bubbles(index, stacks));
       this.disclosure?.attach(row,shownWords,index);
       // A click opens the card in its box with the cursor where it fell. ⌘-click and ⇧-click select, never selecting

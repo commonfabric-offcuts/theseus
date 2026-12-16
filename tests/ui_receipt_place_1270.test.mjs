@@ -6,6 +6,7 @@ import * as pending from '../web/pending-sends.mjs';
 import { timingCall } from '../web/action-timing.mjs';
 import { captureInteraction, interactionTarget } from '../web/interaction-anchor.mjs';
 import * as imageOwner from '../web/card-images.mjs';
+import { mayEdit } from '../web/message-edit-writing.mjs';
 import { Uploads } from '../web/uploads.mjs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 let content;
@@ -80,6 +81,7 @@ function appFixture(t) {
   const registry={sessions:new Map([[f.editor.key,{editor:f.editor}]]),runtime:{current:pin},disposed:false,
     sessionFor:()=>({underWay:()=>f.item.status==='preparing',uploads:{previewSubmission:async()=>null}})};
   const c=vm.createContext({captureInteraction,interactionTarget,menu:null,messageWindows:null,heldReadingCard:null,...pending,desktopTopicBar:null,timingCall,document:f.doc,window:win,innerHeight:900,innerWidth:1512,Node:{DOCUMENT_POSITION_FOLLOWING:4},
+    mayEdit,editRights:()=>({actor:f.editor.context.actor,actorKind:'human'}),
     getComputedStyle:()=>({getPropertyValue:()=>0}),$:id=>elements[id],registry,views,topic:{id:'t'},bootstrap:{actor_kind:'human'},
     retired:false,topicUnavailable:false,authorityReviewPending:()=>false,inline:null,anchorActing:false,listActAnchor:null,
     roomy:null,readerScrolls:0,anchorHold:null,anchorWatch:null,listEndHold:null,savedDossierHold:null,restoredSendViews:new WeakSet(),messageEntries:map,displayActor:id=>id,displayRules:()=>[],
