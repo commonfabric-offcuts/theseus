@@ -45,8 +45,23 @@ async function check(width, look) {
     colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce', hasTouch: phone });
   try {
     const { origin } = await control({ method: 'ready' });
-    const { concept } = await control({ method: 'wiki_comment_deadline_setup', future, for_you: true,
-      notice_only: phone, ordinary_words: factWords, empty_home_deadline: true });
+    const { concept, ordinary, dated } = await control({ method: 'wiki_comment_deadline_setup', future,
+      for_you: true, notice_only: phone });
+    const observedWords = new Map();
+    // Use the real notice read, then vary only the two fact previews for layout coverage.
+    await page.route('**/api/view', async route => {
+      if (route.request().postDataJSON()?.name !== 'for_you') return route.continue();
+      const response = await route.fetch();
+      const answer = await response.json();
+      for (const item of answer.items ?? []) {
+        const notice = item.wiki_deadline;
+        if (notice?.fact_id === ordinary.fact_id || notice?.fact_id === dated.fact_id) {
+          observedWords.set(notice.fact_id, notice.words);
+          notice.words = notice.fact_id === ordinary.fact_id ? factWords : '';
+        }
+      }
+      return route.fulfill({ response, json: answer });
+    });
     const title = phone ? 'For you' : 'For you · 1';
     const pageErrors = [];
     const navigationCancellations = [];
@@ -101,6 +116,8 @@ async function check(width, look) {
       throw error;
     }
     assert.equal(await panel.locator(phone ? 'h2' : '.floating-window-name').first().textContent(), title);
+    assert.equal(observedWords.get(ordinary.fact_id), 'Send notes about the tide to the survey desk.');
+    assert.equal(observedWords.get(dated.fact_id), 'Send views about the channel to the survey desk.');
     const preview = card.locator('.for-you-deadline-words');
     const beginning = await preview.evaluate(node => node.previousElementSibling.textContent);
     assert.equal(beginning, label);
