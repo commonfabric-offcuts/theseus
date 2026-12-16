@@ -1366,9 +1366,6 @@ def main():
                         from fixtures.wiki_chart_1110 import add_point
                         answer = add_point(command, request["page"], "sensor-next", "Sensor log", "Reading",
                                            "Sensor reading 501", "2026-05-16", "$702")
-                    elif "--wiki-fields-fixture" in sys.argv and request["method"] == "wiki_fields_setup":
-                        from fixtures.wiki_fields_1114 import setup
-                        answer = setup(command, path, on_team("wiki-fields"))
                     elif "--wiki-table-fixture" in sys.argv and request["method"] == "wiki_table_setup":
                         from fixtures.wiki_table_1013 import setup
                         answer = setup(command, on_team("wiki-table"))

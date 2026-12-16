@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import sqlite3
+import sys
+import threading
 
 
 def setup(command, path, agent):
@@ -68,3 +72,62 @@ def setup(command, path, agent):
         "facts": [{key: question[key] for key in ("fact_id", "fact_revision")}],
     }, {"wiki_id": wiki})
     return {"wiki": wiki, "page": page, "empty": empty, "contact": contact["fact_id"], "source": source}
+
+
+def main():
+    repo = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(repo))
+    from aim_next import Store, initialize
+    from aim_next.host_work import owned_scratch_directory
+    from aim_next.server import create_server
+
+    instance, actor, agent = "ux-http-fixture", "fixture-person", "fixture-notebook-agent"
+    with owned_scratch_directory(prefix="aim-wiki-fields-") as temporary:
+        root = Path(temporary)
+        path, authority = root / "instance.sqlite3", root / "authority.json"
+        binding = initialize(path, instance, [
+            {"id": actor, "kind": "human"}, {"id": agent, "kind": "agent"},
+        ], authority_path=authority)["binding"]
+        expected_authority = {key: binding[key] for key in ("authority_id", "authority_epoch")}
+
+        def store():
+            return Store(path, instance, expected_binding=binding)
+
+        def command(kind, operation, args, target=None, expected=None, sender=None):
+            receipt = store().command(sender or actor, {
+                "v": 1, "instance_id": instance, "kind": kind, "operation_id": operation,
+                "target": target or {}, "args": args,
+                "expected": dict(expected or {}, authority=expected_authority),
+            })
+            assert receipt["status"] == "committed", receipt
+            return receipt
+
+        command("workspace.create", "fields-workspace", {"id": "w1", "title": "Isolated wiring", "team": [agent]})
+        topic = {"topic_id": "t1"}
+        command("draft.save", "fields-topic-draft", {
+            **topic, "generation": "fields-generation", "body": "Harbor notes.",
+            "source_ref": {"kind": "new_topic", "id": "fields-opening", "workspace_id": "w1"},
+            "opening": {"workspace_id": "w1", "title": "Read here", "participants": [agent]},
+        }, {"draft_id": "fields-draft"}, {"draft_revision": 0})
+        command("submission.prepare", "fields-topic-prepare", {
+            "draft_id": "fields-draft", "submission_id": "fields-submission", "send_operation_id": "fields-topic",
+        }, topic, {"draft_revision": 1})
+        command("topic.create_and_send", "fields-topic", {"submission_id": "fields-submission"}, topic)
+        seed = setup(command, path, agent)
+
+        with create_server(store, instance, actor, repo / "web", live=(path, (authority,))) as server:
+            assert server.live_feed is not None, "The Fields fixture needs the native watch"
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+            thread.start()
+            try:
+                for line in sys.stdin:
+                    request = json.loads(line)
+                    assert request["method"] == "ready", request
+                    print(json.dumps({"id": request["id"], "answer": {"origin": server.origin, "seed": seed}}), flush=True)
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+if __name__ == "__main__":
+    main()

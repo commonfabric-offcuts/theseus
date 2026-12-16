@@ -13,15 +13,13 @@ let browser, stopFixture;
 try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [width, look] of [[1280, 'black'], [390, 'paper']]) {
-    const fixture = spawn('/usr/bin/python3',
-      ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-fields-fixture']);
+    const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/wiki_fields_1114.py']);
     const { control, exit, errors } = fixtureControl(fixture);
     stopFixture = async () => {
       fixture.stdin.end();
       assert.equal((await exit).code, 0, errors());
     };
-    const { origin } = await control({ method: 'ready' });
-    const seed = await control({ method: 'wiki_fields_setup' });
+    const { origin, seed } = await control({ method: 'ready' });
     const phone = width === 390;
     const result = { width, look, reads: [], writes: [], pageErrors: [] };
     report.cases.push(result);
