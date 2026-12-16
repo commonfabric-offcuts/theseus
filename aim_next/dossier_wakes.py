@@ -69,18 +69,25 @@ def _root(db, message_id, *, strict):
 class DossierAudience:
     """Public names by stable root. A topic move keeps the root and its members."""
 
-    def __init__(self, db, workspace_id, reply_to, *, strict=True):
+    def __init__(self, db, workspace_id, reply_to, *, resolve=True):
         self.prefix = _audience_prefix(workspace_id)
         self.opening = reply_to is None
         self.key = None
         self.saved = None
         self.people = set()
         if reply_to is not None:
-            root = _root(db, reply_to, strict=strict)
+            root = _root(db, reply_to, strict=resolve)
             if root is not None:
                 self.key = self.prefix + root
                 self.saved = _saved_audience(db, self.key)
-                self.people = _public_history(db, root) if self.saved is None else self.saved
+                if self.saved is not None:
+                    self.people = self.saved
+                elif resolve:
+                    self.people = _public_history(db, root)
+                else:
+                    # A message which doesn't route by dossier has no need
+                    # to initialize older history. The next lookup includes it.
+                    self.key = None
 
     def record_post(self, db, message_id, author, addressees):
         # The first public send to an older dossier seeds its history. The
@@ -91,7 +98,7 @@ class DossierAudience:
 
 
 def record_edit(db, workspace_id, message_id, asked):
-    audience = DossierAudience(db, workspace_id, message_id, strict=False)
+    audience = DossierAudience(db, workspace_id, message_id, resolve=False)
     people = audience.people | set(asked)
     if audience.key is not None and people != audience.saved:
         _save_audience(db, audience.key, people)

@@ -803,7 +803,7 @@ class Conversation:
             broadcast = (routes_by_dossier and addressing.broadcasts(authored)
                          and actor not in outside_subscribers and outside_record(db, writer) is None)
             dossier = dossier_wakes.DossierAudience(
-                db, topic["workspace_id"], parent["id"] if parent else None, strict=routes_by_dossier and not broadcast)
+                db, topic["workspace_id"], parent["id"] if parent else None, resolve=routes_by_dossier and not broadcast)
             if broadcast:
                 for recipient in outside_subscribers - set(addressees):
                     audience.pop(recipient, None)
