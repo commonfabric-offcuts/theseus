@@ -10691,6 +10691,7 @@ async function initialize() {
     if (bootstrap.actor_kind === 'human') {
       singleDossier = new SingleDossierView({ dock: openDossiers, preference: bootstrap.steady_dossier_order,
         open: openSingleDossier, position: singleDossierPlace, section: () => dossierSection(singleDossier.root),
+        dossierRecord: root => views.messages.get(root),
         preload: (root, still = () => true) => {
           const view = singleDossier, access = listAccessEpoch;
           const current = () => canReadOpenDossiers() && view.enabled && access === listAccessEpoch && still();
