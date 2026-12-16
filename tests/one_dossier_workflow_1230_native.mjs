@@ -36,6 +36,10 @@ try {
     let reloading = false;
     const discarded = { errors: [], cancelled: [] };
     const viewURL = origin + '/api/view';
+    const pendingViews = new Set();
+    let departingViews = new Set();
+    page.on('request', request => { if (request.url() === viewURL) pendingViews.add(request); });
+    page.on('requestfinished', request => pendingViews.delete(request));
     page.on('pageerror', error => {
       if (engine === 'webkit' && reloading &&
           error.stack?.startsWith('Fetch API cannot load ' + viewURL + ' due to access control checks.'))
@@ -43,7 +47,8 @@ try {
       else errors.push(error.message);
     });
     page.on('requestfailed', request => {
-      if (engine === 'webkit' && reloading && request.url() === viewURL && request.failure()?.errorText === 'cancelled')
+      pendingViews.delete(request);
+      if (engine === 'webkit' && reloading && departingViews.has(request) && request.failure()?.errorText === 'cancelled')
         discarded.cancelled.push(request.postDataJSON()?.name);
     });
     let id = 0;
@@ -290,6 +295,7 @@ try {
       await moveInPage(topic, true);
       await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     }
+    departingViews = new Set(pendingViews);
     reloading = true;
     try { await page.reload(); }
     finally { reloading = false; }
