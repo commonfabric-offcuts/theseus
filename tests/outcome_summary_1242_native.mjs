@@ -43,14 +43,19 @@ try {
       isMobile: width === 390, reducedMotion: 'reduce' });
     let page;
     const steady = look === 'black';
-    const result = { key, steady, errors: [] };
+    const result = { key, steady, errors: [], resizeNotices: 0 };
     results.push(result);
     const open = async path => {
       const previous = page;
       const opening = page = await context.newPage();
       opening.setDefaultTimeout(12000);
       opening.on('pageerror', error => {
-        if (page === opening) result.errors.push(error.message);
+        if (page !== opening) return;
+        // WebKit can defer observation delivery by one frame. Record the
+        // notice separately and still require the ensuing UI to settle.
+        if (engine === 'webkit' && error.message === 'ResizeObserver loop completed with undelivered notifications.')
+          result.resizeNotices++;
+        else result.errors.push(error.message);
       });
       await previous?.close();
       await opening.goto(origin + path);
