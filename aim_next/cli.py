@@ -953,7 +953,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     # Reads -----------------------------------------------------------------
 
-    def view(self, name, args, project=None, *, allow_missing=False):
+    def view(self, name, args, project=None, *, allow_missing=False, emit=True):
         result = self.store.view(self.actor, name, args)
         error = result.get("error")
         if error:
@@ -963,7 +963,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             self.fail(error)
         if project is not None:
             result = project(result)
-        self.out.raw(result)
+        if emit:
+            self.out.raw(result)
         return result
 
     def read_back(self, name, args, recorded, check):
@@ -986,10 +987,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             recorded["what"], recorded["kind"], self.operation, recorded["it"], _shown(reason), recorded["it"], check))
         raise Failed(1, recorded=True)
 
-    def pages(self, name, args):
+    def pages(self, name, args, *, emit=True):
         cursor, items = None, []
         while True:
-            page = self.view(name, dict(args, **({} if cursor is None else {"cursor": cursor})))
+            request = args if cursor is None else dict(args, cursor=cursor)
+            page = self.view(name, request, emit=emit)
             self.last_page = page
             items.extend(page["items"])
             cursor = page.get("next_cursor")

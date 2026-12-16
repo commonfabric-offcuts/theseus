@@ -168,3 +168,137 @@ class WikiAuthoringCLICase(AgentVerbCase):
         }, {"wiki_id": wiki}))
         events = self.read("page", "view", page, "--section", "History", "--wiki", wiki)["items"]
         self.assertEqual([event["date_ms"] for event in events], [1781568000000, 1781654400000])
+
+    def place_quality_fact(self, page, subject, words, field, value, *flags, unchecked=None):
+        uncertainty = ("--unchecked", unchecked) if unchecked else ()
+        fact = self.act("know", "add", "t1", "--subject", subject, *uncertainty, words)
+        return self.act("fact", "place", fact["fact_id"], "--page", page, "--section", "Findings",
+                        "--field", field, "--value", value, "--expected", "1", *flags)
+
+    def test_chart_cli_saves_field_and_unit_and_reads_dated_offers(self):
+        wiki = self.make_wiki()
+        page = self.add_page(wiki)
+        recorded = self.place_quality_fact(page, "Repair shop", "The first quote.", "Price", "$25",
+                                          "--date", "2030-01-11")
+        offer = self.act("know", "propose", wiki, "t1", "--message", self.opening["id"],
+                         "--subject", "Repair shop", "--words", "A newer quote.", "--why", "Track the quote",
+                         "--page", page, "--section", "Findings", "--field", "Price", "--value", "$35",
+                         "--date", "2030-01-12")
+        setting_command = ("page", "view", page, "--section", "Findings")
+        _, read_back = self.checked(*setting_command, "--kind", "chart", "--field", "Price", "--expected-unit", "$")
+        self.assertEqual(read_back["view"]["filter"], {"field": "Price"})
+        self.assertEqual(read_back["view"]["expected_unit"], "$")
+        first = self.read(*setting_command, "--wiki", wiki, "--limit", "1")
+        second = self.read(*setting_command, "--wiki", wiki, "--cursor", json.dumps(first["next_cursor"]))
+        self.assertEqual([(point["fact_id"], point["amount"], point["proposed"])
+                          for point in first["items"] + second["items"]],
+                         [(recorded["fact_id"], 25, False), (offer["fact_id"], 35, True)])
+        unitless = ("page", "view", page, "--section", "Quantities")
+        self.checked(*unitless, "--kind", "chart", "--field", "Count", "--expected-unit", "")
+        self.assertEqual(self.read(*unitless)["view"]["expected_unit"], "")
+        code, _, error = self.run_cli(*unitless, "--kind", "table", "--field", "Count")
+        self.assertEqual(code, 2)
+        self.assertIn("with --kind chart", error)
+
+    def test_records_wiki_check_counts_current_fact_quality(self):
+        wiki = self.make_wiki()
+        page = self.add_page(wiki)
+        self.place_quality_fact(page, "Bicycles", "A draft quote.", "Price",
+                                "The shop quoted $25 on April 13. " + "More detail. " * 10)
+        self.place_quality_fact(page, "Bicycles", "The opening was not confirmed.", "Status", "Open")
+        self.place_quality_fact(page, "Bicycles", "Another source says otherwise.", "Status", "Closed")
+        self.place_quality_fact(page, "Bicycles", "The source has not yet confirmed the weight.",
+                                "Weight", "25 kg", unchecked="Waiting for the scale record")
+        check = self.read("wiki", "check", page)
+        self.assertEqual(check["wiki_id"], wiki)
+        self.assertEqual(check["counts"], {
+            "long_values": 1, "dates_in_prose": 1, "amounts_in_prose": 1, "fields_used_once": 2,
+            "unconfirmed_in_words": 1,
+        })
+        code, output, error = self.run_cli("wiki", "check", page, "--wiki", wiki)
+        self.assertEqual(code, 0, error)
+        self.assertIn("Fields used once · 2", output)
+
+    def test_learns_wiki_check_pages_questions_and_reaches_zero_after_shaping(self):
+        from unittest.mock import patch
+
+        wiki = self.act("wiki", "create", "t1", "--name", "Station research", "--purpose", "learns")["wiki_id"]
+        opening = self.act("know", "questions", wiki, "--question", "When does it open?",
+                           "--question", "Is admission free?", "--question", "Is it accessible?")
+        page = opening["home_page_id"]
+        first, second, third = [question["fact_id"] for question in opening["facts"]]
+        short_line = "📍" * 159 + "."
+        long = self.act("know", "add", "t1", "--subject", "Station opening", "📍" + short_line)
+        long_link = self.act("know", "link", long["fact_id"], "--answers", second)
+        short = self.act("know", "add", "t1", "--subject", "Accessibility",
+                         short_line + "\n" + ("Details on a second line. " * 12))
+        self.act("know", "link", short["fact_id"], "--answers", third)
+
+        broad = self.place_quality_fact(page, "STATION research", "The report covers several places.", "Status", "Open")
+        self.place_quality_fact(page, "North station", "The entrance opened.", "Status", "Open")
+        conflict = self.place_quality_fact(page, "North station", "The south door remains closed.", "Status", "Closed")
+        self.place_quality_fact(page, "South station", "There are spaces by the gate.", "Parking", "By the gate")
+        with patch("aim_next.research_wikis.HOME_LIMIT", 1):
+            check = self.read("wiki", "check", page)["counts"]
+        self.assertEqual(check["opening_questions_without_short_answer"], 2)
+        self.assertEqual(check["subjects_named_for_wiki"], 1)
+        self.assertEqual(check["subjects_with_conflicting_status"], 1)
+        self.assertEqual(check["fields_used_once"], 0)
+
+        self.act("know", "retire", broad["fact_id"], "--expected", str(broad["fact_revision"]))
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": conflict["fact_id"]},
+                                    {"fact_revision": conflict["fact_revision"]}))
+        self.act("know", "supersede", long["fact_id"], "--subject", "Station opening",
+                 "--expected", str(long_link["fact_revision"]), "Free on weekdays.\nSee the notes.")
+        brief = self.act("know", "add", "t1", "--subject", "Opening", "The doors open Monday.")
+        self.act("know", "link", brief["fact_id"], "--answers", first)
+        with patch("aim_next.research_wikis.HOME_LIMIT", 1):
+            shaped = self.read("wiki", "check", page)["counts"]
+        self.assertEqual(set(shaped.values()), {0})
+
+    def test_research_wiki_check_requires_text_on_the_first_line(self):
+        wiki = self.act("wiki", "create", "t1", "--name", "Station research", "--purpose", "learns")["wiki_id"]
+        opening = self.act("know", "questions", wiki, "--question", "When do doors open?",
+                           "--question", "When do gates open?")
+        for question, words in zip(opening["facts"], ("\nThe doors open Monday.", "   \nThe gates open Tuesday.")):
+            answer = self.act("know", "add", "t1", "--subject", "Opening hours", words)
+            self.act("know", "link", answer["fact_id"], "--answers", question["fact_id"])
+
+        result = self.read("wiki", "check", opening["home_page_id"])
+        self.assertEqual(result["counts"]["opening_questions_without_short_answer"], 2)
+
+    def test_research_wiki_check_counts_a_contested_opening_answer(self):
+        wiki = self.act("wiki", "create", "t1", "--name", "Station research", "--purpose", "learns")["wiki_id"]
+        opening = self.act("know", "questions", wiki, "--question", "When does it open?")
+        answer = self.act("know", "add", "t1", "--subject", "Opening hours", "The doors open Monday.")
+        linked = self.act("know", "link", answer["fact_id"], "--answers", opening["facts"][0]["fact_id"])
+        page = opening["home_page_id"]
+        count_key = "opening_questions_without_short_answer"
+        self.assertEqual(self.read("wiki", "check", page)["counts"][count_key], 0)
+
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": answer["fact_id"]},
+                                    {"fact_revision": linked["fact_revision"]}))
+        self.assertEqual(self.read("wiki", "check", page)["counts"][count_key], 1)
+
+    def test_wiki_check_requires_a_wiki_page(self):
+        self.make_wiki()
+        page = self.act("page", "new", "t1", "--name", "Unfiled page", "--kind", "Bike")["page_id"]
+        self.place_quality_fact(page, "A bicycle", "The weight is not confirmed.", "Weight", "25 kg",
+                                unchecked="Waiting for the scale record")
+        code, output, _ = self.run_cli("--json", "wiki", "check", page)
+        self.assertEqual(code, 2)
+        error = json.loads(output)["error"]
+        self.assertEqual(error["code"], "INVALID_ARGUMENT")
+        self.assertIn("belongs to a Wiki", error["message"])
+
+    def test_wiki_check_reports_opening_questions_only_on_research_home(self):
+        wiki = self.act("wiki", "create", "t1", "--name", "Station research", "--purpose", "learns")["wiki_id"]
+        opening = self.act("know", "questions", wiki, "--question", "When does it open?")
+        concept = self.act("page", "new", "--wiki", wiki, "--name", "North entrance", "--kind", "Concept")["page_id"]
+        count_key = "opening_questions_without_short_answer"
+        home_counts = self.read("wiki", "check", opening["home_page_id"])["counts"]
+        self.assertEqual(home_counts[count_key], 1)
+        self.assertNotIn(count_key, self.read("wiki", "check", concept)["counts"])
+        code, output, error = self.run_cli("wiki", "check", concept, "--wiki", wiki)
+        self.assertEqual(code, 0, error)
+        self.assertNotIn("Opening questions without a short answer", output)
