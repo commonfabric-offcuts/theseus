@@ -108,8 +108,15 @@ try {
             assert.ok(menuBox && linkBox && menuBox.x >= linkBox.x + linkBox.width - 1 &&
               Math.abs(menuBox.y - linkBox.y) <= 1, 'the link menu shares the row at its right edge');
             for (const row of [pageRow, longFile, linkTile]) {
-              const { height } = await row.boundingBox();
-              assert.ok(Math.abs(height - (phone ? 44 : 32)) <= 2, 'each resource row fits the requested height: ' + height);
+              const dimensions = await row.evaluate(el => {
+                const layout = node => {
+                  const style = getComputedStyle(node);
+                  return { classes: node.className.baseVal ?? node.className, height: node.getBoundingClientRect().height,
+                    minHeight: style.minHeight, padding: style.padding, lineHeight: style.lineHeight };
+                };
+                return { ...layout(el), children: [...el.children].map(layout) };
+              });
+              assert.ok(Math.abs(dimensions.height - (phone ? 44 : 32)) <= 2, JSON.stringify(dimensions));
             }
             assert.equal(await files.locator('.sum').textContent(), '');
             await files.getByRole('button', { name: 'Add file', exact: true }).waitFor();
@@ -186,7 +193,7 @@ try {
               cards.map(card => ({ key: card.dataset.key, hidden: card.hidden, open: card.open,
                 inert: Boolean(card.closest('[inert], [aria-hidden=true]')), text: card.textContent })));
             await writeFile(join(output, name + '-failure.json'), JSON.stringify(shelves, null, 2) + '\n');
-            await page.screenshot({ path: join(output, name + '-failure.png') });
+            await page.screenshot({ path: join(output, name + '-failure.png'), fullPage: true });
             results.push({ engine, width, look, status: 'failed', error: error.stack });
             console.error(name, error.stack);
           } finally {
