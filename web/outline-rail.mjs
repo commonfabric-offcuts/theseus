@@ -299,11 +299,20 @@ export class OutlineRail {
     this.onlyWaiting = element(doc, 'button', { type: 'button', className: 'chip ol-only', id: 'outline-only-waiting' }, lamp, this.waitingCount, ' waiting on you');
     for (const [chip, filter] of [[this.onlyNew, 'new'], [this.onlyWaiting, 'waiting']]) {
       chip.setAttribute('aria-pressed', 'false');
-      chip.onclick = () => { this.filter = this.filter === filter ? null : filter; this.paint(); if (this.filter === 'new') this.reload(); };
+      chip.onclick = () => {
+        const leavingNew = this.filter === 'new';
+        this.filter = this.filter === filter ? null : filter;
+        this.paint();
+        if (this.filter === 'new') this.reload();
+        else if (leavingNew && this.following?.ids?.size) {
+          // These expanded rows skipped topic refreshes while New hid them.
+          this.reload(Object.assign(new Set(['topics']), { topicWorkspaces: this.following.ids, sidebar: true }));
+        }
+      };
     }
     const sums = element(doc, 'div', { className: 'ol-sums' }, this.onlyNew, this.onlyWaiting);
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
-    sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across followed outcomes');
+    sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across outcomes');
     // New outcome is the heading's pencil, the first row of the outline's keys.
     this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome' }, glyph('pencil', doc));
     const heading = element(doc, 'div', { className: 'rail-heading ol-heading' }, element(doc, 'h2', { textContent: 'Outcomes', id: 'outline-heading' }),
@@ -685,26 +694,26 @@ export class OutlineRail {
     if (this.handles !== handles || this.handover) return;
     const options = questionHandover(preview, handles.bootstrap.instance_id, id);
     // The open picker must never overwrite a newer choice from another device.
-    const check = async () => {
-      if (following.revision !== preview.unfollow_revision || following.has(id) !== changing) {
-        await this.reload(new Set(['following']));
-        throw Error('Your followed outcomes changed. Open the menu and choose again.');
-      }
-    };
-    await check();
+    if (following.revision !== preview.unfollow_revision || following.has(id) !== changing) {
+      await this.reload(new Set(['following']));
+      throw Error('Your followed outcomes changed. Open the menu and choose again.');
+    }
     const { dialog, choice } = handoverSheet(this.doc, title, changing, options);
     this.handover = dialog;
     const selected = await choice;
     if (this.handover !== dialog) return;
     this.handover = null;
     if (!selected || this.handles !== handles || handles.readable?.() === false) return;
-    await check();
-    await this.setUnfollowed(id, true, selected);
+    await this.setUnfollowed(id, true, preview.unfollow_revision, selected);
   }
-  async setUnfollowed(id, unfollowed, standIn) {
+  async setUnfollowed(id, unfollowed, revision, standIn) {
     const handles = this.handles;
     if (!handles || !this.following || (this.following.has(id) === unfollowed &&
         (!unfollowed || this.following.standIns.get(id) === standIn))) return;
+    if (revision !== this.following.revision) {
+      await this.reload(new Set(['following']));
+      throw Error('Your followed outcomes changed. Open the menu and choose again.');
+    }
     const request = this.following.request(handles.bootstrap, id, unfollowed, standIn);
     let conflict = false;
     try { await this.menus.commands.send(handles, request); }
@@ -2003,7 +2012,7 @@ export class OutlineRail {
       outcome.li.hidden = !visible;
       outcome.li.toggleAttribute('data-open', open);
       outcome.li.toggleAttribute('data-fresh', showActivity && count(item.unread) > 0);
-      outcome.li.toggleAttribute('data-waiting', showActivity && waitingIn(item) > 0);
+      outcome.li.toggleAttribute('data-waiting', showActivity ? waitingIn(item) > 0 : unfollowed && count(item.uncovered_waiting) > 0);
       if (outcome.topics.hidden !== !open) outcome.topics.hidden = !open;
       outcome.disclosure.setAttribute('aria-expanded', String(open));
       outcome.disclosure.setAttribute('aria-label', `${open ? 'Fold' : 'Open'} topics in ${item.title}`);

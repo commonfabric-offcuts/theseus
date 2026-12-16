@@ -34,7 +34,7 @@ test('the same menu offers an explicit action for owners and other readers regar
   for (const owner_id of ['reader', 'other']) for (const dimmed of [false, true]) for (const unfollowed of [false, true]) {
     const keys = [];
     const actions = outcomeMenuItems({ id: 'a', owner_id, end: { state: 'archived' } },
-      { actor: 'reader', dimmed, unfollowed, act: key => keys.push(key) });
+      { actor: 'reader', dimmed, following: { has: () => unfollowed }, act: key => keys.push(key) });
     actions.find(a => a.label === (unfollowed ? 'Follow' : 'Unfollow…')).act();
     assert.equal(actions.some(a => a.label === 'Change who gets questions…'), unfollowed);
     actions.find(a => a.label === (dimmed ? 'Undim' : 'Dim')).act();
@@ -66,9 +66,9 @@ test('changing who gets questions is a separate fenced write, and Follow omits t
   rail.following.accept({ ...snapshot(5, 'b'), stand_ins: { b: 'c', stale: 'd' } }, 'local');
   assert.deepEqual([...rail.following.standIns], [['b', 'c']]);
   const set = OutlineRail.prototype.setUnfollowed.bind(rail);
-  await set('b', true, 'c');
-  await set('b', true, 'd');
-  await set('b', false);
+  await set('b', true, 5, 'c');
+  await set('b', true, 5, 'd');
+  await set('b', false, 5);
   assert.deepEqual(writes.map(write => write.args), [{ unfollowed: true, stand_in: 'd' }, { unfollowed: false }]);
 });
 
@@ -115,8 +115,18 @@ function fixture(command) {
   const handles = { bootstrap, api: { command } };
   const rail = { following, handles, menus: { commands: new RailMenuCommands() },
     reload: async dirty => { rail.loads.push([...dirty]); return true; }, loads: [] };
-  return { rail, set: value => OutlineRail.prototype.setUnfollowed.call(rail, 'a', value) };
+  return { rail, set: value => OutlineRail.prototype.setUnfollowed.call(rail, 'a', value, following.revision) };
 }
+test('an open Follow menu cannot override another device’s newer stand-in', async () => {
+  const writes = [];
+  const { rail } = fixture(async request => writes.push(request));
+  const choices = outcomeMenuItems({ id: 'b' }, { following: rail.following, actor: 'reader',
+    act: (key, revision) => OutlineRail.prototype.setUnfollowed.call(rail, 'b', false, revision) });
+  rail.following.accept({ ...snapshot(5, 'b'), stand_ins: { b: 'other' } }, 'local');
+  await assert.rejects(choices.find(item => item.key === 'follow').act(), /changed/);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(rail.loads, [['following']]);
+});
 test('the actor revision fences the explicit choice, conflict rereads without replaying a toggle', async () => {
   const writes = [];
   const { set, rail } = fixture(async request => {

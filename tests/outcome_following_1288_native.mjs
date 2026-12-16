@@ -104,7 +104,9 @@ try {
       assert.equal(await summary.textContent(), 'Morgan (coordinator)');
       assert.equal(await waiting.textContent(), '2 questions already wait on you here. Morgan will see them.');
       assert.equal(await sheet.locator('[title]').count(), 0);
-      await page.screenshot({ path: join(out, key + '-preview.png') });
+      const box = await sheet.boundingBox();
+      assert.ok(box.height < 400 && Math.abs(box.x + box.width / 2 - width / 2) <= 1, JSON.stringify(box));
+      await page.screenshot({ path: join(out, key + '-preview.png'), animations: 'disabled' });
       await press(summary);
       const long = sheet.getByRole('button', { name: 'L'.repeat(300), exact: true });
       await long.scrollIntoViewIfNeeded();
@@ -115,6 +117,11 @@ try {
       assert.equal(await waiting.textContent(), '2 questions already wait on you here. Robin will see them.');
       await pick('Cancel');
       await sheet.waitFor({ state: 'hidden' });
+      await press(await menu('Unfollow…'));
+      await sheet.waitFor();
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'hidden' });
+      await row(page).waitFor();
       assert.equal(result.writes.length, 0);
       await press(await menu('Unfollow…'));
       await choose(page, sheet.getByRole('button', { name: 'Unfollow', exact: true }));
@@ -179,6 +186,9 @@ try {
       await control({ method: 'uncovered' });
       await global(page, removed, 3, removed + 1);
       await waitForCount(other, removed, 3);
+      await press(page.locator('#outline-only-waiting'));
+      await page.locator('.ol-outcome[data-workspace-id="short"][data-dimmed=false]').waitFor();
+      assert.equal(await page.locator('.ol-outcome[data-workspace-id="short"] > .ol-row .ol-conversation-waiting:visible').count(), 0);
       await page.screenshot({ path: join(out, key + '-uncovered.png') });
       assert.deepEqual(result.writes, [
         { id: 'wide', value: true, agent: 'lead', revision: 0 },

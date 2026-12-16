@@ -204,8 +204,8 @@ export class OutlineMenus {
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace?.id !== workspaceId) throw Error('The outcome could not be confirmed.');
         items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor, dimmed: outline.dimming?.dimmed(row),
-          unfollowed: outline.following?.has(workspaceId),
-          act: key => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles)) });
+          following: outline.following,
+          act: (key, revision) => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles, revision)) });
       } else if (topicId) {
         const cached = outline.loadedTopic?.(row);
         if (cached?.id === topicId && cached.kind !== 'conversation') {
@@ -278,7 +278,7 @@ export class OutlineMenus {
     } else return false;
     if (this.outline.handles === handles) { this.notice('Saved.'); this.outline.reload(); handles.menuChanged?.(); }
   }
-  async outcomeAction(workspace, key, row, handles) {
+  async outcomeAction(workspace, key, row, handles, revision) {
     if (this.outline.handles !== handles) { this.notice('The page changed. Open the menu again.'); return; }
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'workspace', id: workspace.id }), this.outline.doc.defaultView.location.href).href;
@@ -288,7 +288,7 @@ export class OutlineMenus {
     if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
     if (key === 'new-folder') { this.outline.createFolder(workspace.id); return; }
     if (key === 'dim') return this.outline.dimming?.toggle(row);
-    if (key === 'follow') return this.outline.setUnfollowed(workspace.id, false);
+    if (key === 'follow') return this.outline.setUnfollowed(workspace.id, false, revision);
     if (key === 'unfollow' || key === 'stand-in') return this.outline.chooseStandIn(workspace, key === 'stand-in');
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }
     if (key === 'rename') {

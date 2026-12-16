@@ -55,6 +55,8 @@ export function handoverSheet(doc, title, changing, { choices, current, selected
     list.append(button);
   }
   choose(selected);
+  // Escape belongs to this modal even when the phone rail is open behind it.
+  dialog.onkeydown = event => { if (event.key === 'Escape') event.stopPropagation(); };
   const choice = new Promise(resolve => {
     dialog.querySelector('.quiet').onclick = () => dialog.close();
     submit.onclick = () => dialog.close('save');
