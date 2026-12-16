@@ -3364,7 +3364,7 @@ function watchListAnchor() {
       if (roomy) roomy.scrollY = window.scrollY;
     },
   });
-  let observedFrame = 0, feedHoldRest = null, settlingCenter = false;
+  let observedFrame = 0, feedHoldRest = null, cancelCenterSettle = null;
   const settleFeedHolds = () => {
     feedHoldRest = null;
     if (!canJumpNew(list)) return;
@@ -3385,10 +3385,9 @@ function watchListAnchor() {
     if (stackFeed?.centerFramePending) {
       // The center has already landed at its reading anchor. Let it draw
       // before checking the whole feed's arrivals and writing room again.
-      if (!settlingCenter) {
-        settlingCenter = true;
-        afterPaint(window, () => () => {
-          settlingCenter = false;
+      if (!cancelCenterSettle) {
+        cancelCenterSettle = afterPaint(window, () => () => {
+          cancelCenterSettle = null;
           if (anchorWatch?.interaction === interaction) settle();
         });
       }
@@ -3453,6 +3452,7 @@ function watchListAnchor() {
     }
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
+    if (stackFeed?.centerFramePending) { settle(); return; }
     rememberListAnchor();
     trimWritingRooms();
     paintNewBelow();
@@ -3495,6 +3495,8 @@ function watchListAnchor() {
     }
     roomy?.(); roomy = null;
     interaction.stop(); stopFlowSizes(); mutations.disconnect(); sizes.disconnect();
+    cancelCenterSettle?.();
+    cancelCenterSettle = null;
     if (actionFrame) cancelAnimationFrame(actionFrame);
     if (observedFrame) cancelAnimationFrame(observedFrame);
     if (feedHoldRest !== null) window.clearTimeout(feedHoldRest);
