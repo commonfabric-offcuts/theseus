@@ -1381,7 +1381,7 @@ export class OpenDossiers {
     }
   }
 
-  syncDossierWindow(root) {
+  syncDossierRow(root) {
     for (const view of [this.popList, this.rail?.list]) {
       const controls = view?.rows.get(root);
       if (controls) {

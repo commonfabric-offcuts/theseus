@@ -75,3 +75,23 @@ Native cases named `item 415` measure actual dossier identities and order.
 They exercise personal moves, Archive, and starring, and capture
 unmodified before/after pages at 320, 375, 390 and laptop widths in both themes
 and engines. Desktop WebKit is engine evidence, not a real phone.
+
+### Single-dossier workflow (1230)
+
+The center and Dock view provide the active root, the newest message displayed
+there, and the full ordered Dock. The workflow registers on the view before
+the initial feed is admitted. The setting control becomes available when
+the view and the workflow are both present.
+
+A swipe right, ⌘→ from the center, or the dossier’s close button puts it away
+through the newest displayed message. Hold ⌘ during a desktop swipe for the
+existing Archive action. The page remembers passed-over questions across
+topic switches until reload. It looks for the next open question first and
+then New, across the full Dock. The caught-up page offers newly arrived
+dossiers for the reader to open. Reply uses the active dossier’s saved reply
+editor, and Dossier uses the regular topic draft. The one-dossier Dock reads
+each page with `one_dossier: true` to get the number of open questions, the
+sequence of the newest unread member, and the signed-in reader’s saved reply
+indicator for this topic. Those extra fields let the Dock show a pencil
+before the dossier is loaded and let the queue ignore New marks already
+cleared by putting it away.
