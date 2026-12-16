@@ -8,6 +8,7 @@ const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
 assert.ok(out);
 const hidden = flags.includes('--hidden');
 const quick = flags.includes('--quick');
+const onlyWidth = Number(flags.find(flag => flag.startsWith('--width='))?.slice('--width='.length));
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
@@ -21,6 +22,7 @@ try {
     [390, 1024, 1440].flatMap(width => ['black', 'paper'].flatMap(look =>
       ['light', 'dark'].map(theme => [width, look, theme])));
   for (const [width, look, colorScheme] of cells) {
+    if (onlyWidth && onlyWidth !== width) continue;
     const key = `one-${width}-${look}-${colorScheme}`;
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
