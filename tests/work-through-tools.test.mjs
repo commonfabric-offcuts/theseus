@@ -82,7 +82,7 @@ test('live stations read role holders and replay keeps the actors in recorded wo
   page.detail = {};
   page.showDetail();
   assert.equal(page.detail.textContent, 'Build');
-  assert.equal(page.canvas.title, 'Build');
+  assert.equal(page.canvas.title, undefined);
 });
 
 test('live activity always lands on a drawn station for Intake and Operate holders', () => {

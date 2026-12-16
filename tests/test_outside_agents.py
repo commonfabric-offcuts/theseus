@@ -162,6 +162,7 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
                 ("topic_opening", {"topic_id": conversation_id}),
                 ("topic_dossiers", {"topic_id": conversation_id}),
                 ("topic_open_dossiers", {"topic_id": conversation_id}),
+                ("topic_files", {"topic_id": "t1"}),
                 ("actors", {}), ("health", {}), ("releases", {}), ("tools", {}),
                 ("outside_agent", {"agent_id": "morgan-agent"})):
             with self.subTest(name=name, args=args):

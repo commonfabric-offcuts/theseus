@@ -89,7 +89,7 @@ def _deadline_rows(db, actor, now, zone, key=None):
     rows = db.execute(
         "SELECT n.key,n.rowid AS position,p.id AS page_id,substr(p.name,1,500) AS page_name,f.id AS fact_id,"
         " CASE WHEN wiki.workspace_id=p.workspace_id THEN wiki.id END AS wiki_id,"
-        " w.id AS workspace_id,t.id AS topic_id,f.date_ms,"
+        " w.id AS workspace_id,t.id AS topic_id,f.date_ms,f.words,"
         " json_extract(n.value,'$[3]') AS recorded_ms,json_extract(n.value,'$[4]') AS slot "
         "FROM metadata n CROSS JOIN knowledge_facts f ON f.id=json_extract(n.value,'$[0]') "
         "CROSS JOIN metadata issued ON issued.key=:issued||f.id AND issued.value='active' "

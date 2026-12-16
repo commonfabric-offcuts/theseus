@@ -340,7 +340,7 @@
    the room left in turn, by their weights: who began it first, then the marks, then who replied and what is new. On a
    narrow tab who replied and what is new give way first, then the marks, whole glyphs dropped from the end (a mark
    that does not fit wraps below the first line and is clipped; the empty first item holds that line at the run's
-   height and lets even the first mark go), then who began it, cut short, its whole name its tooltip (reply-stacks.mjs);
+   height and lets even the first mark go), then who began it, cut short;
    the count always shows, as it did before the marks. What room the marks do not fill sits before them, a space before
    the glyphs. The count, who replied and what is new are parts of the line themselves: .stack-meta, which holds them
    as one run of words, lays out as its children (below). */
@@ -1426,9 +1426,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   font-size: .75rem;
   overflow-wrap: anywhere;
 }
-.cover-bars-chart:not(:has(.cover-bar-column:is(:hover, :focus-within))) .cover-bar-button[aria-expanded=true] + .cover-bar-readout,
-.cover-bars-chart:not(:has(.cover-bar-column:hover)) .cover-bar-column:focus-within .cover-bar-readout,
-.cover-bar-column:hover .cover-bar-readout { display: block; }
+.cover-bar-button[aria-expanded=true] + .cover-bar-readout { display: block; }
 @media (max-width:520px) {
   .cover-slot-strip { grid-auto-flow: row; }
   .cover-slot-box + .cover-slot-box {
@@ -2169,7 +2167,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   font-size:.8rem;color:#c2cdce}
 .cover-window-writer{display:flex;gap:.18rem;align-items:baseline;min-inline-size:0;max-inline-size:100%;white-space:nowrap}
 .cover-window-author,.cover-window-excerpt{min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cover-window-author{max-inline-size:16ch}
+.cover-window-author{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-inline-size:16ch;white-space:normal;overflow-wrap:anywhere}
 .cover-window-time{flex:none;max-inline-size:100%;overflow-wrap:anywhere}
 /* The preview uses any spare space without affecting when the footer wraps. */
 .cover-window-excerpt{flex:1 1 0;contain:inline-size}
@@ -2559,6 +2557,8 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   color:var(--muted);margin:0;white-space:pre-line}
+.for-you-deadline-words{-webkit-line-clamp:2;color:color-mix(in srgb,var(--muted) 80%,var(--ink));
+  font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;white-space:normal}
 :is(.agent-card-wait-source,.for-you-context):has(.for-you-link){display:block}
 .for-you-link{
   display:inline-grid;grid-template-columns:minmax(0,1fr);align-items:center;max-inline-size:100%;

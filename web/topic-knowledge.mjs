@@ -759,7 +759,6 @@ export class TopicKnowledge {
         words.dataset.linkedFact = actions.dataset.linkedFact = fact.fact_id;
         const source = this.node('div', 'knowledge-linked-from', '↗ from ');
         const chip = this.node('span', 'knowledge-outcome', origin.title);
-        chip.title = origin.title;
         if (AGENT_PALETTE.includes(origin.color)) chip.dataset.color = origin.color;
         source.append(chip);
         row.append(source);
@@ -800,7 +799,6 @@ export class TopicKnowledge {
     const mark = this.node('span', 'knowledge-in-context');
     mark.setAttribute('role', 'img');
     mark.setAttribute('aria-label', 'In agents’ work context');
-    mark.title = 'In agents’ work context';
     return mark;
   }
 
@@ -854,7 +852,6 @@ export class TopicKnowledge {
     } else {
       control = this.node('span', className, label);
     }
-    control.title = label;
     return control;
   }
 
@@ -883,7 +880,6 @@ export class TopicKnowledge {
     let request = this.cardRequest;
     const close = this.button('✕', () => this.closeCard(), 'knowledge-outline knowledge-card-close');
     close.setAttribute('aria-label', 'Close');
-    close.title = 'Close';
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
     status.setAttribute('role', 'status');
     if (!read) {

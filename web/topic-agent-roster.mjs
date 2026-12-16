@@ -174,7 +174,7 @@ export class TopicAgentRoster {
     if (!this.firstButton.hidden) {
       const title = first.title().trim();
       this.firstDestination.textContent = title;
-      this.firstHint.title = title;
+      this.firstHint.setAttribute('aria-description', title);
     }
   }
 
