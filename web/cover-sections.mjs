@@ -325,7 +325,7 @@ export function refreshCoverItemStages(sheet, items) {
     const words = state ? `◉ ${state}` : '';
     if (badge.textContent !== words) {
       badge.textContent = words;
-      badge.title = state ?? '';
+      badge.setAttribute('aria-description', state ?? '');
     }
     badge.hidden = !state;
   }

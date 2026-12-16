@@ -29,11 +29,11 @@ export function writingState(editor, { active = true, writable = active, note = 
 // When the writing was last saved, beside the saving sign's words: "Saved to
 // Theseus · 4:40 AM" (item 61). A shown time (times.mjs), so the words follow
 // the day at midnight; none until this page has seen a save.
-export function paintSaveTime(status, ms, { hoverHint = true } = {}) {
+export function paintSaveTime(status, ms) {
   const host = status.parentElement, doc = status.ownerDocument, old = host.querySelector(':scope > time.save-time');
   if (!Number.isSafeInteger(ms)) { old?.remove(); return; }
-  if (old && old.dataset.ms === String(ms) && Boolean(old.title) === hoverHint) return;
-  const shown = timeNode(ms, doc, { hoverHint }); shown.className = 'save-time';
+  if (old?.dataset.ms === String(ms)) return;
+  const shown = timeNode(ms, doc); shown.className = 'save-time';
   if (old) old.replaceWith(shown); else host.append(shown);
 }
 

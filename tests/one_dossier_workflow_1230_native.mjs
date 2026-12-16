@@ -9,6 +9,7 @@ const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
 assert.ok(out);
 const hidden = flags.includes('--hidden');
 const quick = flags.includes('--quick');
+const commandBeforeWheel = flags.includes('--command-before-wheel');
 const onlyDelayedClear = flags.includes('--delayed-clear');
 const onlyWidth = Number(flags.find(flag => flag.startsWith('--width='))?.slice('--width='.length));
 const minWidth = Number(flags.find(flag => flag.startsWith('--min-width='))?.slice('--min-width='.length));
@@ -143,7 +144,7 @@ try {
     const press = locator => phone ? locator.tap() : locator.click();
     const swipeBand = page.locator('.one-dossier-swipe-band');
     const cdp = phone && engine === 'chromium' ? await context.newCDPSession(page) : null;
-    async function swipeRight(surface, { archive = false, showDock = false } = {}) {
+    async function swipeRight(surface, { archive = false, showDock = false, preheld = false } = {}) {
       if (phone) {
         await surface.scrollIntoViewIfNeeded();
         const box = await surface.boundingBox();
@@ -181,19 +182,20 @@ try {
           window.lastArchiveWheel = {
             x: event.deltaX, y: event.deltaY, target: identify(event.target),
             root: event.target.closest('[data-center-dossier]')?.dataset.dossier,
-            active: identify(document.activeElement),
+            active: identify(document.activeElement), meta: event.metaKey,
             selecting: !getSelection()?.isCollapsed,
           };
         }, { capture: true, once: true });
       });
+      if (preheld) await page.keyboard.down('Meta');
       await page.mouse.wheel(-45, 0);
       try {
-        assert.match(await swipeBand.textContent(), /Dock/);
+        assert.match(await swipeBand.textContent(), preheld ? /Archive/ : /Dock/);
       } catch (error) {
         await page.screenshot({ path: join(out, `${key}-archive-input.png`), animations: 'disabled' });
         throw new Error(`The swipe did not start. ${JSON.stringify(await page.evaluate(() => window.lastArchiveWheel))}`, { cause: error });
       }
-      if (archive) {
+      if (archive && !preheld) {
         await page.keyboard.down('Meta');
         assert.match(await swipeBand.textContent(), /Archive/);
         await page.keyboard.up('Meta');
@@ -259,6 +261,32 @@ try {
     }
     await closeDockOverlay();
     assert.equal(await center.count(), 1);
+    if (!phone && (commandBeforeWheel || (width === 1440 && look === 'black' && colorScheme === 'dark'))) {
+      await page.evaluate(() => document.activeElement?.blur());
+      const archived = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+        response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
+      archived.catch(() => {});
+      try {
+        await swipeRight(section(ask.message_id).locator('.message-preview').first(), { archive: true, preheld: true });
+        const receipt = await archived;
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        assert.equal(receipt.result.message_id, ask.message_id);
+        assert.equal(receipt.result.changed, true);
+      } finally { await page.keyboard.up('Meta'); }
+      const undo = page.locator('.kept-dossier-toast').filter({ hasText: 'Archived' }).getByRole('button', { name: 'Undo' });
+      const restored = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+        response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
+      restored.catch(() => {});
+      await press(undo);
+      assert.equal((await restored).result.through, null);
+      await section(ask.message_id).waitFor();
+      if (commandBeforeWheel) {
+        assert.deepEqual(errors, []);
+        results.push({ key, commandBeforeWheel: true, wheel: await page.evaluate(() => window.lastArchiveWheel) });
+        await context.close();
+        continue;
+      }
+    }
     const reply = page.locator('#inline-center-dossier-reply textarea:visible');
     await reply.waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').getAttribute('aria-selected'), 'true');

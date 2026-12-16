@@ -38,7 +38,7 @@ import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } fro
 import { contact, heard, notTaken, NOT_TAKEN } from './api.mjs';
 import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
-import { foldInMotion, closeUp, quietDossierMotion, fadeQuietReturn } from './fold-motion.mjs';
+import { foldInMotion, stopFoldTranslation, closeUp, quietDossierMotion, fadeQuietReturn } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-panel.mjs';
@@ -295,10 +295,10 @@ export class StackFeed {
   get state() { return stackState(this.list); }
   // A star/menu action owns the hold before any optimistic change, and
   // includes synchronous focus transfers. Nested arrange calls use that hold.
-  cardAct(id, act, anchor = null) {
+  cardAct(id, act, anchor = null, { folding = false } = {}) {
     if (this.acting) return act();
     this.acting = true;
-    try { return this.hold(act, { id, anchor }); }
+    try { return this.hold(act, { id, anchor, folding }); }
     finally { this.acting = false; }
   }
   // A message's acts as the page shows them: what Core holds, with each act
@@ -645,7 +645,7 @@ export class StackFeed {
       if (ungiven) button.replaceChildren(ungivenThumb(this.doc), suffix);
       else button.replaceChildren(shown);
     }
-    button.setAttribute('aria-pressed', String(on)); button.setAttribute('aria-label', count ? `${words} (${count})` : words); button.title = words;
+    button.setAttribute('aria-pressed', String(on)); button.setAttribute('aria-label', count ? `${words} (${count})` : words);
     button.dataset.count = String(count);
     paintThumbPending(button, pending);
   }
@@ -695,7 +695,7 @@ export class StackFeed {
     }
     const starred = Boolean(this.actsOf(item.id, item).starred), words = starred ? 'Unstar' : 'Star for me';
     if (star.textContent !== (starred ? '★' : '☆')) star.textContent = starred ? '★' : '☆';
-    star.setAttribute('aria-pressed', String(starred)); star.setAttribute('aria-label', words); star.title = words;
+    star.setAttribute('aria-pressed', String(starred)); star.setAttribute('aria-label', words);
   }
   paintCoordination(count = this.coordinationCount ?? 0, news = false) {
     this.coordinationCount = count;
@@ -1693,12 +1693,11 @@ export class StackFeed {
     if (on && acts?.folded && !acts.starred) {
       if (this.hasOpenCardReply(item.id) && this.closeReplyToFold) {
         const doc = this.list.ownerDocument, active = doc.activeElement;
-        return Promise.resolve(this.closeReplyToFold(item.id)).then(closed => {
-          if (!closed) return false;
+        return Promise.resolve(this.closeReplyToFold(item.id, hide => {
           const current = this.actsOf(item.id, item);
-          if (!current.folded || current.starred) return false;
-          return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body));
-        }, error => this.refuseFold(error.message));
+          if (!current.folded || current.starred) { hide(); return false; }
+          return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body), hide);
+        })).then(Boolean, error => this.refuseFold(error.message));
       }
       if (this.state.peeked.has(item.id)) {
         this.captureEmptyReply?.(item.id)?.();
@@ -1714,9 +1713,11 @@ export class StackFeed {
       if (this.actsOf(item.id, item).folded && closeReply()) this.arrange();
     } : null });
     if (undoable) this.remember(() => { this.setFold(item, !on, { undoable: false }); });
-    // In motion (fold-motion.mjs): the message closes to its row, or opens out of it.
-    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), on);
-    if (focus) this.focusOn(item.id);
+    if (on) this.paintMessageFold(item.id, focus);
+    else {
+      foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), false);
+      if (focus) this.focusOn(item.id);
+    }
     this.say(on ? item.yours?.note === true ? NOTE_FOLD : 'Folded to one line, for you only' : 'Unfolded');
     return sent;
   }
@@ -1727,11 +1728,25 @@ export class StackFeed {
     return this.setFold(item, on, { focus });
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
-  applySavedFold(item, focus) {
+  paintMessageFold(id, focus, hideReply = null) {
+    const floating = this.floatingEntry?.(id)?.isConnected;
+    const entry = () => this.cardEntryFor(id);
+    const paint = () => {
+      if (!floating) stopFoldTranslation(entry());
+      hideReply?.();
+      this.arrange();
+      if (focus) this.focusOn(id);
+    };
+    // Restore the acted card's top, with temporary scroll room if the feed
+    // shrank past it. The focus transfer inside the hold needs no reveal.
+    const change = floating ? paint : () => this.cardAct(id, paint, null, { folding: true });
+    foldInMotion(this.list.ownerDocument, entry, change, true,
+      { afterHold: !floating && this.acting });
+  }
+  applySavedFold(item, focus, hideReply = null) {
     const timing = timingCall(this, 'beginTiming', 'fold');
     this.state.peeked.delete(item.id);
-    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), true);
-    if (focus) this.focusOn(item.id);
+    this.paintMessageFold(item.id, focus, hideReply);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
     finishPaint(timing, 'fold_dom');
     return true;
@@ -1841,7 +1856,10 @@ export class StackFeed {
       this.say(!each.length ? 'Nothing to fold' : each.some(one => one.yours?.note === true) ? 'Folds saved; messages with your private notes stay whole' : each.length === 1 ? 'Folded to one line, for you only' : `${each.length} messages folded to one line, for you only`);
     }, () => {});
     this.remember(() => folded.then(each => { for (const one of each) this.setFold(one, false, { focus: false, undoable: false }); }, () => {}));
-    this.arrange();
+    this.cardAct(item.id, () => {
+      stopFoldTranslation(this.entryFor(item.id));
+      this.arrange();
+    }, null, { folding: true });
     return true;
   }
   // The explicit gesture is saved through the same queue/retry/refusal path

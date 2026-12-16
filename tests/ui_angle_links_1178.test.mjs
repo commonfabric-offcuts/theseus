@@ -19,7 +19,7 @@ test('1178 the reported local angle link displays its label and retains the whol
   assert.equal(host.textContent, 'Saved dose plan', 'the reported angle-local link displays only its authored label');
   const [reference] = refs(host);
   assert.equal(refs(host).length, 1); assert.equal(reference.tagName, 'SPAN');
-  assert.equal(reference.title, reportedTarget); assert.equal(anchors(host).length, 0);
+  assert.equal(reference.getAttribute('title'), null); assert.equal(anchors(host).length, 0);
   assert.equal(reference.href, undefined); assert.equal(reference.getAttribute('href'), null);
   assert.equal(reference.getAttribute('tabindex'), null); assert.equal(reference.tabIndex, undefined);
   assert.equal(reference.getAttribute('role'), null); assert.equal(drawnText(host), reportedLink);
@@ -35,7 +35,7 @@ test('1178 angle local destinations retain spaces line suffixes parentheses and 
   ]) {
     const host = render(`before [words](<${target}>) after`);
     assert.equal(host.textContent, 'before words after', target);
-    assert.equal(refs(host).length, 1); assert.equal(refs(host)[0].title, title);
+    assert.equal(refs(host).length, 1); assert.equal(refs(host)[0].getAttribute('title'), null);
     assert.equal(anchors(host).length, 0);
   }
 });
@@ -94,7 +94,7 @@ test('1178 only explicit angle local references expand destination eligibility',
   }
   const hostile = render('[<img src=x onerror=run>](</a path/"onclick=run.md:28>)');
   assert.equal(hostile.querySelectorAll('img').length, 0); assert.equal(hostile.querySelectorAll('script').length, 0);
-  assert.equal(refs(hostile)[0].title, '/a path/"onclick=run.md:28');
+  assert.equal(refs(hostile)[0].getAttribute('title'), null);
   assert.equal(refs(hostile)[0].textContent, '<img src=x onerror=run>');
 });
 
@@ -134,7 +134,7 @@ test('1178 real DeckPage Display isolates reference clicks from edit select and 
   p.toggle = () => acts.push(['toggle']); p.extend = () => acts.push(['extend']); p.pick = () => acts.push(['pick']);
   let folds = 0; p.host.addEventListener('click', () => folds++);
   const words = p.list.querySelector('.deck-words'), reference = refs(words)[0];
-  assert.equal(refs(p.opening)[0].title, reportedTarget); assert.equal(words.textContent, 'Saved dose plan');
+  assert.equal(refs(p.opening)[0].getAttribute('title'), null); assert.equal(words.textContent, 'Saved dose plan');
   for (const extra of [{}, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) for (const type of ['mousedown', 'click']) {
     const event = bubble(reference, type, extra); assert.equal(event.stopped, true); assert.equal(event.defaultPrevented, false);
   }
@@ -151,7 +151,7 @@ test('1178 real NotebookPage passage composition preserves authored local link s
   NotebookPage.prototype.readingPassages.call(p);
   assert.equal(bound.length, 2); assert.ok(bound.every(({ options }) => options.source === source && options.current()));
   const words = p.list.querySelector('.deck-words'), reference = refs(words)[0];
-  assert.equal(reference.textContent, 'Saved dose plan'); assert.equal(reference.title, reportedTarget);
+  assert.equal(reference.textContent, 'Saved dose plan'); assert.equal(reference.getAttribute('title'), null);
   assert.equal(p.writing.value.body, body); assert.equal(deckBody(p.deck), body); assert.equal(source.body, body);
   assert.equal(drawnText(words), reportedLink); assert.equal(drawnText(p.list.children[0]), '## First\n\n' + reportedLink);
   const text = walk(reference).find(n => n.nodeType === 3), rowSource = drawnText(p.list.children[0]);
@@ -162,5 +162,5 @@ test('1178 literal link consumers reuse angle parsing and existing authored labe
   const doc = document1178(), body = '[the **plan**](</a path/file.md:28>)';
   const host = doc.createElement('div'); host.append(...literalLinkNodes(body, { doc }));
   assert.equal(refs(host).length, 1); assert.equal(refs(host)[0].textContent, 'the plan');
-  assert.equal(refs(host)[0].title, '/a path/file.md:28'); assert.equal(host.querySelectorAll('strong').length, 1);
+  assert.equal(refs(host)[0].getAttribute('title'), null); assert.equal(host.querySelectorAll('strong').length, 1);
 });

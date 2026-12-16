@@ -149,7 +149,7 @@ test('1157 Add child checks current write authority rather than the old button s
 
 test('1157 deepest and read-only cards cannot add while read-only Copy remains available',async t=>{
   copying(t);const {p}=await fixture(t,'###### Deepest\n\nWords\n');
-  const button=control(p,'add');assert.equal(button.disabled,true);assert.match(button.title,/deepest/);
+  const button=control(p,'add');assert.equal(button.disabled,true);assert.match(button.getAttribute('aria-label'),/deepest/);
   let opens=0;p.open=()=>{opens++;};assert.equal(p.addChildCard(p.cardRef(0)),false);
   p.readOnly=true;p.paint();assert.equal(control(p,'add').disabled,true);
   const copy=control(p,'copy');assert.notEqual(copy.disabled,true);await copy.onclick(event());
