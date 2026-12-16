@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
-import { arrangeStacks, stackState, setLevel, headClick, reveal, regroupDossierAfterReply } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, setLevel, headClick, reveal, regroupDossierAfterReply, repaintStackReading } from '../web/reply-stacks.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 
 const query = Element.prototype.querySelectorAll;
@@ -71,6 +71,23 @@ function folded(f) {
   assert.equal(f.head().querySelector('.message-folded').children[1].textContent, 'Exact first line 1');
   assert.equal(f.menu().label, 'Unfold');
 }
+
+test('1230 a resident switch rebuilds a dossier when a loaded outside row has just joined it', () => {
+  for (const joining of [false, true]) {
+    const f = fixture({ count: 3 });
+    f.messages.get('m2').reply_to = null;
+    f.messages.get('m3').reply_to = null;
+    f.draw();
+    f.state.singleDossierRoot = 'm1';
+    f.section().hasAttribute = name => f.section().getAttribute(name) !== null;
+    f.section().setAttribute('data-center-dossier', '');
+    if (joining) f.messages.get('m3').reply_to = 'm2';
+
+    const reused = repaintStackReading(f.list, ['m2'], f.messages, { center: 'm2' });
+    assert.equal(reused, !joining);
+    assert.equal(f.state.singleDossierRoot, joining ? 'm1' : 'm2');
+  }
+});
 
 test('556 one context row per parent, with a time link on later nonadjacent replies', () => {
   const f = fixture({ count: 5 }), landed = [];
