@@ -32,7 +32,8 @@ await mkdir(output, { recursive: true });
 const note = await control({ method: 'wiki_frame_setup', notes: true, notes_suffix: '\n\n## Code example\n' + body });
 const { origin } = await control({ method: 'ready' });
 const fixtures = {};
-for (const [name, words] of Object.entries({ plain: body, designed: body, own: ticket })) {
+const clippedFence = fence + '\n' + 'Unfinished excerpt. '.repeat(160) + '\n' + fence;
+for (const [name, words] of Object.entries({ plain: body, designed: body, own: ticket, clipped: clippedFence })) {
   const topic = 'code-copy-' + name;
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: topic }] });
   const sent = await control({ method: 'agent_message', topic_id: topic, operation_id: topic, join: name !== 'own',
@@ -52,9 +53,12 @@ const textPoint = code => code.evaluate(element => {
   return { x: first.left - box.left + Math.min(12, first.width / 2), y: first.top - box.top + first.height / 2 };
 });
 
-async function copy(p, locator, expected, options, phone = p.phone) {
+async function copy(p, locator, expected, options, keyboard = false) {
   const before = await p.evaluate(() => window.writes.length);
-  await gesture(locator, phone, options);
+  if (keyboard) {
+    await locator.focus();
+    await p.keyboard.press('Enter');
+  } else await gesture(locator, p.phone, options);
   await p.waitForFunction(n => window.writes.length === n + 1, before);
   const last = await p.evaluate(() => window.writes.at(-1));
   assert.deepEqual(last, { text: expected, activation: true });
@@ -81,6 +85,10 @@ async function open(context, route) {
   page.on('pageerror', failure => page.errors.push(failure.message));
   await page.route('**/api/view', async route => {
     const query = route.request().postDataJSON();
+    // Keep the server's excerpt on screen while the expanded source is unavailable.
+    if (query.name === 'source' && query.args?.source_ref?.id === fixtures.clipped.id) {
+      return route.fulfill({ status: 503, json: { error: { code: 'BUSY', message: 'Fixture source is still loading.' } } });
+    }
     if (!['topic_opening', 'topic_dossiers', 'topic_messages', 'source'].includes(query.name)) return route.continue();
     const { id, topic } = fixtures.designed;
     if (query.args?.topic_id !== topic && query.args?.source_ref?.id !== id) return route.continue();
@@ -151,11 +159,13 @@ async function verifyReadOnly(p, host, name) {
   await verifyFences(p, host);
 }
 
-async function verifyEditing(p, host, words, field, body) {
+async function verifyEditing(p, host, words, field, body, screenshot) {
   const code = chip(host, words);
   const button = await copyControl(p, code, '.inline-code-copy');
   await copy(p, button, words);
+  if (!p.phone) await copy(p, button, words, undefined, true);
   assert.equal(await field.isVisible(), false, 'the button leaves editing closed');
+  if (screenshot) await p.screenshot({ path: join(output, screenshot + '.png') });
   await gesture(code, p.phone, { position: await textPoint(code) });
   await field.waitFor();
   const value = await field.inputValue();
@@ -198,7 +208,7 @@ try {
       const own = fixtures.own, message = await open(context, '/?topic=' + own.topic);
       const ownCard = cardOf(message, own), edit = message.locator('.message-edit-in-card textarea');
       await verifyFences(message, ownCard, ['blocks', 'blocks']);
-      await verifyEditing(message, ownCard, 'those cases', edit, ticket);
+      await verifyEditing(message, ownCard, 'those cases', edit, ticket, name + '-own');
       if (width === 390 && look === 'paper') {
         await edit.fill(ticket.replace('those cases', 'fresh code'));
         await ownCard.getByRole('button', { name: 'Save the edit' }).click();
@@ -220,12 +230,18 @@ try {
       await wiki.getByRole('tab', { name: /^Knowledge/ }).click();
       await wiki.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
       const frame = wiki.locator('.wiki-page-frame');
-      await frame.getByRole('link', { name: note.project_name + ' New ✓ done' }).click();
+      await frame.getByRole('link', { name: note.project_name }).click();
       await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
       const notes = frame.locator('.wiki-notes-editor');
       await verifyEditing(wiki, notes, script, notes.locator('.deck-editor'));
       assert.deepEqual(wiki.errors, []);
       await wiki.close();
+      const clipped = fixtures.clipped, excerpt = await open(context, '/?topic=' + clipped.topic);
+      const cue = cardOf(excerpt, clipped).locator('.fence-copy-unavailable');
+      assert.equal(await cue.getAttribute('aria-label'), 'Open message to copy');
+      assert.equal(await excerpt.locator('.fence-copy[data-message="' + clipped.id + '"]').count(), 0);
+      assert.deepEqual(excerpt.errors, []);
+      await excerpt.close();
       results.push({ width, look, passed: true });
       console.log(engine, name, 'passed');
     } catch (error) {
