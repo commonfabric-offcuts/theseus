@@ -31,7 +31,7 @@ function app({loaded=false, readerOpen=false}={}) {
   if(loaded) views.messages.set('root',item);
   const presentation=readerOpen?{source:'existing',writing:'exact unsaved words'}:null;
   const registry={disposed:false,generation:0,current:presentation,cleanup:{foreground:()=>({read:job=>job({readClass:'foreground'}),release:()=>calls.push(['release'])})}};
-  const scope={desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,isKnowledgeRoute,topicLinkNeedsLookup,resolveTopicLink,
+  const scope={singleDossier:null,desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,isKnowledgeRoute,topicLinkNeedsLookup,resolveTopicLink,
     registry,topic:{id:'t',workspace_id:'w1'},views,topicUnavailable:false,listAccessEpoch:0,retired:null,landingSerial:0,windowReadSerial:0,windowTargets:new Set(),
     linkOwnerScope:null,pageHereOutcome:null, messageWindows:null, topicKnowledgeHost:null,
     messageEntries:{get:id=>views.messages.has(id)&&id===card.dataset.id?card:undefined},

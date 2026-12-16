@@ -19,7 +19,7 @@ const refusal=code=>Object.assign(Error('Read refused'),{details:{error:{code}}}
 function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},opening=null}={}) {
   const calls=[], notices=[], writing={body:'Exact unsaved writing',selection:[3,8]}, opener={isConnected:true};
   const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,isKnowledgeRoute,TopicOpeningTiming,bindingOf,movesInPlace,openingTopic,
-    landingSerial:0,retired:false,reader:null,topicKnowledgeHost:null,topic:{id:'t-current',workspace_id:'w1'},views:{},
+    landingSerial:0,singleDossier:null,retired:false,reader:null,topicKnowledgeHost:null,topic:{id:'t-current',workspace_id:'w1'},views:{},
     bootstrap:{instance_id:'i'},linkOwnerScope:null,pageHereOutcome:null,
     api:{view:async(name,args,options)=>{calls.push(['read',name,args,options]);return read(name,args);}},
     topicNavigation:{serial:0,current:opening?{kind:'topic',id:'t-current'}:null,cancelPending(){this.serial++;},
