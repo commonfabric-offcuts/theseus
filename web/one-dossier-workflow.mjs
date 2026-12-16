@@ -166,10 +166,6 @@ export class OneDossierWorkflow {
           await previewing;
           if (this.centered(preview)) {
             if (undoRequested && stillPreviewing()) pendingUndo?.();
-            else {
-              const win = view.section?.()?.ownerDocument?.defaultView;
-              afterPaint(win, () => () => { if (this.centered(preview)) this.changed(); });
-            }
             return true;
           }
         }
@@ -194,7 +190,14 @@ export class OneDossierWorkflow {
       const followUp = this.followUp;
       this.pending = false;
       this.followUp = this.pendingPreview = null;
-      if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) void this.putAway(followUp);
+      if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {
+        void this.putAway(followUp);
+      } else if (preview && this.centered(preview)) {
+        // A Dock update may have come in during the preview. Resume reads
+        // even if the clear was refused and the reader stayed here.
+        const win = view.section?.()?.ownerDocument?.defaultView;
+        afterPaint(win, () => () => { if (this.centered(preview)) this.changed(); });
+      }
     }
   }
 

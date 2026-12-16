@@ -13,6 +13,7 @@ import { ArchiveTrash } from './archive-trash.mjs';
 import { DossierTagPanel, noTagMatches, tagPanelRows } from './dossier-tag-panel.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { flashKeptRow, phoneRailSelection } from './dossier-selection.mjs';
+import { scrollPadding } from './reveal.mjs';
 
 const VIEW_KEY = 'theseus-archive-view', AUTO_LIST = 18;
 // Grid: four replicas; List: three rows, each a dot and a line, as the rail's topics.
@@ -27,7 +28,31 @@ const SHEETS = 3;
 // Where the page lays a node out, or null for a node it does not draw (a replica on a rail not shown, a dossier hidden).
 const box = node => node?.isConnected && node.getClientRects().length ? node.getBoundingClientRect() : null;
 // A copy of a dossier to fly: no ids of its own, so nothing on the page is found twice while it flies.
-const copyOf = node => { const copy = node.cloneNode(true); copy.removeAttribute?.('id'); for (const each of copy.querySelectorAll?.('[id]') ?? []) each.removeAttribute('id'); return copy; };
+const copyOf = (node, deep = true) => { const copy = node.cloneNode(deep); copy.removeAttribute?.('id'); for (const each of copy.querySelectorAll?.('[id]') ?? []) each.removeAttribute('id'); return copy; };
+
+function copyDossierViewport(section, top, bottom) {
+  const content = copyOf(section, false);
+  for (const child of section.children) {
+    if (!child.classList.contains('stack-replies')) {
+      content.append(copyOf(child));
+      continue;
+    }
+    const frame = child.getBoundingClientRect();
+    const replies = copyOf(child, false);
+    replies.style.height = `${frame.height}px`;
+    for (const reply of child.children) {
+      const rect = reply.getBoundingClientRect();
+      if (!rect.height || rect.bottom <= top || rect.top >= bottom) continue;
+      const copy = copyOf(reply);
+      Object.assign(copy.style, { position: 'absolute', boxSizing: 'border-box', margin: '0',
+        left: `${rect.left - frame.left}px`, top: `${rect.top - frame.top}px`,
+        width: `${rect.width}px`, height: `${rect.height}px` });
+      replies.append(copy);
+    }
+    content.append(replies);
+  }
+  return content;
+}
 
 function archivedRow(item, topicId) {
   const id = item.message_id;
@@ -597,16 +622,24 @@ export class ArchiveShelf {
       const view = this.doc.defaultView;
       if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
           !rect.width || rect.bottom <= 0 || rect.top >= view.innerHeight) return null;
-      if (viewport && (rect.top < 0 || rect.bottom > view.innerHeight)) {
-        // Fly what's visible. A long dossier should not ask the compositor
-        // to scale a surface extending many screens past the viewport.
-        const top = Math.max(0, rect.top), bottom = Math.min(view.innerHeight, rect.bottom);
-        const ghost = element(this.doc, 'div', 'shelf-viewport-ghost'), content = copyOf(section);
-        ghost.style.contain = 'layout paint';
-        Object.assign(content.style, { position: 'absolute', left: '0', top: `${rect.top - top}px`,
-          width: `${rect.width}px`, margin: '0' });
-        ghost.append(content);
-        return { rect: { left: rect.left, top, width: rect.width, height: bottom - top }, ghost, content };
+      if (viewport) {
+        const visual = view.visualViewport;
+        const viewTop = visual?.offsetTop ?? 0, viewLeft = visual?.offsetLeft ?? 0;
+        const style = view.getComputedStyle(this.doc.documentElement);
+        const top = Math.max(viewTop + scrollPadding(style, 'Top'), rect.top);
+        const bottom = Math.min(viewTop + (visual?.height ?? view.innerHeight), rect.bottom);
+        const left = Math.max(viewLeft, rect.left), right = Math.min(viewLeft + (visual?.width ?? view.innerWidth), rect.right);
+        if (bottom <= top || right <= left) return null;
+        if (top !== rect.top || bottom !== rect.bottom || left !== rect.left || right !== rect.right) {
+          // Keep the visible cards at their original offsets without asking
+          // the compositor to lay out every reply above and below them.
+          const ghost = element(this.doc, 'div', 'shelf-viewport-ghost'), content = copyDossierViewport(section, top, bottom);
+          ghost.style.contain = 'layout paint';
+          Object.assign(content.style, { position: 'absolute', left: `${rect.left - left}px`, top: `${rect.top - top}px`,
+            width: `${rect.width}px`, height: `${rect.height}px`, margin: '0' });
+          ghost.append(content);
+          return { rect: { left, top, width: right - left, height: bottom - top }, ghost, content };
+        }
       }
     } else if (!this.beside()) return null;
     return { rect, ghost: copyOf(section) };

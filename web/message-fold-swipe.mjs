@@ -17,10 +17,6 @@ function sideways(target, surface) {
 // it on the document while leaving scrolling on other surfaces to the browser.
 const bursts = new WeakMap();
 const watching = new WeakSet();
-export function isWheelMomentum(doc, event) {
-  const burst = bursts.get(doc);
-  return Boolean(burst?.done && event.timeStamp - burst.last < GAP);
-}
 function observeConsumedWheel(event) {
   const doc = event.currentTarget, burst = bursts.get(doc);
   if (!burst?.done) return;

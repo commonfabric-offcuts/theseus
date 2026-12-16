@@ -119,12 +119,14 @@ test('a resident next dossier opens before Core answers and waits to apply Undo'
 
 test('a refused clear restores the prior center unless a later gesture owns the reading place', async () => {
   for (const laterGesture of [false, true]) {
-    const saving = Promise.withResolvers(), errors = [];
+    const saving = Promise.withResolvers(), errors = [], preloaded = [];
     const queue = new OneDossierQueue();
     const first = row('first', { questions: 1 }), next = row('next', { unread: 1 });
+    const rows = [first, next];
     const view = {
-      enabled: true, root: 'first', rows: () => [first, next], lastMessage: () => 'last-shown',
+      enabled: true, root: 'first', rows: () => rows, lastMessage: () => 'last-shown',
       open(root) { this.root = root; },
+      preload: root => preloaded.push(root),
     };
     let readingGesture = false, discarded = false;
     const undo = Object.assign(assert.fail.bind(assert), { discard() { discarded = true; } });
@@ -137,11 +139,15 @@ test('a refused clear restores the prior center unless a later gesture owns the 
     assert.equal(view.root, 'next');
     const refused = Error('Core refused the clear.');
     readingGesture = laterGesture;
+    rows.unshift(row('arrived', { questions: 1 }));
+    flow.changed();
+    assert.deepEqual(preloaded, []);
     saving.reject(refused);
     assert.equal(await moving, false);
     assert.deepEqual(errors, [refused]);
     assert.equal(discarded, true);
     assert.equal(view.root, laterGesture ? 'next' : 'first');
+    assert.deepEqual(preloaded, laterGesture ? ['arrived'] : []);
     assert.equal(queue.choose('here', [first, next]).next, first);
   }
 });

@@ -2,7 +2,6 @@ import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoot
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { afterPaint } from './after-paint.mjs';
-import { isWheelMomentum } from './message-fold-swipe.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
@@ -2305,8 +2304,9 @@ for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
     readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++;
     if (kind !== 'wheel') {
       if (!(kind === 'keydown' && event.repeat && event.metaKey && event.key === 'ArrowRight')) dossierIntent++;
-    } else if (!isWheelMomentum(document, event) && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-      // The swipe's momentum belongs to the gesture that already committed.
+    } else if (!event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      // A vertical wheel can move the reading place even while the
+      // preceding swipe's horizontal momentum is still being consumed.
       queueMicrotask(() => { if (!event.defaultPrevented) dossierIntent++; });
     }
   }, { capture: true, passive: true });
