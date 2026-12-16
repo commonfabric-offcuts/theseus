@@ -132,12 +132,10 @@ def record_mention(db, topic_id, message_id, author, recipients, now, *, db_path
 def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, db_path, instance_id):
     eligible = [recipient for recipient in recipients if recipient != author and enabled_recipient(db, recipient)]
     if eligible:
-        # Stage entry can re-notify an existing Ask. Use the message author,
-        # who may differ from the actor opening that stage.
-        source = db.execute("SELECT t.workspace_id,m.author_id FROM messages m JOIN topics t ON t.id=m.topic_id "
-                            "WHERE m.id=?", (message_id,)).fetchone()
-        eligible = [reader for reader in eligible
-                    if Routes(db, reader).shows(source[0], source[1], kind == "ask")]
+        # Re-notifications and generated waits use the original Ask's deliveries.
+        ask = message_id if kind == "ask" else None
+        workspace = db.execute("SELECT workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()[0]
+        eligible = [reader for reader in eligible if Routes(db, reader).shows(workspace, ask)]
     if eligible:
         for recipient in _configured_senders(db_path, instance_id, eligible):
             _record(db, kind, topic_id, message_id, author, recipient, now)
@@ -305,7 +303,7 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
     visible = [
         dict(json.loads(row["notice"]), topic_id=row["topic_id"], author_id=row["author_id"],
              author_name=row["author_name"], body=row["current_body"])
-        for row in rows if routes.shows(row["workspace_id"], row["author_id"], row["intent"] == "ask")
+        for row in rows if routes.shows(row["workspace_id"], row["id"] if row["intent"] == "ask" else None)
         and is_actionable(
             {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}, row)
     ]

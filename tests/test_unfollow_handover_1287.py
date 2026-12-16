@@ -129,6 +129,101 @@ class UnfollowHandover(ReaderCase):
         self.assertEqual(self.view("for_you")["count"], 1)
         self.assertEqual(self.view("workspace_counts", workspace_ids=["w1"])["items"][0]["uncovered_waiting"], 1)
 
+    def member(self, agent, present):
+        version = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        self.committed(self.command("workspace.member_set", {"actor_id": agent, "present": present},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+
+    def test_losing_the_stand_in_restores_new_and_handed_over_questions(self):
+        old = self.post()
+        self.committed(self.set_choice(0, stand_in="agent-b"))
+        new = self.post()
+        self.assertEqual(self.pending("agent-b"), [old, new])
+        self.assertFalse({old, new}.intersection(self.pending("agent-a")))
+        self.assertEqual(self.view("attention")["addressed"], 0)
+        self.assertEqual(self.view("for_you")["count"], 0)
+        self.member("agent-b", False)
+        self.assertEqual(self.pending("agent-b"), [])
+        self.assertEqual(self.preview()["waiting_count"], 2)
+        self.assertEqual(self.preview()["coordinator_id"], "agent-a")
+        # Future Asks have a coordinator delivery. Neither earlier Ask does.
+        later = self.post()
+        self.assertIn(later, self.pending("agent-a"))
+        for present in (False, True):
+            if present:
+                self.member("agent-b", True)
+            with self.subTest(stand_in_back_on_team=present):
+                attention = self.view("attention", workspace_id="w1")
+                self.assertEqual((attention["unread"], attention["addressed"], attention["waiting_on_me"]), (2, 2, 1))
+                self.assertEqual([item["message_id"] for item in attention["latest_addressed"]], [new, old])
+                self.assertEqual(self.view("for_you")["count"], 2)
+                self.assertEqual(self.view("workspaces")["items"][0]["uncovered_waiting"], 2)
+                self.assertEqual(self.view("workspace_counts", workspace_ids=["w1"])["items"][0]["uncovered_waiting"], 2)
+        self.committed(self.set_choice(1, stand_in="agent-a"))
+        for ask in (old, new, later):
+            self.assertEqual(self.pending("agent-a").count(ask), 1)
+        self.assertEqual(self.view("attention")["addressed"], 0)
+        self.assertEqual(self.view("for_you")["count"], 0)
+
+    def test_an_acknowledged_current_delivery_still_covers_its_open_ask(self):
+        self.committed(self.set_choice(0, stand_in="agent-b"))
+        ask = self.post()
+        delivery = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (ask,))[0][0]
+        self.committed(self.command("delivery.ack", target={"delivery_id": delivery}, actor="agent-b"))
+        self.assertEqual(self.preview()["waiting_count"], 1)
+        self.assertEqual(self.view("attention")["waiting_on_me"], 0)
+        self.assertEqual(self.view("for_you")["count"], 0)
+        self.assertEqual(self.view("workspaces")["items"][0]["uncovered_waiting"], 0)
+
+    def test_moving_an_ask_out_of_an_agents_subscription_cannot_hide_it(self):
+        self.committed(self.command("dossier_wake.set", {"enabled": False}, {"workspace_id": "w1"}))
+        self.committed(self.set_choice(0))
+        ask = self.post()
+        self.assertIn(ask, self.pending("agent-a"))
+        self.assertEqual(self.view("for_you")["count"], 0)
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "destination", "title": "Destination",
+            "participants": [], "body": "", "attachments": [],
+        }, {"opening_id": "move-opening"}, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target={"opening_id": "move-opening"},
+                                    expected={"opening_revision": 1}))
+        self.committed(self.command("stack.move", {"topic_id": "destination"},
+                                    {"message_id": ask}, {"source_topic_id": "t1", "move_revision": 0}))
+        self.assertNotIn(ask, self.pending("agent-a"))
+        self.assertEqual(self.preview()["waiting_count"], 1)
+        self.assertEqual(self.view("for_you")["count"], 1)
+        self.assertEqual(self.view("attention")["latest_addressed"][0]["message_id"], ask)
+
+        # Returning to the original subscription cannot turn the canceled
+        # copy into a real acknowledgment.
+        self.committed(self.command("stack.move", {"topic_id": "t1"}, {"message_id": ask},
+                                    {"source_topic_id": "destination", "move_revision": 1}))
+        self.assertNotIn(ask, self.pending("agent-a"))
+        self.assertEqual(self.view("for_you")["count"], 1)
+        self.assertEqual(self.view("attention")["latest_addressed"][0]["message_id"], ask)
+
+    def test_omitting_the_directly_addressed_coordinator_keeps_the_readers_ask_visible(self):
+        self.committed(self.set_choice(0))
+        ask = self.post(recipients=("owner", "agent-a"))
+        self.assertIn(ask, self.pending("agent-a"))
+        self.assertEqual(self.view("for_you")["count"], 0)
+        self.committed(self.command("stack.move", {"new_topic": {"title": "Trip", "followers": []}},
+                                    {"message_id": ask}, {"source_topic_id": "t1", "move_revision": 0}))
+        self.assertNotIn(ask, self.pending("agent-a"))
+        self.assertEqual(self.preview()["waiting_count"], 1)
+        self.assertEqual(self.view("for_you")["count"], 1)
+        self.assertEqual(self.view("attention")["latest_addressed"][0]["message_id"], ask)
+
+    def test_newly_eligible_coordinator_does_not_hide_an_undelivered_ask(self):
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+        self.committed(self.set_choice(0))
+        ask = self.post()
+        self.assertEqual(self.view("for_you")["count"], 1)
+        self.sql("UPDATE actors SET enabled=1 WHERE id='agent-a'")
+        self.assertNotIn(ask, self.pending("agent-a"))
+        self.assertEqual(self.view("for_you")["count"], 1)
+        self.assertEqual(self.view("attention")["latest_addressed"][0]["message_id"], ask)
+
     def test_signal_rechecks_old_notices_and_keeps_only_uncovered_asks(self):
         with patch.object(owner_signal, "_configured_senders", return_value={"owner": True}):
             old = self.post()

@@ -53,6 +53,21 @@ def _target(targets, author):
     return next((agent for agent in targets if agent != author), None)
 
 
+# A team change can cancel a delivery, or make someone eligible who never
+# received an earlier Ask. Check the actual original delivery, including a
+# completed acknowledgment. A correction or a canceled group cannot cover it.
+# Moving a dossier can also settle a subscription left in its old topic.
+# Direct groups, unlike subscription and dossier groups, span topics.
+# Both the bulk wait query and single-source reads bind the same two agents.
+COVERED_ASK = (
+    "EXISTS (SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery "
+    "CROSS JOIN delivery_groups g ON g.id=d.group_id "
+    "WHERE d.message_id=m.id AND d.recipient_id IN (:stand_in,:fallback) AND d.recipient_id<>m.author_id "
+    "AND d.answer_id IS NULL AND d.revision=1 AND g.active=1 "
+    "AND (g.kind='direct' OR g.topic_id=m.topic_id) "
+    "AND d.state IN ('pending','held','acknowledged'))")
+
+
 class Routes:
     """One snapshot of a reader's unfollows. Resolve only outcomes this read visits."""
 
@@ -63,18 +78,27 @@ class Routes:
         self.choices = saved.get("stand_ins", {})
         self._targets = {}
 
-    def targets(self, workspace):
+    def coverage(self, workspace):
         if workspace not in self._targets:
-            self._targets[workspace] = _targets(self.db, workspace, self.actor, self.choices.get(workspace))
+            agents = _targets(self.db, workspace, self.actor, self.choices.get(workspace))
+            self._targets[workspace] = ({"stand_in": agents[0], "fallback": agents[1] if len(agents) > 1 else None}
+                                        if agents else {})
         return self._targets[workspace]
 
-    def shows(self, workspace, author, ask):
-        return workspace not in self.quiet or bool(ask and _target(self.targets(workspace), author) is None)
+    def shows(self, workspace, ask_id):
+        if workspace not in self.quiet:
+            return True
+        if not ask_id:
+            return False
+        agents = self.coverage(workspace)
+        return not agents or not self.db.execute(
+            "SELECT 1 FROM messages m WHERE m.id=:ask AND " + COVERED_ASK,
+            dict(agents, ask=ask_id)).fetchone()
 
     def entries(self, workspace, authors):
-        for author, sources in authors.items():
+        for sources in authors.values():
             for entry in sources.values():
-                if self.shows(workspace, author, entry[1].get("ask_id")):
+                if self.shows(workspace, entry[1].get("ask_id")):
                     yield entry
 
 
@@ -112,20 +136,18 @@ class Unfollow:
             "CROSS JOIN messages m ON m.id=q.ask_message_id WHERE q.actor_id=? AND q.archived=0 "
             "AND t.archived=0 AND t.replaced_by IS NULL AND t.workspace_id IN (SELECT value FROM json_each(?))",
             (actor, _json(sorted(workspaces))))
-        for topic in topics:
-            author = None
-            if uncovered is not None:
-                targets = uncovered.targets(topic["workspace_id"])
-                # Only a sole candidate's own questions can be uncovered.
-                if len(targets) > 1:
-                    continue
-                if targets:
-                    author = targets[0]
-            # Ordinary topics can have an older held decision. Conversations keep the earliest wait.
-            after = topic["first_seq"] - 1 if topic["kind"] == "conversation" else 0
-            for ask in self._iter_waiting_asks(db, topic, actor, after=after, author=author, skip_settled=True):
-                if ask["private_to"] is None:
-                    yield topic["workspace_id"], ask
+        # Ordinary topics may have older decisions. Share their record lookups
+        # across these questions without shortening the waiting history.
+        from .outcome_asks import record_asks_read
+        with record_asks_read(db):
+            for topic in topics:
+                agents = uncovered.coverage(topic["workspace_id"]) if uncovered is not None else None
+                # Conversations keep the earliest wait.
+                after = topic["first_seq"] - 1 if topic["kind"] == "conversation" else 0
+                for ask in self._iter_waiting_asks(db, topic, actor, after=after, skip_settled=True,
+                                                   uncovered_by=agents):
+                    if ask["private_to"] is None:
+                        yield topic["workspace_id"], ask
 
     def _view_unfollow_preview(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

@@ -74,10 +74,14 @@ enabled agent on the outcome team other than the author. Whispers stay
 private. The original addressees still decide when the question is answered.
 
 Unfollow suppresses global attention, For you and Signal for that outcome.
-An open Ask with no eligible recipient stays visible to the reader. Each
-unfollowed row in `workspaces` and `workspace_counts` includes
-`uncovered_waiting`, the current count of actionable dossiers with such
-questions. The rail uses it only for the waiting total. Direct reads retain
+An open Ask stays visible to the reader until a currently eligible agent
+has a delivery of that question. An acknowledged delivery counts, but a
+canceled group or a copy dropped by a dossier move does not. If a stand-in
+leaves before reading an Ask and the coordinator never received it, the
+reader sees it again. New messages still go to the eligible coordinator.
+Each unfollowed row in `workspaces` and `workspace_counts` includes
+`uncovered_waiting`, the count of actionable dossiers with such questions.
+The rail uses it only for the waiting total. Direct reads retain
 the usual marks and waits. Follow restores the global counts immediately.
 
 ## The topic page

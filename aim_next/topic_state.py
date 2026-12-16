@@ -398,7 +398,7 @@ class TopicState:
         return newly
 
     def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None,
-                           skip_settled=False, with_revision=False, authors=None, before_ms=None):
+                           skip_settled=False, with_revision=False, authors=None, before_ms=None, uncovered_by=None):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -416,6 +416,9 @@ class TopicState:
             if is_conversation(topic):
                 settled += (" AND EXISTS (SELECT 1 FROM conversation_waits q "
                             "WHERE q.ask_id=m.id AND q.actor_id=:actor)")
+        if uncovered_by:
+            from .unfollow import COVERED_ASK
+            settled += " AND NOT " + COVERED_ASK
         outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
                    if authors is not None else "JOIN workspaces w")
         rows = db.execute(
@@ -430,7 +433,7 @@ class TopicState:
             + (" AND m.sent_ms<:before_ms" if before_ms is not None else "")
             + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "after": after, "author": author,
                                   "before_ms": before_ms,
-                                  "authors": _json(authors)})
+                                  "authors": _json(authors), **(uncovered_by or {})})
         for row in rows:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):
                 yield row

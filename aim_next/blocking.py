@@ -190,7 +190,7 @@ class Blocking:
         visibility = VisibleWaitDossiers(db, actor)
         found = []
         for row in sorted(rows, key=lambda row: order(row["kind"], row)):
-            if routes is not None and not routes.shows(row["workspace_id"], row["author_id"], True):
+            if routes is not None and not routes.shows(row["workspace_id"], row["id"]):
                 continue
             topic = {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}
             if not self._ask_waits(db, topic, row, actor) or not visibility.includes(row["topic_id"], row["id"]):

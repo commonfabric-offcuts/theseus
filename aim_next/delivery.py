@@ -454,7 +454,7 @@ class Delivery:
             '(SELECT 1 FROM workspace_members WHERE workspace_id=w.id AND actor_id=?))',
             (row['message_id'], row['recipient_id'], row['recipient_id'])).fetchone() is not None
 
-    def _cancel_retirement_copy(self, db, row):
+    def _cancel_delivery_copy(self, db, row):
         if row['state'] == 'pending' and row['active']:
             self._acknowledge(db, row['recipient_id'], row)
         db.execute("UPDATE deliveries SET state='cancelled' WHERE id=?", (row['id'],))

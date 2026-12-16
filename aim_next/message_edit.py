@@ -1184,7 +1184,7 @@ class MessageEdit:
         lowest, released = {}, 0
         for row in rows:
             if not self._retirement_copy_readable(db, row):
-                self._cancel_retirement_copy(db, row)
+                self._cancel_delivery_copy(db, row)
                 continue
             released += 1
             db.execute("UPDATE deliveries SET state='pending' WHERE id=?", (row["id"],))
@@ -1253,6 +1253,6 @@ class MessageEdit:
                             "AND d.state IN ('pending','held') AND g.active=1", (actor,)).fetchall()
         for row in copies:
             if not self._retirement_copy_readable(db, row):
-                self._cancel_retirement_copy(db, row)
+                self._cancel_delivery_copy(db, row)
                 settled += 1
         return settled
