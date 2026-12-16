@@ -160,12 +160,15 @@ right rail's Now. Pages that keep the side rail they had (the
 outcome's own page, its pipeline) list every topic, since they have no right
 rail.
 
-- **Unfollow.** In an outcome’s page or rail menu, Unfollow turns off its
-  global New and waiting counts, including direct questions. Its rail row
-  says Unfollowed in place of activity badges. Its topics and dossiers still
-  show their own unread messages and waits when opened. Follow restores the
-  counts. This personal setting follows the reader across devices and leaves
-  Dim choices alone.
+- **Unfollow.** In the outcome’s page or rail menu, choose Unfollow… and
+  pick an agent to take your questions, including any already waiting.
+  The picker starts with the last agent you chose if they’re on this team,
+  then tries the coordinator. The rail shows Unfollowed and the agent’s name
+  in place of activity badges. Change who gets questions… lets you switch
+  agents. The outcome leaves New, but questions nobody can take still reach
+  you. Open the outcome to see its topics’ unread messages and waits.
+  Follow restores the global counts. These choices sync across your devices
+  and leave Dim alone.
 - **Counts.** A folded, followed outcome counts everything new inside it, and what was
   sent to the reader by name. An expanded outcome has no outcome-level unread
   badge, visually or in its accessible name (1164). Each topic under it shows

@@ -47,7 +47,22 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-name-line{display:flex;align-items:center;min-width:0;font-weight:600}
 .ol-name-line>.outcome-light{flex:none}
 .ol-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ol-unfollowed{flex:none;margin-inline-start:.45rem;color:var(--muted);font-size:.72rem;font-weight:500}
+.ol-row>.ol-name:has(>.ol-unfollowed:not([hidden])){display:block;padding-block:.2rem}
+.ol-unfollowed:not([hidden]){display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:.74rem;font-weight:500}
+dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:auto;max-height:calc(100dvh - 2rem);padding:1.15rem;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.question-handover h2{font-size:1.1rem;margin:0 0 1rem}
+.question-handover p{margin:0 0 .5rem;line-height:1.45}
+.question-handover details{background:var(--paper);border:1px solid var(--line);border-radius:.55rem}
+.question-handover summary,.question-handover [role=group] button{display:flex;align-items:center;min-height:2.75rem;white-space:normal;text-align:start;padding:.55rem .75rem;cursor:pointer;overflow-wrap:anywhere}
+.question-handover summary::-webkit-details-marker{display:none}
+.question-handover summary::after{content:"▾";margin-inline-start:auto;padding-inline-start:.5rem}
+.question-handover summary:focus-visible{outline:2px solid var(--focus);border-radius:.5rem}
+.question-handover [role=group]{max-height:38dvh;overflow:auto;padding:.25rem;border-top:1px solid var(--line)}
+.question-handover [role=group] button{width:100%;border:none;background:transparent}
+.question-handover [role=group] button:is([aria-pressed=true],:hover){background:var(--row-current)}
+.question-handover [role=status]{margin-top:.8rem;color:var(--muted);font-size:.9rem}
+.question-handover [role=status]:empty{display:none}
+.question-handover footer{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1.15rem}
 .ol-outcome-unread{flex:none;margin-inline-start:.25rem}
 .ol-name-line .topic-state{font-weight:500}
 .ol-outcome[data-fresh]:not([data-open])>.ol-row .ol-title,.ol-name:has(.unread-count) .ol-title{font-weight:700}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutcomeFollowing } from '../web/outcome-following.mjs';
+import { questionHandover, waitingQuestions } from '../web/question-handover.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
 import { totals, elsewhere, shownUnder, OutlineRail } from '../web/outline-rail.mjs';
@@ -34,10 +35,41 @@ test('the same menu offers an explicit action for owners and other readers regar
     const keys = [];
     const actions = outcomeMenuItems({ id: 'a', owner_id, end: { state: 'archived' } },
       { actor: 'reader', dimmed, unfollowed, act: key => keys.push(key) });
-    actions.find(a => a.label === (unfollowed ? 'Follow' : 'Unfollow')).act();
+    actions.find(a => a.label === (unfollowed ? 'Follow' : 'Unfollow…')).act();
+    assert.equal(actions.some(a => a.label === 'Change who gets questions…'), unfollowed);
     actions.find(a => a.label === (dimmed ? 'Undim' : 'Dim')).act();
     assert.deepEqual(keys, [unfollowed ? 'follow' : 'unfollow', 'dim']);
   }
+});
+
+test('the preview prefers the current stand-in, last choice on the team, then coordinator', () => {
+  const preview = { instance_id: 'local', workspace_id: 'a', waiting_count: 3, unfollow_revision: 4,
+    agents: [{ id: 'c', name: 'Coordinator' }, { id: 'd', name: 'D'.repeat(300) }, { id: 'e', name: 'Eve' }],
+    coordinator_id: 'c', last_stand_in: 'd', stand_in: 'e' };
+  const show = patch => questionHandover({ ...preview, ...patch }, 'local', 'a');
+  assert.equal(show().selected, 'e');
+  assert.equal(show({ stand_in: null }).selected, 'd');
+  assert.equal(show({ stand_in: 'gone', last_stand_in: 'gone' }).selected, 'c');
+  assert.equal(show({ agents: [preview.agents[0]] }).selected, 'c');
+  assert.equal(show({ agents: [] }).selected, undefined);
+  assert.equal(show().choices[1].name.length, 300);
+  assert.throws(() => show({ workspace_id: 'b' }));
+  assert.throws(() => show({ waiting_count: -1 }));
+  assert.equal(waitingQuestions(3, 'Eve'), '3 questions already wait on you here. Eve will see them.');
+  assert.equal(waitingQuestions(1, 'Eve'), '1 question already waits on you here. Eve will see it.');
+  assert.equal(waitingQuestions(0, 'Eve'), '');
+});
+
+test('changing who gets questions is a separate fenced write, and Follow omits the agent', async () => {
+  const writes = [];
+  const { rail } = fixture(async request => { writes.push(request); return { status: 'committed' }; });
+  rail.following.accept({ ...snapshot(5, 'b'), stand_ins: { b: 'c', stale: 'd' } }, 'local');
+  assert.deepEqual([...rail.following.standIns], [['b', 'c']]);
+  const set = OutlineRail.prototype.setUnfollowed.bind(rail);
+  await set('b', true, 'c');
+  await set('b', true, 'd');
+  await set('b', false);
+  assert.deepEqual(writes.map(write => write.args), [{ unfollowed: true, stand_in: 'd' }, { unfollowed: false }]);
 });
 
 test('a stale read or malformed response cannot undo a newer choice', () => {
@@ -49,6 +81,24 @@ test('a stale read or malformed response cannot undo a newer choice', () => {
   assert.throws(() => following.accept(snapshot(3, 4), 'local'));
   assert.throws(() => following.accept(snapshot(-1), 'local'));
   assert.deepEqual(following.included(items), [items[0]]);
+});
+
+test('an uncovered Ask stays in global waiting, never in New, and clears on a sparse counts update', async () => {
+  const following = new OutcomeFollowing();
+  following.accept(snapshot(3, 'a'), 'local');
+  const row = { ...items[0], light: null, build: { unread: 0, addressed: 0 }, cover_waiting: 0 };
+  const rail = { pages: { loaded: new Map([['a', row]]) } };
+  const refresh = item => OutlineRail.prototype.loadCounts.call(rail,
+    async () => ({ instance_id: 'local', items: [item] }), { bootstrap }, () => true);
+  const global = () => following.included([...rail.pages.loaded.values(), items[1]]);
+  await refresh({ ...row, uncovered_waiting: 1 });
+  assert.deepEqual(totals(global()), { fresh: 3, waiting: 2 });
+  assert.deepEqual(elsewhere(global(), 'b'), { fresh: 0, where: 0, waiting: 1 });
+  assert.equal(shownUnder('new', row, following), false);
+  assert.equal(rail.pages.loaded.get('a').unread, 5);
+  await assert.rejects(refresh({ ...row, uncovered_waiting: -1 }));
+  await refresh(row);
+  assert.deepEqual(totals(global()), { fresh: 3, waiting: 1 });
 });
 
 test('the actor change refreshes the preference on topic and outcome pages without refreshing unrelated lists', () => {

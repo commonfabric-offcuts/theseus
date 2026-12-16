@@ -12763,7 +12763,8 @@ async function initializeOutcomePage(route) {
         return panes.outline?.createFolder(workspace.id);
       }
       if (key === 'dim') return panes.outline?.dimming?.toggleOutcome(workspace.id);
-      if (key === 'unfollow' || key === 'follow') return run(() => panes.outline.setUnfollowed(workspace.id, key === 'unfollow'));
+      if (key === 'follow') return run(() => panes.outline.setUnfollowed(workspace.id, false));
+      if (key === 'unfollow' || key === 'stand-in') return run(() => panes.outline.chooseStandIn(workspace, key === 'stand-in'));
       if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
       if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
       if (key === 'onboarding') return onboarding.open();

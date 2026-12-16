@@ -20,9 +20,10 @@ TOPIC = "t1"
 
 
 class OutsideFixture:
-    def __init__(self, root):
+    def __init__(self, root, *, extra_agents=()):
         self.path = root / "outside.sqlite3"
         people = [{"id": OWNER, "kind": "human"}, {"id": "fixture-agent", "kind": "agent"}]
+        people.extend(extra_agents)
         participants = ["fixture-agent"]
         if "--invite-reader" in sys.argv[1:]:
             people.append({"id": READER, "kind": "human"})

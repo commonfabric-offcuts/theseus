@@ -61,6 +61,7 @@ import { glyph } from './glyphs.mjs';
 import { topicWaitFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { RailDimming } from './rail-dimming.mjs';
 import { OutcomeFollowing } from './outcome-following.mjs';
+import { handoverSheet, questionHandover } from './question-handover.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
 import { OutlineReturn } from './outline-return.mjs';
 import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
@@ -335,6 +336,8 @@ export class OutlineRail {
   begin(feed) {
     this.savedScrollTop = null;
     this.menus.reset();
+    this.handover?.close();
+    this.handover = null;
     this.folderDrag?.clear();
     this.folderSelection?.begin();
     this.host.hidden = !feed || !this.started;
@@ -650,6 +653,7 @@ export class OutlineRail {
   }
   paintActorNames() {
     for (const outcome of this.outcomes.values()) {
+      this.paintStandIn(outcome);
       outcome.rail?.paintActorNames();
       for (const row of outcome.folders.rows.values()) row.rail?.paintActorNames();
     }
@@ -668,10 +672,40 @@ export class OutlineRail {
     const items = this.pages?.items ?? [];
     return this.following?.included(items) ?? items;
   }
-  async setUnfollowed(id, unfollowed) {
+  paintStandIn({ id, unfollowedMark }) {
+    const off = this.following?.has(id), agent = this.following?.standIns.get(id);
+    const label = agent ? 'Unfollowed · ' + (this.handles?.displayPerson?.(agent) ?? nameForId(agent)) : 'Unfollowed';
+    if (unfollowedMark.hidden !== !off) unfollowedMark.hidden = !off;
+    if (unfollowedMark.textContent !== (off ? label : '')) unfollowedMark.textContent = off ? label : '';
+  }
+  async chooseStandIn({ id, title }, changing) {
+    const handles = this.handles, following = this.following;
+    if (!handles || following?.has(id) !== changing || this.handover) return;
+    const preview = await handles.view('unfollow_preview', { workspace_id: id }, 'foreground');
+    if (this.handles !== handles || this.handover) return;
+    const options = questionHandover(preview, handles.bootstrap.instance_id, id);
+    // The open picker must never overwrite a newer choice from another device.
+    const check = async () => {
+      if (following.revision !== preview.unfollow_revision || following.has(id) !== changing) {
+        await this.reload(new Set(['following']));
+        throw Error('Your followed outcomes changed. Open the menu and choose again.');
+      }
+    };
+    await check();
+    const { dialog, choice } = handoverSheet(this.doc, title, changing, options);
+    this.handover = dialog;
+    const selected = await choice;
+    if (this.handover !== dialog) return;
+    this.handover = null;
+    if (!selected || this.handles !== handles || handles.readable?.() === false) return;
+    await check();
+    await this.setUnfollowed(id, true, selected);
+  }
+  async setUnfollowed(id, unfollowed, standIn) {
     const handles = this.handles;
-    if (!handles || !this.following || this.following.has(id) === unfollowed) return;
-    const request = this.following.request(handles.bootstrap, id, unfollowed);
+    if (!handles || !this.following || (this.following.has(id) === unfollowed &&
+        (!unfollowed || this.following.standIns.get(id) === standIn))) return;
+    const request = this.following.request(handles.bootstrap, id, unfollowed, standIn);
     let conflict = false;
     try { await this.menus.commands.send(handles, request); }
     catch (error) {
@@ -683,7 +717,8 @@ export class OutlineRail {
     // including on conflict, without inverting the newer setting.
     handles.followingChanged?.();
     await this.reload(new Set(['following']));
-    if (conflict && this.handles === handles && this.following.has(id) !== unfollowed)
+    if (conflict && this.handles === handles && (this.following.has(id) !== unfollowed ||
+        (standIn && this.following.standIns.get(id) !== standIn)))
       throw Error('Your followed outcomes changed on another device. Open the menu and choose again.');
   }
   // The current outcome's cards first, then the outcomes and open rail lists,
@@ -703,6 +738,7 @@ export class OutlineRail {
     if (!mine()) return true;
     this.starting = false;
     const following = this.following, previous = following?.ids;
+    let preferenceError = null;
     try {
       // A membership change can alter the readable subset at the same revision.
       if (following && (wants('following') || wants('outcomes') || following.revision === null)) {
@@ -713,9 +749,9 @@ export class OutlineRail {
         } catch (error) {
           // An older Core has no setting. Never drop a confirmed preference
           // because a later request failed.
-          if (following.revision !== null || readFailure(error).code !== 'UNKNOWN_VIEW') throw error;
           if (!mine()) return true;
-          this.following = null;
+          if (following.revision === null && readFailure(error).code === 'UNKNOWN_VIEW') this.following = null;
+          else preferenceError = error;
         }
       }
       if (wants('outcomes')) await reread(this.pages, read, max);
@@ -725,10 +761,10 @@ export class OutlineRail {
       if (!mine()) return true;
       // A list read already carries these facts. Ordinary commits refresh only
       // the loaded rows' counts, leaving list metadata and paging untouched.
-      if (!wants('outcomes') && wants('counts')) await this.loadCounts(view, handles, mine);
+      if (!wants('outcomes') && (wants('counts') || wants('following'))) await this.loadCounts(view, handles, mine);
       if (!mine()) return true;
       if (wants('outcomes')) this.readOutcomesKey = outcomesKey;
-      this.failed = false;
+      this.failed = preferenceError || false;
     }
     catch (error) {
       if (!mine()) return true;
@@ -772,14 +808,14 @@ export class OutlineRail {
     const stars = [...(wants('stars') || !dirty?.sidebar && wants('topics') ? await this.dossiers.refresh(starReads, dirty?.starTopics) : []),
       ...(wants('pages') || !dirty?.sidebar && wants('topics') ? await this.notebookStars.refresh(starReads, dirty?.pageTopics) : [])];
     if (mine()) this.restoreSnapshotScroll(true);
-    return firstRead !== false && settled.every(read => read !== false) && stars.every(Boolean);
+    return !preferenceError && firstRead !== false && settled.every(read => read !== false) && stars.every(Boolean);
   }
   async loadCounts(view, handles, mine) {
     const ids = [...this.pages.loaded.keys()], updates = [];
     const max = handles.bootstrap.limits?.page_max ?? PAGE;
     const validCount = value => Number.isSafeInteger(value) && value >= 0;
     const fields = ['id', 'unread', 'addressed', 'build', 'cover_waiting', 'light'];
-    const allowed = new Set([...fields, 'wait_counts', 'color', 'color_revision']);
+    const allowed = new Set([...fields, 'wait_counts', 'uncovered_waiting', 'color', 'color_revision']);
     const fail = () => { throw Error('The outcome counts could not be confirmed. Retry outcomes.'); };
     for (let start = 0; start < ids.length; start += max) {
       const wanted = new Set(ids.slice(start, start + max));
@@ -790,6 +826,7 @@ export class OutlineRail {
         if (!item || !Object.keys(item).every(key => allowed.has(key)) || !fields.every(key => Object.hasOwn(item, key)) || !wanted.delete(item.id) ||
           ![item.unread, item.addressed, item.cover_waiting, item.build?.unread, item.build?.addressed].every(validCount) ||
           (Object.hasOwn(item, 'wait_counts') && !validWaitCounts(item.wait_counts)) ||
+          (Object.hasOwn(item, 'uncovered_waiting') && !validCount(item.uncovered_waiting)) ||
           !(item.light === null || typeof item.light === 'object' && typeof item.light.light === 'string')) fail();
         // Never pair an incomplete color with an older row's revision.
         const color = validOutcomeColor(item);
@@ -800,7 +837,11 @@ export class OutlineRail {
     // All chunks succeeded. A failed or retired read publishes no partial sum.
     for (const item of updates) {
       const current = this.pages.loaded.get(item.id);
-      if (current) this.pages.loaded.set(item.id, { ...current, ...item });
+      if (current) {
+        const row = { ...current, ...item };
+        if (!Object.hasOwn(item, 'uncovered_waiting')) delete row.uncovered_waiting;
+        this.pages.loaded.set(item.id, row);
+      }
     }
   }
   async loadMore() {
@@ -833,7 +874,7 @@ export class OutlineRail {
     const unreadMark = element(doc, 'span', { className: 'ol-outcome-unread', hidden: true });
     const unfollowedMark = element(doc, 'span', { className: 'ol-unfollowed', hidden: true });
     const name = element(doc, 'a', { className: 'ol-name' },
-      element(doc, 'span', { className: 'ol-name-line' }, title, unreadMark, unfollowedMark), standing);
+      element(doc, 'span', { className: 'ol-name-line' }, title, unreadMark), unfollowedMark, standing);
     name.dataset.workspaceId = id;
     const disclosure = element(doc, 'button', { type: 'button', className: 'ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
     const balloon = element(doc, 'a', { className: 'ol-conversation-control', tabIndex: -1,
@@ -1954,10 +1995,7 @@ export class OutlineRail {
       const outcome = this.outcome(item), open = this.isOpen(item.id), visible = shownUnder(this.filter, item, this.following);
       const unfollowed = this.following?.has(item.id);
       const showActivity = !this.following || unfollowed === false;
-      if (outcome.unfollowedMark.hidden !== !unfollowed) {
-        outcome.unfollowedMark.hidden = !unfollowed;
-        outcome.unfollowedMark.textContent = unfollowed ? 'Unfollowed' : '';
-      }
+      this.paintStandIn(outcome);
       this.phoneQuestionControl(outcome);
       const choice = outcomeColors.forDisplay(item);
       if (choice?.color) outcome.li.dataset.color = choice.color; else delete outcome.li.dataset.color;

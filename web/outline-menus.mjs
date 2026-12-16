@@ -288,7 +288,8 @@ export class OutlineMenus {
     if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
     if (key === 'new-folder') { this.outline.createFolder(workspace.id); return; }
     if (key === 'dim') return this.outline.dimming?.toggle(row);
-    if (key === 'unfollow' || key === 'follow') return this.outline.setUnfollowed(workspace.id, key === 'unfollow');
+    if (key === 'follow') return this.outline.setUnfollowed(workspace.id, false);
+    if (key === 'unfollow' || key === 'stand-in') return this.outline.chooseStandIn(workspace, key === 'stand-in');
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }
     if (key === 'rename') {
       if (handles.route?.kind === 'workspace' && handles.route.id === workspace.id && handles.outcomeMenuChoice) {

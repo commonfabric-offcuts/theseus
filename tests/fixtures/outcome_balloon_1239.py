@@ -16,10 +16,14 @@ LONG_TITLE = "The outcome title remains readable while the balloon stays beside 
 
 
 class BalloonFixture(OutsideFixture):
-    def __init__(self, root, phone_creation=False):
-        super().__init__(root)
+    def __init__(self, root, phone_creation=False, handover=False):
+        agents = [{"id": "lead", "name": "Morgan", "kind": "agent"},
+                  {"id": "helper", "name": "Robin", "kind": "agent"},
+                  {"id": "long", "name": "L" * 300, "kind": "agent"}] if handover else []
+        super().__init__(root, extra_agents=agents)
         wide = self.command("workspace.create", "wide", {
-            "id": "wide", "title": LONG_TITLE, "team": [OWNER], "coordinator": AGENT,
+            "id": "wide", "title": "Research" if handover else LONG_TITLE,
+            "team": [OWNER, *(agent["id"] for agent in agents)], "coordinator": "lead" if handover else AGENT,
         }, sender=AGENT)
         title = "Good life" if phone_creation else "Empty outcome"
         empty = self.command("workspace.create", "empty", {"id": "empty", "title": title, "team": []})
@@ -59,6 +63,19 @@ class BalloonFixture(OutsideFixture):
         if method == "ready":
             return {"origin": self.server.origin, "title": LONG_TITLE,
                     "conversation": self.conversation, "empty_conversation": self.empty_conversation}
+        if method == "global_waits":
+            return self.store().view(OWNER, "for_you", {"window": True})["count"]
+        if method == "uncovered":
+            question = "Can you check this yourself?"
+            self.command("message.post", "ask-short", {
+                "body": question, "intent": "ask", "addressees": [OWNER],
+                "divergence_reason": "No stand-in other than the author",
+                "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
+                    "actor_id": OWNER, "text": question, "options": [], "default": None,
+                    "reason": "The coordinator is the only agent.",
+                }]},
+            }, {"topic_id": self.short_conversation}, sender=AGENT)
+            return {}
         if method == "asks":
             wide_unread = request.get("wideUnreadCount", 100 if request.get("wideUnread") else 0)
             for topic, unread in ((self.short_conversation, 12), (self.conversation, wide_unread)):
@@ -96,7 +113,8 @@ class BalloonFixture(OutsideFixture):
 
 def main():
     with owned_scratch_directory(prefix="outcome-balloon-") as directory:
-        fixture = BalloonFixture(Path(directory).resolve(), phone_creation="--phone-creation" in sys.argv)
+        fixture = BalloonFixture(Path(directory).resolve(), phone_creation="--phone-creation" in sys.argv,
+                                 handover="--handover" in sys.argv)
         server = fixture.server
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
