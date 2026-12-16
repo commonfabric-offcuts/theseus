@@ -69,18 +69,20 @@ if __name__ == "__main__":
 
     def control(store, command, actor, request):
         if request.get("action") == "knowledge_paged_files_topic":
-            return command("workspace.create", "knowledge-paged-files", {
-                "id": "knowledge-paged-files", "title": "Older files", "team": [],
+            identity = request.get("fixture_name", "knowledge-paged-files")
+            return command("workspace.create", identity, {
+                "id": identity, "title": "Older files", "team": [],
             })["result"]
         if request.get("action") == "knowledge_paged_files_gap":
+            topic, count = request["topic"], request.get("count", 2050)
             with sqlite3.connect(store().path) as db:
                 db.executemany(
                     "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id)"
                     " VALUES (?,?,?,'Additional writing','[]','[]','[]',?)",
-                    [(f"file-gap-{number}", request["topic"], actor, f"file-gap-op-{number}")
-                     for number in range(2050)],
+                    [(f"file-gap-{topic}-{number}", topic, actor, f"file-gap-op-{topic}-{number}")
+                     for number in range(count)],
                 )
-            return {"count": 2050}
+            return {"count": count}
         if request.get("action") == "knowledge_resource_pages":
             topic = request["topic"]
             for number in range(request["count"]):

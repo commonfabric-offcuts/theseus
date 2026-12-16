@@ -75,6 +75,7 @@ class FileTagsCase(ReaderCase):
         }) as opened:
             self.assertEqual(opened.descriptor["name"], "one.png")
         found, cursor = first["items"], first["next_cursor"]
+        self.assertEqual(cursor, found[-1]["cursor"])
         for _ in range(5):
             self.assertIsNotNone(cursor)
             page = self.files(limit=5, cursor=cursor)
@@ -83,6 +84,9 @@ class FileTagsCase(ReaderCase):
             cursor = page["next_cursor"]
         self.assertIsNone(cursor)
         self.assertEqual([row["attachment"]["id"] for row in found], ids[:1] + ids[::-1])
+        positions = [tuple(row["cursor"]) for row in found]
+        self.assertEqual(positions, sorted(positions, reverse=True))
+        self.assertEqual([position[1] for position in positions], [row["attachment"]["id"] for row in found])
 
     def test_untagged_files_use_empty_continuations_and_return_reposts_across_windows(self):
         self.ready_image("newest", "one.png")

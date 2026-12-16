@@ -191,8 +191,6 @@ class FileTags:
                         cursor=[message["seq"], media])
 
         result = _bounded_page(answer, rows, limit, project, "cursor")
-        for item in result["items"]:
-            del item["cursor"]
         if result["next_cursor"] is None and has_older:
             result["next_cursor"] = [messages[-1]["seq"], None]
         return result

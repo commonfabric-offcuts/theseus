@@ -24,6 +24,40 @@ async function showTopic(page, origin, topic) {
 
 const shelfHeight = shelf => shelf.evaluate(el => el.getBoundingClientRect().height);
 
+async function checkSparseRefresh(page, origin) {
+  const { conversation_id: topic } = await control({ method: 'item_757',
+    action: 'knowledge_paged_files_topic', fixture_name: 'knowledge-files-boundary' });
+  const postFiles = (first, count) => control({ method: 'agent_message', sender: 'person', source: 'topic',
+    operation_id: 'boundary-files-' + first, topic_id: topic, body: 'Boundary files',
+    attachments: Array.from({ length: count }, (_, index) => ({ name: 'Boundary-' + (first + index) + '.txt', text: 'File contents' })) });
+  for (const first of [1, 8, 15]) await postFiles(first, 7);
+  await control({ method: 'item_757', action: 'knowledge_paged_files_gap', topic, count: 1996 });
+  await postFiles(22, 4);
+
+  const shelf = (await showTopic(page, origin, topic)).locator('[data-key=images]');
+  await shelf.getByRole('button', { name: 'All files ›', exact: true }).click();
+  await shelf.getByRole('button', { name: 'Show more files', exact: true }).click();
+  const oldest = shelf.getByRole('link', { name: 'Boundary-1.txt', exact: true });
+  await oldest.waitFor();
+  assert.equal(await shelf.locator('a.thumb:visible').count(), 25);
+  await shelf.getByText('25', { exact: true }).waitFor();
+
+  const replayed = page.waitForResponse(async response => {
+    if (!response.ok() || !response.url().endsWith('/api/view')) return false;
+    const request = response.request().postDataJSON();
+    if (request.name !== 'topic_files' || request.args.topic_id !== topic || !request.args.cursor) return false;
+    const reply = await response.json();
+    return reply.next_cursor === null && reply.items.some(item => item.attachment.name === 'Boundary-1.txt');
+  });
+  await Promise.all([replayed, control({ method: 'agent_message', sender: 'person', whole_topic: true,
+    operation_id: 'boundary-files-text', topic_id: topic, body: 'Text only' })]);
+  assert.equal(await shelf.locator('a.thumb:visible').count(), 25);
+  assert.ok(await oldest.isVisible());
+  assert.ok(await shelf.getByText('25', { exact: true }).isVisible());
+  await shelf.getByRole('button', { name: 'Show more files', exact: true }).waitFor({ state: 'hidden' });
+  console.log('sparse Files boundary refresh passed');
+}
+
 try {
   const { origin } = await control({ method: 'ready' });
   const seed = await control({ method: 'item_757', action: 'knowledge_home_setup' });
@@ -245,6 +279,7 @@ try {
             assert.equal(download.suggestedFilename(), 'Archive-1.txt');
             assert.equal(await readFile(await download.path(), 'utf8'), 'Archived content for Archive-1.txt');
             await fileTab.close();
+            if (engine === 'chromium' && width === 1280 && look === 'paper') await checkSparseRefresh(page, origin);
             // Leave this write until the final case so the seeded page totals stay exact.
             if (engine === 'webkit' && phone && look === 'paper') {
               await page.goto(origin + '/?topic=t1');

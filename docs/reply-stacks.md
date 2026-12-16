@@ -1783,8 +1783,9 @@ rows and require outcome access.
 
 `topic_files` takes `topic_id` and optional `limit` and `cursor`. Each page
 considers up to 1,000 reader-visible messages and lists each media ID once
-at its newest eligible carrier in that window, with the tagged Files row
-shape. The first page returns `total` if it reaches the start of the visible
+at its newest eligible carrier in that window. Each result has the tagged
+Files fields and a `cursor` for that carrier. The first page returns `total`
+if it reaches the start of the visible
 history, or `total_at_least` for the files in the window. Continue through
 short or empty pages until `next_cursor` is null. Keep the first occurrence
 of each media ID across pages. A cursor is `[message sequence, media ID]`.
