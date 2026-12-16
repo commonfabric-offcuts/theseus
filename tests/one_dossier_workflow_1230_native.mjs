@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
+assert.ok(out);
+const hidden = flags.includes('--hidden');
+const quick = flags.includes('--quick');
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+const results = [];
+await mkdir(out, { recursive: true });
+let browser;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const cells = quick ? [[1440, 'black', 'dark'], [390, 'paper', 'light']] :
+    [390, 1024, 1440].flatMap(width => ['black', 'paper'].flatMap(look =>
+      ['light', 'dark'].map(theme => [width, look, theme])));
+  for (const [width, look, colorScheme] of cells) {
+    const key = `one-${width}-${look}-${colorScheme}`;
+    const topic = key + '-main', otherTopic = key + '-other';
+    const phone = width === 390;
+    const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme,
+      reducedMotion: width === 1024 ? 'no-preference' : 'reduce', hasTouch: phone, isMobile: phone });
+    await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    const page = await context.newPage();
+    page.setDefaultTimeout(8500);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    let id = 0;
+    const commit = async request => {
+      const receipt = await control({ ...request, operation_id: `${key}-${++id}` });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      return receipt.result;
+    };
+    const post = (body, options = {}) => commit({
+      method: 'agent_message', topic_id: topic, sender: agent, source: 'topic', read: true,
+      divergence_reason: 'Independent native test dossier.', body, ...options,
+    });
+    await control({ method: 'navigation_topics',
+      topics: [{ id: topic, title: 'Field work' }, { id: otherTopic, title: 'Other field work' }] });
+    const nextAtDepth = await post('Baseline ticket', { join: true });
+    let ask;
+    if (!hidden) {
+      ask = await post('Which trail opens first?', {
+        join: true, whole_topic: true,
+        post_args: { intent: 'ask', addressees: [actor], divergence_reason: 'One waiting fixture dossier.',
+          ask_wait: { root_id: null, cover_revision: 0,
+            questions: [{ actor_id: actor, text: 'Which trail opens first?', options: ['North trail', 'South trail'],
+              default: 'North trail', reason: null }] } },
+      });
+    }
+    for (let n = 0; n < (hidden ? 2 : 59); ++n)
+      await post(`Quiet dossier ${n + 1}`, { join: hidden && n === 0 });
+    let late;
+    if (ask) {
+      const folded = await post('Folded note on the trail case', { reply_to: ask.message_id, read: false,
+        addressees: [actor], reply_without_quote: 'Another observation in the same test dossier.' });
+      await commit({ method: 'stack_act', kind: 'message.fold', sender: actor,
+        message_id: folded.message_id, args: { folded: true } });
+      await post('New on an older dossier', { reply_to: nextAtDepth.message_id, read: false,
+        addressees: [actor], reply_without_quote: 'New in the early dossier.' });
+    }
+    const section = root => page.locator(`#messages .reply-stack[data-dossier="${root}"]:visible`);
+    const center = page.locator('#messages .reply-stack:visible');
+    const put = () => page.getByRole('button', { name: 'Put this dossier away' });
+    const off = page.getByRole('button', { name: 'Every dossier in the feed' });
+    const on = page.getByRole('button', { name: 'One dossier at a time' });
+    const press = locator => phone ? locator.tap() : locator.click();
+    const exposeDock = async control => {
+      if (await control.isVisible()) return;
+      const button = page.locator('#things-open');
+      if (await button.isVisible()) await press(button);
+      await control.waitFor();
+    };
+    const open = async target => {
+      await page.goto(`${origin}/?topic=${target}`);
+      await page.locator('body[data-ready=true]').waitFor();
+    };
+    await open(topic);
+    if (hidden) {
+      assert.equal(await on.count(), 0, 'one Web slice must leave the switch hidden');
+      assert.ok(await center.count() > 1, 'the ordinary feed still shows several dossiers');
+      assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
+      assert.deepEqual(errors, []);
+      results.push({ key, hidden: true });
+      await context.close();
+      continue;
+    }
+    await exposeDock(on);
+    await press(on);
+    if (phone && await on.isVisible()) await page.keyboard.press('Escape');
+    await section(ask.message_id).waitFor();
+    assert.equal(await center.count(), 1);
+    const reply = page.locator('#inline-center-dossier-reply textarea:visible');
+    await reply.waitFor();
+    assert.match(await reply.getAttribute('placeholder'), /Which trail opens first/);
+    await reply.fill('A draft that stays with the first dossier.');
+    const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
+    const started = performance.now();
+    await press(put());
+    await section(nextAtDepth.message_id).waitFor();
+    const nextMs = performance.now() - started;
+    const cleared = await receipt;
+    assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
+    assert.equal(cleared.result.message_id, ask.message_id);
+    assert.ok(cleared.result.cleared_new.through > 0);
+    const waiting = await control({ method: 'agent_view', actor, name: 'dossier_cover',
+      args: { message_id: ask.message_id } });
+    assert.ok(waiting.cover.waiting.some(row => row.ask_id === ask.message_id && !row.met));
+    await press(put());
+    const caught = page.locator('.one-dossier-caught-up');
+    await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
+    assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
+    await page.route('**/api/command', async route => {
+      const envelope = route.request().postDataJSON();
+      if (!late && envelope?.kind === 'stack.clear_new' && envelope.target.message_id === ask.message_id) {
+        late = await post('Later than the loaded boundary', { reply_to: nextAtDepth.message_id, read: false,
+          addressees: [actor], reply_without_quote: 'A reply after the observed browser boundary.' });
+      }
+      await route.continue();
+    });
+    const seen = await post('Something newly arrived', { read: false, addressees: [actor] });
+    await caught.getByRole('button', { name: 'Something newly arrived' }).waitFor();
+    assert.equal(await section(seen.message_id).count(), 0, 'arrival stays a choice on the caught-up page');
+    await press(caught.getByRole('button', { name: /Which trail opens first/ }));
+    await section(ask.message_id).waitFor();
+    assert.equal(await reply.inputValue(), 'A draft that stays with the first dossier.');
+    await page.screenshot({ path: join(out, `${key}-reply.png`), animations: 'disabled' });
+    const lateClear = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
+    await press(put());
+    const lateCleared = await lateClear;
+    assert.equal(lateCleared.status, 'committed', JSON.stringify(lateCleared));
+    assert.ok(late);
+    const arrival = await control({ method: 'agent_view', actor, name: 'topic_messages',
+      args: { topic_id: topic, message_ids: [late.message_id] } });
+    assert.ok(arrival.items[0].seq > lateCleared.result.cleared_new.through, 'the clear stops before the late arrival');
+    await exposeDock(off);
+    await press(off);
+    if (phone && await off.isVisible()) await page.keyboard.press('Escape');
+    await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
+    assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
+    assert.deepEqual(errors, []);
+    results.push({ key, nextMs, cleared: cleared.result.cleared_new });
+    await context.close();
+  }
+  await writeFile(join(out, 'report.json'), JSON.stringify({ engine, browser: browser.version(), results }, null, 2));
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+}

@@ -1,4 +1,15 @@
 const hasQuestion = row => (row.wait_counts?.questions ?? 0) > 0;
+const pageQueues = new WeakMap();
+
+export function oneDossierQueueFor(page, bootstrap) {
+  const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority.authority_epoch]);
+  let state = pageQueues.get(page);
+  if (state?.identity !== identity) {
+    state = { identity, queue: new OneDossierQueue() };
+    pageQueues.set(page, state);
+  }
+  return state.queue;
+}
 
 // The workflow lives for the current page session. Returning to a topic
 // retains its passed-over questions. A full reload starts a fresh workflow.
@@ -56,7 +67,10 @@ export class OneDossierWorkflow {
   }
 
   start() {
-    this.view.registerWorkflow({ changed: () => this.changed() });
+    this.view.registerWorkflow({
+      changed: () => this.changed(),
+      next: rows => this.queue.choose(this.topic, rows).next?.root_id ?? null,
+    });
   }
 
   choices() {

@@ -49,7 +49,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
-import { caughtUpDossierPage, OneDossierQueue, OneDossierWorkflow } from './one-dossier-workflow.mjs';
+import { caughtUpDossierPage, oneDossierQueueFor, OneDossierWorkflow } from './one-dossier-workflow.mjs';
 import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
@@ -4639,15 +4639,8 @@ function paintDossierSourceStatus() {
   }
   for (const line of stale) line.remove();
 }
-let oneDossierQueue, oneDossierOwner;
-
 function registerOneDossierWorkflow(view) {
   const feed = feedOf(), owner = registry, composer = inline, replies = cardReplies, topicId = topic.id;
-  const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority.authority_epoch]);
-  if (identity !== oneDossierOwner) {
-    oneDossierOwner = identity;
-    oneDossierQueue = new OneDossierQueue();
-  }
   const target = () => !retired && registry === owner && topic?.id === topicId &&
     !owner.disposed && !topicUnavailable && !authorityReviewPending();
   const pendingClears = new Map();
@@ -4704,7 +4697,7 @@ function registerOneDossierWorkflow(view) {
   }
 
   const workflow = new OneDossierWorkflow({
-    view, topic: topicId, queue: oneDossierQueue, clearNew,
+    view, topic: topicId, queue: oneDossierQueueFor(document, bootstrap), clearNew,
     archive: root => target() && feed.archiveSingleDossier(root),
     undo: restore => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);

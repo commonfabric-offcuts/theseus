@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { OneDossierQueue, OneDossierWorkflow } from '../web/one-dossier-workflow.mjs';
+import { OneDossierQueue, oneDossierQueueFor, OneDossierWorkflow } from '../web/one-dossier-workflow.mjs';
 
 function row(root, { unread = 0, questions = 0, through = 1, kept = false } = {}) {
   return { root_id: root, unread, wait_counts: { questions }, placement: { observed_through: through }, kept };
@@ -70,4 +70,14 @@ test('put-away clears the last displayed message, advances, and returns via Undo
   assert.equal(flow.choices().passed[0].root_id, 'root');
   undo();
   assert.equal(view.root, 'root');
+});
+
+test('a new topic run restores the same page queue and each tab starts fresh', () => {
+  const page = {};
+  const binding = { instance_id: 'fixture', actor: 'reader', authority: { authority_epoch: 'first' } };
+  const first = row('first', { questions: 1, through: 20 });
+  oneDossierQueueFor(page, binding).putAway('here', 'first', 20);
+  assert.equal(oneDossierQueueFor(page, binding).choose('here', [first]).next, null);
+  assert.equal(oneDossierQueueFor({}, binding).choose('here', [first]).next, first);
+  assert.equal(oneDossierQueueFor(page, { ...binding, actor: 'another' }).choose('here', [first]).next, first);
 });
