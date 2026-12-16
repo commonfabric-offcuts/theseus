@@ -9,6 +9,7 @@ import { nameForId } from './actor-names.mjs';
 // shows them.
 import { showLine } from './lines.mjs';
 import { revealSelection } from './reveal.mjs';
+import { caretRect, caretRevealBy } from './notebook-caret.mjs';
 
 const PHONE = '(max-width: 760px)';
 const TYPING = 'textarea, input:not([type]), input[type=text], input[type=search]';
@@ -293,7 +294,7 @@ export class ComposeBar {
     });
     field.addEventListener('input', () => {
       if (taller && !field.value) rememberHeight(win, this.editor?.());
-      this.fit();
+      this.fit({ editing: true });
     });
     for (const [name, opener] of Object.entries(openers)) {
       opener.setAttribute('aria-controls', panels[name].id);
@@ -361,6 +362,7 @@ export class ComposeBar {
     this.win.removeEventListener('click', this.outsideClick, true);
     this.phone.removeEventListener('change', this.widthChanged); this.observer.disconnect();
     if (this.fitFrame != null) { this.win.cancelAnimationFrame(this.fitFrame); this.fitFrame = null; }
+    if (this.caretFrame != null) { this.win.cancelAnimationFrame(this.caretFrame); this.caretFrame = null; }
   }
 
   // Naming someone on a phone is two steps (docs/reader.md). The who panel
@@ -599,11 +601,12 @@ export class ComposeBar {
   // the wide column), aim.css says --fit: none and the height is left alone.
   // A hidden twin measures natural height without collapsing the active
   // field under its caret. The existing hold still retains adjacent content.
-  fit() {
+  fit({ editing = false } = {}) {
     const field = this.field, style = this.win.getComputedStyle(field);
     const editor = this.editor?.();
     if (this.taller && !field.value && editor?.draft.body === '') rememberHeight(this.win, editor);
-    if (style.getPropertyValue('--fit').trim() === 'none') {
+    let fit = style.getPropertyValue('--fit').trim();
+    if (fit === 'none') {
       field.style.height = ''; this.root.toggleAttribute('data-full-field', false); return;
     }
     const keep = field.scrollTop, back = this.holds();
@@ -625,11 +628,48 @@ export class ComposeBar {
     if (this.taller && this.state === 'writing') {
       const tall = Boolean(field.value) && (chosenHeight(this.win, editor) ?? (full && wanted > normalMax));
       if (tall !== wasTall || this.taller.getAttribute('aria-pressed') !== String(tall)) this.setTall(tall);
-      if (tall !== wasTall) max = parseFloat(this.win.getComputedStyle(field).maxHeight);
+      if (tall !== wasTall) {
+        const current = this.win.getComputedStyle(field);
+        max = parseFloat(current.maxHeight);
+        fit = current.getPropertyValue('--fit').trim();
+      }
     }
-    field.style.height = `${Number.isFinite(max) ? Math.min(wanted, max) : wanted}px`;
+    // The desktop pencil's grid can change its limit without another edit.
+    const height = fit === 'css-limit' || !Number.isFinite(max) ? wanted : Math.min(wanted, max);
+    field.style.height = `${height}px`;
     field.scrollTop = keep;
     back();
+    if (editing && fit === 'css-limit') this.queuePencilCaret();
+  }
+
+  queuePencilCaret() {
+    if (this.caretFrame != null) this.win.cancelAnimationFrame(this.caretFrame);
+    // WebKit can restore the native paste scroll after the first paint.
+    // Reveal the caret once the resized field has painted.
+    this.caretFrame = this.win.requestAnimationFrame(() => {
+      this.caretFrame = this.win.requestAnimationFrame(() => {
+        this.caretFrame = null;
+        const { field } = this;
+        if (this.doc.activeElement !== field) return;
+        const style = this.win.getComputedStyle(field);
+        if (style.getPropertyValue('--fit').trim() !== 'css-limit') return;
+        const maximum = field.scrollHeight - field.clientHeight;
+        if (maximum <= 0) return;
+        if (field.selectionStart === field.value.length) {
+          field.scrollTop = field.scrollHeight;
+          return;
+        }
+        const box = field.getBoundingClientRect();
+        const clientTop = box.top + field.clientTop;
+        const area = {
+          top: clientTop + parseFloat(style.paddingTop),
+          bottom: clientTop + field.clientHeight - parseFloat(style.paddingBottom),
+        };
+        // The mirror has no scrollbar, so give it the textarea's text width.
+        const width = Math.min(box.width, field.clientWidth + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth));
+        field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
+      });
+    });
   }
 
   measure(field) {
