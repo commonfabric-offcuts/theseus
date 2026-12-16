@@ -49,12 +49,17 @@ async function check(width, look) {
       notice_only: phone, ordinary_words: factWords, empty_home_deadline: true });
     const title = phone ? 'For you' : 'For you · 1';
     const pageErrors = [];
+    const navigationCancellations = [];
+    const fixtureHost = new URL(origin).host;
     let changingDocument = false;
     let lastList;
     page.on('pageerror', error => {
-      if (engine !== 'webkit' || !changingDocument || !/\/api\/view due to access control checks\.$/.test(error.message)) {
-        pageErrors.push(error.message);
+      if (engine === 'webkit' && changingDocument && ['view', 'command'].some(endpoint =>
+        error.message === `/${fixtureHost}/api/${endpoint} due to access control checks.`)) {
+        navigationCancellations.push(error.message);
+        return;
       }
+      pageErrors.push(error.message);
     });
     const arrive = async action => {
       changingDocument = true;
@@ -142,6 +147,7 @@ async function check(width, look) {
     assert.equal(await card.count(), 0);
     assert.equal(await panel.locator(phone ? 'h2' : '.floating-window-name').first().textContent(), title);
     assert.deepEqual(pageErrors, []);
+    if (navigationCancellations.length) console.log({ width, look, navigationCancellations });
     console.log(`${engine} ${width} ${look}: fact preview, two-line clamp, empty fact, contrast, open, acknowledge, tap targets`);
   } finally {
     await page.close();
