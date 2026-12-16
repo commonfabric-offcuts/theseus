@@ -42,6 +42,7 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme, hasTouch: width === 390,
       isMobile: width === 390, reducedMotion: 'reduce' });
     const page = await context.newPage();
+    page.setDefaultTimeout(12000);
     const result = { key, errors: [] };
     results.push(result);
     page.on('pageerror', error => result.errors.push(error.message));
@@ -49,7 +50,6 @@ try {
     const press = locator => width === 390 ? locator.tap() : locator.click();
     const summary = page.locator('#outcome-summary');
     const sheet = page.locator('#outcome-summary-sheet');
-    const open = locator => press(locator.filter({ visible: true }).first());
     try {
       await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
       const { conversation_id: feed } = await command('workspace.create', {}, {
@@ -70,29 +70,11 @@ try {
       await command('opening.publish', { opening_id: key + '-opening' }, {}, { opening_revision: 1 });
       await post(feed, 'This post belongs in the Feed only', {}, 'person');
       const ask = await post(topic, 'Which route should stay open?', {
-        intent: 'ask', go_ahead: false, addressees: [actor], ask_wait: { root_id: null, cover_revision: 0, questions: [
+        intent: 'ask', go_ahead: false, addressees: [actor], divergence_reason: 'A separate choice for the fixture.', ask_wait: { root_id: null, cover_revision: 0, questions: [
           { actor_id: actor, text: 'Which route should stay open?', options: ['River', 'Hill'],
             default: 'River', reason: null },
         ] },
       });
-      await page.goto(origin + '/?conversation=' + key);
-      await ready();
-      await summary.getByRole('button', { name: '1 waits on you' }).waitFor();
-      await summary.getByRole('button', { name: '1 new in its topics' }).waitFor();
-      await press(summary.getByRole('button', { name: '1 new in its topics' }));
-      await sheet.getByRole('button', { name: 'Path closures · 1 new' }).waitFor();
-      await press(sheet.getByRole('button', { name: 'Close' }));
-      await press(summary.getByRole('button', { name: '1 waits on you' }));
-      await sheet.getByText('Which route should stay open?', { exact: false }).waitFor();
-      await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
-      await sheet.locator(`[id="reply-${ask}-writing-body"]`).fill('Keep the river path open.');
-      const send = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'message.send');
-      send.catch(() => {});
-      await press(sheet.locator(`[id="reply-${ask}-send"]`));
-      assert.equal((await (await send).json()).status, 'committed');
-      await press(sheet.getByRole('button', { name: 'Close' }));
-      await summary.getByRole('button', { name: /waits on you/ }).waitFor({ state: 'hidden' });
-
       const buildTopic = key + '-build';
       await control({ method: 'light_outcome', exists: true, outcome: key, topic: { id: buildTopic, title: 'Build the crossing' } });
       await command('pipeline.configure', { workspace_id: key }, { enabled: true, sized: false }, { pipeline_revision: 0 });
@@ -102,14 +84,48 @@ try {
         title: 'Build the crossing', section: 'now', sources: [{ note: 'Fixture source' }],
       });
       await command('pipeline.piece_start', { workspace_id: key }, { topic_id: buildTopic, numbers: [number], stage_id: 'build' });
+
+      await page.goto(origin + '/?conversation=' + key);
+      await ready();
+      await summary.getByRole('button', { name: '1 waits on you' }).waitFor();
+      await summary.getByRole('button', { name: '1 new in its topics' }).waitFor();
+      await summary.getByRole('button', { name: '1 being built' }).waitFor();
+      await page.screenshot({ path: join(output, key + '-feed.png') });
+      await press(summary.getByRole('button', { name: '1 new in its topics' }));
+      await sheet.getByRole('button', { name: 'Path closures · 1 new' }).waitFor();
+      await press(sheet.getByRole('button', { name: 'Close' }));
+      await press(summary.getByRole('button', { name: '1 waits on you' }));
+      await sheet.getByText('Which route should stay open?', { exact: false }).waitFor();
+      await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
+      await sheet.locator(`[id="reply-${ask}-writing-body"]`).fill('Keep the river path open.');
+      await press(sheet.locator(`[id="reply-${ask}-send"]`));
+      const confirm = page.getByRole('dialog', { name: 'Send to a different topic?' });
+      await confirm.getByText('This reply goes to “Path closures”.', { exact: false }).waitFor();
+      const send = page.waitForResponse(response => {
+        try { return response.request().postDataJSON()?.kind === 'message.send'; }
+        catch { return false; }
+      });
+      send.catch(() => {});
+      await press(confirm.getByRole('button', { name: 'Send reply' }));
+      assert.equal((await (await send).json()).status, 'committed');
+      await press(sheet.getByRole('button', { name: 'Close' }));
+      await summary.getByRole('button', { name: /waits on you/ }).waitFor({ state: 'hidden' });
+
       await press(summary.getByRole('button', { name: '1 being built' }));
       await sheet.getByRole('button', { name: `${number} · Build the crossing` }).waitFor();
+      await page.screenshot({ path: join(output, key + '-sheet.png') });
       await press(sheet.getByRole('button', { name: 'Close' }));
 
       await press(page.locator('#outcome-details'));
       const details = page.locator('#outcome-details-sheet');
       await details.getByText('Keep the river path open', { exact: true }).waitFor();
       await details.getByRole('heading', { name: 'Target', exact: true }).waitFor();
+      await details.getByRole('heading', { name: 'Where it stands', exact: true }).waitFor();
+      await press(details.getByRole('button', { name: 'Edit purpose' }));
+      const purpose = details.getByRole('textbox', { name: 'Purpose of this outcome' });
+      await purpose.fill('Keep the riverside path open');
+      await purpose.press('Enter');
+      await details.getByText('Keep the riverside path open', { exact: true }).waitFor();
       await press(details.getByRole('button', { name: 'Close' }));
       await press(page.getByRole('button', { name: 'More for this outcome' }));
       await press(page.getByRole('menuitem', { name: 'Rename…' }));
@@ -128,20 +144,74 @@ try {
       await bringBack.waitFor();
       await press(bringBack);
       await bringBack.waitFor({ state: 'hidden' });
+      await press(page.getByRole('button', { name: 'More for this outcome' }));
+      await press(page.getByRole('menuitem', { name: 'Complete…' }));
+      await bringBack.waitFor();
+      await press(bringBack);
+      await bringBack.waitFor({ state: 'hidden' });
 
-      await open(page.getByRole('button', { name: 'Agents', exact: true }));
+      await press(page.getByRole('button', { name: 'More for this outcome' }));
+      await press(page.getByRole('menuitem', { name: 'New topic', exact: true }));
+      const topicName = page.getByPlaceholder('New topic title', { exact: true }).filter({ visible: true });
+      await topicName.waitFor();
+      await topicName.press('Escape');
+      if (width === 390) await page.keyboard.press('Escape');
+
+      await press(page.locator('#topic-team-link'));
       await page.locator('#team-page #outcome-tools').getByRole('heading', { name: 'Skills and tools' }).waitFor();
       await page.locator('#team-page').getByRole('link', { name: /Team page/ }).waitFor();
+      const standing = page.locator('#team-page').getByRole('button', { name: 'What this is made of' });
+      await press(standing);
+      await details.locator('.standing-more:not([hidden])').waitFor();
+      await press(details.getByRole('button', { name: 'Close' }));
+      assert.equal(await standing.evaluate(button => button === document.activeElement), true);
+      await page.screenshot({ path: join(output, key + '-agents.png') });
+
+      const note = key + '-note';
+      const noteTarget = { item_id: note, owner_scope: { kind: 'workspace', id: key } };
+      await command('memory.create', noteTarget, {
+        title: 'River notebook', body: 'Original river note', attachments: [], references: [],
+      }, { item_revision: 0 });
+      await command('memory.revise', { item_id: note }, {
+        title: 'River notebook', body: 'Current river note', attachments: [], references: [],
+      }, { item_revision: 1 });
+      await page.goto(origin + '/?workspace=' + key + '&page=' + note);
+      await ready();
+      const notebook = page.locator('#notebook-sheet-dialog');
+      await notebook.getByText('Current river note', { exact: true }).waitFor();
+      await page.goto(origin + '/?workspace=' + key + '&page=' + note + '&revision=1');
+      await ready();
+      await page.locator('#reader').getByText('Original river note', { exact: true }).waitFor();
+      assert.equal(await page.locator('#topic-title').textContent(), 'River access plan');
       assert.deepEqual(result.errors, []);
       result.passed = true;
-      await page.screenshot({ path: join(output, key + '.png') });
+    } catch (error) {
+      await page.screenshot({ path: join(output, key + '-failure.png') }).catch(() => {});
+      throw error;
     } finally {
       await context.close();
     }
   }
+
+  const nonOwner = 'reader-outcome-1242';
+  await command('workspace.create', {}, { id: nonOwner, title: 'Shared river access', team: [agent] });
+  await command('workspace.owner_set', { workspace_id: nonOwner }, { owner_id: agent }, { workspace_revision: 1 });
+  const page = await browser.newPage();
+  await page.goto(origin + '/?workspace=' + nonOwner);
+  await page.locator('body[data-ready="true"]').waitFor();
+  await page.getByRole('heading', { name: 'Shared river access', exact: true }).waitFor();
+  await page.locator('#outcome-details').click();
+  await page.locator('#outcome-details-sheet').getByRole('heading', { name: 'Where it stands' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Add a purpose' }).isVisible(), false);
+  await page.locator('#outcome-details-sheet').getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'More for this outcome' }).click();
+  assert.equal(await page.getByRole('menuitem', { name: 'Archive…' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Rename outcome' }).isVisible(), false);
+  results.push({ nonOwner: true, passed: true });
+  await page.close();
 } finally {
   await browser?.close();
-  await control({ method: 'stop' }).catch(() => {});
-  await exit;
+  fixture.stdin.end();
+  assert.equal((await exit).code, 0, errors());
   await writeFile(join(output, 'outcome-summary-results.json'), JSON.stringify({ engine, results, errors: errors() }, null, 2) + '\n');
 }

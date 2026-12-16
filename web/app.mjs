@@ -10910,7 +10910,7 @@ async function initialize() {
   // The topic as the topic view gives it, read once after a change that was not confirmed.
   const readTopic = async () => validate(await registry.cleanup.list(options => api.view('topic', { topic_id: topicId }, options)));
   topicState = new TopicStatePanel({ host: $('topic-state'), reader: bootstrap.actor, nameOf: displayActor, refresh: () => freshness?.request(), painted: paintHeader, read: readTopic,
-    titleSurface: { host: $('topic-title-edit'), title: $('topic-title'), pencil: $('topic-title-rename') },
+    titleSurface: here.conversation ? null : { host: $('topic-title-edit'), title: $('topic-title'), pencil: $('topic-title-rename') },
     // Words not saved are shown, in Topic settings, even when leaving it was what saved them.
     attention: () => { if (!$('topic-settings').open) settings.open(); },
     // Each save names its operation: sent again, it is the same command, and Core answers what it holds for it.
@@ -11623,7 +11623,10 @@ async function initialize() {
       if (outcomeFeedHeader && (!dirty || dirty.has('topics'))) void outcomeFeedHeader.refresh();
       return outcomeScope.load(dirty, openingTrigger);
     }, conversation: loadConversation, marks: loadMarks,
-      unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: () => wakeLights.load(),
+      unread: loadUnread, read: openingTrigger => {
+        if (outcomeReferences && imageWindowsCurrent()) void outcomeReferences.load();
+        return loadReadState(openingTrigger);
+      }, shown: loadShownPage, wakes: () => wakeLights.load(),
       tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {
         if (seatChanged) return refreshSeatPeople();
@@ -12674,9 +12677,10 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
   const notice = details.querySelector('[data-outcome-details-status]');
   const close = details.querySelector('[data-close]');
   const pencil = $('topic-title-rename');
-  const current = () => !retired && shell.page === thisRun && !topicUnavailable && !shell.peopleFenced &&
+  const current = () => shell.page === thisRun && imageWindowsCurrent() &&
     topic?.workspace_id === id && topic.kind === 'conversation';
-  let workspace, readSerial = 0;
+  let workspace, trigger = opener, readSerial = 0;
+  const standing = $('outcome-standing');
   const refresh = async () => {
     const serial = ++readSerial;
     try {
@@ -12712,7 +12716,7 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
       await freshness?.request({ refresh: true });
     },
   });
-  details.append($('outcome-purpose'), $('outcome-standing'), ...Object.values(targets.hosts));
+  details.append($('outcome-purpose'), standing, ...Object.values(targets.hosts));
   const onboarding = new OnboardingPrompt({
     button: $('outcome-menu'), reader: bootstrap.actor, read: pipelineView,
     menuItems: saved => outcomeMenuItems(saved, {
@@ -12745,7 +12749,8 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
       return false;
     }
     details.close();
-    opener.focus();
+    if (trigger.isConnected) trigger.focus();
+    else opener.focus();
     return true;
   };
   close.onclick = closeDetails;
@@ -12755,7 +12760,7 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
     const retry = () => run(standings);
     try {
       const answer = checkedView(await api.view('outcome_light', { workspace_id: id }, { readClass: 'foreground' }), bootstrap.instance_id);
-      if (current() && details.open) paintStanding($('outcome-standing'), answer, {
+      if (current() && details.open) paintStanding(standing, answer, {
         retry, outcome: workspace.title, place: 'outcome:' + id,
         open: (topicId, title, message, at) => {
           if (closeDetails()) return openDestination(topicTarget(topicId, message, at), title);
@@ -12763,16 +12768,19 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
         bringBack: workspace.owner_id === bootstrap.actor ? () => targets.bringBack() : null,
       });
     } catch {
-      if (current() && details.open) paintStandingFailed($('outcome-standing'), retry);
+      if (current() && details.open) paintStandingFailed(standing, retry);
     }
   };
-  opener.onclick = () => {
-    if (!current() || details.open) return;
+  const showDetails = (from = opener) => {
+    if (!current() || !workspace || details.open) return;
+    trigger = from;
+    if (from !== opener) standing.dataset.more = 'open';
     notice.textContent = '';
     details.showModal();
     close.focus();
     void run(() => Promise.all([targets.load(), standings()]));
   };
+  opener.onclick = () => showDetails();
   const paintTitle = () => { if (workspace && current()) outcomeTitle.paint(workspace, organises(workspace, bootstrap.actor)); };
   return {
     paint(saved) {
@@ -12785,7 +12793,11 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
       opener.textContent = saved.purpose?.trim() || 'About this outcome';
       opener.hidden = false;
     },
-    paintTitle, refresh,
+    paintTitle, refresh, showDetails,
+    fence() {
+      readSerial += 1;
+      details.close();
+    },
     openAction(action) {
       if (action === 'outcome-rename' && !outcomeTitle.edit()) status('Renaming is unavailable for this outcome.');
       if (action === 'onboarding') {
@@ -12836,6 +12848,7 @@ function initializeOutcomeSummary(current) {
 }
 
 function fenceOutcomeFeed() {
+  outcomeFeedHeader?.fence();
   outcomeSummary?.fence();
   disposeOutcomeNotes?.();
   disposeOutcomeNotes = null;
@@ -12844,11 +12857,14 @@ function fenceOutcomeFeed() {
 function initializeOutcomeNotes(workspace, current) {
   const referencesHost = $('outcome-references');
   const { parentNode, nextSibling } = referencesHost;
+  const heading = node('h2', 'Outcome notebook');
+  referencesHost.querySelector('.rail-heading').prepend(heading);
   $('things').append(referencesHost);
   const references = outcomeReferences = outcomePages(workspace, () => run(() => references.load()), false);
   let tags;
   disposeOutcomeNotes = () => {
     references.dispose();
+    heading.remove();
     referencesHost.hidden = true;
     parentNode.insertBefore(referencesHost, nextSibling?.parentNode === parentNode ? nextSibling : null);
     tags?.clear();
@@ -14223,7 +14239,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (topic.kind === 'conversation') {
     const toolsFoot = node('div', undefined, 'outcome-agents-tools');
     showing.outcomePanels = [$('outcome-team'), $('outcome-tools')];
-    toolsFoot.append(...showing.outcomePanels);
+    const standingButton = node('button', 'What this is made of', 'link-button');
+    standingButton.type = 'button';
+    standingButton.setAttribute('aria-haspopup', 'dialog');
+    standingButton.setAttribute('aria-controls', 'outcome-details-sheet');
+    standingButton.onclick = () => { if (current()) outcomeFeedHeader?.showDetails(standingButton); };
+    toolsFoot.append(...showing.outcomePanels, standingButton);
     host.append(toolsFoot);
     const tools = new OutcomeTools({ host: $('outcome-tools'), workspace, instanceId: bootstrap.instance_id,
       read: pipelineView, send: pipelineSend, open: openDestination, current });

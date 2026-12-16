@@ -257,6 +257,8 @@
 
 body:is([data-topic-agents], [data-topic-knowledge]) #outcome-summary { display: none; }
 .outcome-details {
+  justify-self: start;
+  text-align: start;
   max-width: 100%;
   min-height: 1.7rem;
   padding: 0;
@@ -269,3 +271,5 @@ body:is([data-topic-agents], [data-topic-knowledge]) #outcome-summary { display:
 .topic-agents-list[hidden] ~ .outcome-agents-tools { display: none; }
 
 .outcome-summary > span { color: var(--muted); }
+
+#things > #outcome-references > .rail-heading { margin: .85rem 0 .35rem; }

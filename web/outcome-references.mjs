@@ -35,7 +35,9 @@ export class OutcomeReferences {
   }
   dispose() {
     this.disposed = true;
+    this.more.removeAttribute('aria-disabled');
     this.menus?.dispose();
+    this.creation?.remove();
   }
   createdNotebookPage(id) {
     this.created.set(id, null);
@@ -117,7 +119,9 @@ export class OutcomeReferences {
     this.more.setAttribute('aria-disabled', 'true');
     this.loading = (more ? this.page(this.next, PAGE, this.items).then(answer => ({ items: [...this.items, ...answer.items], next: answer.next_cursor, mayWrite: answer.reader_may_write }))
       : this.reread()).then(async ({ items, next, mayWrite }) => {
+      if (this.disposed) return false;
       await this.readCreated(items, next);
+      if (this.disposed) return false;
       const focused = document.activeElement;
       this.items = items; this.next = next;
       // The pencil shows only to someone Core lets write this Notebook (reader_may_write).
@@ -127,13 +131,14 @@ export class OutcomeReferences {
       if (focused === this.more && this.more.hidden) [...this.list.children].find(row => !prior.has(row.dataset.id))?.focus();
       return true;
     }).catch(error => {
+      if (this.disposed) return false;
       // Someone outside the outcome cannot list its Notebook: an answer, not a failure.
       const denied = this.isDenied(error);
       if (denied) { this.creation?.setAvailable(false); this.created.clear(); this.newRows.clear(); this.items = []; this.next = null; this.message.hidden = true; }
       else { this.message.textContent = `${error.message} The outcome references could not be read.`; this.message.hidden = false; }
       this.paint();
       return denied;
-    }).finally(() => { this.loading = null; this.more.removeAttribute('aria-disabled'); });
+    }).finally(() => { this.loading = null; if (!this.disposed) this.more.removeAttribute('aria-disabled'); });
     return this.loading;
   }
   // A page follows its cursor and the items before it: each item is the
