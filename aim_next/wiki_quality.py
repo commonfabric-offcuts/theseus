@@ -79,6 +79,9 @@ def page_quality_counts(facts, wiki, questions):
         return counts
     counts["subjects_named_for_wiki"] = len(named_for_wiki)
     counts["subjects_with_conflicting_status"] = sum(len(values) > 1 for values in statuses.values())
+    if questions is None:
+        del counts["opening_questions_without_short_answer"]
+        return counts
     for question in questions:
         answer = question["answer"]
         if answer is not None and answer["state"] == "current":

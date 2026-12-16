@@ -290,3 +290,15 @@ class WikiAuthoringCLICase(AgentVerbCase):
         error = json.loads(output)["error"]
         self.assertEqual(error["code"], "INVALID_ARGUMENT")
         self.assertIn("belongs to a Wiki", error["message"])
+
+    def test_wiki_check_reports_opening_questions_only_on_research_home(self):
+        wiki = self.act("wiki", "create", "t1", "--name", "Station research", "--purpose", "learns")["wiki_id"]
+        opening = self.act("know", "questions", wiki, "--question", "When does it open?")
+        concept = self.act("page", "new", "--wiki", wiki, "--name", "North entrance", "--kind", "Concept")["page_id"]
+        count_key = "opening_questions_without_short_answer"
+        home_counts = self.read("wiki", "check", opening["home_page_id"])["counts"]
+        self.assertEqual(home_counts[count_key], 1)
+        self.assertNotIn(count_key, self.read("wiki", "check", concept)["counts"])
+        code, output, error = self.run_cli("wiki", "check", concept, "--wiki", wiki)
+        self.assertEqual(code, 0, error)
+        self.assertNotIn("Opening questions without a short answer", output)

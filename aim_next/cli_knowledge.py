@@ -284,7 +284,7 @@ class KnowledgeVerbs:
         target["wiki_id"] = wiki["id"]
         facts = self.pages("knowledge_page", target, emit=False)
         questions = (self._wiki_opening_questions(wiki["id"])
-                     if wiki["purpose"] == "learns" and wiki["home_page_id"] == page_id else ())
+                     if wiki["purpose"] == "learns" and wiki["home_page_id"] == page_id else None)
         counts = page_quality_counts(facts, wiki, questions)
         self.out.raw({"instance_id": header["instance_id"], "page_id": page_id,
                       "wiki_id": wiki["id"], "counts": counts})
