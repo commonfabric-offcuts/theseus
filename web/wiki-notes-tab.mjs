@@ -27,7 +27,7 @@ export class WikiNotesTab {
     this.abort = new AbortController();
     this.passages = new WeakMap();
     this.facts = [];
-    this.meta = this.node('p', 'wiki-notes-meta');
+    this.meta = this.node('p', 'wiki-notes-meta', 'Notebook page');
     this.editor = this.node('div', 'wiki-notes-editor');
     this.status = this.node('p', 'knowledge-status');
     this.status.setAttribute('role', 'status');
@@ -50,7 +50,8 @@ export class WikiNotesTab {
     this.placed.append(this.node('h3', 'knowledge-small-caps', 'Facts in Notes'));
     this.placedList = this.node('div', 'wiki-notes-placed-list');
     this.placed.append(this.placedList);
-    host.replaceChildren(this.meta, this.status, this.returnButton, this.editor, this.intro, this.found,
+    // Loading records below the sheet must leave its controls under the pointer.
+    host.replaceChildren(this.meta, this.returnButton, this.editor, this.status, this.intro, this.found,
       this.moreMarks, this.savedMarks, this.placed);
     if (createLinks) this.meta.after(createLinks);
     this.mentions = new WikiNoteMentions({
@@ -94,7 +95,6 @@ export class WikiNotesTab {
       return;
     }
     if (!this.page.notes_page_id) {
-      this.meta.textContent = 'Notebook page';
       this.status.replaceChildren(this.button('Start Notes', () => this.startNotes()));
       return;
     }

@@ -114,9 +114,40 @@ try {
       result.menuReopens = 0;
       for (let round = 0; round < repetitions; round++) {
         await press(frame.getByRole('tab', { name: 'About', exact: true }));
-        await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
-        await notes.getByLabel('Notebook writing', { exact: true }).waitFor();
-        await press(more);
+        if (round === 0 && width === 1440 && look === 'paper') {
+          const records = request => request.url().endsWith('/api/view') &&
+            request.postDataJSON()?.name === 'knowledge_page_note_facts';
+          const release = Promise.withResolvers();
+          const delayRecords = async route => {
+            if (records(route.request())) await release.promise;
+            await route.continue();
+          };
+          await page.route('**/api/view', delayRecords);
+          try {
+            const requested = page.waitForRequest(records);
+            await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
+            await requested;
+            await notes.getByLabel('Notebook writing', { exact: true }).waitFor();
+            const loading = frame.getByText('Opening Notes…', { exact: true });
+            await loading.waitFor();
+            await more.scrollIntoViewIfNeeded();
+            const box = await more.boundingBox();
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            release.resolve();
+            await loading.waitFor({ state: 'hidden' });
+            await page.mouse.up();
+            await page.getByRole('menu', { name: 'This page', exact: true }).waitFor({ timeout: 2500 });
+            result.menuWhileRecordsLoad = true;
+          } finally {
+            release.resolve();
+            await page.unroute('**/api/view', delayRecords);
+          }
+        } else {
+          await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
+          await notes.getByLabel('Notebook writing', { exact: true }).waitFor();
+          await press(more);
+        }
         const mode = round === repetitions - 1 ? 'cards' : 'text';
         await press(page.locator(`[data-notebook-action=${mode}]`));
         result.menuReopens++;
