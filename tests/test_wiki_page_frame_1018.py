@@ -492,6 +492,8 @@ class WikiPageFrameCase(ReaderCase):
             self.assertNotIn('error', result)
             return result['items'], steps
 
+        # Whether the other page's ID sorts after this one decides if the read meets one more index row.
+        self.add_fact('t1', unrelated, 'About', 9)
         original, before = measure()
         for at in range(10, 20):
             self.add_fact('t1', unrelated, 'About', at)

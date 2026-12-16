@@ -316,7 +316,7 @@ export class NotebookPage extends DeckPage {
         this.unavailable=error.message;
         this.store={get:async()=>null,put:async()=>{},close:()=>{}};
       }
-      if(this.detached){this.store.close();return false;}
+      if(this.detached){await this.store.close();return false;}
       let preparing = Boolean(prepared), reused = false;
       this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{
         if(!this.detached && !preparing)this.writingChanged();
@@ -437,21 +437,26 @@ export class NotebookPage extends DeckPage {
     this.detached=true;this.listening.abort();this.deleteUI?.release(this);
     this.editing?.history?.close();
     this.textProjection?.close();
-    if(this.writing&&!this.writing.closed&&!this.deleteUI?.retains(this.writing)){this.writing.close();this.writing.serial.finally(()=>this.store.close());}
+    if(this.writing&&!this.writing.closed&&!this.deleteUI?.retains(this.writing)){
+      this.writing.close();
+      this.storeClosed=this.writing.serial.finally(()=>this.store.close());
+    }
+    return this.storeClosed ?? this.openingLoad;
   }
   readingPassages() {
-    const source = this.source, revision = source?.source_ref?.revision;
-    if (!this.passages || !revision || !this.writing) return;
+    // A save receipt can confirm the rendered deck before the next view read.
+    const source = this.writing?.base?.source, revision = source?.source_ref?.revision;
+    if (!this.passages || !revision) return;
     if (deckBody(this.deck) !== source.body) return;
     const saved = parseDeck(source.body), starts = [];
     let offset = saved.opening.length;
     for (const card of saved.cards) { starts.push(offset); offset += card.raw.length; }
     const current = () => !this.writing.closed && !this.writing.deleted && !this.editing && !this.asking &&
-      this.source === source && this.writing.base?.source === source &&
-      this.writing.value.body === source.body && this.mode === 'cards';
+      this.writing.base?.source === source && this.writing.value.body === source.body && this.mode === 'cards';
     const openingText = drawnText(this.opening);
     if (openingText !== undefined) {
-      if (drawnRevision(this.opening) !== revision) formatWords(this.opening, openingText, { copyFences: true, interactiveHTML: true, revision });
+      if (drawnRevision(this.opening) !== revision) formatWords(this.opening, openingText,
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: true, revision });
       this.passages.bind(this.opening, { source, current, bounds: { start: 0, end: saved.opening.length } });
     }
     for (const row of this.list.querySelectorAll('.deck-card:not(.deck-writing):not(.deck-asking)')) {
@@ -462,7 +467,8 @@ export class NotebookPage extends DeckPage {
       const words = row.querySelector(':scope > .deck-words');
       const text = drawnText(words);
       if (text === undefined) continue;
-      if (drawnRevision(words) !== revision) formatWords(words, text, { copyFences: true, interactiveHTML: true, revision });
+      if (drawnRevision(words) !== revision) formatWords(words, text,
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: true, revision });
       const title = row.querySelector(':scope > .deck-title');
       const heading = `${'#'.repeat(card.depth + 2)}${card.title ? ' ' + card.title : ''}`;
       const whole = heading + (text ? '\n\n' + text : '');
@@ -1111,7 +1117,9 @@ export class NotebookPage extends DeckPage {
     if(!kind&&!this.writing?.actionPending)return;
     // Capture the actual visible writing before settling the same writer stream.
     if(this.editing)this.save();this.textEdited();
-    if(kind==='memory.delete'&&args.deleted&&this.deleteUI)return this.deleteUI.remove(this,()=>this.closeDeleted?.(this));
+    if(kind==='memory.delete'&&args.deleted&&this.deleteUI) {
+      return this.deleteUI.remove(this,this.closeDeleted?()=>this.closeDeleted(this):null);
+    }
     const receipt=this.writing?.actionPending?await this.writing.retryAction():await this.writing?.action(kind,args);
     if(!this.writing?.actionPending){
       if(receipt?.status==='rejected'){

@@ -118,7 +118,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
   failureReason = () => '', review = () => {}, retargetReview = () => {}, hidden = () => false,
   visual = (editor, item) => pendingSendVisual(editor, item), nameOf = id => id,
   author = (node, item) => paintAuthor(node, nameOf(item.author_id), null, false),
-  readImage = async () => null, pictureLayout = null, displayRules = [], end = null } = {}) {
+  readImage = async () => null, pictureLayout = null, displayRules = [], editableCode = () => false, end = null } = {}) {
   if (!host) return;
   if (!current()) { clearPendingSends(host); return; }
   const doc = host.ownerDocument, kept = new Set(), cards = cardsOf(host), groups = new Map();
@@ -157,7 +157,8 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       const heading = card.querySelector(':scope > .message-author'); author(heading, message);
       let status = card.querySelector('.pending-send-state');
       if (!status) { status = doc.createElement('span'); status.className = 'pending-send-state'; status.setAttribute('role', 'status'); heading.append(status); }
-      paintCardWords(card, message, cardWordOptions(message, { displayRules }));
+      // Match the confirmed card's presentation so adoption keeps its word nodes and their focus.
+      paintCardWords(card, message, cardWordOptions(message, { displayRules, copyFences: 'feed', editableCode: editableCode(message) }));
       let reply = card.querySelector(':scope > .message-reply-to');
       if (message.reply_to) {
         if (!reply) { reply = doc.createElement('span'); reply.className = 'message-reply-to'; card.insertBefore(reply, card.querySelector('.message-preview')); }

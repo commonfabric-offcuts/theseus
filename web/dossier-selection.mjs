@@ -31,7 +31,7 @@ export function dossierRailRow(target) {
 }
 
 export function phoneRailSelection(anchor) {
-  const selection = phoneRails.get(anchor?.closest?.('#things'));
+  const selection = phoneRails.get(anchor?.closest?.('#things, .knowledge-resources'));
   return selection?.phone() && anchor.isConnected && selection.target({ target: anchor }) ? selection : null;
 }
 
@@ -77,6 +77,16 @@ export class DossierSelection {
       this.paintPhone = paintPhone;
       phoneRails.set(host, this);
     }
+  }
+
+  moveTo(host) {
+    if (host === this.host) return;
+    this.clear(true);
+    if (this.phone) {
+      phoneRails.delete(this.host);
+      phoneRails.set(host, this);
+    }
+    this.host = host;
   }
 
   get limit() { return this.offeredLimit() ?? DOSSIER_SELECTION_LIMIT; }

@@ -213,6 +213,7 @@ let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUp
 let topicKnowledge = null;
 let topicKnowledgeHost = null;
 let topicKnowledgeOpening = null;
+let topicTabScroll = null;
 let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
@@ -1074,7 +1075,7 @@ function paintSubmittedWriting() {
     visual: (editor, item) => pendingSendVisual(editor, item, { authorKind: bootstrap.actor_kind,
       parent: pendingSendReplyTo(item) ? feedMessages().get(pendingSendReplyTo(item)) : null,
       pictureSize: attachment => registry.sessionFor(editor).uploads.previewSubmissionSize?.(item, attachment) }),
-    nameOf: displayActor, displayRules: displayRules(), end: $('new-message-sheet'),
+    nameOf: displayActor, displayRules: displayRules(), editableCode: item => mayEdit(item, editRights()), end: $('new-message-sheet'),
     readImage: (editor, item, attachment) => registry.sessionFor(editor).uploads.previewSubmission(item, attachment),
     pictureLayout: (paint, act, options) => keepListAnchor(paint, act, options),
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
@@ -2102,8 +2103,11 @@ const desktopTextClick = event => editPointer?.type === 'mouse' && !editPointer.
   plainPointerClick(event) &&
   window.matchMedia('(hover:hover) and (pointer:fine)').matches;
 const cardEditWords = target => {
-  const words = target?.closest?.('.message-preview');
-  return words?.parentElement?.classList.contains('message-card') && !editClickControl(target) ? words : null;
+  if (editClickControl(target)) return null;
+  const plain = target?.closest?.('.message-preview');
+  if (plain?.parentElement?.classList.contains('message-card')) return plain;
+  const designed = target?.closest?.('.inline-code-editable')?.closest('[data-designed-words]');
+  return designed?.closest('.message-card') ? designed : null;
 };
 const messageEditShowing = () => Boolean(messageEdit?.host || reader?.editing);
 
@@ -2114,8 +2118,8 @@ function editOwnWords(event, cardWords) {
   const presentation = reader.dialog.open ? readerTextEdit(event) : null;
   const words = presentation ? reader.sourceBody : cardWords;
   if (!words) return false;
-  const id = presentation ? presentation.source.source_ref.id : words.parentElement.dataset.id;
-  const card = !presentation && words.parentElement;
+  const card = !presentation && words.closest('.message-card');
+  const id = presentation ? presentation.source.source_ref.id : card?.dataset.id;
   const openingReply = card && card.hasAttribute('data-agent-day-reply');
   const surface = openingReply ? topicAgents?.day?.openingReplySurface(card) : null;
   if (!presentation && (reader.dialog.open || (openingReply && !surface?.current()) ||
@@ -2208,11 +2212,15 @@ document.addEventListener('mousedown', event => {
   pending.point.gesture = readingGesture;
 }, true);
 document.addEventListener('click', event => {
+  if (event.target?.closest?.('.inline-code-click') && plainPointerClick(event)) {
+    editBodyClick = null;
+    return;
+  }
   const desktop = desktopTextClick(event);
   const words = desktop && cardEditWords(event.target);
   if (desktop && editOwnWords(event, words)) return;
   if (words && event.detail > 0) {
-    const card = words.parentElement;
+    const card = words.closest('.message-card');
     if (card.hasAttribute('data-agent-day-reply')) return;
     const readyReply = cardReplies?.shown(card.dataset.id);
     const defer = readyReply && !mayEdit(feedMessages().get(card.dataset.id), editRights()) &&
@@ -3765,9 +3773,13 @@ const messageCards = {
         if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         if (mayEdit(feedMessages().get(item.id), editRights())) {
           const keyboard = event?.detail === 0 && event.target === card;
-          const tap = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
+          const tappedWords = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
             plainPointerClick(event) && cardEditWords(event.target);
-          if (keyboard || tap) return run(() => editMessageInCard(item.id));
+          if (keyboard || tappedWords) {
+            const point = tappedWords && event.target.closest('.inline-code-editable')
+              ? messageEditPoint(tappedWords, event.clientX, event.clientY) : null;
+            return run(() => editMessageInCard(item.id, point));
+          }
           return;
         }
         const opened = open(event, timing);
@@ -3778,8 +3790,9 @@ const messageCards = {
       const author = card.querySelector(':scope > .message-author') ?? node('span', undefined, 'message-author');
       if (author.parentElement !== card) card.prepend(author);
       paintCardAuthor(author, item);
-      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item),
-        showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() }));
+      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: 'feed',
+        editableCode: mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+        displayRules: displayRules() }));
       paintReleaseCard(card, item);
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
@@ -3830,6 +3843,7 @@ function paintFeedDesign(card, item) {
     ? { ...item, body: whole, revision: drawnRevision(preview), preview: false } : item;
   const name = item.acts?.name?.text;
   const drawn = paintDesignedCard(card, presented, {
+    editableCode: mayEdit(item, editRights()),
     title: name || dossierPreview(presented) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(item.author_id),
@@ -3875,6 +3889,7 @@ function paintReaderDesign(host, source) {
   const name = item ? item.stack_position.name?.text : source.dossier?.name?.text;
   return paintDesignedCard(host, { ...source, id, design }, {
     reader: true,
+    editableCode: editableReaderSource(source),
     title: name || dossierPreview(source) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(source.author) ?? '',
@@ -4046,7 +4061,7 @@ function wikiDiscussionControls(current) {
       const author = node('span', undefined, 'message-author');
       card.append(author);
       paintCardAuthor(author, item);
-      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), displayRules: displayRules() }));
+      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: true, displayRules: displayRules() }));
       const cue = card.querySelector('.message-preview-cue');
       if (cue) {
         const link = node('a', cue.textContent, cue.className);
@@ -8288,8 +8303,9 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     const preview = card.querySelector(':scope > .message-preview');
     const keepingWhole = reader?.card === card && item.preview;
     if (preview && !keepingWhole) {
-      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item),
-        showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() }));
+      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item), copyFences: 'feed',
+        editableCode: mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+        displayRules: displayRules() }));
       preview.classList.remove('scroll-in-place');
       const cue = card.querySelector(':scope > .message-preview-cue');
       if (item.preview && !cue) preview.after(node('span', CUE, 'message-preview-cue'));
@@ -10833,20 +10849,30 @@ async function initialize() {
     reader: bootstrap.actor,
     pillMenu: openTopicPillMenu,
     feed: () => {
+      const fromKnowledge = Boolean(topicKnowledgeHost);
       if (closeTopicKnowledge() === false) return;
       beginWikiChoice();
       if (topic) rememberWikiView({ kind: 'topic', id: topic.id }, true);
       const opener = topicAgents?.opener;
       if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
-      else if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' });
+      else if (closeTopicAgents(false)) window.scrollTo({
+        top: fromKnowledge && topicTabScroll?.topic === topic?.id ? topicTabScroll.feed : 0,
+        behavior: 'instant',
+      });
     },
     agents: openAgentsTab,
     knowledge: opener => {
-      if (!topicKnowledge && topic) return openDestination(topicWikiTarget(topic.id), undefined, opener);
+      if (!topicKnowledge && topic) {
+        const saved = topicTabScroll?.topic === topic.id ? topicTabScroll.route : null;
+        return openDestination(saved ?? topicWikiTarget(topic.id), undefined, opener);
+      }
       beginWikiChoice();
     },
-    knowledgeHref: () => routeHref(isKnowledgeRoute(topicNavigation?.current) && topicNavigation.current.wiki
-      ? topicWikiTarget(topic.id, topicNavigation.current.wiki) : topicWikiTarget(topic.id)),
+    knowledgeHref: () => {
+      const route = isKnowledgeRoute(topicNavigation?.current) ? topicNavigation.current
+        : topicTabScroll?.topic === topic.id ? topicTabScroll.route : null;
+      return routeHref(route?.wiki ? topicWikiTarget(topic.id, route.wiki) : topicWikiTarget(topic.id));
+    },
     refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
     closePicker: () => { if (participantsPanel && !participantsPanel.row.hidden) participantsPanel.toggle(false, false); },
     forYou: bootstrap.actor_kind === 'human' ? async opener => {
@@ -11378,6 +11404,7 @@ async function initialize() {
       if (card.dataset?.designed) paintFeedDesign(card, item);
       if (card.dataset.dossierEnd === 'true' && menu) menu.paintCardTools(card, menu.cardToolState(card, item));
     },
+    editableCode: item => mayEdit(item, editRights()),
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
   cardScroll.watchCovers(document);
   const act = work => run(async () => { try { await work; } finally { paintViews('reactions'); } });
@@ -11802,6 +11829,7 @@ async function initialize() {
   const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
   const showArrivingNote = () => {
     if (!stillArriving()) return null;
+    if (route.kind === 'topic') void run(showTopicKnowledge);
     return run(async () => (initialNote
       ? openNotebook(pageAnchor.id, { opener: $('main'),
         initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough,
@@ -12473,7 +12501,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (target.kind === 'topic' && target.id === topic?.id && views) {
     if (wikiRoute) {
       topicNavigation?.cancelPending();
-      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, !popped));
+      const fromTab = from === desktopTopicBar?.knowledgeTab;
+      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, !popped, fromTab));
     }
     if (Object.keys(target).length === 2 && (topicKnowledgeHost || isKnowledgeRoute(topicNavigation?.current) ||
         (!popped && isKnowledgeRoute(shell.route())))) {
@@ -12570,6 +12599,17 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   // when it is the open topic's or its outcome's, in place on its outcome's page.
   if (target.page) {
     const page = { id: target.page, revision: target.revision ?? null };
+    if (!notebookQuote && target.kind === 'topic' && target.id === topic?.id && views &&
+        from?.closest('.message-card, #reader') && !topicKnowledgeHost) {
+      return run(async () => {
+        const current = () => !retired && landingSerial === landing && topic?.id === target.id;
+        if (!await openWikiAddress(topicWikiTarget(target.id), current, null, !popped) || !current()) return false;
+        const opener = desktopTopicBar?.knowledgeTab ?? $('main');
+        if (!page.revision) return openNotebook(page.id, { opener });
+        const source = await pageSource(page);
+        return current() && openSource(source, opener);
+      });
+    }
     // As it stands, it opens in the composer over the page (notebook-sheet.mjs); at a revision, to read.
     if (!page.revision) {
       const opener = from?.closest?.('dialog') ? registry?.current?.opener : from;
@@ -13484,7 +13524,7 @@ async function paintClosedWikiAddress(host, current = () => !retired) {
   host.hidden = false;
 }
 
-async function openWikiAddress(route, current, access = null, explicit = false) {
+async function openWikiAddress(route, current, access = null, explicit = false, fromTab = false) {
   if (!current() || api.signedOut || shell.peopleFenced || authorityReviewPending() ||
       topicKnowledge?.canLeave() === false) return false;
   const state = route.wiki ? access ?? await readWikiAddress(route) : null;
@@ -13493,7 +13533,7 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
     await reader.close();
     if (reader.dialog.open || !current()) return false;
   }
-  await showTopicKnowledge();
+  await showTopicKnowledge(fromTab && !route.wiki);
   if (!current()) return false;
   // An earlier arrival can lose its place while the Knowledge module loads.
   if (!topicKnowledge && !topicKnowledgeOpening) await showTopicKnowledge();
@@ -13531,6 +13571,9 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
   }
   if (!attached()) return false;
   rememberWikiView(route, explicit);
+  if (fromTab && route.wiki && topicTabScroll?.topic === route.id) {
+    window.scrollTo({ top: topicTabScroll.knowledge, behavior: 'instant' });
+  }
   return true;
 }
 
@@ -13539,7 +13582,14 @@ function closeTopicKnowledge(force = false) {
   topicKnowledgeOpening = null;
   const host = topicKnowledgeHost;
   if (!host) return true;
+  if (!force && topicTabScroll && topicTabScroll.topic === topic?.id) {
+    topicTabScroll.knowledge = window.scrollY;
+    topicTabScroll.route = isKnowledgeRoute(topicNavigation?.current) ? topicNavigation.current : null;
+    topicTabScroll.factsOpen = Boolean(topicKnowledge?.factsOpen);
+    topicTabScroll.expandedResources = panes.things?.knowledgeResourceExpansion();
+  }
   topicKnowledgeHost = null;
+  panes.things?.unmountKnowledgeResources();
   if (topicKnowledge) {
     if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
     topicKnowledge.dispose();
@@ -13550,6 +13600,7 @@ function closeTopicKnowledge(force = false) {
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
   desktopTopicBar?.select('feed');
+  if (!force) panes.things?.shown();
   return true;
 }
 
@@ -13558,6 +13609,7 @@ function knowledgeControls(current) {
     current, pressHold, beginTiming, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
     wikiWriting: {
       api, bootstrap,
+      notebookSheet: wikiNotebookSheet,
       tell: (wiki, page, options) => {
         if (current() && topic?.id === wiki.topic_id && !outcomeReached && !authorityReviewPending()) {
           inline?.popWikiMessage(wiki, page, options);
@@ -13621,12 +13673,16 @@ function knowledgeControls(current) {
   };
 }
 
-function showTopicKnowledge() {
+function showTopicKnowledge(restoreScroll = false) {
   if (topicKnowledgeOpening) return topicKnowledgeOpening;
   if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
       authorityReviewPending() || !closeTopicAgents(false)) return;
   participantsPanel?.toggle(false, false);
   closeWindowAgentCard();
+  panes.things?.leave();
+  if (topicTabScroll?.topic !== topic.id) topicTabScroll = { topic: topic.id, feed: 0, knowledge: 0, route: null, factsOpen: false };
+  if (!topicKnowledgeHost) topicTabScroll.feed = window.scrollY;
+  const scrollTop = restoreScroll ? topicTabScroll.knowledge : 0;
   const host = topicKnowledgeHost = $('topic-knowledge');
   const status = node('p', 'Opening Knowledge…', 'knowledge-status');
   status.setAttribute('role', 'status');
@@ -13642,8 +13698,10 @@ function showTopicKnowledge() {
   const opening = import('./topic-knowledge.mjs').then(({ TopicKnowledge }) => {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
+    const controls = knowledgeControls(current);
+    let keeper, researcher;
     const shown = new TopicKnowledge({
-      host, topic, ...knowledgeControls(current), discussion: wikiDiscussionControls(current),
+      host, topic, ...controls, discussion: wikiDiscussionControls(current),
       beginWikiChoice,
       rememberWiki: (wiki, page, explicit) => {
         if (!current()) return;
@@ -13653,9 +13711,27 @@ function showTopicKnowledge() {
       },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
+      updateKeeper: id => {
+        if (!current()) return;
+        keeper = id;
+        desktopTopicBar?.setKnowledgePeople(keeper, researcher);
+      },
     });
     topicKnowledge = shown;
-    return Promise.all([shown.load(), shown.loadWikis()]);
+    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    return Promise.all([shown.load(), shown.loadWikis()]).then(async () => {
+      if (!current()) return;
+      if (restoreScroll && topicTabScroll.factsOpen) shown.showFacts(true, false);
+      void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
+        .then(answer => {
+          if (!current() || answer.topic_id !== topicId) return;
+          researcher = answer.research_agent?.id;
+          desktopTopicBar?.setKnowledgePeople(keeper, researcher);
+        }).catch(() => {});
+      if (!scrollTop) return;
+      await resources;
+      if (stillOpening() && window.scrollY === 0) window.scrollTo({ top: scrollTop, behavior: 'instant' });
+    });
   }).catch(error => {
     if (!stillOpening()) return;
     if (topicKnowledge) throw error;
@@ -15281,10 +15357,11 @@ function shellOwnsActorChanges() {
 function observeOpenNotebookStars(stars) {
   void notebookWindows?.observeMemoryStars(stars);
   void notebookSheet?.observeMemoryStars(stars);
+  for (const sheet of wikiNotebookSheets?.values() ?? []) void sheet.observeMemoryStars(stars);
 }
 
 function openedNotebook(id) {
-  return notebookWindows?.windows.get(id)?.page ??
+  return wikiNotebookSheets?.get(id)?.current ?? notebookWindows?.windows.get(id)?.page ??
     (notebookSheet?.current?.item === id && !notebookSheet.current.writing?.closed ? notebookSheet.current : null);
 }
 
@@ -15296,7 +15373,7 @@ function notebookWindowsOf() {
     current: imageWindowsCurrent,
     currentTopic: () => topic?.id,
     externalStarChanges: shellOwnsActorChanges,
-    sheetOwns: id => notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id),
+    sheetOwns: id => Boolean(wikiNotebookSheets?.get(id)?.current || notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id)),
     make: (id, host, header, mode, closeDeleted) => new NotebookPage({
       host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend,
       askIn: scope => notebookAskIn(scope, { reuseCurrentTopic: true }), api, bootstrap,
@@ -15329,10 +15406,25 @@ function notebookWindowsOf() {
 
 async function keepNotebookRenames() {
   await notebookSheet?.keepRenames();
+  for (const sheet of wikiNotebookSheets?.values() ?? []) await sheet.keepRenames();
   await notebookWindows?.keepRenames();
 }
 
 async function openNotebook(id, options = {}) {
+  const retiring = wikiNotebookLeaving?.get(id);
+  if (retiring) await retiring;
+  const inline = wikiNotebookSheets?.get(id);
+  if (inline?.current) {
+    const page = inline.current;
+    if (page.openingLoad) await page.openingLoad;
+    if (inline.current !== page || !inline.showing) return false;
+    if (options.mode) page.switchView(options.mode);
+    if (options.card) page.pickCardId(options.card);
+    if (options.write === 'first') page.focusAfterRename();
+    else if (options.write === 'new' && page.base && !page.base.body && !page.readOnly && !page.editing) page.start();
+    else inline.focus(page, false);
+    return true;
+  }
   const windows = notebookWindowsOf();
   if (!windows.current()) return false;
   if (!windows.desktop.matches) {
@@ -15403,19 +15495,95 @@ function floatStarredDossier({ id: topicId, message: root }, opener) {
   return true;
 }
 
-async function floatNotebook(id, options) {
+async function floatNotebook(id, options, source = wikiNotebookSheets?.get(id)) {
+  const retiring = wikiNotebookLeaving?.get(id);
+  if (retiring) await retiring;
   const windows = notebookWindowsOf();
   if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
   if (reader?.dialog.open) await reader.close('parent');
   const leaving = windows.leaving.get(id);
   if (leaving) await leaving.settle;
   if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
-  const sheet = notebookSheet;
+  const sheet = source?.current ? source : notebookSheet;
   if (sheet?.leaving.has(id)) await sheet.release(id);
   if (!windows.canOpen(id)) return false;
   const page = sheet?.current;
   if (page?.item === id && sheet.detach(page)) options = { ...options, adopted: page };
   return windows.open(id, options);
+}
+
+let wikiNotebookSheets, wikiNotebookLeaving;
+function wikiNotebookSheet(id, host, { make, prepareAdopt, current, onMove, opener }) {
+  if (!wikiNotebookSheets) {
+    wikiNotebookSheets = new Map();
+    wikiNotebookLeaving = new Map();
+    shell.guard(() => [...wikiNotebookSheets.values()].some(sheet => sheet.holds()));
+  }
+  const sheets = wikiNotebookSheets;
+  let notes;
+  const sheet = new NotebookSheet({
+    inlineHost: host, inlineDetached: onMove, make, read: pipelineView, bootstrap, dockable: true,
+    externalStarChanges: shellOwnsActorChanges,
+    fullHref: (page, mode) => routeHref({ kind: 'cards', id: page, ...(mode === 'text' && { view: mode }) }),
+    goBack: address => openDestination(parseRoute(new URL(address, location.href)), 'the Notebook page'),
+    reads: () => pageReads ?? pageHere?.reads ?? null,
+    source: ref => pipelineView('source', ref),
+    dockInline: page => run(async () => {
+      const windows = notebookWindowsOf();
+      if (windows.draft?.dockedDraft) windows.draft.requestClose();
+      if (windows.draft?.dockedDraft) return;
+      const rail = notebookSheetOf();
+      if (!current() || !sheet.canDock() || !sheet.detach(page)) return;
+      return rail.open(id, { opener, beside: true, adopted: page });
+    }),
+    popOut: page => run(async () => {
+      if (!current() || !page) return;
+      return floatNotebook(id, { opener, bottomRight: true }, sheet);
+    }),
+  });
+  sheets.set(id, sheet);
+  return {
+    options: {
+      viewPreference: notebookViewsOf(), deleteUI: notebookDeleting, askIn: notebookAskIn,
+      startNotebook: options => notebookStartsOf().show(options),
+      place: async scope => ({ href: routeHref({ ...scope, page: id }), title: '' }),
+      passages: notebookPassagesOf(),
+    },
+    async show() {
+      if (sheet.current) return sheet.current;
+      await wikiNotebookLeaving.get(id);
+      if (!current()) return null;
+      const windows = notebookWindowsOf();
+      const entry = windows.windows.get(id);
+      if (entry) await entry.loading;
+      if (!current()) return null;
+      const rail = notebookSheet?.current?.item === id ? notebookSheet : null;
+      if (entry?.page && (entry.page === notes || prepareAdopt(entry.page))) {
+        const adopted = windows.detach(entry);
+        if (adopted) return notes = sheet.attachInline(id, adopted);
+      }
+      const railPage = rail?.current;
+      if (railPage && (railPage === notes || prepareAdopt(railPage)) && rail.detach(railPage)) {
+        return notes = sheet.attachInline(id, railPage);
+      }
+      await Promise.all([windows.close(entry), rail?.release(id) ?? notebookSheet?.release(id)]);
+      await windows.leaving.get(id)?.settle;
+      if (!current()) return null;
+      return notes = sheet.attachInline(id);
+    },
+    owns: page => sheet.current === page,
+    ready: page => sheet.restoreInline(page),
+    dispose: () => {
+      if (sheets.get(id) === sheet) sheets.delete(id);
+      const owned = Boolean(sheet.current);
+      const pending = sheet.retire();
+      if (!owned) return;
+      wikiNotebookLeaving.set(id, pending);
+      void pending.then(() => {
+        if (wikiNotebookLeaving.get(id) === pending) wikiNotebookLeaving.delete(id);
+      });
+    },
+  };
 }
 
 // An outcome's Notebook page opening in place, on a page of the outcome's with no

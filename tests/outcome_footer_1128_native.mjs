@@ -35,7 +35,61 @@ function colors(control) {
   const background = ownBackground[3] ? ownBackground : pixels(css.getPropertyValue('--paper'));
   const lum = [luminance(foreground), luminance(background)];
   return { contrast: (Math.max(...lum) + 0.05) / (Math.min(...lum) + 0.05),
-    usesInk: foreground.every((channel, index) => channel === ink[index]) };
+    usesInk: foreground.every((channel, index) => channel === ink[index]),
+    fill: ownBackground, currentFill: pixels(css.getPropertyValue('--row-current')),
+    focused: control.matches(':focus-visible'), ring: css.outlineStyle !== 'none' && parseFloat(css.outlineWidth) > 0 };
+}
+
+async function checkFooterLook(page, button, setOpen, kind, phone) {
+  const results = [];
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const look of ['paper', 'black']) {
+      await page.evaluate(value => { document.documentElement.dataset.look = value; }, look);
+      const read = () => button.evaluate(colors);
+      const verify = (state, sample, { open, ink, keyboard = false }) => {
+        const where = `${kind} ${look} ${scheme} ${state}`;
+        if (open) {
+          assert.deepEqual(sample.fill, sample.currentFill, `${where} uses the current-page fill`);
+          assert.ok(sample.fill[3] > 0, `${where} has a distinct fill`);
+        } else {
+          assert.equal(sample.fill[3], 0, `${where} remains transparent`);
+        }
+        assert.equal(sample.usesInk, ink, `${where} ink`);
+        if (keyboard) assert.equal(sample.focused, true, `${where} focus-visible`);
+        assert.equal(sample.ring, keyboard, `${where} outline`);
+      };
+      await page.mouse.move(1, 1);
+      await setOpen(false);
+      await page.mouse.move(1, 1);
+      verify('closed', await read(), { open: false, ink: false });
+      if (!phone) {
+        await button.hover();
+        verify('closed hover', await read(), { open: false, ink: true });
+      }
+      await setOpen(true);
+      await page.mouse.move(1, 1);
+      const open = await read();
+      verify('opened by pointer', open, { open: true, ink: true });
+      if (!phone) {
+        await button.hover();
+        verify('open hover', await read(), { open: true, ink: true });
+      }
+      await button.press('Tab');
+      await button.focus();
+      const keyboard = await read();
+      verify('open keyboard focus', keyboard, { open: true, ink: true, keyboard: true });
+      await setOpen(false);
+      const closed = await read();
+      assert.equal(closed.fill[3], 0, 'a pointer close removes the fill immediately');
+      assert.equal(closed.ring, false, 'a pointer close clears the keyboard ring');
+      assert.equal(await button.evaluate(el => document.activeElement === el), true, 'the pointer close keeps its tree focus');
+      await page.mouse.move(1, 1);
+      verify('after pointer close', await read(), { open: false, ink: false });
+      results.push({ kind, scheme, look, fill: open.fill, focusRing: keyboard.ring });
+    }
+  }
+  return results;
 }
 
 async function checkContrast(page, chat, header, engine, width) {
@@ -99,7 +153,10 @@ try {
         const doneGroup = outcome.locator('details:has(> .topic-list[aria-label^="Done topics in "])');
         const archivedGroup = outcome.locator('details:has(> .topic-list[aria-label^="Archived topics in "])');
         const setGroupOpen = async (button, group, open) => {
-          if (await group.evaluate(details => details.open) !== open) await button.click();
+          if (await group.evaluate(details => details.open) !== open) {
+            if (phone) await button.tap();
+            else await button.click();
+          }
           await button.and(footer.locator(`[aria-expanded="${open}"]`)).waitFor();
         };
         const reveal = async () => {
@@ -190,7 +247,8 @@ try {
         assert.ok(Math.abs(spacing.gap) < 1, `${engine} ${width} closed group spacing ${JSON.stringify(spacing)}`);
 
         const posted = await control({ method: 'agent_message', operation_id: workspace + '-star-source',
-          topic_id: conversation.topic_id, sender: 'person', whole_topic: true, body: 'Starred Conversation dossier' });
+          topic_id: conversation.topic_id, sender: 'person', whole_topic: true, body: 'Starred Conversation dossier',
+          post_args: { divergence_reason: 'A separate synthetic dossier to star in the Conversation' } });
         assert.equal(posted.status, 'committed');
         const dossierId = posted.result.message_id;
         const starred = await control({ method: 'stack_act', kind: 'message.star', operation_id: workspace + '-dossier-star',
@@ -205,29 +263,81 @@ try {
         const pageStar = await (await fetch(origin + '/api/command', { method: 'POST', headers, body: JSON.stringify(starPage) })).json();
         assert.equal(pageStar.status, 'committed');
 
-        await outcome.locator(`a[data-topic-id="${topics.at(-1).id}"]`).click();
+        const active = topics.at(-1);
+        const activePosted = await control({ method: 'agent_message', operation_id: workspace + '-active-star-source',
+          topic_id: active.id, sender: 'person', whole_topic: true, body: 'Starred active-topic dossier',
+          post_args: { divergence_reason: 'A separate synthetic dossier to star in the active topic' } });
+        assert.equal(activePosted.status, 'committed');
+        const activeDossierId = activePosted.result.message_id;
+        const activeStar = await control({ method: 'stack_act', kind: 'message.star', operation_id: workspace + '-active-dossier-star',
+          sender: actor, message_id: activeDossierId, args: { starred: true } });
+        assert.equal(activeStar.status, 'committed');
+
+        const activeTopic = outcome.locator(`a[data-topic-id="${active.id}"]`);
+        await activeTopic.click();
         await page.waitForURL(url => url.searchParams.get('topic') === topics.at(-1).id);
         await revealAfterNavigation();
         const dossier = outcome.locator(`.ol-dossier[data-dossier-id="${dossierId}"]`);
         const starredPage = outcome.locator(`.ol-page[data-page-id="${pageId}"]`);
         await dossier.waitFor();
         await starredPage.waitFor();
+        const activeDossier = outcome.locator(`.ol-dossier[data-dossier-id="${activeDossierId}"]`);
+        await activeDossier.waitFor();
+        for (const star of [dossier, starredPage, activeDossier]) assert.match(await star.textContent(), /^★ /);
         await setGroupOpen(done, doneGroup, true);
+        await setGroupOpen(archived, archivedGroup, true);
         const doneTopic = doneGroup.locator(`a[data-topic-id="${topics[0].id}"]`);
+        const archivedTopic = archivedGroup.locator(`a[data-topic-id="${topics[1].id}"]`);
         await doneTopic.waitFor();
-        const tops = await Promise.all([footer, dossier, starredPage, doneTopic]
-          .map(row => row.evaluate(el => el.getBoundingClientRect().top)));
-        assert.ok(tops.every((top, index) => index === 0 || top > tops[index - 1]));
+        await archivedTopic.waitFor();
+        const ordered = [header, dossier, starredPage, activeTopic, activeDossier, footer, doneTopic, archivedTopic];
+        const tops = await Promise.all(ordered.map(row => row.evaluate(el => el.getBoundingClientRect().top)));
+        assert.ok(tops.every((top, index) => !index || top > tops[index - 1]),
+          `outcome, Conversation stars, active topic and star, footer and open rows in order: ${tops}`);
+
+        await name.focus();
+        const waiting = header.locator('.ol-waiting:visible');
+        const conversationRows = await waiting.count() ? [chat, waiting, dossier, starredPage] : [chat, dossier, starredPage];
+        for (const row of conversationRows) {
+          await page.keyboard.press('ArrowDown');
+          const focus = await row.evaluate(el => ({
+            matches: document.activeElement === el,
+            expected: el.textContent,
+            actual: document.activeElement?.outerHTML.slice(0, 380),
+          }));
+          assert.equal(focus.matches, true, `${engine} ${width}, keyboard rail order: ${JSON.stringify(focus)}`);
+        }
+        await page.keyboard.press('ArrowLeft');
+        assert.equal(await chat.evaluate(el => document.activeElement === el), true, 'Conversation pages keep the balloon as parent');
+        await activeTopic.focus();
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await activeDossier.evaluate(el => document.activeElement === el), true);
         await done.focus();
         await page.keyboard.press('ArrowDown');
-        assert.equal(await dossier.evaluate(el => document.activeElement === el), true);
+        assert.equal(await doneTopic.evaluate(el => document.activeElement === el), true, 'the footer leads to the open groups');
         await page.keyboard.press('ArrowDown');
-        assert.equal(await starredPage.evaluate(el => document.activeElement === el), true);
-        await page.keyboard.press('ArrowLeft');
-        assert.equal(await chat.evaluate(el => document.activeElement === el), true);
-        await footer.locator('..').screenshot({ path: `${evidence}/${engine}-${width}-stars.png` });
+        assert.equal(await archivedTopic.evaluate(el => document.activeElement === el), true);
+
+        const footerLooks = [];
+        for (const [kind, button, group] of [['Done', done, doneGroup], ['Archived', archived, archivedGroup]]) {
+          footerLooks.push(...await checkFooterLook(page, button, open => setGroupOpen(button, group, open), kind, phone));
+        }
+        if (phone) {
+          await archived.tap();
+          await page.locator('#rail-backdrop').tap({ position: { x: width - 4, y: 300 } });
+          await page.locator('#rail-open[aria-expanded=false]').tap();
+          assert.equal(await archived.evaluate(el => document.activeElement === el), true, 'the drawer restores the footer position');
+          assert.equal((await archived.evaluate(colors)).ring, false, 'a touch reopen adds no keyboard ring');
+          await page.keyboard.press('Escape');
+          await page.locator('#rail-open[aria-expanded=false]').press('Enter');
+          assert.equal(await archived.evaluate(el => document.activeElement === el), true, 'keyboard reopen restores the footer position');
+          assert.equal((await archived.evaluate(colors)).ring, true, 'keyboard reopen keeps a visible ring');
+        }
+        await setGroupOpen(done, doneGroup, true);
+        await setGroupOpen(archived, archivedGroup, true);
+        await outcome.screenshot({ path: `${evidence}/${engine}-${width}-stars.png` });
         assert.deepEqual(errors, []);
-        observations.push({ engine, width, conversation: conversation.topic_id, contrast, gap: spacing.gap, stars: 2, result: 'passed' });
+        observations.push({ engine, width, conversation: conversation.topic_id, contrast, gap: spacing.gap, stars: 3, footerLooks, result: 'passed' });
         await context.close();
       }
     } finally {

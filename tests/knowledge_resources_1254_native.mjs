@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const engines = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/knowledge_home.py',
+  '--freshness', '--live', '--other-person']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [];
+const longName = 'a'.repeat(60) + '.txt';
+
+async function showTopic(page, origin, topic) {
+  await page.goto(origin + '/?topic=' + topic);
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  await page.locator('.knowledge-resources .things-sec:not([hidden])').last().waitFor();
+  return page.locator('.knowledge-resources');
+}
+
+try {
+  const { origin } = await control({ method: 'ready' });
+  const seed = await control({ method: 'item_757', action: 'knowledge_home_setup' });
+  await control({ method: 'item_757', action: 'knowledge_resource_pages', topic: 't1', count: 49 });
+  await control({ method: 'item_757', action: 'knowledge_resource_pages', topic: seed.blank_topic, count: 1 });
+  for (const [index, name] of ['Older.txt', 'Old.txt', 'Newer.txt', longName].entries()) {
+    await control({ method: 'agent_message', sender: 'person', source: 'topic',
+      operation_id: 'knowledge-resource-file-' + index, topic_id: 't1',
+      body: '[Resource link ' + index + '](https://example.invalid/preview/resource-' + index + ')',
+      attachments: [{ name, text: 'The resource contents for ' + name }] });
+  }
+
+  for (const engine of ['chromium', 'webkit']) {
+    if (process.env.AIM_ENGINE && engine !== process.env.AIM_ENGINE) continue;
+    const browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+    try {
+      for (const width of [1512, 1280, 390]) {
+        if (process.env.W && width !== Number(process.env.W)) continue;
+        for (const look of ['black', 'paper']) {
+          if (process.env.LOOK && look !== process.env.LOOK) continue;
+          const phone = width === 390;
+          const name = [engine, width, look].join('-');
+          const context = await browser.newContext({ viewport: { width, height: 680 }, hasTouch: phone,
+            isMobile: phone, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
+          const page = await context.newPage();
+          try {
+            await page.bringToFront();
+            page.setDefaultTimeout(12000);
+            const pageErrors = [];
+            page.on('pageerror', error => pageErrors.push(error.message));
+            await page.route('https://example.invalid/**', route => route.abort());
+            await page.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
+            const shelf = await showTopic(page, origin, 't1');
+            const pages = shelf.locator('[data-key=notebook]');
+            const files = shelf.locator('[data-key=images]');
+            const links = shelf.locator('[data-key=previews]');
+            await page.waitForFunction(() =>
+              ['notebook', 'images', 'previews'].every(key => document.querySelector(
+                '.knowledge-resources [data-key=' + key + '] .knowledge-resource-more')?.getClientRects().length),
+            null, { polling: 100, timeout: 12000 });
+            assert.equal(await pages.locator('.knowledge-resource-more').textContent(), 'All 50 ›');
+            assert.equal(await files.locator('.knowledge-resource-more').textContent(), 'More recent files ›');
+            assert.equal(await page.locator('#things').isVisible(), false);
+            assert.equal(await page.locator('#things-open').isVisible(), false);
+            if (!phone) assert.ok(await page.locator('#main').evaluate(el => innerWidth - el.getBoundingClientRect().right <= 20));
+            await page.getByRole('button', { name: /^All facts/ }).waitFor();
+            const boxes = await page.locator('.topic-knowledge').evaluate(host => {
+              const selectors = ['.knowledge-home-search', '.topic-wiki-grid', '.knowledge-all-facts', '.knowledge-materials'];
+              const tops = selectors.map(selector => host.querySelector(selector).getBoundingClientRect().top);
+              const cards = [...host.querySelectorAll('.knowledge-resources > details')].map(el => {
+                const { top, left } = el.getBoundingClientRect();
+                return { top, left, overflow: el.scrollWidth - el.clientWidth };
+              });
+              return { tops, cards };
+            });
+            assert.ok(boxes.tops.every((top, index) => index === 0 || top > boxes.tops[index - 1]), JSON.stringify(boxes));
+            assert.ok(boxes.cards.every(card => card.overflow <= 1), JSON.stringify(boxes.cards));
+            if (phone) assert.ok(boxes.cards.every((card, index) => index === 0 || card.top > boxes.cards[index - 1].top),
+              JSON.stringify(boxes.cards));
+            else assert.ok(boxes.cards.every((card, index) => card.top === boxes.cards[0].top &&
+              (index === 0 || card.left > boxes.cards[index - 1].left)));
+
+            assert.equal(await pages.locator('a.row:visible').count(), 3);
+            assert.match(await pages.locator('a.row:visible').first().textContent(), /Resource page 49/);
+            assert.equal(await files.locator('a.thumb:visible').count(), 3);
+            const longFile = files.locator('a.thumb[aria-label="' + longName + '"]');
+            await longFile.waitFor();
+            assert.deepEqual(await longFile.locator('.file-name').evaluate(el => {
+              const style = getComputedStyle(el);
+              return { whiteSpace: style.whiteSpace, overflow: style.textOverflow, truncated: el.scrollWidth > el.clientWidth };
+            }), { whiteSpace: 'nowrap', overflow: 'ellipsis', truncated: true });
+            assert.equal(await longFile.locator('.file-kind').textContent(), '');
+            await longFile.locator('.file-kind svg').waitFor();
+            const pageRow = pages.locator('a.row:visible').first();
+            await pageRow.locator('.knowledge-page-title').waitFor();
+            const opening = pageRow.locator('.things-opening');
+            assert.equal(await opening.evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
+            assert.equal(await opening.evaluate(el => getComputedStyle(el).fontFamily),
+              await pageRow.evaluate(el => getComputedStyle(el).fontFamily));
+            const linkTile = links.locator('.link-tile:visible').first();
+            await linkTile.getByText('example.invalid', { exact: true }).waitFor();
+            const menuBox = await linkTile.getByRole('button', { name: /^Menu for / }).boundingBox();
+            const linkBox = await linkTile.getByRole('link').boundingBox();
+            assert.ok(menuBox && linkBox && menuBox.x >= linkBox.x + linkBox.width - 1 &&
+              Math.abs(menuBox.y - linkBox.y) <= 1, 'the link menu shares the row at its right edge');
+            for (const row of [pageRow, longFile, linkTile]) {
+              const dimensions = await row.evaluate(el => {
+                const layout = node => {
+                  const style = getComputedStyle(node);
+                  return { classes: node.className.baseVal ?? node.className, height: node.getBoundingClientRect().height,
+                    minHeight: style.minHeight, padding: style.padding, lineHeight: style.lineHeight };
+                };
+                return { ...layout(el), children: [...el.children].map(layout) };
+              });
+              assert.ok(Math.abs(dimensions.height - (phone ? 44 : 32)) <= 2, JSON.stringify(dimensions));
+            }
+            assert.equal(await files.locator('.sum').textContent(), '');
+            await files.getByRole('button', { name: 'Add file', exact: true }).waitFor();
+            await page.screenshot({ path: join(output, name + '-shelves.png'), fullPage: true });
+            await pages.locator('.knowledge-resource-more').click();
+            assert.equal(await pages.locator('a.row:visible').count(), 50);
+            await pages.locator('a.row').first().press('Shift+ArrowDown');
+            assert.equal(await pages.locator('a.row[aria-selected=true]').count(), 2);
+            await pages.locator('a.row[aria-selected=true]').first().click({ button: 'right' });
+            const batchMenu = page.getByRole('menu', { name: /pages/i });
+            await batchMenu.waitFor();
+            await page.keyboard.press('Escape');
+            await batchMenu.waitFor({ state: 'hidden' });
+            await page.keyboard.press('Escape');
+            assert.equal(await pages.locator('.knowledge-resource-more').getAttribute('aria-expanded'), 'true');
+            await files.locator('.knowledge-resource-more').click();
+            assert.equal(await files.locator('a.thumb:visible').count(), 4);
+            await links.getByRole('button', { name: /^All \d+ ›$/ }).click();
+            assert.ok(await links.locator('.outcome-link:visible').count() >= 4);
+
+            const feed = page.getByRole('tab', { name: 'Feed' });
+            const knowledge = page.getByRole('tab', { name: /^Knowledge/ });
+            await feed.click();
+            await page.locator('#topic-knowledge').waitFor({ state: 'hidden' });
+            await page.evaluate(() => window.scrollTo(0, 230));
+            const feedY = await page.evaluate(() => window.scrollY);
+            assert.ok(feedY > 0, 'the fixture can scroll on Feed');
+            await knowledge.evaluate(el => el.focus({ preventScroll: true }));
+            await knowledge.press('Enter');
+            const expandedPages = pages.locator('.knowledge-resource-more[aria-expanded=true]');
+            await expandedPages.waitFor();
+            const lowerRow = pages.locator('a.row').nth(31);
+            await lowerRow.evaluate(row => row.scrollIntoView({ block: 'center' }));
+            const knowledgeY = await page.evaluate(() => window.scrollY);
+            assert.ok(knowledgeY > 680, 'the reader is well inside the expanded list');
+            await feed.evaluate(el => el.focus({ preventScroll: true }));
+            await feed.press('Enter');
+            await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 2, feedY);
+            await knowledge.evaluate(el => el.focus({ preventScroll: true }));
+            await knowledge.press('Enter');
+            await expandedPages.waitFor();
+            await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 2, knowledgeY);
+            assert.equal(await pages.locator('a.row:visible').count(), 50);
+            assert.equal(await files.locator('a.thumb:visible').count(), 4);
+            assert.equal(await links.locator('.outcome-link:visible').count(), 4);
+            assert.ok(await lowerRow.evaluate(row => {
+              const box = row.getBoundingClientRect();
+              return box.height > 0 && box.top >= 0 && box.bottom <= window.innerHeight;
+            }), 'the page row stays visible at the restored scroll offset');
+
+            const singlePage = await showTopic(page, origin, seed.blank_topic);
+            const singleRow = singlePage.locator('[data-key=notebook] a.row').filter({ hasText: 'Resource page 01' });
+            await singleRow.waitFor();
+            assert.equal(await singlePage.locator('[data-key=notebook] a.row:visible').count(), 1);
+            assert.ok(await singleRow.getAttribute('href'));
+            await singlePage.getByText('No recent files', { exact: true }).waitFor();
+            const empty = await showTopic(page, origin, seed.shared_topic);
+            await empty.getByText('No pages yet', { exact: true }).waitFor();
+            // Leave this write until the final case so the seeded page totals stay exact.
+            if (engine === 'webkit' && phone && look === 'paper') {
+              await page.goto(origin + '/?topic=t1');
+              await page.locator('body[data-ready=true]').waitFor();
+              await page.locator('#phone-note').tap();
+              await page.locator('#new-message-sheet[open] #inline-kind-note-card[aria-selected=true]').waitFor();
+              await page.locator('#inline-writing-body').fill('A note for Knowledge\nThis note belongs to the topic.');
+              await page.locator('#inline-send').tap();
+              const editor = page.locator('.notebook-window-mobile[open]');
+              const firstCard = editor.getByRole('textbox', { name: 'First card' });
+              await firstCard.waitFor();
+              assert.equal(await firstCard.inputValue(), 'A note for Knowledge\nThis note belongs to the topic.');
+              await editor.getByRole('button', { name: 'Done', exact: true }).tap();
+              const saved = page.locator('#notebook-sheet-dialog[open]');
+              await saved.getByText('This note belongs to the topic.', { exact: true }).waitFor();
+              await saved.getByRole('button', { name: 'Back, keeping your writing' }).tap();
+              await page.getByRole('tab', { name: /^Knowledge/ }).tap();
+              await page.locator('.knowledge-resources [data-key=notebook]').getByRole('link', { name: /A note for Knowledge/ }).waitFor();
+            }
+            assert.deepEqual(pageErrors, []);
+            results.push({ engine, width, look, status: 'passed' });
+            console.log(name + ' passed');
+          } catch (error) {
+            const shelves = await page.locator('.knowledge-resources details').evaluateAll(cards =>
+              cards.map(card => ({ key: card.dataset.key, hidden: card.hidden, open: card.open,
+                inert: Boolean(card.closest('[inert], [aria-hidden=true]')), text: card.textContent })));
+            await writeFile(join(output, name + '-failure.json'), JSON.stringify(shelves, null, 2) + '\n');
+            await page.screenshot({ path: join(output, name + '-failure.png'), fullPage: true });
+            results.push({ engine, width, look, status: 'failed', error: error.stack });
+            console.error(name, error.stack);
+          } finally {
+            await context.close();
+          }
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  if (fixture.stdin.writable) fixture.stdin.end();
+  const fixtureExit = await exit;
+  await writeFile(join(output, 'results.json'), JSON.stringify({ results, fixtureExit }, null, 2) + '\n');
+  if (fixtureExit.code !== 0) console.error(errors());
+}
+assert.ok(results.length && results.every(result => result.status === 'passed'), 'every selected browser case passed');
