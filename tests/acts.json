@@ -18853,7 +18853,7 @@
    ],
    "check": {
     "native": "card-marks",
-    "case": "head rows at 1280px light"
+    "case": "full stack author stays in the head row text"
    }
   },
   {
@@ -19911,8 +19911,8 @@
     ]
    ],
    "check": {
-    "native": "reading",
-    "case": "reading thumbnails"
+    "native": "card-marks",
+    "case": "card thumbnail has its accessible filename"
    }
   },
   {

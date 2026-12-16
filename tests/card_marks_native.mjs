@@ -258,7 +258,7 @@ const linesOf = parts => parts.map(part => Math.round(part.box.top)).filter((top
 const VIEWS = [[320, false], [320, true], [375, false], [375, true], [390, false], [390, true], [1280, false], [1280, true]];
 const THEMES = ['light', 'dark'];
 
-async function run() {
+async function run(agent) {
   const m = ids[engine], topic = `/?topic=marks-${engine}`;
   for (const [width, dark] of VIEWS) {
     const label = `${width}px ${dark ? 'dark' : 'light'}`;
@@ -385,7 +385,7 @@ async function run() {
 
   // The head row is a tab two lines high: the short name, then one run that never wraps to a third, whatever the head
   // carries and whatever state it is in. What gives way, in order: the count and who replied, then the marks (whole
-  // glyphs, dropped from the end), then who began it (cut short, its whole name in its tooltip).
+  // glyphs, dropped from the end), then who began it (cut short, its whole name in the row text).
   for (const [index, [width, dark]] of VIEWS.entries()) {
     const label = `${width}px ${dark ? 'dark' : 'light'}`;
     await check(`head rows at ${label}: a starred or folded new head with every mark, one with an image alone and one with none stay two lines inside the tab, each showing its reply count`, async () => {
@@ -557,15 +557,36 @@ async function run() {
     assert.deepEqual(p.errors, []);
     await picture(p, 'elsewhere-390-dark');
   });
+
+  await check('full stack author stays in the head row text', async () => {
+    for (const width of [320, 1280]) {
+      const index = VIEWS.findIndex(([viewWidth, dark]) => viewWidth === width && !dark);
+      const p = await open(`/?topic=heads-${engine}-${index}`, { width });
+      const who = p.locator(card(headIds[engine][index].starred) + ' > .stack-head .stack-who');
+      await who.waitFor({ state: 'attached' });
+      assert.equal((await who.textContent()).trim(), agent, `${width}px: the row keeps the full first author's name`);
+      assert.equal(await who.getAttribute('title'), null);
+    }
+  });
+
+  await check('card thumbnail has its accessible filename', async () => {
+    const p = await open(topic);
+    const thumbnail = p.locator(card(m.image) + ' .card-image');
+    await thumbnail.waitFor();
+    assert.equal(await thumbnail.getAttribute('aria-label'), 'Image: screen.png', 'the card thumbnail exposes the full filename');
+    assert.equal(await thumbnail.getAttribute('title'), null);
+    assert.equal(await p.locator(card(m.image)).getByRole('group', { name: 'Image: screen.png', exact: true }).count(), 1);
+  });
 }
 
 let harnessCompleted = false, browserClosed = true;
 try {
-  origin = (await seed()).origin;
+  const facts = await seed();
+  origin = facts.origin;
   for (engine of ENGINES) {
     browserClosed = false;
     browser = engine === 'chromium' ? await playwright.chromium.launch({ executablePath: chrome, headless: true }) : await playwright.webkit.launch({ headless: true });
-    try { await run(); } finally { for (const ctx of contexts.splice(0)) await ctx.close(); await browser.close(); browserClosed = true; }
+    try { await run(facts.agent); } finally { for (const ctx of contexts.splice(0)) await ctx.close(); await browser.close(); browserClosed = true; }
   }
   harnessCompleted = true;
 } finally {

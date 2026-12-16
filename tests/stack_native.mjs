@@ -7949,7 +7949,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   });
 
   // Item 474: a message's images show as thumbnails in its card, on the topic page and in a dossier, the right
-  // rail's thumbnail size (4.2rem), in the order sent, each named "Image: …" with its name as a tooltip, each read
+  // rail's thumbnail size (4.2rem), in the order sent, each named "Image: …", each read
   // through the message that carries it, so only someone who may read that message gets it. The Reader keeps its
   // Open for each; a message with no image, a file that is not an image and a folded row are unchanged; an image
   // Theseus refuses shows its name and no picture.
