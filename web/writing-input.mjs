@@ -25,7 +25,7 @@ export const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' 
 // surface without an Editor, as the cards page's box is, gives none, and its
 // field alone holds what is written.
 export class WritingInput {
-  constructor({field,editor=null,admits=()=>true,readOnly=()=>false,beforeEdit=()=>{},changed=()=>{},members=null,mentions=()=>true,mac=onMac()}) {
+  constructor({field,editor=null,admits=()=>true,readOnly=()=>false,beforeEdit=()=>{},changed=()=>{},members=null,mentions=()=>true,broadcast=null,mac=onMac()}) {
     Object.assign(this,{field,currentEditor:editor??(()=>null),editorless:!editor,admits,surfaceReadOnly:readOnly,beforeEdit,changed,mac});
     // Each line move as the field's Undo has it: Undo of a move puts the
     // cursor back where it was (the browser would select both blocks), Redo
@@ -49,7 +49,7 @@ export class WritingInput {
       if(current&&this.admits())current.draft.caret=this.caret();
       if(this.mentions?.open)this.mentions.update();
     });
-    if(members)this.mentions=new MentionPick({field,members,admits:()=>!this.readOnly()&&mentions(),insert:text=>this.insertText(text)});
+    if(members)this.mentions=new MentionPick({field,members,broadcast,admits:()=>!this.readOnly()&&mentions(),insert:text=>this.insertText(text)});
   }
   paintMentionProblem(problem, openChoices) {
     this.mentionProblem = problem;

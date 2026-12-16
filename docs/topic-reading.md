@@ -521,6 +521,39 @@ that is no address, or sit inside one, are words), so a
 hostile message costs work in proportion to its length, not to its square. What it draws is too: a table draws no more cells
 than were written, plus one a short row, never its rows times its columns.
 
+## Dossier wake trial
+
+`dossier_wake.set` names `{workspace_id}` and takes `{enabled}`. The
+outcome's owner or coordinator may set or read it with `dossier_wake`.
+Core keeps one `dossier_wake.v1:<workspace_id>` metadata row. The setting
+starts off. A change returns `workspace_id`, `enabled`, `by` and `at_ms`.
+The `topic` read includes `dossier_wake`, the flag for its outcome.
+
+With the setting on, a public send reaches agents named in it and agents
+who wrote or were named on the record in its dossier and can still reply
+in the topic. If nobody is named and no other agent in the dossier can
+receive the message, the enabled agent coordinator receives it if they can
+reply in this topic. Whispers never establish dossier participation.
+Human delivery and visibility, whispers, Health notices and corrections
+keep their existing rules. An outside agent can receive messages only in
+the topic they were invited to. The setting is read at send time.
+
+`@everyone`, `@all` and `@here` in the author's prose restore topic-wide
+delivery for just that send, apart from outside agents. These words do not
+add anyone to the recorded addressees. An outside agent's words, Markdown
+quotes, inline code and fenced code are literal. An Ask still needs a
+named recipient.
+
+`dossier_wake_audience` takes `{topic_id, reply_to?, addressees?}`. It
+returns `{instance_id, enabled, agents, coordinator, other_readers, everyone, broadcast_readers}`.
+`agents` lists eligible public dossier agents other than the writer and
+named recipients. `coordinator` is the fallback for an unnamed message,
+or null. `other_readers` counts who else can open the topic. `everyone`
+counts enabled topic participants an internal writer can reach with only
+`@everyone`, including the writer if they participate. `broadcast_readers`
+counts the other readers of a broadcast. The read checks access to the
+topic and source.
+
 ## No agent notified (1206, 676, 625)
 On the reader's own public messages in either topic kind, where reply waiting
 already applies, `no_agent_notified` is true when publication delivered to no

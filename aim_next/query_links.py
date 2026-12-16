@@ -466,10 +466,12 @@ class InternalLinks:
                 rows = db.execute(
                     "SELECT d.recipient_id,r.reason,a.enabled FROM deliveries d INDEXED BY ordinary_message_delivery "
                     "JOIN actors a ON a.id=d.recipient_id "
+                    "JOIN delivery_groups g ON g.id=d.group_id "
                     "JOIN delivery_reasons r ON r.delivery_id=d.id "
                     "LEFT JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=d.recipient_id "
                     "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL AND "
-                    "(r.reason='addressed' OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
+                    "(r.reason='addressed' OR (r.reason='dossier' AND g.active=1) "
+                    "OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
                     (message["id"],),
                 ).fetchall()
                 addressed = [row for row in rows if row["reason"] == "addressed"]
