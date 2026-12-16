@@ -1863,6 +1863,9 @@ def main():
                         entry = {key: fact[key] for key in ("fact_id", "fact_revision")}
                         command("knowledge.record_proposed", "1142-keep-remote-question", {"facts": [entry]}, wiki)
                         answer = {"topic_id": topic_id, "ref": fact["fact_id"], "words": words}
+                    elif "--knowledge-home-fixture" in sys.argv and request["method"] == "knowledge_home_setup":
+                        from fixtures.knowledge_home import setup
+                        answer = setup(command, actor, on_team("knowledge-home"))
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_frame_setup":
                         from fixtures.wiki_frame import setup
                         answer = setup(request, command=command, store=store, path=path, actor=actor,

@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const engines = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py',
+  '--freshness', '--live', '--other-person', '--knowledge-home-fixture']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [];
+
+async function showKnowledge(page, origin, topic) {
+  await page.goto(origin + '/?topic=' + topic);
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  return page.locator('#topic-knowledge');
+}
+
+async function assertCardFits(card, sources) {
+  const list = card.locator('.knowledge-card-field .knowledge-source-list');
+  await list.getByText(sources[1], { exact: true }).waitFor();
+  const layout = await list.evaluate(element => {
+    const box = element.closest('.knowledge-card').getBoundingClientRect();
+    const links = [...element.querySelectorAll('.knowledge-source')].map(link => {
+      const rect = link.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, height: rect.height,
+        overflow: link.scrollWidth - link.clientWidth };
+    });
+    return { left: box.left, right: box.right, links };
+  });
+  assert.equal(layout.links.length, 2);
+  assert.ok(layout.links[1].top >= layout.links[0].top + layout.links[0].height);
+  for (const link of layout.links) {
+    assert.ok(link.left >= layout.left && link.right <= layout.right, JSON.stringify(layout));
+    assert.ok(link.overflow <= 1, JSON.stringify(layout));
+  }
+}
+
+try {
+  const { origin } = await control({ method: 'ready' });
+  const seed = await control({ method: 'knowledge_home_setup' });
+  for (const engine of ['chromium', 'webkit']) {
+    if (process.env.AIM_ENGINE && engine !== process.env.AIM_ENGINE) continue;
+    const browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+    try {
+      for (const width of [1512, 1280, 390]) {
+        if (process.env.W && width !== Number(process.env.W)) continue;
+        for (const look of ['black', 'paper']) {
+          if (process.env.LOOK && look !== process.env.LOOK) continue;
+          const name = [engine, width, look].join('-');
+          const phone = width === 390;
+          const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone,
+            isMobile: phone, colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
+          try {
+            const page = await context.newPage();
+            page.setDefaultTimeout(15000);
+            const searches = [], pageErrors = [];
+            page.on('pageerror', error => pageErrors.push(error.message));
+            page.on('request', request => {
+              if (new URL(request.url()).pathname !== '/api/view' || request.method() !== 'POST') return;
+              const read = request.postDataJSON();
+              if (read.name === 'search') searches.push(read.args);
+            });
+            await page.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
+            const knowledge = await showKnowledge(page, origin, 't1');
+            const wiki = knowledge.getByRole('button', { name: seed.wiki_name, exact: true });
+            await wiki.waitFor();
+            assert.equal(await knowledge.locator('.topic-wiki-choice').count(), 3);
+            assert.equal(await knowledge.locator('.topic-wiki-choice img').count(), 0);
+            assert.match(await knowledge.locator('.knowledge-summary').textContent(), /2 facts · 3 wikis/);
+            const wrap = await wiki.locator('.topic-wiki-label').evaluate(label => {
+              const style = getComputedStyle(label);
+              return { lines: label.getBoundingClientRect().height / parseFloat(style.lineHeight),
+                clamp: style.webkitLineClamp, overflow: label.scrollWidth - label.clientWidth };
+            });
+            assert.equal(wrap.clamp, '2');
+            assert.ok(wrap.lines <= 2.1 && wrap.overflow <= 1, JSON.stringify(wrap));
+            const allFacts = knowledge.getByRole('button', { name: /^All facts/ });
+            assert.match(await allFacts.textContent(), /1 not in a wiki yet/);
+            await knowledge.getByRole('button', { name: /New wiki/ }).waitFor();
+            const search = knowledge.getByRole('searchbox', { name: 'Search facts and pages' });
+            if (phone) {
+              assert.equal(await search.evaluate(el => getComputedStyle(el).fontSize), '16px');
+              for (const button of [wiki, allFacts, knowledge.locator('.knowledge-tell'), knowledge.locator('.knowledge-new-wiki')]) {
+                assert.ok((await button.boundingBox()).height >= 44);
+              }
+            }
+            await page.screenshot({ path: join(output, name + '-home.png') });
+
+            await allFacts.click();
+            const back = knowledge.getByRole('button', { name: '‹ Knowledge' });
+            await back.click();
+            assert.equal(await allFacts.evaluate(row => row === document.activeElement), true);
+            await search.fill('Harbor');
+            const hits = knowledge.locator('.knowledge-search-row');
+            await hits.first().waitFor();
+            assert.equal(searches.length, 1);
+            assert.deepEqual(searches[0].kinds, ['knowledge_page', 'knowledge']);
+            assert.match(await hits.first().textContent(), /^Harbor insurance/);
+            await hits.filter({ hasText: seed.fact_words }).click();
+            const card = page.getByRole('complementary', { name: 'Fact card' });
+            await assertCardFits(card, seed.sources);
+            await page.screenshot({ path: join(output, name + '-fact.png') });
+            await card.getByRole('button', { name: 'Close', exact: true }).click();
+            await back.click();
+
+            await wiki.click();
+            const tell = knowledge.locator('.wiki-overview-tell');
+            await tell.waitFor();
+            if (phone) {
+              const title = await knowledge.locator('.wiki-overview-header .wiki-page-title').boundingBox();
+              const button = await tell.boundingBox();
+              assert.ok(button.y >= title.y + title.height && button.height >= 44);
+            }
+            await tell.click();
+            const chip = page.locator('#inline-wiki-subject');
+            await chip.waitFor();
+            assert.match(await chip.textContent(), /^About Rivera household records/);
+            await page.goto(origin + '/?topic=t1');
+            await page.getByRole('tab', { name: 'Feed' }).click();
+            const link = page.getByRole('link', { name: 'Open the Harbor policy fact' });
+            await link.click();
+            await page.locator('#topic-knowledge .knowledge-facts-back:not([hidden])').waitFor();
+            await assertCardFits(page.getByRole('complementary', { name: 'Fact card' }), seed.sources);
+
+            const blank = await showKnowledge(page, origin, seed.blank_topic);
+            await blank.getByRole('button', { name: /New wiki/ }).waitFor();
+            await blank.getByText('The paper copy is in the drawer.', { exact: true }).waitFor();
+            const shared = await showKnowledge(page, origin, seed.shared_topic);
+            await shared.getByRole('button', { name: 'Shared records', exact: true }).waitFor();
+            assert.equal(await shared.getByRole('button', { name: /New wiki/ }).count(), 0);
+            assert.deepEqual(pageErrors, []);
+            results.push({ engine, width, look, status: 'passed' });
+            console.log(name + ' passed');
+          } finally {
+            await context.close();
+          }
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  if (fixture.stdin.writable) fixture.stdin.end();
+  const fixtureExit = await exit;
+  await writeFile(join(output, 'results.json'), JSON.stringify({ results, fixtureExit }, null, 2) + '\n');
+  if (fixtureExit.code !== 0) console.error(errors());
+}

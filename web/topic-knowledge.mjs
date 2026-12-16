@@ -30,6 +30,60 @@ function pathReference(words) {
 
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
+// Searches this topic's wiki pages and facts from the Knowledge home.
+class KnowledgeSearch {
+  constructor(owner) {
+    this.owner = owner;
+    this.root = owner.node('div', 'knowledge-home-search');
+    const field = owner.node('label', 'knowledge-search-field');
+    const glyph = owner.node('span', 'wiki-search-glyph');
+    glyph.setAttribute('aria-hidden', 'true');
+    this.input = owner.node('input');
+    this.input.type = 'search';
+    this.input.placeholder = 'Search facts and pages';
+    this.input.setAttribute('aria-label', 'Search facts and pages');
+    this.results = owner.node('div', 'knowledge-search-results');
+    this.results.setAttribute('role', 'status');
+    this.results.hidden = true;
+    field.append(glyph, this.input);
+    this.root.append(field, this.results);
+    this.input.addEventListener('input', () => {
+      clearTimeout(this.timer);
+      this.request = null;
+      this.results.hidden = true;
+      this.timer = setTimeout(() => this.run(), 150);
+    });
+  }
+
+  async run() {
+    const { owner } = this, query = this.input.value.trim(), request = this.request = Symbol();
+    this.results.hidden = !query;
+    if ([...query].length < 2) { this.results.textContent = query ? 'Enter at least two letters.' : ''; return; }
+    try {
+      const { groups, partial } = await owner.view('search', {
+        query, topic_id: owner.topic.id, kinds: ['knowledge_page', 'knowledge'],
+      });
+      if (!owner.active() || this.request !== request) return;
+      const row = (words, kind, open) => {
+        const button = owner.button('', () => open(button), 'knowledge-search-row');
+        button.append(owner.node('b', '', words), owner.node('span', '', kind));
+        return button;
+      };
+      const rows = groups.flatMap(({ kind, results }) => results.map(result => {
+        if (kind === 'knowledge_page') {
+          const wiki = { id: result.match.wiki_id, name: result.match.wiki_name, topic_id: owner.topic.id };
+          return row(result.title, result.match.wiki_name, () => owner.openWiki(wiki, result.id));
+        }
+        return row(result.words ?? result.title, 'Fact', button => owner.showCard(result.id, button));
+      }));
+      if (partial) rows.push(owner.node('p', 'knowledge-status', 'Search was partial. Try more specific words.'));
+      this.results.replaceChildren(...(rows.length ? rows : ['No matching facts or pages.']));
+    } catch (error) {
+      if (owner.active() && this.request === request) this.results.textContent = error.message || 'Couldn’t search.';
+    }
+  }
+}
+
 export class TopicKnowledge {
   constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki }) {
     Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
@@ -64,12 +118,13 @@ export class TopicKnowledge {
     });
     this.add = this.button('＋ Add a fact', () => this.edit(), 'knowledge-outline');
     this.add.hidden = true;
-    const section = this.node('section', 'knowledge-facts');
+    const section = this.factsSection = this.node('section', 'knowledge-facts');
     section.setAttribute('aria-labelledby', 'knowledge-all-facts');
     const heading = this.node('h2', 'knowledge-small-caps', 'All facts');
     heading.id = 'knowledge-all-facts';
     const head = this.node('div', 'knowledge-section-head');
-    head.append(heading, this.sectionCount, this.add);
+    this.factsBack = this.button('‹ Knowledge', () => this.showFacts(false), 'knowledge-link knowledge-facts-back');
+    head.append(this.factsBack, heading, this.sectionCount, this.add);
     this.columns = this.node('div', 'knowledge-columns');
     this.columns.append(this.list, this.card);
     section.append(head, this.status, this.columns, this.more);
@@ -80,12 +135,29 @@ export class TopicKnowledge {
     this.wikis.hidden = true;
     this.wikiRows = this.node('div', 'topic-wiki-rows');
     this.wikiMore = this.button('More wikis', () => this.loadWikis(this.wikiCursor), 'knowledge-more');
-    this.newWikiButton = this.button('＋ New wiki…', () => this.newWiki(), 'knowledge-outline');
+    this.newWikiButton = this.button('', () => this.newWiki(), 'knowledge-new-wiki');
+    this.newWikiButton.append(this.node('b', '', '＋ New wiki'), this.node('span', '', 'Keeps records, or learns a subject'));
     this.newWikiButton.hidden = true;
-    const wikiHeading = this.node('div', 'knowledge-section-head');
-    wikiHeading.append(this.node('h2', 'knowledge-small-caps', 'Wikis'), this.newWikiButton);
-    this.wikis.append(wikiHeading, this.wikiRows, this.wikiMore);
-    this.home.append(eyebrow, this.summary, this.wikis, section);
+    const wikiGrid = this.node('div', 'topic-wiki-grid');
+    wikiGrid.append(this.wikiRows, this.newWikiButton);
+    this.wikis.append(wikiGrid, this.wikiMore);
+    this.tell = this.button('', () => {
+      if (this.singleWiki) this.wikiWriting.tell(this.singleWiki, null, { opener: this.tell });
+      else this.wikiWriting.tellTopicKeeper(this.keeper, this.tell);
+    }, 'knowledge-outline knowledge-tell');
+    this.tell.hidden = true;
+    const homeHead = this.node('header', 'knowledge-home-head');
+    homeHead.append(eyebrow, this.summary, this.tell);
+    this.homeSearch = new KnowledgeSearch(this);
+    this.allFacts = this.button('', () => this.showFacts(true), 'knowledge-all-facts');
+    const allGlyph = this.node('span', 'knowledge-all-glyph');
+    allGlyph.setAttribute('aria-hidden', 'true');
+    const allWords = this.node('span', 'knowledge-all-words');
+    this.allCount = this.node('span');
+    allWords.append(this.node('b', '', 'All facts'), this.allCount);
+    this.allFacts.append(allGlyph, allWords, this.node('i', '', '›'));
+    this.home.append(homeHead, this.homeSearch.root, this.wikis, this.allFacts, section);
+    this.home.dataset.view = 'facts';
     host.replaceChildren(this.home);
     this.phone = this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
     host.hidden = false;
@@ -149,7 +221,10 @@ export class TopicKnowledge {
         this.list.replaceChildren();
       }
       for (const group of answer.groups) this.appendGroup(group);
-      this.summary.textContent = answer.outcome.title + ' · ' + pluralFacts(answer.current_count);
+      this.topicTitle = this.topic.title ?? answer.outcome.title;
+      this.factCount = answer.current_count;
+      if (!cursor) this.unplaced = answer.unplaced_count;
+      this.paintSummary();
       this.sectionCount.textContent = count(answer.current_count) + ' · by subject';
       this.updateCount(answer.current_count);
       this.add.hidden = false;
@@ -186,6 +261,48 @@ export class TopicKnowledge {
     }
   }
 
+  // A topic with a wiki opens on its cards. All facts is one press away, and any link to a fact opens it.
+  showFacts(open, focus = true) {
+    this.factsOpen = open;
+    this.paintHomeView();
+    if (focus) (open ? this.factsBack : this.allFacts).focus({ preventScroll: true });
+    if (focus) this.home.scrollIntoView({ block: 'nearest' });
+  }
+
+  paintHomeView() {
+    const hasWikis = this.wikiRows.childElementCount > 0;
+    this.home.dataset.hasWikis = String(hasWikis);
+    this.home.dataset.view = this.factsOpen || !hasWikis ? 'facts' : 'cards';
+    this.factsBack.hidden = !hasWikis;
+  }
+
+  paintTell(answer) {
+    this.keeper = answer.shared_keeper ?? null;
+    this.singleWiki = answer.wiki_count === 1 && answer.items.length === 1
+      ? { ...answer.items[0], topic_id: answer.topic_id } : null;
+    const canTell = this.singleWiki ? this.wikiWriting?.tell : this.wikiWriting?.tellTopicKeeper;
+    this.tell.hidden = !this.keeper || !canTell || this.keeper.id === this.wikiWriting?.bootstrap?.actor;
+    const words = this.keeper ? '✦ Tell ' + this.keeper.name + '…' : '';
+    if (this.tell.textContent !== words) this.tell.textContent = words;
+  }
+
+  wikiCard(open, wiki, mark) {
+    const words = this.node('span', 'topic-wiki-words');
+    const name = this.node('span', 'topic-wiki-title');
+    name.append(this.node('b', 'topic-wiki-label', wiki.name));
+    if (wiki.purpose === 'learns') name.append(this.node('span', 'topic-wiki-purpose', 'Learns'));
+    name.append(mark);
+    const meta = this.node('span', 'topic-wiki-meta', [
+      wiki.keeper ? 'kept by ' + wiki.keeper.name : 'no keeper yet',
+      wiki.fact_count == null ? null : pluralFacts(wiki.fact_count),
+    ].filter(Boolean).join(' · '));
+    meta.id = 'topic-wiki-meta-' + wiki.id;
+    open.setAttribute('aria-label', wiki.name + (wiki.purpose === 'learns' ? ' Learns' : ''));
+    open.setAttribute('aria-describedby', meta.id);
+    words.append(name, meta);
+    open.append(words);
+  }
+
   async loadWikis(cursor = null, read = null) {
     if (this.loadingWikis) {
       return read ? this.loadingWikis.then(() => this.active() && this.loadWikis(cursor, read)) : this.loadingWikis;
@@ -205,14 +322,10 @@ export class TopicKnowledge {
         this.wikiUnread = receiveDiscussionMarks(this.wikiUnread, answer, refs);
         const rows = answer.items.map(wiki => {
           const open = this.button('', () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
-          open.append(this.node('span', 'topic-wiki-label', wiki.name));
           open.dataset.wikiId = wiki.id;
-          if (wiki.purpose === 'learns') {
-            open.append(this.node('span', 'topic-wiki-purpose', 'Learns'));
-          }
           const mark = discussionMark(this.doc);
           paintDiscussionMark(mark, this.wikiUnread.counts[wiki.id]);
-          open.append(mark);
+          this.wikiCard(open, wiki, mark);
           return open;
         });
         if (cursor) this.wikiRows.append(...rows);
@@ -224,13 +337,20 @@ export class TopicKnowledge {
         this.wikiMore.textContent = 'More wikis';
         this.newWikiButton.hidden = answer.can_create !== true || !this.wikiWriting?.bootstrap;
         this.wikis.hidden = this.newWikiButton.hidden && !this.wikiRows.childElementCount;
+        this.wikiCount = answer.wiki_count ?? this.wikiRows.childElementCount;
+        this.paintTell(answer);
+        this.paintSummary();
+        this.paintHomeView();
       } catch (error) {
         if (!this.active()) return;
         if (error.details?.error?.code === 'FORBIDDEN') {
           this.closeWiki(false, true);
           this.wikiRows.replaceChildren();
           this.newWikiButton.hidden = true;
-          this.wikis.hidden = true;
+          this.wikis.hidden = this.tell.hidden = true;
+          this.wikiCount = 0;
+          this.paintSummary();
+          this.paintHomeView();
         } else if (read) throw error;
         else {
           this.wikis.hidden = false;
@@ -244,6 +364,14 @@ export class TopicKnowledge {
       this.wikiMore.disabled = false;
     });
     return this.loadingWikis;
+  }
+
+  paintSummary() {
+    if (this.factCount == null) return;
+    this.summary.textContent = [this.topicTitle, pluralFacts(this.factCount),
+      this.wikiCount ? count(this.wikiCount) + (this.wikiCount === 1 ? ' wiki' : ' wikis') : null].filter(Boolean).join(' · ');
+    this.allCount.textContent = pluralFacts(this.factCount) + ' as sentences, by subject' +
+      (this.unplaced ? ' · ' + count(this.unplaced) + ' not in a wiki yet' : '');
   }
 
   async newWiki(from = null) {
@@ -727,7 +855,9 @@ export class TopicKnowledge {
 
   async showCard(id, opener, actions = false, read = null, { searchHit = null, requireCurrent = false, recordFields } = {}) {
     let request = this.cardRequest;
-    const close = this.button('Close', () => this.closeCard(), 'knowledge-outline');
+    const close = this.button('✕', () => this.closeCard(), 'knowledge-outline knowledge-card-close');
+    close.setAttribute('aria-label', 'Close');
+    close.title = 'Close';
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
     status.setAttribute('role', 'status');
     if (!read) {
@@ -740,6 +870,7 @@ export class TopicKnowledge {
       this.cardSnapshot = null;
       if (!this.card.contains(opener)) this.cardOpener = opener;
       this.card.hidden = false;
+      if (!this.detail) this.showFacts(true, false);
       this.card.replaceChildren(close, status);
       if (this.detail) this.host.hidden = false;
       if (this.detail?.layout) this.detail.layout.show(this.cardOpener);
