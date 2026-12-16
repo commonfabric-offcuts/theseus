@@ -3,11 +3,13 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { GAP as wheelGestureGap } from '../web/message-fold-swipe.mjs';
 
 const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
 assert.ok(out);
 const hidden = flags.includes('--hidden');
 const quick = flags.includes('--quick');
+const onlyDelayedClear = flags.includes('--delayed-clear');
 const onlyWidth = Number(flags.find(flag => flag.startsWith('--width='))?.slice('--width='.length));
 const minWidth = Number(flags.find(flag => flag.startsWith('--min-width='))?.slice('--min-width='.length));
 const onlyLook = flags.find(flag => flag.startsWith('--look='))?.slice('--look='.length);
@@ -28,6 +30,9 @@ try {
     const key = `one-${width}-${look}-${colorScheme}`;
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
+    const delayClear = !hidden && (width === 1440 && look === 'black' && colorScheme === 'dark' ||
+      phone && look === 'paper' && colorScheme === 'light');
+    if (onlyDelayedClear && !delayClear) continue;
     const rich = !hidden && width === 1024 && look === 'black' && colorScheme === 'light';
     const restoredDraft = rich || phone && look === 'paper' && colorScheme === 'dark';
     const draft = 'A draft that stays with the first dossier. '.repeat(12).trim();
@@ -35,20 +40,26 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme,
       reducedMotion: width === 1024 ? 'no-preference' : 'reduce', hasTouch: phone, isMobile: phone });
     await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
-    await context.addInitScript(() => {
+    await context.addInitScript(delayClear => {
       const send = window.fetch.bind(window);
       window.fetch = (url, options) => {
         const timing = window.dossierPaint;
-        if (!timing || timing.dispatched != null || url !== '/api/command' ||
-            typeof options?.body !== 'string' || JSON.parse(options.body).kind !== 'stack.clear_new')
+        if (!timing || (timing.dispatched != null && !delayClear) ||
+            url !== '/api/command' || typeof options?.body !== 'string')
           return send(url, options);
-        timing.dispatched = performance.now();
+        const command = JSON.parse(options.body);
+        if (command.kind !== 'stack.clear_new') return send(url, options);
+        const first = timing.dispatched == null;
+        if (first) timing.dispatched = performance.now();
+        const order = delayClear ? (timing.clearOrder ??= []) : null;
+        order?.push(['request', command.target.message_id]);
         return send(url, options).then(response => {
-          timing.headers = performance.now();
+          if (first) timing.headers = performance.now();
+          order?.push(['response', command.target.message_id]);
           return response;
         });
       };
-    });
+    }, delayClear);
     const page = await context.newPage();
     page.setDefaultTimeout(8500);
     const errors = [];
@@ -132,7 +143,7 @@ try {
     const press = locator => phone ? locator.tap() : locator.click();
     const swipeBand = page.locator('.one-dossier-swipe-band');
     const cdp = phone && engine === 'chromium' ? await context.newCDPSession(page) : null;
-    async function swipeRight(surface, { archive = false } = {}) {
+    async function swipeRight(surface, { archive = false, showDock = false } = {}) {
       if (phone) {
         await surface.scrollIntoViewIfNeeded();
         const box = await surface.boundingBox();
@@ -160,7 +171,7 @@ try {
         return;
       }
       await surface.hover();
-      if (!archive) {
+      if (!archive && !showDock) {
         await page.mouse.wheel(-91, 0);
         return;
       }
@@ -180,7 +191,7 @@ try {
         assert.match(await swipeBand.textContent(), /Dock/);
       } catch (error) {
         await page.screenshot({ path: join(out, `${key}-archive-input.png`), animations: 'disabled' });
-        throw new Error(`Archive gesture did not start. ${JSON.stringify(await page.evaluate(() => window.lastArchiveWheel))}`, { cause: error });
+        throw new Error(`The swipe did not start. ${JSON.stringify(await page.evaluate(() => window.lastArchiveWheel))}`, { cause: error });
       }
       if (archive) {
         await page.keyboard.down('Meta');
@@ -341,9 +352,28 @@ try {
       assert.equal(await section(ask.message_id).count(), 1);
       middleSurface = await showCard(middle, '.message-preview');
     }
-    const receipt = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
-      response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
+    const clearReceipt = root => page.waitForResponse(response => {
+      if (new URL(response.url()).pathname !== '/api/command') return false;
+      const request = response.request().postDataJSON();
+      return request?.kind === 'stack.clear_new' && request.target.message_id === root;
+    }).then(response => response.json());
+    const receipt = clearReceipt(ask.message_id);
     receipt.catch(() => {});
+    const swiping = rich || delayClear;
+    const clearGate = delayClear ? Promise.withResolvers() : null;
+    const firstClear = delayClear ? Promise.withResolvers() : null;
+    const commandPath = url => url.pathname === '/api/command';
+    if (delayClear) {
+      await reply.evaluate(field => field.blur());
+      await page.route(commandPath, async route => {
+        const envelope = route.request().postDataJSON();
+        if (envelope?.kind === 'stack.clear_new' && envelope.target.message_id === ask.message_id) {
+          firstClear.resolve();
+          await clearGate.promise;
+        }
+        await route.continue();
+      });
+    }
     await page.evaluate(({ root, swiping }) => {
       const timing = window.dossierPaint = {};
       const tick = () => {
@@ -356,7 +386,7 @@ try {
         else if (performance.now() - timing.start < 3000) requestAnimationFrame(tick);
       };
       if (swiping) document.addEventListener('wheel', event => {
-        if (event.target.closest('#messages .reply-stack') && event.deltaX < 0) {
+        if (timing.painted === undefined && event.target.closest('#messages .reply-stack') && event.deltaX < 0) {
           if (timing.start === undefined) requestAnimationFrame(tick);
           timing.start = performance.now();
         }
@@ -367,13 +397,32 @@ try {
           requestAnimationFrame(tick);
         }
       }, { capture: true });
-    }, { root: nextAtDepth.message_id, swiping: rich });
+    }, { root: nextAtDepth.message_id, swiping: swiping && !phone });
     const started = performance.now();
-    if (rich) await swipeRight(middleSurface);
-    else await press(put());
+    // Use the button for the first departure on phones so the earlier
+    // timing recorder can still mark that input. The second is a touch drag.
+    let followUpReceipt;
+    try {
+      if (swiping && !phone) await swipeRight(middleSurface ?? section(ask.message_id).locator('.message-preview').first());
+      else await press(put());
+      if (delayClear) {
+        await section(nextAtDepth.message_id).waitFor();
+        await Promise.race([firstClear.promise, receipt.then(() => assert.fail('the first clear was not held'))]);
+        if (!phone) {
+          await page.evaluate(() => document.activeElement?.blur());
+          await page.keyboard.press('Meta+z');
+          await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, wheelGestureGap);
+        }
+        followUpReceipt = clearReceipt(nextAtDepth.message_id);
+        followUpReceipt.catch(() => {});
+        await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first(), { showDock: true });
+      }
+    } finally {
+      clearGate?.resolve();
+    }
     const cleared = await receipt;
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
-    await section(nextAtDepth.message_id).waitFor();
+    if (!delayClear) await section(nextAtDepth.message_id).waitFor();
     const nextMs = performance.now() - started;
     await page.waitForFunction(() => Number.isFinite(window.dossierPaint?.painted));
     const paintTiming = await page.evaluate(() => {
@@ -404,7 +453,16 @@ try {
     assert.match(await dockRow(ask.message_id).first().getAttribute('aria-label'), /unsent reply/);
     await closeDockOverlay();
     const caught = page.locator('.one-dossier-caught-up');
-    await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first());
+    if (followUpReceipt) {
+      const followUp = await followUpReceipt;
+      assert.equal(followUp.status, 'committed', JSON.stringify(followUp));
+      await page.waitForFunction(() => window.dossierPaint.clearOrder.length >= 4);
+      assert.deepEqual(await page.evaluate(() => window.dossierPaint.clearOrder), [
+        ['request', ask.message_id], ['response', ask.message_id],
+        ['request', nextAtDepth.message_id], ['response', nextAtDepth.message_id],
+      ], 'the second command is sent after the first receipt reaches the page');
+      await page.unroute(commandPath);
+    } else await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first());
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
@@ -513,6 +571,7 @@ try {
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.deepEqual(errors, []);
     results.push({ key, nextMs, ...paintTiming, firstComposerHeight, idleReplyHeight, cleared: cleared.result.cleared_new, longDossier: rich,
+      ...(delayClear && { queuedSwipe: phone ? 'touch' : 'trackpad' }),
       ...(navigationCancellations.length && { navigationCancellations }) });
     await context.close();
   }
