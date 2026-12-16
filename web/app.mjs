@@ -13265,6 +13265,7 @@ function closeTopicKnowledge(force = false) {
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
   desktopTopicBar?.select('feed');
+  if (!force) panes.things?.shown();
   return true;
 }
 

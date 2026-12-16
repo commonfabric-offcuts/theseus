@@ -93,6 +93,14 @@ try {
             await page.screenshot({ path: join(output, name + '-shelves.png'), fullPage: true });
             await pages.locator('.knowledge-resource-more').click();
             assert.equal(await pages.locator('a.row:visible').count(), 50);
+            await pages.locator('a.row').first().press('Shift+ArrowDown');
+            assert.equal(await pages.locator('a.row[aria-selected=true]').count(), 2);
+            await pages.locator('a.row[aria-selected=true]').first().click({ button: 'right' });
+            const batchMenu = page.getByRole('menu', { name: /pages/i });
+            await batchMenu.waitFor();
+            await page.keyboard.press('Escape');
+            await batchMenu.waitFor({ state: 'hidden' });
+            await page.keyboard.press('Escape');
             assert.equal(await pages.locator('.knowledge-resource-more').getAttribute('aria-expanded'), 'true');
             await pages.locator('.knowledge-resource-more').click();
             await files.locator('.knowledge-resource-more').click();

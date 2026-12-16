@@ -212,7 +212,6 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .things-sections[aria-busy=true]{opacity:.6}
 .things-sec{border-top:1px solid var(--line);padding:.15rem 0}
 .things-sec[hidden]{display:none}
-#things[data-topic-dock]:not(:has(.rail-tag-bar:not([hidden]))) .things-sections > .things-sec:not([data-key=dossiers]){display:none}
 .things-sec>summary{display:flex;align-items:center;justify-content:space-between;gap:.5rem;min-height:2.75rem;cursor:pointer;font-weight:650;font-size:.9rem}
 .things-sec>summary .sum{color:var(--muted);font-weight:500;font-size:.82rem}
 .dock-heading{display:inline-flex;align-items:center;gap:.35rem}
@@ -547,10 +546,10 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 }
 /* Paper: the Notebook's pages are paper on the rail's dark floor, as in the outcome page's Notebook column. */
 @media all{
-  :root[data-look=paper] .things-sec[data-key=notebook] .things-body:not(:empty){padding:.55rem;border-radius:.7rem;background:#f2eee5}
-  :root[data-look=paper] .things-sec[data-key=notebook]{--things-tile:#fbf8f1;--things-hair:#ddd5c5;--things-quiet:#6f685c;--ink:#27241f;--accent:#3d7a62}
+  :root[data-look=paper] #things .things-sec[data-key=notebook] .things-body:not(:empty){padding:.55rem;border-radius:.7rem;background:#f2eee5}
+  :root[data-look=paper] #things .things-sec[data-key=notebook]{--things-tile:#fbf8f1;--things-hair:#ddd5c5;--things-quiet:#6f685c;--ink:#27241f;--accent:#3d7a62}
   /* The title field uses this Notebook section's paper as well as its ink. */
-  :root[data-look=paper] .things-sec[data-key=notebook] .rail-line input{background:var(--things-tile);border-color:var(--things-hair);--muted:var(--things-quiet)}
+  :root[data-look=paper] #things .things-sec[data-key=notebook] .rail-line input{background:var(--things-tile);border-color:var(--things-hair);--muted:var(--things-quiet)}
 }
 
 /* 973: words quieten without changing a row's layout or its rail line. */

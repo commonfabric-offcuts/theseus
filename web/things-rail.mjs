@@ -295,10 +295,10 @@ export class ThingsRail {
     // Thumbnail grids answer their plain arrows before the tree's linear step (1007).
     // The shelf is a sibling of the sections: the whole rail is one cursor
     // owner, including replicas that its own scroller currently hides.
-    this.dossierSelection = new DossierSelection(this.host, () => this.tree, {
+    this.dossierSelection = new DossierSelection(this.host, () => this.knowledgeSelectionTree ?? this.tree, {
       changed: () => this.dossierSetMenu.dismiss(),
       offeredLimit: () => this.handles?.bootstrap?.limits?.dossier_batch_targets,
-      phone: () => this.isOpen() && this.win.matchMedia?.('(max-width: 760px)').matches,
+      phone: () => (this.knowledgeResources || this.isOpen()) && this.win.matchMedia?.('(max-width: 760px)').matches,
       paintPhone: words => {
         if (this.selectionBar.hidden !== !words) this.selectionBar.hidden = !words;
         if (this.selectionCount.textContent !== words) this.selectionCount.textContent = words;
@@ -307,13 +307,7 @@ export class ThingsRail {
     this.dossierSetMenu = new DossierSetMenu({
       host: this.host, selection: this.dossierSelection, handles: () => this.handles, linksMayWrite: () => this.links.mayWrite,
     });
-    this.host.addEventListener('dossier-set-menu', event => {
-      if (!this.dossierSelection.dossierSet && !['notebook', 'images', 'previews'].includes(this.dossierSelection.section)) return;
-      event.preventDefault();
-      this.dossierSetMenu.open(event.target, event.detail.at);
-    });
-    this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
-    this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
+    this.listenForSelection(this.host);
     this.host.addEventListener('pointermove', event => {
       this.dossierSelection.sweep(event, this.handles?.openDossiers?.pointerMovement === event);
     }, true);
@@ -323,7 +317,8 @@ export class ThingsRail {
       if (this.tagShortcut(event)) return;
       if (!this.dossierShortcut(event) && !this.dossierSelection.key(event)) this.gridKey(event);
     }, true);
-    this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(false), syncRows: rows => this.dossierSelection?.sync(rows),
+    this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(false),
+      syncRows: rows => { if (!this.knowledgeResources) this.dossierSelection.sync(rows); },
       fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
@@ -349,6 +344,15 @@ export class ThingsRail {
       if (this.stale && this.shows()) this.reload();
     });
   }
+  listenForSelection(host, signal) {
+    host.addEventListener('dossier-set-menu', event => {
+      if (!this.dossierSelection.section) return;
+      event.preventDefault();
+      this.dossierSetMenu.open(event.target, event.detail.at);
+    }, { signal });
+    host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), { capture: true, signal });
+    host.addEventListener('click', event => this.dossierSelection.click(event), { capture: true, signal });
+  }
   build() {
     const doc = this.doc;
     this.heading = element(doc, 'h2', { id: 'things-heading', textContent: 'In this topic' });
@@ -358,8 +362,9 @@ export class ThingsRail {
     this.selectionCount = element(doc, 'span', { className: 'things-selection-count' });
     const done = element(doc, 'button', { type: 'button', textContent: 'Done', className: 'quiet things-selection-done' });
     done.onclick = () => {
+      const selected = this.knowledgeResources && this.dossierSelection.rowFor([...this.dossierSelection.ids][0]);
       this.dossierSelection.clear();
-      this.closer.focus({ preventScroll: true });
+      (selected || this.closer).focus({ preventScroll: true });
     };
     this.selectionBar = element(doc, 'div', { className: 'things-selection-bar', hidden: true }, this.selectionCount, done);
     this.tagName = element(doc, 'span', { className: 'rail-tag-name' });
@@ -611,12 +616,12 @@ export class ThingsRail {
       .filter(row => !open || row.key.startsWith(prefix)).map(row => present.get(row.key)).find(Boolean) ?? heading ?? null;
   }
   // Each section shown, and under an open one what can be pressed in it.
-  treeRows(syncSelection = true) {
+  sectionRows(holder) {
     const rows = [];
     for (const [key, part] of this.sections) {
-      if (part.details.hidden) continue;
+      if (part.details.hidden || !holder.contains(part.details)) continue;
       const summary = part.details.querySelector(':scope > summary');
-      rows.push({ el: summary, level: 1, set: this.holder, key: 'section:' + key, parent: null, expanded: part.details.open });
+      rows.push({ el: summary, level: 1, set: holder, key: 'section:' + key, parent: null, expanded: part.details.open });
       if (!part.details.open) continue;
       for (const el of part.body.querySelectorAll('a[href], button')) {
         if (Object.hasOwn(el.dataset, 'linkMenu')) continue;
@@ -629,6 +634,10 @@ export class ThingsRail {
         rows.push({ el, level: 2, set: part.details, key: `section:${key}|${identity}`, parent: summary });
       }
     }
+    return rows;
+  }
+  treeRows(syncSelection = true) {
+    const rows = this.sectionRows(this.holder);
     const tags = this.host.querySelector('.tag-shelf');
     if (this.drawnOnce && tags && !tags.hidden) {
       tagPanelRows(tags.querySelector('.tag-switches'), rows);
@@ -653,7 +662,7 @@ export class ThingsRail {
         }
       }
     }
-    if (syncSelection) this.dossierSelection?.sync(rows);
+    if (syncSelection && !this.knowledgeResources) this.dossierSelection?.sync(rows);
     return rows;
   }
   act(action, row, rows) {
@@ -718,7 +727,21 @@ export class ThingsRail {
     this.lastFound = null;
     this.knowledgeResources = host;
     this.knowledgeResourceKeys = new AbortController();
-    host.addEventListener('keydown', event => this.tagShortcut(event), { signal: this.knowledgeResourceKeys.signal });
+    const signal = this.knowledgeResourceKeys.signal;
+    this.dossierSelection.moveTo(host);
+    const announcement = element(this.doc, 'span', { className: 'sr-only' });
+    announcement.setAttribute('role', 'status');
+    this.knowledgeSelectionTree = {
+      list: () => this.sectionRows(host).filter(({ el }) => el.getClientRects().length),
+      go: ({ el }) => { el.focus({ preventScroll: true }); revealSelection(el); },
+      say: words => setWords(announcement, words),
+    };
+    this.selectionBarOrigin = this.selectionBar.parentElement;
+    host.before(this.selectionBar);
+    this.listenForSelection(host, signal);
+    host.addEventListener('keydown', event => {
+      if (!this.tagShortcut(event)) this.dossierSelection.key(event);
+    }, { capture: true, signal });
     for (const [key, label] of KNOWLEDGE_SECTIONS) {
       const part = this.sections.get(key);
       part.name.firstChild.textContent = label;
@@ -728,15 +751,21 @@ export class ThingsRail {
       part.drawn = null;
       host.append(part.details);
     }
-    status.append(this.message, this.retry);
+    status.append(this.message, this.retry, announcement);
     this.stale = true;
     return this.reload('initial');
   }
   unmountKnowledgeResources() {
     if (!this.knowledgeResources) return;
-    this.knowledgeResources = null;
     this.knowledgeResourceKeys.abort();
+    this.dossierSelection.moveTo(this.host);
+    this.knowledgeSelectionTree = null;
+    this.selectionBarOrigin.append(this.selectionBar);
+    this.selectionBarOrigin = null;
+    this.knowledgeResources = null;
     this.imageMenus.reset();
+    this.notebookMenus.reset();
+    this.links.close(false);
     for (const [key] of KNOWLEDGE_SECTIONS) {
       const part = this.sections.get(key);
       this.holder.append(part.details);
@@ -746,7 +775,9 @@ export class ThingsRail {
     }
     this.host.append(this.message, this.retry);
     this.serial++;
+    this.lastFound = null;
     this.stale = true;
+    if (!this.handles?.pickedTag?.()) for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
   }
   readingVisible() { return this.shows() || this.knowledgeResources?.isConnected; }
   // A run starts: on a topic or a Conversation the rail shows, and the page's
@@ -938,6 +969,14 @@ export class ThingsRail {
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;
     const tag = this.knowledgeResources ? null : handles.pickedTag?.();
+    if (this.host.hasAttribute('data-topic-dock') && !tag && !this.knowledgeResources) {
+      for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
+      this.lastFound = null;
+      this.holder.removeAttribute('aria-busy');
+      this.nothing.hidden = this.message.hidden = this.retry.hidden = true;
+      this.drawnOnce = true;
+      return true;
+    }
     const pipeline = settle(tag || this.knowledgeResources ? Promise.resolve(null) : this.readPipeline(view, workspace));
     const tools = tag || !readable(topicId) ? settle(Promise.resolve(null))
       : settle(view('topic_tools', { topic_id: topicId }).then(answer => answer.linked.map(tool => ({ ...tool, home: tool.home_workspace_id }))));
@@ -1170,7 +1209,8 @@ export class ThingsRail {
       pipeline: found.pipeline === undefined ? undefined : this.pipelineSection(items, found, nowMs),
       waiting: items ? this.waitingSection(waitingFor({ reader, now: items.now, next: items.next, topic: found.topicId }), nowMs) : null,
       notebook: found.notebook === undefined ? undefined : this.notebookSection(this.knowledgeResources && found.notebook
-        ? [...found.notebook].sort((a, b) => b.seq - a.seq) : found.notebook, found),
+        ? [...found.notebook].sort((a, b) => (b.seq ?? Number.MAX_SAFE_INTEGER) - (a.seq ?? Number.MAX_SAFE_INTEGER))
+        : found.notebook, found),
       previews: this.links ? this.links.section(found.tag ? [] : previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
       prs: this.linkSection(prs, nowMs, reader, pr => pr.href, 'Whether each is open or merged is not recorded here.'),
       images: found.images === undefined ? undefined : this.imageSection(found.images, reader, found.imagesNext),
@@ -1244,6 +1284,7 @@ export class ThingsRail {
       (row?.querySelector('img.image-thumb:not([hidden])') ?? row)?.focus({ preventScroll: true });
     }
     this.links?.restoreFocus(linkFocus);
+    if (this.knowledgeSelectionTree) this.dossierSelection.sync(this.knowledgeSelectionTree.list());
     if (this.nothing.hidden !== any) this.nothing.hidden = any;
     setWords(this.nothing, 'This topic refers to nothing yet.');
   }
@@ -1253,7 +1294,10 @@ export class ThingsRail {
       if (empty?.textContent === 'No files yet.') empty.textContent = 'No recent files';
     }
     const list = part.body.querySelector('.things-list, .things-thumbs');
-    if (!list || list.childElementCount <= 3) return;
+    if (!list || list.childElementCount <= 3) {
+      delete part.details.dataset.resourceExpanded;
+      return;
+    }
     const more = element(this.doc, 'button', { type: 'button', className: 'things-more knowledge-resource-more' });
     const label = key === 'images' ? 'More recent files ›' : `All ${part.sum.textContent} ›`;
     list.id = part.body.id + '-rows';
@@ -1263,7 +1307,11 @@ export class ThingsRail {
       more.textContent = expanded ? 'Show fewer' : label;
       more.setAttribute('aria-expanded', String(expanded));
     };
-    more.onclick = () => { part.details.toggleAttribute('data-resource-expanded'); paint(); };
+    more.onclick = () => {
+      part.details.toggleAttribute('data-resource-expanded');
+      paint();
+      if (this.dossierSelection.ids.size) this.dossierSelection.sync(this.knowledgeSelectionTree.list());
+    };
     paint();
     part.body.append(more);
   }

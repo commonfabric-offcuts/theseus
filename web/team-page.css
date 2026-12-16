@@ -2097,8 +2097,16 @@ dialog.wiki-filing {
 .knowledge-resources .file-kind svg { inline-size: .9rem; block-size: .9rem; }
 .knowledge-resources .rail-tile-tags { position: static; margin-inline-start: auto; }
 .knowledge-resource-more { min-block-size: 2rem; padding-inline: .25rem; color: var(--knowledge-accent); }
+.knowledge-resources [aria-selected=true] { background: var(--row-current); }
+.knowledge-resources [data-dossier-selection-count] { font-size: 0; }
+.knowledge-resources [data-dossier-selection-count]::after {
+  content: attr(data-dossier-selection-count); color: var(--knowledge-accent); font-size: .6875rem;
+}
 @media (max-width: 760px) {
   .knowledge-resources { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-materials .things-selection-bar:not([hidden]) {
+    display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-block: .35rem;
+  }
   .knowledge-resources .things-sec > summary .notebook-create,
   .knowledge-resources :is(.things-thumbs a.thumb, .outcome-link, .knowledge-resource-more) { min-block-size: 2.75rem; }
 }

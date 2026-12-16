@@ -171,7 +171,8 @@ export class WorkspaceLinks {
     }
     if (!rows.length && !this.mayWrite) return null;
     return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags, row.shared?.whisper, row.shared?.topic_title_whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
-      if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet', textContent: 'No links yet.' });
+      if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet',
+        textContent: this.rail.knowledgeResources ? 'No links yet' : 'No links yet.' });
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
       for (const row of rows) {
         const tile = node(this.doc, 'div', { className: 'link-tile' });
