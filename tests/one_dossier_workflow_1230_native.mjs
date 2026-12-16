@@ -263,7 +263,7 @@ try {
     await press(plusButton);
     await plusPanel.waitFor();
     await plusPanel.getByRole('button').first().focus();
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('End');
     assert.equal(await plusButton.getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Escape');
     await plusPanel.waitFor({ state: 'hidden' });
