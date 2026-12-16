@@ -455,7 +455,9 @@ export class ComposeBar {
   // what is shown now. Told as the composer's size changes (constructor) and
   // checked again as a key arrives (heard). Returns whether it put one away.
   unseen() {
-    if (!this.panel || shown(this.root)) return false;
+    // The inline dossier Reply shares the surrounding box's grid. Its
+    // display-contents wrapper has no rectangle of its own.
+    if (!this.panel || shown(this.root) || shown(this.field) || shown(this.panels[this.panel])) return false;
     this.close();
     return true;
   }
@@ -587,8 +589,9 @@ export class ComposeBar {
     taller.setAttribute('aria-pressed', String(tall));
     taller.firstElementChild.textContent = tall ? '⌄' : '⌃';
     const reply = taller.classList.contains('reply-height');
-    taller.title = reply ? (tall ? 'Restore reply height' : 'Double reply height') : (tall ? 'Compact writing' : 'Taller writing');
-    taller.setAttribute('aria-label', taller.title);
+    const label = reply ? (tall ? 'Restore reply height' : 'Double reply height') : (tall ? 'Compact writing' : 'Taller writing');
+    if (!root.closest?.('.for-you-reply')) taller.title = label;
+    taller.setAttribute('aria-label', label);
   }
 
   // Fit the writing to the compact cap, then the expanded cap as needed.

@@ -128,7 +128,6 @@ export class RailHotkeys {
         const line=row.querySelector('.ol-name-line'); if(line)line.append(cap);else row.prepend(cap);
       }
       if (cap.textContent!==mine.digit) cap.textContent=mine.digit;
-      cap.title=`⌥${mine.digit} (Option+${mine.digit}) opens ${item.label}`;
       row.classList.add('rail-has-hotkey'); row.setAttribute('aria-keyshortcuts','Alt+'+mine.digit);
     }
     const keys = this.root.querySelector('.ol-keys');

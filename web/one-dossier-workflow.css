@@ -1,0 +1,102 @@
+.one-dossier-caught-up {
+  min-block-size: min(52vh, 30rem);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: .5rem;
+  padding: 2rem 1rem;
+  text-align: center;
+}
+.one-dossier-caught-up h2 { margin: 0; font-size: 1.35rem; font-weight: 650; letter-spacing: -.01em; }
+.one-dossier-caught-up p { margin: 0; color: var(--muted); font-size: .95rem; line-height: 1.5; }
+.one-dossier-caught-up button {
+  max-inline-size: 28rem;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: .45rem .95rem;
+  margin-block-start: .3rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.one-dossier-caught-up button::before {
+  content: '';
+  display: inline-block;
+  inline-size: .5rem;
+  block-size: .5rem;
+  margin-inline-end: .55rem;
+  border-radius: 50%;
+  background: var(--highlight);
+}
+.one-dossier-caught-up button:hover { border-color: var(--muted); background: var(--row-hover); }
+.reply-stack[data-one-dossier-swipe] { translate: var(--one-dossier-swipe-x, 0px) 0; }
+#messages > .reply-stack[data-prepared-dossier] {
+  display: flex !important;
+  position: fixed;
+  inset-block-start: -100000px;
+  inset-inline-start: 0;
+  inline-size: var(--prepared-dossier-width);
+  visibility: hidden;
+  pointer-events: none;
+}
+#messages > .reply-stack[data-prepared-dossier] > .stack-frame-head { display: block; }
+.one-dossier-swipe-band {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  overflow: hidden;
+  border-radius: 8px 0 0 8px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: .75rem;
+  pointer-events: none;
+}
+.one-dossier-swipe-band[data-ready] { color: var(--ink); }
+#inline-composer[data-kind=dossier-reply] > :is(.compose-head, .plus-panel, .plus-button, .attachments),
+#inline-composer[data-kind=dossier-reply] > .field-box > #inline-writing-body {
+  display: none;
+}
+/* Reply is the writing box itself: its parts take the box's own places, so the two tabs look the same. */
+#inline-composer[data-kind=dossier-reply] > #inline-mode-panel,
+#inline-composer[data-kind=dossier-reply] #inline-center-dossier-reply:not([hidden]),
+#inline-composer[data-kind=dossier-reply] #inline-center-dossier-reply:not([hidden]) > div,
+#inline-composer[data-kind=dossier-reply] #inline-center-dossier-reply:not([hidden]) > div > .card-reply-composer {
+  display: contents;
+}
+/* The words in the field already say where it goes. Screen readers keep the line. */
+#inline-composer[data-kind=dossier-reply] .card-reply-composer > .reply-target {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* The box around it rests on one line; that rule is not for the field inside it. */
+#inline-composer[data-kind=dossier-reply] .card-reply-composer[data-compose=writing] textarea {
+  --fit: auto;
+  height: auto;
+  overflow: auto;
+  white-space: pre-wrap;
+  text-overflow: clip;
+}
+.reply-stack > .stack-tools > .stack-tool[data-center-put-away]:not([hidden]) {
+  display: grid;
+  opacity: 1;
+  clip-path: none;
+}
+.open-dossier-reply-draft { flex: none; color: var(--muted); }
+@media (max-width: 760px) {
+  .reply-stack:has(> .stack-tools > [data-center-put-away]) { --stack-base-tools: 3; }
+}
+@media (pointer: coarse) {
+  [data-center-put-away] { min-inline-size: 44px; min-block-size: 44px; }
+}

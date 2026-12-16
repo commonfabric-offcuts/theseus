@@ -174,18 +174,17 @@ function closedTopicGroup(doc, name, where) {
   details.append(label, host, more);
   return { details, label, host, more };
 }
-function footerControl(doc, title, icon, tag = 'button') {
+function footerControl(doc, title, icon) {
   const badge = element(doc, 'span', { className: 'ol-footer-count', hidden: true });
   badge.setAttribute('aria-hidden', 'true');
-  const control = element(doc, tag, { className: 'ol-footer-control', title, tabIndex: -1 },
+  const control = element(doc, 'button', { type: 'button', className: 'ol-footer-control', tabIndex: -1 },
     glyph(icon, doc, 17), badge);
-  if (tag === 'button') control.type = 'button';
   control.setAttribute('aria-label', title);
   return { control, badge };
 }
-function topicFooter(doc, done, archived, pick, conversation = null) {
+function topicFooter(doc, done, archived, pick) {
   const controls = element(doc, 'div', { className: 'ol-footer-glyphs' });
-  const entries = conversation ? [conversation] : [];
+  const entries = [];
   for (const [group, title, icon] of [[done, 'Done', 'topics-done'], [archived, 'Archived', 'archive']]) {
     Object.assign(group, footerControl(doc, title, icon));
     group.label.hidden = true;
@@ -214,8 +213,8 @@ function topicFooter(doc, done, archived, pick, conversation = null) {
   return controls;
 }
 // A creation control borrows its drawing from the page's New message button.
-function creationButton(doc, { id, className, label, tip }, glyph) {
-  const button = element(doc, 'button', { type: 'button', className: 'ol-pencil ' + className, id, title: tip, tabIndex: -1 });
+function creationButton(doc, { id, className, label }, glyph) {
+  const button = element(doc, 'button', { type: 'button', className: 'ol-pencil ' + className, id, tabIndex: -1 });
   button.setAttribute('aria-label', label);
   button.append(glyph);
   return button;
@@ -298,7 +297,7 @@ export class OutlineRail {
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
     sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across every outcome');
     // New outcome is the heading's pencil, the first row of the outline's keys.
-    this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome', tip: 'New outcome' }, glyph('pencil', doc));
+    this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome' }, glyph('pencil', doc));
     const heading = element(doc, 'div', { className: 'rail-heading ol-heading' }, element(doc, 'h2', { textContent: 'Outcomes', id: 'outline-heading' }),
       element(doc, 'span', { className: 'ol-heading-tools' }, this.newOutcome));
     this.list = element(doc, 'ul', { className: 'ol-list' });
@@ -784,16 +783,21 @@ export class OutlineRail {
     if (outcome) { outcome.item = item; return outcome; }
     const doc = this.doc, id = item.id;
     const title = element(doc, 'span', { className: 'ol-title' }), standing = element(doc, 'small', { className: 'standing' });
-    const name = element(doc, 'a', { className: 'ol-name' }, element(doc, 'span', { className: 'ol-name-line' }, title), standing);
+    const unreadMark = element(doc, 'span', { className: 'ol-outcome-unread', hidden: true });
+    const name = element(doc, 'a', { className: 'ol-name' },
+      element(doc, 'span', { className: 'ol-name-line' }, title, unreadMark), standing);
     name.dataset.workspaceId = id;
     const disclosure = element(doc, 'button', { type: 'button', className: 'ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
-    // The name still navigates; disclosure is an independent in-place action.
-    // Creation beside the name leaves the disclosure under its own control.
+    const balloon = element(doc, 'a', { className: 'ol-conversation-control', tabIndex: -1,
+      href: routeHref({ kind: 'conversation', id }) }, glyph('conversation', doc, 17));
+    const waitingBadge = element(doc, 'span', { className: 'ol-conversation-waiting', hidden: true });
+    waitingBadge.setAttribute('aria-hidden', 'true');
+    balloon.append(waitingBadge);
     const newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
-      label: `New folder in ${item.title}`, tip: 'New folder' }, glyph('folder-plus', doc));
+      label: `New folder in ${item.title}` }, glyph('folder-plus', doc));
     const newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
-      label: `New topic in ${item.title}`, tip: 'New topic' }, glyph('pencil', doc));
-    const row = element(doc, 'div', { className: 'ol-row' }, disclosure, name, newFolder, newTopic);
+      label: `New topic in ${item.title}` }, glyph('pencil', doc));
+    const row = element(doc, 'div', { className: 'ol-row' }, disclosure, name, balloon, newFolder, newTopic);
     // The tree's rows are the names and the topics (key-tree.mjs); what holds them is no list of its own.
     row.setAttribute('role', 'none');
     const topics = element(doc, 'div', { className: 'ol-topics', id: `ol-topics-${id}` });
@@ -814,19 +818,17 @@ export class OutlineRail {
     const foldButton = part('button', { type: 'button', className: 'ol-topic-more', hidden: true });
     foldButton.dataset.foldToggle = 'true';
     const footer = part('div', { className: 'ol-topic-foot' });
-    const conversationControl = footerControl(doc, 'Conversation', 'conversation', 'a');
-    conversationControl.control.href = routeHref({ kind: 'conversation', id });
-    conversationControl.control.classList.add('ol-conversation-control');
-    const glyphs = topicFooter(doc, done, archived, (row, control) => this.pickFooter(row, control), conversationControl);
+    const glyphs = topicFooter(doc, done, archived, (row, control) => this.pickFooter(row, control));
     footer.append(more, retry, glyphs, done.details, archived.details);
     own.append(message, host, foldButton, footer);
     topics.append(own);
-    outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
-      parts: { host, foldButton, more, retry, message, done, archived }, conversationControl };
-    conversationControl.control.addEventListener('click', event => {
+    outcome = { id, item, li, row, disclosure, name, title, unreadMark, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
+      parts: { host, foldButton, more, retry, message, done, archived }, balloon, waitingBadge, conversationStars: glyphs };
+    balloon.addEventListener('click', event => {
       if (!plainClick(event)) return;
       event.preventDefault();
-      this.open(this.conversationTarget(outcome), 'Conversation');
+      ++this.badgeChoice;
+      this.open(this.conversationTarget(outcome), outcome.item.title);
     });
     outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
       selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
@@ -853,35 +855,35 @@ export class OutlineRail {
       event.preventDefault(); event.stopPropagation();
       if (this.handles) this.setOpen(outcome, action === 'right' || action === 'open');
     };
-    // On a phone a collapsed outcome first opens its topics here (item 654),
-    // with no move and no drawer close; the next tap opens its home.
-    // The unread count uses the same rail as the disclosure, loading it
-    // first when needed without changing the person's disclosure choice.
+    // The title folds in place. A pointer on the unread count still uses
+    // the existing oldest-unread destination.
     name.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
-      const choice = ++this.badgeChoice, unread = landsOnUnread(event.target, event);
-      if (!unread && event.detail !== 0 && this.phone) {
+      const choice = ++this.badgeChoice, unread = landsOnUnread(event.target);
+      if (!unread) {
+        if (!this.handles) {
+          event.stopPropagation();
+          return;
+        }
         if (!this.isOpen(outcome.id)) {
-          // This link expanded in place: the drawer's bubbling link listener
-          // must not close it. The tree has already selected the pressed row.
+          // This link expanded in place: the drawer must stay open.
           event.stopPropagation();
           this.setOpen(outcome, true);
           return;
         }
-      }
-      if (unread) {
-        const rail = this.handles ? this.ownRail(outcome) : outcome.rail;
-        if (rail?.pages.started && !rail.denied) {
-          const { topic, more } = rail.unreadDestination();
-          if (!more && (topic || !outcome.folders.rows.size)) return this.openOutcomeUnread(outcome, topic);
-        }
-        // The shell closes the phone drawer when the actual move begins.
         event.stopPropagation();
-        if (this.handles) return this.readOutcomeUnread(outcome, rail, choice);
+        this.setOpen(outcome, false);
         return;
       }
-      return this.open(this.nameTarget(outcome), outcome.item.title);
+      const rail = this.handles ? this.ownRail(outcome) : outcome.rail;
+      if (rail?.pages.started && !rail.denied) {
+        const { topic, more } = rail.unreadDestination();
+        if (!more && (topic || !outcome.folders.rows.size)) return this.openOutcomeUnread(outcome, topic);
+      }
+      // The shell closes the phone drawer when the actual move begins.
+      event.stopPropagation();
+      if (this.handles) return this.readOutcomeUnread(outcome, rail, choice);
     };
     newFolder.onclick = () => this.createFolder(outcome.id);
     this.topicLine(outcome);
@@ -983,35 +985,36 @@ export class OutlineRail {
   // rail's, never a row here. A folded outcome's pencil is a row too while it
   // holds the focus or its title line. A title line being typed in is
   // writing, not a row.
+  conversationTopicId(outcome) {
+    return outcome.rail?.pages.conversation?.id ?? outcome.conversation?.topic_id ?? outcome.item.conversation_id;
+  }
   conversationTarget(outcome) {
     const topic = outcome.rail?.pages.conversation;
-    const id = topic?.id ?? outcome.conversation?.topic_id;
-    if (!id) return { kind: 'conversation', id: outcome.id };
+    const id = this.conversationTopicId(outcome);
+    if (!id) return outcome.conversationRead || outcome.item.conversation_id === null
+      ? this.nameTarget(outcome) : { kind: 'conversation', id: outcome.id };
     if (count(topic?.unread)) return topicTarget(id, null, 'unread');
     const question = waitingQuestion(topic, this.bootstrap.actor);
     const land = question || hasReaderWait(topic, this.bootstrap.actor) ? 'waiting' : undefined;
     return topicTarget(id, question, land);
   }
-  paintConversation(outcome, pages, denied) {
-    const { control, badge } = outcome.conversationControl;
-    const topic = pages.conversation;
-    const unread = count(topic?.unread), waiting = hasReaderWait(topic, this.bootstrap.actor);
-    control.hidden = denied;
-    control.href = routeHref(this.conversationTarget(outcome));
-    const topicId = topic?.id ?? outcome.conversation?.topic_id;
-    if (topicId && control.dataset.starTopicId !== topicId) control.dataset.starTopicId = topicId;
-    else if (!topicId && control.dataset.starTopicId) delete control.dataset.starTopicId;
-    control.toggleAttribute('data-fresh', unread > 0);
-    control.toggleAttribute('data-waiting', waiting);
+  paintConversation(outcome) {
+    const { balloon, conversationStars } = outcome;
+    const target = this.conversationTarget(outcome);
+    const denied = outcome.rail?.denied === true;
+    if (balloon.hidden !== denied) balloon.hidden = denied;
+    const href = routeHref(target);
+    if (balloon.getAttribute('href') !== href) balloon.href = href;
+    const topicId = this.conversationTopicId(outcome);
+    const showStars = this.filter !== 'new' || count(outcome.rail?.pages.conversation?.unread) > 0;
+    if (topicId && !balloon.hidden && showStars) {
+      if (conversationStars.dataset.starTopicId !== topicId) conversationStars.dataset.starTopicId = topicId;
+    } else if (conversationStars.dataset.starTopicId) delete conversationStars.dataset.starTopicId;
     const current = this.currentTopicIn(outcome.id);
     const selected = current?.kind === 'conversation' ||
       this.handles?.route?.kind === 'conversation' && this.here === outcome.id;
-    if (selected) control.setAttribute('aria-current', 'page');
-    else control.removeAttribute('aria-current');
-    control.setAttribute('aria-label', ['Conversation', unread && `${unread} new`, waiting && 'waits on you'].filter(Boolean).join(', '));
-    badge.hidden = !unread;
-    const words = unread ? String(unread) : '';
-    if (badge.textContent !== words) badge.textContent = words;
+    if (selected && balloon.getAttribute('aria-current') !== 'page') balloon.setAttribute('aria-current', 'page');
+    else if (!selected && balloon.hasAttribute('aria-current')) balloon.removeAttribute('aria-current');
   }
   pickFooter(footer, control) {
     footer.selected = control;
@@ -1028,6 +1031,7 @@ export class OutlineRail {
       rows.push({ el: outcome.name, level: 1, set: this.list, key: 'outcome:' + id, parent: null, expanded: open, outcome });
       const pen = outcome.newTopic;
       const fields = { level: 2, set: outcome.li, parent: outcome.name, outcome, byRight: true };
+      rows.push({ ...fields, el: outcome.balloon, key: 'conversation:' + id, byRight: false });
       if (open || pen === this.doc.activeElement || pen.getAttribute('aria-expanded') === 'true') rows.push(
         { ...fields, el: pen, key: 'pencil:' + id, create: 'topic' });
       if (rows.at(-1).el === pen || outcome.newFolder === this.doc.activeElement) {
@@ -1050,7 +1054,7 @@ export class OutlineRail {
         if (dossiers) {
           parent = dossiers.previousElementSibling;
           while (parent?.classList.contains('ol-dossiers')) parent = parent.previousElementSibling;
-          if (parent?.railFooter) parent = outcome.conversationControl.control;
+          if (parent?.railFooter) parent = outcome.balloon;
         }
         const folder = el.closest('.ol-folder'), folderName = folder?.firstElementChild;
         const isFolder = el === folderName;
@@ -1096,18 +1100,17 @@ export class OutlineRail {
     }
     if (action === 'right' && row.create) {
       const next = rows.find(each => each.parent === row.parent &&
-        (row.create === 'topic' ? each.create === 'folder' : !each.create));
+        (row.create === 'topic' ? each.create === 'folder' : !each.create && each.el !== row.outcome.balloon));
       if (next) { this.tree.go(next); return; }
+    }
+    if (action === 'right' && row.el === row.outcome?.balloon && this.isOpen(row.outcome.id)) {
+      const pencil = rows.find(each => each.el === row.outcome.newTopic);
+      if (pencil) { this.tree.go(pencil); return; }
     }
     // → opens a folded outcome, goes from an open one to its first row (its
     // pencil), and from a row with nothing under it on into the messages.
     if (action === 'right') { if (!this.tree.stepIn(row, rows, open)) panes.step('outline', 'right', this.doc); return; }
-    if (action === 'left') {
-      const conversation = row.outcome?.conversationControl?.control;
-      if (conversation && row.parent === conversation) this.pickFooter(conversation.parentElement.railFooter, conversation);
-      else this.tree.stepOut(row, rows, fold);
-      return;
-    }
+    if (action === 'left') { this.tree.stepOut(row, rows, fold); return; }
     // The heading's pencil belongs to no outcome, so nothing opens, folds or moves one from it.
     if (!row.outcome && ['open', 'fold', 'move-up', 'move-down'].includes(action)) return;
     if (action === 'open') { this.setOpen(row.outcome, true); return; }
@@ -1120,14 +1123,14 @@ export class OutlineRail {
   // ⌘Return: a new message in the topic the keys are on, or in the
   // Conversation of the outcome they are on; on any other row, in the page's own place.
   write(row) {
-    if (row.el === row.outcome?.conversationControl?.control) {
-      const id = row.outcome.conversation?.topic_id;
+    if (row.el === row.outcome?.balloon) {
+      const id = this.conversationTopicId(row.outcome);
       if (id) panes.write?.({ kind: 'topic', id }, 'Conversation');
       return;
     }
     if (row.el.dataset.topicId) { panes.write?.({ kind: 'topic', id: row.el.dataset.topicId }, rowTitle(row.el) || 'the topic'); return; }
     if (row.level !== 1 || !row.outcome) { panes.write?.(null); return; }
-    const id = row.outcome.conversation?.topic_id;
+    const id = this.conversationTopicId(row.outcome);
     if (id) panes.write?.({kind:'topic', id}, row.outcome.item.title);
   }
   // The active list holds both kinds of row. Closed topic groups have their
@@ -1454,9 +1457,9 @@ export class OutlineRail {
   folderCreationActions(outcome, row) {
     const { doc } = this, { id, name } = row.folder;
     row.newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
-      label: `New folder inside ${name}`, tip: 'New folder' }, glyph('folder-plus', doc));
+      label: `New folder inside ${name}` }, glyph('folder-plus', doc));
     row.newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
-      label: `New topic in ${name}`, tip: 'New topic' }, glyph('pencil', doc));
+      label: `New topic in ${name}` }, glyph('pencil', doc));
     const buttons = element(doc, 'div', { className: 'ol-folder-create-buttons' }, row.newFolder, row.newTopic);
     row.actionMarks = element(doc, 'span', { className: 'ol-folder-marks ol-folder-action-marks' });
     row.actionMarks.setAttribute('aria-hidden', 'true');
@@ -1552,7 +1555,7 @@ export class OutlineRail {
       painted: () => {
         if (cards) { this.publishTopics(); return; }
         if (!folderId) {
-          this.paintConversation(outcome, pages, outcome.rail?.denied ?? false);
+          this.paintConversation(outcome);
           if (outcome.pendingTopic && this.pendingTopicRow(outcome)?.isConnected) outcome.fold.measure();
           else outcome.fold.soon();
           if (outcome.rail?.denied) {
@@ -1745,7 +1748,7 @@ export class OutlineRail {
     const here = { id: this.here, title: this.handles?.workspaceTitle || 'This outcome', title_truncated: false, unread: 0, addressed: 0, light: null, provisional: true };
     return [...items, here].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
-  // An outcome's name opens its home.
+  // The old outcome page is still the destination for legacy outcomes.
   nameTarget(outcome) {
     return { kind: 'workspace', id: outcome.id };
   }
@@ -1920,20 +1923,20 @@ export class OutlineRail {
       if (outcome.said !== said) {
         outcome.said = said;
         outcome.title.textContent = item.title + (item.title_truncated ? '…' : '');
-        // On hover, the whole name, which a one-line row may cut short.
-        if (outcome.name.title !== item.title) outcome.name.title = item.title;
-        const badge = paintUnread(outcome.title, counted);
+        outcome.unreadMark.replaceChildren();
+        const badge = paintUnread(outcome.unreadMark, counted);
+        outcome.unreadMark.hidden = !badge;
         if (badge) {
           badge.dataset.lands = 'unread';
-          outcome.title.append(element(this.doc, 'span', { className: 'sr-only', textContent: '. Return opens the first unread topic when available' }));
+          outcome.row.style?.setProperty('--ol-unread-extra-digits', String(Math.max(0, badge.textContent.length - 2)));
         }
-        if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light);
+        if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light, { hoverHint: false });
         // The light leads the name; its words stay on the line under it.
         const lamp = outcome.standing.querySelector('.outcome-light');
         const line = outcome.name.firstChild;
         line.querySelector(':scope > .outcome-light')?.remove(); line.querySelector(':scope > .topic-state')?.remove();
         if (lamp) line.prepend(lamp);
-        // A separate control reaches the question; the name keeps navigation.
+        // A separate control reaches the question.
         const waits = asksIn(item) > 0;
         if (outcome.waiting) {
           outcome.waiting.hidden = !waits;
@@ -1951,7 +1954,6 @@ export class OutlineRail {
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
     const sum = totals(this.pages?.items ?? []);
     this.newCount.textContent = String(sum.fresh);
-    this.paintWaitingCount();
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
     this.onlyWaiting.setAttribute('aria-pressed', String(this.filter === 'waiting'));
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';
@@ -1995,6 +1997,18 @@ export class OutlineRail {
 
   paintWaitingCount() {
     const items = this.pages?.items ?? [], waiting = this.waitingCountFor(items);
+    const sum = totals(items);
+    const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
+    for (const outcome of this.outcomes.values()) {
+      this.paintConversation(outcome);
+      const { item, balloon, waitingBadge } = outcome;
+      const number = waitingIn(item) + (item.id === topic?.workspace_id ? waiting - sum.waiting : 0);
+      const label = `${item.title}, its page${number ? `, ${number} waiting on you` : ''}`;
+      if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
+      if (waitingBadge.hidden !== !number) waitingBadge.hidden = !number;
+      const badge = number ? String(number) : '';
+      if (waitingBadge.textContent !== badge) waitingBadge.textContent = badge;
+    }
     this.paintWaitingFavicon?.(waiting > 0 && !this.sessionFenced());
     const split = { questions: 0, to_accept: 0 };
     for (const item of items) {
@@ -2003,7 +2017,8 @@ export class OutlineRail {
       split.to_accept += item.wait_counts.to_accept;
     }
     const detail = waitTotal(split) === waiting ? waitWords(split) : '';
-    if (this.onlyWaiting.title !== detail) this.onlyWaiting.title = detail;
+    if (detail) this.onlyWaiting.setAttribute('aria-description', detail);
+    else this.onlyWaiting.removeAttribute('aria-description');
     const words = String(waiting);
     if (this.waitingCount.textContent !== words) this.waitingCount.textContent = words;
     this.onlyWaiting.disabled = !waiting && this.filter !== 'waiting';
@@ -2011,7 +2026,7 @@ export class OutlineRail {
     if (!lamp) return;
     lamp.hidden = !waiting;
     if (lamp.dataset.count !== words) lamp.dataset.count = words;
-    const { fresh } = totals(items);
+    const { fresh } = sum;
     const phone = control.parentElement?.classList.contains('phone-header-controls');
     const label = phone ? 'Outcomes and topics' : 'Outcomes';
     const wait = waiting ? `${waiting} waiting on you` : '';
@@ -2033,8 +2048,8 @@ export class OutlineRail {
         control.firstChild.setAttribute('aria-hidden', 'true');
       }
       badge.textContent = String(sum.fresh); badge.hidden = !sum.fresh;
-      this.paintWaitingCount();
     }
+    this.paintWaitingCount();
     // "Pipeline & pages" (the right rail's, things-rail.mjs) carries what is new in
     // the outcome's Build topics, which only the right rail lists (item 297).
     const things = doc.getElementById('things-open');

@@ -1169,13 +1169,25 @@ class Knowledge:
         rows = sorted(home + linked,
                       key=lambda row: (row["state"] != "current", -row["created_ms"], row["id"]))[:limit + 1]
         subjects = sorted({row["subject"] for row in rows})
-        counts = dict(db.execute(
-            "WITH visible(subject) AS (SELECT subject FROM knowledge_facts WHERE topic_id=:topic AND state='current' "
-            "UNION ALL SELECT f.subject " + LINKED_FACTS + ") "
+        count_rows = db.execute(
+            "WITH visible(subject,about) AS ("
+            "SELECT subject,about FROM knowledge_facts WHERE topic_id=:topic AND state='current' "
+            "UNION ALL SELECT f.subject,f.about " + LINKED_FACTS + ") "
             "SELECT CASE WHEN subject IN (SELECT value FROM json_each(:subjects)) THEN subject END AS shown_subject,"
-            "count(*) FROM visible GROUP BY shown_subject", dict(scope, topic=topic_id, subjects=_json(subjects))))
+            "count(*),sum(CASE WHEN :first_page AND NOT EXISTS ("
+            "SELECT 1 FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page "
+            "CROSS JOIN knowledge_pages page ON page.id=member.page_id AND page.state='current' "
+            "CROSS JOIN knowledge_wikis wiki ON wiki.id=member.wiki_id AND wiki.state='current' "
+            "CROSS JOIN workspaces w ON w.id=wiki.workspace_id "
+            "WHERE member.page_id=visible.about AND " + RECALL_READABLE + ") THEN 1 ELSE 0 END) "
+            "FROM visible GROUP BY shown_subject",
+            dict(scope, topic=topic_id, subjects=_json(subjects), first_page=after is None),
+        ).fetchall()
+        counts = {subject: amount for subject, amount, _ in count_rows}
         answer = {"instance_id": self.instance_id, "topic_id": topic_id, "outcome": self._knowledge_outcome(db, actor, workspace),
                   "current_count": sum(counts.values()), "in_context_count": len(context)}
+        if after is None:
+            answer["unplaced_count"] = sum(unplaced for _, _, unplaced in count_rows)
 
         outcomes = {}
 

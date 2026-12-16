@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from .addressing import resolve_mention_tokens, topic_members
+from .addressing import BROADCAST_NAMES, resolve_mention_tokens, topic_members
 from .contract import LIMITS, Refusal, _identifier, _page_size, _prefix, organises
 from .delegation import submission_author
 from .invite import name_key
@@ -56,6 +56,7 @@ class MentionReach:
                     for name in names) > LIMITS["body_utf8_bytes"]:
                 raise Refusal("INVALID_ARGUMENT", "Mention names exceed the writing limit")
         excluded = set(excluded) | {actor}
+        tokens = [token for token in tokens if token.lower() not in BROADCAST_NAMES]
         members = {identity: (name, kind) for identity, name, kind in topic_members(db, topic["id"], actor, with_kind=True)}
         for identity in {topic["owner_id"], topic["creator_id"]} - members.keys() - {actor}:
             entry = db.execute("SELECT name,kind FROM actors WHERE id=? AND enabled=1", (identity,)).fetchone()
@@ -121,6 +122,8 @@ class MentionReach:
                     next_cursor = match.start()
                     break
                 examined += 1
+                if match.group(1).rstrip('.').lower() in BROADCAST_NAMES:
+                    continue
                 person = resolve(db, match.group(1), source_message=message_id, recorded_addressees=addressed)
                 if person is None or person['id'] in members or person['id'] in seen:
                     continue

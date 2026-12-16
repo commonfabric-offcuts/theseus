@@ -9,9 +9,16 @@ export async function desktopOutcomeDisclosure944Checks(
     await check(name, async () => {
       const prefix = `outline944-${device}-${theme}`, a = prefix + '-a', b = prefix + '-b', topic = a + '-topic';
       for (const id of [a, b]) await control({ method: 'light_outcome', outcome: id, title: 'Outcome ' + id, topic: { id: id + '-topic', title: 'Topic ' + id } });
+      const conversations = {};
+      for (const id of [a, b]) {
+        const { conversation } = await control({ method: 'agent_view', actor: facts.actor, name: 'conversation',
+          args: { workspace_id: id } });
+        conversations[id] = conversation.topic_id;
+      }
       let p; const phases = [], phone = device === 'phone';
       const row = id => `#outline .ol-outcome[data-workspace-id="${id}"]`;
       const link = id => row(id) + ' .ol-name';
+      const balloon = id => row(id) + ' .ol-conversation-control';
       const chevron = id => row(id) + ' .ol-disclosure';
       const expanded = id => p.evaluate(`document.querySelector(${JSON.stringify(row(id))})?.hasAttribute('data-open')`);
       const show = async () => {
@@ -27,7 +34,7 @@ export async function desktopOutcomeDisclosure944Checks(
       };
       const rest = what => until(() => p.evaluate(`document.body?.dataset.ready==='true'&&!document.documentElement.hasAttribute('data-rails-reading')&&Boolean(document.querySelector(${JSON.stringify(link(a))}))&&Boolean(document.querySelector(${JSON.stringify(link(b))}))`), what);
       const arrives = async id => {
-        await until(() => p.evaluate(`document.body?.dataset.ready==='true'&&new URL(location.href).searchParams.get('workspace')===${JSON.stringify(id)}`), 'chosen outcome actually opens');
+        await until(() => p.evaluate(`document.body?.dataset.ready==='true'&&new URL(location.href).searchParams.get('topic')===${JSON.stringify(conversations[id])}`), 'chosen Conversation actually opens');
         await rest('chosen outcome and outline finish reading');
       };
       const choices = () => p.evaluate(`Object.fromEntries(Object.keys(localStorage).filter(k=>k.startsWith('aim-next.outline-open.')).map(k=>[k,localStorage.getItem(k)]))`);
@@ -43,19 +50,19 @@ export async function desktopOutcomeDisclosure944Checks(
         assert.equal(await expanded(a), false, 'unclicked outcome starts folded');
         await press(chevron(b)); await until(async () => await expanded(b), 'explicit chevron opens the other outcome');
         const beforeChoices = await choices(), beforeUrl = await p.evaluate('location.href');
-        await press(link(a));
         if (phone) {
+          await press(link(a));
           await until(async () => await expanded(a), 'first phone tap expands');
           assert.equal(await p.evaluate('location.href'), beforeUrl, 'first phone tap does not navigate');
           assert.equal((await drawer(p)).open, true, 'first phone tap keeps drawer open');
           phases.push('first native phone tap expands in place');
-          await press(link(a));
         }
+        await press(balloon(a));
         await arrives(a); await show();
-        assert.equal(await expanded(a), phone, 'desktop name navigation keeps the collapsed choice; phone opens it');
+        assert.equal(await expanded(a), phone, 'the balloon keeps the desktop folded choice and the phone open choice');
         assert.equal(await expanded(b), true, 'another manually open outcome stays open');
         if (!phone) assert.deepEqual(await choices(), beforeChoices, 'desktop navigation does not write disclosure preferences');
-        phases.push('native outcome name opens without changing desktop folds');
+        phases.push('native balloon opens the Conversation while keeping desktop folds');
         await reload(); await show();
         assert.equal(await expanded(a), phone, 'reload keeps the chosen disclosure');
         assert.equal(await expanded(b), true);
@@ -74,8 +81,8 @@ export async function desktopOutcomeDisclosure944Checks(
         if (!phone) assert.deepEqual(await choices(), foldedChoices, 'desktop current-topic reload preserves the exact fold record');
         assert.equal(await expanded(b), true);
         phases.push('chevron and child-topic arrival respect each device rule');
-        await press(link(b)); await arrives(b); await show();
-        await press(link(a)); await arrives(a); await show();
+        await press(balloon(b)); await arrives(b); await show();
+        await press(balloon(a)); await arrives(a); await show();
         assert.equal(await expanded(a), phone, 'returning to the outcome preserves desktop fold');
         assert.equal(await expanded(b), true);
         phases.push('navigation away and back keeps choices');

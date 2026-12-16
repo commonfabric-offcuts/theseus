@@ -46,12 +46,12 @@ export function pictureTime(ms, now = clock.now()) {
 
 // A shown time as a <time> element: its words follow the day (repaintTimes),
 // its title keeps the date.
-export function timeNode(ms, doc, { dateYesterday = false } = {}) {
+export function timeNode(ms, doc, { dateYesterday = false, hoverHint = true } = {}) {
   const node = doc.createElement('time');
   node.dataset.ms = String(ms);
   if (dateYesterday) node.dataset.dateYesterday = '';
   node.dateTime = new Date(ms).toISOString();
-  node.title = datedTime(ms);
+  if (hoverHint) node.title = datedTime(ms);
   node.textContent = shownTime(ms, clock.now(), !dateYesterday);
   return node;
 }
@@ -152,8 +152,8 @@ export function spokenTime(ms, form, now = clock.now()) {
 
 // A time said out loud as a <time> element: its words follow the day
 // (repaintTimes keeps its form), its title keeps the date.
-export function spokenNode(ms, form, doc) {
-  const node = timeNode(ms, doc);
+export function spokenNode(ms, form, doc, options) {
+  const node = timeNode(ms, doc, options);
   node.dataset.form = form;
   node.textContent = spokenTime(ms, form);
   return node;

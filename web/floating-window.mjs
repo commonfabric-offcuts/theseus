@@ -53,8 +53,8 @@ export function windowDrag(handle, allowed, { start, move, end }) {
 
 export class FloatingWindow {
   constructor({ layer, label, saved, onClose, onMore, onResize, changed, wholeHeader = false, escape = true,
-    moveable = true, margin = 8, minimumWidth = 288, minimumHeight = () => 0 }) {
-    Object.assign(this, { layer, changed, onClose, margin, minimumWidth, minimumHeight });
+    moveable = true, hoverHints = true, margin = 8, minimumWidth = 288, minimumHeight = () => 0 }) {
+    Object.assign(this, { layer, changed, onClose, hoverHints, margin, minimumWidth, minimumHeight });
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
     this.state = { x: 0, y: 0, width: 0, height: 0, folded: false, ...saved };
@@ -149,7 +149,7 @@ export class FloatingWindow {
 
   setName(label) {
     this.name.textContent = label;
-    this.name.title = label;
+    if (this.hoverHints) this.name.title = label;
     this.panel.setAttribute('aria-label', label);
   }
 

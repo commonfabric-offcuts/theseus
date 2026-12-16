@@ -1,3 +1,4 @@
+import { preparedDossierOf } from '../web/reply-stacks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -37,7 +38,7 @@ function fixture() {
     window.scrollY = top;
     scrolls++;
   } };
-  const ports = { desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
+  const ports = { preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
     authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, topicAgents: null, bootstrap: { actor: 'viewer' },
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,

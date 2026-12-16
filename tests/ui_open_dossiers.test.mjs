@@ -127,7 +127,7 @@ test('the last dossier can hand focus to the count button before counts arrive',
   assert.equal(doc.activeElement, button);
   assert.equal(button.hidden, false);
   assert.equal(button.getAttribute('aria-label'), 'Dock');
-  assert.equal(button.title, 'Dock');
+  assert.equal(button.getAttribute('title'), null);
   assert.equal(view.current, null);
 });
 
@@ -138,7 +138,7 @@ test('the count button names the Dock and its rows without changing its visible 
     view.setCount(count, count);
     assert.equal(button.textContent, `(${count})`);
     assert.equal(button.getAttribute('aria-label'), label);
-    assert.equal(button.title, label);
+    assert.equal(button.getAttribute('title'), null);
   }
 });
 

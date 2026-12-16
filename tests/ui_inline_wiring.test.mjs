@@ -1951,7 +1951,7 @@ test('a move that found another build says Theseus updated with a Reload that re
     const said = id => { const line = f.get(id); return [line.textContent, line.children.filter(c => typeof c === 'object' && c.tagName === 'BUTTON')]; };
     const [words, [button]] = said('topic-navigation-status');
     assert.equal(words, 'Theseus updated.', open);
-    assert.deepEqual([button.textContent, button.className, button.title, button.type], ['Reload', 'updated-reload', 'Reload Theseus', 'button']);
+    assert.deepEqual([button.textContent, button.className, button.getAttribute('aria-label'), button.type], ['Reload', 'updated-reload', 'Reload Theseus', 'button']);
     button.onclick();
     assert.deepEqual(reloads, ['reload'], 'Reload asks for the load');
     const near = { reader: 'reader-notice', 'new-message-sheet': 'inline-notice' }[open];
@@ -7088,6 +7088,20 @@ test('1007 supplies a new prefill to an empty Tell and preserves writing already
   f.sheet.close();
   assert.equal(f.editor.draft.body, 'Ask about Jordan.');
   assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
+});
+
+test('1237 Tell from a Wiki front page keeps the Wiki subject and existing writing', () => {
+  const f = pencil894(null, { popped: false });
+  f.write('');
+  const wiki = { id: 'wiki-records', name: 'Harbor records', topic_id: 't1', keeper: { id: 'keeper' } };
+  f.inline.popWikiMessage({ ...wiki, topic_id: 'other-topic' }, null);
+  assert.equal(f.sheet.open, false);
+  f.inline.popWikiMessage(wiki, null);
+  assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: wiki.id });
+  assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
+  f.write('Keep this message.');
+  f.inline.popWikiMessage(wiki, null, { prefill: 'Do not replace the message.' });
+  assert.equal(f.editor.draft.body, 'Keep this message.');
 });
 
 function target911(f, value) {

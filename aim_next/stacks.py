@@ -1366,10 +1366,21 @@ class Stacks:
                 # explicit placement. The revision and order fences above still apply.
                 dossier_order.restore_rank(db, actor, topic_id, mid, hide_undo["order"])
                 update_order = False
+        track_audience = False
+        if kind == "join":
+            from . import dossier_wakes
+            track_audience = message["private_to"] is None and dossier_wakes.enabled(db, topic["workspace_id"])
+            if track_audience:
+                former_root = dossier_wakes.public_root(db, message["id"])
         version = self._record_act(db, kind, message, owner, actor, recorded, revision, order=update_order)
+        affected = [{"kind": "acts", "id": message["topic_id"], "version": version}]
+        if track_audience:
+            current_root = dossier_wakes.public_root(db, message["id"])
+            if current_root != former_root:
+                dossier_wakes.refresh_public_dossiers(db, topic["workspace_id"], former_root, current_root, message["id"])
+                affected.append({"kind": "topic", "id": topic["id"], "version": self._touch_topic(db, topic)})
         if kind in ("join", "trash"):
             self._refresh_dossier_tags(db, [message["id"]], actor=actor if kind == "trash" else None, version=version)
-        affected = [{"kind": "acts", "id": message["topic_id"], "version": version}]
         if kind == "aside" and (value.get("done") or {}).get("operation_id") == envelope["operation_id"]:
             result.update(self._wiki_dossier_marked_done(db, actor, topic, message, value["done"]))
         return dict(result, **value, **{expected_name: revision, "changed": True, "acts_version": version, "acts_before": before}), affected

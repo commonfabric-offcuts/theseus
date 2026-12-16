@@ -229,8 +229,7 @@ export class OpenDossiers {
     const button = element(this.doc, 'button', 'open-dossiers-hide');
     const answer = element(this.doc, 'span', 'open-dossiers-hide-answer');
     button.type = 'button';
-    button.title = 'Hide quiet';
-    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-label', 'Hide quiet');
     answer.setAttribute('aria-hidden', 'true');
     button.append(glyph('quiet', this.doc, 16), answer);
 
@@ -486,7 +485,6 @@ export class OpenDossiers {
       if (this.button.hidden) {
         this.button.textContent = 'Dock';
         this.button.setAttribute('aria-label', 'Dock');
-        this.button.title = 'Dock';
         this.button.hidden = false;
       }
       this.button.focus(focus);
@@ -554,7 +552,6 @@ export class OpenDossiers {
     for (const [enabled, name] of [[true, 'One dossier at a time'], [false, 'Every dossier in the feed']]) {
       const button = element(this.doc, 'button', 'dock-view-button');
       button.type = 'button';
-      button.title = name;
       button.setAttribute('aria-label', name);
       button.dataset.view = enabled ? 'one' : 'feed';
       button.append(element(this.doc, 'span', 'dock-view-icon'));
@@ -617,10 +614,7 @@ export class OpenDossiers {
     if (!button) return;
     button.hidden = !this.singleDossier;
     const words = dockLabel(this.count);
-    if (button.title !== words) {
-      button.title = words;
-      button.setAttribute('aria-label', words);
-    }
+    if (button.getAttribute('aria-label') !== words) button.setAttribute('aria-label', words);
     button.toggleAttribute('data-new', [...this.unfiltered.items.values()].some(row => row.unread));
   }
   get dirty() { return this.railPage.dirty; }
@@ -688,7 +682,6 @@ export class OpenDossiers {
     const words = `(${count})`, label = dockLabel(count);
     if (this.button.textContent !== words) this.button.textContent = words;
     if (this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
-    if (this.button.title !== label) this.button.title = label;
     this.paint(hold);
   }
 
@@ -1373,7 +1366,6 @@ export class OpenDossiers {
       else delete controls.unread.dataset.lands;
       if (controls.unreadAction) {
         controls.unreadAction.hidden = !showBadge;
-        controls.unreadAction.title = shown.unread ? UNREAD_TIP : 'Open this waiting dossier';
         const name = shown.unread ? `Go to first unread in ${row.title}` : `Open ${row.title} with a wait`;
         if (controls.unreadAction.getAttribute('aria-label') !== name)
           controls.unreadAction.setAttribute('aria-label', name);
@@ -1381,7 +1373,7 @@ export class OpenDossiers {
     }
   }
 
-  syncDossierWindow(root) {
+  syncDossierRow(root) {
     for (const view of [this.popList, this.rail?.list]) {
       const controls = view?.rows.get(root);
       if (controls) {
@@ -1489,7 +1481,6 @@ export class OpenDossiers {
         if (controls.unreadAction === focused && !row.unread) restoreFocus = controls.button;
         const hidden = !row.unread;
         if (controls.unreadAction.hidden !== hidden) controls.unreadAction.hidden = hidden;
-        if (controls.unreadAction.title !== UNREAD_TIP) controls.unreadAction.title = UNREAD_TIP;
         const name = `Go to first unread in ${row.title}`;
         if (controls.unreadAction.getAttribute('aria-label') !== name)
           controls.unreadAction.setAttribute('aria-label', name);
@@ -1536,7 +1527,7 @@ export class OpenDossiers {
       const action = controls.unreadAction = element(this.doc, 'button', 'open-dossier-unread-action');
       action.type = 'button';
       action.hidden = true;
-      action.title = UNREAD_TIP;
+      action.setAttribute('aria-label', UNREAD_TIP);
       action.dataset.openDossierUnread = id;
       if (rail) action.tabIndex = -1;
       controls.unread.classList.add('unread-count');
@@ -1545,7 +1536,6 @@ export class OpenDossiers {
       item.append(action);
     } else if (rail) {
       controls.unread.classList.add('unread-count');
-      controls.unread.title = UNREAD_TIP;
       controls.button.onkeydown = event => {
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Enter' ||
             event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;

@@ -122,6 +122,8 @@ export function forgetStackMessages(list, retained) {
 // then its replies, folded ones included.
 export const entries = list => [...list.querySelectorAll(ENTRIES)];
 
+export const preparedDossierOf = node => node?.closest?.('[data-prepared-dossier]') ?? null;
+
 // Sample before admitting new entries, which can move a previously visible
 // reply even before its dossier is rearranged.
 export function readingLatest(list, entryFor) {
@@ -201,6 +203,7 @@ export function navigationStops(list) {
   const stops = [];
   for (const entry of entries(list)) {
     // What the page draws is what the keys reach: a card laid out is a stop.
+    if (preparedDossierOf(entry)) continue;
     if (!entry.getClientRects().length) continue;
     const section = entry.closest('.reply-stack');
     const toggle = section?.dataset.stack === entry.dataset.id ? section.querySelector(':scope > .stack-toggle') : null;
@@ -884,7 +887,7 @@ export function toggleDossierArchive(state, stack) {
   return state.on?.aside?.(stack, !positionOf(stack)?.below);
 }
 
-function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet, unframed) {
+function paintTools(tools, stack, shown, { state, doc, nameOf, prepareCenter }, sheet, unframed) {
   const reply = tools.querySelector('[data-tool=reply]'), keep = tools.querySelector('[data-tool=keep]'),
     menu = tools.querySelector('[data-tool=menu]'), dossierReply = tools.querySelector('[data-tool=dossier-reply]');
   const target = firstCoverTarget(stack), key = JSON.stringify([target, target?.refresh?.recipient ? nameOf(target.refresh.recipient) : null]);
@@ -939,10 +942,12 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet, unframed
       replyToolFields.set(reply, { field: coverAsk, observer });
     }
   }
-  keep.hidden = !state.on?.canKeepDossier?.(stack);
-  nameTool(keep, CLOSE_IN_DOCK);
+  const putAway = stack.dossier === (prepareCenter ?? state.singleDossierRoot) && Boolean(state.on?.putDossierAway);
+  keep.hidden = !putAway && !state.on?.canKeepDossier?.(stack);
+  keep.toggleAttribute('data-center-put-away', putAway);
+  nameTool(keep, putAway ? 'Put this dossier away' : CLOSE_IN_DOCK);
   showGlyph(keep, 'close', doc);
-  keep.onclick = () => state.on?.keepDossier?.(stack);
+  keep.onclick = () => putAway ? state.on.putDossierAway(stack) : state.on?.keepDossier?.(stack);
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
   const pop = tools.querySelector(':scope > .message-pop-out');
@@ -2275,9 +2280,9 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }, keepOpening
 }
 
 function paintStack(section, stack, byId, context) {
-  const { state, keep, unread, nameOf, colorOf, doc, moved } = context;
+  const { state, keep, unread, nameOf, colorOf, doc, moved, prepareCenter } = context;
   const p = parts.get(section), head = exchangeEntryOf(byId, stack.head, true, context), single = !stack.replies.length;
-  const center = stack.dossier === state.singleDossierRoot;
+  const center = stack.dossier === (prepareCenter ?? state.singleDossierRoot);
   const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const dossierCover = stackCover(stack, { alone: true, provenance: true });
   const poppedHead = Boolean(head.dataset.windowReference);
@@ -2774,8 +2779,8 @@ function paintStack(section, stack, byId, context) {
   section.dataset.fullFirst = first;
   section.dataset.fullLatest = latest;
   section.setAttribute('aria-label', `Dossier: ${shown.name}`);
-  section.toggleAttribute('data-center-dossier', center);
-  if (framing) revealDossierFrame([p.header.querySelector('.stack-head'), cardIn(head).querySelector(':scope > .stack-head'),
+  section.toggleAttribute('data-center-dossier', center && !prepareCenter);
+  if (framing && !prepareCenter) revealDossierFrame([p.header.querySelector('.stack-head'), cardIn(head).querySelector(':scope > .stack-head'),
     p.toggle, coverSlot, p.replies]);
 }
 
@@ -2831,10 +2836,25 @@ function forgetClosedReplySources(state) {
 // Repaint existing affected folders without gathering, sorting or reconciling
 // the outer list. False asks the caller to use the ordinary arrangement owner.
 // Preflight every affected folder before making any presentation change.
-export function repaintStackReading(list, ids, messages) {
+export function repaintStackReading(list, ids, messages, { center = null, prepareCenter = null, records = null, activateCenter = null } = {}) {
   const state = states.get(list), frame = readingFrames.get(list);
   if (!state || !frame || frame.only !== state.only || frame.mode !== readingMode(state)) return false;
   const index = drawnIndexes.get(state), affected = new Set();
+  let departing = null;
+  const destination = center ?? prepareCenter;
+  if (destination) {
+    const previous = index.get(state.singleDossierRoot)?.stack, next = index.get(destination)?.stack;
+    if (!records || state.only || !previous || previous === next || next?.id !== destination || next.sourceStack ||
+        state.below.has(destination) || state.coordination.has(destination) ||
+        state.stacks.some(stack => stack.id !== destination && stack.dossier === destination) ||
+        [state.apart, state.filled, state.waitingMembers].some(group =>
+          [...group].some(id => messages.get(id)?.stack_position?.root_id === destination))) return false;
+    const members = new Set([next.head.id, ...next.replies.map(item => item.id)]);
+    const currentRoots = dossiersOf([...records.values()]);
+    for (const [id, root] of currentRoots) if (root === destination && !members.has(id)) return false;
+    departing = state.sections.get(previous.id);
+    if (!departing?.hasAttribute('data-center-dossier')) return false;
+  }
   for (const id of ids) {
     const found = index.get(id);
     if (found) affected.add(found.stack);
@@ -2844,6 +2864,14 @@ export function repaintStackReading(list, ids, messages) {
   for (const stack of affected) {
     const section = state.sections.get(stack.id);
     if (!section?.isConnected || section.parentElement !== list || frame.levels.get(stack.id) !== levelOf(state, stack.id)) return false;
+    if (prepareCenter) {
+      const { cover, coverHistory, keepOpening } = parts.get(section);
+      const runs = state.openRuns.get(stack.id);
+      if (keepOpening || section.dataset.unframed === 'true' ||
+          state.recordOpen.has(stack.id) || state.coverChangesOpen.has(stack.id) || coverHistory || state.renaming === stack.id ||
+          state.earlier.has(stack.id) || runs?.loadingEarlier || state.exchangeViews.get(stack.id) ||
+          cover?.isConnected && !section.contains(cover) || [...state.scrolled.keys()].some(box => section.contains(box))) return false;
+    }
     const members = [stack.head, ...stack.replies].map(item => messages.get(item.id));
     const source = stack.sourceStack, references = [...new Set([stack.dossier,
       ...(source ? [source.head.id, ...source.replies.map(item => item.id)] : [])])];
@@ -2854,47 +2882,82 @@ export function repaintStackReading(list, ids, messages) {
       const entry = frame.entries.get(item.id);
       if (!entry?.isConnected || entry.closest('.reply-stack') !== section ||
           hasCardWriting(entry) !== state.writing.has(item.id)) return false;
+      if (prepareCenter && (state.writing.has(item.id) || state.on?.writingSource?.(item.id) ||
+          Object.hasOwn(entry.dataset, 'windowReference') || Object.hasOwn(entry.dataset, 'exchangePlaceholder'))) return false;
       byId.set(item.id, entry);
     }
     ready.push({ before: stack, stack: { ...stack, head: members[0], replies: members.slice(1),
       ...(source ? { sourceStack: { ...source, head: messages.get(source.head.id), replies: source.replies.map(item => messages.get(item.id)) } } : {}) }, section, byId });
   }
   const { keep = () => false, unread = () => false, nameOf = id => id, colorOf = () => null, doc = list.ownerDocument } = frame.options;
-  forgetClosedReplySources(state);
-  const active = list.contains(doc.activeElement) ? doc.activeElement : null, moved = [];
+  // Layout preparation reuses the connected cards but does not keep reading,
+  // folding or grouping changes before the destination actually opens.
+  const paintState = prepareCenter ? { ...state,
+    on: { ...state.on, exchangeEntry: undefined, coverSlot: undefined },
+    held: new Map(state.held), openRuns: new Map(), exchangeViews: new Map(state.exchangeViews),
+    recordOpen: new Set(state.recordOpen), unreadKept: new Set(state.unreadKept), kept: new Set(state.kept),
+    peeked: new Set(state.peeked), earlierRows: new Set(state.earlierRows), contextRows: new Set(state.contextRows),
+    recordRows: new Set(state.recordRows), folded: new Set(state.folded),
+  } : state;
+  if (prepareCenter) {
+    const runs = state.openRuns.get(prepareCenter);
+    if (runs) paintState.openRuns.set(prepareCenter, { ...runs, kept: new Set(runs.kept),
+      opened: new Set(runs.opened), shown: new Set(runs.shown) });
+    drawnIndexes.set(paintState, index);
+  } else forgetClosedReplySources(state);
+  const focused = doc.activeElement;
+  const active = list.contains(focused) && !departing?.contains(focused) ? focused : null, moved = [];
   const restoreFocus = keepArrangementFocus(doc, active);
   try {
+  if (center) {
+    state.singleDossierRoot = center;
+    // The following full arrangement will capture the new presentation.
+    readingFrames.delete(list);
+  }
   for (const { before, stack, section, byId } of ready) {
-    state.stacks[state.stacks.indexOf(before)] = stack;
+    if (!prepareCenter) state.stacks[state.stacks.indexOf(before)] = stack;
     for (const item of [stack.head, ...stack.replies]) {
-      index.set(item.id, { stack, item });
-      state.earlierRows.delete(item.id); state.contextRows.delete(item.id); state.recordRows.delete(item.id);
-      if (!state.writing.has(item.id) && rowFolded(item, { peeked: each => state.peeked.has(each.id) })) state.folded.add(item.id);
-      else state.folded.delete(item.id);
+      if (!prepareCenter) index.set(item.id, { stack, item });
+      paintState.earlierRows.delete(item.id); paintState.contextRows.delete(item.id); paintState.recordRows.delete(item.id);
+      if (!paintState.writing.has(item.id) && rowFolded(item, { peeked: each => paintState.peeked.has(each.id) })) paintState.folded.add(item.id);
+      else paintState.folded.delete(item.id);
     }
-    paintStack(section, stack, byId, { state, messages, keep, unread, nameOf, colorOf, doc, moved });
+    paintStack(section, stack, byId, { state: paintState, messages, keep, unread, nameOf, colorOf, doc, moved, prepareCenter });
     const heads = stack.replies.length && !state.only;
     for (const [id, entry] of byId) {
       if (Object.hasOwn(entry.dataset, 'exchangePlaceholder')) continue;
       const item = messages.get(id);
       if (!heads || id !== stack.id) unhead(entry);
-      paintFolded(entry, item, state.folded.has(id), { nameOf, doc, context: state.contextRows.has(id), record: state.recordRows.has(id) });
-      paintEarlier(entry, item, state.earlierRows.has(id), { nameOf, doc });
+      paintFolded(entry, item, paintState.folded.has(id), { nameOf, doc, context: paintState.contextRows.has(id), record: paintState.recordRows.has(id) });
+      paintEarlier(entry, item, paintState.earlierRows.has(id), { nameOf, doc });
       placeReplyMarker(entry);
       paintFoldHeader(entry, doc);
     }
+    if (!destination) paintFoldedNames(list, messages, state, [section]);
+  }
+  if (center) {
+    // Keep the departing layout in place while preparing the hidden
+    // destination, then switch visibility in one write phase.
+    departing.hidden = true;
+    departing.removeAttribute('data-center-dossier');
+    const section = state.sections.get(center);
+    section.hidden = false;
+    activateCenter?.(section);
     paintFoldedNames(list, messages, state, [section]);
   }
-  if (!ready.length) return true;
-  const coordinationNews = state.stacks.some(stack => state.coordination.has(stack.id) && [stack.head, ...stack.replies].some(unread));
-  state.on?.coordinationCount?.(state.coordination.size, coordinationNews);
-  if (ready.some(({ stack }) => state.below.has(stack.id))) state.on?.archived?.(archiveRows(state));
+  if (!ready.length || prepareCenter) return true;
+  if (!center) {
+    const coordinationNews = state.stacks.some(stack => state.coordination.has(stack.id) && [stack.head, ...stack.replies].some(unread));
+    state.on?.coordinationCount?.(state.coordination.size, coordinationNews);
+    if (ready.some(({ stack }) => state.below.has(stack.id))) state.on?.archived?.(archiveRows(state));
+  }
+  const activeSection = center && state.sections.get(center);
   for (const [box, position] of state.scrolled) {
     if (!list.contains(box)) { state.scrolled.delete(box); continue; }
-    if (!moved.some(node => node.contains(box))) continue;
+    if (!activeSection?.contains(box) && !moved.some(node => node.contains(box))) continue;
     box.scrollLeft = position.left; box.scrollTop = position.top; state.scrolled.delete(box);
   }
-  state.on?.arranged?.();
+  state.on?.arranged?.(center ? state.sections.get(center) : null);
   return true;
   } finally { restoreFocus(); }
 }

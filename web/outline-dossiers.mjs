@@ -1,7 +1,7 @@
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
 import { dossierPreview } from './message-preview.mjs';
-import { routeHref, paintUnread, landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
+import { routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
@@ -213,7 +213,7 @@ export class OutlineDossiers {
     });
   }
   parents() {
-    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id], a[data-star-topic-id]')].filter(el =>
+    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id], [data-star-topic-id]')].filter(el =>
       (el.getClientRects().length && !el.closest('[inert]')) ||
       (this.saved?.has(starTopicId(el)) && !el.closest('[hidden], details:not([open])')));
     return [...new Map(parents.map(parent => [starTopicId(parent), parent])).values()];
@@ -263,7 +263,7 @@ export class OutlineDossiers {
   place({ parent, box }) {
     // TopicRail can redraw the rows. Keep each known child immediately after
     // its parent, with Notebook pages after the dossier rows.
-    const anchor = parent.dataset.starTopicId ? parent.parentElement : parent;
+    const anchor = parent;
     const after = this.pageStars && anchor.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')
       ? anchor.nextElementSibling : anchor;
     if (after.nextElementSibling !== box) {
@@ -484,7 +484,7 @@ export class OutlineDossiers {
           } else if (!plain(event)) return;
           event.preventDefault();
           const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;
-          if (this.pageStars || target !== link.pageTarget) return this.outline.open(target, link.title);
+          if (this.pageStars || target !== link.pageTarget) return this.outline.open(target, link.starTitle);
           const handles = this.outline.handles, epoch = this.epoch;
           // The shell may hold a navigation while it changes runs. Only
           // this run’s still-current outline row can authorize a local landing.
@@ -492,11 +492,12 @@ export class OutlineDossiers {
             link.isConnected && target === link.pageTarget && !state.stale && !state.busy && !state.error;
           // Cross-topic navigation clones the route. Keep this local check out of the cloned route.
           const landing = useDrawn() ? Object.defineProperty({ ...target }, 'drawnStarredDossier', { value: useDrawn }) : target;
-          this.outline.open(landing, link.title);
+          this.outline.open(landing, link.starTitle);
         };
         state.links.set(id, link);
       }
       link.pageTarget=target;
+      link.starTitle = title;
       if(this.pageStars)link.notebookScope=star.owner_scope??{kind:'topic',id:state.id};
       let words = link.querySelector('.ol-dossier-words');
       if (!words) {
@@ -511,7 +512,7 @@ export class OutlineDossiers {
         if (badge) {
           counted = `, ${item.unread} unread`;
           if (item.oldest_unread?.id) {
-            badge.dataset.lands = 'unread'; badge.title = UNREAD_TIP;
+            badge.dataset.lands = 'unread';
             link.unreadTarget = {...target, message:item.oldest_unread.id, land:true};
             counted += '. Return shows the oldest unread message';
           }
@@ -519,7 +520,7 @@ export class OutlineDossiers {
       }
       words.classList.toggle('retracted-words', item?.removal?.kind === 'retracted');
       paintRemoval(link, item, doc);
-      link.title = title; link.setAttribute('aria-label', (this.pageStars?'Starred page: ':'Starred dossier: ') + title + counted);
+      link.setAttribute('aria-label', (this.pageStars?'Starred page: ':'Starred dossier: ') + title + counted);
       link.href = routeHref(target);
       alive.add(id); nodes.push(link);
     }
