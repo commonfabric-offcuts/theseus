@@ -66,7 +66,7 @@ class TeamInlineSetupCase(ReaderCase):
     def test_runtime_changes_require_the_seat_owner_and_the_read_revision(self):
         seat = self.ready_seat()
         target = {"workspace_id": "w1", "seat_request_id": seat["id"]}
-        desired = {"model": "gpt-6.1-terra", "reasoning_effort": "high"}
+        desired = {"model": "gpt-6.3-astra", "reasoning_effort": "high"}
         kind = "workspace.hosted_seat_runtime_set"
         expected = {"seat_revision": seat["version"]}
         for reader in ("agent-a", "outsider"):
@@ -77,6 +77,7 @@ class TeamInlineSetupCase(ReaderCase):
         result = self.committed(self.command(kind, desired, target, expected))["seat"]
         self.assertEqual({key: result[key] for key in desired}, desired)
         changed = self.setup_view(agent=seat["agent_id"])["runtime"]
+        self.assertEqual(changed["models"], ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.3-astra"])
         self.assertEqual({key: changed[key] for key in desired}, desired)
         self.assertEqual(changed["seat_revision"], seat["version"] + 1)
         self.assertTrue(changed["may_edit"])
@@ -86,6 +87,15 @@ class TeamInlineSetupCase(ReaderCase):
         with closing(_connect(self.path)[0]) as db:
             self.assertEqual(self.store._seat_turn_runtime(db, seat["agent_id"]), desired)
             self.assertEqual(self.store._seat_turn_runtime(db, "agent-a"), {})
+
+    def test_new_seat_rejects_an_unknown_model(self):
+        target = {"workspace_id": "w1"}
+        version = self.store.view("owner", "workspace", target)["workspace"]["version"]
+        reply = self.command("workspace.hosted_seat_add", {
+            "name": "Invalid model seat", "role": "Read the work.", "model": "fixture-unsupported",
+        }, target, {"workspace_revision": version})
+        self.rejected(reply, "INVALID_ARGUMENT")
+        self.assertEqual(self.sql("SELECT count(*) FROM hosted_seats"), [(0,)])
 
     def test_runtime_permissions_follow_the_seats_origin(self):
         seat = self.ready_seat()

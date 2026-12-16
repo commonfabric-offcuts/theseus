@@ -1,6 +1,7 @@
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
+import { afterPaint } from './after-paint.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
@@ -24,7 +25,7 @@ import { railDensity } from './rail-density.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { CardReplies } from './card-replies.mjs';
 import { CoverAsks } from './cover-ask.mjs';
-import { holdsWriting, noWriting, WRITING_FIELDS } from './editor.mjs';
+import { holdsWriting, noWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { same } from './cleanup.mjs';
 import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-target.mjs';
 import { MentionNotices } from './mention-notices.mjs';
@@ -49,6 +50,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { caughtUpDossierPage, oneDossierQueueFor, OneDossierWorkflow } from './one-dossier-workflow.mjs';
 import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
@@ -179,7 +181,7 @@ import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
-import { headerClick, refreshFoldCue, dossierHandle } from './reply-stacks.mjs';
+import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -1178,6 +1180,11 @@ function placeSubmittedWriting(editor, item) {
     } else if (regroup() || writingPlace?.item === item && !drawnSubmitted(id)) {
       keepListAnchor(() => stackFeed?.arrange());
     }
+    const openInCenter = dossierSends.get(item)?.openCenter;
+    if (openInCenter && current() && views.messages.has(id)) {
+      dossierSends.delete(item);
+      await openInCenter(id, current);
+    }
     if (current()) {
       if (stackFeed?.state.sentRows.size && messageEntries.get(id)?.isConnected)
         keepListAnchor(() => stackFeed.replaceDossierReceipt(id), null, { incoming: true });
@@ -1185,7 +1192,7 @@ function placeSubmittedWriting(editor, item) {
       if (drawnSubmitted(id)) {
         const fold = dossierSends.get(item);
         dossierSends.delete(item);
-        fold?.(id, current);
+        if (typeof fold === 'function') fold(id, current);
         timingCall(timing, 'endpoint', 'send_canonical_dom');
         return true;
       }
@@ -1674,7 +1681,11 @@ function takeNeighbors(presentation, core) {
 // Everything placed by what the page shows is placed again each time the
 // stacks are drawn (More opened or closed, Only new, an act, another device):
 // the Reader's ↑ and ↓, the New line and Earlier messages.
-function stacksRedrawn() {
+function stacksRedrawn(center = null) {
+  if (center) {
+    paintDossierEnds(center);
+    return;
+  }
   messageWindows?.sync();
   if (topic?.kind === 'topic' && !readingStopped) {
     const rows = new Set($('messages').querySelectorAll('[data-dossier-ask]'));
@@ -1695,19 +1706,7 @@ function stacksRedrawn() {
   if ($('reader').open && presentation?.core && registry.isSourceCurrent(presentation)) takeNeighbors(presentation, presentation.core);
   if (views) placeLine();
   if (views?.windowOptions) paintWindowGaps();
-  if (cardScroll) {
-    const feed = $('messages'), state = stackState(feed), full = new Map();
-    const messages = feedMessages();
-    if (!feed.hidden) for (const section of state.sections.values()) {
-      if (section.hidden || !section.isConnected) continue;
-      for (const id of [section.dataset.fullFirst, section.dataset.fullLatest]) {
-        if (!id || messageWindows?.isMoved(id) || state.folded.has(id) || state.earlierRows.has(id) || !drawn(feed, id)) continue;
-        const item = messages.get(id), entry = messageEntries.get(id);
-        if (entry && item && !item.acts?.folded) full.set(cardIn(entry), item);
-      }
-    }
-    cardScroll.dossierEnds(full);
-  }
+  paintDossierEnds();
   if (openDossiers) {
     const feed = $('messages'), state = stackState(feed), sections = new Map();
     for (const stack of state.stacks) {
@@ -1716,6 +1715,20 @@ function stacksRedrawn() {
     }
     openDossiers.observeSections(sections);
   }
+}
+function paintDossierEnds(center = null) {
+  if (!cardScroll) return;
+  const feed = $('messages'), state = stackState(feed), full = new Map();
+  const messages = feedMessages();
+  if (!feed.hidden) for (const section of center ? [center] : state.sections.values()) {
+    if (section.hidden || preparedDossierOf(section) || !section.isConnected) continue;
+    for (const id of [section.dataset.fullFirst, section.dataset.fullLatest]) {
+      if (!id || messageWindows?.isMoved(id) || state.folded.has(id) || state.earlierRows.has(id) || !drawn(feed, id)) continue;
+      const item = messages.get(id), entry = messageEntries.get(id);
+      if (entry && item && !item.acts?.folded) full.set(cardIn(entry), item);
+    }
+  }
+  cardScroll.dossierEnds(full);
 }
 // A Notebook page shown in the Reader is read once the person can see it, as
 // a message is (noteRead): in a visible, focused page. One shown in the
@@ -2294,14 +2307,24 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
 // More keeps its existing landing rule. A card no longer drawn hands the hold
 // to the next card below it. roomy gives back the room holdRoom kept.
 let roomy = null, anchorDepth = 0, anchorWatch = null, anchorActing = false, listActAnchor = null, anchorHold = null;
-let savedDossierHold = null, listEndHold = null, readingGesture = 0, heldReadingCard = null;
+let savedDossierHold = null, listEndHold = null, readingGesture = 0, dossierIntent = 0, heldReadingCard = null;
 let scrollIntent = null;
 const newAbove = new Set();
 let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
 // Reads/settlement have no gesture, so keep the acted identity until then.
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
-  document.addEventListener(kind, () => { clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart'); readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++; }, { capture: true, passive: true });
+  document.addEventListener(kind, event => {
+    clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart');
+    readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++;
+    if (kind !== 'wheel') {
+      if (!(kind === 'keydown' && event.repeat && event.metaKey && event.key === 'ArrowRight')) dossierIntent++;
+    } else if (!event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      // A vertical wheel can move the reading place even while the
+      // preceding swipe's horizontal momentum is still being consumed.
+      queueMicrotask(() => { if (!event.defaultPrevented) dossierIntent++; });
+    }
+  }, { capture: true, passive: true });
 }
 document.addEventListener('beforeinput', () => clearWritingPlace(), true);
 function actedListCard(mark) {
@@ -2678,23 +2701,28 @@ function paintNewAbove() {
     if (trashed?.has(id) || !entry?.isConnected || entry.dataset.id !== id || !item || item.id !== id || item.removal ||
         item.topic_id !== topic?.id || item.author_id === bootstrap.actor) newAbove.delete(id);
   }
-  if (!newAboveButton && newAbove.size) {
+  const count = newAboveCount();
+  if (!newAboveButton && count) {
     newAboveButton = button('New above ↑', () => jumpToNewAbove(list));
     newAboveButton.className = 'new-above';
     newAboveButton.setAttribute('aria-label', 'Read new messages above');
     $('main').append(newAboveButton);
   }
   if (newAboveButton) {
-    const count = newAbove.size;
-    paintNewAboveLabel();
+    paintNewAboveLabel(count);
     const hidden = !count || list.hidden || retired || topicUnavailable || authorityReviewPending();
     if (newAboveButton.hidden !== hidden) newAboveButton.hidden = hidden;
     const left = `${Math.round(list.getBoundingClientRect().left)}px`;
     if (newAboveButton.style.left !== left) newAboveButton.style.left = left;
   }
 }
-function paintNewAboveLabel() {
-  const count = newAbove.size;
+function newAboveCount() {
+  let count = 0;
+  for (const id of newAbove) if (currentNewAbove(messageEntries.get(id))) count++;
+  return count;
+}
+
+function paintNewAboveLabel(count = newAboveCount()) {
   const docked = newAboveButton.dataset?.arrivalDock !== undefined;
   const destination = docked && topicAgents ? ' in Feed' : '';
   const words = docked ? `↑ ${count} new${destination}` : `New above · ${count} ↑`;
@@ -2706,6 +2734,7 @@ function paintNewAboveLabel() {
 function currentNewAbove(entry) {
   const id = entry?.dataset.id, message = views.messages.get(id);
   return entry?.isConnected && newAbove.has(id) && message && !message.removal &&
+    (!preparedDossierOf(entry) || messageWindows?.isMoved(id)) &&
     message.topic_id === topic?.id && messageEntries.get(id) === entry;
 }
 
@@ -2898,7 +2927,7 @@ function nextNewArrival(list) {
   const countsForReader = id => !human || visitNew?.has(id);
   const windows = !onAgents && messageWindows?.hasWindows ? messageWindows : null;
   let below, visible, above;
-  let count = 0, inWindow = false;
+  let count = 0, inWindow = false, preparedBelow = 0;
   let first;
   const rememberFirst = (arrival, direction, upper = false) => {
     if (windows && (!first || arrivalEarlier(arrival, first.arrival, true))) first = { arrival, direction, upper };
@@ -2911,8 +2940,9 @@ function nextNewArrival(list) {
       newBelow.delete(id);
       continue;
     }
-    if (onAgents && newAbove.has(id)) continue;
     const moved = windows?.isMoved(id);
+    if (preparedDossierOf(entry) && !moved) { preparedBelow++; continue; }
+    if (onAgents && newAbove.has(id)) continue;
     if (moved) inWindow = true;
     count++;
     const arrival = arrivalPosition(id, item, entry, !onAgents), { box } = arrival;
@@ -2931,7 +2961,8 @@ function nextNewArrival(list) {
   if (above || inWindow || windowAbove || $('main').hasAttribute('data-arrivals-merged')) {
     for (const id of newAbove) {
       const entry = messageEntries.get(id), item = views.messages.get(id);
-      if (!entry?.isConnected || !item || item.topic_id !== topic.id || item.removal || !countsForReader(id)) continue;
+      if (!entry?.isConnected || !item || item.topic_id !== topic.id || item.removal || !countsForReader(id) ||
+          preparedDossierOf(entry) && !windows?.isMoved(id)) continue;
       merged = true;
       if (!newBelow.has(id)) combined++;
       const arrival = arrivalPosition(id, item, entry);
@@ -2944,9 +2975,9 @@ function nextNewArrival(list) {
   }
   if (inWindow || windowAbove) {
     // Each window card keeps its reading position in the feed by its reference.
-    return { ...first, count: newBelow.size + combined, merged };
+    return { ...first, count: newBelow.size - preparedBelow + combined, merged };
   }
-  return { arrival: above, direction: 'above', count: newBelow.size + combined, merged, upper };
+  return { arrival: above, direction: 'above', count: newBelow.size - preparedBelow + combined, merged, upper };
 }
 
 function setNewArrivalRoom(room) {
@@ -3009,7 +3040,8 @@ function jumpToNewArrival(list) {
   };
   const currentCard = card => {
     const present = messageEntries.get(id);
-    return current() && present?.isConnected && cardIn(present) === card;
+    return current() && present?.isConnected && cardIn(present) === card &&
+      (!preparedDossierOf(present) || messageWindows?.isMoved(id));
   };
   if (messageWindows?.isMoved(id)) {
     if (focusWindowArrival(id, currentCard)) clearArrival();
@@ -3428,7 +3460,7 @@ function watchListAnchor() {
       if (roomy) roomy.scrollY = window.scrollY;
     },
   });
-  let observedFrame = 0, feedHoldRest = null;
+  let observedFrame = 0, feedHoldRest = null, cancelCenterSettle = null;
   const settleFeedHolds = () => {
     feedHoldRest = null;
     if (!canJumpNew(list)) return;
@@ -3446,6 +3478,17 @@ function watchListAnchor() {
   };
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
+    if (stackFeed?.centerFramePending) {
+      // The center has already landed at its reading anchor. Let it draw
+      // before checking the whole feed's arrivals and writing room again.
+      if (!cancelCenterSettle) {
+        cancelCenterSettle = afterPaint(window, () => () => {
+          cancelCenterSettle = null;
+          if (anchorWatch?.interaction === interaction) settle();
+        });
+      }
+      return;
+    }
     // A deliberate action or a visible Feed can already have settled this layout.
     if (observedFrame) {
       cancelAnimationFrame(observedFrame);
@@ -3505,6 +3548,7 @@ function watchListAnchor() {
     }
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
+    if (stackFeed?.centerFramePending) { settle(); return; }
     rememberListAnchor();
     trimWritingRooms();
     paintNewBelow();
@@ -3547,6 +3591,8 @@ function watchListAnchor() {
     }
     roomy?.(); roomy = null;
     interaction.stop(); stopFlowSizes(); mutations.disconnect(); sizes.disconnect();
+    cancelCenterSettle?.();
+    cancelCenterSettle = null;
     if (actionFrame) cancelAnimationFrame(actionFrame);
     if (observedFrame) cancelAnimationFrame(observedFrame);
     if (feedHoldRest !== null) window.clearTimeout(feedHoldRest);
@@ -4759,6 +4805,185 @@ function paintDossierSourceStatus() {
   }
   for (const line of stale) line.remove();
 }
+function registerOneDossierWorkflow(view) {
+  const feed = feedOf(), owner = registry, composer = inline, replies = cardReplies, topicId = topic.id;
+  const target = () => !retired && registry === owner && topic?.id === topicId &&
+    !owner.disposed && !topicUnavailable && !authorityReviewPending();
+  const pendingClears = new Map();
+  const clearNew = async (root, through) => {
+    if (!target()) return null;
+    const { authority_id, authority_epoch } = owner.runtime.current;
+    const authority = { authority_id, authority_epoch };
+    const key = JSON.stringify([root, through, authority]);
+    let envelope = pendingClears.get(key);
+    if (!envelope) {
+      envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+        kind: 'stack.clear_new', target: { message_id: root }, expected: { authority },
+        args: { through_message_id: through } };
+      pendingClears.set(key, envelope);
+    }
+    const receipt = await api.command(envelope);
+    if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) pendingClears.delete(key);
+    if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
+        receipt.result?.topic_id !== topicId || receipt.result?.message_id !== root)
+      throw Error(receipt?.error?.message || 'Putting this dossier away was not confirmed. Try again.');
+    afterPaint(window, () => {
+      if (!target()) return;
+      return () => {
+        if (!target()) return;
+        attention?.refresh();
+        openDossiers?.invalidate();
+        freshness?.request();
+      };
+    });
+    return receipt.result.cleared_new?.through;
+  };
+
+  let replyRoot = null, replyOpening = null, caught, caughtKey, dockDrafts = false;
+  function syncReply(root, title) {
+    if (root === replyRoot) return;
+    const previous = replyRoot, opening = replyOpening = {};
+    replyRoot = root;
+    const afterFirstPaint = Boolean(previous && root);
+    if (previous) {
+      const presentation = owner.cards.get(previous), previousReply = replies.surface(presentation);
+      if (previousReply?.root.closest('#inline-center-dossier-reply')) {
+        const previousOpening = previousReply.opening;
+        const close = () => {
+          if (target() && owner.cards.get(previous) === presentation &&
+              replies.surface(presentation) === previousReply && previousReply.opening === previousOpening)
+            void replies.close(previous, { focus: false, releaseHost: true }).catch(status);
+        };
+        if (afterFirstPaint) afterPaint(window, () => close);
+        else close();
+      }
+    }
+    async function show(host) {
+      if (!opening.mount) {
+        opening.mount = document.createElement('div');
+        host.replaceChildren(opening.mount);
+      }
+      if (opening.loading) return;
+      const current = () => target() && view.root === root && replyOpening === opening && opening.mount.isConnected;
+      const open = () => replies.open(root, opening.mount, { focus: false, inlineHost: true, keepOpen: true });
+      opening.loading = true;
+      let resting = false;
+      try {
+        let p = await open();
+        // Returning to a dossier before its previous pending editor finished
+        // can share that read. Its original mount has already been replaced.
+        if (!p && current()) p = await open();
+        if (!p || !current()) return;
+        const reply = replies.surface(p), field = reply?.field;
+        if (!field) return;
+        resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
+        field.placeholder = `Reply in ${title}…`;
+        field.setAttribute('aria-label', field.placeholder);
+        if (opening.focus === document.activeElement && !host.hidden) field.focus({ preventScroll: true });
+      } catch (error) {
+        if (current()) status(error);
+      } finally {
+        opening.loading = false;
+        if (current()) composer.dossierReplyReady(resting);
+      }
+    }
+    composer.setDossierReply(root && {
+      root, show,
+      focusWhenReady() { opening.focus = document.activeElement; },
+    }, { afterFirstPaint });
+  }
+
+  const workflow = new OneDossierWorkflow({
+    view, topic: topicId, queue: oneDossierQueueFor(document, bootstrap), clearNew,
+    prepareLayout: root => {
+      if (root && !target()) return;
+      if (root && (newAbove.size || newBelow.size) && [...newAbove, ...newBelow.keys()].some(id =>
+        messageEntries.get(id)?.closest('.reply-stack')?.dataset.dossier === root)) return;
+      if (root && menu?.lit?.closest('.reply-stack')?.dataset.dossier === root) menu.light(null);
+      feed.prepareDossierLayout(root);
+    },
+    preloaded: root => {
+      const place = view.positions.get(root);
+      return views.messages.has(root) && views.dossierPaging.replies.has(root) &&
+        (!place?.id || views.messages.has(place.id));
+    },
+    sameInteraction: () => {
+      const gesture = dossierIntent, serial = landingSerial;
+      return () => target() && dossierIntent === gesture && landingSerial === serial;
+    },
+    archive: root => target() && feed.archiveSingleDossier(root),
+    undo: (restore, ready) => feed.remember(() => {
+      if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
+    }, { kind: 'put-dossier-away', ready }),
+    leaving: (root, departure) => {
+      const node = view.flightTarget(root);
+      if (node) feed.archiveShelf()?.fly(departure, root, node, null,
+        { dock: () => target() && view.enabled && view.flightTarget(root) === node, viewport: true });
+    },
+    arrived: departure => {
+      const section = view.section();
+      if (!section) return;
+      if (departure && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        section.animate?.([{ opacity: .55 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+      // Focusing during the switch can lay out the old dossier before the
+      // preloaded one paints. Leave any subsequent navigation or typing alone.
+      const root = view.root, gesture = dossierIntent, serial = landingSerial;
+      const still = () => target() && view.enabled && view.root === root &&
+        dossierIntent === gesture && landingSerial === serial && section.isConnected;
+      afterPaint(window, () => {
+        if (!still()) return;
+        const title = section.querySelector('.stack-head') ?? section;
+        const place = view.positions.get(root);
+        const entry = place?.id && messageEntries.get(place.id);
+        const stop = entry && section.contains(entry) && entry.getClientRects().length ? cardIn(entry) ?? title : title;
+        return () => {
+          if (!still() || !stop.isConnected ||
+              document.activeElement?.closest('input, textarea, select, [contenteditable]')) return;
+          title.tabIndex = -1;
+          stop.focus({ preventScroll: true });
+        };
+      });
+    },
+    onChange: choices => {
+      if (!target()) return;
+      if (view.enabled !== dockDrafts) {
+        dockDrafts = view.enabled;
+        openDossiers?.paint();
+        openDossiers?.invalidate();
+      }
+      const root = view.enabled ? view.root : null;
+      syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
+      if (!choices || root) {
+        caught?.remove();
+        caught = null;
+        return;
+      }
+      const count = view.rows().length;
+      const summary = row => [row.root_id, row.title, row.wait_counts?.questions];
+      const key = JSON.stringify([topic.title, count, choices.next && summary(choices.next), choices.passed.map(summary)]);
+      if (key === caughtKey && caught?.isConnected) return;
+      caughtKey = key;
+      const page = caughtUpDossierPage(document, {
+        title: topic.title, count, choices,
+        open: id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); },
+      });
+      if (caught?.isConnected) caught.replaceWith(page);
+      else $('messages').insertBefore(page, $('new-message-sheet'));
+      caught = page;
+    },
+    failed: status,
+  });
+  feed.installOneDossierWorkflow(workflow, (root, through) => {
+    const center = view.root, atUndo = landingSerial, gesture = readingGesture;
+    const still = () => target() && view.enabled && view.root === center && readingGesture === gesture;
+    return result => {
+      if (result.through === through && still() && landingSerial === atUndo)
+        void Promise.resolve(view.open(root, { still })).catch(status);
+    };
+  });
+  workflow.start();
+}
+
 // The page's reply stacks and what the person does to them, made with the first messages.
 async function readRecordCover(view, args) {
   const paging = views?.dossierPaging, access = listAccessEpoch, sourceViews = views;
@@ -6484,6 +6709,8 @@ async function openMessageReader(id, card) {
   return openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { fromCardReply });
 }
 async function replyInCard(id, card, timing = beginTiming('reply_open')) {
+  const center = stackFeed?.singleDossierWorkflow?.view;
+  if (center?.enabled && center.root === id) inline?.chooseKind('dossier-reply');
   const request = ++cardReplyRequest, readerRequest = opening;
   let entry = messageEntries.get(id);
   if (!card?.getClientRects?.().length) entry = stackFeed?.land(id) ?? entry;
@@ -8294,7 +8521,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
 function dossierSection(root) {
   const state = stackState($('messages'));
   const section = state.sections.get(root) ?? state.sections.get(state.stacks.find(stack => stack.dossier === root)?.id);
-  return section?.getClientRects().length ? section : null;
+  return section && !preparedDossierOf(section) && section.getClientRects().length ? section : null;
 }
 async function loadEarlierDossiers(focus = false, gap = null) {
   const paging = views?.dossierPaging;
@@ -8662,7 +8889,11 @@ function learnRailTagCount({ key, count, count_more: more }) {
   shell.tagChanged();
 }
 
-function projectOpenDossierWait(row) {
+function projectOpenDossierRow(row) {
+  const editor = registry?.cards.get(row.root_id)?.editors.reply;
+  const replyDraft = Boolean(stackFeed?.singleDossierWorkflow?.view.enabled &&
+    (row.reply_draft || editor && written(editor.draft)));
+  if (replyDraft !== Boolean(row.reply_draft)) row = { ...row, reply_draft: replyDraft };
   if (!row.waits) return row;
   const cover = stackFeed?.dossierCover(row.root_id, { alone: true })?.cover;
   const checking = (topic?.asks ?? []).filter(ask => ask.checking);
@@ -8688,9 +8919,10 @@ function projectOpenDossierWait(row) {
 
 async function readOpenDossiers(args, current, tag) {
   const topicId = topic.id;
+  const workflow = stackFeed?.singleDossierWorkflow?.view.enabled ? { one_dossier: true } : {};
   const answer = checkedView(await registry.cleanup.list(options =>
     api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
-      { topic_id: topicId, ...args, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
+      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
   if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
@@ -8698,6 +8930,8 @@ async function readOpenDossiers(args, current, tag) {
       !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
+        (row.reply_draft !== undefined && typeof row.reply_draft !== 'boolean') ||
+        (row.unread_through != null && (!Number.isSafeInteger(row.unread_through) || row.unread_through < 1)) ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
         (row.kept !== undefined && row.kept !== true) || (row.placement !== undefined &&
           (!Number.isSafeInteger(row.placement?.observed_through) || row.placement.observed_through < 1 ||
@@ -8895,6 +9129,11 @@ function dossierPlace() {
   history.scrollRestoration = 'manual';
   const remember = () => {
     if (retired || topicUnavailable || topic?.id !== topicId) return;
+    const center = stackFeed?.singleDossierWorkflow?.view;
+    if (center?.enabled && center.root === null) {
+      try { sessionStorage.removeItem(key); } catch { /* private storage can be unavailable */ }
+      return;
+    }
     const section = [...$('messages').querySelectorAll(':scope > .reply-stack')].find(inView);
     if (!section) return;
     const saved = singleDossier?.enabled ? { root: section.dataset.dossier, ...singleDossierPlace() }
@@ -9518,6 +9757,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
           paintedRetiredRevision = retiredRevision;
         }
         if (key.startsWith('yours:') && done !== false && current()) {
+          if (stackFeed?.singleDossierWorkflow?.view.enabled) openDossiers?.invalidate();
           const result = await registry.refreshSharedReply(key.slice(6), read, current);
           if (result === false) return false;
           if (result?.retired && current()) {
@@ -10136,7 +10376,7 @@ async function initialize() {
   } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
-    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
+    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
@@ -10433,11 +10673,15 @@ async function initialize() {
       presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, timing: beginTiming('send'),
     }),
     pending: (_p, _editor, item) => {
-      if (!pendingSendCard(item.id)?.getClientRects().length) return false;
+      const single = stackFeed?.singleDossierWorkflow?.view;
+      if (!single?.enabled && !pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic') {
         const gesture = readingGesture;
-        dossierSends.set(item, (id, current) => {
-          if (!current() || readingGesture !== gesture) return;
+        const still = current => current() && readingGesture === gesture;
+        if (single?.enabled) dossierSends.set(item, { openCenter: (id, current) =>
+          single.enabled && still(current) && single.open(id, { restore: false, still: () => still(current) }) });
+        else dossierSends.set(item, (id, current) => {
+          if (!still(current)) return;
           const entry = messageEntries.get(id);
           if (!entry || !$('messages').contains(entry)) return;
           revealLanding(cardIn(entry));
@@ -10603,6 +10847,7 @@ async function initialize() {
       if (id && messageWindows?.isMoved(id)) messageWindows.sync();
       forYouWindow?.replyChanged(id);
       const feed = stackFeed;
+      if (feed?.singleDossierWorkflow?.view.enabled) openDossiers?.syncDossierRow(id);
       // The Fold action arranges immediately after keeping its draft. Other
       // composer closes reapply the saved fold before the next paint.
       if (feed?.state.writing.has(id)) requestAnimationFrame(() => {
@@ -10754,7 +10999,7 @@ async function initialize() {
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
-      dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierWindow(root); },
+      dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierRow(root); },
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       markDossierDone: (id, target) => current() && stackFeed?.markDone(stackFeed.stackFor(id),
         { focus: false, focusId: id, focusNode: target }),

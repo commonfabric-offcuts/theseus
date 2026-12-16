@@ -19,7 +19,7 @@ class RunningSeatHost(fixture.HostCase):
         command = ['/usr/bin/python3', '-I', str(fixture.ROOT / 'bin/aim-next-runner'), 'host-provision',
             '--profile', str(self.lead_profile), '--runner-id', 'host-fixture', '--actor-profile', str(profile or self.agent_profile),
             '--codex-executable', str(self.codex), '--codex-home', str(self.home), '--cli', str(self.cli), '--cwd', str(self.work),
-            '--config', str(config or self.config), '--permission-mode', 'full', '--model', 'gpt-6.1-sol',
+            '--config', str(config or self.config), '--permission-mode', 'full', '--model', 'gpt-6.2-sol',
             '--reasoning-effort', 'xhigh', '--owner', 'lead']
         answer = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(answer.returncode, 0, (answer.stdout, answer.stderr))
@@ -79,7 +79,7 @@ class RunningSeatHost(fixture.HostCase):
         runner.event('settled', outcome='handed')
         original = self.turns_rows()[0]
         self.assertIsNone(original['final_status'])
-        added = self.add_seat(model='gpt-6.1-terra', reasoning_effort='medium')
+        added = self.add_seat(model='gpt-6.3-astra', reasoning_effort='medium')
         runner.event('seat_step', seat_id=added['seat_request_id'], state='ready')
         seat = self.seat(added['seat_request_id'])
         runner.event('host_turn_end', thread=seat['thread_id'], status='completed')
@@ -93,8 +93,12 @@ class RunningSeatHost(fixture.HostCase):
         self.assertTrue(replies[0][1].endswith('Hello from the isolated fixture seat.'), replies)
         starts = [row['in'] for row in self.wire() if row.get('in', {}).get('method') == 'thread/start']
         self.assertEqual(len(starts), 2, 'one operator fixture thread and exactly one newly requested thread')
-        self.assertEqual(starts[-1]['params']['model'], 'gpt-6.1-terra')
+        self.assertEqual(starts[-1]['params']['model'], 'gpt-6.3-astra')
         self.assertEqual(starts[-1]['params']['config']['model_reasoning_effort'], 'medium')
+        first_turn = next(row['in']['params'] for row in self.wire()
+                          if row.get('in', {}).get('method') == 'turn/start'
+                          and row['in']['params']['threadId'] == seat['thread_id'])
+        self.assertEqual(first_turn['model'], 'gpt-6.3-astra')
         self.assertEqual(len([row for row in self.wire() if 'spawn' in row]), 2, 'the provision fixture and one shared runner child')
         self.stop_clean(runner)
 
@@ -107,6 +111,7 @@ class RunningSeatHost(fixture.HostCase):
         first.event('seat_step', seat_id=added['seat_request_id'], state='ready')
         seat = self.seat(added['seat_request_id'])
         first.event('host_turn_end', thread=seat['thread_id'], status='completed')
+        self.assertEqual(seat['model'], 'gpt-6.2-sol')
         routes_sql = ("SELECT j.value FROM metadata m, json_each(m.value, '$.actors') j, runner_state r "
                       "WHERE m.key=? AND json_extract(m.value, '$.runner_token')=r.runner_token ORDER BY j.value")
         expected_routes = sorted([(fixture.AGENT,), ('evidence-scribe',)])
@@ -117,6 +122,9 @@ class RunningSeatHost(fixture.HostCase):
         value['mcp_servers'] = {'seat_probe': {'command': '/usr/bin/python3', 'args': ['fixture.py']}}
         route.write_text(json.dumps(value))
         second = self.runner('--seat-template', fixture.AGENT)
+        updated = self.act('workspace.hosted_seat_runtime_set', {'model': 'gpt-6.3-astra'},
+                           {'workspace_id': 'w1', 'seat_request_id': seat['id']}, {'seat_revision': seat['version']})
+        self.assertEqual(updated['seat']['model'], 'gpt-6.3-astra')
         conversation = self.store.view('lead', 'conversation', {'workspace_id': 'w1'})['conversation']
         self.act('message.post', {'body': 'Continue in the same native context.', 'addressees': ['evidence-scribe'], 'intent': 'tell'},
                  {'topic_id': conversation['topic_id']})
@@ -126,6 +134,9 @@ class RunningSeatHost(fixture.HostCase):
         resumed = [row['in']['params'] for row in self.wire() if row.get('in', {}).get('method') == 'thread/resume'
                    and row['in']['params']['threadId'] == seat['thread_id']]
         self.assertEqual(resumed[-1]['config']['mcp_servers'], value['mcp_servers'])
+        turns = [row['in']['params'] for row in self.wire() if row.get('in', {}).get('method') == 'turn/start'
+                 and row['in']['params']['threadId'] == seat['thread_id']]
+        self.assertEqual([turn['model'] for turn in turns], ['gpt-6.2-sol', 'gpt-6.3-astra'])
         self.assertEqual(len([row for row in self.wire() if row.get('in', {}).get('method') == 'thread/start']), 2)
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE author_id='evidence-scribe'"), [(2,)])
         self.assertEqual(self.sql('SELECT count(DISTINCT thread_id) FROM hosted_turns WHERE recipient_id=?', ('evidence-scribe',)), [(1,)])
