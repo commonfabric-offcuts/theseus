@@ -22,7 +22,7 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
   try {
     answer = checkedView(await api.view('topic_opening', { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) }, options), bootstrap.instance_id);
   } catch (error) {
-    // An earlier server, unsupported topic kind or full page can still open
+    // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.
     const code = error.details?.error?.code ?? error.code;
     if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
@@ -38,7 +38,7 @@ export function confirmTopicOpening(answer, bootstrap, topicId) {
     const feed = checkedView(answer.feed, bootstrap.instance_id);
     const checkpoint = scopedChangesPage(answer.topic_changes, bootstrap, { kind: 'topic', id: topicId });
     const actor = scopedChangesPage(answer.actor_changes, bootstrap, { kind: 'actor', id: bootstrap.actor });
-    if (answer.topic_id !== topicId || header.topic?.id !== topicId || header.topic.kind !== 'topic' ||
+    if (answer.topic_id !== topicId || header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||
         typeof header.topic.workspace_id !== 'string' || header.summary?.topic_id !== topicId ||
         !Array.isArray(header.participants) || feed.topic_id !== topicId ||
         !Array.isArray(feed.dossiers) || feed.dossiers.length > OPENING_DOSSIERS ||

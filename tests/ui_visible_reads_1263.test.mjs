@@ -93,6 +93,7 @@ test('526 a standalone Reader receipt also settles the count when the Record lat
   const f = fixture(0);
   f.context.topic.kind = 'topic';
   const views = new TopicViews({ instanceId: 'fixture1263', topicId: 't', reader: 'viewer', paint() {}, invalidate() {} });
+  views.dossierPaging = {};
   f.context.views = views;
   const source = { source_ref: { kind: 'message', id: 'outside' }, author: 'agent', topic_id: 't', seq: 8, revision: 2 };
   f.context.registry.current = { source };
@@ -129,6 +130,7 @@ test('526 cover sightings report only the visible revision of the linked decisio
   };
   f.context.topic.kind = 'topic';
   f.context.revisionOf = revisionOf;
+  f.context.views.dossierPaging = {};
   f.context.views.dossierReading = () => ({ reopened: [], revisions: new Map() });
   f.context.coverReadEntries.set(cover, new Set());
   f.half([cover]);

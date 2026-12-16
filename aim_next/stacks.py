@@ -1250,8 +1250,6 @@ class Stacks:
         message, topic = self._acted_message(db, actor, envelope["target"])
         args = envelope["args"]
         value = _value(kind, args)
-        if kind == "aside" and value.get("keep") and topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "A closed dossier belongs to the Dock in a topic")
         if kind == "aside" and (value.get("done") or "undo_done" in args):
             if (self._act_value(db, message["id"], "trash", actor) or {}).get("trashed"):
                 raise Refusal("REVISION_CONFLICT", "The dossier moved to Trash")
@@ -1641,7 +1639,7 @@ class Stacks:
     def _view_dossier_archive(self, db, actor, args):
         from .archive_projection import archive_page
         topic = self._topic(db, actor, args.get("topic_id"))
-        page = archive_page(db, actor, topic["id"], self.instance_id, args, keep_starred=topic["kind"] == "topic")
+        page = archive_page(db, actor, topic["id"], self.instance_id, args, keep_starred=True)
         if args.get("cursor") is None and self._actor_kind(db, actor) == "human":
             page["tag_folds"] = self._topic_tag_folds(db, actor, topic)
         return page
