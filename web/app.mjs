@@ -4795,20 +4795,19 @@ function registerOneDossierWorkflow(view) {
         openDossiers?.invalidate();
       }
       const root = view.enabled ? view.root : null;
-      const rows = view.enabled ? view.rows() : [];
-      const title = rows.find(row => row.root_id === root)?.title ?? (root && openDossiers?.titleOf(root)) ?? 'this dossier';
-      syncReply(root, title);
+      syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
       if (!choices || root) {
         caught?.remove();
         caught = null;
         return;
       }
+      const count = view.rows().length;
       const summary = row => [row.root_id, row.title, row.wait_counts?.questions];
-      const key = JSON.stringify([topic.title, rows.length, choices.next && summary(choices.next), choices.passed.map(summary)]);
+      const key = JSON.stringify([topic.title, count, choices.next && summary(choices.next), choices.passed.map(summary)]);
       if (key === caughtKey && caught?.isConnected) return;
       caughtKey = key;
       const page = caughtUpDossierPage(document, {
-        title: topic.title, count: rows.length, choices,
+        title: topic.title, count, choices,
         open: id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); },
       });
       if (caught?.isConnected) caught.replaceWith(page);

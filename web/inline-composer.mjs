@@ -395,9 +395,12 @@ export class InlineComposer {
       tab.remove();
       this.kinds = this.kinds.filter(kind => kind !== 'dossier-reply');
     }
-    const width = afterFirstPaint ? this.root.offsetWidth : 0;
-    const heldHeight = width && (this.replyFootprint?.width === width
-      ? this.replyFootprint.height : this.root.offsetHeight);
+    let heldHeight = 0;
+    if (afterFirstPaint) {
+      const width = this.root.ownerDocument.defaultView.innerWidth;
+      const footprint = this.replyFootprint?.width === width ? this.replyFootprint : this.shownReplyFootprint;
+      heldHeight = footprint?.width === width ? footprint.height : this.root.offsetHeight;
+    }
     const host = this.$('center-dossier-reply');
     if (host) {
       host.hidden = true;
@@ -424,10 +427,13 @@ export class InlineComposer {
   }
   dossierReplyReady(resting) {
     this.root.style.minBlockSize = '';
-    // Seed the next reservation from an empty box. A first restored draft
-    // can hold its current height until another box is ready.
-    if (resting && this.hostedReplyField)
-      this.replyFootprint = { width: this.root.offsetWidth, height: this.root.offsetHeight };
+    // Learn the height when the editor is ready. Reusing it on put-away
+    // avoids forcing the old and new boxes through layout in the gesture.
+    if (this.hostedReplyField) {
+      const width = this.root.ownerDocument.defaultView.innerWidth;
+      this.shownReplyFootprint = { width, height: this.root.offsetHeight };
+      if (resting) this.replyFootprint = this.shownReplyFootprint;
+    }
   }
   mainField() {
     if (this.mode === 'search') return this.search.input;
