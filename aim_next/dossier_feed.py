@@ -18,7 +18,7 @@ from .outside_agents import records_for as outside_records
 from .message_edit import held_ids, mark, revision, withheld, words
 from .stacks import (
     ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred,
-    dossier_unread_for_roots, human_reader, topic_stars,
+    dossier_members, dossier_unread_for_roots, dossier_unread_rows, human_reader, topic_stars,
 )
 from .topic_preview import opening
 from .topic_reading import unread_delivery, unread_groups
@@ -31,6 +31,34 @@ OPEN_LIST_SIZE = 40
 _FRONT_PAGES = OrderedDict()
 _FRONT_PAGES_LOCK = Lock()
 _FRONT_PAGE_LIMIT = 64
+_FRONT_PAGE_ROOT_LIMIT = 2048
+NOTICE_OPENING = ("m.private_to IS NULL AND m.intent IS NOT 'ask' AND r.kind IS NULL AND "
+                  "EXISTS (SELECT 1 FROM actors a WHERE a.id=m.author_id AND a.kind='agent')")
+NOTICE_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
+
+
+def lone_notice_roots(db, actor, topic, roots, waits):
+    """Recognize lone public notices without reading their bodies or reader marks."""
+    candidates = [root for root in roots if root not in waits and not withheld(root)]
+    if not candidates:
+        return set()
+    eligible = [row[0] for row in db.execute(
+        "SELECT m.id FROM json_each(:roots) AS wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "LEFT JOIN message_removals r ON r.message_id=m.id WHERE m.topic_id=:topic AND " + NOTICE_OPENING,
+        {"roots": json.dumps(candidates), "topic": topic})]
+    if not eligible:
+        return set()
+    alone = [row[0] for row in db.execute(
+        NOTICE_MEMBERS + " SELECT root FROM members GROUP BY root HAVING count(*)=1",
+        {"roots": json.dumps(eligible), "actor": actor})]
+    covers = current_acts(db, actor, alone, source_items=False, section_times=False) if alone else {}
+    return {root for root in alone if not (covers.get(root, {}).get("cover") or {}).get("waiting")}
+
+
+def notice_read_counts(db, actor, topic, roots, waits):
+    notices = lone_notice_roots(db, actor, topic, roots, waits)
+    unread = sum(row["id"] in notices for row in dossier_unread_rows(db, actor, topic)) if notices else 0
+    return {"notice_count": len(notices), "notice_unread": unread}
 
 
 def _front_page_key(db, binding, actor, topic):
@@ -220,7 +248,7 @@ def addressed_open_roots(db, actor, topic, recipient):
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
-               tag=None, binding=None):
+               tag=None, binding=None, collect_open=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
     if (binding is not None and before is None and through is None and window is None
@@ -228,8 +256,10 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         cache_key = _front_page_key(db, binding, actor, topic)
     if cache_key is not None:
         cached = _get_front_page(cache_key)
-        if cached is not None:
-            open_rows, listed_rows, counts = cached
+        if cached is not None and (collect_open is None or cached[3] is not None):
+            open_rows, listed_rows, counts, open_ids = cached
+            if collect_open is not None:
+                collect_open.extend(open_ids)
             selected = []
             if limit:
                 selected = ([dict(row, kept=kept) for row, kept in listed_rows[:limit + 1]]
@@ -240,6 +270,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     context = {} if context is None else context
     selected, open_count, archived, kept_count = [], 0, 0, 0
     open_rows, listed_rows = [], []
+    open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
@@ -247,6 +278,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
+            if open_ids is not None and (collect_open is not None or len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT):
+                open_ids.append(row["id"])
         else:
             kept = topic["kind"] == "topic" and bool(keep)
             if not done and not kept:
@@ -294,7 +327,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     if kept_count:
         counts["open_dossiers"] = open_count + kept_count
     if cache_key is not None:
-        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts)))
+        roster = tuple(open_ids) if len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT else None
+        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts), roster))
     return selected, counts, gaps
 
 
@@ -415,7 +449,7 @@ def dossier_title(root, revision, name, body):
     return mark(root, revision, line)
 
 
-def _dock_openings(db, actor, workspace, ids, acts):
+def _dock_openings(db, actor, workspace, ids, acts, *, include_notices):
     candidates = [root for root in ids if not withheld(root) and not (acts.get(root, {}).get("name") or {}).get("text")]
     # Keep both title inputs inside the existing opening read. The admitted
     # rows seek attachment removals by id, and one row carries the roster
@@ -423,6 +457,7 @@ def _dock_openings(db, actor, workspace, ids, acts):
     return {row["id"]: row for row in db.execute(
         "WITH openings AS MATERIALIZED ("
         " SELECT m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
+        " CASE WHEN :include_notices AND " + NOTICE_OPENING + " THEN 1 END AS notice_author,"
         " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line,"
         " CASE WHEN r.kind IS NULL AND " + wordless_sql() +
         " AND m.id IN (SELECT value FROM json_each(:candidates)) THEN ("
@@ -442,18 +477,18 @@ def _dock_openings(db, actor, workspace, ids, acts):
         " ) END AS roster"
         " FROM openings",
         {"ids": json.dumps(ids), "actor": actor, "workspace": workspace,
-         "candidates": json.dumps(candidates), "name_bytes": NAME_BYTES + 1})}
+         "candidates": json.dumps(candidates), "name_bytes": NAME_BYTES + 1, "include_notices": include_notices})}
 
 
 def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False,
-                    newest_unread=False, stars=None):
+                    include_notices=False, newest_unread=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
     groups = json.dumps(unread_groups(db, actor, topic["id"]))
     acts = current_acts(db, actor, ids, source_items=False, section_times=False)
     human = include_archive_state and human_reader(db, actor, {})
-    first = _dock_openings(db, actor, topic["workspace_id"], ids, acts)
+    first = _dock_openings(db, actor, topic["workspace_id"], ids, acts, include_notices=include_notices)
     outside_authors = outside_records(db, (source["author_id"] for source in first.values()))
     outside_names = dict(db.execute("SELECT id,name FROM actors WHERE id IN (SELECT value FROM json_each(?))",
                                     (json.dumps(list(outside_authors)),))) if outside_authors else {}
@@ -473,11 +508,13 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         unread = newest_other = 0
         unread_through = None
         observed = row["seq"]
+        lone_notice = not hidden and source["notice_author"]
         wait_kind = wait_kinds.get(root)
         waits = wait_kind in ("questions", "to_accept")
         reader_stage = "Checking" if wait_kind == "checking" else "Waiting on you" if waits else None
         starred = stars is not None and root in stars
         for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
+            lone_notice = lone_notice and member["seq"] == row["seq"]
             signals = member["pending"] + member["marked"]
             unread += signals
             if newest_unread and signals:
@@ -535,6 +572,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             item["kept"] = True
             if aside_done.get("manual"):
                 item["done"] = True
+        elif lone_notice and not wait_kind and not (cover or {}).get("waiting"):
+            item["notice"] = {"seq": row["seq"], "aside_revision": current.get("aside_revision", 0)}
         if include_placement and not hidden:
             item["placement"] = {"observed_through": observed, "through": through, "order_key": row["rank"],
                                  "aside_revision": current.get("aside_revision", 0),
