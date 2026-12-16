@@ -159,7 +159,7 @@ export function pencilKey(event, composer) {
   if (composer.$?.('center-dossier-reply')?.contains?.(event.target)) return false;
   if (composer.$?.('conversation-feedback')?.contains?.(event.target) ||
       composer.$?.('sheet-dossier')?.contains?.(event.target)) return false;
-  if (event.target?.closest?.('.taller-field, .pencil-post-destination, .pencil-post-options')) return false;
+  if (event.target?.closest?.('.sheet-close, .taller-field, .pencil-post-destination, .pencil-post-options')) return false;
   if (event.target?.closest?.('.mention-issue button, .agent-send-receipt a[href]') ||
       composer.bar?.mentionMatches && composer.$?.('who-panel')?.contains?.(event.target)) return false;
   const noticeButton = event.target?.closest?.('button');

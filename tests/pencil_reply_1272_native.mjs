@@ -15,6 +15,9 @@ const writing = Array.from({ length: 9 }, (_, i) => `Observation ${i + 1}: a cle
 const viewports = [760, 900, 1100].map(height => ({ width: 1440, height }));
 viewports.push({ width: 390, height: 844 });
 const failures = [];
+const caret = locator => locator.evaluate(input => ({
+  focused: input === document.activeElement, start: input.selectionStart, end: input.selectionEnd, length: input.value.length,
+}));
 let browser;
 try {
   await mkdir(out, { recursive: true });
@@ -74,11 +77,8 @@ try {
       const reply = sheet.locator('#inline-center-dossier-reply .card-reply-composer');
       const field = reply.locator('textarea[id$="-writing-body"]');
       const main = sheet.locator('#inline-writing-body');
-      const atEnd = locator => locator.evaluate(input => ({
-        focused: input === document.activeElement, start: input.selectionStart, end: input.selectionEnd, length: input.value.length,
-      }));
       const checkEnd = async (locator, name) => {
-        const { focused, start, end, length } = await atEnd(locator);
+        const { focused, start, end, length } = await caret(locator);
         assert.deepEqual({ focused, start, end }, { focused: true, start: length, end: length }, name);
       };
       if (slowReply) await Promise.race([
@@ -98,14 +98,14 @@ try {
       read.resolve();
       if (leaveWhileLoading) {
         await field.waitFor({ state: 'attached' });
-        assert.deepEqual(await atEnd(main), { focused: true, start: 3, end: 3, length: 33 });
+        assert.deepEqual(await caret(main), { focused: true, start: 3, end: 3, length: 33 });
         await tab('Reply').click();
       }
       await field.waitFor();
       await field.evaluate((input, words) => {
         if (input.value !== words) throw Error('The saved Reply draft did not reopen: ' + JSON.stringify(input.value));
       }, writing);
-      const initial = await atEnd(field);
+      const initial = await caret(field);
       const send = reply.locator(':scope > .compose-head .compose-send');
       await send.waitFor();
       const geometry = await reply.evaluate(composer => {
@@ -142,7 +142,7 @@ try {
       await main.fill('A separate report');
       await page.screenshot({ path: join(out, label + '-dossier.png'), animations: 'disabled' });
       await tab('Note').click();
-      const note = await atEnd(main);
+      const note = await caret(main);
       if (!phone) {
         await tab('Dossier').click();
         await main.evaluate(input => input.setSelectionRange(2, 2));
@@ -206,8 +206,9 @@ try {
       await field.evaluate(input => input.setSelectionRange(3, 3));
       assert.equal((await arrival('The late reading arrived.')).status, 'committed');
       await page.locator('[data-center-dossier]').getByText('The late reading arrived.', { exact: true }).waitFor({ state: 'attached' });
-      assert.equal((await atEnd(field)).start, 3, 'Arrival must preserve a deliberate caret position');
-      assert.equal((await atEnd(field)).focused, true, 'Arrival must preserve focus');
+      const afterArrival = await caret(field);
+      assert.equal(afterArrival.start, 3, 'Arrival must preserve a deliberate caret position');
+      assert.equal(afterArrival.focused, true, 'Arrival must preserve focus');
 
       const sending = page.waitForResponse(response => {
         const request = response.request();
@@ -243,6 +244,81 @@ try {
       read.resolve();
       await context.close();
     }
+  }
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    const topic = 'pencil-caught-up';
+    const [created] = await control({ method: 'navigation_topics',
+      topics: [{ id: topic, title: 'An empty center after Put away', participants: [agent] }] });
+    assert.equal(created.status, 'committed', JSON.stringify(created));
+    const root = created.result.message_id;
+    const arrival = await control({ method: 'agent_message', operation_id: randomUUID(),
+      topic_id: topic, body: 'The last new reply', sender: agent, whole_topic: true, post_args: {
+        intent: 'tell', addressees: [actor], reply_to: root, reply_without_quote: 'For the last fixture dossier.',
+      } });
+    assert.equal(arrival.status, 'committed', JSON.stringify(arrival));
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(origin + '/?topic=' + topic);
+    const feed = page.locator('#messages');
+    const center = feed.locator(`[data-center-dossier][data-dossier="${root}"]`);
+    await center.getByRole('button', { name: 'Put this dossier away' }).waitFor();
+
+    const pencil = page.locator('#new-message');
+    const sheet = page.locator('#new-message-sheet[open]');
+    const tab = name => sheet.getByRole('tab', { name, exact: true });
+    const main = sheet.locator('#inline-writing-body');
+    const close = sheet.locator('#new-message-close');
+    await pencil.click();
+    await tab('Dossier').click();
+    await close.press('Enter');
+    const keyboardClosed = !await sheet.isVisible();
+    if (!keyboardClosed) await close.click();
+
+    const putAway = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+      response.request().postDataJSON()?.kind === 'stack.clear_new');
+    await center.getByRole('button', { name: 'Put this dossier away' }).click();
+    assert.equal((await (await putAway).json()).status, 'committed');
+    await feed.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
+    assert.equal(await feed.getAttribute('data-single-dossier-view'), '');
+    await pencil.click();
+    await tab('Dossier').waitFor();
+    assert.equal(await tab('Reply').count(), 0, 'Caught up supplies no Reply target');
+
+    const body = 'abcdefghijk';
+    const selectMiddle = () => main.evaluate(field => field.setSelectionRange(2, 2));
+    await main.fill(body);
+    await selectMiddle();
+    await tab('Note').click();
+    const click = await caret(main);
+    await tab('Dossier').click();
+    await selectMiddle();
+    await main.press('Alt+n');
+    const caughtUpShortcut = await caret(main);
+    await close.click();
+
+    const everyDossier = page.getByRole('button', { name: 'Every dossier in the feed' });
+    if (!await everyDossier.count()) await page.locator('.pinned-dock-button').click();
+    await everyDossier.click();
+    await page.locator('#messages:not([data-single-dossier-view])').waitFor();
+    await pencil.click();
+    await main.fill(body);
+    await selectMiddle();
+    await main.press('Alt+n');
+    const feedShortcut = await caret(main);
+    console.log('Caught up and Feed', JSON.stringify({ keyboardClosed, click, caughtUpShortcut, feedShortcut }));
+    const atEnd = { focused: true, start: body.length, end: body.length, length: body.length };
+    assert.deepEqual(click, atEnd, 'Clicking Note on Caught up puts the caret at the end');
+    assert.deepEqual(caughtUpShortcut, atEnd, 'Alt+N on Caught up puts the caret at the end');
+    assert.deepEqual(feedShortcut, { focused: true, start: 2, end: 2, length: body.length },
+      'Alt+N in ordinary Feed preserves the selection');
+    assert.equal(keyboardClosed, true, 'Enter closes the sheet on its Dossier tab');
+    console.log('Caught up and Feed passed');
+  } catch (error) {
+    console.error('Caught up and Feed', error);
+    failures.push(error);
+  } finally {
+    await context.close();
   }
   if (failures.length) throw new AggregateError(failures, 'Pencil Reply');
 } finally {

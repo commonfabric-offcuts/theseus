@@ -515,7 +515,7 @@ export class InlineComposer {
       if (resting) this.replyFootprint = this.shownReplyFootprint;
     }
   }
-  get dossierPencilOpen() { return Boolean(this.sheet?.open && this.dossierReply); }
+  get dossierPencilOpen() { return Boolean(this.sheet?.open && this.callbacks.oneDossierMode?.()); }
   get pencilOwnsTabFocus() {
     return this.dossierPencilOpen && (this.mode !== 'conversation' || !this.conversation?.result);
   }
