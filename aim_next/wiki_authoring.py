@@ -65,6 +65,7 @@ Choose a view for the facts already on a page
 page view PAGE --section Milestones --kind timeline
 page view PAGE --section Supplies --kind checklist
 page view PAGE --section Costs --kind table --rows records --column Price
+page view PAGE --section Quotes --kind chart --field Price --expected-unit "$"
 Read a section setting with page view PAGE --section SECTION. Use --expected
 REVISION to change it. Add --wiki WIKI when you want to read the rows.
 
@@ -72,7 +73,7 @@ For a Wiki that learns a subject
 
 1. Answer each opening question first and keep it current.
    Put the one-sentence answer on the first line, details below.
-   Keep that line within 160 characters. Run wiki check WIKI to check it.
+   Keep that line within 160 characters. Run wiki check PAGE on Home to check every opening answer.
 2. Use one subject per thing, such as a place, product, or rule.
    On a concept page, file each claim in Evidence with `--field Strength --value Strong`, or Moderate or Early.
 3. Use short values under the same labels. Keep explanations in the fact's words.

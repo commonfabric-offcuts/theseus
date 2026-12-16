@@ -167,8 +167,8 @@ try {
       await press(activeWarning.getByRole('button', { name: 'Manage' }));
       await activeCard.locator('dd time').waitFor();
       await press(activeCard.getByRole('button', { name: 'Cut off now', exact: true }));
-      await activeCard.getByText(/Cut off at .+\. Letting it back in needs a new key\./).waitFor();
-      assert.equal(await activeCard.getByRole('button').count(), 0);
+      await activeCard.getByText(/^Cut off at .+\./).waitFor();
+      await activeCard.getByRole('button', { name: 'Let back in…', exact: true }).waitFor();
       await activeWarning.waitFor({ state: 'hidden' });
       const status = await control({ method: 'outside_status', agent_id: agent });
       assert.equal(status.key_valid, false);
@@ -180,7 +180,7 @@ try {
       const readerName = page.locator('#reader[open] .outside-reader-author');
       await readerName.locator('.outside-tag').waitFor();
       await press(readerName);
-      await page.locator('.outside-agent-card').getByText(/Cut off at .+\. Letting it back in needs a new key\./).waitFor();
+      await page.locator('.outside-agent-card').getByText(/^Cut off at .+\./).waitFor();
       assert.deepEqual(errors, []);
       outcome.passed = true;
     } catch (error) {

@@ -37,6 +37,43 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
         participants = self.store.view("owner", "topic", {"topic_id": "t1"})["participants"]
         self.assertEqual(next(item for item in participants if item["actor_id"] == agent["id"])["outside_owner"], "Morgan's")
 
+    def test_login_is_private_case_insensitive_and_can_be_corrected_on_reissue(self):
+        first = self.committed(self.invite(tailnet_login="Morgan@Example.test"))
+        target = {"agent_id": first["agent"]["id"]}
+        private = self.store.view("owner", "outside_agent", target)
+        self.assertEqual(private["tailnet_login"], "morgan@example.test")
+        participants = self.store.view("owner", "topic", {"topic_id": "t1"})["participants"]
+        card = next(person for person in participants if person["actor_id"] == target["agent_id"])
+        self.assertNotIn("tailnet_login", card)
+        self.assertNotIn("tailnet_login", first["agent"])
+        self.assertEqual(self.store.view("agent-a", "outside_agent", target)["error"]["code"], "FORBIDDEN")
+        old_key = self.store.exchange_outside_key(first["onboarding_token"], "MoRgAn@EXAMPLE.TEST")["key"]
+        topic = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
+        args, expected = {"tailnet_login": "NEW@example.test"}, {"topic_revision": topic["version"]}
+        result = self.committed(self.command("outside_agent.reissue", args, target, expected, op="replace"))
+        self.assertEqual(self.store.view("owner", "outside_agent", target)["tailnet_login"], "new@example.test")
+        self.assertNotIn("tailnet_login", result)
+        replay = self.committed(self.command("outside_agent.reissue", args, target, expected, op="replace"))
+        self.assertNotIn("onboarding_token", replay)
+        self.assertEqual(replay["onboarding_expires_at"], result["onboarding_expires_at"])
+        with self.assertRaises(Refusal):
+            self.store.for_outside_key(old_key, "morgan@example.test")
+        with self.assertRaises(Refusal):
+            self.store.exchange_outside_key(result["onboarding_token"], "morgan@example.test")
+        self.assertEqual(self.store.exchange_outside_key(result["onboarding_token"], "NEW@Example.test")["actor_id"],
+                         target["agent_id"])
+
+    def test_lost_invite_receipt_confirms_the_same_agent_without_a_new_key(self):
+        revision = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+        args = {"name": "Morgan agent", "owner_label": "Morgan", "tailnet_login": "Morgan@example.test"}
+        target, expected = {"topic_id": "t1"}, {"topic_revision": revision}
+        first = self.committed(self.command("outside_agent.invite", args, target, expected, op="same"))
+        replay = self.committed(self.command("outside_agent.invite", args, target, expected, op="same"))
+        self.assertEqual(first["agent"], replay["agent"])
+        self.assertNotIn("onboarding_token", replay)
+        self.assertEqual(self.store.exchange_outside_key(first["onboarding_token"], "morgan@example.test")["actor_id"],
+                         first["agent"]["id"])
+
     def test_key_exchanges_once_and_revoke_keeps_the_card(self):
         result = self.committed(self.invite(tailnet_login="morgan@example.test"))
         token = result["onboarding_token"]

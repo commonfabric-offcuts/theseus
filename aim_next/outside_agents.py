@@ -101,6 +101,14 @@ def _unavailable():
     return Refusal("OUTSIDE_CREDENTIAL_REQUIRED", "This outside-agent credential is unavailable", recorded=False)
 
 
+def _tailnet_login(login):
+    """One sign-in name, compared without capitals: people type them either way."""
+    if (not isinstance(login, str) or not 0 < len(login) <= 254 or not login.isascii()
+            or any(c.isspace() for c in login)):
+        raise Refusal("INVALID_ARGUMENT", "Use one exact tailnet login")
+    return login.lower()
+
+
 class OutsideAgents:
     def _outside_agent_onboard(self, actor, envelope):
         private = {}
@@ -131,9 +139,8 @@ class OutsideAgents:
         agent = agent_id(name)
         if not agent or "outside" in name.casefold() or len(name) > NAME_MAX or not 0 < len(label) <= NAME_MAX:
             raise Refusal("INVALID_ARGUMENT", "Give the agent and its owner short names, without ‘outside’ in the agent name")
-        if login is not None and (not isinstance(login, str) or not 0 < len(login) <= 254 or not login.isascii()
-                                  or any(c.isspace() for c in login)):
-            raise Refusal("INVALID_ARGUMENT", "Use one exact tailnet login")
+        if login is not None:
+            login = _tailnet_login(login)
         if db.execute("SELECT 1 FROM actors WHERE id=? OR actor_name_key(name)=? LIMIT 1",
                       (agent, name_key(name))).fetchone():
             raise Refusal("ACTOR_EXISTS", "That name already identifies an actor")
@@ -159,12 +166,13 @@ class OutsideAgents:
 
     def _view_outside_agent(self, db, actor, args):
         agent = args.get("agent_id")
-        return dict(instance_id=self.instance_id, agent_id=agent, **card(self._outside_card_for_owner(db, actor, agent)))
+        record = self._outside_card_for_owner(db, actor, agent)
+        return dict(instance_id=self.instance_id, agent_id=agent, tailnet_login=record["tailnet_login"], **card(record))
 
     def _reissue_outside_agent(self, db, actor, envelope, private=None):
         if private is None:
             raise Refusal("FORBIDDEN", "Reissue an outside agent's key directly", recorded=False)
-        if set(envelope["target"]) != {"agent_id"} or envelope["args"]:
+        if set(envelope["target"]) != {"agent_id"} or set(envelope["args"]) - {"tailnet_login"}:
             raise Refusal("INVALID_ARGUMENT", "Name one outside agent to give a new key")
         agent = envelope["target"]["agent_id"]
         record = self._outside_card_for_owner(db, actor, agent)
@@ -179,6 +187,8 @@ class OutsideAgents:
         token = _token(agent)
         record.update(onboarding_hash=_digest(token), onboarding_expires_at=now + TOKEN_LIFETIME,
                       key_hash=None, revoked_at=None, last_seen=None)
+        if "tailnet_login" in envelope["args"]:
+            record["tailnet_login"] = _tailnet_login(envelope["args"]["tailnet_login"])
         _save(db, agent, record)
         version = self._touch_topic(db, topic)
         private["onboarding_token"] = token
@@ -211,7 +221,7 @@ class OutsideAgents:
             raise _unavailable()
         if onboarding and record["onboarding_expires_at"] <= _now_ms():
             raise _unavailable()
-        if record["tailnet_login"] is not None and record["tailnet_login"] != login:
+        if record["tailnet_login"] is not None and record["tailnet_login"].lower() != (login or "").lower():
             raise _unavailable()
         if not db.execute("SELECT 1 FROM topic_participants p JOIN actors a ON a.id=p.actor_id "
                           "WHERE p.topic_id=? AND p.actor_id=? AND p.active=1 AND a.enabled=1",
