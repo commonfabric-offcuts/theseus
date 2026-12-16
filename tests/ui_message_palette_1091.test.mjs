@@ -135,3 +135,20 @@ test('1206 the menu offers Rename when the message has no visible dossier tab', 
   press(rename);
   assert.equal(renames, 1);
 });
+
+test('1260 dossier pin choices keep independent acts and have no title tooltips', t => {
+  const calls = [];
+  const choices = [
+    item('pin-dossier', 'Whole dossier', 'pin', { noTooltip: true, act: () => calls.push('dossier') }),
+    item('pin-cover', 'Unpin cover card', 'unpin', { noTooltip: true, act: () => calls.push('cover') }),
+  ];
+  for (const index of [0, 1]) {
+    const { menu } = opening(t, { items: [...offered(), ...choices] });
+    const pinGroup = menu.root.querySelectorAll('.palette-pair').find(group => group.getAttribute('aria-label') === 'Pin to top');
+    const options = buttons(pinGroup);
+    assert.deepEqual(names(pinGroup), ['Whole dossier', 'Unpin cover card']);
+    assert.equal(options[index].title, '');
+    press(options[index]);
+  }
+  assert.deepEqual(calls, ['dossier', 'cover']);
+});

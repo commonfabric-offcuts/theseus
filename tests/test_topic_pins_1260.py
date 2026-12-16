@@ -68,3 +68,63 @@ class TopicPinsCase(reader_fixture.ReaderCase):
         self.committed(self.set_pin(originals[0]["id"], pinned=False))
         self.committed(self.set_pin(overflow))
         self.assertEqual([p["id"] for p in self.pins()], [p["id"] for p in originals[1:]] + [overflow])
+
+    def test_moved_pins_keep_the_source_scope_and_only_show_readable_destinations(self):
+        self.participation("other-reader", True)
+        root = self.post("Words owned by the moved dossier")
+        self.committed(self.set_pin(root))
+        self.committed(self.set_pin(root, "cover", actor="other-reader"))
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "t2", "title": "Private destination",
+            "participants": [], "body": "", "attachments": [],
+        }, target={"opening_id": "destination"}, expected={"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target={"opening_id": "destination"},
+                                    expected={"opening_revision": 1}))
+        self.committed(self.command("stack.move", {"topic_id": "t2"}, target={"message_id": root},
+                                    expected={"source_topic_id": "t1", "move_revision": 0}))
+        self.assertEqual(self.pins()[0]["destination"]["title"], "Private destination")
+        self.assertEqual(self.pins(topic="t2"), [])
+        hidden = self.pins("other-reader")[0]
+        self.assertEqual(set(hidden), {"id", "kind", "pinned_ms", "moved", "destination"})
+        self.assertIsNone(hidden["destination"])
+        self.committed(self.set_pin(root, "cover", pinned=False, actor="other-reader"))
+        self.assertEqual(self.pins("other-reader"), [])
+
+    def test_named_cover_follows_its_dossier_and_archival(self):
+        root = self.post("First words", actor="agent-a")
+        name = "A" * 60
+        self.committed(self.command("stack.name", {"name": name}, target={"message_id": root},
+                                    expected={"name_revision": 0}))
+        self.committed(self.set_pin(root, "cover"))
+        self.assertEqual(self.pins()[0]["title"], name)
+        position = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        first_revision = position["items"][0]["stack_position"]["cover_revision"]
+        for revision, text in enumerate(["First cover", "Revised cover"], first_revision):
+            args = {"stands": text}
+            self.committed(self.command("stack.cover", args, target={"message_id": root},
+                                        expected={"cover_revision": revision}, actor="agent-a"))
+            pin = self.pins()[0]
+            self.assertEqual(pin["root_id"], root)
+            self.assertNotIn(text, str(pin))
+            page = self.store.view("owner", "topic_messages", {"topic_id": "t1", "message_ids": [pin["root_id"]]})
+            self.assertEqual(page["items"][0]["acts"]["cover"]["stands"], text)
+        pos = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+        self.committed(self.command("stack.aside", {"through": pos, "done": True}, target={"message_id": root},
+                                    expected={"aside_revision": 0}))
+        self.assertTrue(self.pins()[0]["dimmed"])
+
+    def test_retracted_reply_keeps_order_without_disclosing_words(self):
+        root = self.post("Root")
+        reply = self.post("Words about to be retracted", reply_to=root)
+        self.committed(self.set_pin(reply, "message"))
+        self.assertEqual(self.pins()[0]["title"], "Words about to be retracted")
+        self.committed(self.command("message.retract", target={"message_id": reply}))
+        row = self.pins()[0]
+        self.assertEqual((row["id"], row["title"]), (reply, "Retracted message"))
+        self.assertNotIn("about to be retracted", str(row))
+
+    def test_an_unreadable_whisper_never_enters_the_pin_store(self):
+        self.participation("other-reader", True)
+        hidden = self.post("Private words", whisper=True, addressees=["agent-a"])
+        self.rejected(self.set_pin(hidden, actor="other-reader"), "FORBIDDEN")
+        self.assertEqual(self.pins("other-reader"), [])
