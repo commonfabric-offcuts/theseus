@@ -11,7 +11,7 @@ const matrix = closeMatrix
     [engine === 'webkit' ? 390 : 1280, scheme, look]))
   : [[1280, 'light', 'bookends'], [390, 'dark', 'bookends']];
 const titleClose = 'Close · it stays in the Dock';
-const cardClose = 'Close dossier · it stays in the Dock';
+const cardClose = 'Close · it stays in the Dock';
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -55,7 +55,8 @@ try {
     assert.equal(await page.locator('html').getAttribute('data-look'), look === 'bookends' ? null : look);
     page.setDefaultTimeout(8500);
     const section = dossier => page.locator(`#messages .reply-stack[data-stack="${dossier.message_id}"]`);
-    const menu = page.getByRole('menu', { name: 'This message', exact: true });
+    const menu = page.getByRole('menu', { name: 'This dossier', exact: true });
+    const messageMenu = page.getByRole('menu', { name: 'This message', exact: true });
     const menuFor = async dossier => {
       const anchor = section(dossier);
       if (phone) {
@@ -68,7 +69,7 @@ try {
     };
     const keptTool = section(a).locator('[data-tool=keep]');
     assert.equal(await keptTool.getAttribute('aria-label'), titleClose);
-    assert.equal(await keptTool.getAttribute('title'), titleClose);
+    assert.equal(await keptTool.getAttribute('title'), null);
     const assertCloseGlyph = async control => {
       const glyph = control.locator('svg[data-glyph=close]');
       assert.equal(await glyph.getAttribute('viewBox'), '0 0 24 24');
@@ -96,13 +97,13 @@ try {
     await menuFor(a);
     const keep = menu.locator('[data-menu-key=keep-dossier]');
     await keep.waitFor();
-    assert.equal(await keep.getAttribute('data-menu-label'), 'Close');
+    assert.equal(await keep.getAttribute('data-menu-label'), 'Close · stays in the Dock');
     await assertCloseGlyph(keep);
     const archive = menu.locator('[data-menu-key=aside]');
     assert.equal(await archive.getAttribute('data-menu-label'), 'Archive');
     assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
-    assert.equal(await archive.getAttribute('data-menu-keys') || '', '');
-    assert.equal(await section(a).locator('.stack-tools [aria-label="Archive"]').count(), 0);
+    assert.equal(await archive.getAttribute('data-menu-keys'), '⌃⌘→');
+    assert.equal(await section(a).locator('.stack-tools [aria-label="Archive"]').count(), 1);
     const trash = menu.getByRole('menuitem', { name: 'Move to Trash', exact: true });
     await trash.waitFor();
     assert.equal(await trash.getAttribute('data-menu-keys'), '⌘⌫');
@@ -112,7 +113,7 @@ try {
     if (closeMatrix) {
       await page.goto(`${origin}/?topic=${topic_id}&message=${reply.message_id}`);
       await press(page.locator('#reader-menu'));
-      const starredClose = menu.getByRole('menuitem', { name: titleClose, exact: true });
+      const starredClose = messageMenu.getByRole('menuitem', { name: titleClose, exact: true });
       assert.equal(await starredClose.evaluate(button => button.closest('.palette-rows') !== null), true);
       await assertCloseGlyph(starredClose);
       await snap('starred-close-menu');
@@ -183,7 +184,7 @@ try {
     const barKeep = page.getByRole('toolbar', { name: 'This message' })
       .getByRole('button', { name: cardClose, exact: true });
     await barKeep.waitFor();
-    assert.equal(await barKeep.getAttribute('title'), cardClose);
+    assert.equal(await barKeep.getAttribute('title'), null);
     assert.equal(await barKeep.evaluate(button => button.parentElement.lastElementChild === button &&
       button.previousElementSibling.dataset.act === 'more'), true);
     await assertCloseGlyph(barKeep);

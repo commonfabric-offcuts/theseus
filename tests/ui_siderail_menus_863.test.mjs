@@ -31,7 +31,7 @@ function headerFixture() {
   const menus = [], choices = [{ label: 'the existing menu', act() {} }];
   const env = { $: () => r.list, entryOf, cardIn, views: { messages: r.messages },
     window: { getSelection: () => ({ isCollapsed: true }) }, menu: null, retired: false,
-    openCenterDossierMenu: (item, anchor, first, at) => menus.push({ item, anchor, first, at }),
+    openTopicDossierMenu: (item, anchor, first, at) => menus.push({ item, anchor, first, at }),
     messageMenuItems: item => { assert.equal(item.id, 'm-root'); return choices; },
     openMessageMenu: options => menus.push(options) };
   const make = overrides => new Function(...Object.keys({ ...env, ...overrides }), contextCode + ';return messageContextMenu;')(...Object.values({ ...env, ...overrides }));

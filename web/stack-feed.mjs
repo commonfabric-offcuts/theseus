@@ -498,10 +498,11 @@ export class StackFeed {
         const entry = this.entryFor(latest.id);
         if (entry) this.reply(latest.id, cardIn(Object.hasOwn(entry.dataset, 'exchangePlaceholder') ? reveal(entry) : entry));
       },
+      canReplyToDossier: this.canReplyToDossier(),
       replyToDossier: this.replyToDossier && this.canReplyToDossier() ? (stack, anchor) => this.replyToDossier(stack.head, anchor) : null,
       aside: (stack, below) => {
         const entry = this.entryFor(stack.id);
-        return this.setAside(stack, below, { at: lineOf(entry && cardIn(entry)) });
+        return this.placeDossierAside(stack, below, { at: lineOf(entry && cardIn(entry)) });
       },
       canKeepDossier: stack => this.canKeepDossier(stack),
       keepDossier: stack => this.keepDossier(stack),
@@ -2485,9 +2486,10 @@ export class StackFeed {
       if (action === 'undo' && this.undos.length) {
         event.preventDefault();
         this.undo();
-      } else if (action === 'open' && workflow.view.root) {
+      } else if ((action === 'open' || archiveDossierKey(event)) && workflow.view.root) {
+        const archived = archiveDossierKey(event);
         event.preventDefault();
-        if (!event.repeat) this.putDossierAway(workflow.view.root);
+        if (!event.repeat) this.putDossierAway(workflow.view.root, { archived });
       }
     };
     doc.addEventListener('keydown', this.dossierKeysFromPage);
@@ -2532,12 +2534,20 @@ export class StackFeed {
     section.inert = false;
   }
 
-  putDossierAway(root) {
+  putDossierAway(root, { archived = false } = {}) {
     const workflow = this.singleDossierWorkflow;
     if (workflow?.view.enabled && workflow.view.root === root) {
       const section = workflow.view.section();
-      void workflow.putAway({ departure: section && this.departSingleDossier(section) });
+      return workflow.putAway({ archived, departure: section && this.departSingleDossier(section) });
     }
+  }
+
+  placeDossierAside(stack, below, options) {
+    if (below && !positionOf(stack)?.below) {
+      const advancing = this.putDossierAway(stack.dossier, { archived: true });
+      if (advancing) return advancing;
+    }
+    return this.setAside(stack, below, options);
   }
 
   singleDossierSwipe(target, desktop = false) {
@@ -2686,7 +2696,7 @@ export class StackFeed {
       const position = found && positionOf(found.stack);
       if (!position || position.below || position.trashed) return;
       event.preventDefault();
-      if (!event.repeat) return this.setAside(found.stack, true, { keyboard: true });
+      if (!event.repeat) return this.placeDossierAside(found.stack, true, { keyboard: true });
       return;
     }
     if (done) {

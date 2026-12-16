@@ -31,16 +31,21 @@ function groupRows(rows, families) {
   });
 }
 
-function dossierPaletteParts(items) {
+function dossierPaletteParts(items, showRename) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   return {
     leading: pick(['reply']),
     retract: byKey.get('retract-opening'),
     marks: pick(['star', 'Mark unread', 'Mark read', COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
-    rows: groupRows(pick(['floating-window', 'open-tab', 'open-window', 'keep-dossier', 'mark-done', 'aside',
-      'trash', 'File to wiki…', 'Tags…', ...quote.choices.keys(), ...move.choices.keys(), 'split-sources']), [open, quote, move]),
-    keys: items.filter(item => keyItems.has(keyOf(item))),
+    sections: [
+      groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
+      pick(['keep-dossier', 'mark-done', 'aside', 'trash']),
+      groupRows(pick(['File to wiki…', 'Tags…', ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+        ...(showRename ? ['rename'] : [])]), [quote, move]),
+      [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
+    ],
+    keys: items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
     link: null,
     danger: [],
   };
@@ -70,7 +75,7 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
 }
 
 export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false}) {
-  const parts=dossier?dossierPaletteParts(items):messagePaletteParts(items,{showRename}),element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
+  const parts=dossier?dossierPaletteParts(items,showRename):messagePaletteParts(items,{showRename}),element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
@@ -102,9 +107,15 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     marksRow.append(button);linkButtons.push(button);
   }
   const rowButtons=[],rows=element('div','palette-rows');
-  for(const entry of parts.rows) {
-    if(entry.group) {
-      if (entry.group === open) rows.append(separator());
+  for (const section of parts.sections ?? [parts.rows]) {
+    if (!section.length) continue;
+    if (dossier && (rows.children.length || marksRow.children.length)) rows.append(separator());
+    for (const entry of section) {
+      if (!entry.group) {
+        const button = buttonFor(entry);
+        rows.append(button);rowButtons.push(button);
+        continue;
+      }
       const pair=element('div','palette-pair'),words=element('span','palette-pair-words'),choices=element('span','palette-seg');
       const { group, entries } = entry;
       pair.setAttribute('role','group');pair.setAttribute('aria-label',group.label);words.textContent=group.label;
@@ -116,10 +127,6 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
         choices.append(button);rowButtons.push(button);
       }
       pair.append(words,choices);rows.append(pair);
-      if (group === open) rows.append(separator());
-    } else {
-      if (dossier && keyOf(entry) === 'File to wiki…') rows.append(separator());
-      const button=buttonFor(entry);rows.append(button);rowButtons.push(button);
     }
   }
   const dangerButtons=parts.danger.map(item=>{const button=buttonFor(item);button.classList.add('palette-danger');return button;});

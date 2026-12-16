@@ -893,9 +893,11 @@ function paintTools(tools, stack, shown, { state, doc, prepareCenter }, sheet) {
   const canReplyToOpening = original && !stack.head.withheld && !stack.head.removal && !stack.head.withdrawal;
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
   const latestReply = { label: 'Reply', glyph: 'reply', act: () => state.on?.reply?.(stack) };
+  reply.hidden = state.on?.canReplyToDossier === false;
   nameTool(reply, latestReply.label);
   showGlyph(reply, latestReply.glyph, doc);
   reply.onclick = () => {
+    if (reply.hidden) return;
     const coverAsk = !state.only && sheet?.querySelector('.cover-ask-field');
     if (coverAsk && !coverAsk.disabled && !coverAsk.hidden && !coverAsk.parentElement?.hidden &&
         !doc.defaultView?.matchMedia?.('(max-width: 760px)').matches) {
@@ -2670,8 +2672,11 @@ function paintStack(section, stack, byId, context) {
   // The cover is first in the folder under its tab, before any message face.
   // A reply-headed or singleton folder takes the same cover from its dossier.
   // Drawn again only when what it says changes; never duplicated as card pills.
+  const coverUpdateControl = '.cover-refresh-glyph';
+  let restoreCoverUpdateFocus = false;
   if (key !== p.coverKey) {
     const previous = p.cover;
+    restoreCoverUpdateFocus = Boolean(active && previous?.querySelector(coverUpdateControl) === active);
     p.cover = cover ? coverSheet(doc, cover, coverContext, previous) : null;
     if (p.cover) p.cover.tabIndex = -1;
     if (previous !== p.cover) previous?.remove();
@@ -2711,6 +2716,8 @@ function paintStack(section, stack, byId, context) {
     ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
     ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
     ...(stack.placed !== null ? [p.placed] : [])], moved);
+  if (restoreCoverUpdateFocus && !active.isConnected && doc.activeElement === doc.body)
+    (p.cover?.querySelector(coverUpdateControl) ?? p.tools.querySelector('[data-tool=menu]'))?.focus({ preventScroll: true });
   if (focusedSentAsk && !active.isConnected && doc.activeElement === doc.body) {
     const card = cardIn(byId.get(sent));
     if (card?.getClientRects().length) card.focus({ preventScroll: true });

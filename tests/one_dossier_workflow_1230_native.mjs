@@ -136,7 +136,7 @@ try {
       topic_id: topic, body: draft });
     const section = root => page.locator(`#messages .reply-stack[data-dossier="${root}"]:visible`);
     const center = page.locator('#messages .reply-stack:visible');
-    const put = () => page.getByRole('button', { name: 'Put this dossier away' });
+    const put = () => page.getByRole('button', { name: 'Put away' });
     const dockRow = root => page.locator(`button[data-open-dossier="${root}"]:visible`);
     const off = page.getByRole('button', { name: 'Every dossier in the feed' });
     const on = page.getByRole('button', { name: 'One dossier at a time' });

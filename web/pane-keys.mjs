@@ -121,6 +121,9 @@ export function visibleFeedSelection(doc, host, shown) {
 export const archiveDossierKey = event => event.key === 'ArrowRight' && event.metaKey && event.ctrlKey &&
   !event.altKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
 
+export const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
+  !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
+
 export function keyAction(event) {
   if (!event || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || writing(event.target)) return null;
   const command = Boolean(event.metaKey);

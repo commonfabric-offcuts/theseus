@@ -32,7 +32,8 @@ import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 import { panes } from './panes.mjs';
-import { ARCHIVE_KEYS, COVER_REQUEST_KEY, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
+import { fileDossierKey } from './pane-keys.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
@@ -5112,7 +5113,7 @@ function feedOf() {
     redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
     replyToDossier: (item, anchor) => run(() => openDossierReply(item, anchor)),
     canReplyToDossier: () => !topic?.archived && !topicUnavailable && !outcomeReached,
-    menu: openCenterDossierMenu,
+    menu: openTopicDossierMenu,
     // A dossier's folder wears its first poster's colour, as their cards do: an agent's, in the reader's colours (item 477).
     colorOf: item => messageColor(item, bootstrap.actor, colorShown) });
   if (first && singleDossier?.enabled) stackFeed.singleDossierRoot = singleDossier.root;
@@ -5121,7 +5122,7 @@ function feedOf() {
 function exchangeDestination(summary) {
   return { ...topicTarget(summary.continues_topic ?? topic.id, summary.continues_in), land: 'dossier' };
 }
-function openCenterDossierMenu(item, anchor, first = [], at = null) {
+function openTopicDossierMenu(item, anchor, first = [], at = null) {
   const stack = stackFeed?.stackFor(item.id);
   if (!stack || stack.dossier !== item.id) return;
   const putAway = singleDossier?.enabled && singleDossier.root === stack.dossier;
@@ -5145,7 +5146,7 @@ function openCenterDossierMenu(item, anchor, first = [], at = null) {
     }
     if (choice.key === 'keep-dossier') return [];
     if (choice.key === 'aside') return [{ ...choice, keys: choice.glyph === 'archive' ? ARCHIVE_KEYS : '' }];
-    if (choice.key === 'File to wiki…') return [{ ...choice, glyph: 'knowledge', keys: '⌥K' }];
+    if (choice.key === 'File to wiki…') return [{ ...choice, glyph: 'knowledge', keys: FILE_TO_WIKI_KEYS }];
     if (choice.key === 'Copy Link') return [{ ...choice, act: () => run(() => copyLinkOnPage(target.href)) }];
     if (choice.label === 'Retract' || choice.label === 'Unsend')
       return [{ ...choice, key: 'retract-opening', glyph: 'trash' }];
@@ -5159,6 +5160,7 @@ function openCenterDossierMenu(item, anchor, first = [], at = null) {
     const { pending, busy } = refresh.state();
     choices.push({ ...refresh, key: COVER_REQUEST_KEY, awaiting: pending || busy });
   }
+  choices.push(...first.filter(choice => choice.key === 'move-up' || choice.key === 'move-down'));
   if (copy) choices.push(copy);
   if (!topicUnavailable && !outcomeReached && !topic?.archived && !choices.some(choice => choice.key === 'reply')) {
     const latest = first.find(choice => choice.label === 'Reply');
@@ -5178,12 +5180,6 @@ function openCenterDossierMenu(item, anchor, first = [], at = null) {
   return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), label: 'This dossier', sheet: true, fit: true });
 }
 
-function openFeedDossierMenu(item, anchor, first = [], at = null) {
-  const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
-  const copy = menu?.copyChoice?.(item, { say: anchor, cover });
-  const items = messageMenuItems(item, null, anchor, copy ? [...first, copy] : first);
-  return openMessageMenu({ anchor, at, items, label: 'This message', sheet: true });
-}
 // The topic's feed and its Team, drawn or not, with any other
 // parts of the page named. The New message sheet rests in the feed, just above
 // More (item 465), and a dialog in a box that is not drawn shows nothing, up
@@ -7473,16 +7469,24 @@ function tagRailDossier(root, row) {
   return Boolean(choice);
 }
 
-function tagSelectedDossier(event) {
+function dossierMenuShortcut(event) {
   if (retired || topicUnavailable || outcomeReached || authorityReviewPending() || !stackFeed ||
       bootstrap.actor_kind !== 'human') return;
-  const target = menu?.tagTarget(event);
+  const file = fileDossierKey(event);
+  const target = menu?.dossierControlTarget(event, file ? 'KeyK' : 'KeyT');
   if (!target) return;
   const messages = feedMessages(), selected = messages.get(target.id);
   const root = selected?.stack_position?.root_id;
   if (!root || selected.topic_id !== topic?.id || selected.stack_position.trashed) return;
   const dossier = messages.get(root);
   if (dossier?.withheld || dossier?.removal || dossier?.acts?.trashed) return;
+  if (file) {
+    const choice = !topic.archived && wikiFilingChoice(dossier, target.anchor, stackFeed.dossierName(root));
+    if (!choice) return;
+    event.preventDefault();
+    event.stopPropagation();
+    return choice.act();
+  }
   event.preventDefault();
   event.stopPropagation();
   tagDossierFrom(dossier ?? { id: root, topic_id: selected.topic_id, body: '' }, target);
@@ -7772,7 +7776,7 @@ function messageContextMenu(event) {
   event.preventDefault();
   const card = cardIn(entry), shown = !card.hidden, anchor = cover ?? (shown ? card : entry.querySelector('.fold-line') ?? entry);
   const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
-  if (header) return openCenterDossierMenu(item, anchor, [], at);
+  if (header) return openTopicDossierMenu(item, anchor, [], at);
   const copy = menu?.copyChoice?.(item, { cover });
   openMessageMenu({ anchor, at, items: messageMenuItems(item, menu?.moreFor(entry) ?? null, anchor, copy ? [copy] : []), label: 'This message', sheet: true });
 }
@@ -9438,7 +9442,7 @@ async function menuOpenDossier(root, row, at, current, projection, moveItems) {
   }
   if (!views.messages.has(root)) await loadDossierMembers(root, null, null, current);
   const item = current() && views.messages.get(root);
-  if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, moveItems(), at);
+  if (item?.stack_position?.root_id === root) return openTopicDossierMenu(item, row, moveItems(), at);
 }
 function dossierPlace() {
   const topicId = topic.id, key = JSON.stringify(['theseus.topicPlace', bootstrap.instance_id, bootstrap.actor, topicId]);
@@ -11576,7 +11580,7 @@ async function initialize() {
     const next = marks.marked(topic.id)[0];
     if (next) return openSource({ kind: 'message', id: next.messageId }, $('read-mark'), marks.capture(next.messageId));
   });
-  document.addEventListener('keydown', tagSelectedDossier);
+  document.addEventListener('keydown', dossierMenuShortcut);
   // Escape before the Reader shows cancels the open under way.
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !reader.dialog.open && !review.open && registry.cancelOpen()) event.preventDefault();

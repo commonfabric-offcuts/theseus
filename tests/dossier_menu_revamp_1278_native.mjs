@@ -39,7 +39,9 @@ try {
       for (const look of ['black', 'paper']) {
         const phone = width === 390, key = [single ? 'one' : 'full', width, look].join('-');
         const topic = 'dossier-menu-' + key;
-        await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field work', participants: [agent] }] });
+        const [created] = await control({ method: 'navigation_topics',
+          topics: [{ id: topic, title: 'Field work', participants: [agent] }] });
+        const singleton = created.result.message_id;
         const post = (sender, body, root) => commit({
           method: 'agent_message', topic_id: topic, sender, source: 'topic', body,
           ...(sender === agent ? { intent: 'tell', addressees: [actor] } : {}),
@@ -148,11 +150,38 @@ try {
             await open(id);
           }
         }
+        async function expectReadOnly(id) {
+          await bar(id).locator('[data-tool=reply]').waitFor({ state: 'hidden' });
+          await open(id);
+          assert.equal(await choice('Reply').count(), 0);
+          assert.equal(await choice('File to wiki…').count(), 0);
+          assert.ok(await menu.locator('[role=separator]').count() >= 2);
+        }
         try {
           await check(own, true);
           await page.keyboard.press('Escape');
           await check(other, false);
           if (!phone && look === 'black') {
+            const wiki = page.getByRole('dialog', { name: 'File to wiki', exact: true });
+            await page.keyboard.press('Alt+KeyK');
+            await wiki.waitFor();
+            await page.keyboard.press('Escape');
+            await open(other);
+            await page.keyboard.press('Escape');
+            await more(other).focus();
+            await page.keyboard.press('Alt+KeyK');
+            await wiki.waitFor();
+            await page.keyboard.press('Escape');
+            result.checks.push('File to wiki shortcut from the menu and focused dossier');
+            const row = page.locator('#things button[data-open-dossier="' + other + '"]:visible').first();
+            await row.click({ button: 'right' });
+            await menu.waitFor();
+            assert.equal(await choice('Window').count(), 1);
+            assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌃⌘→');
+            assert.equal(await menu.locator('[data-menu-key=move-up]').count(), 1);
+            await page.keyboard.press('Escape');
+            await open(other);
+            result.checks.push('Dock row opens dossier menu with Dock move controls');
             for (const name of ['Tab', 'Window']) {
               const [opened] = await Promise.all([context.waitForEvent('page'), activate(choice(name))]);
               await opened.waitForURL(origin + '/?topic=' + topic + '&message=' + other + '&land=dossier');
@@ -171,22 +200,60 @@ try {
             const [refresh] = await Promise.all([command('stack.cover_refresh', other),
               activate(choice('Ask for update'))]);
             assert.equal((await refresh.json()).status, 'committed');
+            if (single) {
+              await post(agent, 'A new note for the next dossier', own);
+              const nextRow = page.locator('#things button[data-open-dossier="' + own + '"]');
+              await nextRow.locator('.open-dossier-unread[data-signal="new"]').waitFor();
+            }
             await open(other);
             const [archived] = await Promise.all([command('stack.aside', other), page.keyboard.press('Control+Meta+ArrowRight')]);
             assert.equal((await archived.json()).status, 'committed');
             assert.equal(Boolean(archived.request().postDataJSON().args.keep), false);
+            if (single) {
+              await frame(other).waitFor({ state: 'hidden' });
+              await frame(own).waitFor();
+            }
             result.checks.push('Cover refresh and Archive shortcut');
             await load(own);
             if (single) {
               await bar(own).locator('[data-tool=keep]').focus();
               await activate(bar(own).locator('[data-tool=keep]'));
               await frame(own).waitFor({ state: 'hidden' });
+              await load(own);
+              const archive = bar(own).locator('[data-tool=archive]');
+              await archive.focus();
+              const [archivedByBar] = await Promise.all([command('stack.aside', own), activate(archive)]);
+              assert.equal((await archivedByBar.json()).status, 'committed');
+              await frame(own).waitFor({ state: 'hidden' });
+              await load(singleton);
+              await page.evaluate(() => document.activeElement.blur());
+              const [archivedFromPage] = await Promise.all([command('stack.aside', singleton),
+                page.keyboard.press('Control+Meta+ArrowRight')]);
+              assert.equal((await archivedFromPage.json()).status, 'committed');
+              await page.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
+              result.checks.push('Archive advances the center from the bar, menu and page keyboard');
             } else {
               await open(own);
               const [kept] = await Promise.all([command('stack.aside', own),
                 activate(choice('Close · stays in the Dock'))]);
               assert.equal((await kept.json()).status, 'committed');
               assert.equal(kept.request().postDataJSON().args.keep, true);
+              await load(singleton);
+              await open(singleton);
+              assert.equal(await choice('Rename').count(), 1);
+              await activate(choice('Rename'));
+              await frame(singleton).locator('.stack-rename-input').waitFor();
+              await page.keyboard.press('Escape');
+              const { authority: { authority_id, authority_epoch } } = await (await fetch(origin + '/api/bootstrap', { headers })).json();
+              const archivedTopic = await (await fetch(origin + '/api/command', { method: 'POST', headers, body: JSON.stringify({
+                v: 1, instance_id, operation_id: 'menus-1278-' + ++operation, kind: 'topic.update',
+                target: { topic_id: topic }, expected: { authority: { authority_id, authority_epoch }, topic_fields: { archived: false } },
+                args: { archived: true },
+              }) })).json();
+              assert.equal(archivedTopic.status, 'committed');
+              await load(singleton);
+              await expectReadOnly(singleton);
+              result.checks.push('Unframed opening renames and archived topic removes Reply');
             }
             result.checks.push(single ? 'Put away advances the center' : 'Close saves a kept dossier');
           }
