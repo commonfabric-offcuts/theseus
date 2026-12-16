@@ -39,6 +39,7 @@ function fixture(bootstrap = offered, openingMessageLink = false) {
     registry: { disposed: false, current: null, runtime: { current: { ...offered.authority } } },
     attention: { refresh() {} }, Marks, openingMessageLink,
     authorityReviewPending: () => context.denied, reloader, recordedActionRefresh, checkedView, outcomeScope: scope,
+    outcomeSummary: null, outcomeFeedHeader: null, outcomeReferences: null,
     refreshesContent, refreshesReading, checkpoint: null, actorCheckpoint: null,
     loadConversation: load('conversation'), loadMarks: load('marks'), loadUnread: load('unread'), loadReadState: load('read'),
     views: { unreadAt: 0 }, stackFeed: { shelf: { tags: { refreshRows: load('tagRows') } } },

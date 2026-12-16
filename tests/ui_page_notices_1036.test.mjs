@@ -97,16 +97,18 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  });
  const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),body=source.match(/^function updateStatus\(state\) \{[\s\S]*?^\}/m)?.[0];
  const paint=source.match(/^function paintUpdateNotice\(\) \{[\s\S]*?^\}/m)?.[0];
- const fence=source.match(/^function fenceForYou\(\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body&&fence&&paint);
+ const fence=source.match(/^function fenceForYou\(\) \{[\s\S]*?^\}/m)?.[0];
+ const fenceOutcome=source.match(/^function fenceOutcomeFeed\(\) \{[\s\S]*?^\}/m)?.[0];
+ assert.ok(body&&fence&&paint&&fenceOutcome);
  let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0;
  const chip=get('phone-for-you');chip.hidden=false;
  const releaseToasts = { gap: null };
  const scope={$:get,showLineVisibility,updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
-  paintPhoneForYou() {},
+  paintPhoneForYou() {}, outcomeSummary: null, outcomeFeedHeader: null, disposeOutcomeNotes: null,
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
   closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++},
   notebookWindows:{clear:()=>clearedNotebookWindows++},forYouWindow:{fence:()=>fencedForYou++},stackFeed:{cancelArchiveFlights:()=>clearedArchiveFlights++}};
- const update=vm.runInNewContext([fence,paint,body,'updateStatus'].join('\n'),scope);
+ const update=vm.runInNewContext([fence,fenceOutcome,paint,body,'updateStatus'].join('\n'),scope);
  update({kind:'retry',code:'SERVER_BUSY',message:''});assert.equal(notice.hidden,true);
  update({kind:'retry'});assert.equal(notice.hidden,false);assert.equal(get('updates-retry').textContent,'Retry updates');assert.equal(get('updates-retry').hidden,false);
  releaseToasts.gap = {};

@@ -10549,7 +10549,7 @@ async function initialize() {
     if (retired) return;
     if (!found) {
       route = { ...route, kind: 'workspace' };
-      shell.rename(route, location.hash);
+      if (!outcomeArrival) shell.rename(route, location.hash);
       openingBackground?.release(); openingBackground = null;
       void refreshDirectory();
       await initializeOutcomePage(route);

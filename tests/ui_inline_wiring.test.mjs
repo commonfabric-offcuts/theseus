@@ -109,6 +109,9 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
         removeProperty(name) { const previous = this[name] ?? ''; delete this[name]; return previous; },
       }; this.scrollTop = 0; this.scrollHeight = 600; this.clientHeight = 600; }
     addEventListener(name, fn) { this.handlers[name] = fn; }
+    removeEventListener(name, fn) { if (this.handlers[name] === fn) delete this.handlers[name]; }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
     // The real selection-quote owner clones the Reader's pill. Clone its
     // content and reflected attributes, without copying event listeners.
     cloneNode(deep = false) {
@@ -240,6 +243,12 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   phoneForYou.hidden = true;
   phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
   get('reader-aside').append(readerArchive(document));
+  const closeButton = () => Object.assign(document.createElement('button'), { dataset: { close: '' } });
+  get('outcome-details-sheet').append(closeButton(),
+    Object.assign(document.createElement('p'), { dataset: { outcomeDetailsStatus: '' } }));
+  get('outcome-summary-sheet').append(document.createElement('h2'), document.createElement('ul'),
+    closeButton(), Object.assign(document.createElement('button'), { dataset: { more: '' } }));
+  get('main').append(get('outcome-references'));
   const bootstrap = { instance_id: 'fixture', actor: 'fixture-person', actor_kind: 'human', authority: { id: 'a', epoch: 'e' } };
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
   const api = { bootstrap: async () => bootstrap, view: async (name, args) => {
@@ -249,7 +258,8 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     if (name === 'topic_dossiers') return { instance_id: 'fixture', topic_id: args.topic_id, items: [],
       dossiers: [], next_cursor: null, newest_seq: views.newest, commit_seq: 1,
       relevant_versions: { topic: 1 }, counts: { open: 0, archived: 0 } };
-    if (name === 'workspace') return { instance_id: 'fixture', workspace: { title: 'Workspace' } };
+    if (name === 'workspace') return { instance_id: 'fixture', workspace: { id: args.workspace_id, title: 'Workspace', version: 1 } };
+    if (name === 'outcome_summary') return { instance_id: 'fixture', workspace_id: args.workspace_id, counts: {} };
     if (name === 'workspace_counts') return { instance_id: 'fixture', items: args.workspace_ids.map(id => ({ id, unread: 0, addressed: 0, build: { unread: 0, addressed: 0 }, cover_waiting: 0, light: null })) };
     if (name === 'marks') return { instance_id: 'fixture', topic_id: args.topic_id, items: [], next_cursor: null };
     if (name === 'colors') return { instance_id: 'fixture', palette: [...AGENT_PALETTE], items: [], next_cursor: null };
