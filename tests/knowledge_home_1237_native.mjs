@@ -71,7 +71,7 @@ try {
             await wiki.waitFor();
             assert.equal(await knowledge.locator('.topic-wiki-choice').count(), 3);
             assert.equal(await knowledge.locator('.topic-wiki-choice img').count(), 0);
-            assert.match(await knowledge.locator('.knowledge-summary').textContent(), /2 facts · 3 wikis/);
+            assert.match(await knowledge.locator('.knowledge-summary').textContent(), /3 facts · 3 wikis/);
             const wrap = await wiki.locator('.topic-wiki-label').evaluate(label => {
               const style = getComputedStyle(label);
               return { lines: label.getBoundingClientRect().height / parseFloat(style.lineHeight),
@@ -80,7 +80,7 @@ try {
             assert.equal(wrap.clamp, '2');
             assert.ok(wrap.lines <= 2.1 && wrap.overflow <= 1, JSON.stringify(wrap));
             const allFacts = knowledge.getByRole('button', { name: /^All facts/ });
-            assert.match(await allFacts.textContent(), /1 not in a wiki yet/);
+            assert.match(await allFacts.textContent(), /2 not in a wiki yet/);
             await knowledge.getByRole('button', { name: /New wiki/ }).waitFor();
             const search = knowledge.getByRole('searchbox', { name: 'Search facts and pages' });
             if (phone) {
@@ -101,7 +101,8 @@ try {
             assert.equal(searches.length, 1);
             assert.deepEqual(searches[0].kinds, ['knowledge_page', 'knowledge']);
             assert.match(await hits.first().textContent(), /^Harbor insurance/);
-            await hits.filter({ hasText: seed.fact_words }).click();
+            const factHit = hits.filter({ hasText: seed.fact_words });
+            await factHit.click();
             const card = page.getByRole('complementary', { name: 'Fact card' });
             await assertCardFits(card, seed.sources);
             if (!phone) {
@@ -113,7 +114,12 @@ try {
             }
             await page.screenshot({ path: join(output, name + '-fact.png') });
             await card.getByRole('button', { name: 'Close', exact: true }).click();
-            await back.click();
+            assert.ok(await factHit.evaluate(button => button === document.activeElement));
+            await search.fill('paper copy');
+            const linkedHit = hits.filter({ hasText: seed.linked_words });
+            await linkedHit.click();
+            await card.getByRole('button', { name: 'Link into…', exact: true }).waitFor();
+            await card.getByRole('button', { name: 'Close', exact: true }).click();
 
             await wiki.click();
             const tell = knowledge.locator('.wiki-overview-tell');

@@ -42,9 +42,13 @@ def setup(command, actor, keeper):
     blank_topic = command("workspace.create", "knowledge-home-blank", {
         "id": "knowledge-home-blank", "title": "Unfiled records", "team": [],
     })["result"]["conversation_id"]
-    command("knowledge.add", "knowledge-home-blank-fact", {
-        "subject": "Unfiled record", "words": "The paper copy is in the drawer.", "sources": [],
-    }, {"topic_id": blank_topic})
+    linked_words = "The paper copy is in the drawer."
+    linked = command("knowledge.add", "knowledge-home-blank-fact", {
+        "subject": "Unfiled record", "words": linked_words, "sources": [],
+    }, {"topic_id": blank_topic})["result"]
+    command("knowledge.link", "knowledge-home-linked-fact", {
+        "rel": "linked_into", "target_kind": "workspace", "target_id": "w1",
+    }, {"fact_id": linked["fact_id"]}, {"fact_revision": linked["fact_revision"]})
     owner = "fixture-other-person"
     shared_topic = command("workspace.create", "knowledge-home-reader", {
         "id": "knowledge-home-reader", "title": "Shared reference", "team": [actor, keeper],
@@ -53,4 +57,5 @@ def setup(command, actor, keeper):
         "name": "Shared records", "purpose": "keeps", "keeper_id": keeper,
     }, {"topic_id": shared_topic}, sender=owner)
     return {"wiki": main, "wiki_name": wiki_name, "page": page, "fact": fact["fact_id"], "fact_words": fact_words,
-            "sources": long_sources, "route": route, "blank_topic": blank_topic, "shared_topic": shared_topic}
+            "sources": long_sources, "route": route, "blank_topic": blank_topic, "shared_topic": shared_topic,
+            "linked_words": linked_words}

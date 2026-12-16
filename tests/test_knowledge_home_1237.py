@@ -153,3 +153,16 @@ class KnowledgeHomeCase(ReaderCase):
         mixed = self.store.view("owner", "knowledge_wikis", args)
         self.assertEqual(mixed["wiki_count"], 3)
         self.assertIsNone(mixed["shared_keeper"])
+
+    def test_shared_keeper_survives_an_empty_tail_page(self):
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
+        for name in ("Harbor", "River"):
+            self.committed(self.command("wiki.create", {"name": name, "purpose": "learns"}, {"topic_id": "t1"}))
+        args = {"topic_id": "t1", "limit": 1}
+        first = self.store.view("owner", "knowledge_wikis", args)
+        self.assertEqual(first["shared_keeper"]["id"], "agent-b")
+        self.sql("UPDATE knowledge_wikis SET state='retired' WHERE topic_id='t1' AND id>?", (first["next_cursor"],))
+        tail = self.store.view("owner", "knowledge_wikis", {**args, "cursor": first["next_cursor"]})
+        self.assertEqual(tail["items"], [])
+        self.assertEqual(tail["wiki_count"], 1)
+        self.assertEqual(tail["shared_keeper"]["id"], "agent-b")

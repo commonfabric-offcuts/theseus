@@ -401,7 +401,7 @@ class Conversation:
                 self._wiki_frame_page(db, draft_owner, wiki["id"], wiki_subject["page_id"])
             keeper = self._wiki_message_keeper(db, wiki)
             if wiki["topic_id"] != topic_id or not keeper or keeper["id"] not in snapshot["addressees"] or snapshot.get("whisper"):
-                raise Refusal("INVALID_RECIPIENT", "Address the Wiki’s current keeper or remove the page subject")
+                raise Refusal("INVALID_RECIPIENT", "Address the Wiki’s current keeper or remove the Wiki subject")
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          cover_check=snapshot.get("cover_check"))
         if wiki_subject:

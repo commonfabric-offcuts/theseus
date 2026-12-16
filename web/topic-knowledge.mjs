@@ -74,7 +74,9 @@ class KnowledgeSearch {
           const wiki = { id: result.match.wiki_id, name: result.match.wiki_name, topic_id: owner.topic.id };
           return row(result.title, result.match.wiki_name, () => owner.openWiki(wiki, result.id));
         }
-        return row(result.words ?? result.title, 'Fact', button => owner.showCard(result.id, button));
+        const button = row(result.words ?? result.title, 'Fact', button => owner.showCard(result.id, button));
+        if (result.linked_from) button.dataset.linkedFact = result.id;
+        return button;
       }));
       if (partial) rows.push(owner.node('p', 'knowledge-status', 'Search was partial. Try more specific words.'));
       this.results.replaceChildren(...(rows.length ? rows : ['No matching facts or pages.']));
@@ -1068,6 +1070,7 @@ export class TopicKnowledge {
     this.detail?.layout?.hide();
     const opener = this.cardOpener;
     if (restore) {
+      if (this.homeSearch?.root.contains(opener)) this.showFacts(false, false);
       if (opener?.isConnected) opener.focus();
       else if (this.detail) this.detail.focus();
       else this.add.focus();

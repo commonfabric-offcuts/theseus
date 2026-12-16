@@ -174,7 +174,7 @@ class WikiFrameViews:
         unread = wiki_unread(db, actor, topic_id, ids)
         fact_counts = dict(db.execute(WIKI_FACT_COUNTS, {'wikis': _json(ids), 'actor': actor})) if ids else {}
         workspace = topic['workspace_id']
-        researcher = self._research_agent(db, workspace) if rows else None
+        researcher = self._research_agent(db, workspace) if rows or cursor else None
         keeper_groups = db.execute(
             "SELECT coalesce(keeper_id,CASE WHEN mode='learns' THEN :researcher END) AS keeper, count(*) "
             "FROM knowledge_wikis WHERE topic_id=:topic AND state='current' GROUP BY keeper",
