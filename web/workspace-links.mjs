@@ -165,6 +165,10 @@ export class WorkspaceLinks {
     this.pencil.hidden = !this.mayWrite;
     if (!this.mayWrite && !this.form.hidden) this.close(false);
     const rows = outcomeLinks(previews, this.records), handles = this.rail.handles;
+    if (this.rail.knowledgeResources) {
+      const time = row => row.ms ?? row.shared?.sent_ms ?? row.message?.sent_ms ?? 0;
+      rows.sort((a, b) => time(b) - time(a) || (b.seq ?? 0) - (a.seq ?? 0));
+    }
     if (!rows.length && !this.mayWrite) return null;
     return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags, row.shared?.whisper, row.shared?.topic_title_whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
       if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet', textContent: 'No links yet.' });

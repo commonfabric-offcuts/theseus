@@ -2054,9 +2054,57 @@ dialog.wiki-filing {
 .knowledge-all-words > b { font-size: .875rem; font-weight: 650; }
 .knowledge-all-words > span { color: var(--knowledge-muted); font-size: .78125rem; overflow-wrap: anywhere; }
 .knowledge-all-facts > i { color: var(--knowledge-muted); font-style: normal; font-size: .875rem; }
+.knowledge-materials { margin-block: 1.25rem; }
+.knowledge-materials-head { display: flex; flex-wrap: wrap; gap: .25rem .55rem; align-items: baseline; margin-block-end: .45rem; }
+.knowledge-materials-head > span { color: var(--knowledge-muted); font-size: .78125rem; }
+.knowledge-resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.knowledge-resources .things-sec {
+  margin: 0; padding: .25rem .7rem .4rem; min-inline-size: 0;
+  border: 1px solid var(--knowledge-line); border-radius: .625rem; background: var(--knowledge-paper);
+}
+.knowledge-resources .things-sec > summary { gap: .4rem; height: auto; margin: 0; padding: .2rem 0; min-block-size: 2.65rem; cursor: default; text-transform: none; }
+.knowledge-resources :is(.things-disclosure, .sum:empty) { display: none; }
+.knowledge-resources .things-sec > summary .things-section-name { margin: 0; font-size: .6875rem; letter-spacing: .075em; }
+.knowledge-resources .things-sec:not([data-key=images]) .things-section-name { text-transform: uppercase; }
+.knowledge-resources .things-sec > summary .sum { order: 0; margin: 0 auto 0 0; }
+.knowledge-resources .things-sec > summary .notebook-create {
+  order: 1; margin: 0 0 0 auto; inline-size: auto; min-block-size: 2rem; padding: .2rem .35rem;
+  font-size: .78125rem; font-weight: 600; color: var(--knowledge-accent); white-space: nowrap;
+}
+.knowledge-resources .rail-add > svg { display: none; }
+.knowledge-resources .file-create::after { content: '+ Add file'; }
+.knowledge-resources .link-create::after { content: '+ Add link'; }
+.knowledge-resources .things-body { padding: .25rem 0 0; }
+.knowledge-resources .things-quiet { margin: .45rem 0; }
+.knowledge-resources .things-list a.row { padding-inline: .25rem; }
+.knowledge-resources .things-sec:not([data-resource-expanded]) :is(.things-list, .things-thumbs) > :nth-child(n+4) { display: none; }
+.knowledge-resources .things-thumbs { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
+.knowledge-resources :is(.things-thumbs a.thumb, .outcome-link) {
+  display: flex; align-items: center; gap: .45rem; padding: .25rem; min-block-size: 2.35rem;
+  aspect-ratio: auto; border: 0; border-radius: .375rem; background: transparent; color: var(--ink);
+  text-align: start; text-decoration: none;
+}
+.knowledge-resources :is(.things-thumbs a.thumb, .outcome-link):hover { background: var(--row-hover); }
+.knowledge-resources .things-thumbs a.thumb img { inline-size: 1.75rem; block-size: 1.75rem; border-radius: .2rem; }
+.knowledge-resources .link-browser { inline-size: 1.75rem; block-size: 1.75rem; }
+.knowledge-resources .link-browser-fallback { inline-size: 100%; block-size: 100%; }
+.knowledge-resources .link-browser > .link-favicon { inline-size: .7rem; block-size: .7rem; }
+.knowledge-resources .link-title { display: block; min-block-size: 0; }
+.knowledge-resources .outcome-link { padding-inline-end: 1.8rem; }
+.knowledge-resources .file-name { font-size: .81rem; overflow-wrap: anywhere; min-inline-size: 0; }
+.knowledge-resources .file-kind { display: inline-flex; align-items: center; gap: .2rem; flex: none; white-space: nowrap; }
+.knowledge-resources .file-kind svg { inline-size: .9rem; block-size: .9rem; }
+.knowledge-resources .rail-tile-tags { position: static; margin-inline-start: auto; }
+.knowledge-resource-more { min-block-size: 2rem; padding-inline: .25rem; color: var(--knowledge-accent); }
+@media (max-width: 760px) {
+  .knowledge-resources { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-resources .things-sec > summary .notebook-create,
+  .knowledge-resources :is(.things-thumbs a.thumb, .outcome-link, .knowledge-resource-more) { min-block-size: 2.75rem; }
+}
 .topic-knowledge-home[data-view=opening] > :is(.knowledge-facts, .knowledge-all-facts),
 .topic-knowledge-home[data-view=cards] > .knowledge-facts,
 .topic-knowledge-home[data-view=facts] > .knowledge-all-facts,
+.topic-knowledge-home[data-view=facts][data-has-wikis=true] > .knowledge-materials,
 .topic-knowledge-home[data-view=facts][data-has-wikis=true] > :is(.topic-wikis, .knowledge-home-search) { display: none; }
 .topic-knowledge .knowledge-facts-back[hidden] { display: none; }
 :is(.knowledge-facts-back, .knowledge-section-head > .knowledge-outline) { flex: none; }

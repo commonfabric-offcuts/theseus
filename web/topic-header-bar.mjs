@@ -80,6 +80,7 @@ export class TopicHeaderBar {
     this.active = false;
     this.available = true;
     this.selected = 'feed';
+    this.knowledgePeople = [];
     this.order = [];
     this.pending = new Set();
     this.attention = null;
@@ -427,6 +428,7 @@ export class TopicHeaderBar {
 
   select(view) {
     this.selected = view;
+    if (view !== 'knowledge') this.setKnowledgePeople();
     if (!this.active) return;
     for (const [tab, name] of [[this.feedTab, 'feed'], [this.team, 'agents'], [this.knowledgeTab, 'knowledge']]) {
       if (!tab) continue;
@@ -435,6 +437,15 @@ export class TopicHeaderBar {
       const index = selected ? 0 : -1;
       if (tab.tabIndex !== index) tab.tabIndex = index;
     }
+  }
+
+  setKnowledgePeople(keeper, researcher) {
+    const next = [...new Set([keeper, researcher].filter(Boolean))];
+    if (next.length === this.knowledgePeople.length &&
+        next.every((id, index) => id === this.knowledgePeople[index])) return;
+    this.knowledgePeople = next;
+    this.needsLayout = true;
+    this.layoutSoon();
   }
 
   setKnowledgeCount(value) {
@@ -521,6 +532,12 @@ export class TopicHeaderBar {
     return placeTopicPeople([...this.pills.keys()], this.order, waiting, unread, oldest, this.reader, arrivals);
   }
 
+  displayOrder(order) {
+    if (this.selected !== 'knowledge' || !this.knowledgePeople.length) return order;
+    const first = this.knowledgePeople.filter(id => order.includes(id));
+    return [...first, ...order.filter(id => !first.includes(id))];
+  }
+
   layoutSignature(order) {
     const waiting = this.attention?.waiting_by_author ?? {};
     const unread = this.attention?.unread_by_author ?? {};
@@ -585,8 +602,9 @@ export class TopicHeaderBar {
       // once natively and ResizeObserver folds any overflow before first paint,
       // without forcing synchronous reflows in rAF #1 or rAF #2.
       if (!this.pending.size) {
-        const order = this.currentOrder(new Set());
-        if (this.attention) this.order = order;
+        const usual = this.currentOrder(new Set());
+        const order = this.displayOrder(usual);
+        if (this.attention) this.order = usual;
         const cap = Math.max(8, Math.ceil(((this.win.innerWidth || 1280) + GAP) / 24));
         const orderedPills = order.map(id => this.pills.get(id).chip);
         const initial = orderedPills.slice(0, cap);
@@ -610,9 +628,10 @@ export class TopicHeaderBar {
       return true;
     }
     if (this.hasLaidOut && !this.needsLayout && !this.bar.hidden && !pinned && !this.pending.size && !this.heldWidths && this.observedWidth !== null) {
-      const order = this.currentOrder(new Set());
+      const usual = this.currentOrder(new Set());
+      const order = this.displayOrder(usual);
       if (this.sameLaidOutChips(order) && this.layoutSignature(order) === this.laidOutSignature) {
-        if (this.attention) this.order = order;
+        if (this.attention) this.order = usual;
         return true;
       }
     }
@@ -663,7 +682,8 @@ export class TopicHeaderBar {
     const previous = new Map(arrivals.size && available > 0 ?
       [...this.chips.children].map(pill => [pill, pill.getBoundingClientRect().left]) : []);
     if (arrivals.size) this.cancelRosterMotion();
-    const order = this.currentOrder(arrivals);
+    const usual = this.currentOrder(arrivals);
+    const order = this.displayOrder(usual);
     const pills = order.map(id => this.pills.get(id).chip);
     for (let index = 0; index < pills.length; index++) {
       const width = this.heldWidths?.get(order[index]);
@@ -749,7 +769,7 @@ export class TopicHeaderBar {
     const focused = this.doc.activeElement;
 
     // A background read may arrive after the roster. Its first snapshot sets the opening order.
-    if (this.attention) this.order = order;
+    if (this.attention) this.order = usual;
     if (overflow.length && available > 0) {
       this.ensurePopup();
       const heading = `${overflow.length} more in this topic`;
