@@ -403,9 +403,9 @@ export class InlineComposer {
     }
     const host = this.$('center-dossier-reply');
     if (host) {
-      host.hidden = true;
       // Retire this mount while its editor read is still cancellable.
       host.replaceChildren();
+      host.hidden = true;
     }
     const mode = this.mode ?? this.kind;
     if (target && (mode === 'message' || mode === 'dossier-reply')) {
@@ -417,7 +417,7 @@ export class InlineComposer {
     if (!afterFirstPaint || this.mode !== 'dossier-reply') this.paintStatus();
     else {
       // Switch the writing surface immediately. Its editor can follow the card.
-      this.root.dataset.kind = this.mode;
+      if (this.root.dataset.kind !== this.mode) this.root.dataset.kind = this.mode;
       // The box keeps its height until then, so it doesn't fold and spring back.
       if (heldHeight) this.root.style.minBlockSize = heldHeight + 'px';
       afterPaint(this.root.ownerDocument.defaultView, () => () => {
