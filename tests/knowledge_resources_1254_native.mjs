@@ -90,7 +90,7 @@ try {
             await files.locator('a.thumb[aria-label="' + longName + '"]').waitFor();
             assert.equal(await files.locator('.sum').textContent(), '');
             await files.getByRole('button', { name: 'Add file', exact: true }).waitFor();
-            await page.screenshot({ path: join(output, name + '-shelves.png') });
+            await page.screenshot({ path: join(output, name + '-shelves.png'), fullPage: true });
             await pages.locator('.knowledge-resource-more').click();
             assert.equal(await pages.locator('a.row:visible').count(), 50);
             assert.equal(await pages.locator('.knowledge-resource-more').getAttribute('aria-expanded'), 'true');
