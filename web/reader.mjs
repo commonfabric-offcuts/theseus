@@ -313,8 +313,14 @@ export class Reader {
     this.sourceBody.addEventListener('pointerdown', event => {
       // A link is only a link: pressing it lights no passage to quote.
       if (event.target.closest?.('a,button,.reader-end')) return;
+      if (!event.shiftKey && event.button === 0 && event.target.closest?.('.inline-code-click')) return;
       this.sourceBody.focus({ preventScroll: true });
       if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
+    });
+    this.sourceBody.addEventListener('code-copy', () => {
+      const here = this.pointer;
+      this.disarm();
+      this.pointer = here;
     });
     this.sourceBody.addEventListener('mousedown', event => { if (event.shiftKey && event.button === 0 && this.hover) event.preventDefault(); });
     // The message wears its focus ring only when a keyboard user Tabs onto it,
@@ -350,6 +356,7 @@ export class Reader {
       if (!this.returnQuotes()) this.disarm();
     });
     this.sourceBody.addEventListener('pointermove', event => this.point(event));
+    this.sourceBody.addEventListener('pointerleave', () => { this.pointer = null; });
     this.dialog.addEventListener('keydown', event => {
       if (this.card && event.target.closest('dialog') === this.dialog && event.key === 'Escape' && !event.isComposing) {
         // A nonmodal inline reply gets no native dialog cancel event. Let

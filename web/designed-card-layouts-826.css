@@ -45,7 +45,7 @@
 }
 .designed-edition-words .md-block + .md-block { margin-block-start: .55em; }
 .designed-edition-words a { color: var(--design-accent); }
-.designed-edition-words :is(.md-code, .md-pre, .md-table th, .md-cell) { background: none; }
+.designed-edition-words :is(.md-pre, .md-table th, .md-cell) { background: none; }
 .designed-edition-photo { margin: 0; min-inline-size: 0; }
 .designed-edition-photo .card-images { display: block; margin: 0; }
 .designed-edition-photo .card-image {

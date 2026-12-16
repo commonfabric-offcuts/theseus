@@ -848,7 +848,11 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 .md-heading{font-weight:700;line-height:1.3}.md-h1{font-size:1.2em}.md-h2{font-size:1.1em}.md-h3,.md-h4{font-size:1em}
 .md-rule{height:1px;background:var(--line);margin:.5rem 0}
 .md-pre{white-space:pre;overflow-x:auto;max-width:100%;width:fit-content;padding:.45rem .7rem;border-radius:.4rem;background:color-mix(in srgb,var(--ink) 6%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.84em;overflow-wrap:normal}
-.md-code{padding:0 .25em;border-radius:.25rem;background:color-mix(in srgb,var(--ink) 8%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em}
+.md-code{position:relative;padding:.08em .4em;border-radius:.3rem;background:color-mix(in srgb,var(--ink) 14%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em}
+.inline-code-click{cursor:pointer}
+.inline-code-editable.feed-fence-anchor{padding-inline-end:1.65rem}
+.md-code[data-copied]{outline:1px solid var(--code-copied-edge,#51b893)}
+.inline-code-badge{position:fixed;z-index:1000;transform:translateY(-100%);width:max-content;padding:.15rem .4rem;border-radius:.25rem;background:var(--code-copied-edge,#51b893);color:#071d17;font:600 .72rem/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;user-select:none}
 .md-quote{padding-left:.9rem;color:var(--muted);font-style:italic}
 .md-quote>.md-block+.md-block{margin-top:.35rem}
 /* A table drawn in box lines keeps its lines touching, as a terminal draws them. */
@@ -1805,35 +1809,42 @@ textarea.message-edit-field:focus-visible{outline:none}
 .carry-reply{--carry:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 13.25l.6-2.85 7.4-7.4a1.5 1.5 0 0 1 2.1 2.1l-7.4 7.4z'/%3E%3Cpath d='M9.75 4l2.25 2.25'/%3E%3C/svg%3E")}
 @media(forced-colors:active){.carry{background-color:CanvasText}}
 
-/* Fenced text in reading views. The action lane is outside the horizontal
-   scroller; hover/focus changes visibility, never the payload's geometry. */
-.md-fence{position:relative;max-width:100%;width:fit-content;min-width:min(3.25rem,100%);padding-top:2rem;border-radius:.4rem}
+/* The Copy column sits beside the source scroller on both short and tall fences. */
+.md-fence{--fence-action-size:2.1rem;position:relative;display:grid;grid-template-columns:minmax(0,max-content) var(--fence-action-size);max-width:100%;width:fit-content;min-height:var(--fence-action-size);border-radius:.4rem}
 .md-fence:not(.hover-quote){background:color-mix(in srgb,var(--ink) 6%,transparent)}
 .hover-quote .md-fence{background:none}
-.md-fence>.md-pre{width:100%;margin:0;background:none;border-radius:0 0 .4rem .4rem}
+.md-fence>.md-pre{grid-column:1;grid-row:1;align-self:start;box-sizing:border-box;width:100%;margin:0;padding-inline-end:.3rem;background:none;border-radius:.4rem}
 .reading-pane article .md-fence>.md-pre{margin:0}
-.fence-copy,.fence-copy-unavailable{position:absolute;right:.25rem;top:0;font:500 .75rem/1.3 ui-sans-serif,system-ui,sans-serif;white-space:normal;text-align:center;user-select:none;-webkit-user-select:none;color:var(--ink)}
-.fence-copy{display:grid;place-items:center;width:2rem;min-width:2rem;min-height:2rem;border:0;border-radius:.25rem;padding:.25rem;color:var(--tip-ink);background:var(--tip-bg);opacity:0;pointer-events:none}
-.fence-copy:hover{color:var(--tip-ink);background:var(--tip-bg)}
-.fence-copy svg{width:1.1rem;height:1.1rem;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.fence-copy-unavailable{max-width:9rem;padding:.2rem .4rem;color:var(--muted)}
+.md-fence:has(>.fence-copy-unavailable){grid-template-columns:minmax(0,max-content);min-height:0}
+.md-fence:has(>.fence-copy-unavailable)>.md-pre{grid-row:2;padding-inline-end:.7rem}
+:is(.fence-copy,.inline-code-copy){box-sizing:border-box;display:grid;place-items:center;border:0;border-radius:.25rem;padding:0;color:var(--ink);background:transparent;user-select:none;-webkit-user-select:none}
+.fence-copy{position:absolute;inset-inline-end:0;top:0;width:2.1rem;height:2.1rem;opacity:.5;pointer-events:auto}
+.inline-code-copy{position:absolute;inset-inline-end:.12rem;top:50%;transform:translateY(-50%);width:1.35rem;height:1.2rem;opacity:0;pointer-events:none}
+.inline-code-editable>.inline-code-copy{position:static;display:inline-grid;transform:none;margin-inline-start:.18rem;height:1.1rem;vertical-align:middle}
+.linked-code-controls{position:relative;display:inline-block;width:0;height:0}
+.linked-code-controls>.inline-code-copy{inset-inline-end:auto;transform:none;z-index:2}
+:is(.fence-copy,.inline-code-copy) svg{width:1rem;height:1rem;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.inline-code-copy svg{box-sizing:content-box;width:.85rem;height:.85rem;padding:.15rem .2rem;border-radius:.22rem;background:var(--tip-bg);color:var(--tip-ink)}
+.fence-copy-unavailable{grid-column:1;grid-row:1;padding:.25rem .7rem 0;color:var(--muted);font:500 .75rem/1.3 ui-sans-serif,system-ui,sans-serif;user-select:none;-webkit-user-select:none}
 .fence-copy-unavailable::before{content:'Open message to copy'}
-.md-fence:hover>.fence-copy,.md-fence:focus-within>.fence-copy,.fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto}
-.fence-copy:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-@media(hover:none),(pointer:coarse){.md-fence{padding-top:2.75rem}.fence-copy{opacity:1;pointer-events:auto;min-width:2.75rem;min-height:2.75rem}.fence-copy-unavailable{padding-top:.6rem}}
+.md-fence:is(:hover,:focus-within)>.fence-copy,.fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
+.inline-code-editable:hover>.inline-code-copy,.inline-code-copy:focus-visible{opacity:1;pointer-events:auto}
+.inline-code-copy[data-linked-code][data-hover]{opacity:1;pointer-events:auto}
+:is(.fence-copy,.inline-code-copy):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+@media(hover:none),(pointer:coarse){.md-fence{--fence-action-size:44px}.fence-copy{width:44px;height:44px;opacity:1}.inline-code-editable>.inline-code-copy{opacity:1;pointer-events:auto}.inline-code-copy[data-linked-code]{display:none}}
 
 :is(.fence-copy-announcement,.deck-copy-status):not(.sr-only){position:fixed;z-index:1000;inset-inline:1rem;bottom:max(1rem,env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;padding:.45rem .75rem;border-radius:.4rem;background:var(--tip-bg);color:var(--tip-ink);font:500 .875rem/1.4 ui-sans-serif,system-ui,sans-serif;overflow-wrap:anywhere;pointer-events:none;user-select:none;-webkit-user-select:none}
 
 .reading-pane>.fence-copy-announcement:not(.sr-only){position:static;display:block;flex:none;max-width:100%;align-self:center;margin:.25rem 0}
-.md-fence:has(>.fence-copy-announcement){display:flex;flex-direction:column}
-.md-fence>.fence-copy-announcement:not(.sr-only){position:static;order:-1;display:block;margin:.25rem;max-width:calc(100% - .5rem);align-self:start;scroll-margin-block:.5rem}
+.md-fence>.fence-copy-announcement:not(.sr-only){grid-column:1/-1;grid-row:2;position:static;display:block;margin:.25rem;max-width:calc(100% - .5rem);align-self:start;scroll-margin-block:.5rem}
 .md-fence>.fence-copy-announcement[data-feedback]::before{content:attr(data-feedback)}
 
 .feed-fence-controls{position:relative;z-index:2;height:0;pointer-events:none}
-.feed-fence-copy{position:fixed;top:anchor(top);left:anchor(right);right:auto;margin-right:.25rem;transform:translateX(calc(-100% - .25rem));z-index:2}
+.feed-fence-copy{position:fixed;inset-inline-end:auto;transform:none;z-index:2}
 .feed-fence-copy[hidden]{display:none}
-.feed-fence-copy:is([data-hover],:hover,:focus-visible),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto}
-@media(hover:none),(pointer:coarse){.feed-fence-copy{opacity:1;pointer-events:auto}}
+.feed-fence-copy.fence-copy:is([data-hover],:hover,:focus-visible),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
+.feed-fence-copy.inline-code-copy:is([data-editable][data-hover],:focus-visible){opacity:1;pointer-events:auto}
+@media(hover:none),(pointer:coarse){.feed-fence-copy.inline-code-copy[data-editable]{opacity:1;pointer-events:auto}}
 
 .feed-fence-anchor:has(>.fence-copy-announcement){min-width:min(17rem,100%)}
 

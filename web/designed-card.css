@@ -214,10 +214,11 @@
 .broadsheet-prose :is(a, button, code, .md-marker, .md-cell), .broadsheet-link {
   color: var(--design-accent);
 }
-.broadsheet-prose :is(code, pre, .md-code, .md-pre, .md-fence, .md-table, .md-cell, button) {
+.broadsheet-prose :is(pre, .md-pre, .md-fence, .md-table, .md-cell) {
   background: var(--design-ground);
 }
 .broadsheet-link { font: 600 .8rem/1.35 ui-sans-serif, system-ui, sans-serif; }
+.designed-card .md-code { background: color-mix(in srgb, currentColor 14%, transparent); }
 @container designed-card (max-width: 429.99px) {
   .broadsheet { gap: .65rem; }
   .broadsheet-columns { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
@@ -504,7 +505,7 @@
 .design-editorial-text { min-inline-size: 0; }
 .design-editorial-link { margin-block-start: .55rem; }
 
-.design-family-copy :is(code, pre, .md-pre, .md-fence, .md-table, .md-cell, button) {
+.design-family-copy :is(pre, .md-pre, .md-fence, .md-table, .md-cell) {
   background: var(--paper);
   color: var(--ink);
 }

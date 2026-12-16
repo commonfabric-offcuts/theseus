@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LightTableRows, rowAnchor, tableRowAt } from '../web/light-table-rows.mjs';
 import * as format from '../web/message-format.mjs';
+import { feedCopyBounds } from '../web/feed-fence-copy.mjs';
 import { nameTopicsWith, openLinksWith, wordNodes } from '../web/links.mjs';
 import { routeHref } from '../web/topic-navigation.mjs';
 import { CardScroll } from '../web/card-scroll.mjs';
@@ -950,6 +951,60 @@ test('fence copy is opt-in, preserves payload and quote mapping, and excludes in
     for (const end of [false, true]) assert.equal(format.sourcePosition(text, n, end), format.sourcePosition(oldCode.childNodes[0], n, end));
   }
   assert.equal(byClass(render(BOX_TABLE, { copyFences: true }), 'fence-copy').length, 0);
+});
+
+test('a Copy button inside inline code leaves both backticks in the quoted range', () => {
+  const body = 'Before `exact words` after.';
+  const host = doc.createElement('article');
+  host.querySelectorAll = selector => byClass(host, selector.slice(1));
+  format.drawPassages(host, body, doc, { copyFences: true });
+  const code = byClass(host, 'md-code')[0], words = code.childNodes[0];
+  assert.equal(byClass(code, 'inline-code-copy').length, 1);
+  const start = format.sourcePosition(words, 0);
+  const end = format.sourcePosition(words, words.data.length, true);
+  assert.equal(body.slice(start, end), '`exact words`');
+});
+
+test('linked code has Copy outside its link and keeps one atomic source range', () => {
+  const href = 'https://example.test/task';
+  const label = '[Run `npm test` and `npm lint`](' + href + ')';
+  const body = 'Before ' + label + ' after.';
+  for (const editableCode of [false, true]) {
+    const host = render(body, { copyFences: true, editableCode });
+    const [link] = byTag(host, 'a'), codes = byClass(link, 'md-code');
+    assert.equal(link.href, href);
+    assert.deepEqual(texts(codes), ['npm test', 'npm lint']);
+    assert.ok(codes.every(code => code.classList.contains('inline-code-linked') && !code.handlers.click));
+    assert.equal(byTag(link, 'button').length, 0);
+    const buttons = byClass(host, 'inline-code-copy');
+    assert.equal(buttons.length, 2);
+    assert.ok(buttons.every(button => button.attributes['aria-label'] === 'Copy' &&
+      button.dataset.linkedCode === '' && button.parentNode === link.nextSibling));
+    for (const code of codes) {
+      const words = code.childNodes[0];
+      assert.equal(body.slice(format.sourcePosition(words, 1), format.sourcePosition(words, 2, true)), label);
+    }
+    assert.equal(format.sourcePosition(link.nextSibling, 0), body.indexOf(label) + label.length);
+  }
+});
+
+test('a linked Copy overlay fits inside the preview without covering its code when a side is free', () => {
+  const clip = { top: 30, bottom: 100, left: 0, right: 160 };
+  const button = { dataset: { linkedCode: '' } };
+  const style = { width: '20px', height: '20px', direction: 'ltr', overflowY: 'hidden' };
+  const edge = { getBoundingClientRect: () => clip };
+  let words = { top: 31, bottom: 47, left: 100, right: 135, width: 35, height: 16 };
+  const code = {
+    classList: { contains: name => name === 'md-code' },
+    ownerDocument: { defaultView: { getComputedStyle: () => style } },
+    closest: () => edge,
+    getClientRects: () => [words],
+  };
+  assert.deepEqual(feedCopyBounds(code, button), { left: 135, right: 155, top: 30, bottom: 50 });
+  words = { ...words, left: 125, right: 160 };
+  assert.deepEqual(feedCopyBounds(code, button), { left: 140, right: 160, top: 47, bottom: 67 });
+  words = { ...words, top: 60, bottom: 76 };
+  assert.deepEqual(feedCopyBounds(code, button), { left: 140, right: 160, top: 40, bottom: 60 });
 });
 
 test('only a terminated closing line proves a fence complete in an excerpt, including quoted fences', () => {

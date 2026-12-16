@@ -36,7 +36,7 @@ const body = 'Before the fence.\n\n~~~~ text\n' + payload + '\n~~~~\n\nAfter the
 const note = 'Opening.\n\n' + body + '\n\n## First card\n' + body + '\n\nTarget after fence.\n\n## Second card\nOther words.';
 const wait = (p, fn, arg) => p.waitForFunction(fn, arg, { timeout: 10000 });
 const query = id => `.message-card[data-id="${id}"]`;
-const feedCopy = card => '.feed-fence-copy[data-message="' + card.match(/data-id="([^"]+)"/)[1] + '"]';
+const feedCopy = card => '.fence-copy.feed-fence-copy[data-message="' + card.match(/data-id="([^"]+)"/)[1] + '"]';
 
 async function open(url, { phone = false, dark = false, width = 390 } = {}) {
   const ctx = await browser.newContext({ viewport: phone ? { width, height: 844 } : { width: 1280, height: 900 }, hasTouch: phone, isMobile: phone, colorScheme: dark ? 'dark' : 'light' });
@@ -119,11 +119,12 @@ try {
             const box = await p.locator(button).boundingBox(); assert.ok(box.width >= 44 && box.height >= 44);
           } else {
             await p.mouse.move(0, 0);
-            assert.equal(await p.locator(button).evaluate(b => getComputedStyle(b).opacity), '0');
+            const opacity = await p.locator(button).evaluate(b => Number(getComputedStyle(b).opacity));
+            assert.ok(opacity > 0 && opacity < 1, 'Copy is faint at rest');
           }
           await copy(p, button);
           assert.equal(await p.locator('#reader').evaluate(d => d.open), false, 'one Copy tap never opens a message');
-          assert.equal(await p.locator(card).evaluate(c => c.tagName), 'BUTTON');
+          assert.ok(await p.locator(card).evaluate(c => c.matches('button, [role=button]')));
           assert.equal(await p.locator('button button').count(), 0, 'no nested button semantics');
           assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
           await picture(p, `${id === message ? 'topic' : 'conversation'}-${label.replaceAll(' ', '-')}`);
@@ -199,8 +200,8 @@ try {
         await press(p, selector);
         await wait(p, () => copyResolves.length === 1);
         assert.equal(await button.getAttribute('data-label'), 'Copying…');
-        assert.equal(await button.getAttribute('aria-label'), 'Copying fenced text…');
-        assert.equal(await button.getAttribute('title'), 'Copying fenced text…');
+        assert.equal(await button.getAttribute('aria-label'), 'Copy');
+        assert.equal(await button.getAttribute('title'), null);
         const box = await button.boundingBox();
         if (phone) assert.ok(box.width >= 44 && box.height >= 44, surface + ' pending touch target');
         await p.evaluate(() => { copyResolves.shift()(); copyMode = 'reject'; });
@@ -459,8 +460,8 @@ try {
       await wait(p, () => copyResolves.length === 1);
       const button = p.locator(selector);
       assert.equal(await button.getAttribute('data-label'), 'Copying…');
-      assert.equal(await button.getAttribute('aria-label'), 'Copying fenced text…');
-      assert.equal(await button.getAttribute('title'), 'Copying fenced text…');
+      assert.equal(await button.getAttribute('aria-label'), 'Copy');
+      assert.equal(await button.getAttribute('title'), null);
       await p.evaluate(() => { copyResolves.shift()(); copyMode = 'real'; });
       await wait(p, s => document.querySelector(s).dataset.label === 'Copied', selector);
       // The app's reply field is a genuine editable paste destination.
