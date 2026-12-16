@@ -168,13 +168,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // Item 654: native taps in sequence, with the page and drawer observed through
   // every animation frame, so an intermediate navigation or close cannot hide.
   for (const size of ['w320', 'w375', 'phone', 'laptop']) for (const theme of ['light', 'dark']) {
-    await check(`rail item 654 ${size} ${theme}: collapsed then open outcome, page and drawer stay on first phone tap, Conversation on second; laptop and topic presses keep their way`, async () => {
+    await check(`rail item 654 ${size} ${theme}: the name expands in place and the balloon opens the Conversation`, async () => {
       const oid = `rail-654-${size}-${theme}`, tid = oid + '-topic';
       await control({ method: 'light_outcome', outcome: oid, title: 'Tap outcome', topic: { id: tid, title: 'Tap topic' } });
+      const { conversation } = await control({ method: 'agent_view', actor: facts.actor, name: 'conversation',
+        args: { workspace_id: oid } });
       const p = await open(oid, '/?topic=t1', size, theme), phone = SIZES[size].mobile;
-      await outlineAtRest(p, oid);
-      await until(async () => Boolean((await outline(p)).outcomes[oid]), 'the outcome row is listed');
       const name = `#outline .ol-outcome[data-workspace-id="${oid}"] .ol-name`;
+      const balloon = `#outline .ol-outcome[data-workspace-id="${oid}"] .ol-conversation-control`;
       const topic = `#outline a[data-topic-id="${tid}"]`;
       const press = async selector => {
         await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
@@ -187,6 +188,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         }
       };
       await show();
+      await until(() => p.evaluate(`!document.documentElement.hasAttribute('data-rails-reading') &&
+        Boolean(document.querySelector(${JSON.stringify(name)})?.getClientRects().length)`), 'the outcome row is ready to press');
       const origin = await loaded(p);
       await p.evaluate(`document.querySelector(${JSON.stringify(name)}).scrollIntoView({block:'center'})`);
       assert.equal((await outline(p)).outcomes[oid].open, false, 'the other outcome starts collapsed');
@@ -201,8 +204,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       })()`);
       await press(name);
       await until(() => p.evaluate('window.item654Clicks>=1'), 'the native press dispatched its click');
-      // Wait on the result of the act, including the old navigation on a red-before run.
-      await until(() => p.evaluate(`document.body.dataset.ready==='true' && (location.search==='?conversation=${oid}' || Boolean(document.querySelector(${JSON.stringify(topic)})))`), 'the expansion or old navigation has drawn');
+      await until(() => p.evaluate(`document.body.dataset.ready==='true' && Boolean(document.querySelector(${JSON.stringify(topic)}))`), 'the expansion has drawn');
       await shot(p, `item-654-${size}-${theme}-first`);
       if (phone) {
         const kept = await p.evaluate(`(()=>{window.item654Watching=false;const b=window.item654Before;return {
@@ -214,20 +216,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         assert.equal((await outline(p)).outcomes.w1.open, true, 'the outcome being read stays expanded too');
       } else {
         await p.evaluate('window.item654Watching=false');
-        assert.equal(await p.evaluate('location.search'), '?workspace='+oid, 'a collapsed laptop outcome still opens its Conversation on the first click');
+        assert.equal(await p.evaluate('location.search'), '?topic=t1', 'the desktop name also expands in place');
       }
-      assert.equal((await outline(p)).outcomes[oid].open, Boolean(phone), 'the phone expands; desktop navigation keeps the collapsed choice');
-      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-disclosure`)}).getAttribute('aria-expanded')`), String(Boolean(phone)), 'the disclosure announces its actual state');
-      await press(name);
-      await until(() => p.evaluate(`document.body.dataset.ready==='true' && location.search==='?workspace=${oid}' && document.getElementById('topic-title').textContent==='Tap outcome'`), 'the second press opens the outcome Conversation');
+      assert.equal((await outline(p)).outcomes[oid].open, true, 'the name expands the outcome');
+      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-disclosure`)}).getAttribute('aria-expanded')`), 'true', 'the disclosure announces its actual state');
+      await press(balloon);
+      await until(() => p.evaluate(`document.body.dataset.ready==='true' && new URLSearchParams(location.search).get('topic')===${JSON.stringify(conversation.topic_id)}`), 'the balloon opens the outcome Conversation');
       if (phone) assert.equal((await drawer(p)).open, false, 'navigation closes the phone drawer');
       await show();
-      await until(async () => (await outline(p)).outcomes[oid].open === Boolean(phone), 'phone navigation keeps topics open; desktop navigation keeps them folded');
+      await until(async () => (await outline(p)).outcomes[oid].open, 'balloon navigation keeps the topics open');
       await shot(p, `item-654-${size}-${theme}-conversation`);
-      if (!phone) {
-        await press(`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-disclosure`);
-        await until(async () => (await outline(p)).outcomes[oid].open, 'the explicit desktop chevron still expands');
-      }
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(topic)})?.getClientRects().length)`), 'the topic is visible');
       await press(topic);
       await until(() => p.evaluate(`document.body.dataset.ready==='true' && location.search==='?topic=${tid}' && document.getElementById('topic-title').textContent==='Tap topic'`), 'a topic press still opens that topic');
@@ -547,14 +545,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // whether its title line is open, and whether its glyph is New message's.
   const pencils = p => p.evaluate(`(()=>{const glyph=document.querySelector('#new-message svg path')?.getAttribute('d'),rail=document.getElementById('rail').getBoundingClientRect();
     const seen=(e,name)=>{if(!e)return null;const b=e.getBoundingClientRect(),n=name?.getBoundingClientRect();
-      return {shown:Number(getComputedStyle(e).opacity),width:Math.round(b.width),height:Math.round(b.height),label:e.getAttribute('aria-label'),tip:e.title,
+      return {shown:Number(getComputedStyle(e).opacity),visible:e.getClientRects().length>0,open:name?.closest('.ol-outcome')?.hasAttribute('data-open'),width:Math.round(b.width),height:Math.round(b.height),label:e.getAttribute('aria-label'),tip:e.title,
         expanded:e.getAttribute('aria-expanded'),glyph:Boolean(glyph)&&e.querySelector('svg path')?.getAttribute('d')===glyph,
         inRail:b.left>=rail.left-0.5&&b.right<=rail.right+0.5,besideName:n?b.left>=n.right-0.5&&b.top<n.bottom&&b.bottom>n.top:null}};
     return {heading:seen(document.getElementById('outline-new-outcome')),
       outcomes:Object.fromEntries([...document.querySelectorAll('#outline .ol-outcome')].filter(li=>!li.hidden).map(li=>[li.dataset.workspaceId,seen(li.querySelector('.ol-new-topic'),li.querySelector('.ol-name'))])),
       plusRows:[...document.querySelectorAll('#outline button,#outline a')].filter(e=>e.getClientRects().length&&/^\\+?\\s*New topic$/.test(e.textContent.trim())).length,
       pageButton:document.getElementById('new-topic').getClientRects().length>0}})()`);
-  await check('rail at 320, 375 and 390 the pencil beside the outcome in the open drawer always shows, 44px, and one tap shows the New topic title line, focused, in the drawer, opening and folding nothing; an empty Return is refused in plain words; Escape closes the line, and Return starts the topic', async () => {
+  await check('rail at 320, 375 and 390 the pencil beside the outcome in the open drawer always shows when the outcome is open, 44px, and one tap shows the New topic title line, focused, in the drawer, opening and folding nothing; an empty Return is refused in plain words; Escape closes the line, and Return starts the topic', async () => {
     for (const [width, theme] of [[320, 'light'], [320, 'dark'], [375, 'light'], [375, 'dark'], [390, 'light'], [390, 'dark']]) {
       const at = `${width} ${theme}`;
       const p = await page('rail-new-topic-' + width + '-' + theme, null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
@@ -562,14 +560,20 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         await q.send('Emulation.setDeviceMetricsOverride', { ...SIZES.phone, width });
         await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
       } });
-      await until(() => p.evaluate('Boolean(document.querySelector("#topics a[data-topic-id=t1]")) && Boolean(document.querySelector("#outline .ol-outcome[data-workspace-id=w1]"))'), at + ': the rail is ready');
       await tap(p, '#rail-open');
       await until(async () => (await drawer(p)).open, at + ': "☰ Outcomes" opens it');
-      // On a phone every pencil shows, at least 44px, beside its outcome's name and inside the drawer; no + New topic row is left.
+      await until(() => p.evaluate(`!document.documentElement.hasAttribute('data-rails-reading') &&
+        Boolean(document.querySelector('#ol-pencil-w1')?.getClientRects().length)`), at + ': the open outcome pencil is ready to press');
+      // On a phone the heading and open outcomes have 44px pencils. Folded outcomes leave that room for the name.
       const drawn = await pencils(p), titles = Object.fromEntries((await view('workspaces', { limit: 100 })).items.map(item => [item.id, item.title]));
       assert.ok(drawn.outcomes.w1 && drawn.heading, at + ': the outcome being read and the Outcomes heading each have a pencil: ' + JSON.stringify(drawn));
+      assert.equal(drawn.outcomes.w1.open, true, at + ': the outcome being read is open');
       for (const [id, pen] of [['heading', drawn.heading], ...Object.entries(drawn.outcomes)]) {
-        assert.deepEqual([pen.shown, pen.width >= 44, pen.height >= 44, pen.glyph, pen.inRail], [1, true, true, true, true], `${at}: ${id}'s pencil always shows, 44px, New message's glyph, in the drawer: ${JSON.stringify(pen)}`);
+        if (id !== 'heading' && !pen.open) {
+          assert.equal(pen.visible, false, `${at}: no creation pencil on the folded ${id} row`);
+          continue;
+        }
+        assert.deepEqual([pen.visible, pen.shown, pen.width >= 44, pen.height >= 44, pen.glyph, pen.inRail], [true, 1, true, true, true, true], `${at}: ${id}'s visible pencil is 44px and uses New message's glyph: ${JSON.stringify(pen)}`);
         if (id !== 'heading') assert.deepEqual([pen.besideName, pen.label, pen.tip], [true, `New topic in ${titles[id]}`, 'New topic'], `${at}: ${id}'s pencil sits beside its name, named and with its tooltip: ${JSON.stringify(pen)}`);
       }
       assert.deepEqual([drawn.heading.label, drawn.heading.tip], ['New outcome', 'New outcome'], at + ': the heading\'s pencil is New outcome');
@@ -613,7 +617,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         at + ': the new topic opens on the Agents picker');
       assert.equal(await p.evaluate("document.querySelectorAll('dialog[open]').length"), 0);
       await shot(p, 'rail-new-topic-started-' + width + '-' + theme);
-      await tap(p, '.topic-roster-heading[data-pick-topic-agents] > button');
+      const feedTab = 'button[role="tab"][aria-controls="messages"]';
+      const feedBack = '.topic-roster-heading[data-pick-topic-agents] > button';
+      const feed = await p.evaluate(`document.querySelector(${JSON.stringify(feedTab)})?.getClientRects().length`) ? feedTab : feedBack;
+      await tap(p, feed);
+      await until(() => p.evaluate('!document.querySelector("body[data-topic-agents]")'), at + ': returned to the feed');
       await tap(p, '#new-message');
       await until(() => p.evaluate("document.getElementById('new-message-sheet').open"), at + ': explicit New message still opens its sheet');
       assert.deepEqual(p.errors, []); await p.close();

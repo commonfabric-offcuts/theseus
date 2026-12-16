@@ -753,6 +753,20 @@ newest-first. Continue with the cursor from the same Wiki search.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
 
+For the Knowledge tab, pass `topic_id` and `kinds: ["knowledge_page", "knowledge"]`.
+The page group comes first and shows each matching page once. Its match
+names the readable Wiki to open with `wiki_id` and `wiki_name`. The facts group covers
+the topic's facts and readable facts linked into its outcome.
+
+`aim-next link FACT` prints a link that opens the topic's All facts view with
+the fact card selected. An authored link checks that the fact belongs to
+the named topic and that the writer and addressed readers can open it.
+
+The Knowledge tab reads each Wiki's available keeper and current readable fact
+count from knowledge_wikis. The result also gives the topic's Wiki count and
+its shared keeper when one keeper keeps every Wiki. The first knowledge page
+reports unplaced_count for readable current facts outside any readable Wiki.
+
 Use `all_wikis: true` in place of `wiki_id` to search all current Wikis the
 reader can open. The response includes `wiki_count` and one
 `knowledge_page` result group, with each page appearing once. A page result
@@ -1056,9 +1070,10 @@ cover only the returned page and follow the same access checks as their links.
 On a page from the Wiki’s own topic, the title action opens the composer
 addressed to its available keeper. A page shared from another topic stays
 readable when the reader has origin access, and Tell shows why it is disabled.
-The removable page subject is saved in the draft as
-`wiki_subject: {wiki_id, page_id}`. Publishing rechecks the page and keeper
-and records the existing page and Wiki subjects with the message.
+The removable subject is saved in the draft as
+`wiki_subject: {wiki_id, page_id}` from a page, or `wiki_subject: {wiki_id}` from
+the Wiki’s front screen. Publishing rechecks the current keeper and the
+page when specified, then records the subjects with the message.
 `knowledge_proposed` takes `request_page_id` to return proposals from public
 request dossiers with that page and Wiki subject. The scope follows the
 request when it proposes a new page or moves a fact. The page offers use the

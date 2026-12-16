@@ -762,21 +762,24 @@ export class InlineComposer {
   }
   popWikiMessage(wiki, page, { prefill = '', opener } = {}) {
     const editor = this.editor;
-    if (!wiki.keeper || page.topic_id !== wiki.topic_id || !this.admits() || this.state().readOnly || editor.conflict ||
-        editor.unavailable || editor.authorityRecovery || editor.dossierSendPending) return;
+    if (!wiki.keeper || editor?.context?.topicId !== wiki.topic_id || (page && page.topic_id !== wiki.topic_id) ||
+        !this.admits() || this.state().readOnly || editor.conflict || editor.unavailable ||
+        editor.authorityRecovery || editor.dossierSendPending) return;
     if (this.sheet?.open ? (this.mode ?? this.kind) !== 'message'
       : !this.pop('message', { returnFocus: opener, wikiMessage: true })) return;
     const subject = editor.draft.wiki_subject;
-    const samePage = subject?.wiki_id === wiki.id && subject.page_id === page.id;
+    const sameSubject = subject?.wiki_id === wiki.id && subject.page_id === page?.id;
+    const target = page ?? wiki;
     if (wikiMessageHasContent(editor)) {
-      if (samePage) {
-        this.wikiSubjectPage = page;
+      if (sameSubject) {
+        this.wikiSubjectTarget = target;
         this.paintStatus();
       } else this.notice('Your existing draft is open. Finish it before starting this Wiki message.');
       return;
     }
-    this.wikiSubjectPage = page;
-    editor.edit({ wiki_subject: { wiki_id: wiki.id, page_id: page.id }, addressees: [wiki.keeper.id],
+    this.wikiSubjectTarget = target;
+    const wikiSubject = page ? { wiki_id: wiki.id, page_id: page.id } : { wiki_id: wiki.id };
+    editor.edit({ wiki_subject: wikiSubject, addressees: [wiki.keeper.id],
       intent: 'tell', whisper: false, ...(prefill ? { body: prefill, caret: { start: prefill.length, end: prefill.length } } : {}) });
     this.callbacks.edit(editor, this.presentation);
     this.drawEditor();
@@ -791,7 +794,7 @@ export class InlineComposer {
         editor.conflict || editor.dossierSendPending) return false;
     editor.edit({ wiki_subject: null, addressees: [], intent: null, whisper: null,
       body: '', caret: { start: 0, end: 0 } });
-    this.wikiSubjectPage = null;
+    this.wikiSubjectTarget = null;
     this.callbacks.edit(editor, this.presentation);
     return true;
   }
@@ -1109,8 +1112,9 @@ export class InlineComposer {
     if (chip) {
       chip.hidden = !subject || (this.mode ?? this.kind) !== 'message';
       if (!chip.hidden) {
-        const page = this.wikiSubjectPage;
-        const title = page?.id === subject.page_id ? page.name : 'this Wiki page';
+        const target = this.wikiSubjectTarget;
+        const title = target?.id === (subject.page_id ?? subject.wiki_id) ? target.name
+          : subject.page_id ? 'this Wiki page' : 'this Wiki';
         const label = 'About ' + title + ': ×';
         if (chip.textContent !== label) chip.textContent = label;
         chip.setAttribute('aria-label', 'Remove subject: ' + title);

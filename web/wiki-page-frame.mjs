@@ -378,6 +378,7 @@ export class WikiPageFrame {
       this.newPageSheet?.setKeeperName(this.keeperName);
       this.notesTab?.setKeeperName(this.keeperName);
       this.paintTell();
+      this.paintOverviewTell();
       if (previous.keeper?.id !== this.wiki.keeper?.id || previous.keeper?.name !== this.wiki.keeper?.name) {
         const view = this.sectionView;
         const home = this.researchHome;
@@ -780,6 +781,15 @@ export class WikiPageFrame {
     return true;
   }
 
+  paintOverviewTell() {
+    const button = this.overviewTell, keeper = this.wiki.keeper;
+    if (!button) return;
+    button.hidden = !keeper || keeper.id === this.writing.bootstrap.actor ||
+      this.writing.topicId !== this.wiki.topic_id;
+    const words = keeper ? '✦ Tell ' + keeper.name + '…' : '';
+    if (button.textContent !== words) button.textContent = words;
+  }
+
   showOverview(timing) {
     this.overviewDrawn = true;
     this.overviewKeeps = this.wiki.keeps ?? '';
@@ -790,6 +800,12 @@ export class WikiPageFrame {
     const purpose = this.node('p', 'knowledge-small-caps', this.wiki.purpose === 'learns' ? 'Research wiki' : 'Wiki');
     const header = this.node('header', 'wiki-overview-header');
     header.append(heading);
+    if (this.writing?.tell) {
+      this.overviewTell = this.button('', () => this.writing.tell(this.wiki, null, { opener: this.overviewTell }),
+        'wiki-control wiki-tell wiki-overview-tell');
+      header.append(this.overviewTell);
+      this.paintOverviewTell();
+    }
     this.pageBody.replaceChildren(purpose, header);
     this.headerActions.mount(header, header);
     this.closeResearchHome();
