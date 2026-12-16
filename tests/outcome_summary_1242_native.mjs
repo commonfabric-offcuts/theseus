@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine, mode] = process.argv.slice(2);
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [];
+await mkdir(output, { recursive: true });
+let browser;
+
+try {
+  const { origin, token, instance_id, agent, actor } = await control({ method: 'ready' });
+  const auth = { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' };
+  const bootstrap = await (await fetch(origin + '/api/bootstrap', { headers: auth })).json();
+  const authority = { authority_id: bootstrap.authority.authority_id, authority_epoch: bootstrap.authority.authority_epoch };
+  const command = async (kind, target, args, expected = {}) => {
+    const response = await fetch(origin + '/api/command', { method: 'POST', headers: auth, body: JSON.stringify({
+      v: 1, instance_id, operation_id: randomUUID(), kind, target, args, expected: { ...expected, authority },
+    }) });
+    const result = await response.json();
+    assert.equal(result.status, 'committed', JSON.stringify(result));
+    return result.result;
+  };
+  const post = async (topic_id, body, post_args = {}, sender = agent) => {
+    const result = await control({ method: 'agent_message', operation_id: randomUUID(), topic_id, sender, body,
+      whole_topic: true, post_args });
+    assert.equal(result.status, 'committed', JSON.stringify(result));
+    return result.result.message_id;
+  };
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const cells = mode === 'quick' ? [[1440, 'paper', 'light'], [390, 'black', 'dark']]
+    : [1440, 390].flatMap(width => ['black', 'paper'].flatMap(look =>
+      ['light', 'dark'].map(color => [width, look, color])));
+  for (const [width, look, colorScheme] of cells) {
+    const key = `outcome-1242-${width}-${look}-${colorScheme}`;
+    const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme, hasTouch: width === 390,
+      isMobile: width === 390, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    const result = { key, errors: [] };
+    results.push(result);
+    page.on('pageerror', error => result.errors.push(error.message));
+    const ready = () => page.locator('body[data-ready="true"]').waitFor();
+    const press = locator => width === 390 ? locator.tap() : locator.click();
+    const summary = page.locator('#outcome-summary');
+    const sheet = page.locator('#outcome-summary-sheet');
+    const open = locator => press(locator.filter({ visible: true }).first());
+    try {
+      await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+      const { conversation_id: feed } = await command('workspace.create', {}, {
+        id: key, title: 'River access', purpose: 'Keep the river path open', team: [agent], coordinator: agent,
+      });
+      await page.goto(origin + '/?workspace=' + key);
+      await ready();
+      await page.locator('#outcome-details').waitFor();
+      assert.equal(await page.locator('#topic-title').textContent(), 'River access');
+      assert.equal(await summary.isVisible(), false);
+      assert.equal(await page.locator('#outcome-page').isVisible(), false);
+
+      const topic = key + '-topic';
+      await command('opening.save', { opening_id: key + '-opening' }, {
+        workspace_id: key, topic_id: topic, title: 'Path closures',
+        participants: [agent], body: 'Path closures', attachments: [],
+      }, { opening_revision: 0 });
+      await command('opening.publish', { opening_id: key + '-opening' }, {}, { opening_revision: 1 });
+      await post(feed, 'This post belongs in the Feed only', {}, 'person');
+      const ask = await post(topic, 'Which route should stay open?', {
+        intent: 'ask', go_ahead: false, addressees: [actor], ask_wait: { root_id: null, cover_revision: 0, questions: [
+          { actor_id: actor, text: 'Which route should stay open?', options: ['River', 'Hill'],
+            default: 'River', reason: null },
+        ] },
+      });
+      await page.goto(origin + '/?conversation=' + key);
+      await ready();
+      await summary.getByRole('button', { name: '1 waits on you' }).waitFor();
+      await summary.getByRole('button', { name: '1 new in its topics' }).waitFor();
+      await press(summary.getByRole('button', { name: '1 new in its topics' }));
+      await sheet.getByRole('button', { name: 'Path closures · 1 new' }).waitFor();
+      await press(sheet.getByRole('button', { name: 'Close' }));
+      await press(summary.getByRole('button', { name: '1 waits on you' }));
+      await sheet.getByText('Which route should stay open?', { exact: false }).waitFor();
+      await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
+      await sheet.locator(`[id="reply-${ask}-writing-body"]`).fill('Keep the river path open.');
+      const send = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'message.send');
+      send.catch(() => {});
+      await press(sheet.locator(`[id="reply-${ask}-send"]`));
+      assert.equal((await (await send).json()).status, 'committed');
+      await press(sheet.getByRole('button', { name: 'Close' }));
+      await summary.getByRole('button', { name: /waits on you/ }).waitFor({ state: 'hidden' });
+
+      await press(page.locator('#outcome-details'));
+      const details = page.locator('#outcome-details-sheet');
+      await details.getByText('Keep the river path open', { exact: true }).waitFor();
+      await details.getByRole('heading', { name: 'Target', exact: true }).waitFor();
+      await press(details.getByRole('button', { name: 'Close' }));
+      await press(page.getByRole('button', { name: 'More for this outcome' }));
+      await press(page.getByRole('menuitem', { name: 'Rename…' }));
+      const title = page.getByRole('textbox', { name: 'Outcome title' });
+      await title.fill('River access plan');
+      await title.press('Enter');
+      await page.getByRole('heading', { name: 'River access plan', exact: true }).waitFor();
+
+      await open(page.getByRole('button', { name: 'Agents', exact: true }));
+      await page.locator('#team-page #outcome-tools').getByRole('heading', { name: 'Skills and tools' }).waitFor();
+      await page.locator('#team-page').getByRole('link', { name: /Team page/ }).waitFor();
+      assert.deepEqual(result.errors, []);
+      result.passed = true;
+      await page.screenshot({ path: join(output, key + '.png') });
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  await control({ method: 'stop' }).catch(() => {});
+  await exit;
+  await writeFile(join(output, 'outcome-summary-results.json'), JSON.stringify({ engine, results, errors: errors() }, null, 2) + '\n');
+}
