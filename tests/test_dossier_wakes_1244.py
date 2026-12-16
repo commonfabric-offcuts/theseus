@@ -147,6 +147,16 @@ class DossierWakesTest(AgentVerbCase):
         self.committed(self.post("Now on.", self.root))
         self.assertEqual(self.preview(self.root)["agents"], ["agent-a"])
 
+    def test_opening_preview_invalidates_when_an_unsubscribed_coordinator_is_removed(self):
+        self.committed(self.setting())
+        before = self.store.view("owner", "topic", {"topic_id": "t1"})
+        self.assertEqual(before["topic"]["dossier_wake_coordinator"], "agent-b")
+        self.participation("agent-b", False)
+        after = self.store.view("owner", "topic", {"topic_id": "t1"})
+        self.assertEqual(before["participants"], after["participants"])
+        self.assertIsNone(after["topic"]["dossier_wake_coordinator"])
+        self.assertIsNone(self.preview()["coordinator"])
+
     def test_join_split_and_move_update_the_public_audience(self):
         self.committed(self.setting())
         self.committed(self.post("Warm the first dossier.", self.root))

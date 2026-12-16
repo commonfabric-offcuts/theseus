@@ -11495,7 +11495,7 @@ function paintParticipants(current, participants) {
     .map(person => ({ ...person, id: person.actor_id })), personChoice);
   // Who may be addressed changed: repaint the recipient chips and choice.
   dossierWakeRoster = current.dossier_wake ? JSON.stringify([
-    current.id, current.coordinator_id,
+    current.id, current.dossier_wake_coordinator, current.owner_id, current.creator_id,
     participants.map(person => [person.actor_id, person.enabled, person.receiving]),
     outcomeMembers?.map(person => [person.actor_id, person.enabled, person.seat_ended]),
   ]) : null;
