@@ -145,7 +145,7 @@ export function pencilKey(event, composer) {
       const start = field.selectionStart, end = field.selectionEnd, direction = field.selectionDirection, target = composer.noteTarget;
       if (!sheet?.open) { composer.pop(composer.outcome ? kind : undefined); composer.noteTarget = target; }
       if (composer.chooseKind(kind)) {
-        if (!composer.dossierPencilOpen) {
+        if (!composer.pencilOwnsTabFocus) {
           if (kind !== 'search') field.focus({ preventScroll: true });
           field.setSelectionRange(start, end, direction);
         }

@@ -425,7 +425,7 @@ export class InlineComposer {
     const button = this.$('kind-' + kind);
     button?.addEventListener('click', () => {
       const leavingSearch = this.mode === 'search' && kind !== 'search';
-      if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch && !this.dossierPencilOpen)
+      if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch && !this.pencilOwnsTabFocus)
         button.focus({ preventScroll: true });
     });
     button?.addEventListener('keydown', event => {
@@ -445,7 +445,7 @@ export class InlineComposer {
         : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : null;
       if (next === null) return;
       event.preventDefault(); event.stopPropagation();
-      if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true }) && !this.dossierPencilOpen)
+      if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true }) && !this.pencilOwnsTabFocus)
         this.$('kind-' + kinds[next]).focus();
     });
   }
@@ -502,28 +502,42 @@ export class InlineComposer {
   }
   dossierReplyReady(resting) {
     this.root.style.minBlockSize = '';
+    const field = this.hostedReplyField;
+    const request = this.pencilReplyFocus;
+    this.pencilReplyFocus = null;
+    if (field && request && this.dossierPencilOpen && this.opening === request.opening &&
+        this.root.ownerDocument.activeElement === request.active) this.focusPencilTab();
     // Learn the height when the editor is ready. Reusing it on put-away
     // avoids forcing the old and new boxes through layout in the gesture.
-    if (this.hostedReplyField) {
+    if (field) {
       const width = this.root.ownerDocument.defaultView.innerWidth;
       this.shownReplyFootprint = { width, height: this.root.offsetHeight };
       if (resting) this.replyFootprint = this.shownReplyFootprint;
     }
-    const request = this.pencilReplyFocus;
-    this.pencilReplyFocus = null;
-    const field = this.hostedReplyField;
-    if (field && request && this.dossierPencilOpen && this.opening === request.opening &&
-        this.root.ownerDocument.activeElement === request.active) this.focusWritingEnd(field);
   }
   get dossierPencilOpen() { return Boolean(this.sheet?.open && this.dossierReply); }
+  get pencilOwnsTabFocus() {
+    return this.dossierPencilOpen && (this.mode !== 'conversation' || !this.conversation?.result);
+  }
   focusWritingEnd(field) {
     field.focus({ preventScroll: true });
     field.setSelectionRange(field.value.length, field.value.length);
   }
   focusPencilTab() {
-    const field = this.mode === 'dossier-reply' ? this.hostedReplyField : this.mainField();
-    if (field) this.focusWritingEnd(field);
-    else this.pencilReplyFocus = { opening: this.opening, active: this.root.ownerDocument.activeElement };
+    if (this.mode !== 'dossier-reply') {
+      this.focusWritingEnd(this.mainField());
+      return;
+    }
+    const field = this.hostedReplyField;
+    if (!field) {
+      const tab = this.$('kind-dossier-reply');
+      tab.focus({ preventScroll: true });
+      this.pencilReplyFocus = { opening: this.opening, active: tab };
+      return;
+    }
+    // Reply can finish loading while its tab is hidden and be measured at width zero.
+    this.dossierReply.fit?.();
+    this.focusWritingEnd(field);
   }
   mainField() {
     if (this.mode === 'search') return this.search.input;
@@ -555,7 +569,7 @@ export class InlineComposer {
       this.callbacks.openConversation?.();
     }
     this.paintStatus();
-    if (this.dossierPencilOpen && kind !== 'conversation') this.focusPencilTab();
+    if (this.pencilOwnsTabFocus) this.focusPencilTab();
     else if (!fromStrip) {
       const field = this.mainField();
       if (field !== previousField || this.hostedReplyField) field.focus({ preventScroll: true });
@@ -945,7 +959,7 @@ export class InlineComposer {
     const result = this.conversation?.result;
     const postedLink = result?.target && this.destinationMode() ? this.$('post-destination-open')
       : result && this.mode === 'conversation' ? this.$('conversation-open') : null;
-    if (!activated || !this.dossierPencilOpen || this.mode === 'conversation') {
+    if (!activated || !this.pencilOwnsTabFocus) {
       const field = this.hostedReplyField ?? postedLink ?? (kind === 'search' ? this.search.input : this.field);
       field.focus();
       if (this.mode === 'conversation' && this.conversation.result) this.dossier?.reply.focusWhenReady();

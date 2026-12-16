@@ -31,8 +31,9 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const viewport of viewports) {
     const phone = viewport.width === 390;
-    const slowReply = !phone && viewport.height !== 1100;
+    const slowReply = !phone;
     const leaveWhileLoading = viewport.height === 900;
+    const returnWhileLoading = viewport.height === 1100;
     const label = `${viewport.width}x${viewport.height}`;
     const topic = 'pencil-reply-' + label;
     const [created] = await control({ method: 'navigation_topics',
@@ -88,10 +89,11 @@ try {
       else await pencil.click();
       await sheet.waitFor();
       await tab('Reply').waitFor();
-      if (leaveWhileLoading) {
+      if (leaveWhileLoading || returnWhileLoading) {
         await tab('Note').click();
         await main.fill('Keep this caret while Reply loads');
         await main.evaluate(input => input.setSelectionRange(3, 3));
+        if (returnWhileLoading) await tab('Reply').click();
       }
       read.resolve();
       if (leaveWhileLoading) {
@@ -153,6 +155,15 @@ try {
       await search.fill('station');
       await tab('Dossier').click();
       await checkEnd(main, 'Dossier after Search');
+      await main.evaluate(input => input.setSelectionRange(1, 1));
+      await tab('Conversation').click();
+      await checkEnd(main, 'New Conversation after a tab press');
+      if (!phone) {
+        await tab('Dossier').click();
+        await main.evaluate(input => input.setSelectionRange(1, 1));
+        await page.keyboard.press('Alt+c');
+        await checkEnd(main, 'New Conversation using the pencil shortcut');
+      }
       await tab('Reply').click();
       await checkEnd(field, 'Reply after Dossier');
       if (viewport.height === 1100) {
