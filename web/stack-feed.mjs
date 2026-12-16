@@ -1973,10 +1973,11 @@ export class StackFeed {
         if (page.items?.length !== 1 || item?.id !== id || item.topic_id !== topic_id || item.withheld ||
             item.stack_position?.root_id !== id) throw Error('The dossier changed. Open its menu again.');
       }
-      this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages), dossierTitle });
+      const center = stack.archivedProjection ? null : this.singleDossierWorkflow?.dismissal(id);
+      this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages), dossierTitle, center });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false } = {}) {
+  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false, center } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
@@ -1985,9 +1986,10 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item) || 'Dossier');
     const undo = undoable ? this.remember((_at, report) => {
       dismiss?.();
-      this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: report && (result => {
-        report(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, title);
-      }) });
+      this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: result => {
+        if (!result.trashed) center?.restored();
+        report?.(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, title);
+      } });
       return false; // Trash announces the reversal on confirmation.
     }, { kind: undoKind, ready: () => Boolean(saved) }) : null;
     this.act('stack.trash', item, { trashed, ...(through !== undefined && { through }) }, [], {
@@ -2003,6 +2005,7 @@ export class StackFeed {
         if (!projected) this.shelf?.trashChanged(result);
         this.press.after('stacks', () => this.arrange());
         this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
+        if (result.trashed) center?.commit(result).catch(this.status);
         if (result.changed) {
           if (saved) dismiss = this.showDossierUndo(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, undo, title, item.id);
           restored?.(result);
@@ -2121,8 +2124,10 @@ export class StackFeed {
   }
   prepareDoneChoice(askId, group, current) {
     const stack = this.stackFor(askId), before = stack && positionOf(stack);
-    if (!before || before.below || before.trashed) return null;
+    if (!before || before.trashed) return null;
     const root = before.root_id;
+    const center = this.singleDossierWorkflow?.dismissal(root);
+    if (before.below && !center) return null;
     const focus = this.doc.activeElement;
     const handOff = group?.contains(focus) && this.list.contains(group) ? this.focusAfterDossier(root) : null;
     const departure = this.archiveShelf()?.departing(this.state.sections?.get(stack.id));
@@ -2152,42 +2157,45 @@ export class StackFeed {
         }
         shelf?.putAway(stack.id);
         closeUp(this.list, () => this.arrange());
-        if ([focus, this.doc.body].includes(this.doc.activeElement)) handOff?.();
+        if (!center && [focus, this.doc.body].includes(this.doc.activeElement)) handOff?.();
         shelf?.fly(departure, stack.id);
       });
       finishReading?.();
+      center?.commit(archived).catch(this.status);
 
       const undo = this.remember(() => {
         dismiss?.();
         const at = this.doc.activeElement;
-        void this.undoDoneChoice(stack, before, done, archived.aside_revision, at, current);
+        void this.undoDoneChoice(stack, before, done, archived.aside_revision, at, current, center);
         return false;
       });
       const dismiss = this.showDossierUndo(`Marked done “${title}”`, undo, title, root, false, result.wiki_offer);
     };
   }
 
-  async undoDoneChoice(stack, before, done, revision, focus, current) {
+  async undoDoneChoice(stack, before, done, revision, focus, current, center) {
     const found = this.rootOf(stack);
     if (!found || this.gone) return;
     const { item, position } = found, root = before.root_id;
     if (position.aside_revision >= revision && !matchesDone(position, done)) return;
-    const args = { through: null, key: before.order_key };
+    const args = { through: before.below ? before.through : null, key: before.order_key,
+      ...(before.below && before.aside_keep && { keep: true }) };
     const restore = asideRevision => this.confirmedAct('stack.aside',
       { ...item, acts: { ...item.acts, aside_revision: asideRevision } }, args, undefined, true);
     try {
       const result = await restoreDone({ write: restore,
         read: () => readDonePosition(this.readNamed, this.instanceId, stack.head.topic_id, root),
         revision: Math.max(revision, position.aside_revision), root, done, current: () => !this.gone && current() });
-      if (this.gone || !current() || result?.through !== null) return;
+      if (this.gone || !current() || result?.through !== args.through) return;
       const placements = this.railPlacements ??= new Map();
       if ((placements.get(root)?.aside_revision ?? 0) <= result.aside_revision) {
-        placements.set(root, { ...args, aside_revision: result.aside_revision });
+        placements.set(root, { ...args, aside_keep: args.keep, aside_revision: result.aside_revision });
       }
       const from = this.shelf?.replicaRect(stack.id);
       this.shelf?.broughtBack(stack.id);
       closeUp(this.list, () => this.arrange());
-      if ([focus, this.doc.body].includes(this.doc.activeElement)) this.focusOn(stack.id);
+      if (center) center.restored();
+      else if ([focus, this.doc.body].includes(this.doc.activeElement)) this.focusOn(stack.id);
       const section = this.state.sections?.get(stack.id);
       if (from && section) this.shelf.back(from, section);
       this.say('Put back');
@@ -2213,12 +2221,19 @@ export class StackFeed {
     return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
-  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false } = {}) {
+  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false, restoreCenter } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
-    const view = this.singleDossierWorkflow?.view;
-    const archivingCenter = below && !position.below && !keep && !done && view?.enabled && view.root === root;
+    // A swipe already owns its advance. Direct actions use the same queue
+    // once their own receipt arrives, without issuing another write.
+    const center = below && (done || !position.below) && !keep && undoable && !restoreCenter
+      ? this.singleDossierWorkflow?.dismissal(root) : null;
+    if (center) {
+      focus = false;
+      noticeWhenKept = true;
+    }
+    const reopen = restoreCenter ?? center?.restored;
     const kept = below && (keep || this.keepArchivedStarred && this.state.starred.has(root));
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
@@ -2261,11 +2276,11 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
-      if (archivingCenter && view.enabled) {
+      if (!done && reopen) {
         return this.setAside(stack, position.through !== null, {
           undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
           keep: position.aside_keep === true, focus: false, at, undoRevision: asideRevision,
-          committed: this.reopenArchivedDossier(root, position.through),
+          committed: result => { if (result.through === position.through) reopen(); },
         });
       }
       if (!done && !report && !landInRail) return this.setAside(stack, position.through !== null, {
@@ -2294,6 +2309,10 @@ export class StackFeed {
         current: () => !this.gone }) : write(asideRevision);
       restored.then(result => {
         if (done && position.below && !this.gone) this.shelf?.refresh();
+        if (done && reopen) {
+          if (!this.gone && result?.through === position.through) reopen();
+          return;
+        }
         if (!undoFocus || this.gone || !result) return;
         if (result.through !== null && !(done && (!position.below || returnFocus))) return;
         const at = this.doc.activeElement;
@@ -2347,6 +2366,7 @@ export class StackFeed {
           }
         }
         if (done && position.below && !this.gone) this.shelf?.refresh();
+        if (result.through !== null) center?.commit(result).catch(this.status);
         committed?.(result);
       };
     }
@@ -2479,9 +2499,8 @@ export class StackFeed {
     }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
-  installOneDossierWorkflow(workflow, reopenArchivedDossier) {
+  installOneDossierWorkflow(workflow) {
     this.singleDossierWorkflow = workflow;
-    this.reopenArchivedDossier = reopenArchivedDossier;
     const { doc } = this;
     this.dossierKeysFromPage = event => {
       const at = doc.activeElement;
@@ -2582,11 +2601,11 @@ export class StackFeed {
     return departure;
   }
 
-  archiveSingleDossier(root) {
+  archiveSingleDossier(root, restoreCenter) {
     const stack = this.stackFor(root);
     if (!stack) return Promise.resolve(false);
     return new Promise((resolve, reject) => {
-      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, committed: () => resolve(true), refused: reject }))
+      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, restoreCenter, committed: resolve, refused: reject }))
         resolve(false);
     });
   }
