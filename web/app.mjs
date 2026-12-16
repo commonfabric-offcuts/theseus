@@ -12750,7 +12750,7 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
   const dirty = () => purpose.hasUnprotectedWriting || targets.hasUnprotectedWriting;
   const closeDetails = () => {
     if (dirty()) {
-      notice.textContent = 'Save the open edit before closing.';
+      showLine(notice, 'Save the open edit before closing.');
       return false;
     }
     details.close();
@@ -12780,7 +12780,7 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
     if (!current() || !workspace || details.open) return;
     trigger = from;
     if (from !== opener) standing.dataset.more = 'open';
-    notice.textContent = '';
+    showLine(notice, '');
     details.showModal();
     close.focus();
     void run(() => Promise.all([targets.load(), standings()]));
