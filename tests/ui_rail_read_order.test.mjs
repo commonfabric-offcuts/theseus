@@ -214,6 +214,65 @@ test('Knowledge Files honors All files opened during a refresh', async () => {
   assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [8, 5]);
 });
 
+test('Knowledge Files honors All opened after Files returns while Pages is still loading', async () => {
+  const { rail, topic, started, release } = knowledgeFilesFixture();
+  const calls = [];
+  rail.doc = escapeDocument();
+  rail.doc.visibilityState = 'visible';
+  rail.dossierSelection = { ids: new Set() };
+  rail.readNotebook = ThingsRail.prototype.readNotebook;
+  rail.handles.view = async (name, { cursor }) => {
+    calls.push([topic.version, name, cursor ?? null]);
+    if (name === 'topic_tools') return { linked: [] };
+    if (name === 'memory_items') {
+      if (topic.version === 1) return { items: [] };
+      if (!cursor) return { items: [{ id: 'first' }], next_cursor: 1 };
+      started.resolve();
+      await release.promise;
+      return { items: [{ id: 'second' }], next_cursor: null };
+    }
+    assert.equal(name, 'topic_files');
+    const rows = seqs => seqs.map(seq => knowledgeFile(topic, seq));
+    if (topic.version === 1) return { topic_id: topic.id, items: rows([1000, 999, 998, 1]),
+      next_cursor: null, total: 4 };
+    if (!cursor) return { topic_id: topic.id, items: rows([1000, 999, 998]),
+      next_cursor: [2, null], total_at_least: 3 };
+    assert.deepEqual(cursor, [2, null]);
+    return { topic_id: topic.id, items: rows([1]), next_cursor: null };
+  };
+  await rail.reload();
+  const details = rail.doc.createElement('details'), body = rail.doc.createElement('div');
+  const sum = rail.doc.createElement('span'), rows = rail.doc.createElement('div');
+  sum.textContent = '4';
+  rows.className = 'things-thumbs';
+  for (const image of rail.lastFound.images) {
+    const tile = rail.doc.createElement('a');
+    tile.textContent = image.attachment.id;
+    rows.append(tile);
+  }
+  body.append(rows);
+  details.append(sum, body);
+  rail.paintResourceMore('images', { details, body, sum }, rail.lastFound);
+  const all = body.querySelector('.knowledge-resource-more');
+  assert.equal(all.textContent, 'All 4 ›');
+
+  topic.version = 2;
+  const refresh = rail.reload();
+  await started.promise;
+  await turn();
+  assert.deepEqual(calls.filter(([version]) => version === 2), [
+    [2, 'topic_tools', null], [2, 'memory_items', null], [2, 'topic_files', null], [2, 'memory_items', 1],
+  ]);
+  all.click();
+  assert.equal(all.getAttribute('aria-expanded'), 'true');
+  release.resolve();
+  await refresh;
+  assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [1000, 999, 998, 1]);
+  assert.equal(rail.lastFound.filesCount.label, '4');
+  assert.equal(rail.lastFound.imagesNext, null);
+  assert.deepEqual(calls.at(-1), [2, 'topic_files', [2, null]]);
+});
+
 test('Knowledge Files rejects misplaced rows and sparse continuations', async () => {
   const { rail, topic } = knowledgeFilesFixture();
   const read = (positions, next_cursor) => rail.readKnowledgeFiles(async () => ({

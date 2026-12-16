@@ -1012,9 +1012,10 @@ export class ThingsRail {
     const links = this.links ? settle(readable(topicId) ? this.links.read(handles, view, tag) : Promise.resolve(null)) : settle(Promise.resolve(undefined));
     const places = [this.topicPlace(handles)].filter(place => readable(place.id));
     if (serial !== this.serial || handles !== this.handles) return true;
-    const reads = places.map(place => settle(this.knowledgeResources ? this.readKnowledgeFileShelf(view, place, tools)
+    const otherSections = Promise.all([pipeline, notebook, tools, links]);
+    const reads = places.map(place => settle(this.knowledgeResources ? this.readKnowledgeFileShelf(view, place, tools, otherSections)
       : tag ? this.readTaggedFiles(view, place, tag) : this.readPlace(view, place, 24, tools)));
-    const [pipe, notes, toolsRead, linksRead, ...found] = await Promise.all([pipeline, notebook, tools, links, ...reads]);
+    const [[pipe, notes, toolsRead, linksRead], found] = await Promise.all([otherSections, Promise.all(reads)]);
     if (serial !== this.serial || handles !== this.handles) return true;
     const failed = [pipe, notes, toolsRead, linksRead, ...found].filter(read => read.error && !denied(read.error));
     if (!readable(topicId) || denied(toolsRead.error) ||
@@ -1134,16 +1135,10 @@ export class ThingsRail {
     return { place, messages: [], images: answer.items, imagesNext: next,
       filesCount: cursor === null ? { exact, count, label: exact ? String(count) : `${count}+` } : null };
   }
-  async readKnowledgeFileShelf(view, place, topicAccess) {
+  async readKnowledgeFileShelf(view, place, topicAccess, otherSections) {
     const serial = this.serial, kept = this.keptKnowledgeFiles;
-    let progress = this.knowledgeFilesProgress;
     const current = () => serial === this.serial && this.handles?.readable?.() !== false;
     const covered = () => this.handles?.fileChangesCovered?.() ?? true;
-    // New messages can move a sparse page boundary. On refresh reach the
-    // reader's last requested position, or go past it for a pending press.
-    const needsMore = cursor => cursor !== null && progress && (progress.advance
-      ? !olderFileCursor(cursor, progress.through)
-      : olderFileCursor(progress.through, cursor));
     let shelf = null;
     if (kept?.place.id === place.id && place.version !== undefined && kept.place.version === place.version) {
       if (!covered()) await this.handles?.awaitFileChanges?.();
@@ -1152,12 +1147,20 @@ export class ThingsRail {
       if (!current()) throw Error('The Files read was superseded.');
       if (!accessError && covered() && this.keptKnowledgeFiles === kept) shelf = kept;
     }
-    if (shelf && !progress?.advance && !needsMore(shelf.imagesNext)) return shelf;
     const pending = this.pendingMessages = new Set();
     try {
       shelf ??= await this.readKnowledgeFiles(view, place);
-      // All files can be opened on the previous rows while this read is in flight.
-      progress ??= this.knowledgeFilesProgress;
+      // The reader can open All files on the old rows while any shelf is
+      // loading. Use the requested position once those reads have settled.
+      await otherSections;
+      const accessError = (await topicAccess)?.error;
+      if (denied(accessError)) throw accessError;
+      if (!current()) throw Error('The Files read was superseded.');
+      const progress = this.knowledgeFilesProgress;
+      const needsMore = cursor => cursor !== null && progress && (progress.advance
+        ? !olderFileCursor(cursor, progress.through)
+        : olderFileCursor(progress.through, cursor));
+      if (shelf === kept && !progress?.advance && !needsMore(shelf.imagesNext)) return shelf;
       const images = [...shelf.images];
       const ids = new Set(images.map(image => image.attachment.id));
       let { imagesNext, filesCount } = shelf;

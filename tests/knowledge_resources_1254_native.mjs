@@ -58,6 +58,66 @@ async function checkSparseRefresh(page, origin) {
   console.log('sparse Files boundary refresh passed');
 }
 
+async function checkAllDuringPagesRefresh(page, origin) {
+  const { conversation_id: topic } = await control({ method: 'item_757',
+    action: 'knowledge_paged_files_topic', fixture_name: 'knowledge-files-open-all' });
+  const postFiles = (key, names) => control({ method: 'agent_message', sender: 'person', source: 'topic',
+    operation_id: 'open-all-' + key, topic_id: topic, body: 'Files near the window boundary',
+    attachments: names.map(name => ({ name, text: 'File contents' })) });
+  await postFiles('oldest', ['Oldest.txt']);
+  await control({ method: 'item_757', action: 'knowledge_paged_files_gap', topic, count: 998 });
+  await postFiles('newest', ['Newest A.txt', 'Newest B.txt', 'Newest C.txt']);
+  await control({ method: 'item_757', action: 'knowledge_resource_pages', topic, count: 101 });
+
+  const shelf = (await showTopic(page, origin, topic)).locator('[data-key=images]');
+  const all = shelf.getByRole('button', { name: 'All 4 ›', exact: true });
+  await all.waitFor();
+  const { promise: paused, resolve: resume } = Promise.withResolvers();
+  const laterPages = request => {
+    if (!request.url().endsWith('/api/view')) return false;
+    const { name, args } = request.postDataJSON();
+    return name === 'memory_items' && args.owner_scope?.id === topic && args.cursor != null;
+  };
+  const delayPages = async route => {
+    if (laterPages(route.request())) await paused;
+    await route.continue();
+  };
+  const filesRead = cursor => page.waitForResponse(async response => {
+    if (!response.ok() || !response.url().endsWith('/api/view')) return false;
+    const request = response.request().postDataJSON();
+    if (request.name !== 'topic_files' || request.args.topic_id !== topic || Boolean(request.args.cursor) !== cursor) return false;
+    const reply = await response.json();
+    return cursor ? reply.items.some(item => item.attachment.name === 'Oldest.txt') : reply.items.length === 3;
+  });
+  await page.route('**/api/view', delayPages);
+  try {
+    await Promise.all([page.waitForRequest(laterPages), filesRead(false), control({ method: 'agent_message', sender: 'person', whole_topic: true,
+      operation_id: 'open-all-text', topic_id: topic, body: 'Plain text shifts the Files window' })]);
+    await all.click();
+    const oldest = shelf.getByRole('link', { name: 'Oldest.txt', exact: true });
+    await oldest.waitFor();
+    await shelf.evaluate(details => {
+      const observer = new MutationObserver(() => {
+        if (![...details.querySelectorAll('a.thumb')].some(link => link.textContent.includes('Oldest.txt')))
+          details.dataset.oldestFileDisappeared = '';
+      });
+      observer.observe(details, { childList: true, subtree: true });
+    });
+    const continuation = filesRead(true);
+    resume();
+    await continuation;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await oldest.isVisible());
+    assert.equal(await shelf.locator('a.thumb:visible').count(), 4);
+    assert.ok(await shelf.getByText('4', { exact: true }).isVisible());
+    assert.equal(await shelf.getAttribute('data-oldest-file-disappeared'), null);
+    console.log('All files stays open across the delayed Pages refresh');
+  } finally {
+    resume();
+    await page.unroute('**/api/view', delayPages);
+  }
+}
+
 try {
   const { origin } = await control({ method: 'ready' });
   const seed = await control({ method: 'item_757', action: 'knowledge_home_setup' });
@@ -279,7 +339,10 @@ try {
             assert.equal(download.suggestedFilename(), 'Archive-1.txt');
             assert.equal(await readFile(await download.path(), 'utf8'), 'Archived content for Archive-1.txt');
             await fileTab.close();
-            if (engine === 'chromium' && width === 1280 && look === 'paper') await checkSparseRefresh(page, origin);
+            if (engine === 'chromium' && width === 1280 && look === 'paper') {
+              await checkSparseRefresh(page, origin);
+              await checkAllDuringPagesRefresh(page, origin);
+            }
             // Leave this write until the final case so the seeded page totals stay exact.
             if (engine === 'webkit' && phone && look === 'paper') {
               await page.goto(origin + '/?topic=t1');
