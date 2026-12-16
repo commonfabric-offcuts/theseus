@@ -140,22 +140,26 @@ export function pencilKey(event, composer) {
         kind === 'search' && !composer.search || kind === 'conversation' && !composer.conversation) return consumed;
     if (!consumed) consume();
     if (!event.repeat) {
-      // pop starts at the writing's end for a pointer opening; these keys keep
-      // the selection already being written, even across a modal opening.
+      // Preserve the existing selection on the ordinary pencil. The single
+      // dossier pencil places the caret at the end when it activates a tab.
       const start = field.selectionStart, end = field.selectionEnd, direction = field.selectionDirection, target = composer.noteTarget;
       if (!sheet?.open) { composer.pop(composer.outcome ? kind : undefined); composer.noteTarget = target; }
       if (composer.chooseKind(kind)) {
-        if (kind !== 'search') field.focus({ preventScroll: true });
-        field.setSelectionRange(start, end, direction);
+        if (!composer.pencilOwnsTabFocus) {
+          if (kind !== 'search') field.focus({ preventScroll: true });
+          field.setSelectionRange(start, end, direction);
+        }
         cancelInput();
       }
     }
     return true;
   }
-  if (composer.mode === 'search' || event.target === composer.$?.('kind-search')) return false;
+  if (composer.mode === 'search' || composer.mode === 'dossier-reply' || event.target === composer.$?.('kind-search')) return false;
+  if (composer.dossierPencilOpen && composer.$('kind').contains(event.target)) return false;
+  if (composer.$?.('center-dossier-reply')?.contains?.(event.target)) return false;
   if (composer.$?.('conversation-feedback')?.contains?.(event.target) ||
       composer.$?.('sheet-dossier')?.contains?.(event.target)) return false;
-  if (event.target?.closest?.('.taller-field, .pencil-post-destination, .pencil-post-options')) return false;
+  if (event.target?.closest?.('.sheet-close, .taller-field, .pencil-post-destination, .pencil-post-options')) return false;
   if (event.target?.closest?.('.mention-issue button, .agent-send-receipt a[href]') ||
       composer.bar?.mentionMatches && composer.$?.('who-panel')?.contains?.(event.target)) return false;
   const noticeButton = event.target?.closest?.('button');

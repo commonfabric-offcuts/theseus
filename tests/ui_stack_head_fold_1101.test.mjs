@@ -41,7 +41,7 @@ function fixture({ records = new Map(), count = 14, note = false, starred = fals
   };
   for (let i = 1; i <= count; i++) add(i);
   const state = stackState(list), draw = () => arrangeStacks(list, messages, { doc, viewer: 'you' });
-  const feed = Object.assign(Object.create(StackFeed.prototype), { doc, list, undos: [],
+  const feed = Object.assign(Object.create(StackFeed.prototype), { doc, list, undos: [], hold: paint => paint(),
     actsOf: id => messages.get(id).acts, entryFor: id => cards.get(id), arrange: draw,
     remember(action) { this.undos.push(action); }, focusOn() {}, say() {}, refuseFold: reason => ({ refused: reason }),
     act(kind, item, args) {

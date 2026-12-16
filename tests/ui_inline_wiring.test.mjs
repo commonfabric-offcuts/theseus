@@ -6249,6 +6249,7 @@ async function decisionPage889(options) {
 // to the app's existing callback. Only event/transport/device ports are fake.
 async function foldPage908(acts = {}) {
   const d = await decisionPage889(), { f } = d;
+  f.runObservation('globalThis.getComputedStyle = window.getComputedStyle;');
   f.views.ownAct = TopicViews.prototype.ownAct;
   const item = f.views.messages.get(d.item.id); item.acts = { fold_revision: 3, ...acts };
   d.presentation.source.topic_id = 't1';
