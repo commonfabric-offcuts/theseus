@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out, engine = 'chromium'] = process.argv.slice(2);
+const [out, engine = 'chromium', only] = process.argv.slice(2);
 assert.ok(out, 'pass an evidence directory');
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
@@ -17,12 +17,17 @@ try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const mode of ['feed', 'dossier']) {
-    const devices = [['no-preference', 1280], ['reduce', 1280]];
+    const devices = [
+      ['no-preference', 1280], ['reduce', 1280],
+      ['no-preference', 1280, 'overlap'], ['no-preference', 1280, 'overlap-at-start'],
+    ];
     if (mode === 'feed' && engine === 'chromium') devices.push(['reduce', 390]);
-    for (const [reducedMotion, width] of devices) {
+    for (const [reducedMotion, width, scenario] of devices) {
+      if (only && !scenario?.startsWith(only)) continue;
+      const atStart = scenario === 'overlap-at-start';
       const phone = width === 390;
-      const topic = `fold-anchor-${mode}-${reducedMotion}-${width}`;
-      const context = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion, hasTouch: phone, isMobile: phone });
+      const topic = `fold-anchor-${mode}-${reducedMotion}-${width}${scenario ? `-${scenario}` : ''}`;
+      const context = await browser.newContext({ viewport: { width, height: atStart ? 1280 : 800 }, reducedMotion, hasTouch: phone, isMobile: phone });
       const page = await context.newPage();
       page.setDefaultTimeout(8_500);
       const errors = [];
@@ -39,9 +44,9 @@ try {
           return receipt.result.message_id;
         };
         await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop notes' }] });
-        const root = await post('Opening', 5);
-        const middle = await post('Middle', 32, root);
-        const last = await post('Last', 60, root);
+        const root = await post('Opening', atStart ? 1 : 5);
+        const middle = await post('Middle', scenario ? 11 : 32, root);
+        const last = await post('Last', scenario ? 11 : 60, root);
         await control({ method: 'mark', operation_id: `${topic}-new-replies`,
           message_ids: [middle, last], marked: true });
         await page.goto(`${origin}/?topic=${topic}`);
@@ -91,6 +96,92 @@ try {
           const { x, y, width, height } = await header(id).boundingBox();
           await page.mouse.click(x + width / 2, y + height / 2, { button });
         };
+        if (scenario) {
+          // Delay the second receipt so the view can be measured before and
+          // after its committed repaint.
+          let release;
+          const pending = new Promise(resolve => { release = resolve; });
+          await page.route('**/api/command', async route => {
+            const command = route.request().postDataJSON();
+            if (command?.kind === 'message.fold' && command.target.message_id === last) await pending;
+            await route.continue();
+          });
+          let checkpoint = 'setup';
+          try {
+            if (atStart) await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+            else await placeAt(middle, 100);
+            await page.evaluate(id => {
+              const find = () => document.querySelector(`#messages .message-card[data-id="${id}"]`);
+              function slide(slow = false) {
+                const card = find();
+                for (let host = card; host; host = host.parentElement) {
+                  const motion = host.getAnimations().find(animation => animation.playState === 'running' &&
+                    animation.effect.getKeyframes().some(frame => frame.transform?.startsWith('translateY')));
+                  if (!motion) continue;
+                  const offset = new DOMMatrixReadOnly(getComputedStyle(host).transform).m42;
+                  // Keep the real slide running while leaving time to hit its moving header.
+                  if (slow && offset > 18 && offset < 110) motion.updatePlaybackRate(.2);
+                  return offset;
+                }
+                return 0;
+              }
+              window.nextFoldSlide = slide;
+              document.addEventListener('click', event => {
+                const card = find();
+                const byline = event.target.closest('.message-fold-header');
+                if (byline?.parentElement === card) window.nextFoldClick = { top: card.getBoundingClientRect().top, slide: slide(), y: scrollY };
+              }, { capture: true });
+            }, last);
+            const first = waitFold(middle, true), second = waitFold(last, true);
+            await clickHeader(middle, 'left');
+            checkpoint = 'first slide';
+            await page.waitForFunction(() => {
+              const slide = window.nextFoldSlide(true);
+              return slide > 18 && slide < 110;
+            });
+            checkpoint = 'second native click';
+            await clickHeader(last, 'left');
+            const before = await page.evaluate(() => window.nextFoldClick);
+            assert.ok(before?.slide > 8, `the second native click occurs during the first slide: ${JSON.stringify(before)}`);
+            await card(last).locator('.message-folded').waitFor();
+            const painted = await read(last);
+            checkpoint = 'settled';
+            assert.equal((await (await first).json()).status, 'committed');
+            await page.locator('.fold-ghost').first().waitFor({ state: 'hidden' });
+            await page.waitForFunction(() => window.nextFoldSlide() === 0);
+            const settled = await read(last);
+            await card(last).evaluate(card => {
+              const observer = new MutationObserver(() => { window.foldRepainted = true; observer.disconnect(); });
+              observer.observe(card.parentElement, { attributes: true, childList: true, subtree: true });
+            });
+            release();
+            assert.equal((await (await second).json()).status, 'committed');
+            checkpoint = 'committed repaint';
+            await page.waitForFunction(() => window.foldRepainted);
+            checkpoint = 'anchor after motion and repaint';
+            const after = await read(last);
+            const evidence = { mode, width, reducedMotion, action: scenario, before, painted, settled, after };
+            observations.push(evidence);
+            if (atStart) {
+              assert.equal(before.y, 0, JSON.stringify(evidence));
+              assert.ok(parseFloat(after.roomAbove) > 0, JSON.stringify(evidence));
+            }
+            for (const reading of [painted, settled, after]) {
+              assert.ok(Math.abs(reading.top - before.top) <= 1 && reading.focused, JSON.stringify(evidence));
+            }
+            if (atStart && mode === 'feed') {
+              await page.mouse.move(width / 2, 300);
+              await page.mouse.wheel(0, 160);
+              await page.waitForFunction(() => !document.querySelector('#messages').style.paddingTop);
+            }
+          } catch (error) {
+            throw new Error(`${checkpoint}: ${error.message}`, { cause: error });
+          } finally {
+            release();
+          }
+          assert.deepEqual(errors, []);
+          continue;
+        }
         const touchRight = async id => {
           const cdp = await context.newCDPSession(page), bounds = await card(id).boundingBox();
           const x = Math.round(bounds.x + 42), y = 145;

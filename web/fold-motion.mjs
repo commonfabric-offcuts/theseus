@@ -6,6 +6,17 @@
 // Where the page lays a node out, or null for one it does not draw (or a page that does not lay out: no motion there).
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
+const foldTranslations = new WeakSet();
+
+// A second fold takes over the visible position of its entry. Under the
+// scroll hold, retire earlier fold translations on the entry and its dossier.
+export function stopFoldTranslation(entry) {
+  for (let node = entry; node; node = node.parentElement) {
+    for (const animation of node.getAnimations?.() ?? []) {
+      if (foldTranslations.has(animation)) animation.cancel();
+    }
+  }
+}
 
 // The opening card is already being read. Apply the unfolding motion only
 // to the surrounding pieces as they appear, leaving the card at its anchor.
@@ -64,7 +75,10 @@ function animateFold(doc, after, from, below, ghost, folding) {
   for (const [node, top] of below) {
     const now = box(node); if (!now) continue;
     const dy = top - now.top;
-    if (Math.abs(dy) > 0.5) node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: folding ? FOLD : UNFOLD, easing: EASE });
+    if (Math.abs(dy) > 0.5) {
+      foldTranslations.add(node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
+        { duration: folding ? FOLD : UNFOLD, easing: EASE }));
+    }
   }
   const floatingHeader = after.querySelector?.('.message-window-header');
   if (folding) {

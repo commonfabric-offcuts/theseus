@@ -38,7 +38,7 @@ import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } fro
 import { contact, heard, notTaken, NOT_TAKEN } from './api.mjs';
 import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
-import { foldInMotion, closeUp, quietDossierMotion, fadeQuietReturn } from './fold-motion.mjs';
+import { foldInMotion, stopFoldTranslation, closeUp, quietDossierMotion, fadeQuietReturn } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-panel.mjs';
@@ -1729,16 +1729,18 @@ export class StackFeed {
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
   paintMessageFold(id, focus, hideReply = null) {
+    const floating = this.floatingEntry?.(id)?.isConnected;
+    const entry = () => this.cardEntryFor(id);
     const paint = () => {
+      if (!floating) stopFoldTranslation(entry());
       hideReply?.();
       this.arrange();
       if (focus) this.focusOn(id);
     };
     // Restore the acted card's top, with temporary scroll room if the feed
     // shrank past it. The focus transfer inside the hold needs no reveal.
-    const floating = this.floatingEntry?.(id)?.isConnected;
     const change = floating ? paint : () => this.cardAct(id, paint, null, { folding: true });
-    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(id), change, true,
+    foldInMotion(this.list.ownerDocument, entry, change, true,
       { afterHold: !floating && this.acting });
   }
   applySavedFold(item, focus, hideReply = null) {
@@ -1854,7 +1856,10 @@ export class StackFeed {
       this.say(!each.length ? 'Nothing to fold' : each.some(one => one.yours?.note === true) ? 'Folds saved; messages with your private notes stay whole' : each.length === 1 ? 'Folded to one line, for you only' : `${each.length} messages folded to one line, for you only`);
     }, () => {});
     this.remember(() => folded.then(each => { for (const one of each) this.setFold(one, false, { focus: false, undoable: false }); }, () => {}));
-    this.cardAct(item.id, () => this.arrange(), null, { folding: true });
+    this.cardAct(item.id, () => {
+      stopFoldTranslation(this.entryFor(item.id));
+      this.arrange();
+    }, null, { folding: true });
     return true;
   }
   // The explicit gesture is saved through the same queue/retry/refusal path

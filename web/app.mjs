@@ -2513,9 +2513,7 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     const position = section ? undefined : interaction?.position ?? (line ? () => line.range.getBoundingClientRect().top
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
     const top = section ? landing.offset : interaction?.top ?? (line ? line.top : tops.get(anchor));
-    const folding = afterAct?.mark.folding;
-    const foldDelta = folding ? hold.getBoundingClientRect().top - top : 0;
-    const atNaturalLimit = folding && (afterAct.mark.foldedFromAbove || window.scrollY + foldDelta < 0);
+    const atNaturalLimit = afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
     const previousRoom = roomy;
     const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction),
       Boolean(section || interaction || foldRoom), { naturalLimit: atNaturalLimit });
