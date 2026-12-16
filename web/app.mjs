@@ -11471,7 +11471,7 @@ function paintParticipants(current, participants) {
   }
   const people = participants.map(person => !person.seat_ended && actorSeatEnded(person.actor_id) ? { ...person, seat_ended: true } : person);
   const otherHuman = people.some(person => person.kind === 'human' && person.enabled && person.actor_id !== bootstrap.actor);
-  $('messages').toggleAttribute('data-hide-unwatched', bootstrap.actor_kind !== 'human' || otherHuman);
+  $('main').toggleAttribute('data-hide-unwatched', bootstrap.actor_kind !== 'human' || otherHuman);
   const mayAdd = canAddTopicParticipants(current);
   participantsPanel?.paint(people, mayAdd && managesTopic(current, bootstrap.actor), current.version, mayAdd);
   topicAgents?.page?.paint();

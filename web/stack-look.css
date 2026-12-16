@@ -262,7 +262,8 @@
 }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools > [data-card-tool=pop] { display:none; }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > [data-react=thumb][data-thumb-chip] { display:none; }
-#messages[data-hide-unwatched] .reply-wait[data-unwatched=true] { display:none; }
+#main[data-hide-unwatched] :is(#messages, #message-windows > .message-window:not([data-cross-topic-window]))
+  .reply-wait[data-unwatched=true] { display:none; }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools:has(>[data-card-tool=pop]):not(:has(>button:not([hidden],[data-card-tool=pop]))) { display:none; }
 .reply-stack[data-unframed=true] > .stack-tools {
   --stack-tools-shown:1;

@@ -66,6 +66,7 @@ try {
       const wordlessPicture = mode === '--agent-picture-reply' ? { png: [900, 360] } : { image: 'screen.png' };
       const wordless = await post('', { attachments: [{ name: 'picture.png', ...wordlessPicture }] });
       const agentRoot = await post('Agent has a full dossier before its first reply.', { sender: agent, join: true });
+      if (mode === '--popout-badge') await name(named, 'The East Dock');
 
       const context = await browser.newContext({ viewport: { width, height: 816 }, hasTouch: phone, isMobile: phone,
         colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference' });
@@ -104,6 +105,40 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         const stack = id => page.locator(stackFor(id));
         const card = id => stack(id).locator(`.message-card[data-id="${id}"]`);
+        if (mode === '--popout-badge') {
+          assert.ok(author && !phone, 'The author opens a floating dossier on desktop.');
+          const feedBadge = card(named).locator('.no-agent-notified');
+          const window = page.locator(`#message-windows > .message-window[data-window-dossier="${named}"]`);
+          const floatingBadge = window.locator(`.message-card[data-id="${named}"] .no-agent-notified`);
+          const popOut = async () => {
+            await stack(named).locator(frame).hover();
+            await stack(named).getByRole('button', { name: 'Pop out dossier', exact: true }).click();
+            await window.waitFor();
+            await floatingBadge.waitFor({ state: 'attached' });
+          };
+          await feedBadge.waitFor();
+          await popOut();
+          await floatingBadge.waitFor();
+          const otherBadge = card(opening).locator('.no-agent-notified');
+          await otherBadge.waitFor({ state: 'attached' });
+          await addReader();
+          await otherBadge.waitFor({ state: 'hidden' });
+          assert.equal(await floatingBadge.isVisible(), false, 'A person joining also hides the badge in the open window.');
+          await window.locator('.message-window-close').click();
+          await window.waitFor({ state: 'hidden' });
+          await feedBadge.waitFor({ state: 'attached' });
+          assert.equal(await feedBadge.isVisible(), false);
+          await popOut();
+          assert.equal(await floatingBadge.isVisible(), false, 'Popping out a dossier in a two-person topic keeps the badge hidden.');
+          await page.screenshot({ path: join(output, `${label}-floating-badge.png`) });
+          await commit({ method: 'topic_participation', topic_id: topic, member: secondReader, present: false,
+            operation_id: `${topic}-reader-leaves` });
+          await floatingBadge.waitFor();
+          assert.deepEqual(faults, []);
+          report.push({ label, solo: 'shown', joinedWhileOpen: 'hidden', reopenedWithTwoPeople: 'hidden', soloAgain: 'shown' });
+          console.log(label, 'the floating badge follows the topic participants');
+          continue;
+        }
         const text = card(opening).locator('.message-preview .md-block').first();
         const picture = card(opening).locator('.card-image img.image-thumb:not([hidden])').first();
         const position = (block = text) => block.evaluate(node => {
