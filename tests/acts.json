@@ -11726,7 +11726,7 @@
    "break": [
     [
      "web/rails.mjs",
-     "    shell.drawerFocus = () => rail.drawerOpened();\n",
+     "    shell.drawerFocus = pointer => rail.drawerOpened(pointer);\n",
      ""
     ]
    ],
