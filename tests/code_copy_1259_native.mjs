@@ -72,9 +72,11 @@ async function copy(p, locator, expected, options, keyboard = false) {
 }
 
 async function copyControl(p, anchor, selector) {
-  const id = await anchor.getAttribute('id');
-  await anchor.scrollIntoViewIfNeeded();
+  // Wiki Notes can repaint code while loading its revision. Resolve the Copy
+  // control from the current node after scrolling and moving the pointer.
+  await anchor.evaluate(node => node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }));
   if (!p.phone) await anchor.hover(selector === '.inline-code-copy' ? { position: await textPoint(anchor) } : {});
+  const id = await anchor.getAttribute('id');
   const control = id
     ? p.locator('button[aria-controls="' + id + '"]')
     : anchor.locator(selector);
