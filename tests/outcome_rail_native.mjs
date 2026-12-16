@@ -225,6 +225,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       if (phone) assert.equal((await drawer(p)).open, false, 'navigation closes the phone drawer');
       await show();
       await until(async () => (await outline(p)).outcomes[oid].open, 'balloon navigation keeps the topics open');
+      const name = `#outline .ol-outcome[data-workspace-id="${oid}"] .ol-name`;
+      for (const expanded of [false, true]) {
+        await press(name);
+        await until(async () => (await outline(p)).outcomes[oid].open === expanded, 'the current name toggles topics');
+        if (phone) assert.equal((await drawer(p)).open, true, 'a name toggle keeps the drawer open');
+        assert.equal(await p.evaluate("new URLSearchParams(location.search).get('topic')"), conversation.topic_id);
+      }
       await shot(p, `item-654-${size}-${theme}-conversation`);
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(topic)})?.getClientRects().length)`), 'the topic is visible');
       await press(topic);

@@ -867,14 +867,20 @@ export class OutlineRail {
       const choice = ++this.badgeChoice, unread = landsOnUnread(event.target);
       if (!unread) {
         if (!this.handles) return event.stopPropagation();
-        if (this.onOutcomePage(outcome)) {
+        if (!this.onOutcomePage(outcome)) {
+          const target = this.conversationTarget(outcome);
+          this.setOpen(outcome, true);
+          return this.open(target, outcome.item.title);
+        }
+        if (!this.isOpen(outcome.id)) {
+          // This link expanded in place: the drawer must stay open.
           event.stopPropagation();
-          this.setOpen(outcome, !this.isOpen(id));
+          this.setOpen(outcome, true);
           return;
         }
-        const target = this.conversationTarget(outcome);
-        this.setOpen(outcome, true);
-        return this.open(target, outcome.item.title);
+        event.stopPropagation();
+        this.setOpen(outcome, false);
+        return;
       }
       const rail = this.handles ? this.ownRail(outcome) : outcome.rail;
       if (rail?.pages.started && !rail.denied) {
