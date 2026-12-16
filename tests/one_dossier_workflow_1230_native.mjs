@@ -184,24 +184,42 @@ try {
     assert.equal(await page.locator('#inline-kind-dossier-reply').getAttribute('aria-selected'), 'true');
     assert.match(await reply.getAttribute('placeholder'), /Which trail opens first/);
     await reply.fill('A draft that stays with the first dossier.');
+    let middleSurface;
     if (rich) {
       await reply.evaluate(field => field.blur());
-      const card = id => section(ask.message_id).locator(`[data-id="${id}"]`).first();
-      const wide = card(table).locator('.md-table-wrap').first();
+      const dossier = section(ask.message_id);
+      async function showCard(id, selector) {
+        const item = dossier.locator(`[data-id="${id}"]`).first();
+        const surface = item.locator(selector).first();
+        for (let attempt = 0; attempt < 12 && !await surface.isVisible(); ++attempt) {
+          const fold = item.locator(':scope > .fold-line:visible').first();
+          const group = dossier.locator('.stack-run[aria-expanded=false]:visible').first();
+          const earlier = dossier.getByRole('button', { name: /^(Load|Show) earlier replies$/ }).first();
+          if (await fold.count()) await press(fold);
+          else if (await group.count()) await press(group);
+          else await press(earlier);
+        }
+        await surface.waitFor();
+        return surface;
+      }
+      const wide = await showCard(table, '.md-table-wrap');
       await wide.hover();
       assert.ok(await wide.evaluate(el => el.scrollWidth > el.clientWidth + 2));
+      const initialScroll = await wide.evaluate(el => { el.scrollLeft = el.scrollWidth; return el.scrollLeft; });
       await page.mouse.wheel(-95, 0);
+      await wide.evaluate(async (el, initial) => {
+        for (let frame = 0; frame < 12 && el.scrollLeft >= initial; ++frame)
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        if (el.scrollLeft >= initial) throw Error('The table did not take the horizontal wheel movement.');
+      }, initialScroll);
       assert.equal(await swipeBand.count(), 0, 'the wide table keeps horizontal scrolling');
-      const image = card(picture).locator('.card-image img, img.card-image').first();
+      const image = await showCard(picture, '.card-image img, img.card-image');
       await image.hover();
       await page.mouse.wheel(-41, 0);
       await swipeBand.waitFor();
       await swipeBand.waitFor({ state: 'detached' });
       assert.equal(await section(ask.message_id).count(), 1);
-      for (let more = 0; more < 8 && !await card(middle).count(); ++more) {
-        await press(section(ask.message_id).getByRole('button', { name: 'Load earlier replies' }).first());
-      }
-      await card(middle).waitFor();
+      middleSurface = await showCard(middle, '.message-preview');
     }
     const receipt = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
@@ -227,7 +245,7 @@ try {
       }, { capture: true });
     }, { root: nextAtDepth.message_id, swiping: rich });
     const started = performance.now();
-    if (rich) await swipeRight(section(ask.message_id).locator(`[data-id="${middle}"] .message-preview`).first());
+    if (rich) await swipeRight(middleSurface);
     else await press(put());
     const cleared = await receipt;
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
