@@ -20,7 +20,7 @@ class BalloonFixture(OutsideFixture):
         agents = [{"id": "lead", "name": "Morgan", "kind": "agent"},
                   {"id": "helper", "name": "Robin", "kind": "agent"},
                   {"id": "long", "name": "L" * 300, "kind": "agent"}] if handover else []
-        super().__init__(root, extra_agents=agents)
+        super().__init__(root, extra_agents=agents, live=handover)
         wide = self.command("workspace.create", "wide", {
             "id": "wide", "title": "Research" if handover else LONG_TITLE,
             "team": [OWNER, *(agent["id"] for agent in agents)], "coordinator": "lead" if handover else AGENT,

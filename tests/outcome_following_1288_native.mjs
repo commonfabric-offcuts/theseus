@@ -52,6 +52,9 @@ try {
       const global = async (tab, fresh, waits, unread = fresh) => {
         await waitForCount(tab, fresh, waits);
         await tab.waitForFunction(n => document.title.startsWith('(' + n + ') '), unread);
+        // The phone chip is for the open topic. We switched the desktop window to all outcomes.
+        if (!phone) await tab.waitForFunction(n =>
+          document.querySelector('.for-you-window .for-you-arrival-count')?.textContent === (n ? ' · ' + n : ''), waits);
         assert.equal(await control({ method: 'global_waits' }), waits);
       };
       const showRail = async tab => {
@@ -87,6 +90,12 @@ try {
       const removed = Number(await row(page).locator('.unread-count').textContent());
       assert.ok(removed >= 3 && original > removed);
       result.counts = [original, original - removed];
+      if (!phone) {
+        const panel = page.locator('.for-you-window');
+        await press(panel.locator('.floating-window-title'));
+        await press(panel.locator('.for-you-scope-link'));
+        await panel.getByText('Only this outcome ›', { exact: true }).waitFor();
+      }
       await global(page, original, 2);
       await waitForCount(other, original, 2);
       result.phase = 'Dim is separate';
@@ -152,6 +161,9 @@ try {
       const topic = outcome(page).locator('a[data-topic-id="wide-topic"]');
       await topic.locator('.unread-count').waitFor();
       await topic.locator('.topic-state.mine').waitFor();
+      assert.ok(await mark(page).evaluate(el =>
+        el.getBoundingClientRect().top >= el.previousElementSibling.getBoundingClientRect().bottom - 1),
+        'The expanded outcome keeps the Unfollowed mark on its own line');
       await page.screenshot({ path: join(out, key + '-unfollowed.png') });
       result.phase = 'Change the stand-in';
       await press(await menu('Change who gets questions…'));

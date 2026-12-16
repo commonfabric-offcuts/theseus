@@ -20,7 +20,7 @@ TOPIC = "t1"
 
 
 class OutsideFixture:
-    def __init__(self, root, *, extra_agents=()):
+    def __init__(self, root, *, extra_agents=(), live=False):
         self.path = root / "outside.sqlite3"
         people = [{"id": OWNER, "kind": "human"}, {"id": "fixture-agent", "kind": "agent"}]
         people.extend(extra_agents)
@@ -41,7 +41,8 @@ class OutsideFixture:
             "body": "An ordinary message in the fixture topic.", "participants": participants, "attachments": [],
         }, {"opening_id": "opening"}, {"opening_revision": 0})
         self.command("opening.publish", "publish", {}, {"opening_id": "opening"}, {"opening_revision": 1})
-        self.server = create_server(self.store, INSTANCE, OWNER, REPO / "web", port=0)
+        self.server = create_server(self.store, INSTANCE, OWNER, REPO / "web", port=0,
+                                    live=(self.path, (root / "control" / "authority.json",)) if live else None)
 
     def store(self):
         return Store(self.path, INSTANCE, expected_binding=self.binding,

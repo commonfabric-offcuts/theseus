@@ -47,7 +47,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-name-line{display:flex;align-items:center;min-width:0;font-weight:600}
 .ol-name-line>.outcome-light{flex:none}
 .ol-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ol-row>.ol-name:has(>.ol-unfollowed:not([hidden])){display:block;padding-block:.2rem}
+.ol-outcome>.ol-row>.ol-name:has(>.ol-unfollowed:not([hidden])){display:block;padding-block:.2rem}
 .ol-unfollowed:not([hidden]){display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:.74rem;font-weight:500}
 dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;max-height:calc(100dvh - 2rem);margin:auto;border:1px solid var(--line);border-radius:1rem;padding:1.15rem;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 .question-handover h2{font-size:1.1rem;margin:0 0 1rem}
