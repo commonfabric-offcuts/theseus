@@ -2,6 +2,7 @@ import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoot
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { afterPaint } from './after-paint.mjs';
+import { isWheelMomentum } from './message-fold-swipe.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
@@ -2302,10 +2303,12 @@ for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
   document.addEventListener(kind, event => {
     clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart');
     readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++;
-    if (kind !== 'wheel') dossierIntent++;
-    // A remaining wheel event can be consumed by the swipe that just finished.
-    else if (Math.abs(event.deltaY) > Math.abs(event.deltaX))
+    if (kind !== 'wheel') {
+      if (!(kind === 'keydown' && event.repeat && event.metaKey && event.key === 'ArrowRight')) dossierIntent++;
+    } else if (!isWheelMomentum(document, event) && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      // The swipe's momentum belongs to the gesture that already committed.
       queueMicrotask(() => { if (!event.defaultPrevented) dossierIntent++; });
+    }
   }, { capture: true, passive: true });
 }
 document.addEventListener('beforeinput', () => clearWritingPlace(), true);

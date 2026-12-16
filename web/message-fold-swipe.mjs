@@ -17,6 +17,10 @@ function sideways(target, surface) {
 // it on the document while leaving scrolling on other surfaces to the browser.
 const bursts = new WeakMap();
 const watching = new WeakSet();
+export function isWheelMomentum(doc, event) {
+  const burst = bursts.get(doc);
+  return Boolean(burst?.done && event.timeStamp - burst.last < GAP);
+}
 function observeConsumedWheel(event) {
   const doc = event.currentTarget, burst = bursts.get(doc);
   if (!burst?.done) return;
@@ -125,10 +129,13 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, {
     // Reversing the same gesture is also ours while the row has moved.
     burst.owned ||= across || draws(x);
     if (burst.owned) event.preventDefault();
+    // A threshold commit replaces the center in this event. Capture the
+    // visible card without laying out a pull that would never be painted.
+    if (ready && commitAtThreshold) { settleWheel(doc, burst, true); return; }
     burst.drag?.move(across ? -burst.x : 0, ready);
     burst.trailing = draws(x) && Math.abs(x) < 2 ? burst.trailing + 1 : 0;
     clearTimeout(burst.timer);
-    if (ready && (commitAtThreshold || burst.trailing >= FLICK_TAIL)) settleWheel(doc, burst, true);
+    if (ready && burst.trailing >= FLICK_TAIL) settleWheel(doc, burst, true);
     else burst.timer = setTimeout(() => {
       if (bursts.get(doc) !== burst) return;
       // Start holding the tail when the pull releases, even after a pause.
