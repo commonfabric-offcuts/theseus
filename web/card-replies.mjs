@@ -259,7 +259,7 @@ export class CardReplies {
     const row = this.rows.get(id);
     if (!row) return null;
     const { card, p, ui } = row, editor = p.editors.reply;
-    const safe = () => this.rows.get(id) === row && row.card === card && this.shown(id) &&
+    const safe = () => this.rows.get(id) === row && !row.keepOpen && row.card === card && this.shown(id) &&
       this.registry.isCurrent(p, editor) && !row.composing && ui.field.value === '' &&
       !holdsWriting(editor.draft) && !uploadWork(editor) &&
       !editor.submissions.some(item => item.status !== 'confirmed' || item.detached) &&
@@ -277,7 +277,8 @@ export class CardReplies {
     // Registry.close has already kept this Reader's registered writing. Only
     // its empty click-opened card changes visibility; writing stays visible.
     const id = p?.source?.source_ref?.id, row = this.rows.get(id);
-    if (p?.fromCardReply && row?.clickOpened && row.p.editors.reply === p.editors.reply && !keepsReply(p.editors.reply)) this.hide(id, row, { focus: false });
+    if (p?.fromCardReply && row?.clickOpened && !row.keepOpen &&
+        row.p.editors.reply === p.editors.reply && !keepsReply(p.editors.reply)) this.hide(id, row, { focus: false });
   }
   trackReaderHandoff(p, editor, item) {
     const id = p?.source?.source_ref?.id, row = this.rows.get(id);

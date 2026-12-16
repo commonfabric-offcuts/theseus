@@ -923,10 +923,12 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
       replyToolFields.set(reply, { field: coverAsk, observer });
     }
   }
-  keep.hidden = !state.on?.canKeepDossier?.(stack);
-  nameTool(keep, CLOSE_IN_DOCK);
+  const putAway = stack.dossier === state.singleDossierRoot && Boolean(state.on?.putDossierAway);
+  keep.hidden = !putAway && !state.on?.canKeepDossier?.(stack);
+  keep.toggleAttribute('data-center-put-away', putAway);
+  nameTool(keep, putAway ? 'Put this dossier away' : CLOSE_IN_DOCK);
   showGlyph(keep, 'close', doc);
-  keep.onclick = () => state.on?.keepDossier?.(stack);
+  keep.onclick = () => putAway ? state.on.putDossierAway(stack) : state.on?.keepDossier?.(stack);
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
   const pop = tools.querySelector(':scope > .message-pop-out');

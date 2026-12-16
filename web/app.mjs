@@ -4668,7 +4668,7 @@ function registerOneDossierWorkflow(view) {
     return receipt.result.cleared_new?.through;
   };
 
-  let replyRoot = null, replyOpening = null, closeControl, caught, caughtKey, dockDrafts = false;
+  let replyRoot = null, replyOpening = null, caught, caughtKey, dockDrafts = false;
   function syncReply(root, title) {
     if (root === replyRoot) return;
     const previous = replyRoot, opening = replyOpening = {};
@@ -4732,23 +4732,6 @@ function registerOneDossierWorkflow(view) {
       const rows = view.enabled ? view.rows() : [];
       const title = rows.find(row => row.root_id === root)?.title ?? (root && openDossiers?.titleOf(root)) ?? 'this dossier';
       syncReply(root, title);
-      const section = root && view.section();
-      if (!section?.contains(closeControl)) {
-        closeControl?.remove();
-        closeControl = null;
-      }
-      if (section && !closeControl) {
-        const close = closeControl = document.createElement('button');
-        close.type = 'button';
-        close.className = 'one-dossier-put-away';
-        close.textContent = '×';
-        close.setAttribute('aria-label', 'Put this dossier away');
-        close.title = 'Put away ⌘→';
-        close.addEventListener('click', () => {
-          if (view.root === root) void workflow.putAway({ departure: feed.departSingleDossier(section) });
-        });
-        (section.querySelector('.stack-frame-head') ?? section).append(close);
-      }
       if (!choices || root) {
         caught?.remove();
         caught = null;
@@ -4768,7 +4751,7 @@ function registerOneDossierWorkflow(view) {
     },
     failed: status,
   });
-  feed.singleDossierWorkflow = workflow;
+  feed.installOneDossierWorkflow(workflow);
   workflow.start();
 }
 

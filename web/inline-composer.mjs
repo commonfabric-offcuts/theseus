@@ -94,7 +94,6 @@ export class InlineComposer {
       this.paintStatus();
     });
     this.kinds = outcome ? [] : ['message', 'note-card'];
-    if (!outcome && !cardReply && this.$('kind-dossier-reply')) this.kinds.unshift('dossier-reply');
     if (outcome) for (const kind of ['message', 'note-card']) this.$('kind-' + kind).hidden = true;
     if (!cardReply && callbacks.search) {
       this.kinds.push('search');
@@ -131,32 +130,7 @@ export class InlineComposer {
         this.field.focus({ preventScroll: true });
       });
     }
-    for (const kind of this.kinds) {
-      const button = this.$('kind-' + kind);
-      button?.addEventListener('click', () => {
-        const leavingSearch = this.mode === 'search' && kind !== 'search';
-        if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch) button.focus({ preventScroll: true });
-      });
-      button?.addEventListener('keydown', event => {
-        if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-          event.preventDefault(); event.stopPropagation();
-          if (!event.repeat) reach(button, event.key === 'ArrowUp' ? 'up' : 'down');
-          return;
-        }
-        if (event.key === 'Escape' && !this.sheet?.open) {
-          event.preventDefault(); event.stopPropagation(); this.mainField().focus(); return;
-        }
-        const kinds = this.kinds.filter(kind => !this.$('kind-' + kind).disabled);
-        const index = kinds.indexOf(kind);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? kinds.length - 1
-          : event.key === 'ArrowRight' ? Math.min(index + 1, kinds.length - 1)
-          : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : null;
-        if (next === null) return;
-        event.preventDefault(); event.stopPropagation();
-        if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true })) this.$('kind-' + kinds[next]).focus();
-      });
-    }
+    for (const kind of this.kinds) this.bindKindTab(kind);
     // The Reader's composer, with no message above it (docs/reader.md).
     // Naming someone on a phone: the who panel's named chips and + Someone,
     // then the naming sheet (docs/reader.md).
@@ -374,11 +348,52 @@ export class InlineComposer {
     }
     return state;
   }
+  bindKindTab(kind) {
+    const button = this.$('kind-' + kind);
+    button?.addEventListener('click', () => {
+      const leavingSearch = this.mode === 'search' && kind !== 'search';
+      if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch) button.focus({ preventScroll: true });
+    });
+    button?.addEventListener('keydown', event => {
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) reach(button, event.key === 'ArrowUp' ? 'up' : 'down');
+        return;
+      }
+      if (event.key === 'Escape' && !this.sheet?.open) {
+        event.preventDefault(); event.stopPropagation(); this.mainField().focus(); return;
+      }
+      const kinds = this.kinds.filter(kind => !this.$('kind-' + kind).disabled);
+      const index = kinds.indexOf(kind);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? kinds.length - 1
+        : event.key === 'ArrowRight' ? Math.min(index + 1, kinds.length - 1)
+        : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : null;
+      if (next === null) return;
+      event.preventDefault(); event.stopPropagation();
+      if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true })) this.$('kind-' + kinds[next]).focus();
+    });
+  }
   // Only the single-dossier center supplies a Reply destination.
   defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
   setDossierReply(target) {
     if (this.dossierReply?.root === target?.root) return;
     this.dossierReply = target;
+    const tab = this.$('kind-dossier-reply');
+    if (target && !tab) {
+      const button = this.root.ownerDocument.createElement('button');
+      button.id = `${this.prefix ?? 'inline-'}kind-dossier-reply`;
+      button.type = 'button';
+      button.textContent = 'Reply';
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-controls', this.$('mode-panel').id);
+      this.$('kind').prepend(button);
+      this.kinds.unshift('dossier-reply');
+      this.bindKindTab('dossier-reply');
+    } else if (!target && tab) {
+      tab.remove();
+      this.kinds = this.kinds.filter(kind => kind !== 'dossier-reply');
+    }
     const host = this.$('center-dossier-reply');
     if (host) host.hidden = true;
     const mode = this.mode ?? this.kind;

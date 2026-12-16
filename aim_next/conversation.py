@@ -1350,7 +1350,7 @@ class Conversation:
         if question_counts is not None:
             visible = [item for item in items if "placement" in item]
             writing = [{"id": item["root_id"]} for item in visible]
-            writing_fields(db, actor, writing)
+            writing_fields(db, actor, writing, reply_topic=topic["id"])
             for item, source in zip(visible, writing):
                 item["reply_draft"] = source["yours"]["reply"]
                 if item["root_id"] in question_counts:

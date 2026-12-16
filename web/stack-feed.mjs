@@ -266,15 +266,6 @@ export class StackFeed {
     // Take a stack step before the document's pane navigation sees the key.
     // At either end the event bubbles untouched, so the next press leaves.
     list.addEventListener('keydown', event => this.key(event));
-    this.undoDossierFromBody = event => {
-      if (this.singleDossierWorkflow?.view.enabled && doc.activeElement === doc.body &&
-          this.undos.at(-1)?.kind === 'put-dossier-away' && keyAction(event) === 'undo' &&
-          !doc.querySelector('dialog[open]')) {
-        event.preventDefault();
-        this.undo();
-      }
-    };
-    doc.addEventListener('keydown', this.undoDossierFromBody);
     // A message swiped to the right on a phone folds to its row, and its row
     // swiped to the left unfolds it; a drag on something that scrolls
     // sideways scrolls it instead. Native selection handles keep their drag.
@@ -487,6 +478,7 @@ export class StackFeed {
       },
       canKeepDossier: stack => this.canKeepDossier(stack),
       keepDossier: stack => this.keepDossier(stack),
+      putDossierAway: stack => this.putDossierAway(stack.dossier),
       // The shelf drawn or not decides whether the feed's Archived (N) and Earlier messages show (shownView's shelved).
       // The shelf taking over Archived (N) closes it, so it comes back closed should the shelf go (this arrange then
       // hides what sits below More, as shownView is read after this).
@@ -865,7 +857,7 @@ export class StackFeed {
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
     this.singleDossierWorkflow?.dispose();
-    this.doc.removeEventListener('keydown', this.undoDossierFromBody);
+    if (this.undoDossierFromBody) this.doc.removeEventListener('keydown', this.undoDossierFromBody);
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
     for (const dismiss of this.dossierNotices?.values() ?? []) dismiss();
     this.cancelArchiveFlights();
@@ -2429,6 +2421,28 @@ export class StackFeed {
     }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
+  installOneDossierWorkflow(workflow) {
+    this.singleDossierWorkflow = workflow;
+    const { doc } = this;
+    this.undoDossierFromBody = event => {
+      if (workflow.view.enabled && doc.activeElement === doc.body &&
+          this.undos.at(-1)?.kind === 'put-dossier-away' && keyAction(event) === 'undo' &&
+          !doc.querySelector('dialog[open]')) {
+        event.preventDefault();
+        this.undo();
+      }
+    };
+    doc.addEventListener('keydown', this.undoDossierFromBody);
+  }
+
+  putDossierAway(root) {
+    const workflow = this.singleDossierWorkflow;
+    if (workflow?.view.enabled && workflow.view.root === root) {
+      const section = workflow.view.section();
+      void workflow.putAway({ departure: section && this.departSingleDossier(section) });
+    }
+  }
+
   singleDossierSwipe(target, desktop = false) {
     const workflow = this.singleDossierWorkflow;
     const view = workflow.view, root = view.root, section = view.section();
@@ -2521,7 +2535,7 @@ export class StackFeed {
       const section = workflow.view.section();
       if (action === 'open' && section?.contains(at)) {
         event.preventDefault();
-        void workflow.putAway({ departure: this.departSingleDossier(section) });
+        this.putDossierAway(workflow.view.root);
         return;
       }
     }

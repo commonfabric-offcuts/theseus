@@ -94,10 +94,18 @@ class TopicDossiersCase(StackCase):
     def test_open_dossier_draft_marker_is_opt_in_and_reader_owned(self):
         root = self.post("Earlier dossier")
         self.post("Later dossier")
+        self.committed(self.save_draft("second-topic", {"kind": "new_topic", "id": "second", "workspace_id": "w1"},
+                                       "t2", "Other topic", opening={"workspace_id": "w1", "title": "Other", "participants": []}))
+        self.committed(self.prepare("second-topic", "t2", submission="second-topic", send_op="send-second-topic"))
+        self.committed(self.command("topic.create_and_send", {"submission_id": "second-topic"},
+                                    target={"topic_id": "t2"}, op="send-second-topic"))
         draft = {"source_ref": {"kind": "message", "id": root}, "topic_id": "t1",
                  "generation": "draft-1230", "body": "Private draft words",
                  "attachments": [], "quotes": [], "addressees": []}
         target = {"draft_id": "draft-1230"}
+        self.committed(self.command("draft.save", dict(draft, topic_id="t2"), target={"draft_id": "other-destination"},
+                                    expected={"draft_revision": 0}))
+        self.committed(self.prepare("other-destination", "t2", submission="elsewhere", send_op="send-elsewhere"))
         self.committed(self.command("draft.save", draft, target=target, expected={"draft_revision": 0}))
         args = {"topic_id": "t1", "limit": 1, "one_dossier": True}
         first = self.store.view("owner", "topic_open_dossiers", args)
