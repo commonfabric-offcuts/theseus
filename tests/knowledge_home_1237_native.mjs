@@ -8,8 +8,8 @@ import { fixtureControl } from './fixture_control.mjs';
 const engines = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py',
-  '--freshness', '--live', '--other-person', '--knowledge-home-fixture']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/knowledge_home.py',
+  '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
 const results = [];
 
@@ -47,7 +47,7 @@ async function assertCardFits(card, sources) {
 
 try {
   const { origin } = await control({ method: 'ready' });
-  const seed = await control({ method: 'knowledge_home_setup' });
+  const seed = await control({ method: 'item_757', action: 'knowledge_home_setup' });
   for (const engine of ['chromium', 'webkit']) {
     if (process.env.AIM_ENGINE && engine !== process.env.AIM_ENGINE) continue;
     const browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});

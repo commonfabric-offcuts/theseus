@@ -59,3 +59,22 @@ def setup(command, actor, keeper):
     return {"wiki": main, "wiki_name": wiki_name, "page": page, "fact": fact["fact_id"], "fact_words": fact_words,
             "sources": long_sources, "route": route, "blank_topic": blank_topic, "shared_topic": shared_topic,
             "linked_words": linked_words}
+
+
+if __name__ == "__main__":
+    import ui_http
+
+    original_control = ui_http.item_757_control
+
+    def control(store, command, actor, request):
+        if request.get("action") != "knowledge_home_setup":
+            return original_control(store, command, actor, request)
+        keeper = "fixture-notebook-agent"
+        workspace = {"workspace_id": "w1"}
+        revision = store().view(actor, "workspace", workspace)["workspace"]["version"]
+        command("workspace.member_set", "knowledge-home-member", {"actor_id": keeper, "present": True},
+                workspace, {"workspace_revision": revision})
+        return setup(command, actor, keeper)
+
+    ui_http.item_757_control = control
+    ui_http.main()
