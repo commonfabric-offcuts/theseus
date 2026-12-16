@@ -12,6 +12,8 @@ const now = new Date();
 const future = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 3);
 const label = 'You can comment until ' +
   new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(future);
+const factWords = ('Send notes about the tide to the survey desk. ' +
+  'Include the height and time of each observation. ').repeat(4).trim();
 await mkdir(output, { recursive: true });
 const browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 
@@ -43,7 +45,8 @@ async function check(width, look) {
     colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce', hasTouch: phone });
   try {
     const { origin } = await control({ method: 'ready' });
-    const { concept } = await control({ method: 'wiki_comment_deadline_setup', future, for_you: true, notice_only: phone });
+    const { concept } = await control({ method: 'wiki_comment_deadline_setup', future, for_you: true,
+      notice_only: phone, ordinary_words: factWords, empty_home_deadline: true });
     const title = phone ? 'For you' : 'For you · 1';
     const pageErrors = [];
     let changingDocument = false;
@@ -93,6 +96,20 @@ async function check(width, look) {
       throw error;
     }
     assert.equal(await panel.locator(phone ? 'h2' : '.floating-window-name').first().textContent(), title);
+    const preview = card.locator('.for-you-deadline-words');
+    const beginning = await preview.evaluate(node => node.previousElementSibling.textContent);
+    assert.equal(beginning, label);
+    assert.equal(await preview.textContent(), factWords);
+    assert.ok(await contrast(preview) >= 4.5, 'the muted fact text meets 4.5:1 contrast');
+    const lines = await preview.evaluate(node => {
+      const style = getComputedStyle(node);
+      return { count: node.clientHeight / parseFloat(style.lineHeight),
+        clipped: node.scrollHeight > node.clientHeight, clamp: style.webkitLineClamp };
+    });
+    assert.ok(Math.abs(lines.count - 2) < 0.1 && lines.clipped && lines.clamp === '2', JSON.stringify(lines));
+    const empty = rows.filter({ hasNotText: 'Tidal flow' });
+    await empty.getByText(label, { exact: true }).waitFor();
+    assert.equal(await empty.locator('.for-you-deadline-words').count(), 0);
     const open = card.getByRole('link', { name: 'Open', exact: true });
     const thumb = card.getByRole('button', { name: 'Acknowledge comment deadline' });
     const href = new URL(await open.getAttribute('href'), origin);
@@ -125,7 +142,7 @@ async function check(width, look) {
     assert.equal(await card.count(), 0);
     assert.equal(await panel.locator(phone ? 'h2' : '.floating-window-name').first().textContent(), title);
     assert.deepEqual(pageErrors, []);
-    console.log(`${engine} ${width} ${look}: open, acknowledge, unchanged waiting count, contrast, tap targets`);
+    console.log(`${engine} ${width} ${look}: fact preview, two-line clamp, empty fact, contrast, open, acknowledge, tap targets`);
   } finally {
     await page.close();
     child.stdin.end();

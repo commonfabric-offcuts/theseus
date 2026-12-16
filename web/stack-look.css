@@ -2559,6 +2559,8 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   color:var(--muted);margin:0;white-space:pre-line}
+.for-you-deadline-words{-webkit-line-clamp:2;color:color-mix(in srgb,var(--muted) 80%,var(--ink));
+  font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;white-space:normal}
 :is(.agent-card-wait-source,.for-you-context):has(.for-you-link){display:block}
 .for-you-link{
   display:inline-grid;grid-template-columns:minmax(0,1fr);align-items:center;max-inline-size:100%;

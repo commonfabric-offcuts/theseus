@@ -1708,8 +1708,12 @@ def main():
                             add_section_fact(command, home, "1151-finding-%d" % number, "Findings",
                                              "Field observation %d." % number, at=12 + number)
                         answer["ordinary"] = add_section_fact(command, concept, "1151-page", "Dates",
-                            "Send notes about the tide to the survey desk.", at=None if notices else 25, field="You can",
-                            date_ms=request["future"])
+                            request.get("ordinary_words", "Send notes about the tide to the survey desk."),
+                            at=None if notices else 25, field="You can", date_ms=request["future"])
+                        if request.get("empty_home_deadline"):
+                            with sqlite3.connect(str(path)) as fixture_db:
+                                fixture_db.execute("UPDATE knowledge_facts SET words='' WHERE id=?",
+                                                   (answer["dated"]["fact_id"],))
                         command("knowledge.page_view_set", "1151-page-timeline", {
                             "section": "Dates", "kind": "timeline",
                         }, {"page_id": concept}, {"view_revision": 0})
