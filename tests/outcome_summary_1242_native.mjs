@@ -93,6 +93,19 @@ try {
       await press(sheet.getByRole('button', { name: 'Close' }));
       await summary.getByRole('button', { name: /waits on you/ }).waitFor({ state: 'hidden' });
 
+      const buildTopic = key + '-build';
+      await control({ method: 'light_outcome', exists: true, outcome: key, topic: { id: buildTopic, title: 'Build the crossing' } });
+      await command('pipeline.configure', { workspace_id: key }, { enabled: true, sized: false }, { pipeline_revision: 0 });
+      const { pipeline: { version } } = await control({ method: 'agent_view', actor, name: 'pipeline', args: { workspace_id: key } });
+      await command('pipeline.stages_set', { workspace_id: key }, { stages: [{ stage_id: 'build', name: 'Build' }] }, { pipeline_revision: version });
+      const { number } = await command('pipeline.item_add', { workspace_id: key }, {
+        title: 'Build the crossing', section: 'now', sources: [{ note: 'Fixture source' }],
+      });
+      await command('pipeline.piece_start', { workspace_id: key }, { topic_id: buildTopic, numbers: [number], stage_id: 'build' });
+      await press(summary.getByRole('button', { name: '1 being built' }));
+      await sheet.getByRole('button', { name: `${number} · Build the crossing` }).waitFor();
+      await press(sheet.getByRole('button', { name: 'Close' }));
+
       await press(page.locator('#outcome-details'));
       const details = page.locator('#outcome-details-sheet');
       await details.getByText('Keep the river path open', { exact: true }).waitFor();
@@ -104,6 +117,17 @@ try {
       await title.fill('River access plan');
       await title.press('Enter');
       await page.getByRole('heading', { name: 'River access plan', exact: true }).waitFor();
+      await press(page.getByRole('button', { name: 'Color for this outcome' }));
+      const colors = page.getByRole('dialog', { name: 'Outcome color' });
+      await colors.waitFor();
+      await press(colors.getByRole('button', { name: 'Blue', exact: true }));
+      await colors.waitFor({ state: 'hidden' });
+      await press(page.getByRole('button', { name: 'More for this outcome' }));
+      await press(page.getByRole('menuitem', { name: 'Archive…' }));
+      const bringBack = page.locator('#outcome-kept').getByRole('button', { name: /Bring back/ });
+      await bringBack.waitFor();
+      await press(bringBack);
+      await bringBack.waitFor({ state: 'hidden' });
 
       await open(page.getByRole('button', { name: 'Agents', exact: true }));
       await page.locator('#team-page #outcome-tools').getByRole('heading', { name: 'Skills and tools' }).waitFor();

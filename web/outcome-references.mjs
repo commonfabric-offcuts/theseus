@@ -34,6 +34,7 @@ export class OutcomeReferences {
     }
   }
   dispose() {
+    this.disposed = true;
     this.menus?.dispose();
   }
   createdNotebookPage(id) {
@@ -60,6 +61,7 @@ export class OutcomeReferences {
     }
   }
   paint() {
+    if (this.disposed) return;
     const recent = [...this.created.values()].filter(Boolean).reverse();
     const recentIds = new Set(recent.map(item => item.id));
     const drawn = [...recent, ...this.items.filter(item => !recentIds.has(item.id))];
@@ -104,6 +106,7 @@ export class OutcomeReferences {
   // runs follows it, and a reload reads again, from the start, every item the
   // reader had, so it never folds the list back to its first page.
   load(more = false) {
+    if (this.disposed) return Promise.resolve(false);
     if (this.loading) {
       if (more) return this.loading;
       this.queued ??= this.loading.then(() => { this.queued = null; return this.load(); });

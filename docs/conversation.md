@@ -46,7 +46,9 @@ pipeline pieces while the pipeline is enabled. New counts unread messages
 in the outcome's listed topics outside its Conversation.
 
 Pass `section` as one of those three names to read its sheet. The response
-holds `count`, `items`, and a numeric `next_cursor` or null. Waiting rows
+holds `count`, `items`, and a `next_cursor` to repeat with that section, or
+null when the list ends. A cursor names the last row so an answer that clears
+an earlier wait cannot skip the next one. Waiting rows
 name their topic and, when present, the exact question. Building rows link
 to the pipeline item. New rows group unread messages by topic and open at
 the oldest unread message. A reader needs access to the outcome, and the

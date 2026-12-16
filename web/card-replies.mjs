@@ -117,7 +117,7 @@ export class CardReplies {
     }
   }
   async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false, opener = null,
-    destination = null, recipientScope = null, keepOpen = false } = {}) {
+    destination = null, recipientScope = null, keepOpen = false, onSent = null } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
     let row = this.rows.get(id);
     if (!row) {
@@ -205,6 +205,7 @@ export class CardReplies {
       this.place(id, row);
     }
     row.keepOpen = keepOpen;
+    row.onSent = onSent;
     const close = row.ui.root.querySelector('.card-reply-close');
     if (close) close.hidden = keepOpen;
     if (focus || coverOnly || keepOpen) {
@@ -353,6 +354,7 @@ export class CardReplies {
     // Hide synchronously: no close/save await may swallow a later opening.
     const doc = row.ui.root.ownerDocument, focused = row.ui.root.contains(doc.activeElement) || Boolean(returnedFocus && doc.activeElement === returnedFocus), opening = row.ui.opening;
     this.holdSend(() => this.hide(id, row, { focus: false }));
+    if (row.onSent) return row.onSent(result);
     if (focused) return this.callbacks.sent?.(result, () => row.ui.opening === opening && p.hidden &&
       !this.registry.current && !this.registry.pendingOpen && !holdsWriting(p.editors.reply.draft) &&
       (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === returnedFocus || row.ui.root.contains(doc.activeElement)), row.card);

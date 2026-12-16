@@ -672,6 +672,16 @@ def _view_arguments(name, args):
         elif name == "workspace_team_card_output_history":
             from .team_outputs import _output_cursor
             _output_cursor(cursor)
+        elif name == "outcome_summary":
+            section = args.get("section")
+            if section == "waiting" and isinstance(cursor, list) and len(cursor) == 3 and type(cursor[0]) is int:
+                _identifier(cursor[1], "waiting topic")
+                if cursor[2] != "":
+                    _identifier(cursor[2], "waiting question")
+            elif section == "new":
+                _identifier(cursor, "unread topic")
+            elif section != "building" or type(cursor) is not int or not 1 <= cursor <= 99999:
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding summary sheet page")
         elif name == "pipeline_events":
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")

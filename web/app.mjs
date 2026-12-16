@@ -207,7 +207,7 @@ import { showLine, showLineVisibility, lineText } from './lines.mjs';
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null, wikiFiling = null, dossierLift = null;
 let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
-let outcomePageLayout = null, outcomeSummary = null, outcomeFeedHeader = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
+let outcomePageLayout = null, outcomeSummary = null, outcomeFeedHeader = null, disposeOutcomeNotes = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 let topicKnowledge = null;
@@ -217,7 +217,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomeSummary?.dispose(); outcomeFeedHeader?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomeSummary?.dispose(); outcomeFeedHeader?.dispose(); disposeOutcomeNotes?.(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -9602,7 +9602,7 @@ function paintUpdateNotice() {
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
-    imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
+    imageWindows?.clear(); notebookWindows?.clear(); fenceForYou(); fenceOutcomeFeed();
     closeWindowAgentCard();
     stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
@@ -9615,6 +9615,10 @@ function updateStatus(state) {
     reconnectRetried = null;
     paintPhoneForYou();
     if (forYouWindow?.fenced) forYouWindow.refresh();
+    if (outcomeSummary?.current()) {
+      void outcomeSummary.update();
+      if (!disposeOutcomeNotes) initializeOutcomeNotes(topic.workspace_id, outcomeSummary.current);
+    }
   }
   if (state.kind === 'reconnect') run(reconnect);
 }
@@ -9636,7 +9640,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     dossierLift?.close();
     desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
-    imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
+    imageWindows?.clear(); notebookWindows?.clear(); fenceForYou(); fenceOutcomeFeed();
     topicSharedLinks?.refresh({ clear: true });
     dossierHeads?.invalidate();
     openDossiers?.clear();
@@ -10120,7 +10124,7 @@ async function pausePeopleSession(reason) {
   const first = !api.signedOut;
   api.signedOut = true;
   closeOutsideInvite();
-  imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
+  imageWindows?.clear(); notebookWindows?.clear(); fenceForYou(); fenceOutcomeFeed();
   if (reader?.pendingSource) reader.finishClose();
   stopPeopleAdminSessionCheck?.();
   peopleAdminPage?.leave();
@@ -10539,8 +10543,9 @@ async function initialize() {
     route = { kind: 'topic', id: topicId };
     if (!menuArrival && !openingPeopleLink) shell.rename(route, location.hash);
   }
-  if (route.kind === 'conversation') {
-    const found = validate(await api.view('conversation', { workspace_id: route.id })).conversation;
+  const routedOutcome = route.kind === 'conversation' ? route.id : null;
+  if (routedOutcome) {
+    const found = validate(await api.view('conversation', { workspace_id: routedOutcome })).conversation;
     if (retired) return;
     if (!found) {
       route = { ...route, kind: 'workspace' };
@@ -10570,13 +10575,17 @@ async function initialize() {
       initialNote.relevant_versions?.notebook !== opening.notebookVersion)) {
     initialNote = null;
     try {
-      const resolved = await resolveTopicLink({ kind: 'topic', id: topicId, page: pageAnchor.id }, {
+      const resolved = await resolveTopicLink({ kind: routedOutcome ? 'workspace' : 'topic',
+        id: routedOutcome ?? topicId, page: pageAnchor.id,
+        ...(pageAnchor.revision ? { revision: pageAnchor.revision } : {}) }, {
         read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id,
         current: () => !retired && landingSerial === arrivalNavigation,
         openedPage: page => { initialNote = page; noteThrough = page.commit_seq; },
       });
       if (retired || !resolved) return;
-      if (resolved.kind !== 'topic' || resolved.id !== topicId) { shell.leave(routeHref(resolved)); return; }
+      const stillHere = resolved.kind === 'topic' && resolved.id === topicId ||
+        resolved.kind === 'workspace' && resolved.id === routedOutcome;
+      if (!stillHere) { shell.leave(routeHref(resolved)); return; }
     } catch { /* The sheet shows a refused or disconnected read. */ }
   }
   // Both saved checkpoints precede the separate view reads on other routes.
@@ -11667,9 +11676,6 @@ async function initialize() {
   else views.messagesPage(messageAnswer, { initial: true });
   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
   if (messageAnswer.items?.length) openTiming?.cardsShown();
-  if (here.conversation && !bootstrap.outside) {
-    setTimeout(() => { if (recordedCurrent()) initializeOutcomeSummary(recordedCurrent); }, 0);
-  }
   if (openingBackground) {
     const release = openingBackground.release;
     if (openTiming?.firstCard) void openTiming.firstCard.then(release);
@@ -11752,6 +11758,7 @@ async function initialize() {
   const firstCardShown = messageAnswer.items?.length ? openTiming?.firstCard : null;
   (firstCardShown ?? new Promise(resolve => requestAnimationFrame(resolve))).then(() => {
     sharedLinks.start();
+    if (here.conversation && !bootstrap.outside && recordedCurrent()) initializeOutcomeSummary(recordedCurrent);
     if (dossierPaging) {
       dossierPaging.waitRootsReady = true;
       refreshPendingWaitRoots(dossierPaging);
@@ -11781,11 +11788,16 @@ async function initialize() {
   const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
   const showArrivingNote = () => {
     if (!stillArriving()) return null;
-    return run(async () => (initialNote
-      ? openNotebook(pageAnchor.id, { opener: $('main'),
-        initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough,
-          currentAt: seq => live?.contentCurrentAt(seq) === true } })
-      : openNotebook(pageAnchor.id, { opener: $('main') })));
+    return run(async () => {
+      if (pageAnchor.revision && routedOutcome) {
+        return openSource(await pageSource(pageAnchor), $('main'));
+      }
+      return initialNote
+        ? openNotebook(pageAnchor.id, { opener: $('main'),
+          initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough,
+            currentAt: seq => live?.contentCurrentAt(seq) === true } })
+        : openNotebook(pageAnchor.id, { opener: $('main') });
+    });
   };
   const showNoteFirst = pageAnchor && !pageAnchor.revision && !opening?.editor;
   // A bounded opening can omit editor state. Keep its standalone read and
@@ -12708,7 +12720,10 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
       dimmed: panes.outline?.dimming?.dimmedOutcome(saved.id),
       act: key => {
         if (key === 'rename') return outcomeTitle.edit();
-        if (key === 'new-topic') return $('new-topic').click();
+        if (key === 'new-topic') {
+          if (panes.outline?.phone) shell.drawer?.open();
+          return panes.outline?.outcomes?.get(id)?.newTopic?.click();
+        }
         if (key === 'new-folder') {
           if (panes.outline?.phone) shell.drawer?.open();
           return panes.outline?.createFolder(id);
@@ -12727,10 +12742,11 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
   const closeDetails = () => {
     if (dirty()) {
       notice.textContent = 'Save the open edit before closing.';
-      return;
+      return false;
     }
     details.close();
     opener.focus();
+    return true;
   };
   close.onclick = closeDetails;
   const cancel = event => { event.preventDefault(); closeDetails(); };
@@ -12741,7 +12757,9 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
       const answer = checkedView(await api.view('outcome_light', { workspace_id: id }, { readClass: 'foreground' }), bootstrap.instance_id);
       if (current() && details.open) paintStanding($('outcome-standing'), answer, {
         retry, outcome: workspace.title, place: 'outcome:' + id,
-        open: (topicId, title, message, at) => openDestination(topicTarget(topicId, message, at), title),
+        open: (topicId, title, message, at) => {
+          if (closeDetails()) return openDestination(topicTarget(topicId, message, at), title);
+        },
         bringBack: workspace.owner_id === bootstrap.actor ? () => targets.bringBack() : null,
       });
     } catch {
@@ -12787,7 +12805,7 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
 function initializeOutcomeSummary(current) {
   const workspace = topic.workspace_id;
   outcomeSummary = new OutcomeSummary($('outcome-summary'), $('outcome-summary-sheet'), {
-    current: () => current() && !topicUnavailable && !shell.peopleFenced,
+    current: () => current() && imageWindowsCurrent(),
     read: async args => {
       const answer = checkedView(await api.view('outcome_summary', { workspace_id: workspace, ...args },
         { readClass: args.section ? 'foreground' : 'background', whileBusy: current }), bootstrap.instance_id);
@@ -12800,18 +12818,45 @@ function initializeOutcomeSummary(current) {
       section === 'building' ? { kind: 'item', id: workspace, item: item.number }
         : topicTarget(item.topic_id, item.message_id, section === 'new' ? 'unread' : null),
       item.title, opener)),
-    reply: (item, host, opener, still) => openScopedCardReply(item.message_id, item.topic_id, workspace, host, opener, still),
+    reply: async (item, host, opener, still, settle) => {
+      const source = checkedView(await api.view('source', { source_ref: { kind: 'message', id: item.message_id } },
+        { readClass: 'foreground', whileBusy: still }), bootstrap.instance_id);
+      if (!still()) return;
+      if (source.topic_id !== item.topic_id || source.withheld || source.removal || source.withdrawal ||
+          terminalQuestion(source.question) || !source.question?.waiting_on?.includes(bootstrap.actor)) {
+        return false;
+      }
+      return openScopedCardReply(item.message_id, item.topic_id, workspace, host, opener, still, settle);
+    },
     keepReply: id => !cardReplies?.shown(id) || cardReplies.close(id, { focus: false }),
     named: displayActor,
   });
   void outcomeSummary.update();
+  initializeOutcomeNotes(workspace, outcomeSummary.current);
+}
 
+function fenceOutcomeFeed() {
+  outcomeSummary?.fence();
+  disposeOutcomeNotes?.();
+  disposeOutcomeNotes = null;
+}
+
+function initializeOutcomeNotes(workspace, current) {
   const referencesHost = $('outcome-references');
+  const { parentNode, nextSibling } = referencesHost;
   $('things').append(referencesHost);
-  outcomeReferences = outcomePages(workspace, () => run(() => outcomeReferences?.load()));
-  void run(() => outcomeReferences.load());
+  const references = outcomeReferences = outcomePages(workspace, () => run(() => references.load()), false);
+  let tags;
+  disposeOutcomeNotes = () => {
+    references.dispose();
+    referencesHost.hidden = true;
+    parentNode.insertBefore(referencesHost, nextSibling?.parentNode === parentNode ? nextSibling : null);
+    tags?.clear();
+    tags?.section.remove();
+  };
+  void run(() => references.load());
   if (bootstrap.actor_kind === 'human') {
-    const tags = new OutcomeTags({
+    tags = new OutcomeTags({
       host: $('things'), anchor: referencesHost, current,
       read: async (cursor, whileBusy) => {
         const answer = checkedView(await api.view('dossier_tag_names',
@@ -14181,10 +14226,10 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     toolsFoot.append(...showing.outcomePanels);
     host.append(toolsFoot);
     const tools = new OutcomeTools({ host: $('outcome-tools'), workspace, instanceId: bootstrap.instance_id,
-      read: pipelineView, send: pipelineSend, open: openDestination });
+      read: pipelineView, send: pipelineSend, open: openDestination, current });
     const refreshTeam = () => run(async () => {
       const saved = checkedView(await api.view('workspace', { workspace_id: workspace }), bootstrap.instance_id).workspace;
-      if (current()) await paintTeam(saved, refreshTeam);
+      if (current()) await paintTeam(saved, refreshTeam, undefined, current);
     });
     void refreshTeam();
     void run(() => tools.load());
@@ -14465,7 +14510,7 @@ async function scopedReplyRecipients(opened, read, owns) {
   };
 }
 
-async function openScopedCardReply(id, topicId, workspaceId, host, opener, current) {
+async function openScopedCardReply(id, topicId, workspaceId, host, opener, current, onSent = null) {
   const owns = () => current() && host.isConnected;
   const read = async (name, args, { readClass = 'foreground' } = {}) => checkedView(await api.view(name, args, {
     readClass, whileBusy: owns,
@@ -14478,7 +14523,7 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
       destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
   const recipientScope = elsewhere ? await scopedReplyRecipients(opened, read, owns) : null;
   if (!owns()) return;
-  await cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener });
+  return cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener, onSent });
 }
 
 function imageWindowsCurrent() {
@@ -15331,8 +15376,8 @@ function pagesInPlace(workspace,recorded) {
 // in the composer over it; the side rail lists none (docs/notebook-pages.md).
 let notebookViews=null;
 function notebookViewsOf(){return notebookViews??=new NotebookViews(bootstrap);}
-function outcomePages(workspace,recorded) {
-  pagesInPlace(workspace,recorded);
+function outcomePages(workspace,recorded,inPlace=true) {
+  if (inPlace) pagesInPlace(workspace,recorded);
   return new OutcomeReferences({scope:workspace,host:$('outcome-references'),create:()=>notebookCreator($('outcome-references'),{kind:'workspace',id:workspace}),list:$('outcome-references-list'),more:$('more-references'),
     message:$('outcome-references-status'),menuHandles:()=>!retired ? shell.handles : null,pageMax:pageMax(),viewPreference:notebookViewsOf(),denied:error=>readFailure(error).kind==='forbidden',painted:shown=>outcomePageLayout?.notes(shown),
     read:args=>pipelineView('memory_items',{owner_scope:{kind:'workspace',id:workspace},...args}),
@@ -15341,7 +15386,7 @@ function outcomePages(workspace,recorded) {
 // An outcome's team, which its owner and its coordinator may change. The owner
 // cannot be removed, so the owner's chip is fixed.
 let teamPanel=null,purposeLine=null,teamInvite=null,headlessSeats=null,headlessGuardPage=null,coordinatorChoice=null,teamReadSerial=0;
-async function paintTeam(workspace,refresh,loaded=()=>{}) {
+async function paintTeam(workspace,refresh,loaded=()=>{},current=()=>true) {
   const serial=++teamReadSerial;
   const send=(id,present)=>setPresence('workspace.member_set',{workspace_id:workspace.id},'workspace_revision',workspace.version,{actor_id:id,present})
     .then(receipt=>{run(refresh);return receipt;});
@@ -15363,7 +15408,7 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   try { members=await readMembers(api,bootstrap.instance_id,workspace.id); }
   catch(error) { failed=error;members=teamPanel.people; }
   await wakes;
-  if(serial!==teamReadSerial||retired)return;
+  if(serial!==teamReadSerial||retired||!current())return;
   if(failed)teamPanel.error=`The team could not be read: ${failed.message}`;
   coordinatorChoice.refresh=refresh;
   coordinatorChoice.paint(workspace,members,!failed&&members.some(person=>person.actor_id===bootstrap.actor));
@@ -15383,7 +15428,7 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
       existingOnly:true,closeOthers:()=>coordinatorChoice?.toggle(false,false)});
   }
   const teamPage=shell.page;
-  headlessSeats.current=()=>!retired&&shell.page===teamPage;
+  headlessSeats.current=()=>!retired&&shell.page===teamPage&&current();
   headlessSeats.added=()=>run(refresh);
   if(headlessGuardPage!==teamPage){headlessGuardPage=teamPage;shell.guard(()=>shell.page===teamPage&&Boolean(headlessSeats?.unprotectedWriting));}
   teamInvite.paint(organises(workspace,bootstrap.actor));

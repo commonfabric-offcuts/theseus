@@ -179,7 +179,7 @@ class OutcomeLight:
             "JOIN pipeline_piece_members m ON m.piece_id=p.id AND m.left_ms IS NULL "
             "JOIN pipeline_items i ON i.workspace_id=m.workspace_id AND i.number=m.number "
             "WHERE e.workspace_id=? AND e.left_ms IS NULL AND p.kind='piece' "
-            "ORDER BY i.position,i.number", (workspace_id,)).fetchall()
+            "ORDER BY i.number", (workspace_id,)).fetchall()
 
     def _summary_new(self, db, actor, workspace_id):
         counts = self._unread(db, actor, workspaces=[workspace_id])
@@ -191,7 +191,7 @@ class OutcomeLight:
                 "SELECT t.id,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix FROM json_each(:ids) ids "
                 "JOIN topics t ON t.id=ids.value JOIN workspaces w ON w.id=t.workspace_id "
                 "WHERE t.workspace_id=:workspace AND t.kind='topic' AND t.archived=0 AND " + READABLE +
-                " ORDER BY t.activity_ms DESC,t.id DESC",
+                " ORDER BY t.id",
                 {"actor": actor, "workspace": workspace_id, "ids": _json([key for key, row in counts.items() if row[0]])})
         ]
 
@@ -209,25 +209,30 @@ class OutcomeLight:
             return dict(answer, counts={key: sum(row["unread"] for row in read()) if key == "new" else len(read())
                                         for key, read in reads.items()})
         section = args["section"]
-        offset = args.get("cursor", 0)
-        if not isinstance(section, str) or section not in reads or type(offset) is not int or offset < 0:
-            raise Refusal("INVALID_ARGUMENT", "Read a waiting, building or new sheet with a non-negative cursor")
-        limit = _page_size(args)
+        if not isinstance(section, str) or section not in reads:
+            raise Refusal("INVALID_ARGUMENT", "Read a waiting, building or new summary sheet")
+        cursor, limit = args.get("cursor"), _page_size(args)
+        keys = {
+            "waiting": lambda row: [-(row["ms"] or 0), row["topic_id"], row.get("message_id", "")],
+            "building": lambda row: row["number"],
+            "new": lambda row: row["topic_id"],
+        }
+        key = keys[section]
         rows = reads[section]()
 
-        def item(indexed):
-            index, row = indexed
+        def item(row):
             if section == "building":
-                row = {"number": row["number"], "title": _prefix(row["title_prefix"])[0]}
-            elif section == "waiting" and row.get("message_id"):
+                return {"number": row["number"], "title": _prefix(row["title_prefix"])[0]}
+            if section == "waiting" and row.get("message_id"):
                 message = row["message_id"]
                 if not withheld(message):
                     preview = db.execute("SELECT " + words("m", chars=512, plain=True) + " AS body,"
                                          + revision("m") + " AS revision FROM messages m WHERE m.id=?",
                                          (message,)).fetchone()
-                    row = dict(row, question=mark(message, preview["revision"], preview["body"]))
-            return dict(row, position=index + 1)
+                    if preview is not None:
+                        return dict(row, question=mark(message, preview["revision"], preview["body"]))
+            return row
 
-        page = list(enumerate(rows[offset:offset + limit + 1], offset))
+        page = [row for row in rows if cursor is None or key(row) > cursor][:limit + 1]
         count = sum(row["unread"] for row in rows) if section == "new" else len(rows)
-        return _bounded_page(dict(answer, section=section, count=count), page, limit, item, "position")
+        return _bounded_page(dict(answer, section=section, count=count), page, limit, item, key)

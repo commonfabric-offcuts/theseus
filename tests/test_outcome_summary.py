@@ -24,6 +24,23 @@ class OutcomeSummary(PipelineCase):
         self.post("First the title.", actor="owner", reply_to=question)
         self.assertEqual(self.summary()["counts"]["waiting"], 0)
 
+    def test_answering_the_first_wait_during_paging_does_not_skip_the_second(self):
+        self.build_topic("another-topic")
+        for topic in ("t1", "another-topic"):
+            words = "Which order in " + topic + "?"
+            self.post(words, topic=topic, intent="ask", addressees=["owner"], go_ahead=False,
+                      ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                          {"actor_id": "owner", "text": words, "options": ["First", "Second"],
+                           "default": "First", "reason": None}]})
+        page = self.summary(section="waiting", limit=1)
+        first, = page["items"]
+        self.assertEqual(page["count"], 2)
+        self.post("First.", topic=first["topic_id"], actor="owner", reply_to=first["message_id"])
+        after = self.summary(section="waiting", limit=1, cursor=page["next_cursor"])
+        second, = after["items"]
+        self.assertNotEqual(second["topic_id"], first["topic_id"])
+        self.assertEqual((after["count"], after["next_cursor"]), (1, None))
+
     def test_the_building_sheet_pages_open_piece_items_and_hides_when_disabled(self):
         self.committed(self.on())
         self.stages({"stage_id": "build", "name": "Build"})
