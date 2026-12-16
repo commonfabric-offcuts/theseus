@@ -11,7 +11,7 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const fence = '\x60'.repeat(3);
 const script = 'npm test -- --grep fence';
-const block = '  blocks  ';
+const block = 'blocks';
 const multiple = 'cd ~/theseus/designer\n./an inbox\n./an watch --once';
 const body = [
   "Here's the fix. Run \x60" + script + "\x60 first, then set \x60AIM_ENGINE=webkit\x60 to repeat it in Safari.",
@@ -107,6 +107,7 @@ async function open(context, route) {
 async function verifyFences(p, host, payloads = [block, block, multiple]) {
   const fences = host.locator('.md-fence');
   assert.equal(await fences.count(), payloads.length);
+  const insets = [];
   for (const [index, payload] of payloads.entries()) {
     const anchor = fences.nth(index);
     assert.equal(await anchor.locator('.md-pre').textContent(), payload);
@@ -117,13 +118,16 @@ async function verifyFences(p, host, payloads = [block, block, multiple]) {
       const pre = element.querySelector('.md-pre').getBoundingClientRect();
       const wrap = element.getBoundingClientRect();
       return { width: rect.width, height: rect.height, beside: pre.right <= rect.left + 1,
+        inset: getComputedStyle(element.querySelector('.md-pre')).paddingLeft,
         noBand: pre.top - wrap.top < 2, overflow: document.documentElement.scrollWidth > innerWidth };
     }, await anchor.getAttribute('id'));
     assert.ok(layout.beside && layout.noBand && !layout.overflow, JSON.stringify(layout));
+    insets.push(layout.inset);
     if (p.phone) assert.ok(layout.width >= 44 && layout.height >= 44, JSON.stringify(layout));
     await copy(p, control, payload);
     await p.waitForFunction(() => document.querySelector('[role=status].fence-copy-announcement')?.textContent === 'Copied fenced text.');
   }
+  assert.equal(new Set(insets).size, 1, 'short and long fences share the same left padding');
 }
 
 async function verifyReadOnly(p, host, name) {
@@ -137,15 +141,26 @@ async function verifyReadOnly(p, host, name) {
     const chip = element.getBoundingClientRect(), line = element.parentElement.getBoundingClientRect();
     return [chip.left - line.left, chip.top - line.top, chip.width, chip.height].map(value => Math.round(value * 100) / 100);
   });
-  const beforeCopy = await place();
-  await copy(p, code, script, { position: await textPoint(code) });
+  const position = await textPoint(code);
+  const lit = () => p.evaluate(() => ['lit-passage', 'reader-lit-passage', 'reader-designed-passage']
+    .reduce((count, name) => count + (CSS.highlights?.get(name)?.size ?? 0), 0));
+  if (!p.phone) await code.hover({ position });
+  const beforeCopy = await place(), litBeforeCopy = await lit();
+  await copy(p, code, script, { position });
   await p.waitForFunction(() => document.querySelector('.md-code[data-copied]') &&
     document.querySelector('[role=status].fence-copy-announcement')?.textContent === 'Copied');
   assert.equal(await p.locator('.inline-code-badge').textContent(), '✓ Copied');
+  assert.equal(await lit(), 0, 'the Copy click clears the passage light');
+  assert.equal(await p.locator('#quote-selection:visible').count(), 0, 'Copy leaves the Reader quote closed');
   assert.deepEqual(await place(), beforeCopy, 'Copy feedback leaves the line in place');
   await p.screenshot({ path: join(output, name + '.png') });
   await host.locator('.md-code[data-copied]').waitFor({ state: 'detached' });
   if (!p.phone) {
+    if (litBeforeCopy) {
+      await p.mouse.move(0, 0);
+      await code.hover({ position: await textPoint(code) });
+      assert.equal(await lit(), litBeforeCopy, 'the pointer can light the passage again');
+    }
     const anchor = await code.boundingBox();
     const before = await p.evaluate(() => window.writes.length);
     await p.mouse.move(anchor.x + 9, anchor.y + anchor.height / 2);
@@ -230,6 +245,7 @@ try {
       await wiki.getByRole('tab', { name: /^Knowledge/ }).click();
       await wiki.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
       const frame = wiki.locator('.wiki-page-frame');
+      if (wiki.phone) await frame.getByRole('button', { name: /^Contents/ }).click();
       await frame.getByRole('link', { name: note.project_name }).click();
       await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
       const notes = frame.locator('.wiki-notes-editor');

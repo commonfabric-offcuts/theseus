@@ -221,6 +221,7 @@ export function wireInlineCode(code, { editable, external }) {
   let timer;
   const copy = () => {
     const serial = ++state.serial, writing = writeCode(doc, text);
+    code.dispatchEvent(new CustomEvent('inline-code-copy', { bubbles: true }));
     const notice = copyNotice(doc, code, state);
     delete code.dataset.copied;
     writing.then(() => {
