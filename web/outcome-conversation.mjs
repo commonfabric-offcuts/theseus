@@ -57,6 +57,32 @@ export function paintAbout(card, message, reader, open, doc = document, nameOf =
   line.replaceChildren(`About ${mine ? 'your' : `${author}'s`} message in `, itemLink(doc, line, about.topic_title, 'message', about.message_id));
 }
 
+// Core projects what became of an item. Keep the links in place when a
+// refresh returns the same decisions, including replies bound to a whisper.
+export function paintConversationItem(card, message, open, doc = document, nameOf = nameForId) {
+  let line = card.querySelector(':scope > .item-tags');
+  const item = !message?.withheld && !message?.withdrawal && !message?.removal && message?.item;
+  if (!item) { line?.remove(); return; }
+  if (!line) { line = element(doc, 'span', { className: 'item-tags' }); card.append(line); }
+  const takes = item.takes.map(take => [take, take.kind === 'answer' ? nameOf(take.actor_id) : null]);
+  if (shows(line, open, JSON.stringify([item.state, takes]))) return;
+  const tag = (label, detail = null) => element(doc, 'span', { className: 'item-tag-group' },
+    element(doc, 'span', { className: 'item-tag', textContent: label }), detail);
+  const tags = item.state === 'new' ? [tag('New')] : [];
+  for (const [take, by] of takes) {
+    if (take.kind === 'answer') {
+      tags.push(tag(take.part ? 'Answered in part' : 'Answered', take.readable
+        ? itemLink(doc, line, `${by}’s reply`, 'message', take.ref) : by));
+    } else if (take.kind === 'topic') {
+      tags.push(tag('Taken into a topic', take.readable
+        ? itemLink(doc, line, take.title, 'topic', take.ref) : 'A topic you can’t open'));
+    } else if (take.kind === 'pipeline') {
+      tags.push(tag('On the pipeline', take.numbers.join(', ')));
+    }
+  }
+  line.replaceChildren(...tags);
+}
+
 // The small "Asks you" label after the author's name, on a card whose ask waits on the reader.
 export function paintAsksYou(author, message, waits, reader, doc = document, bylineChanged = () => {}) {
   const previous = author.querySelector(':scope > .asks-you');

@@ -9,13 +9,17 @@ act that did it.
 
 ## The page
 
-`?conversation=OUTCOME` is a topic page like any other: the messages, newest
-first, with the same cards, reply stacks, New line and counts, and the writing
-box below them ("Write to OUTCOME…"). The pencil opens the same bottom-floating
+`?conversation=OUTCOME` opens the outcome's named reading page by dossier.
+It uses the topic feed's cards, reply stacks, New line and counts, and the
+writing box below them ("Write to OUTCOME…"). The Dock keeps closed and
+starred dossiers, groups lone notices at its foot, and supports Archive,
+Undo and Hide quiet. The feed supports the same swipe and One dossier at a
+time controls as a topic. Reply and unread positions follow the same reader
+rules. The pencil opens the same bottom-floating
 sheet as a topic: no blur over the page, one line growing with the text, a
 compact inline agent menu, and Send or Cmd-Return closing it on confirmed
-publication (items 673, 670, 671, 672; docs/reader.md). The heading is "Conversation", with what it is for
-and who answers under it. A card's tags show three quiet dots pulsing in turn while nothing has settled its item ("Waiting for an answer", still under reduced motion; a topic page draws the same dots on the reader's own message until the first reply from anyone else, docs/topic-reading.md, "Waiting for a reply"), then say Answered (with the reply),
+publication (items 673, 670, 671, 672; docs/reader.md). The outcome's name is
+the heading, with who answers under it. A card's tags show three quiet dots pulsing in turn while nothing has settled its item ("Waiting for an answer", still under reduced motion; a topic page draws the same dots on the reader's own message until the first reply from anyone else, docs/topic-reading.md, "Waiting for a reply"), then say Answered (with the reply),
 Taken into a topic (with the topic) or On the pipeline, and, beside any of
 them, Waiting on someone (with the ask). One filter chip, "Only new (N)", at
 the right of the row above the feed (beside "N messages marked unread · Read it"
@@ -129,6 +133,13 @@ writing for This topic is kept there."). Writing with images, in any state
 (attached, still uploading, failed), never moves; the same line says it stayed.
 
 ## Views
+
+`topic_opening`, `topic_dossiers` and `topic_open_dossiers` accept the
+Conversation's topic ID and use the same paging, placements and read
+permissions as topic dossiers. The topic header includes `outcome_title`
+for the Conversation. Reply destinations and message window snapshots
+display that same name. Outside agents can only read explicitly shared
+ordinary topics through their scoped access.
 
 `conversation {workspace_id}` (any outcome member): `conversation` is null for
 an older outcome not yet started, else `{topic_id, version, coordinator,

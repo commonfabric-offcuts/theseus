@@ -242,9 +242,6 @@ class DossierBatch:
             raise Refusal("INVALID_ARGUMENT", "Name one topic")
         topic_id = _identifier(target["topic_id"], "topic_id")
         topic = self._topic(db, actor, topic_id)
-        if topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "Hide quiet belongs to the Dock in a topic")
-
         from .dossier_feed import quiet_roots
 
         if set(args) == {"quiet"} and args["quiet"] is True:
