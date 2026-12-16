@@ -195,7 +195,7 @@ HELD_WORDS = "(held: its author is editing it)"
 USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute/core.sock) [--json] [--outbox DIR] [--for PERSON] "
          "{binding | view FILE|- | command FILE|- | outcomes [--reached | --ended] | new-outcome --title TITLE [--kind reach|keep] [--purpose TEXT] [--team A,B] "
          "| delegate OUTCOME AGENT [--off] | owner OUTCOME ACTOR | coordinator OUTCOME ACTOR|--none | participant TOPIC ACTOR "
-         "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] "
+         "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] | seat-runtime OUTCOME SEAT_REQUEST [--model MODEL] [--effort LEVEL] [--operation ID] "
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| folder new|move|undo-move|alias|unalias|rename|delete OUTCOME ... "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
@@ -350,6 +350,12 @@ def _parser(verbs_out=None):
     seat_status = verb("seat-status")
     seat_status.add_argument("outcome")
     seat_status.add_argument("seat_request", nargs="?")
+    seat_runtime = verb("seat-runtime")
+    seat_runtime.add_argument("outcome")
+    seat_runtime.add_argument("seat_request")
+    seat_runtime.add_argument("--model", choices=SEAT_MODELS)
+    seat_runtime.add_argument("--effort", choices=HOSTED_EFFORTS)
+    seat_runtime.add_argument("--operation")
     owner = verb("owner")
     owner.add_argument("outcome")
     owner.add_argument("owner")
@@ -1360,6 +1366,16 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         return self._seat_command(END_KIND, {"workspace_id": self.options.outcome,
                                   "seat_request_id": self.options.seat_request}, {})
 
+    def do_seat_runtime(self):
+        from .hosted_seats import RUNTIME_KIND
+        options = self.options
+        args = {key: value for key, value in (("model", options.model), ("reasoning_effort", options.effort))
+                if value is not None}
+        if not args:
+            self.refuse("INVALID_ARGUMENT", "Supply --model, --effort, or both")
+        return self._seat_command(RUNTIME_KIND, {"workspace_id": options.outcome,
+                                  "seat_request_id": options.seat_request}, args)
+
     def do_seat_refresh(self):
         options = self.options
         kind, target = 'workspace.hosted_seat_refresh', {'workspace_id': options.outcome}
@@ -1414,6 +1430,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             intent.get('committed_ms', 'pending')))
 
     def _seat_command(self, kind, target, args):
+        from .hosted_seats import END_KIND, RETRY_KIND, RUNTIME_KIND
         options = self.options
         operation = self.operation_of()
         saved = None
@@ -1424,14 +1441,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 saved = _input(str(path), None)
                 envelope = _request(saved, 'command')
                 if saved['binding'] != self.binding:
-                    self.refuse('BINDING_MISMATCH', 'This saved Add belongs to another binding; nothing was sent')
+                    self.refuse('BINDING_MISMATCH', 'This saved seat request belongs to another binding; nothing was sent')
                 if (envelope['operation_id'] != operation or envelope['kind'] != kind
                         or envelope['target'] != target or envelope['args'] != args):
-                    self.refuse('OPERATION_PAYLOAD_MISMATCH', 'This operation already names different Add words or a different outcome; nothing was sent')
+                    self.refuse('OPERATION_PAYLOAD_MISMATCH', 'This operation already names a different seat request; nothing was sent')
         if saved is not None:
             result = self.dispatch(directory, saved)
         else:
-            if kind in ('workspace.hosted_seat_retry', 'workspace.hosted_seat_end'):
+            if kind in (RETRY_KIND, END_KIND, RUNTIME_KIND):
                 seat = self.view('hosted_seat', target)['seat']
                 expected = {'seat_revision': seat['version']}
             else:
@@ -1447,6 +1464,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             _diagnostic(self.out.stderr, 'READ_BACK_UNCONFIRMED: invitation %s was recorded (operation %s); its returned seat identity did not match. Keep the original request.' % (identity, self.operation))
             raise Failed(1, recorded=True)
         self._seat_line(seat)
+        if kind == RUNTIME_KIND:
+            self.out.plain("Model %s · Reasoning effort %s" %
+                           (seat.get("model") or "default", seat.get("reasoning_effort") or "default"))
 
     def _seat_line(self, seat):
         reason = ' (%s)' % seat['reason'] if seat['reason'] else ''

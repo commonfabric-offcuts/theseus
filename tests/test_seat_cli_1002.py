@@ -106,6 +106,45 @@ class SeatCLI(unittest.TestCase):
         self.assertEqual(self.sql('SELECT agent_id,state,stage FROM hosted_seats'), [('scribe', 'pending', 'profile')])
         self.assertEqual(self.sql("SELECT count(*) FROM actors WHERE id='scribe'"), [(1,)])
 
+    def test_operate_agent_sets_seat_runtime_and_replays_the_original_revision(self):
+        for name in ("Scribe", "Runtime operator"):
+            added = self.invoke("seat-add", "w1", name, "--role", "-")
+            self.assertEqual(added[0], 0, added)
+        self.sql("UPDATE hosted_seats SET state='ready',stage='ready',thread_id='thread-' || agent_id")
+        operator = self.sql("SELECT agent_id FROM hosted_seats WHERE agent_id != 'scribe'")[0][0]
+        seat_id, revision = self.sql("SELECT id,version FROM hosted_seats WHERE agent_id='scribe'")[0]
+        granted = self.command("agent_roles.set", {"roles": ["operate"]}, {"actor_id": operator}, {"role_revision": 0})
+        self.assertEqual(granted["status"], "committed", granted)
+        profile = Path(self.temp.name).resolve() / "operator.profile.json"
+        write_profile(profile, self.path, "test-instance", operator, binding=self.binding)
+        self.profiles[operator] = profile
+
+        target = ("seat-runtime", "w1", seat_id)
+        empty = self.invoke(*target, actor=operator)
+        self.assertEqual(empty[0], 2, empty)
+        self.assertIn("INVALID_ARGUMENT", empty[1] + empty[2])
+        args = (*target, "--model", "gpt-6.1-terra", "--operation", "set-model")
+        first = self.invoke(*args, actor=operator)
+        self.assertEqual(first[0], 0, first)
+        saved_path = profile.parent / (operator + ".outbox") / "set-model.request.json"
+        saved = saved_path.read_bytes()
+        envelope = json.loads(saved)["command"]
+        self.assertEqual(envelope["expected"]["seat_revision"], revision)
+        self.assertEqual(envelope["args"], {"model": "gpt-6.1-terra"})
+        self.assertEqual(json.loads(first[1].splitlines()[-1])["seat"]["model"], "gpt-6.1-terra")
+
+        second = self.invoke(*target, "--effort", "high", actor=operator, as_json=False)
+        self.assertEqual(second[0], 0, second)
+        self.assertIn("Model gpt-6.1-terra · Reasoning effort high", second[1])
+        replay = self.invoke(*args, actor=operator)
+        self.assertEqual(replay[0], 0, replay)
+        self.assertEqual(saved_path.read_bytes(), saved)
+        self.assertEqual(self.sql("SELECT model,reasoning_effort,version FROM hosted_seats WHERE id=?", (seat_id,)),
+                         [("gpt-6.1-terra", "high", revision + 2)])
+        mismatch = self.invoke(*args, "--effort", "low", actor=operator)
+        self.assertEqual(mismatch[0], 2, mismatch)
+        self.assertIn("OPERATION_PAYLOAD_MISMATCH", mismatch[1] + mismatch[2])
+
 
 if __name__ == '__main__':
     unittest.main()

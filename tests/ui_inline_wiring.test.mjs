@@ -1951,7 +1951,7 @@ test('a move that found another build says Theseus updated with a Reload that re
     const said = id => { const line = f.get(id); return [line.textContent, line.children.filter(c => typeof c === 'object' && c.tagName === 'BUTTON')]; };
     const [words, [button]] = said('topic-navigation-status');
     assert.equal(words, 'Theseus updated.', open);
-    assert.deepEqual([button.textContent, button.className, button.title, button.type], ['Reload', 'updated-reload', 'Reload Theseus', 'button']);
+    assert.deepEqual([button.textContent, button.className, button.getAttribute('aria-label'), button.type], ['Reload', 'updated-reload', 'Reload Theseus', 'button']);
     button.onclick();
     assert.deepEqual(reloads, ['reload'], 'Reload asks for the load');
     const near = { reader: 'reader-notice', 'new-message-sheet': 'inline-notice' }[open];

@@ -37,8 +37,9 @@ try {
         assert.match(await title.textContent(), /^Waiting on you\b/);
         assert.ok(!(await title.textContent()).includes(words));
         assert.ok((await title.getAttribute('title')).includes(`For you · ${words}`));
-        await page.waitForFunction(words => document.querySelector('#outline-only-waiting')?.title === words, words);
-        assert.equal(await rail.getAttribute('title'), words);
+        await page.waitForFunction(words => document.querySelector('#outline-only-waiting')?.getAttribute('aria-description') === words, words);
+        assert.equal(await rail.getAttribute('title'), null);
+        assert.equal(await rail.getAttribute('aria-description'), words);
         assert.equal((await rail.textContent()).trim(), `${total} waiting on you`);
         await title.scrollIntoViewIfNeeded();
         await screenshot(`feed-${accepts}`);
