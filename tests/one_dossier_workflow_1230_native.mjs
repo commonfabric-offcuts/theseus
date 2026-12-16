@@ -113,10 +113,10 @@ try {
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
     const started = performance.now();
     await press(put());
-    await section(nextAtDepth.message_id).waitFor();
-    const nextMs = performance.now() - started;
     const cleared = await receipt;
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
+    await section(nextAtDepth.message_id).waitFor();
+    const nextMs = performance.now() - started;
     assert.equal(cleared.result.message_id, ask.message_id);
     assert.ok(cleared.result.cleared_new.through > 0);
     const anchor = await control({ method: 'agent_view', actor, name: 'topic_messages',

@@ -4646,7 +4646,8 @@ function registerOneDossierWorkflow(view) {
   const pendingClears = new Map();
   const clearNew = async (root, through) => {
     if (!target()) return null;
-    const authority = owner.runtime.current;
+    const { authority_id, authority_epoch } = owner.runtime.current;
+    const authority = { authority_id, authority_epoch };
     const key = JSON.stringify([root, through, authority]);
     let envelope = pendingClears.get(key);
     if (!envelope) {
