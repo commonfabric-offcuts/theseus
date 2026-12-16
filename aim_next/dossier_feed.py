@@ -14,6 +14,7 @@ from .dossier_attachment_titles import NAME_BYTES, sender_label, sender_name, ti
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
+from .outside_agents import records_for as outside_records
 from .message_edit import held_ids, mark, revision, withheld, words
 from .stacks import (
     ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred,
@@ -452,6 +453,9 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
     acts = current_acts(db, actor, ids, source_items=False, section_times=False)
     human = include_archive_state and human_reader(db, actor, {})
     first = _dock_openings(db, actor, topic["workspace_id"], ids, acts)
+    outside_authors = outside_records(db, (source["author_id"] for source in first.values()))
+    outside_names = dict(db.execute("SELECT id,name FROM actors WHERE id IN (SELECT value FROM json_each(?))",
+                                    (json.dumps(list(outside_authors)),))) if outside_authors else {}
     roster = next((row["roster"] for row in first.values() if row["roster"] is not None), "{}")
     members = {member: sender_name(bytes.fromhex(label)) for member, label in json.loads(roster).items()}
     items = []
@@ -504,6 +508,10 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
                                 lambda: sender_label(author, sender_name(bytes.fromhex(source["sender"])), members))
         item = {"root_id": root, "title": title or fallback.pop("attachment_name", None) or "Untitled dossier",
                 "unread": unread, "waits": waits, "starred": starred, "kind": kind, "stage": stage, **fallback}
+        outside = outside_authors.get(author)
+        if outside is not None and not hidden:
+            item.update(outside=True, outside_owner=outside["owner_label"],
+                        author_name=outside_names.get(author, author))
         if waits:
             item["wait_counts"] = {"questions": int(wait_kind == "questions"), "to_accept": int(wait_kind == "to_accept")}
         aside_done = current.get("aside_done") or {}

@@ -634,6 +634,7 @@ export class WikiDiscussions {
         return sending;
       },
     }, { root, prefix, cardReply: true });
+    const stopRecipients = callbacks.followRecipients?.(ui);
     const owner = { registry: writer, journal, surface: ui };
     const sourceRef = { kind: active.subject.kind, id: active.subject.ref };
     return {
@@ -647,6 +648,7 @@ export class WikiDiscussions {
       },
       keep: () => writer.keepLocal(writer.inline),
       dispose: () => {
+        stopRecipients?.();
         if (ui.imagePicker) ui.cancelPicker();
         ui.dispose();
         this.controls.retire(writer);

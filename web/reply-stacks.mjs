@@ -1530,7 +1530,11 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     minted.title = `Named by ${nameOf(head.mintedBy)} when the first reply landed; a name anyone types replaces it`;
   }
   const who = piece('who', () => element(doc, 'span', 'stack-who'));
-  if (original && stack.head.writer_id) paintByline(who, stack.head, state.actorName);
+  if (original && stack.head.outside === true) {
+    const name = element(doc, 'span', 'stack-who-name');
+    paintByline(name, stack.head, state.actorName);
+    who.replaceChildren(name, name.lastElementChild);
+  } else if (original && stack.head.writer_id) paintByline(who, stack.head, state.actorName);
   else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');
   who.title = who.textContent;
   const carried = headCarries(row, original ? carriesOf(stack.head) : null, doc);

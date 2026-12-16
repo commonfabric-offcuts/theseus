@@ -1,6 +1,7 @@
 import { waitWords } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 import { dossierKind } from './dossier-kind.mjs';
+import { appendOutside, outsideName } from './outside-agent.mjs';
 
 function element(doc, tag, className) {
   const node = doc.createElement(tag);
@@ -35,7 +36,8 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   const words = folder
     ? [(inWindow || closed) && feedState, coverWords].filter(Boolean).join(' · ')
     : [coverWords, closed && 'not in the feed'].filter(Boolean).join(' · ');
-  const label = [row.title, row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
+  const provenance = row.outside === true && row.author_name;
+  const label = [row.title, provenance && outsideName(provenance, row), row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
     row.starred && 'starred', folder ? coverWords : words, waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
   if (current) {
@@ -44,8 +46,16 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   if (starInTitle) button.toggleAttribute('data-title-star', Boolean(row.starred));
   if (done) done.hidden = row.done !== true;
   if (title.textContent !== row.title) title.textContent = row.title;
-  if (detail.textContent !== words) detail.textContent = words;
-  const hideDetail = !words;
+  const description = JSON.stringify([provenance, row.outside_owner, words]);
+  if (detail.description !== description) {
+    detail.description = description;
+    detail.textContent = provenance || words;
+    if (provenance) {
+      appendOutside(detail, row);
+      if (words) detail.append(' · ', words);
+    }
+  }
+  const hideDetail = !provenance && !words;
   if (detail.hidden !== hideDetail) detail.hidden = hideDetail;
   const waiting = (row.wait_counts?.questions ?? 0) + (row.wait_counts?.to_accept ?? 0);
   const badge = singleDossier && row.waits ? Math.max(1, waiting) : row.unread;

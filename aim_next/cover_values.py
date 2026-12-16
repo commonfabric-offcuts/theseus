@@ -24,6 +24,7 @@ from .choice_context import choice_context
 from .contract import READABLE, Refusal, _identifier
 from .health import HEALTH_ACTOR
 from .message_edit import edited, revision, withheld
+from .outside_agents import PREFIX as OUTSIDE_PREFIX
 from .removal import ACTIVE
 from .whispers import VISIBLE
 
@@ -329,6 +330,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if context is not None:
             payload["choice_context"] = context
     for wait in waiting:
+        outside_owner = None
         # Both recorded sources are reader-scoped. A hidden first source can
         # fall through to the visible Ask; neither identifier leaks in a link.
         for key in ("message_id", "ask_id"):
@@ -336,12 +338,15 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
                 continue
             source = db.execute(
                 "SELECT m.seq,m.author_id,m.sent_ms,m.go_ahead,m.private_to,a.kind AS author_kind," + edited() +
-                " AS edited_ms FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=:id AND " + VISIBLE,
-                                {"id": wait[key], "actor": actor}).fetchone()
+                " AS edited_ms,json_extract(external.value,'$.owner_label') AS outside_owner"
+                " FROM messages m JOIN actors a ON a.id=m.author_id"
+                " LEFT JOIN metadata external ON external.key=:outside_prefix||m.author_id WHERE m.id=:id AND " + VISIBLE,
+                {"id": wait[key], "actor": actor, "outside_prefix": OUTSIDE_PREFIX}).fetchone()
             if source is None:
                 del wait[key]
             elif (wait.get("actor_id") or owner) == actor:
                 wait.update(source_seq=source["seq"], author_id=source["author_id"], sent_ms=source["sent_ms"])
+                outside_owner = source["outside_owner"]
                 if key == "ask_id" and wait.get("actor_id") == actor:
                     wait["ask_seq"] = source["seq"]
             if key == "ask_id" and source is not None and source["private_to"] is None and source["author_kind"] == "agent":
@@ -350,6 +355,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
                                    human and who == actor and not withheld(wait[key]))
                 if check:
                     wait["check"] = dict(check, sent_ms=source["sent_ms"], edited_ms=source["edited_ms"])
+        if outside_owner is not None:
+            wait.update(outside=True, outside_owner=outside_owner)
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
         context = choice_context(db, actor, wait["ask_id"], ask=True)
