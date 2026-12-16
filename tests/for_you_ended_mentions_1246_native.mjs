@@ -32,9 +32,16 @@ try {
     await page.goto(origin + '/?topic=seat-check');
     await page.locator('body[data-ready=true]').waitFor();
     const forYou = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
-    await press(phone ? page.locator('#phone-for-you') : forYou.locator('.floating-window-title'));
-    const choices = forYou.getByRole('group', { name: /Which plan uses the research/ });
-    await press(choices.getByRole('button', { name: 'Reply…', exact: true }));
+    const bar = phone ? page.locator('#phone-for-you') : forYou.locator('.floating-window-title');
+    await bar.waitFor();
+    if (await bar.getAttribute('aria-expanded') !== 'true') await press(bar);
+    try {
+      await forYou.getByText('Which plan uses the research?', { exact: true }).first().waitFor();
+      await press(forYou.getByRole('button', { name: 'Reply…', exact: true }));
+    } catch (error) {
+      run.panel = await forYou.ariaSnapshot();
+      throw error;
+    }
     const composer = forYou.locator('.card-reply-composer');
     const field = composer.getByRole('textbox', { name: 'Reply', exact: true });
     const list = composer.getByRole('listbox', { name: 'People to mention' });
