@@ -1192,10 +1192,11 @@ export class ThingsRail {
     if (hadFocus && this.doc.activeElement === this.doc.body && this.knowledgeResources === host &&
         this.handles === handles && handles.readable?.() !== false) {
       const part = this.sections.get('images');
-      const target = button.isConnected ? button :
+      const expanded = part.details.hasAttribute('data-resource-expanded');
+      const target = !expanded ? null : button.isConnected ? button :
         part.body.querySelectorAll('[data-rail-image], [data-rail-file]')[imageCount] ??
-        part.body.querySelector('.knowledge-files-next, .knowledge-resource-more') ?? part.summary;
-      target?.focus({ preventScroll: true });
+        part.body.querySelector('.knowledge-files-next');
+      (target ?? part.body.querySelector('.knowledge-resource-more') ?? part.summary)?.focus({ preventScroll: true });
     }
   }
   // The Notebook's pages from its first, as many as the person has asked for

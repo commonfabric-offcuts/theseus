@@ -153,7 +153,11 @@ test('Knowledge Files restores focus when a refresh shortens the list during pag
   rail.doc.body = {};
   rail.doc.activeElement = button;
   const fallback = { focus() { rail.doc.activeElement = fallback; } };
-  rail.sections = new Map([['images', { body: { querySelectorAll: () => [], querySelector: () => fallback } }]]);
+  rail.sections = new Map([['images', {
+    details: { hasAttribute: () => false },
+    body: { querySelectorAll: () => assert.fail('A collapsed shelf has no visible appended row'),
+      querySelector: selector => selector === '.knowledge-resource-more' ? fallback : null },
+  }]]);
   rail.paint = function (found) {
     this.lastFound = found;
     button.isConnected = false;
