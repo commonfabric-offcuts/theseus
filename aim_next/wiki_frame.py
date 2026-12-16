@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size
 from .data_subjects import contents_unread, sections_unread, wiki_unread
 from .knowledge_pages import PAGE_COLUMNS
 from .knowledge import RECALL_READABLE, _knowledge_text
@@ -14,6 +14,15 @@ CROSS JOIN workspaces w ON w.id=p.workspace_id
 WHERE c.wiki_id=:wiki AND (w.owner_id=:actor OR EXISTS (
     SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
 """
+WIKI_FACT_COUNTS = """
+SELECT wanted.value,count(f.id)
+FROM json_each(:wikis) wanted
+CROSS JOIN knowledge_wiki_pages member ON member.wiki_id=wanted.value
+CROSS JOIN knowledge_pages p ON p.id=member.page_id AND p.state='current'
+CROSS JOIN workspaces w ON w.id=p.workspace_id
+CROSS JOIN knowledge_facts f INDEXED BY knowledge_page_facts
+  ON f.about=p.id AND f.state='current' AND f.workspace_id=p.workspace_id
+WHERE """ + RECALL_READABLE + " GROUP BY wanted.value"
 PAGE_COLUMNS_WITH_POSITION = ','.join('p.' + name for name in PAGE_COLUMNS.split(',')) + ',c.position'
 # The reader needs access to both the containing Wiki and the page's origin.
 PAGE_LINK_WIKIS = """
@@ -157,15 +166,35 @@ class WikiFrameViews:
                     **_discussion_marks(db, _marks_for_refs(unread, refs))}
         cursor = args.get('cursor', '')
         rows = db.execute(
-            "SELECT id,name,mode AS purpose FROM knowledge_wikis "
+            "SELECT id,name,mode,keeper_id,workspace_id FROM knowledge_wikis "
             "WHERE topic_id=? AND id>? AND state='current' ORDER BY id LIMIT ?",
             (topic_id, cursor, limit + 1),
         ).fetchall()
-        unread = wiki_unread(db, actor, topic_id, [row['id'] for row in rows[:limit]])
-        return _bounded_page({'instance_id': self.instance_id, 'topic_id': topic_id,
-                              'can_create': self._wiki_may_create(db, topic, actor),
-                              **_discussion_marks(db, unread)}, rows, limit, dict, 'id',
-                             pack=lambda page: _pack_discussion_marks(page, 'id'))
+        ids = [row['id'] for row in rows[:limit]]
+        unread = wiki_unread(db, actor, topic_id, ids)
+        fact_counts = dict(db.execute(WIKI_FACT_COUNTS, {'wikis': _json(ids), 'actor': actor})) if ids else {}
+        workspace = topic['workspace_id']
+        researcher = self._research_agent(db, workspace) if rows or cursor else None
+        keeper_groups = db.execute(
+            "SELECT coalesce(keeper_id,CASE WHEN mode='learns' THEN :researcher END) AS keeper, count(*) "
+            "FROM knowledge_wikis WHERE topic_id=:topic AND state='current' GROUP BY keeper",
+            {'topic': topic_id, 'researcher': researcher},
+        ).fetchall()
+        keeper_id = keeper_groups[0]['keeper'] if len(keeper_groups) == 1 else None
+        shared_keeper = self._available_wiki_keeper(db, keeper_id, workspace)
+
+        def project(row):
+            keeper = self._wiki_message_keeper(db, row)
+            return {'id': row['id'], 'name': row['name'], 'purpose': row['mode'],
+                    'keeper': dict(keeper) if keeper else None, 'fact_count': fact_counts.get(row['id'], 0)}
+
+        return _bounded_page({
+            'instance_id': self.instance_id, 'topic_id': topic_id,
+            'can_create': self._wiki_may_create(db, topic, actor),
+            'wiki_count': sum(row[1] for row in keeper_groups),
+            'shared_keeper': dict(shared_keeper) if shared_keeper else None,
+            **_discussion_marks(db, unread),
+        }, rows, limit, project, 'id', pack=lambda page: _pack_discussion_marks(page, 'id'))
 
     def _wiki_frame_page(self, db, actor, wiki_id, page_id):
         wiki = self._wiki(db, actor, wiki_id)
