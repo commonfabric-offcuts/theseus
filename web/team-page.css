@@ -2072,7 +2072,12 @@ dialog.wiki-filing {
 .knowledge-card-field { grid-template-columns: 4.75rem minmax(0, 1fr); align-items: baseline; gap: .1rem .6rem; margin: .3rem 0; font-size: .8125rem; line-height: 1.45; }
 .knowledge-card-field > :first-child { color: var(--knowledge-muted); font-size: .75rem; }
 .knowledge-card-field > :not(:first-child) { grid-column: 2; min-inline-size: 0; overflow-wrap: anywhere; }
-:is(.topic-knowledge, .pencil-search-detail) .knowledge-card .knowledge-source-list { display: grid; min-inline-size: 0; gap: .3rem; }
+:is(.topic-knowledge, .pencil-search-detail) .knowledge-card .knowledge-source-list {
+  flex-flow: column nowrap;
+  align-items: stretch;
+  min-inline-size: 0;
+  gap: .3rem;
+}
 :is(.topic-knowledge, .pencil-search-detail) .knowledge-card .knowledge-source-list .knowledge-source:is(a, button) { box-sizing: border-box; min-inline-size: 0; max-inline-size: 100%; min-block-size: 1.625rem; padding: .2rem .5rem; overflow: visible; white-space: normal; overflow-wrap: anywhere; font: inherit; font-size: .78125rem; line-height: 1.4; }
 .knowledge-card-actions { gap: .35rem; margin-block-start: .8rem; padding-block-start: .7rem; border-block-start: 1px solid var(--knowledge-line); }
 @media (max-width: 760px), (pointer: coarse) {

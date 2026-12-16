@@ -28,12 +28,12 @@ async function assertCardFits(card, sources) {
     const links = [...element.querySelectorAll('.knowledge-source')].map(link => {
       const rect = link.getBoundingClientRect();
       return { left: rect.left, right: rect.right, top: rect.top, height: rect.height,
-        overflow: link.scrollWidth - link.clientWidth };
+        overflow: link.scrollWidth - link.clientWidth, display: getComputedStyle(link).display };
     });
-    return { left: box.left, right: box.right, links };
+    return { left: box.left, right: box.right, display: getComputedStyle(element).display, links };
   });
   assert.equal(layout.links.length, 2);
-  assert.ok(layout.links[1].top >= layout.links[0].top + layout.links[0].height);
+  assert.ok(layout.links[1].top >= layout.links[0].top + layout.links[0].height, JSON.stringify(layout));
   for (const link of layout.links) {
     assert.ok(link.left >= layout.left && link.right <= layout.right, JSON.stringify(layout));
     assert.ok(link.overflow <= 1, JSON.stringify(layout));
@@ -111,16 +111,20 @@ try {
             await wiki.click();
             const tell = knowledge.locator('.wiki-overview-tell');
             await tell.waitFor();
+            const title = await knowledge.locator('.wiki-overview-header .wiki-page-title').boundingBox();
+            const button = await tell.boundingBox();
             if (phone) {
-              const title = await knowledge.locator('.wiki-overview-header .wiki-page-title').boundingBox();
-              const button = await tell.boundingBox();
               assert.ok(button.y >= title.y + title.height && button.height >= 44);
+            } else {
+              assert.ok(button.x >= title.x + title.width && button.y < title.y + title.height);
             }
+            await page.screenshot({ path: join(output, name + '-front.png') });
             await tell.click();
             const chip = page.locator('#inline-wiki-subject');
             await chip.waitFor();
             assert.match(await chip.textContent(), /^About Rivera household records/);
-            await page.goto(origin + '/?topic=t1');
+            await chip.click();
+            await chip.waitFor({ state: 'hidden' });
             await page.getByRole('tab', { name: 'Feed' }).click();
             const link = page.getByRole('link', { name: 'Open the Harbor policy fact' });
             await link.click();
