@@ -57,7 +57,7 @@ try {
       const row = root => rail.locator(`button[data-open-dossier="${root}"]:visible`);
       const expose = async locator => {
         const opener = page.locator('#things-open');
-        if (!await locator.isVisible() && await opener.isVisible()) await opener.click();
+        if (await opener.isVisible() && await opener.getAttribute('aria-expanded') === 'false') await opener.click();
         const dock = rail.locator('details[data-key=dossiers]');
         await dock.locator(':scope > summary').waitFor();
         if (!await dock.evaluate(details => details.open)) await dock.locator(':scope > summary').click();
@@ -65,6 +65,7 @@ try {
       };
       const state = () => page.evaluate(() => ({
         href: location.href,
+        single: document.querySelector('#messages').hasAttribute('data-single-dossier-view'),
         current: [...document.querySelectorAll('button[data-open-dossier][aria-current=true]')]
           .map(row => row.dataset.openDossier),
         selected: [...document.querySelectorAll('button[data-open-dossier][aria-selected=true]')]
@@ -73,12 +74,12 @@ try {
           .filter(stack => stack.getClientRects().length).map(stack => stack.dataset.dossier),
       }));
       const feed = page.locator('#messages');
-      if (single) {
-        const toggle = page.getByRole('button', { name: 'One dossier at a time' });
-        await expose(toggle);
-        await toggle.click();
-        await feed.and(page.locator('[data-single-dossier-view]')).waitFor();
-      }
+      const choice = rail.locator(`button[data-view=${single ? 'one' : 'feed'}]`);
+      await expose(choice);
+      if (await choice.getAttribute('aria-pressed') !== 'true') await choice.click();
+      await choice.and(rail.locator('[aria-pressed=true]')).waitFor({ state: 'attached' });
+      const feedMode = page.locator('#messages[data-single-dossier-view]');
+      await feedMode.waitFor({ state: single ? 'attached' : 'detached' });
       await expose(row(roots[0]));
       const [first, middle, last, outside] = await rail.locator('button[data-open-dossier]:visible')
         .evaluateAll((rows, roots) => rows.map(row => row.dataset.openDossier).filter(id => roots.includes(id)), roots);
@@ -102,7 +103,13 @@ try {
       assert.deepEqual((await state()).selected, [first, last], 'Space toggles only the focused row');
 
       const target = row(outside);
+      await feed.locator('.reply-stack[data-dossier]:visible').first().waitFor();
       const before = await state();
+      assert.equal(before.single, single, 'the source Feed is in the requested view');
+      if (single) {
+        assert.equal(before.center.length, 1, 'one center dossier is visible before Command-click');
+        assert.notEqual(before.center[0], outside, 'the destination differs from the center dossier');
+      }
       assert.equal(await target.getAttribute('title'), null);
       assert.ok(await target.getAttribute('aria-label'));
       const link = new URL('?' + new URLSearchParams({ topic, message: outside, land: 'dossier' }), origin);
@@ -145,7 +152,8 @@ try {
         else await row(root).waitFor({ state: 'detached' });
       }
       assert.deepEqual(await page.evaluate(() => window.dockLinkOpens), []);
-      observed.push({ width, single, commandClick: outside, range: [first, middle, last], action: label });
+      observed.push({ width, single: before.single, center: before.center,
+        commandClick: outside, range: [first, middle, last], action: label });
     } finally {
       await context.close();
     }
