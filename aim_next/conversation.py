@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
+from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
+                             records_for as outside_records, require_admission)
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
 from .dossier_positions import pack_positions
@@ -247,6 +249,8 @@ def _reply_words_preview(whole, cut, basis):
 class Conversation:
     def _topic(self, db, actor, topic_id, manage=False):
         _identifier(topic_id, "topic_id")
+        if self._outside_access is not None and topic_id != self._outside_access[3]:
+            raise Refusal("FORBIDDEN", "No permission for this topic")
         # With manage=True, only those who manage the topic: whoever organises its outcome,
         # and its creator. Reading is as READABLE says; being coordinator grants none.
         row = db.execute("SELECT t.*,w.owner_id,w.coordinator_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",
@@ -291,6 +295,8 @@ class Conversation:
         if not isinstance(present, bool):
             raise Refusal("INVALID_ARGUMENT", "Participation must be explicitly true or false")
         member = self._recipients(db, [args.get("actor_id")], require_enabled=present)[0]
+        if present:
+            require_admission(db, actor, member, topic["id"])
         old = db.execute("SELECT * FROM topic_participants WHERE topic_id=? AND actor_id=?", (topic["id"], member)).fetchone()
         joined = present and (not old or not old["active"])
         if joined:
@@ -608,6 +614,8 @@ class Conversation:
         """Create a topic with its author and chosen participants, ready for its first message."""
         participants = self._recipients(db, participants)
         participants = list(dict.fromkeys([actor] + participants))
+        for member in participants:
+            require_admission(db, actor, member, topic_id)
         if len(participants) > LIMITS["topic_participants"]:
             raise Refusal("TOO_MANY_PARTICIPANTS", "Topic participant limit includes its creator")
         title = _body(title)
@@ -682,6 +690,8 @@ class Conversation:
             private = addressees[0]
         else:
             private = whispers.check_publish(db, actor, snapshot, parent)
+        if private is not None and (outside_record(db, private) is not None or outside_record(db, actor) is not None):
+            raise Refusal("FORBIDDEN", "Outside agents participate only in public writing in their invited topic")
         design = snapshot.get("design")
         if design is not None:
             message_design.require_opening(topic["kind"],
@@ -747,13 +757,19 @@ class Conversation:
         audience = {}
         unavailable = []
         # Whispers and addressed-only notices have no subscription audience.
-        for row in () if private or addressed_only else db.execute("SELECT p.actor_id,p.epoch,a.enabled FROM topic_participants p JOIN actors a ON a.id=p.actor_id WHERE p.topic_id=? AND p.active=1", (topic_id,)):
-            if row["enabled"]:
+        participants = () if private or addressed_only else db.execute(
+            "SELECT p.actor_id,p.epoch,a.enabled,json_extract(x.value,'$.revoked_at') AS revoked_at "
+            "FROM topic_participants p JOIN actors a ON a.id=p.actor_id "
+            "LEFT JOIN metadata x ON x.key=?||p.actor_id WHERE p.topic_id=? AND p.active=1", (OUTSIDE_PREFIX, topic_id))
+        for row in participants:
+            if row["enabled"] and row["revoked_at"] is None:
                 audience[row["actor_id"]] = {"subscription": row["epoch"]}
             else:
                 unavailable.append(row["actor_id"])
         addressees = self._recipients(db, snapshot["addressees"])
         for recipient in addressees:
+            if recipient in unavailable:
+                continue
             # Opening participants already exist in this effect savepoint.
             # A source-only delivery grant cannot support an ordinary reply.
             try:
@@ -993,6 +1009,8 @@ class Conversation:
         if (not row or not whispers.visible(row, actor)
                 or unsent(db, message_id) and not (removal and row['author_id'] == actor)):
             raise Refusal("FORBIDDEN", "No readable source")
+        if self._outside_access is not None and row["topic_id"] != self._outside_access[3]:
+            raise Refusal("FORBIDDEN", "No readable source")
         try:
             self._topic(db, actor, row["topic_id"])
         except Refusal:
@@ -1058,6 +1076,9 @@ class Conversation:
                 "allowed_actions": ["quote", "note.save"], "dossier": self._source_dossier(db, actor, row),
                 "acts": self._source_acts(db, actor, row),
                 **whispers.whisper_fields(row), **self._source_reactions(db, actor, row)}
+        outside = outside_record(db, row["author_id"]) if row["author_kind"] == "agent" else None
+        if outside is not None:
+            result.update(outside=True, outside_owner=outside["owner_label"])
         if row["writer_id"] is not None:
             result["writer_id"] = row["writer_id"]
         author_history = self._historical_agent(db, row['author_id'])
@@ -1092,6 +1113,8 @@ class Conversation:
                 item["answered_in"] = links[message_id]
 
     def _source_acts(self, db, actor, row):
+        if self._outside_access is not None and row["topic_id"] != self._outside_access[3]:
+            raise Refusal("FORBIDDEN", "No readable source")
         try:
             self._topic(db, actor, row["topic_id"])
         except Refusal:
@@ -1101,6 +1124,8 @@ class Conversation:
     def _source_dossier(self, db, actor, row):
         """The dossier the message is in (stacks.source_dossier), for a reader of its topic; None for one who reads only
         this message, sent to them by name, as that grants nothing more of the topic."""
+        if self._outside_access is not None and row["topic_id"] != self._outside_access[3]:
+            raise Refusal("FORBIDDEN", "No readable source")
         try:
             self._topic(db, actor, row["topic_id"])
         except Refusal:
@@ -1170,15 +1195,21 @@ class Conversation:
         topic = self._topic(db, actor, args.get("topic_id"))
         # Each participant's note on what they are responsible for, whole up to its bound.
         participants = []
-        for row in db.execute("SELECT p.actor_id,p.active,p.epoch,substr(CAST(p.responsibility AS BLOB),1,1025) AS note_prefix,p.responsibility_revision,a.enabled,a.kind,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix, "
+        rows = db.execute("SELECT p.actor_id,p.active,p.epoch,substr(CAST(p.responsibility AS BLOB),1,1025) AS note_prefix,p.responsibility_revision,a.enabled,a.kind,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix, "
                               + ACTOR_SEAT_ENDED + " AS seat_ended FROM topic_participants p JOIN actors a ON a.id=p.actor_id WHERE p.topic_id=? AND p.active=1 ORDER BY p.actor_id LIMIT ?",
-                              (topic["id"], LIMITS["workspace_members" if topic["kind"] == "conversation" else "topic_participants"])):
+                              (topic["id"], LIMITS["workspace_members" if topic["kind"] == "conversation" else "topic_participants"])).fetchall()
+        outside_by_id = outside_records(db, (row["actor_id"] for row in rows if row["kind"] == "agent"))
+        for row in rows:
             item = dict(row, enabled=bool(row["enabled"]), receiving=bool(row["enabled"]))
             if item.pop("seat_ended"):
                 item["seat_ended"] = True
             item["responsibility"], item["responsibility_truncated"] = _prefix(item.pop("note_prefix") or b"")
             # The name the page matches a leading @name against, as workspace_members gives it (addressing.py).
             item["name"], item["name_truncated"] = _prefix(item.pop("name_prefix") or b"")
+            outside = outside_by_id.get(row["actor_id"])
+            if outside is not None:
+                item.update(outside_card(outside))
+                item["receiving"] = item["receiving"] and outside["revoked_at"] is None
             participants.append(item)
         summary = dict(db.execute("SELECT topic_id,message_count,latest_message_id FROM topic_summaries WHERE topic_id=?", (topic["id"],)).fetchone())
         waits = self._waits_by_topic(db, [topic["id"]], reader=actor)
@@ -1192,7 +1223,7 @@ class Conversation:
             topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
-        target = self._outcome_target_line(db, actor, topic["workspace_id"])
+        target = None if self._outside_access is not None else self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
                 "outcome_target": target, "relevant_versions": {"topic": topic["version"]}, "allowed_actions": ["draft.save", "message.send"]}
 
@@ -1511,6 +1542,11 @@ class Conversation:
             items.sort(key=lambda item: item["seq"])
         elif backwards:
             items.reverse()
+        outside_authors = outside_records(db, (item["author_id"] for item in items if item["author_kind"] == "agent"))
+        for item in items:
+            outside = outside_authors.get(item["author_id"])
+            if outside is not None:
+                item.update(outside=True, outside_owner=outside["owner_label"])
         self._item_fields(db, actor, topic, items)
         self._reaction_fields(db, actor, items)
         self._block_fields(db, items)

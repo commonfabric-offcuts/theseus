@@ -989,8 +989,13 @@ class Search:
                         raise
                 finally:
                     db.set_progress_handler(None, 0)
+            from .outside_agents import records_for
+            outside_authors = records_for(db, (row["author"] for row in candidates if row.get("author")))
             page, page_bytes = [], 0
             for row in candidates:
+                outside = outside_authors.get(row.get("author"))
+                if outside is not None:
+                    row.update(outside=True, outside_owner=outside["owner_label"])
                 if kind in FACT_KINDS:
                     hit = hits.get(row['_ordinal'])
                     if hit is None:

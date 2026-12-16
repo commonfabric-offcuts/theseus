@@ -477,6 +477,15 @@ def _parser(verbs_out=None):
     participant = verb("participant")
     participant.add_argument("topic")
     participant.add_argument("name")
+    outside_invite = verb("outside-agent-invite")
+    outside_invite.add_argument("topic")
+    outside_invite.add_argument("--name", required=True)
+    outside_invite.add_argument("--owner-label", required=True)
+    outside_invite.add_argument("--tailnet-login")
+    outside_reissue = verb("outside-agent-reissue")
+    outside_reissue.add_argument("agent")
+    for name in ("outside-agent-status", "outside-agent-revoke"):
+        verb(name).add_argument("agent")
     conversation = verb("conversation")
     conversation.add_argument("outcome")
     conversation.add_argument("--new", action="store_true")
@@ -1051,7 +1060,12 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         receipt = (send or self.store.command)(self.actor, envelope)
         if receipt.get("recorded") is True:
             try:
-                self._save_receipt(directory, envelope["operation_id"], receipt)
+                saved_receipt = receipt
+                if "onboarding_token" in (receipt.get("result") or {}):
+                    public = dict(receipt["result"])
+                    del public["onboarding_token"]
+                    saved_receipt = dict(receipt, result=public)
+                self._save_receipt(directory, envelope["operation_id"], saved_receipt)
             except OSError:
                 self.out.raw(receipt)
                 _diagnostic(self.out.stderr, "CLI_RECEIPT_UNSAVED: operation %s was recorded; look it up with the operation view." % envelope["operation_id"])
@@ -1450,6 +1464,37 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         result = self.command("participation.set", {"topic_id": topic["id"]},
                               {"actor_id": self.options.name, "present": True}, {"topic_revision": topic["version"]})
         self.out.plain("%s takes part in %s" % (result["actor_id"], result["topic_id"]))
+
+    def do_outside_agent_invite(self):
+        options = self.options
+        topic = self.view("topic", {"topic_id": options.topic})["topic"]
+        args = {"name": options.name, "owner_label": options.owner_label}
+        if options.tailnet_login is not None:
+            args["tailnet_login"] = options.tailnet_login
+        result = self.command("outside_agent.invite", {"topic_id": topic["id"]}, args,
+                              {"topic_revision": topic["version"]})
+        self._show_onboarding_token(result)
+
+    def do_outside_agent_reissue(self):
+        target = {"agent_id": self.options.agent}
+        status = self.view("outside_agent", target)
+        topic = self.view("topic", {"topic_id": status["topic_id"]})["topic"]
+        result = self.command("outside_agent.reissue", target, {}, {"topic_revision": topic["version"]})
+        self._show_onboarding_token(result)
+
+    def _show_onboarding_token(self, result):
+        if "onboarding_token" in result:
+            self.out.plain(result["onboarding_token"])
+        else:
+            self.out.plain("The invitation was recorded earlier. Use outside-agent-reissue for a new key.")
+
+    def do_outside_agent_status(self):
+        result = self.view("outside_agent", {"agent_id": self.options.agent})
+        self.out.plain(json.dumps(result, ensure_ascii=False))
+
+    def do_outside_agent_revoke(self):
+        result = self.command("outside_agent.revoke", {"agent_id": self.options.agent}, {})
+        self.out.plain("Cut off %s" % result["agent_id"])
 
     def do_conversation(self):
         options = self.options
