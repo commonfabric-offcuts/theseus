@@ -329,20 +329,51 @@ function refreshWaitState(row, next) {
   label.replaceChildren(...current.childNodes);
 }
 
-// The cover as its sheet: where it stands; the payload, with its label, words,
-// link and pill and the message it came from; then each thing waiting on the
-// outcome's owner, with its default. context: { viewer, nameOf, topicId }.
+const systemWaitReasons = new Set([
+  'No choices or default were supplied; waiting for your response.',
+  'No choices were supplied; waiting for your response.',
+  'The topic started waiting for your reply.',
+]);
+
+function openAnswerReason(wait) {
+  if (wait.options?.length || wait.default != null || wait.go_ahead || wait.go_ahead_changed ||
+      systemWaitReasons.has(wait.reason)) return null;
+  return wait.reason || null;
+}
+
+function defaultLabel(wait, { viewer, owner, nameOf }) {
+  if (!wait.ask_id) return 'Default';
+  const actor = wait.actor_id ?? owner;
+  if (viewer && actor === viewer) return "If you don't answer";
+  const name = actor && nameOf?.(actor);
+  return name ? `If ${name} doesn't answer` : 'If nobody answers';
+}
+
+const optionWords = options => options.length ? `Options: ${options.join(' | ')}` : 'No choices';
+
+// The written details beside a cover's question and in its hover summary.
 export function waitWords(wait, context = {}) {
-  if (!(wait.options?.length) && wait.default == null) {
+  if (!wait.options?.length && wait.default == null) {
     const actor = wait.actor_id ?? context.owner;
-    const mine = typeof context.viewer === 'string' && context.viewer.length > 0 && actor === context.viewer;
-    return mine ? 'Waiting for your answer.' : 'Waiting for an answer.';
+    return openAnswerReason(wait) ??
+      (context.viewer && actor === context.viewer ? 'Waiting for your answer.' : 'Waiting for an answer.');
   }
   const details = [];
-  if ('options' in wait) details.push(wait.options.length ? `Options: ${wait.options.join(' | ')}` : 'No choices');
-  details.push(wait.default == null ? 'No default promised' : `Default: ${wait.default}.`);
+  if ('options' in wait) details.push(optionWords(wait.options));
+  details.push(wait.default == null ? 'No default promised' : `${defaultLabel(wait, context)}: ${wait.default}.`);
   if (wait.reason) details.push(wait.reason);
   return details.join(' · ');
+}
+
+const leadingBlankLines = /^(?:[^\S\r\n]*\r?\n)+/;
+
+function askCardContext(context, question) {
+  const source = context.body.replace(leadingBlankLines, '');
+  const firstBreak = source.indexOf('\n');
+  const opening = firstBreak < 0 ? source : source.slice(0, firstBreak);
+  if (opening.trim() !== question.trim()) return context;
+  const body = firstBreak < 0 ? '' : source.slice(firstBreak + 1).replace(leadingBlankLines, '');
+  return body.trim() || context.truncated ? { ...context, body } : null;
 }
 
 function revisionLine(doc, cover, context) {
@@ -1222,8 +1253,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.askRevision = String(wait.revision);
     }
     const context = wait.ask_context;
-    const ask = !met && isReaderWait(wait) && context && (context.truncated || context.body.trim() !== wait.text)
-      ? context : null;
+    const ask = inBlock && context ? askCardContext(context, wait.text) : null;
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');
@@ -1283,7 +1313,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       ask: { id: wait.ask_id, topic_id: ctx.topicId, sent_ms: wait.check.sent_ms,
         edited_ms: wait.check.edited_ms, revision: wait.revision, body: wait.text } }, waitContext);
     if (review?.position === 'before' && review.line) row.append(review.line);
-    const choices = choiceControls(doc, wait, { ...waitContext, answering: afterAnswer, review });
+    const showOpenAnswerReason = !wait.options?.length && wait.default == null && !wait.go_ahead && !wait.go_ahead_changed;
+    const choices = choiceControls(doc, wait, { ...waitContext, answering: afterAnswer, review,
+      showLiteralDefault: !wait.ask_id, showReason: !showOpenAnswerReason });
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
       group.prepend(link);
@@ -1295,14 +1327,18 @@ export function coverSheet(doc, cover, context, previous = null) {
       cue.textContent = `Choose in ${destination} below.`;
       row.append(markSourceDecoration(cue));
     }
-    if (!choices && (wait.default != null || !destination && !inBlock)) {
-      const { options: waitOptions, ...withoutOptions } = wait;
-      const detailWait = destination && !waitOptions?.length ? withoutOptions : wait;
-      const detail = waitWords(detailWait, ctx), note = element(doc, 'span', 'cover-note');
+    const reason = openAnswerReason(wait);
+    if (inBlock && reason) row.append(element(doc, 'span', 'cover-note cover-open-answer-reason', reason));
+    else if ((!choices && (wait.default != null || !destination && !inBlock)) ||
+        (choices && wait.ask_id && wait.default != null)) {
+      const { options: waitOptions, reason: waitReason, ...plainWait } = wait;
+      const detailWait = choices ? plainWait : destination && !waitOptions?.length ? { ...plainWait, reason: waitReason } : wait;
+      const detail = waitWords(detailWait, ctx), note = element(doc, 'span',
+        reason ? 'cover-note cover-open-answer-reason' : 'cover-note');
       if (!quote || wait.default == null) note.textContent = detail;
       else {
-        const options = 'options' in detailWait ? (waitOptions.length ? `Options: ${waitOptions.join(' | ')} · ` : 'No choices · ') : '';
-        const at = options.length + 'Default: '.length;
+        const options = 'options' in detailWait ? `${optionWords(waitOptions)} · ` : '';
+        const at = options.length + defaultLabel(detailWait, ctx).length + ': '.length;
         const value = literalWords(element(doc, 'span'), wait.default, cover.revision);
         note.append(detail.slice(0, at), quotable(value, `default.${index}`, wait.default), detail.slice(at + wait.default.length));
       }

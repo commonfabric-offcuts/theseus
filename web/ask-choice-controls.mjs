@@ -627,7 +627,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
   current = () => true, replyAfterEdit = false, answering, committing, defaultFirst = false, otherReply, review,
-  otherLabel = otherReply ? 'Reply…' : 'Other…' } = {}) {
+  otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -748,7 +748,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     group.append(attribution);
   } else {
     const detail = [edited ? 'Edited after asking. Reply in words.' : '',
-      row.default == null ? 'No default promised' : defaultOrdinal < 0 ? 'Default: ' + row.default : '', row.reason].filter(Boolean);
+      row.default == null ? 'No default promised' : showLiteralDefault && defaultOrdinal < 0 ? 'Default: ' + row.default : '',
+      showReason && row.reason].filter(Boolean);
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
