@@ -206,8 +206,19 @@ try {
     }
     await exposeDock(on);
     await press(on);
+    try {
+      await section(ask.message_id).waitFor({ timeout: 20000 });
+    } catch (error) {
+      const state = await page.evaluate(() => ({
+        view: Array.from(document.querySelectorAll('button[data-view]')).map(button => [
+          button.dataset.view, button.getAttribute('aria-pressed'), button.getAttribute('aria-disabled'),
+        ]),
+        center: document.querySelector('#messages [data-center-dossier]')?.dataset.dossier,
+        caughtUp: document.querySelector('.one-dossier-caught-up')?.textContent,
+      }));
+      throw new Error(`Could not open the waiting dossier. ${JSON.stringify({ state, errors })}`, { cause: error });
+    }
     await closeDockOverlay();
-    await section(ask.message_id).waitFor();
     assert.equal(await center.count(), 1);
     const reply = page.locator('#inline-center-dossier-reply textarea:visible');
     await reply.waitFor();
