@@ -23,7 +23,7 @@ import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { clock, timeNode } from './times.mjs';
-import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -1414,7 +1414,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     const row = line('cover-wait', [wait]);
     const choices = choiceControls(doc, wait, { ...ctx, ...ctx.waitActions?.(wait) });
-    if (choices) row.append(element(doc, 'span', 'cover-words', wait.text), choices);
+    if (choices) row.append(element(doc, 'span', 'cover-words', withoutInlineEmphasis(wait.text)), choices);
   }
   if (decided.length) {
     decided.sort((a, b) => b.answer.at_ms - a.answer.at_ms);
@@ -1588,12 +1588,13 @@ export function coverPills(doc, cover, context) {
       const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
       const count = pending.length;
       pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
-      pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
+      pill.title = pending.map(wait => hasChoiceOptions(wait) ? withoutInlineEmphasis(wait.text)
+        : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
       draws.push(pill);
     }
     if (met.length) {
       const pill = metWaitPill(doc, ctx, met[0], met.length);
-      pill.title = met.map(wait => wait.text).join('\n');
+      pill.title = met.map(wait => hasChoiceOptions(wait) ? withoutInlineEmphasis(wait.text) : wait.text).join('\n');
       draws.push(pill);
     }
     for (const pill of waitPills) pill.remove();

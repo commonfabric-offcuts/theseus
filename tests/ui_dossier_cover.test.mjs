@@ -31,6 +31,23 @@ const DONE_BY_WORD = { how: 'word', by: 'owner', at_ms: 1_700_000_200_000, messa
 const of = (node, className) => [...node.descendants()].filter(each => each.classList.contains(className));
 const glyphs = node => [...node.descendants()].map(each => each.getAttribute('data-glyph')).filter(Boolean);
 
+test('answered choice and folded waiting labels have no emphasis marks', () => {
+  const doc = miniDocument(), text = '**Summary.** Which day?', words = 'Summary. Which day?';
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text, can_choose: true,
+    options: ['Tuesday', 'Friday'], default: 'Tuesday' };
+  const fact = { owner: 'owner', waiting: [wait] };
+  const pills = coverPills(doc, fact, context());
+  assert.equal(of(pills, 'pill-waits')[0].title, words);
+  assert.equal(of(pills, 'ask-choice-group')[0].getAttribute('aria-label'), words);
+  const sheet = coverSheet(doc, { ...fact, waiting: [], answered_choices: [
+    { ...wait, can_choose: false, answer: { kind: 'choice', ordinal: 0, actor_id: 'owner', option: 'Tuesday' } },
+  ] }, context());
+  assert.equal(of(sheet, 'cover-words')[0].text, words);
+  assert.equal(of(sheet, 'ask-choice-group')[0].getAttribute('aria-label'), words);
+});
+
 test('a linked choice card shows the author’s context and keeps its choices through disclosure', () => {
   const doc = miniDocument();
   const create = doc.createElement;

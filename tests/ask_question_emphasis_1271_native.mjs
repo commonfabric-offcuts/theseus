@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+assert.ok(out);
+await mkdir(out, { recursive: true });
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+const raw = '**The forecast changed.** Which day should we meet?';
+const question = 'The forecast changed. Which day should we meet?';
+const options = ['Tuesday morning', 'Friday afternoon'];
+const topic = 'ask-question-emphasis', other = 'other-topic-for-ask';
+let browser;
+
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop schedule' },
+    { id: other, title: 'Workshop equipment' }] });
+  const ask = await control({ method: 'agent_message', operation_id: 'emphasis-ask', topic_id: topic,
+    sender: agent, join: true, member: true, whole_topic: true, read: true,
+    body: raw + '\n\nBoth rooms are available.',
+    post_args: { intent: 'ask', go_ahead: false, addressees: [actor], divergence_reason: 'Choose a new workshop day.',
+      ask_wait: { root_id: null, cover_revision: 0, questions: [
+        { actor_id: actor, text: raw, options, default: options[0], reason: null },
+      ] } } });
+  assert.equal(ask.status, 'committed');
+  const root = ask.result.message_id;
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(20000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const open = async (topic, message) => {
+    const url = new URL(origin);
+    url.searchParams.set('topic', topic);
+    if (message) url.searchParams.set('message', message);
+    await page.goto(url.href);
+    await page.locator('body[data-ready=true]').waitFor();
+  };
+  const check = async (surface, words, name) => {
+    await words.waitFor();
+    assert.equal(await words.textContent(), question, name + ' question text');
+    const group = surface.getByRole('group', { name: question, exact: true });
+    await group.getByRole('button', { name: options[1], exact: true }).waitFor();
+    assert.equal(await group.getAttribute('aria-label'), question);
+    await surface.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
+  };
+  await open(topic);
+  const cover = page.locator('#messages .dossier-cover').filter({ hasText: question }).first();
+  const card = page.locator(`#messages .message-card[data-id="${root}"]`);
+  const feed = card.locator('.message-ask-choices');
+  await cover.getByRole('button', { name: options[1], exact: true }).waitFor();
+  if (!await feed.isVisible()) await card.locator('.stack-head .stack-who').click();
+  await check(feed, feed.locator('.ask-choice-question'), 'feed');
+  await check(cover, cover.locator('.cover-wait-question'), 'cover');
+  await open(topic, root);
+  const reader = page.locator('#reader[open] #reader-ask-choices');
+  await check(reader, reader.locator('.ask-choice-question'), 'reader');
+  await page.locator('#reader-close').click();
+  await page.locator('#reader').waitFor({ state: 'hidden' });
+  await page.getByRole('tab', { name: 'Agents', exact: true }).click();
+  const agentAsk = page.locator(`[data-agent-card-ask="${root}"]`);
+  await check(agentAsk, agentAsk.locator('.agent-card-ask-words'), 'agent');
+
+  await open(other);
+  const forYou = page.locator('.for-you-window');
+  await forYou.locator('.floating-window-title').click();
+  const forYouRow = forYou.locator(`.for-you-list-row[data-dossier="${root}"]`);
+  await check(forYouRow, forYouRow.locator('.agent-card-wait-source'), 'for-you');
+  assert.deepEqual(errors, []);
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+}
