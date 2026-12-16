@@ -1343,8 +1343,18 @@ class Conversation:
             roots, counts, _ = page_roots(db, actor, topic, limit, before,
                                          include_kept=True, context=context, tag=tag, binding=self.binding)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots and topic["kind"] == "topic" else None
-        items = open_list_items(db, actor, topic, roots[:limit], self._dossier_wait_kinds(db, actor, topic["id"]) if roots else {},
-                                include_placement=topic["kind"] == "topic", stars=stars)
+        question_counts = {} if args.get("one_dossier") and topic["kind"] == "topic" else None
+        waits = self._dossier_wait_kinds(db, actor, topic["id"], question_counts) if roots else {}
+        items = open_list_items(db, actor, topic, roots[:limit], waits,
+                                include_placement=topic["kind"] == "topic", newest_unread=question_counts is not None, stars=stars)
+        if question_counts is not None:
+            visible = [item for item in items if "placement" in item]
+            writing = [{"id": item["root_id"]} for item in visible]
+            writing_fields(db, actor, writing, reply_topic=topic["id"])
+            for item, source in zip(visible, writing):
+                item["reply_draft"] = source["yours"]["reply"]
+                if item["root_id"] in question_counts:
+                    item["wait_counts"]["questions"] = question_counts[item["root_id"]]
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
                 "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}

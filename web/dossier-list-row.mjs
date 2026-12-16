@@ -36,7 +36,8 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
     ? [(inWindow || closed) && feedState, coverWords].filter(Boolean).join(' · ')
     : [coverWords, closed && 'not in the feed'].filter(Boolean).join(' · ');
   const label = [row.title, row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
-    row.starred && 'starred', folder ? coverWords : words, waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
+    row.starred && 'starred', row.reply_draft && 'unsent reply', folder ? coverWords : words,
+    waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
   if (current) {
     if (button.getAttribute('aria-current') !== 'true') button.setAttribute('aria-current', 'true');
@@ -44,6 +45,15 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   if (starInTitle) button.toggleAttribute('data-title-star', Boolean(row.starred));
   if (done) done.hidden = row.done !== true;
   if (title.textContent !== row.title) title.textContent = row.title;
+  if (row.reply_draft && !controls.replyDraft) {
+    const pencil = controls.replyDraft = element(button.ownerDocument, 'span', 'open-dossier-reply-draft');
+    pencil.textContent = '✎';
+    pencil.setAttribute('aria-hidden', 'true');
+    title.after(pencil);
+  } else if (!row.reply_draft && controls.replyDraft) {
+    controls.replyDraft.remove();
+    delete controls.replyDraft;
+  }
   if (detail.textContent !== words) detail.textContent = words;
   const hideDetail = !words;
   if (detail.hidden !== hideDetail) detail.hidden = hideDetail;

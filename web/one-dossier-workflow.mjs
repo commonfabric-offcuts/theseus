@@ -1,0 +1,170 @@
+const hasQuestion = row => row.waits !== false && (row.wait_counts?.questions ?? 0) > 0;
+const pageQueues = new WeakMap();
+
+export function oneDossierQueueFor(page, bootstrap) {
+  const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority.authority_epoch]);
+  let state = pageQueues.get(page);
+  if (state?.identity !== identity) {
+    state = { identity, queue: new OneDossierQueue() };
+    pageQueues.set(page, state);
+  }
+  return state.queue;
+}
+
+// The workflow lives for the current page session. Returning to a topic
+// retains its passed-over questions. A full reload starts a fresh workflow.
+export class OneDossierQueue {
+  constructor() {
+    this.putAwayByTopic = new Map();
+  }
+
+  putAway(topic, root, through) {
+    let saved = this.putAwayByTopic.get(topic);
+    if (!saved) {
+      saved = new Map();
+      this.putAwayByTopic.set(topic, saved);
+    }
+    const previous = saved.get(root);
+    saved.set(root, through);
+    return () => {
+      if (previous === undefined) saved.delete(root);
+      else saved.set(root, previous);
+      if (!saved.size) this.putAwayByTopic.delete(topic);
+    };
+  }
+
+  choose(topic, rows, current = null) {
+    const saved = this.putAwayByTopic.get(topic);
+    let question = null, unread = null;
+    const passed = [];
+    // The rows are the full Dock, in server order. A starred archived row
+    // may stay in the Dock without becoming an open dossier again.
+    for (const row of rows) {
+      if (row.kept || row.root_id === current) continue;
+      const through = saved?.get(row.root_id);
+      if (hasQuestion(row)) {
+        if (through === undefined) question ??= row;
+        else passed.push(row);
+      }
+      if (row.unread > 0 && (through === undefined || row.unread_through > through))
+        unread ??= row;
+    }
+    return { next: question ?? unread, passed };
+  }
+}
+
+export class OneDossierWorkflow {
+  constructor({ view, topic, queue, clearNew, archive, undo, leaving, arrived = () => {}, onChange, failed }) {
+    this.view = view;
+    this.topic = topic;
+    this.queue = queue;
+    this.clearNew = clearNew;
+    this.archive = archive;
+    this.undo = undo;
+    this.leaving = leaving;
+    this.arrived = arrived;
+    this.onChange = onChange;
+    this.failed = failed;
+  }
+
+  start() {
+    this.view.registerWorkflow({
+      changed: () => this.changed(),
+      next: rows => this.queue.choose(this.topic, rows).next?.root_id ?? null,
+    });
+  }
+
+  choices() {
+    return this.queue.choose(this.topic, this.view.rows(), this.view.root);
+  }
+
+  changed() {
+    if (this.disposed) return;
+    const { view } = this;
+    const choices = view.enabled ? this.choices() : null;
+    const next = view.root ? choices?.next?.root_id : null;
+    if (next && next !== this.preloading) {
+      this.preloading = next;
+      const current = () => !this.disposed && view.enabled && this.preloading === next;
+      Promise.resolve(view.preload(next, current)).catch(() => {
+        // Preloading is an optimization. Opening the dossier can retry.
+        if (current()) this.preloading = null;
+      });
+    } else if (!next) {
+      this.preloading = null;
+    }
+    this.onChange(choices);
+  }
+
+  async putAway({ archived = false, departure = null } = {}) {
+    const { view } = this;
+    const root = view.root, through = view.lastMessage();
+    if (this.disposed || !view.enabled || !root || !through || this.pending) return false;
+    const current = () => !this.disposed && view.enabled && view.root === root;
+    this.pending = true;
+    try {
+      if (archived) {
+        if (!await this.archive(root, departure)) return false;
+      } else {
+        const observed = await this.clearNew(root, through);
+        if (!Number.isSafeInteger(observed) || observed < 1) return false;
+        const restore = this.queue.putAway(this.topic, root, observed);
+        if (current()) this.undo(() => {
+          restore();
+          return view.open(root);
+        });
+      }
+      if (!current()) return true;
+      const { next } = this.choices();
+      if (!archived) this.leaving(root, departure);
+      if (next) {
+        await view.open(next.root_id);
+        if (!this.disposed && view.enabled && view.root === next.root_id) this.arrived(departure);
+      } else view.clear();
+      return true;
+    } catch (error) {
+      if (current()) this.failed(error);
+      return false;
+    } finally {
+      this.pending = false;
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.preloading = null;
+  }
+}
+
+export function caughtUpDossierPage(doc, { title, count, choices, open, openDock }) {
+  const section = doc.createElement('section');
+  section.className = 'one-dossier-caught-up';
+  const heading = doc.createElement('h2');
+  heading.tabIndex = -1;
+  const description = doc.createElement('p');
+  const { passed, next } = choices;
+  const waits = passed.reduce((total, row) => total + row.wait_counts.questions, 0);
+  heading.textContent = next ? 'Something new' : waits ? 'Nothing else is new' : 'You’re all caught up';
+  description.textContent = waits === 1 ? 'One question still waits for you.' : waits
+    ? `${waits} questions still wait for you.`
+    : `Nothing new in ${title}. Its ${count} ${count === 1 ? 'dossier is' : 'dossiers are'} in the Dock.`;
+  section.append(heading);
+  if (!next || waits) section.append(description);
+
+  function appendButton(label, act, arrival = false) {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (arrival) button.dataset.dossierArrival = '';
+    button.addEventListener('click', act);
+    section.append(button);
+  }
+
+  if (next) appendButton(next.title, () => open(next.root_id), true);
+  for (const row of passed.slice(0, 3)) {
+    if (row === next) continue;
+    appendButton(row.title, () => open(row.root_id));
+  }
+  if (openDock && !waits && !next) appendButton('Open the Dock', openDock);
+  return section;
+}

@@ -560,12 +560,12 @@ export class ArchiveShelf {
     }
     return at;
   }
-  dockDestination(destination) {
+  dockDestination(destination, viewport = false) {
     const view = this.doc.defaultView;
     if (!destination || !view || destination.closest('[inert]') ||
         view.getComputedStyle(destination).visibility !== 'visible') return null;
-    if (destination.id !== 'things-open') return this.visibleReplica(destination);
-    if (!view.matchMedia('(max-width: 760px)').matches) return null;
+    if (!viewport && destination.id !== 'things-open') return this.visibleReplica(destination);
+    if (!viewport && !view.matchMedia('(max-width: 760px)').matches) return null;
     const at = box(destination);
     return at?.width && at.height && at.left >= 0 && at.right <= view.innerWidth &&
       at.top >= 0 && at.bottom <= view.innerHeight ? at : null;
@@ -578,7 +578,7 @@ export class ArchiveShelf {
   // air turns toward where its replica stands now (one bound for the window's corner keeps its course).
   retarget() {
     for (const [id, flying] of this.flights) {
-      const at = flying.dock ? flying.dock() && this.dockDestination(flying.replica) : this.visibleReplica(flying.replica);
+      const at = flying.dock ? flying.dock() && this.dockDestination(flying.replica, flying.viewport) : this.visibleReplica(flying.replica);
       if (flying.dock && !at) { this.land(id); continue; }
       if (Boolean(at) !== flying.shown) {
         flying.shown = Boolean(at);
@@ -636,14 +636,14 @@ export class ArchiveShelf {
   // The flight: a copy of the dossier as it sat in the feed shrinks along a
   // short arc into its replica (or the lower right corner should the replica
   // still be out of the window), and the replica settles in as it lands.
-  fly(departure, id, railRow = null, arrived = null, { dock = null } = {}) {
+  fly(departure, id, railRow = null, arrived = null, { dock = null, viewport = false } = {}) {
     const view = this.doc.defaultView;
     if (!view) return false;
     const replica = dock ? railRow : railRow ?? this.replicas.get(id);
     const reduced = view.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     let at;
     if (dock) {
-      at = dock() && this.dockDestination(replica);
+      at = dock() && this.dockDestination(replica, viewport);
       if (!at) return false;
       if (reduced && typeof replica.animate === 'function') flashKeptRow(replica);
     } else {
@@ -661,7 +661,7 @@ export class ArchiveShelf {
     ghost.classList.add('shelf-ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
     this.doc.body.append(ghost);
     const flight = ghost.animate(path(rect, end, tabShift), { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
-    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at), arrived, dock };
+    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at), arrived, dock, viewport };
     this.flights.set(id, flying);
     flight.finished.then(() => {
       if (this.flights.get(id) !== flying) return;
@@ -669,7 +669,7 @@ export class ArchiveShelf {
       ghost.remove();
       if (flying.shown && replica.isConnected) {
         replica.classList.remove('shelf-landing');
-        if (!dock || dock() && this.dockDestination(replica))
+        if (!dock || dock() && this.dockDestination(replica, viewport))
           replica.animate([{ transform: 'scale(.6)', opacity: .4 }, { transform: 'scale(1.08)', opacity: 1, offset: .6 }, { transform: 'scale(1)', opacity: 1 }],
             { duration: 220, easing: 'ease-out' });
       }
