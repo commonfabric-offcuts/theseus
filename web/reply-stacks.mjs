@@ -202,7 +202,8 @@ export function navigationStops(list) {
   const stops = [];
   for (const entry of entries(list)) {
     // What the page draws is what the keys reach: a card laid out is a stop.
-    if (preparedDossierOf(entry) || !entry.getClientRects().length) continue;
+    if (preparedDossierOf(entry)) continue;
+    if (!entry.getClientRects().length) continue;
     const section = entry.closest('.reply-stack');
     const toggle = section?.dataset.stack === entry.dataset.id ? section.querySelector(':scope > .stack-toggle') : null;
     const header = toggle?.getClientRects().length ? toggle : null;
