@@ -1481,6 +1481,7 @@ a.topic-header-tab { text-decoration: none; }
   -webkit-tap-highlight-color: transparent;
 }
 [data-rails] #main:has(#inline-composer[hidden]) .phone-header-controls #new-message { display: none; }
+[data-rails] body[data-topic-knowledge] #main .phone-header-controls #things-open { display: none; }
 [data-rails] #main .phone-header-controls #new-message {
   color: var(--phone-pencil-ink, #0b2019);
   background: var(--phone-control-accent);
