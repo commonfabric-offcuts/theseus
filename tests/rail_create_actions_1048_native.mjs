@@ -74,7 +74,7 @@ try {
         const [plus, pen] = await Promise.all(labels.map(label => button(label).boundingBox()));
         assert(plus.x + plus.width <= pen.x, 'folder plus precedes the pencil without overlap');
         if (phone) assert([plus, pen].every(({ width, height }) => width >= 44 && height >= 44));
-        assert.deepEqual(await Promise.all(labels.map(label => button(label).getAttribute('title'))), ['New folder', 'New topic']);
+        assert.deepEqual(await Promise.all(labels.map(label => button(label).getAttribute('title'))), [null, null]);
         assert.deepEqual(await Promise.all(labels.map(label => button(label).locator('svg').getAttribute('data-glyph'))), ['folder-plus', 'pencil']);
       };
       const checkRestingFolder = async () => {

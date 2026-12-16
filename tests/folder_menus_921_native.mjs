@@ -92,7 +92,7 @@ try {
   const disclosure = outline.locator('.ol-outcome[data-workspace-id=w1] .ol-disclosure');
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
   await row(clipped).waitFor();
-  assert.match(await row(clipped).getAttribute('title'), /Also in more folders than the rail lists\./);
+  assert.equal(await row(clipped).getAttribute('title'), null);
   await row(clipped).and(page.getByRole('treeitem', { name: /Clipped topic Also in more folders than the rail lists/ })).waitFor();
   assert.equal(await row(clipped).locator('.topic-rail-title > .sr-only').textContent(), ' Also in more folders than the rail lists.');
   assert.equal(await row(unknown).count(), 0, 'a row missing placement facts is absent from the scoped root');

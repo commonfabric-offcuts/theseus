@@ -81,6 +81,7 @@ export function holdsItsPress(button) {
 }
 
 export function paintImageRows(host, choices, enabled, press, previewImage = null) {
+  const hoverHints = !host.closest?.('.for-you-reply');
   const ids = new Set(choices.map(choice => choice.id));
   for (const row of [...host.children]) if (!ids.has(row.dataset.selection)) row.remove();
   for (const choice of choices) {
@@ -91,7 +92,7 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
       // opens the image's choices in place (openImage).
       row = document.createElement('div'); row.className = 'image-choice'; row.dataset.selection = choice.id;
       const opener = document.createElement('button'); opener.type = 'button'; opener.className = 'image-open';
-      opener.setAttribute('aria-expanded', 'false'); opener.title = 'Image options';
+      opener.setAttribute('aria-expanded', 'false');
       opener.onclick = event => {
         openThumbnail(row.querySelector(':scope > img.image-thumb'), event);
         openImage(row, !row.hasAttribute('data-open'));
@@ -106,11 +107,17 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
         row.firstElementChild.after(image);
       });
     }
+    const opener = row.firstElementChild;
+    // A reply can move between the feed and For you with its uploads intact.
+    if (hoverHints) {
+      const title = choice.file || choice.needsAttention ? choice.text : 'Image options';
+      if (opener.title !== title) opener.title = title;
+    } else if (opener.title) opener.removeAttribute('title');
     // Repainted when its state or its choices change.
     const methods = JSON.stringify(choice.actions.map(action => action.method));
     if (row.dataset.view === choice.view && row.dataset.methods === methods) continue;
     row.dataset.view = choice.view; row.dataset.methods = methods;
-    const opener = row.firstElementChild, words = opener.firstElementChild;
+    const words = opener.firstElementChild;
     row.toggleAttribute('data-file', Boolean(choice.file));
     words.className = choice.file ? 'file-chip-words' : '';
     words.textContent = choice.text;
@@ -126,10 +133,8 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
       bytes.textContent = fileSize(size);
       words.replaceChildren(fileGlyph(doc), stem, suffix, bytes);
       opener.setAttribute('aria-label', [choice.text, bytes.textContent].filter(Boolean).join(' · '));
-      opener.title = choice.text;
     }
     row.toggleAttribute('data-needs', !choice.file && choice.needsAttention === true);
-    if (!choice.file) opener.title = choice.needsAttention ? choice.text : 'Image options';
     const labels = new Set(choice.actions.map(action => action.label));
     const kept = new Map();
     // After its words, a row holds its thumbnail, then its buttons (data-action).

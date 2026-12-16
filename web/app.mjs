@@ -99,7 +99,8 @@ import { SingleDossierView } from './single-dossier.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
-import { followTopicLabel, followTopicDescription, PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
+import { followTopicLabel, followTopicDescription, PeoplePanel, CoordinatorChoice, fillNames, readDirectory, readMembers } from './people.mjs';
+import { markMentionSeat } from './mention-pick.mjs';
 import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence } from './quick-create.mjs';
@@ -11904,7 +11905,7 @@ async function refreshSeatPeople() {
   const ended = new Set(answer.participants.filter(person => person.seat_ended).map(person => person.actor_id));
   current.participants = current.participants.map(person => ended.has(person.actor_id) ? { ...person, seat_ended: true } : person);
   paintParticipants(topic, current.participants);
-  for (const row of document.querySelectorAll('.mention-pick [data-actor-id]')) markSeatEnded(row, actorSeatEnded(row.dataset.actorId));
+  for (const row of document.querySelectorAll('.mention-pick [data-actor-id]')) markMentionSeat(row, actorSeatEnded(row.dataset.actorId));
   return true;
 }
 // The directory feeds every field that adds someone to a team or topic; it is
@@ -12309,16 +12310,18 @@ async function openDestination(target, title, from = null, writtenQuery = false,
 // and for one the shell refused once it had read the build (in-place-navigation.mjs, decide).
 function stayedWhy(error, said = () => error) {
   const notice = $('topic-navigation-status');
-  showLine(notice, said());
+  showLine(notice, said(false));
   // The open Reader or New message sheet covers the topic line.
   const near = $('reader').open ? 'reader-notice' : $('new-message-sheet').open ? 'inline-notice' : null;
   if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
 }
 function updatedNotice(reload) {
   if (releaseToasts) return releaseToasts.offerReload(reload, shell.confirmedBuild);
-  stayedWhy(null, () => {
+  stayedWhy(null, (hoverHint = true) => {
     const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload';
-    again.title = 'Reload Theseus'; again.onclick = reload; return ['Theseus updated.', again];
+    again.setAttribute('aria-label', 'Reload Theseus');
+    if (hoverHint) again.title = 'Reload Theseus';
+    again.onclick = reload; return ['Theseus updated.', again];
   });
 }
 function recoverToast() {
@@ -12365,10 +12368,10 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
     return answer;
   };
   // What a row's light is made of, read when its peek opens (item 86).
-  const peek=new LightPeek({host:$('light-tip'),read:async id=>checkedView(await api.view('outcome_light',{workspace_id:id},{readClass:'foreground'}),bootstrap.instance_id)});
+  const peek=homeRows?new LightPeek({host:$('light-tip'),read:async id=>checkedView(await api.view('outcome_light',{workspace_id:id},{readClass:'foreground'}),bootstrap.instance_id)}):null;
   outcomeRail=new OutcomeRail({instanceId:bootstrap.instance_id,current,host:$('workspaces'),more:$('more-workspaces'),
     retry:$('retry-workspaces'),message:$('outcomes-status'),empty:$('outcomes-empty'),read,open:openDestination,
-    denied:error=>readFailure(error).kind==='forbidden',pageMax:pageMax(),peek,painted,
+    denied:error=>readFailure(error).kind==='forbidden',pageMax:pageMax(),peek,painted,hoverHints:homeRows,
     navigationCurrent:()=>{const serial=landingSerial;return()=>!retired&&landingSerial===serial;},
     readUnread:homeRows?async (item,current)=>{
       const view=(name,args)=>api.view(name,args,{readClass:'foreground',whileBusy:current})

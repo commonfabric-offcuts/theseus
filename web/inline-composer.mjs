@@ -1208,7 +1208,9 @@ export class InlineComposer {
     if(state.readOnly||!active)this.input?.mentions?.close();
     this.$('save-state').textContent = this.presentation.availabilityUnconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message;
     this.$('save-state').dataset.save = this.presentation.availabilityUnconfirmed ? '' : state.sign;
-    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign ? null : this.callbacks.savedAt(editor));
+    const hoverHints = !this.root.closest?.('.for-you-reply');
+    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign
+      ? null : this.callbacks.savedAt(editor), { hoverHint: hoverHints });
     const retryRecovery = editor.openingRecovery === 'retry';
     this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
     this.$('retry').hidden = Boolean(editor.authorityRecovery || this.presentation.availabilityChecking ||
@@ -1223,7 +1225,11 @@ export class InlineComposer {
     const review = this.callbacks.reviewState?.(editor);
     this.$('review-versions').hidden = review ? review.hidden : !this.callbacks.needsReview(editor);
     this.$('review-versions').disabled = editor.openingRecovery === 'checking';
-    if (review) { this.$('review-versions').textContent = review.text; this.$('review-versions').title = review.title; }
+    if (review) {
+      const button = this.$('review-versions');
+      button.textContent = review.text;
+      if (hoverHints) button.title = review.title;
+    }
     // Status updates do not touch text or caret, even when uploads finish.
     this.paintImages(); this.callbacks.renderPending(this.$('pending'), editor, this.presentation);
     this.paintKind?.();

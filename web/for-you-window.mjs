@@ -935,7 +935,7 @@ export class ForYouWindow {
         const mark = outsideMark(this.doc, item);
         const author = mark ? [this.nameOf(item.author_id), mark, ' · '] : [];
         row.words.replaceChildren(...author, ...forYouWords(this.doc, item.text, { partial: true }));
-        if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc));
+        if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc, { hoverHint: false }));
       }
       row.item = item;
       rows.set(item.question_id, row);
@@ -1058,7 +1058,7 @@ export class ForYouWindow {
       return { kind: 'cover-answer', answer: active.dataset.answer, item: row.item };
     const choices = optionChipsOf(row.element);
     const choiceIndex = choices.indexOf(active);
-    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, title: active.title, item: row.item };
+    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, option: active.dataset.option, item: row.item };
     for (const cls of [
       'cover-accept', 'cover-answer-retry', 'ask-choice-retry', 'ask-choice-close',
       'ask-choice-reopen', 'for-you-dismiss',
@@ -1091,9 +1091,9 @@ export class ForYouWindow {
       } else if (saved.kind === 'choice') {
         const choices = optionChipsOf(row.element);
         const exact = choices[saved.index];
-        target = exact && exact.title === saved.title
+        target = exact && exact.dataset.option === saved.option
           ? exact
-          : choices.find(chip => chip.title === saved.title) ?? null;
+          : choices.find(chip => chip.dataset.option === saved.option) ?? null;
       } else if (saved.kind === 'committing-class') {
         target = row.element.querySelector('.' + saved.cls);
       }
@@ -1213,7 +1213,7 @@ export class ForYouWindow {
     }
     const frame = this.frame = new FloatingWindow({
       layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
-      margin: dockMargin, minimumWidth: dockMinimumWidth,
+      margin: dockMargin, minimumWidth: dockMinimumWidth, hoverHints: false,
       // Keep the list usable below the sticky scope controls.
       minimumHeight: () => this.scope ? scopedMinimumHeight : 0,
       onResize: height => {
@@ -1564,10 +1564,7 @@ export class ForYouWindow {
     frame.footer.hidden = !checking && (!this.outcomeScopeButton || this.outcomeScopeButton.hidden);
     const tally = forYouTitle(frame.name, titleCount);
     const title = countLabel(titleCount);
-    if (frame.panel.getAttribute('aria-label') !== title) {
-      frame.panel.setAttribute('aria-label', title);
-      frame.name.title = title;
-    }
+    if (frame.panel.getAttribute('aria-label') !== title) frame.panel.setAttribute('aria-label', title);
     const scopeTopic = this.scope && !this.scope.everywhere ? this.topic.id : null;
     const total = Number.parseInt(titleCount, 10);
     if (folded) {
@@ -1875,8 +1872,6 @@ export class ForYouWindow {
       const link = row.element.querySelector('.agent-card-wait-dossier');
       if (!link) continue;
       link.textContent = attachmentTitle(row.item);
-      const meta = link.closest('.agent-card-wait-meta');
-      if (meta) meta.title = meta.textContent;
     }
   }
 
@@ -1920,7 +1915,7 @@ export class ForYouWindow {
     }
     const entry = { item, element, result: false, checkTier };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
-    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
+    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true, hoverHints: false,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
       committing: () => () => this.settle(entry, '', 'chip'),
       answering: () => receipt => {
@@ -1930,7 +1925,7 @@ export class ForYouWindow {
     const heading = card.querySelector('.agent-card-wait-source');
     if (Number.isFinite(wait.confirmed_ms)) {
       const confirmed = node(doc, 'span', 'for-you-confirmed', 'Still needed · confirmed ');
-      confirmed.append(timeNode(wait.confirmed_ms, doc));
+      confirmed.append(timeNode(wait.confirmed_ms, doc, { hoverHint: false }));
       heading.before(confirmed);
     }
     const summary = forYouContext(doc, wait, heading, title);
@@ -2037,7 +2032,6 @@ export class ForYouWindow {
       const corner = node(doc, 'button', 'for-you-check-corner');
       corner.append(glyph('still-needed', doc, 14));
       corner.setAttribute('aria-label', 'Ask if still needed');
-      corner.title = 'Still needed?';
       corner.onclick = runCheck(corner);
       card.querySelector('.agent-card-wait-meta')?.after(corner);
       entry.corner = corner;
@@ -2089,7 +2083,6 @@ export class ForYouWindow {
     }
     const footer = node(doc, 'footer', 'for-you-footer');
     const link = node(doc, 'a', 'for-you-dossier');
-    link.title = title;
     link.setAttribute('aria-label', `in ${title}`);
     const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
     cue.setAttribute('aria-hidden', 'true');
@@ -2136,7 +2129,7 @@ export class ForYouWindow {
       };
       if (this.popOut) {
         const pop = node(doc, 'button', 'for-you-pop', '⧉');
-        pop.title = 'Pop out (drag the header too)';
+        pop.setAttribute('aria-description', 'You can also drag the header');
         pop.setAttribute('aria-label', 'Pop out message');
         pop.onclick = () => {
           if (!context.current() || pop.disabled || entry.checking) return;

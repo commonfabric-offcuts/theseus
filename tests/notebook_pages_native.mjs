@@ -598,7 +598,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       p = await opened('nb-draft-listed-' + label, `${facts.origin}/?topic=t1`, phone);
       await openRail(p, phone);
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(`${RAIL_NOTEBOOK} a[href*="page=${id}"] .draft-mark`)}))`), 'the listing marks it');
-      assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(`${RAIL_NOTEBOOK} a[href*="page=${id}"] .draft-mark`)}).title`), /agents do not read this page until the mark is cleared/);
+      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(`${RAIL_NOTEBOOK} a[href*="page=${id}"] .draft-mark`)}).getAttribute('title')`), null);
       await p.evaluate(`document.querySelector(${JSON.stringify(`${RAIL_NOTEBOOK} a[href*="page=${id}"]`)}).scrollIntoView({block:'center'})`);
       await shot(p, 'notebook-draft-listed-' + label);
       assert.deepEqual(p.errors, []); await p.close();

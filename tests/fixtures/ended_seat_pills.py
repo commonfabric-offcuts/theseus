@@ -57,6 +57,19 @@ def main():
             assert prepared['status'] == 'committed', prepared
             opened = case.command('topic.create_and_send', {'submission_id': 'opening'}, {'topic_id': 'seat-check'}, op='open-topic')
             assert opened['status'] == 'committed', opened
+            if '--for-you' in sys.argv:
+                question = 'Which plan uses the research?'
+                asked = case.command('message.post', {
+                    'body': question, 'intent': 'ask', 'addressees': ['owner'], 'go_ahead': False,
+                    'ask_wait': {'root_id': None, 'cover_revision': 0, 'questions': [{
+                        'actor_id': 'owner', 'text': question, 'options': ['First plan', 'Second plan'],
+                        'default': 'First plan', 'reason': 'The first plan is ready.',
+                    }]},
+                }, {'topic_id': 'seat-check'}, actor='agent-a', op='for-you-ended-mention')
+                assert asked['status'] == 'committed', asked
+                reading = case.command('message.post', {'body': 'The revised schedule is ready for review.'},
+                                       {'topic_id': 'seat-check'}, actor='ready-hosted', op='other-dossier')
+                assert reading['status'] == 'committed', reading
 
             # A retained health failure from earlier wake attempts is the regression input.
             case.sql("INSERT INTO wake_facts(recipient_id,failed_wakes,failed_outcome,failed_reason) "
@@ -75,6 +88,8 @@ def main():
                     request = json.loads(line)
                     if request['method'] == 'ready':
                         answer = {'origin': server.origin, 'before': before}
+                        if '--for-you' in sys.argv:
+                            answer['reading_id'] = reading['result']['message_id']
                     else:
                         assert request['method'] == 'end', request
                         ending = case.ended_intent(researcher)

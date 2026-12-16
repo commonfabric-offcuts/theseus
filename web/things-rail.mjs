@@ -1225,7 +1225,7 @@ export class ThingsRail {
         if (!this.wide?.matches) this.close(false);
         this.handles.open(target, row.title, link);
       };
-      if (row.item) paintMarks(link, row.item, reader);
+      if (row.item) paintMarks(link, row.item, reader, undefined, false, { hoverHints: false });
       if (sub) link.append(sub);
       if (row.topic === here) link.setAttribute('aria-current', 'page');
       return link;
@@ -1274,7 +1274,7 @@ export class ThingsRail {
         }
         if (item.id === this.notebookPage) link.setAttribute('aria-current', 'page');
         link.pageTarget = { ...scope, page: item.id }; link.notebookScope = scope;
-        paintChanged(link, item);
+        paintChanged(link, item, { hoverHints: false });
         // A page shows its own first words under its title, so it reads as a page rather than a link.
         const words = openingWords(item.body, this.notebookName(item));
         if (words) link.append(element(doc, 'span', { className: 'things-opening', textContent: words }));
@@ -1283,7 +1283,7 @@ export class ThingsRail {
             title: this.notebookName(item), tags: item.tags };
           if (item.tags.length) {
             const names = item.tags.map(tag => tag.name);
-            const marks = element(doc, 'span', { className: 'rail-notebook-tags', title: names.join(', ') }, ...names.slice(0, 2)
+            const marks = element(doc, 'span', { className: 'rail-notebook-tags' }, ...names.slice(0, 2)
               .map(name => element(doc, 'span', { className: 'rail-notebook-tag', textContent: name })));
             if (names.length > 2) {
               const more = element(doc, 'span', { className: 'rail-notebook-tag-more', textContent: `+${names.length - 2}` });
@@ -1309,7 +1309,6 @@ export class ThingsRail {
     return { sum: String(rows.length), key: JSON.stringify(['link', rows.map(row => [href(row), row.title, from(row)]), note]), node: () => {
       const list = element(doc, 'ul', { className: 'things-list' }, ...rows.slice(0, 12).map(row => {
         const link = element(doc, 'a', { className: 'row', href: href(row), target: '_blank', rel: 'noopener' }, row.title, element(doc, 'span', { className: 'sub', textContent: from(row) }));
-        link.title = href(row);
         return element(doc, 'li', {}, link);
       }));
       return note ? element(doc, 'div', {}, list, element(doc, 'p', { className: 'things-quiet', textContent: note })) : list;
@@ -1353,7 +1352,7 @@ export class ThingsRail {
         const name = attachment.name;
         const link = paintFileTile(doc, element(doc, 'a', {
           href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }),
-        }), { name, kind: 'PDF', words: name.replace(/\.pdf$/i, '') });
+        }), { name, kind: 'PDF', words: name.replace(/\.pdf$/i, ''), hoverHint: false });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1375,7 +1374,7 @@ export class ThingsRail {
         const link = paintFileTile(doc, element(doc, 'a', {
           href: routeHref({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
         }),
-          { name, kind: 'FILE' });
+          { name, kind: 'FILE', hoverHint: false });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1386,7 +1385,7 @@ export class ThingsRail {
       }
       const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : handles.displayPerson?.(image.author_id) ?? nameForId(image.author_id)}, ${datedTime(image.sent_ms)}`;
       const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
-      link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
+      link.className = 'thumb'; link.setAttribute('aria-label', label);
       link.dataset.railImage = image.attachment.id; link.railImage = image;
       markFile(link, image);
       bindImageTile(link, image);
