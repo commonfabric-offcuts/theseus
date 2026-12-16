@@ -207,11 +207,26 @@ try {
       await page.locator('.ol-outcome[data-workspace-id="short"][data-dimmed=false]').waitFor();
       assert.equal(await page.locator('.ol-outcome[data-workspace-id="short"] > .ol-row .ol-conversation-waiting:visible').count(), 0);
       await page.screenshot({ path: join(out, key + '-uncovered.png') });
+      result.phase = 'Unfollow and follow again with no agent';
+      await press(page.locator('#outline-only-waiting'));
+      await press(await menu('Unfollow…', 'empty'));
+      await choose(page, sheet.locator('.primary'));
+      const plain = tab => tab.locator('.ol-outcome[data-workspace-id="empty"] .ol-unfollowed');
+      for (const tab of [page, other]) {
+        await plain(tab).filter({ hasText: /^Unfollowed$/ }).waitFor({ state: 'attached' });
+        assert.equal(await plain(tab).evaluate(el => el.hidden), false);
+      }
+      await page.screenshot({ path: join(out, key + '-empty-mark.png') });
+      await choose(page, await menu('Follow', 'empty'));
+      for (const tab of [page, other]) await plain(tab).filter({ hasText: /^Unfollowed$/ }).waitFor({ state: 'detached' });
+      await global(page, removed + 1, 3, removed + 2);
       assert.deepEqual(result.writes, [
         { id: 'wide', value: true, agent: 'lead', revision: 0 },
         { id: 'wide', value: true, agent: 'helper', revision: 1 },
         { id: 'wide', value: false, agent: null, revision: 2 },
         { id: 'short', value: true, agent: 'fixture-agent', revision: 3 },
+        { id: 'empty', value: true, agent: null, revision: 4 },
+        { id: 'empty', value: false, agent: null, revision: 5 },
       ]);
       assert.deepEqual(result.errors, []);
       result.phase = 'passed';

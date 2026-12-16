@@ -165,8 +165,10 @@ rail.
   The picker starts with the last agent you chose if they’re on this team,
   then tries the coordinator. The rail shows Unfollowed and the agent’s name
   in place of activity badges. Change who gets questions… lets you switch
-  agents. The outcome leaves New, but questions nobody can take still reach
-  you. Open the outcome to see its topics’ unread messages and waits.
+  agents. If your chosen agent asks you a question, the coordinator takes
+  it if eligible. Questions nobody can take still reach you, even on a
+  team without agents. The outcome leaves New. Open it to see its topics’
+  unread messages and waits.
   Follow restores the global counts. These choices sync across your devices
   and leave Dim alone.
 - **Counts.** A folded, followed outcome counts everything new inside it, and what was
@@ -178,7 +180,8 @@ rail.
   opens the first unread topic. On a phone and at middle widths "Pipeline & pages" still carries the
   Build-topic count to the right rail (`workspaces.build`,
   docs/workspaces-query.md).
-- **Chips.** "N new" and "N waiting on you" at the top add up followed outcomes.
+- **Chips.** “N new” totals followed outcomes. “N waiting on you” also
+  includes questions nobody can take in unfollowed outcomes.
   New shows only followed outcomes with new messages. Waiting dims rows
   without a wait. A followed outcome with only Build-topic unread remains
   included, with its Build counts in the right rail. Pressing it again shows
