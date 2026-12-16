@@ -46,7 +46,7 @@ export class OneDossierQueue {
         if (through === undefined) question ??= row;
         else passed.push(row);
       }
-      if (row.unread > 0 && (through === undefined || row.placement?.observed_through > through))
+      if (row.unread > 0 && (through === undefined || row.unread_through > through))
         unread ??= row;
     }
     return { next: question ?? unread, passed };

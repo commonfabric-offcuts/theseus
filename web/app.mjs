@@ -8518,6 +8518,7 @@ async function readOpenDossiers(args, current, tag) {
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
         (row.reply_draft !== undefined && typeof row.reply_draft !== 'boolean') ||
+        (row.unread_through != null && (!Number.isSafeInteger(row.unread_through) || row.unread_through < 1)) ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
         (row.kept !== undefined && row.kept !== true) || (row.placement !== undefined &&
           (!Number.isSafeInteger(row.placement?.observed_through) || row.placement.observed_through < 1 ||
