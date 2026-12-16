@@ -261,7 +261,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .things-more{display:block;min-height:2.75rem;margin:.1rem 0 0;padding:.2rem .5rem;border-color:transparent;background:transparent;color:var(--accent);font-size:.85rem}
 @media(hover:hover){.things-more:hover{background:var(--soft)}}
 /* On a phone a Notebook page's row is a full touch target, as a topic's row is. */
-@media(max-width:760px){#things .things-sec[data-key=notebook] .things-list a.row{min-height:2.75rem;padding-block:.7rem}}
+@media(max-width:760px){.things-sec[data-key=notebook] .things-list a.row{min-height:2.75rem;padding-block:.7rem}}
 .things-list{list-style:none;margin:0;padding:0}
 .things-list li{margin:.1rem 0}
 .things-list a.row,.things-list span.row{display:block;padding:.4rem .5rem;border-radius:.45rem;color:var(--ink);text-decoration:none;overflow-wrap:anywhere;font-size:.88rem}
