@@ -59,7 +59,7 @@ export function questionPill(doc, item, { nameOf = id => id, resolve = null, bus
   }
   if (question.may_resolve && resolve) {
     node.type = 'button'; node.disabled = busy;
-    node.title = 'Mark this question resolved';
+    node.setAttribute('aria-label', 'Mark this question resolved');
     node.onclick = () => resolve(item.id ?? item.source_ref.id);
   }
   if (viewer && question.waiting_on.includes(viewer)) watchAnswerFeedback(node, paint);

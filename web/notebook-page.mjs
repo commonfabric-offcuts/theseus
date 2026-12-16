@@ -128,11 +128,12 @@ export class NotebookPage extends DeckPage {
     this.draft=this.node('span','notebook-draft');
     this.draftButton=this.node('button','notebook-draft-toggle','Draft');this.draftButton.type='button';this.draftButton.hidden=true;
     this.draftButton.onclick=()=>{this.markDraft(!this.drafted());};
-    this.draftNote=this.node('span','notebook-draft-note','Draft');this.draftNote.title=DRAFT.note;this.draftNote.hidden=true;
+    this.draftNote=this.node('span','notebook-draft-note','Draft');this.draftNote.hidden=true;
+    this.draftNote.setAttribute('aria-description', DRAFT.note);
     this.draft.append(this.draftButton,this.draftNote);
     this.more=this.node('button','notebook-menu quiet','⋯');this.more.type='button';
     this.more.dataset.notebookPageId=this.item;this.more.draggable=true;
-    this.more.setAttribute('aria-label','This page');this.more.title='This page';this.more.setAttribute('aria-haspopup','menu');
+    this.more.setAttribute('aria-label','This page');this.more.setAttribute('aria-haspopup','menu');
     this.more.onclick=()=>this.openPageMenu();
     // The sheet moves the title and ⋯ out of the host; their listeners travel
     // with this page and retire with it. Do not introduce a touch hold gesture.
@@ -708,7 +709,7 @@ export class NotebookPage extends DeckPage {
     const on=this.drafted(), writer=Boolean(this.writing?.base)&&!this.readOnly;
     this.draftButton.hidden=!writer; this.draftNote.hidden=writer||!on||!this.writing?.base;
     this.draftButton.setAttribute('aria-pressed',String(on));
-    this.draftButton.title=on?DRAFT.on:DRAFT.off;
+    this.draftButton.setAttribute('aria-description', on ? DRAFT.on : DRAFT.off);
     this.host.classList.toggle('notebook-drafted',on);
     // The cards' asks come and go with the mark.
     if(this.paintedDraft!==undefined&&this.paintedDraft!==on)this.paint();
@@ -726,7 +727,7 @@ export class NotebookPage extends DeckPage {
     controls.classList.add('notebook-card-actions');
     const button=(className,label)=>{
       const node=this.node('button','deck-bubble notebook-card-action '+className);
-      node.type='button';node.title=label;node.setAttribute('aria-label',label);
+      node.type='button';node.setAttribute('aria-label',label);
       node.addEventListener('pointerdown',event=>event.stopPropagation());
       node.addEventListener('mousedown',event=>event.preventDefault());
       for(const name of ['keydown','keyup'])node.addEventListener(name,event=>{
@@ -783,7 +784,7 @@ export class NotebookPage extends DeckPage {
     add.dataset.text='+';
     const deepest=this.deck.cards[index].depth>=DEEPEST;
     add.disabled=!this.cardWritable()||Boolean(this.asking)||deepest||Boolean(this.unavailable);
-    if(deepest){add.title='Cannot add a child: this card is at the deepest level';add.setAttribute('aria-label',add.title);}
+    if (deepest) add.setAttribute('aria-label', 'Cannot add a child: this card is at the deepest level');
     add.onclick=event=>{event.preventDefault();event.stopPropagation();if(!add.disabled)return this.addChildCard(ref);return false;};
     controls.append(copy,add);
     return controls;

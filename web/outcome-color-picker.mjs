@@ -10,7 +10,7 @@ export class OutcomeColorPicker {
     outcomeColors.bind({ api, bootstrap });
     this.root = this.doc.createElement('span'); this.root.className = 'outcome-color-control'; this.root.hidden = true;
     this.trigger = this.doc.createElement('button'); this.trigger.type = 'button'; this.trigger.className = 'outcome-color-trigger';
-    this.trigger.setAttribute('aria-label', 'Color for this outcome'); this.trigger.title = 'Color for this outcome';
+    this.trigger.setAttribute('aria-label', 'Color for this outcome');
     this.trigger.setAttribute('aria-haspopup', 'dialog'); this.trigger.setAttribute('aria-expanded', 'false');
     this.trigger.onclick = () => this.strip ? this.close(true) : this.open();
     this.root.append(this.trigger); anchor.after(this.root);
@@ -36,7 +36,7 @@ export class OutcomeColorPicker {
     this.buttons = [null, ...AGENT_PALETTE].map(color => {
       const button = this.doc.createElement('button'); button.type = 'button'; button.dataset.color = color ?? '';
       const label = color ? color[0].toUpperCase() + color.slice(1) : 'No color';
-      button.setAttribute('aria-label', label); button.title = label;
+      button.setAttribute('aria-label', label);
       // Safari gives a pointer press's focus to the page, not the button.
       // Keep it on the pressed swatch until click; cancel mousedown rather
       // than pointerdown so a touch still produces its native click.

@@ -108,7 +108,7 @@ export class NotebookSheet {
     this.saved.setAttribute('aria-live', 'polite');
     const control = (name, icon, act) => {
       const button = node('button', 'sheet-glyph'); button.type = 'button';
-      button.title = name; button.setAttribute('aria-label', name); if (icon) button.append(glyph(icon, doc)); else button.textContent = '+'; button.onclick = act; return button;
+      button.setAttribute('aria-label', name); if (icon) button.append(glyph(icon, doc)); else button.textContent = '+'; button.onclick = act; return button;
     };
     this.renameButton = control('Rename', 'pencil', () => this.pageChoice('rename'));
     this.starButton = control('Star', 'star', () => this.pageChoice('star'));
@@ -118,7 +118,7 @@ export class NotebookSheet {
     });
     this.actions = node('div', 'notebook-sheet-actions');
     this.closer = node('button', 'sheet-glyph notebook-sheet-close', '✕'); this.closer.type = 'button';
-    this.closer.setAttribute('aria-label', 'Close, keeping your writing'); this.closer.title = 'Close, keeping your writing';
+    this.closer.setAttribute('aria-label', 'Close, keeping your writing');
     this.closer.onclick = () => this.close();
     this.dockButton = node('button', 'sheet-glyph notebook-sheet-dock'); this.dockButton.type = 'button';
     this.dockButton.append(glyph('layout', doc)); this.dockButton.onclick = () => this.setDocked(!this.docked);
@@ -221,7 +221,7 @@ export class NotebookSheet {
     this.dockButton.hidden = !this.canDock(); this.dockButton.setAttribute('aria-pressed', String(this.docked));
     this.popButton.hidden = !this.current || this.fullScreen || !this.popOut;
     const layout = 'Side by side';
-    this.dockButton.title = layout; this.dockButton.setAttribute('aria-label', layout);
+    this.dockButton.setAttribute('aria-label', layout);
     this.dialog.classList.toggle('notebook-docked', this.docked);
     this.doc.body.classList.toggle('notebook-docked', this.docked);
     this.queueSaveTimeFit();
@@ -540,7 +540,7 @@ export class NotebookSheet {
     this.starButton.hidden = this.fullScreen || !available;
     this.starButton.disabled = this.newButton.disabled;
     const starred = Boolean(w?.pageState?.starred), name = starred ? 'Unstar' : 'Star';
-    this.starButton.title = name; this.starButton.setAttribute('aria-label', name);
+    this.starButton.setAttribute('aria-label', name);
     this.starButton.setAttribute('aria-pressed', String(starred));
     this.starButton.replaceChildren(glyph(starred ? 'starred' : 'star', this.doc));
     this.queueSaveTimeFit();
@@ -564,7 +564,7 @@ export class NotebookSheet {
       const dot = this.node('span', 'notebook-save-dot'); dot.dataset.save = state; dot.setAttribute('role', 'img');
       const time = page.lastSavedAt == null ? null : timeNode(page.lastSavedAt, this.doc);
       dot.setAttribute('aria-label', state === 'saved' ? `Saved at ${time.textContent}` : 'Saving');
-      dot.title = dot.getAttribute('aria-label'); nodes.push(dot);
+      nodes.push(dot);
       if (time) { time.classList.add('save-time'); nodes.push(time); }
     }
     this.saved.replaceChildren(...nodes);
@@ -747,7 +747,6 @@ export class NotebookSheet {
     const title = this.aside?.title ?? 'Notebook page';
     this.backButton.textContent = `← ${title}`;
     this.backButton.setAttribute('aria-label', `Back to the Notebook page ${title}`);
-    this.backButton.title = `Back to ${title}, as you left it`;
     if (parent) { parent.hidden = true; parent.before(this.backButton); } else header?.prepend(this.backButton);
     this.backButton.hidden = false;
   }

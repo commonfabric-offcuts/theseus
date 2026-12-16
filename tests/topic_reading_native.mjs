@@ -1758,9 +1758,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.match((await said()).words, /^You replied at \d{1,2}:\d{2}/, device + ': it says when');
       if (device === 'laptop') {
         await away(p);
-        await until(async () => (await said()).shown === 0, 'laptop: the words are hidden until the pointer comes');
         await p.point(arrow, 'move');
-        await until(async () => (await said()).shown === 1, 'laptop: under the pointer it says "You replied at"');
+        assert.equal((await said()).shown, 0, 'laptop: hovering the reply arrow opens nothing');
         await shot(p, 'reading-replied-laptop');
         await p.point(arrow);
       } else {

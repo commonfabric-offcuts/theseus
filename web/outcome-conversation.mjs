@@ -36,10 +36,10 @@ const itemLink = (doc, host, words, kind, id) => {
 
 // Three dots pulsing in turn, in the card's own ink, for an item that waits for
 // an answer (item 389): still under reduced motion (aim.css), and named for a
-// screen reader and the pointer by words. A topic page draws the same dots on
+// screen reader by words. A topic page draws the same dots on
 // the reader's own message until someone replies (item 475, card-reading.mjs).
 export function waitingDots(doc, words) {
-  const dots = element(doc, 'span', { className: 'item-waiting', title: words }, element(doc, 'span'), element(doc, 'span'), element(doc, 'span'));
+  const dots = element(doc, 'span', { className: 'item-waiting' }, element(doc, 'span'), element(doc, 'span'), element(doc, 'span'));
   dots.setAttribute('role', 'img'); dots.setAttribute('aria-label', words);
   return dots;
 }
@@ -94,7 +94,8 @@ export function conversationDestination(host, { topic, conversation, outcome, ch
   }
   places.forEach(([value, label, title], i) => {
     const button = host.children[i];
-    button.textContent = label; button.title = title;
+    button.textContent = label;
+    button.setAttribute('aria-label', title);
     button.setAttribute('aria-pressed', String(value === at));
   });
 }
@@ -158,7 +159,7 @@ export function paintAnswerers(host, { coordinator, members, names, reader, togg
     const button = element(doc, 'button', { type: 'button', className: 'choice-chip', dataset: { answerer: id } });
     paintActorChoice(button, id, nameOf(id));
     button.setAttribute('aria-pressed', String(pressed));
-    if (fallback) button.title = `${nameOf(id)} answers when you name nobody`;
+    if (fallback) button.setAttribute('aria-description', `${nameOf(id)} answers when you name nobody`);
     button.onclick = () => { if (!fallback) toggle(id, !pressed); };
     return button;
   }));

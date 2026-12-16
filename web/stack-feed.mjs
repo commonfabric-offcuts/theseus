@@ -603,7 +603,7 @@ export class StackFeed {
       if (ungiven) button.replaceChildren(ungivenThumb(this.doc), suffix);
       else button.replaceChildren(shown);
     }
-    button.setAttribute('aria-pressed', String(on)); button.setAttribute('aria-label', count ? `${words} (${count})` : words); button.title = words;
+    button.setAttribute('aria-pressed', String(on)); button.setAttribute('aria-label', count ? `${words} (${count})` : words);
     button.dataset.count = String(count);
     paintThumbPending(button, pending);
   }
@@ -653,7 +653,7 @@ export class StackFeed {
     }
     const starred = Boolean(this.actsOf(item.id, item).starred), words = starred ? 'Unstar' : 'Star for me';
     if (star.textContent !== (starred ? '★' : '☆')) star.textContent = starred ? '★' : '☆';
-    star.setAttribute('aria-pressed', String(starred)); star.setAttribute('aria-label', words); star.title = words;
+    star.setAttribute('aria-pressed', String(starred)); star.setAttribute('aria-label', words);
   }
   paintCoordination(count = this.coordinationCount ?? 0, news = false) {
     this.coordinationCount = count;

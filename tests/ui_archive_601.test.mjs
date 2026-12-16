@@ -30,7 +30,7 @@ test('854 the last dossier title tool closes the whole dossier into the Dock', (
     assert.equal(button.dataset.tool, 'keep');
     assert.equal(button.hidden, below);
     assert.equal(button.getAttribute('aria-label'), 'Close · it stays in the Dock');
-    assert.equal(button.title, 'Close · it stays in the Dock');
+    assert.equal(button.getAttribute('aria-label'), 'Close · it stays in the Dock');
     assert.equal(drawing(button.firstElementChild), approved('close'));
     assert.equal(button.firstElementChild.getAttribute('aria-hidden'), 'true');
     if (!below) {
@@ -248,7 +248,7 @@ test('601 actual Reader paint names Archive and Bring back with the exact messag
     const paint = new Function('$', 'readerAside', body);
     paint(() => button, () => ({ below, count }));
     const expected = `${below ? 'Bring back' : 'Archive'}: ${count} ${count === 1 ? 'message' : 'messages'}`;
-    assert.equal(button.getAttribute('aria-label'), expected); assert.equal(button.title, expected);
+    assert.equal(button.getAttribute('aria-label'), expected); assert.equal(button.getAttribute('aria-label'), expected);
     assert.equal(number.textContent, String(count)); assert.equal(button.getAttribute('aria-pressed'), String(below));
     paint(() => button, () => null); assert.equal(button.hidden, true);
   }

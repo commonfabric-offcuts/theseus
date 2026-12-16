@@ -92,7 +92,6 @@ export class DeckPage {
     this.keys = this.node('p', 'deck-keys muted');
     this.keyLines = [KEYS, WRITING_KEYS, ASKING_KEYS].map((words, i) => {
       const line = this.node('span', '', shortKeys ? SHORT_KEYS[i] : words);
-      if (shortKeys) line.title = words;
       return line;
     });
     this.keys.append(...this.keyLines);
@@ -612,7 +611,7 @@ export class DeckPage {
     button.type = 'button';
     button.tabIndex = -1;
     button.setAttribute('aria-label', 'Cards under this one');
-    button.title = 'Cards under this one';
+    button.setAttribute('aria-label', 'Cards under this one');
     button.setAttribute('aria-expanded', String(!this.folded.has(this.deck.cards[index].title)));
     button.append(mark(this.doc, CHEVRON));
     // While a card is being written, a click here finishes it and folds nothing.
@@ -1062,7 +1061,7 @@ export class DeckPage {
   }
   cardOverflow(index) {
     const more=this.node('button','deck-bubble deck-menu','⋯');more.type='button';more.tabIndex=0;
-    more.title='This card';more.setAttribute('aria-label','This card');more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-keyshortcuts','ContextMenu Shift+F10');
+    more.setAttribute('aria-label','This card');more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-keyshortcuts','ContextMenu Shift+F10');
     more.addEventListener('click',event=>{event.stopPropagation();this.openCardMenu(index,more);});
     return more;
   }
@@ -1074,7 +1073,6 @@ export class DeckPage {
       link.href = routeHref({ kind: 'topic', id: topicId, message: messageId });
       link.tabIndex = -1;
       link.setAttribute('aria-label', !talk ? 'Reply stack' : talk.replies ? `Reply stack: ${talk.replies === 1 ? '1 reply' : `${talk.replies} replies`}${talk.unread ? `, ${talk.unread} not read` : ''}` : 'Reply stack: asked, no reply yet');
-      link.title = link.getAttribute('aria-label');
       link.classList.toggle('deck-unread', Boolean(talk?.unread));
       link.addEventListener('click', event => event.stopPropagation());
       holder.append(link);
@@ -1185,7 +1183,7 @@ export class DeckPage {
       this.picture(figure, image);
       if (editing) {
         const remove = this.node('button', 'deck-image-remove', '×'), words = `Remove the image ${image.name || 'Image'} from this card`;
-        remove.type = 'button'; remove.title = words; remove.setAttribute('aria-label', words);
+        remove.type = 'button'; remove.setAttribute('aria-label', words);
         remove.addEventListener('mousedown', event => event.preventDefault());
         remove.addEventListener('click', event => { event.stopPropagation(); this.unpicture(editing, image); });
         figure.append(remove);

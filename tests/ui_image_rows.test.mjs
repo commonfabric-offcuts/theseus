@@ -72,7 +72,7 @@ const rows = () => {
   return { host, presses, paint: (choices, enabled = true) => paintImageRows(host, choices, enabled, press) };
 };
 
-test('an existing attachment follows the hover setting when its composer moves', () => {
+test('an existing attachment stays named without a title when its composer moves', () => {
   const { host, paint } = rows();
   const choices = [choice('a', 'Ready')];
   const reply = new Node('div');
@@ -83,7 +83,7 @@ test('an existing attachment follows the hover setting when its composer moves',
   assert.equal(opener.getAttribute('title'), null);
   host.detach();
   paint(choices);
-  assert.equal(opener.getAttribute('title'), 'Image options');
+  assert.equal(opener.getAttribute('title'), null);
   reply.append(host);
   paint(choices);
   assert.equal(host.children[0].firstElementChild, opener);

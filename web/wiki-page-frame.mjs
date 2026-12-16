@@ -119,7 +119,7 @@ export class WikiPageFrame {
     const newPage = this.button('＋', writing && (() => this.newPage()), 'wiki-control wiki-contents-new');
     // On a phone only ＋ shows. The words stay for a screen reader.
     newPage.append(this.node('span', 'wiki-contents-clipped', ' New page'));
-    newPage.title = 'New page';
+    newPage.setAttribute('aria-label', 'New page');
     this.newPageButton = newPage;
     this.contentsToggle = this.button('', () => {
       const open = !this.rail.hasAttribute('data-contents-open');
@@ -541,7 +541,7 @@ export class WikiPageFrame {
     const icon = this.node('span', 'wiki-avatar', wikiInitials(name));
     icon.setAttribute('aria-hidden', 'true');
     const label = this.node('span', 'wiki-contents-name', name);
-    button.title = name;
+    button.setAttribute('aria-label', name);
     button.dataset.pageKey = page?.id ?? '';
     button.append(icon, label);
     if (active) button.setAttribute('aria-current', 'page');
@@ -1147,7 +1147,6 @@ export class WikiPageFrame {
       away ? 'Tell the keeper from this wiki’s topic.' : '';
     button.disabled = !available;
     if (this.tellHint.textContent !== hint) this.tellHint.textContent = hint;
-    button.title = hint || label;
     this.tellHint.hidden = !hint;
     if (!hint) button.removeAttribute('aria-describedby');
     else button.setAttribute('aria-describedby', this.tellHint.id);

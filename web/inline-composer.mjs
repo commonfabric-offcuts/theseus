@@ -1128,9 +1128,8 @@ export class InlineComposer {
     if(state.readOnly||!active)this.input?.mentions?.close();
     this.$('save-state').textContent = this.presentation.availabilityUnconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message;
     this.$('save-state').dataset.save = this.presentation.availabilityUnconfirmed ? '' : state.sign;
-    const hoverHints = !this.root.closest?.('.for-you-reply');
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign
-      ? null : this.callbacks.savedAt(editor), { hoverHint: hoverHints });
+      ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
     this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
     this.$('retry').hidden = Boolean(editor.authorityRecovery || this.presentation.availabilityChecking ||
@@ -1148,7 +1147,6 @@ export class InlineComposer {
     if (review) {
       const button = this.$('review-versions');
       button.textContent = review.text;
-      if (hoverHints) button.title = review.title;
     }
     // Status updates do not touch text or caret, even when uploads finish.
     this.paintImages(); this.callbacks.renderPending(this.$('pending'), editor, this.presentation);

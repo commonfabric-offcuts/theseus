@@ -429,7 +429,6 @@ export class WikiNotesTab {
     const saved = this.doc.createDocumentFragment();
     for (const node of this.editor.querySelectorAll('[data-wiki-recorded]')) {
       node.removeAttribute('data-wiki-recorded');
-      node.removeAttribute('title');
     }
     for (const fact of this.facts) {
       const match = this.range(fact);
@@ -445,7 +444,6 @@ export class WikiNotesTab {
         continue;
       }
       match.node.dataset.wikiRecorded = '';
-      match.node.title = 'Recorded as a fact';
       ranges.push(match.range);
     }
     this.savedMarks.replaceChildren(saved);

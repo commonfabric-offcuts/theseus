@@ -17788,7 +17788,7 @@
    "break": [
     [
      "web/things-rail.mjs",
-     "      if (row.item) paintMarks(link, row.item, reader, undefined, false, { hoverHints: false });\n",
+     "      if (row.item) paintMarks(link, row.item, reader, undefined, false);\n",
      ""
     ]
    ],
@@ -18639,11 +18639,11 @@
   },
   {
    "item": 127,
-   "act": "Each mark is a glyph named and titled in words, and never a control",
+   "act": "Each mark is a glyph named in words and never a control",
    "break": [
     [
      "web/marks.mjs",
-     "mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', words); mark.title = words;",
+     "mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', words);",
      "mark.setAttribute('role', 'button'); mark.tabIndex = 0;"
     ]
    ],
@@ -18843,12 +18843,12 @@
   },
   {
    "item": 127,
-   "act": "Who began a stack is titled in full on its head row, so a name cut short on a phone can still be read",
+   "act": "Who began a stack stays in the head row text when visually shortened",
    "break": [
     [
      "web/reply-stacks.mjs",
-     " who.title = who.textContent;",
-     ""
+     "else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');",
+     "else detailText(who, '');"
     ]
    ],
    "check": {
@@ -19906,8 +19906,8 @@
    "break": [
     [
      "web/card-images.mjs",
-     "    host.setAttribute('aria-label', `Image: ${name}`); host.title = name;",
-     "    host.title = name;"
+     "    host.setAttribute('aria-label', `Image: ${name}`);",
+     "    host.removeAttribute('aria-label');"
     ]
    ],
    "check": {

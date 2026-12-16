@@ -81,7 +81,6 @@ export function holdsItsPress(button) {
 }
 
 export function paintImageRows(host, choices, enabled, press, previewImage = null) {
-  const hoverHints = !host.closest?.('.for-you-reply');
   const ids = new Set(choices.map(choice => choice.id));
   for (const row of [...host.children]) if (!ids.has(row.dataset.selection)) row.remove();
   for (const choice of choices) {
@@ -108,11 +107,6 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
       });
     }
     const opener = row.firstElementChild;
-    // A reply can move between the feed and For you with its uploads intact.
-    if (hoverHints) {
-      const title = choice.file || choice.needsAttention ? choice.text : 'Image options';
-      if (opener.title !== title) opener.title = title;
-    } else if (opener.title) opener.removeAttribute('title');
     // Repainted when its state or its choices change.
     const methods = JSON.stringify(choice.actions.map(action => action.method));
     if (row.dataset.view === choice.view && row.dataset.methods === methods) continue;

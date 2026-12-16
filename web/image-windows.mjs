@@ -47,7 +47,6 @@ class ImageWindow {
     this.toggle = doc.createElement('button');
     this.toggle.type = 'button';
     this.toggle.textContent = 'Fit';
-    this.toggle.title = 'Toggle actual size';
     this.toggle.setAttribute('aria-label', 'Actual size');
     this.toggle.setAttribute('aria-pressed', 'false');
     this.toggle.disabled = true;
