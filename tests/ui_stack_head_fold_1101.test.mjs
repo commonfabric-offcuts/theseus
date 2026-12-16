@@ -83,7 +83,8 @@ test('1230 a resident switch rebuilds a dossier when a loaded outside row has ju
     f.section().setAttribute('data-center-dossier', '');
     if (joining) f.messages.get('m3').reply_to = 'm2';
 
-    const reused = repaintStackReading(f.list, ['m2'], f.messages, { center: 'm2' });
+    const projection = { has: id => f.messages.has(id), get: id => f.messages.get(id) };
+    const reused = repaintStackReading(f.list, ['m2'], projection, { center: 'm2', records: f.messages });
     assert.equal(reused, !joining);
     assert.equal(f.state.singleDossierRoot, joining ? 'm1' : 'm2');
   }

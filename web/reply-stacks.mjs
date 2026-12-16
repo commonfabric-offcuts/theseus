@@ -2787,20 +2787,20 @@ function forgetClosedReplySources(state) {
 // Repaint existing affected folders without gathering, sorting or reconciling
 // the outer list. False asks the caller to use the ordinary arrangement owner.
 // Preflight every affected folder before making any presentation change.
-export function repaintStackReading(list, ids, messages, { center = null } = {}) {
+export function repaintStackReading(list, ids, messages, { center = null, records = null } = {}) {
   const state = states.get(list), frame = readingFrames.get(list);
   if (!state || !frame || frame.only !== state.only || frame.mode !== readingMode(state)) return false;
   const index = drawnIndexes.get(state), affected = new Set();
   let departing = null;
   if (center) {
     const previous = index.get(state.singleDossierRoot)?.stack, next = index.get(center)?.stack;
-    if (state.only || !previous || previous === next || next?.id !== center || next.sourceStack ||
+    if (!records || state.only || !previous || previous === next || next?.id !== center || next.sourceStack ||
         state.below.has(center) || state.coordination.has(center) ||
         state.stacks.some(stack => stack.id !== center && stack.dossier === center) ||
         [state.apart, state.filled, state.waitingMembers].some(group =>
           [...group].some(id => messages.get(id)?.stack_position?.root_id === center))) return false;
     const members = new Set([next.head.id, ...next.replies.map(item => item.id)]);
-    const currentRoots = dossiersOf([...messages.values()]);
+    const currentRoots = dossiersOf([...records.values()]);
     for (const [id, root] of currentRoots) if (root === center && !members.has(id)) return false;
     departing = state.sections.get(previous.id);
     if (!departing?.hasAttribute('data-center-dossier')) return false;
