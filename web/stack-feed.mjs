@@ -430,6 +430,7 @@ export class StackFeed {
   paintArrangement(reading, firstEntries, arrivals) {
     const messages = this.arrangeMessages ?? this.messages();
     const arrangement = this.arrangement = {};
+    this.centerFramePending = null;
     const active = this.doc.activeElement;
     const keyboardFocus = active?.matches?.(':focus-visible');
     const focusedEntry = this.list.contains(active) && (entryOf(this.list, active) ??
