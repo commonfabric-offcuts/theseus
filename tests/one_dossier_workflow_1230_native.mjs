@@ -27,7 +27,7 @@ try {
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
     const rich = !hidden && width === 1024 && look === 'black' && colorScheme === 'light';
-    if (flags.includes('--rich-only') && !rich) continue;
+    if (flags.includes('--rich-only') && !rich || flags.includes('--skip-rich') && rich) continue;
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme,
       reducedMotion: width === 1024 ? 'no-preference' : 'reduce', hasTouch: phone, isMobile: phone });
     await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
@@ -84,8 +84,10 @@ try {
         message_id: folded.message_id, args: { folded: true } });
       if (rich) {
         const cells = Array.from({ length: 12 }, (_, index) => `Column ${index + 1}`);
-        const wideTable = [cells, cells.map(() => '---'), cells.map(word => `${word} has a long value`)]
+        const wideTable = [cells, cells.map(() => '---'), cells.map((_, index) => `LongTrailIdentifier${index + 1}`)]
           .map(row => `| ${row.join(' | ')} |`).join('\n');
+        // Open the target replies by New in this large dossier so the test can
+        // gesture on its actual cards without expanding unrelated runs.
         for (let index = 0; index < 78; ++index) {
           const reply = await post(index === 70 ? wideTable : `Trail observation ${index + 1}`, {
             reply_to: ask.message_id, reply_without_quote: 'Another observation in the long test dossier.',
@@ -99,7 +101,7 @@ try {
     }
     for (let n = 0; n < (hidden ? 2 : 59); ++n) await post(`Quiet dossier ${n + 1}`);
     if (ask) await control({ method: 'mark', operation_id: `${key}-new-on-old`,
-      message_ids: [nextAtDepth.message_id, folded.message_id], marked: true });
+      message_ids: [nextAtDepth.message_id, folded.message_id, table, picture, middle].filter(Boolean), marked: true });
     const section = root => page.locator(`#messages .reply-stack[data-dossier="${root}"]:visible`);
     const center = page.locator('#messages .reply-stack:visible');
     const put = () => page.getByRole('button', { name: 'Put this dossier away' });
@@ -213,7 +215,9 @@ try {
         }
         if (!await surface.isVisible()) {
           const drawn = await item.evaluateAll(nodes => nodes.map(node => ({
-            className: node.className, hidden: node.hidden, parents: [node.parentElement?.className, node.parentElement?.hidden],
+            className: node.className, hidden: node.hidden,
+            preview: node.querySelector('.message-preview')?.textContent.slice(0, 350),
+            parents: [node.parentElement?.className, node.parentElement?.hidden],
           })));
           assert.fail(`The reply could not be shown for ${selector}. ${JSON.stringify(drawn)}`);
         }
