@@ -278,10 +278,9 @@ try {
       await verifyFences(notebook, notebookCard);
       await verifyLinkedCode(notebook, notebookCard, true);
       const twoCodeLink = notebookCard.getByRole('link', { name: 'npm test and npm lint', exact: true });
-      if (!notebook.phone) await twoCodeLink.hover();
       const twoControls = twoCodeLink.locator('xpath=following-sibling::*[1]').getByRole('button', { name: 'Copy' });
-      await copy(notebook, twoControls.first(), 'npm test');
-      await copy(notebook, twoControls.last(), 'npm lint');
+      await copy(notebook, twoControls.first(), 'npm test', undefined, !notebook.phone);
+      await copy(notebook, twoControls.last(), 'npm lint', undefined, !notebook.phone);
       await verifyEditing(notebook, notebookCard, script, notebook.locator('.deck-editor'));
       assert.deepEqual(notebook.errors, []);
       await notebook.close();
