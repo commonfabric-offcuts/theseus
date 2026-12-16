@@ -74,7 +74,7 @@ function painted(t) {
     onChoose: choice => chosenBy.push(choice), ...options });
   // Each choice is a chip tapped once: aria-pressed says which is on.
   const radios = () => Object.fromEntries(row.querySelectorAll('button[data-intent]').map(chip =>
-    [chip.dataset.intent, { checked: chip.getAttribute('aria-pressed') === 'true', disabled: chip.disabled, why: chip.title, said: chip.getAttribute('aria-label') }]));
+    [chip.dataset.intent, { checked: chip.getAttribute('aria-pressed') === 'true', disabled: chip.disabled, said: chip.getAttribute('aria-label') }]));
   const line = () => row.querySelector('.audience-line');
   return { document, row, field, send, word, paint, radios, line, chosenBy };
 }
@@ -128,9 +128,9 @@ test('Whisper greys out unless exactly one known recipient is named, and Ask whi
   const f = painted(t);
   f.paint({}, []);
   assert.deepEqual(f.radios(), {
-    whisper: { checked: false, disabled: true, why: 'Name one person to whisper to them.', said: 'Whisper, Name one person to whisper to them.' },
-    tell: { checked: true, disabled: false, why: '', said: null },
-    ask: { checked: false, disabled: true, why: 'Name someone to ask them.', said: 'Ask, Name someone to ask them.' } });
+    whisper: { checked: false, disabled: true, said: 'Whisper, Name one person to whisper to them.' },
+    tell: { checked: true, disabled: false, said: null },
+    ask: { checked: false, disabled: true, said: 'Ask, Name someone to ask them.' } });
   assert.equal(f.row.querySelector('.intent-choice').attributes.role, 'group');
   assert.deepEqual(f.row.querySelectorAll('input').length, 0, 'chips, never round buttons');
   assert.ok(f.row.querySelectorAll('button[data-intent]').every(chip => chip.classList.contains('choice-chip') && chip.type === 'button'));
@@ -139,9 +139,9 @@ test('Whisper greys out unless exactly one known recipient is named, and Ask whi
   assert.deepEqual(Object.fromEntries(Object.entries(f.radios()).map(([key, value]) => [key, [value.checked, value.disabled]])),
     { whisper: [false, false], tell: [false, false], ask: [true, false] }, 'one agent named: Whisper can be chosen, Ask is on');
   f.paint({}, ['cynthia']);
-  assert.deepEqual([f.radios().whisper.disabled, f.radios().whisper.why, f.radios().ask.checked], [false, '', true], 'Whisper is available when one person is named');
+  assert.deepEqual([f.radios().whisper.disabled, f.radios().whisper.said, f.radios().ask.checked], [false, null, true], 'Whisper is available when one person is named');
   f.paint({}, ['fable', 'warp']);
-  assert.deepEqual([f.radios().whisper.disabled, f.radios().whisper.why], [true, 'A whisper goes to one person. With more than one name, choose Tell or Ask.']);
+  assert.deepEqual([f.radios().whisper.disabled, f.radios().whisper.said], [true, 'Whisper, A whisper goes to one person. With more than one name, choose Tell or Ask.']);
   f.paint({}, ['fable'], { readOnly: true });
   assert.ok(Object.values(f.radios()).every(radio => radio.disabled), 'writing that cannot change cannot change how it is sent');
   // A tap on a choice is handed to the composer that owns the draft; a tap on the one already on changes nothing.

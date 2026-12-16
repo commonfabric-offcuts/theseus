@@ -10,7 +10,6 @@
 
 export const SOURCE = 'This comes from posts, agent work and questions in Theseus. Work done somewhere else won’t show here.';
 export const MAYBE = 'It might be stuck, or someone may be working on it outside Theseus.';
-export const UNREADABLE_PEEK = 'Open the outcome to try again.';
 
 const time = (ms, form) => Number.isSafeInteger(ms) ? [{ ms, form }] : [];
 const known = ms => Number.isSafeInteger(ms);

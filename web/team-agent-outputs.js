@@ -2,7 +2,6 @@ import { arrangeCardFocusRows, cardFocusRow } from './team-card-focus.js';
 import { paintFileTile } from './file-tile.mjs';
 import { bindImageTile } from './image-window-links.mjs';
 import { isPictureAttachment } from './api.mjs';
-import { datedTime } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
 const previewSize = 6;
@@ -49,7 +48,6 @@ function outputDate(doc, ms, timeOnly = false) {
   if (!Number.isFinite(ms)) return null;
   const time = node(doc, 'time', 'file-date', (timeOnly ? clock : date).format(ms));
   time.dateTime = new Date(ms).toISOString();
-  time.title = datedTime(ms);
   return time;
 }
 

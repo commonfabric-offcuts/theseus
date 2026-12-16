@@ -73,17 +73,6 @@ export class CardReplies {
     const focused = ui.root.contains(ui.root.ownerDocument.activeElement) ? ui.root.ownerDocument.activeElement : null;
     const selection = typeof focused?.selectionStart === 'number'
       ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
-    // This composer can move between the feed and For you while it keeps a draft.
-    if (host.classList.contains('for-you-reply')) {
-      row.hoverTitles ??= new Map();
-      for (const element of ui.root.querySelectorAll('[title]')) {
-        row.hoverTitles.set(element, element.getAttribute('title'));
-        element.removeAttribute('title');
-      }
-    } else if (row.hoverTitles) {
-      for (const [element, title] of row.hoverTitles) element.setAttribute('title', title);
-      row.hoverTitles = null;
-    }
     host.insertBefore(ui.root, host === card ? card.querySelector(':scope > .note-corner') : null);
     if (focused) {
       focused.focus({ preventScroll: true });
@@ -159,7 +148,7 @@ export class CardReplies {
             event.preventDefault(); event.stopPropagation(); this.close(id).catch(error => ui.notice(error));
           });
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
-          close.textContent = '×'; close.title = 'Close and clear the reply'; close.setAttribute('aria-label', close.title);
+          close.textContent = '×'; close.setAttribute('aria-label', 'Close and clear the reply');
           close.onclick = () => this.clear(id).catch(error => ui.notice(error)); root.append(close);
           ui.$('taller-field').classList.add('reply-height');
           ui.bar.setTall(false);
@@ -236,14 +225,20 @@ export class CardReplies {
     }
     return row.p;
   }
-  async close(id, { focus = true, releaseHost = false } = {}) {
+  async close(id, { focus = true, releaseHost = false, finish = null } = {}) {
     const row = this.rows.get(id);
     if (!row) return false;
     const opening = row.ui.opening;
     const current = () => this.rows.get(id) === row && row.ui.opening === opening && !this.disposed;
+    const hide = () => {
+      if (releaseHost) row.keepOpen = false;
+      return this.hide(id, row, { focus });
+    };
+    // The registry's activity repaint observes the hidden presentation. Fold
+    // the card with the reply still in layout before that repaint can run.
+    if (finish) return this.registry.hideCard(row.p, { current, finish: () => finish(hide) });
     if (!await this.registry.hideCard(row.p, { current }) || !current()) return false;
-    if (releaseHost) row.keepOpen = false;
-    return this.hide(id, row, { focus });
+    return hide();
   }
   async clear(id) {
     const row = this.rows.get(id);

@@ -154,7 +154,7 @@ try {
       assert.equal(updated.status, 'committed', JSON.stringify(updated));
       try {
         await words.filter({ hasText: 'opens at noon.' }).waitFor();
-        await actions.locator('.message-window-update[title="Updated"]').waitFor();
+        await actions.locator('.message-window-update[aria-label="Updated"]').waitFor();
       } catch (error) {
         console.error('After agent edit:', await words.textContent(), await header.getAttribute('title'),
           await panel.getAttribute('data-folded'), JSON.stringify(pageErrors));
@@ -163,7 +163,7 @@ try {
       await words.hover();
       await bar.locator('.glyph').waitFor();
       assert.deepEqual(await geometry(), before);
-      await actions.locator('.message-window-update[title="Ask for update"]').waitFor();
+      await actions.locator('.message-window-update[aria-label="Ask for update"]').waitFor();
       assert.equal(await bar.getAttribute('title'), 'Ask for update');
       assert.deepEqual(pageErrors, []);
       console.log(`OK ${variant}: both controls, stable width, durable pending, reopen, transport retry and update receipt`);

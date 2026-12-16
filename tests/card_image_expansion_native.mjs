@@ -154,7 +154,7 @@ try {
         assert.equal(after.expanded, true);
         assert.equal(after.src, before.src);
         assert.equal(after.cursor, 'pointer');
-        assert.equal(after.title, 'Open in a new tab');
+        assert.equal(after.title, '');
         assert.equal(after.border, '1px');
         assert.equal(after.radius, before.radius);
         assert.ok(Math.abs(after.top - before.top) <= 2, JSON.stringify({ before, after }));

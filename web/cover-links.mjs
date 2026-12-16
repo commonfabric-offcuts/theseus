@@ -9,7 +9,7 @@ export function coverCredit(doc, row, context) {
   if (!row.message_id) return null;
   const link = linkNode(doc, '', { route: { kind: 'topic', id: context.topicId, message: row.message_id }, written: true });
   link.classList.add('cover-src', 'cover-delivery-credit');
-  link.title = 'Open source message';
+  link.setAttribute('aria-description', 'Open source message');
   if (!row.author_id || !Number.isSafeInteger(row.sent_ms)) {
     link.textContent = 'Source message';
     return link;
