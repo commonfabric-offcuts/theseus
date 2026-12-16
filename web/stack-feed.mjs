@@ -295,10 +295,10 @@ export class StackFeed {
   get state() { return stackState(this.list); }
   // A star/menu action owns the hold before any optimistic change, and
   // includes synchronous focus transfers. Nested arrange calls use that hold.
-  cardAct(id, act, anchor = null) {
+  cardAct(id, act, anchor = null, { folding = false } = {}) {
     if (this.acting) return act();
     this.acting = true;
-    try { return this.hold(act, { id, anchor }); }
+    try { return this.hold(act, { id, anchor, folding }); }
     finally { this.acting = false; }
   }
   // A message's acts as the page shows them: what Core holds, with each act
@@ -1737,7 +1737,7 @@ export class StackFeed {
     // Restore the acted card's top, with temporary scroll room if the feed
     // shrank past it. The focus transfer inside the hold needs no reveal.
     const floating = this.floatingEntry?.(id)?.isConnected;
-    const change = floating ? paint : () => this.cardAct(id, paint);
+    const change = floating ? paint : () => this.cardAct(id, paint, null, { folding: true });
     foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(id), change, true,
       { afterHold: !floating && this.acting });
   }
@@ -1854,7 +1854,7 @@ export class StackFeed {
       this.say(!each.length ? 'Nothing to fold' : each.some(one => one.yours?.note === true) ? 'Folds saved; messages with your private notes stay whole' : each.length === 1 ? 'Folded to one line, for you only' : `${each.length} messages folded to one line, for you only`);
     }, () => {});
     this.remember(() => folded.then(each => { for (const one of each) this.setFold(one, false, { focus: false, undoable: false }); }, () => {}));
-    this.cardAct(item.id, () => this.arrange());
+    this.cardAct(item.id, () => this.arrange(), null, { folding: true });
     return true;
   }
   // The explicit gesture is saved through the same queue/retry/refusal path

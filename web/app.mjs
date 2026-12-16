@@ -2324,7 +2324,10 @@ let newAboveButton = null;
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
   document.addEventListener(kind, event => {
     clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart');
-    readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++;
+    // Horizontal momentum can still belong to the gesture that folded a card.
+    const horizontal = kind === 'wheel' && !event.ctrlKey && Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    if (!horizontal || !listActAnchor?.folding) listActAnchor = null;
+    readingGesture++; savedDossierHold = null; listEndHold = null; windowReadSerial++;
     if (kind !== 'wheel') {
       if (!(kind === 'keydown' && event.repeat && event.metaKey && event.key === 'ArrowRight')) dossierIntent++;
     } else if (!event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
@@ -2364,12 +2367,14 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   const writing = !closingWriting && inline?.root.contains(at) && !$('new-message-sheet').open &&
     registry.isCurrent(registry.inline) && inView(inline.field);
   const field = !closingWriting && !writing && typingField(at) && feedOwnsField(at) && inView(at);
-  const acted = !interaction && !writing && !field ? actedListCard(listActAnchor) : null;
+  const folding = listActAnchor?.folding ? actedListCard(listActAnchor) : null;
+  if (folding) interaction = null;
+  const acted = folding ?? (!interaction && !writing && !field ? actedListCard(listActAnchor) : null);
   const first = interaction || writing || field || acted ? null : reading ?? firstInView();
   const loading = first?.dataset.line === 'older';
   const coverReply = coverChange && first && firstCoverReading(list, first, feedMessages);
   const recordReply = recordReading && first && recordHistoryReading(list, recordReading, first);
-  const anchor = interaction?.node ?? (writing ? inline.field : field ? at : acted ? acted.node : loading ? list : recordReply || coverReply || first);
+  const anchor = interaction?.node ?? acted?.node ?? (writing ? inline.field : field ? at : loading ? list : recordReply || coverReply || first);
   const control = anchor === list && (first?.dataset.line === 'older') ? first : null;
   const cards = entries(list).filter(entry => drawn(list, entry.dataset.id));
   const cardHold = !interaction && !writing && !field && !acted && anchor !== list && list.contains(anchor);
@@ -2491,12 +2496,13 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   const { list, anchor, cards, cardSet, held, backward, tops, point, control, edge, last, present, acted } = saved;
   const landing = saved.dossierLanding;
   const section = landing && landing === savedDossierHold && landing.serial === landingSerial && dossierSection(landing.root);
-  // A saved dossier can be below the initial window. Keep its scroll room
-  // through automatic paints so the browser cannot clamp the saved offset.
-  if (!section && roomy) { roomy(); roomy = null; }
+  const afterAct = acted && actedListCard(acted.mark);
+  const foldRoom = afterAct && roomy?.folding === afterAct.mark;
+  // Keep a saved dossier's room and the current fold's room through automatic
+  // paints. Animated content can temporarily extend the scroll range.
+  if (!section && !foldRoom && roomy) { roomy(); roomy = null; }
   const landed = control && last ? loadedAfter(list, present, last) : null;
   if (landed && !section) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
-  const afterAct = acted && actedListCard(acted.mark);
   if (acted && !afterAct && listActAnchor === acted.mark) listActAnchor = null;
   const hold = section || (afterAct?.node ?? held.find(node => node?.isConnected && (cardSet.has(node) ? drawn(list, node.dataset.id) && (!acted || node.getBoundingClientRect().height > 0) : node.getClientRects().length)));
   const interaction = hold === anchor ? saved.interaction : null;
@@ -2505,7 +2511,9 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     const position = section ? undefined : interaction?.position ?? (line ? () => line.range.getBoundingClientRect().top
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
     const top = section ? landing.offset : interaction?.top ?? (line ? line.top : tops.get(anchor));
-    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction), Boolean(section || interaction));
+    const previousRoom = roomy;
+    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction), Boolean(section || interaction || foldRoom));
+    if (roomy && roomy !== previousRoom && afterAct?.mark.folding) roomy.folding = afterAct.mark;
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
       // A whole-pixel scroll port can truncate fractional deltas. Round to
@@ -2615,9 +2623,9 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     if (act) {
       anchorHold = null;
       const entry = entries(list).find(node => node.dataset.id === act.id);
-      listActAnchor = entry ? { list, views, id: act.id,
-        title: Boolean(act.anchor?.closest?.('.reply-stack:not([data-unframed=true]) > .stack-tools, .stack-head')) ||
-          entry.getBoundingClientRect().height === 0,
+      listActAnchor = entry ? { list, views, id: act.id, folding: act.folding,
+        title: !act.folding && (Boolean(act.anchor?.closest?.('.reply-stack:not([data-unframed=true]) > .stack-tools, .stack-head')) ||
+          entry.getBoundingClientRect().height === 0),
         dossier: stackState(list).stacks.find(stack => stack.id === entry.closest('.reply-stack')?.dataset.stack)?.dossier } : null;
       const captured = actedListCard(listActAnchor);
       if (captured && inView(captured.node)) listActAnchor.top = captured.node.getBoundingClientRect().top;
@@ -3633,9 +3641,16 @@ function watchListAnchor() {
 // next hold gives that room back, and keeps only what it needs.
 function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false) {
   const previous = retainRoom ? roomy : null;
-  const keep = (room, side, value) => {
+  const keep = (room, side, padding, wantedEnd) => {
     const before = room.style.getPropertyValue(side), priority = room.style.getPropertyPriority(side);
-    room.style.setProperty(side, value);
+    const set = value => room.style.setProperty(side, `${value}px`);
+    set(padding);
+    if (wantedEnd > 0 && wantedEnd > document.documentElement.scrollHeight - innerHeight + .5) {
+      // A short page can absorb some padding before it scrolls at all.
+      const probe = padding + innerHeight;
+      set(probe);
+      set(probe + wantedEnd - (document.documentElement.scrollHeight - innerHeight));
+    }
     const installed = room.style.getPropertyValue(side), installedPriority = room.style.getPropertyPriority(side);
     const release = () => {
       if (roomy !== release || room.style.getPropertyValue(side) !== installed ||
@@ -3657,14 +3672,14 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
     if (extra > .5) {
       const side = short > 0 ? 'padding-top' : 'padding-bottom';
       const padding = parseFloat(getComputedStyle(list).getPropertyValue(side)) || 0;
-      keep(list, side, `${padding + extra}px`);
+      keep(list, side, padding + extra, side === 'padding-bottom' ? window.scrollY + moved : 0);
     }
     return position() - top;
   }
   const home = $('new-message-sheet'), resting = home.parentElement === list && !home.open && home.contains(hold);
   if (!(short > 0) || !resting && !list.contains(hold) && !(list.compareDocumentPosition(hold) & Node.DOCUMENT_POSITION_FOLLOWING)) return moved;
   const [room, side] = resting ? [home, '--hold-room'] : [list, list.contains(hold) ? 'padding-top' : 'padding-bottom'];
-  keep(room, side, `${short}px`);
+  keep(room, side, short, 0);
   return position() - top;
 }
 function inView(node) { const box = node.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }
@@ -7116,7 +7131,8 @@ function openMessageMore(item, more, floating = null) {
 function cardMenuActs(item, items, anchor) {
   const feed = stackFeed;
   return feed ? items.map(choice => ({ ...choice, act: () => {
-    const result = feed.cardAct(item.id, choice.act, anchor), mark = listActAnchor;
+    const folding = choice.key === 'fold' && choice.glyph === 'fold';
+    const result = feed.cardAct(item.id, choice.act, anchor, { folding }), mark = listActAnchor;
     // Show full message can grow/scroll the card after its source read.
     // A later gesture or another act makes this completion obsolete.
     if (result?.finally) return result.finally(() => { if (mark && listActAnchor === mark && actedListCard(mark)) keepListAnchor(() => {}); });

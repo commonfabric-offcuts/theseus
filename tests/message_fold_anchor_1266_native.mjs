@@ -44,6 +44,8 @@ try {
         const menuTarget = await post('Menu', 32, root);
         const swipeTarget = await post('Swipe', 32, root);
         const last = await post('Last', 60, root);
+        await control({ method: 'mark', operation_id: `${topic}-new-replies`,
+          message_ids: [middle, menuTarget, swipeTarget, last], marked: true });
         await page.goto(`${origin}/?topic=${topic}`);
         await page.locator('body[data-ready=true]').waitFor();
         if (mode === 'dossier') {
@@ -60,6 +62,7 @@ try {
         } else {
           const toggle = page.locator(`#messages [data-stack="${root}"] > .stack-toggle`);
           if (await toggle.getAttribute('data-state') !== 'open') await press(toggle);
+          if (await toggle.getAttribute('data-state') === 'folded') await press(toggle);
         }
         const card = id => page.locator(`#messages .message-card[data-id="${id}"]`);
         const header = id => card(id).locator(':scope > .message-fold-header');
@@ -67,6 +70,7 @@ try {
           const visible = node.hidden ? node.parentElement : node;
           const { top, height } = visible.getBoundingClientRect();
           return { top, height, y: scrollY, end: document.scrollingElement.scrollHeight - innerHeight,
+            room: document.querySelector('#messages').style.paddingBottom,
             focused: visible.contains(document.activeElement),
             ghost: [...document.querySelectorAll('.fold-ghost')].map(ghost => ghost.getBoundingClientRect().top) };
         });
