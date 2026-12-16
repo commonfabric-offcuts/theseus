@@ -408,10 +408,14 @@ export class InlineComposer {
     } else if (!target && mode === 'dossier-reply') {
       this.mode = this.kind = 'message';
     }
-    if (!afterFirstPaint) this.paintStatus();
-    else afterPaint(this.root.ownerDocument.defaultView, () => () => {
-      if (!this.disposed && this.dossierReply === target) this.paintStatus();
-    });
+    if (!afterFirstPaint || this.mode !== 'dossier-reply') this.paintStatus();
+    else {
+      // Switch the writing surface immediately. Its editor can follow the card.
+      this.root.dataset.kind = this.mode;
+      afterPaint(this.root.ownerDocument.defaultView, () => () => {
+        if (!this.disposed && this.dossierReply === target) this.paintStatus();
+      });
+    }
   }
   mainField() {
     if (this.mode === 'search') return this.search.input;
