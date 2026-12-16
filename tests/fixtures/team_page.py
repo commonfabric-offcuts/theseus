@@ -583,6 +583,20 @@ def main():
                 elif request["method"] == "agent-day-messages":
                     answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
                         "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
+                elif request["method"] == "for-you-auto-close-note":
+                    answer = case.post("A note that does not ask for anything.", ms=int(time.time() * 1000))
+                elif request["method"] == "for-you-auto-close-ask":
+                    words = f"Check the plan for {request['label']}?"
+                    topic = "t1"
+                    if request.get("other"):
+                        topic = "t-for-you-auto-close-other"
+                        case.topic(topic, "Other work for the desktop floater")
+                    answer = case.post(words, ms=int(time.time() * 1000), actor="agent-a", topic=topic,
+                                       addressees=["owner"], intent="ask", divergence_reason="A separate fixture question.",
+                                       ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                           "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                           "default": "Later", "reason": None,
+                                       }]})
                 elif request["method"] == "outcome-team-waits":
                     now = int(time.time() * 1000)
                     conversation = case.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]

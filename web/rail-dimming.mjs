@@ -102,7 +102,9 @@ export class RailDimming {
         }
         const density = foot.querySelector('.rail-density'); if (density) density.after(group); else foot.append(group);
       }
-      group.title = this.sync.key ? this.sync.status : this.choices.kept ? 'Dim views are kept in this browser' : 'This browser could not keep dim views; they last for this page';
+      const description = this.sync.key ? this.sync.status
+        : this.choices.kept ? 'Dim views are kept in this browser' : 'This browser could not keep dim views; they last for this page';
+      group.setAttribute('aria-description', description);
       // In-place navigation restores listener-free footer copies (901).
       for (const button of group.querySelectorAll('button[data-dim-set]')) {
         const choice = Number(button.dataset.dimSet);
@@ -113,7 +115,7 @@ export class RailDimming {
       if (this.sync.key && this.sync.error) {
         if (!retry) { retry=this.doc.createElement('button');retry.type='button';retry.className='rail-dim-retry';group.append(retry); }
         retry.textContent='Retry';retry.setAttribute('aria-label',this.sync.pending?'Retry Dim save':'Refresh Dim choices');
-        retry.title=this.sync.status;retry.onclick=()=>this.sync.retry();
+        retry.onclick=()=>this.sync.retry();
       } else retry?.remove();
     }
     this.paintRows();

@@ -21,7 +21,7 @@ const metrics = () => {
   const box = el => ({ rect: rect(el), style: style(el) });
   const dossier = node('.ol-dossier[data-dossier-id]'), notebook = node('.ol-page[data-page-id="n940"]');
   const other = node('#outline a[data-topic-id="t940other"] .topic-state'), mine = node('#outline a[data-topic-id="t940mine"] .topic-state');
-  return { dossier: box(dossier), notebook: box(notebook), topic: box(node('#outline a[data-topic-id="t1"]')), list: box(dossier.parentElement), other: { ...box(other), title: other.title, before: getComputedStyle(other, '::before').content }, mine: box(mine) };
+  return { dossier: box(dossier), notebook: box(notebook), topic: box(node('#outline a[data-topic-id="t1"]')), list: box(dossier.parentElement), other: { ...box(other), title: other.getAttribute('title'), before: getComputedStyle(other, '::before').content }, mine: box(mine) };
 };
 try {
   facts = await control({ method: 'ready' });
@@ -53,7 +53,7 @@ try {
     await page.locator(`.ol-dossier[data-dossier-id="${dossier}"]`).hover(); const starHover = await page.locator(`.ol-dossier[data-dossier-id="${dossier}"]`).evaluate(el => getComputedStyle(el).backgroundColor);
     await page.locator('#outline a[data-topic-id="t940other"]').hover(); const topicHover = await page.locator('#outline a[data-topic-id="t940other"]').evaluate(el => getComputedStyle(el).backgroundColor);
     await page.locator('#outline a[data-topic-id="t940other"] .topic-state').hover();
-    check(key, 'full928 hover words', () => { assert.ok(measured.other.title.includes(question)); assert.ok(measured.other.title.includes(facts.agent)); assert.match(measured.other.title, /you asked/); });
+    check(key, 'the wait mark has no tooltip', () => assert.equal(measured.other.title, null));
     results.push({ key, scope: scope.name, measured, starHover, topicHover });
     if (scope.name === 'compact') {
       check(key, 'starred dossier and Notebook rows24px and indented', () => { for (const row of [measured.dossier, measured.notebook]) { assert.equal(row.rect.height, 24); assert.equal(row.style.whiteSpace, 'nowrap'); assert.ok(row.rect.x + parseFloat(row.style.paddingLeft) > measured.topic.rect.x + parseFloat(measured.topic.style.paddingLeft)); } assert.equal(measured.dossier.style.color, measured.notebook.style.color); });

@@ -126,7 +126,8 @@ test('a popped-out row still counts and brings its existing window forward', asy
   const pop = row1.querySelector('.for-you-pop');
   assert.ok(pop, 'renders the ⧉ pop-out button');
   assert.equal(pop.textContent, '⧉');
-  assert.equal(pop.title, 'Pop out (drag the header too)');
+  assert.equal(pop.getAttribute('title'), null);
+  assert.equal(pop.getAttribute('aria-description'), 'You can also drag the header');
   assert.equal(pop.getAttribute('aria-label'), 'Pop out message');
 
   pop.onclick();

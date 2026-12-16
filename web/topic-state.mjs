@@ -89,11 +89,11 @@ export function workNote(work, reader, waiting = '', nameOf) {
 // screen-reader text say what was seen and when. A waiting row's title begins
 // with its pill's words; its screen-reader words follow the pill, which the
 // row already says, so they do not say it twice.
-export function paintWork(host, item, reader, nameOf) {
+export function paintWork(host, item, reader, nameOf, hoverHints = true) {
   const pill = pillMarked(item) && waitsOn(item).length ? stateLabel(item, reader, nameOf) : '';
   const note = workNote(item?.work, reader, pill, nameOf);
-  if (!note) { host.removeAttribute('title'); return; }
-  host.setAttribute('title', note);
+  if (!note) { if (hoverHints) host.removeAttribute('title'); return; }
+  if (hoverHints) host.setAttribute('title', note);
   if (item.work.observed) {
     const dot = document.createElement('span');
     dot.className = 'topic-work'; dot.setAttribute('aria-hidden', 'true');
@@ -111,7 +111,7 @@ const pillMarked = item => STATES.includes(item?.state) && !(item.state === 'act
 
 // A row in a topic list says where its topic stands unless it is simply active
 // and waits on nobody. The caller has just set the row's text, so the row holds no earlier mark.
-export function paintState(host, item, reader, nameOf, showWaitBadge = false) {
+export function paintState(host, item, reader, nameOf, showWaitBadge = false, hoverHints = true) {
   if (!pillMarked(item)) return;
   const mark = document.createElement('span');
   const count = waitTotal(item.wait_counts);
@@ -128,7 +128,7 @@ export function paintState(host, item, reader, nameOf, showWaitBadge = false) {
     if (count) mark.textContent = String(count);
   } else mark.textContent = label;
   // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
-  mark.title = stateTitle(item, reader, nameOf);
+  if (hoverHints) mark.title = stateTitle(item, reader, nameOf);
   host.append(mark);
 }
 

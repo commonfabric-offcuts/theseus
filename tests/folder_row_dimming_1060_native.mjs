@@ -64,7 +64,7 @@ try {
     assert.equal(state.error, undefined);
     return state;
   };
-  const saved = page => page.waitForFunction(() => document.querySelector('.rail-dim')?.title.includes('kept in Core'));
+  const saved = page => page.waitForFunction(() => document.querySelector('.rail-dim')?.getAttribute('aria-description')?.includes('kept in Core'));
   const dimmed = (page, on, id = folder) => page.locator(`#outline .ol-folder[data-folder-id="${id}"] > .ol-folder-name[data-dimmed=${on}]`).waitFor({ state: 'attached' });
   const change = async (page, gesture) => {
     const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&

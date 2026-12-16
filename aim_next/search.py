@@ -17,6 +17,7 @@ from .knowledge import RECALL_READABLE, SOURCE_LIMIT
 from .knowledge_pages import wiki_record_key
 from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
+from .outcome_end import ENDED
 from .search_index import CURRENT_MESSAGE
 from .search_query import (
     MAX_EXCERPT_CHARACTERS, QUERY_PARTS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter,
@@ -44,6 +45,22 @@ RESULT_COLUMNS = """
        t.title AS topic_title,t.archived,w.id AS workspace_id,w.title AS workspace_title,
        m.author_id,coalesce(edited.edited_ms,m.sent_ms) AS sent_ms
 """
+POST_DESTINATIONS = f'''
+SELECT d.source AS kind, t.id AS topic_id, w.id AS workspace_id, w.title AS outcome,
+       CASE WHEN d.source='outcome' THEN 'Conversation' ELSE t.title END AS topic
+FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
+JOIN topics t ON t.id=CASE d.source WHEN 'topic' THEN d.source_id ELSE (
+    SELECT c.id FROM topics c WHERE c.workspace_id=d.source_id AND c.kind='conversation') END
+JOIN workspaces w ON w.id=t.workspace_id
+WHERE search_fts MATCH :expression
+  AND ((d.source='topic' AND t.kind='topic') OR (d.source='outcome' AND w.coordinator_id IS NOT NULL))
+  AND NOT t.archived AND t.replaced_by IS NULL AND {READABLE}
+  AND (d.source='topic' OR w.owner_id=:actor OR EXISTS (
+      SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
+  AND NOT ({ENDED}) AND NOT EXISTS (SELECT 1 FROM outcome_reached r WHERE r.workspace_id=w.id)
+ORDER BY (t.id=:current_topic_id) DESC, t.activity_ms DESC, t.id
+LIMIT :limit
+'''
 LATEST_EDIT = """
 LEFT JOIN message_revisions edited ON edited.message_id=m.id AND edited.revision=(
     SELECT r.revision FROM message_revisions r WHERE r.message_id=m.id ORDER BY r.revision DESC LIMIT 1)
@@ -743,7 +760,37 @@ class Search:
                              lambda row: _page_token(fingerprint, group_kind, row['_ordinal'], row['id'],
                                                      row['_exact_name']), pack=pack)
 
+    def _search_post_destinations(self, db, actor, args):
+        if (args.get('post_destinations') is not True or set(args) - {'query', 'post_destinations', 'current_topic_id', 'limit'}):
+            raise Refusal('INVALID_ARGUMENT', 'Choose words and optionally the current topic for a destination search')
+        if self._outside_access is not None:
+            raise Refusal('FORBIDDEN', 'Post destinations are available to instance members')
+        limit = args.get('limit', 12)
+        if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
+            raise Refusal('INVALID_ARGUMENT', f'Search limit must be between 1 and {MAX_RESULTS}')
+        topic_id = _identifier(args['current_topic_id'], 'current topic') if 'current_topic_id' in args else ''
+        expression = match_expression(args.get('query'))
+        answer = {'instance_id': self.instance_id, 'partial': False, 'destinations': []}
+        deadline = time.monotonic() + BUDGET_SECONDS
+        db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
+        try:
+            for row in db.execute(POST_DESTINATIONS, {'expression': expression, 'current_topic_id': topic_id,
+                                                       'actor': actor, 'limit': limit}):
+                answer['destinations'].append({
+                    'kind': row['kind'], 'topicId': row['topic_id'], 'workspaceId': row['workspace_id'],
+                    'outcome': _label(row['outcome']), 'topic': _label(row['topic']),
+                })
+        except sqlite3.OperationalError as error:
+            if str(error) != 'interrupted':
+                raise
+            answer['partial'] = True
+        finally:
+            db.set_progress_handler(None, 0)
+        return answer
+
     def _view_search(self, db, actor, args):
+        if 'post_destinations' in args or 'current_topic_id' in args:
+            return self._search_post_destinations(db, actor, args)
         query = args.get('query')
         tag, words = tag_filter(query)
         bare_tag = query.strip().casefold() == 'tag:'

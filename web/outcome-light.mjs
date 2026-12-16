@@ -17,7 +17,7 @@ const element = (tag, props = {}, ...children) => {
 };
 // Parts as plain words, and as nodes whose times follow the day.
 export const partsText = parts => parts.map(part => typeof part === 'string' ? part : spokenTime(part.ms, part.form)).join('');
-const partsNodes = parts => parts.map(part => typeof part === 'string' ? part : spokenNode(part.ms, part.form, document));
+const partsNodes = (parts, options) => parts.map(part => typeof part === 'string' ? part : spokenNode(part.ms, part.form, document, options));
 
 // The light itself: lit (filled, with a halo) only when the outcome waits on
 // the reader; a hollow ring, a ✓ or a dashed ring in the quiet grey
@@ -31,11 +31,11 @@ export function lightNode(light) {
 
 // An outcome row's grey line: the light and its short words, in two pieces
 // that each stay whole.
-export function paintRowLight(small, light) {
+export function paintRowLight(small, light, options) {
   small.className = 'standing'; small.dataset.light = lampKind(light);
   const [what, when] = shortPieces(light);
-  const parts = [element('span', { className: 'what' }, lightNode(light), ...partsNodes(what))];
-  if (when.length) parts.push(' ', element('span', { className: 'when' }, ...partsNodes(when)));
+  const parts = [element('span', { className: 'what' }, lightNode(light), ...partsNodes(what, options))];
+  if (when.length) parts.push(' ', element('span', { className: 'when' }, ...partsNodes(when, options)));
   small.replaceChildren(...parts);
 }
 
