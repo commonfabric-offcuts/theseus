@@ -31,6 +31,20 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme,
       reducedMotion: width === 1024 ? 'no-preference' : 'reduce', hasTouch: phone, isMobile: phone });
     await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    await context.addInitScript(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        const timing = window.dossierPaint;
+        if (!timing || timing.dispatched != null || url !== '/api/command' ||
+            typeof options?.body !== 'string' || JSON.parse(options.body).kind !== 'stack.clear_new')
+          return send(url, options);
+        timing.dispatched = performance.now();
+        return send(url, options).then(response => {
+          timing.headers = performance.now();
+          return response;
+        });
+      };
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(8500);
     const errors = [];
@@ -179,8 +193,8 @@ try {
     const closeDockOverlay = async () => {
       const popup = page.locator('#open-dossiers-popup');
       if (await popup.isVisible()) await page.keyboard.press('Escape');
-      const backdrop = page.locator('#things-backdrop');
-      if (await backdrop.isVisible()) await press(backdrop);
+      const close = page.locator('#things-close:visible');
+      if (await close.isVisible()) await press(close);
     };
     const open = async target => {
       await page.goto(`${origin}/?topic=${target}`);
@@ -273,21 +287,21 @@ try {
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
     receipt.catch(() => {});
     await page.evaluate(({ root, swiping }) => {
-      let start;
+      const timing = window.dossierPaint = {};
       const tick = () => {
         const section = document.querySelector(`#messages [data-center-dossier][data-dossier="${root}"]`);
-        if (section?.getClientRects().length) window.nextDossierMs = performance.now() - start;
-        else if (performance.now() - start < 3000) requestAnimationFrame(tick);
+        if (section?.getClientRects().length) timing.painted = performance.now();
+        else if (performance.now() - timing.start < 3000) requestAnimationFrame(tick);
       };
       if (swiping) document.addEventListener('wheel', event => {
         if (event.target.closest('#messages .reply-stack') && event.deltaX < 0) {
-          if (start === undefined) requestAnimationFrame(tick);
-          start = performance.now();
+          if (timing.start === undefined) requestAnimationFrame(tick);
+          timing.start = performance.now();
         }
       }, { capture: true });
       else document.addEventListener('click', event => {
-        if (start === undefined && event.target.closest('[data-center-put-away]')) {
-          start = performance.now();
+        if (timing.start === undefined && event.target.closest('[data-center-put-away]')) {
+          timing.start = performance.now();
           requestAnimationFrame(tick);
         }
       }, { capture: true });
@@ -299,8 +313,13 @@ try {
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
     await section(nextAtDepth.message_id).waitFor();
     const nextMs = performance.now() - started;
-    await page.waitForFunction(() => Number.isFinite(window.nextDossierMs));
-    const centerPaintMs = await page.evaluate(() => window.nextDossierMs);
+    await page.waitForFunction(() => Number.isFinite(window.dossierPaint?.painted));
+    const paintTiming = await page.evaluate(() => {
+      const { start, dispatched, headers, painted } = window.dossierPaint;
+      return { centerPaintMs: painted - start, inputToRequestMs: dispatched - start,
+        requestToHeadersMs: headers - dispatched, headersToPaintMs: painted - headers };
+    });
+    assert.ok(Object.values(paintTiming).every(Number.isFinite), 'record the input, clear receipt, and next paint');
     assert.equal(cleared.result.message_id, ask.message_id);
     assert.ok(cleared.result.cleared_new.through > 0);
     const anchor = await control({ method: 'agent_view', actor, name: 'topic_messages',
@@ -410,7 +429,7 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.deepEqual(errors, []);
-    results.push({ key, nextMs, centerPaintMs, cleared: cleared.result.cleared_new, longDossier: rich,
+    results.push({ key, nextMs, ...paintTiming, cleared: cleared.result.cleared_new, longDossier: rich,
       ...(discarded.errors.length && { discardedWebKitViews: discarded }) });
     await context.close();
   }
