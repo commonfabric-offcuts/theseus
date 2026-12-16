@@ -13,7 +13,7 @@ const results = [];
 await mkdir(output, { recursive: true });
 
 async function showRail(page, phone) {
-  await page.locator('body[data-ready=true]').waitFor();
+  await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
   if (phone && await page.locator('#rail-open').getAttribute('aria-expanded') === 'false') await page.locator('#rail-open').tap();
 }
 
@@ -130,12 +130,17 @@ try {
       // that outcome's own ordinary topic must take us to its page.
       await open(unread);
       await navigated('wide-topic');
+      // Go between outcomes in the same document. Repeated full reloads can
+      // interrupt pending rail reads in WebKit and hide state across moves.
+      const empty = outcome('empty').locator('.ol-row > .ol-conversation-control');
+      const leaveWide = async () => {
+        await open(empty);
+        await navigated(facts.empty_conversation);
+        await name.and(page.locator(':not([aria-current])')).waitFor();
+      };
       summary.namePresses = [];
       for (const keyboard of [false, true]) for (const expanded of [false, true]) {
-        if (summary.namePresses.length) {
-          await page.goto(topicUrl);
-          await showRail(page, phone);
-        }
+        if (summary.namePresses.length) await leaveWide();
         await name.waitFor();
         const before = page.url();
         if ((await disclosure.getAttribute('aria-expanded') === 'true') !== expanded) await open(disclosure);
@@ -165,11 +170,11 @@ try {
         }
         summary.namePresses.push({ keyboard, expanded });
       }
-      await page.goto(topicUrl);
-      await showRail(page, phone);
+      await leaveWide();
+      const beforeChevron = page.url();
       await open(disclosure);
       await toggleState(false);
-      assert.equal(page.url(), topicUrl);
+      assert.equal(page.url(), beforeChevron);
       await badge.waitFor();
       assert.equal(await badge.textContent(), '2');
 
@@ -186,7 +191,6 @@ try {
       await showRail(page, phone);
       await balloon.and(page.locator('[aria-current=page]')).waitFor();
 
-      const empty = outcome('empty').locator('.ol-row > .ol-conversation-control');
       assert.equal(await empty.getAttribute('aria-label'), 'Empty outcome, its page');
       assert.equal(await empty.locator('.ol-conversation-waiting').isVisible(), false);
       await open(empty);
