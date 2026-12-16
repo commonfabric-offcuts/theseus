@@ -73,13 +73,19 @@ async function checkAllDuringPagesRefresh(page, origin) {
   const all = shelf.getByRole('button', { name: 'All 4 ›', exact: true });
   await all.waitFor();
   const { promise: paused, resolve: resume } = Promise.withResolvers();
+  let readingFreshFiles = false;
   const laterPages = request => {
-    if (!request.url().endsWith('/api/view')) return false;
+    if (!readingFreshFiles || !request.url().endsWith('/api/view')) return false;
     const { name, args } = request.postDataJSON();
     return name === 'memory_items' && args.owner_scope?.id === topic && args.cursor != null;
   };
   const delayPages = async route => {
-    if (laterPages(route.request())) await paused;
+    const request = route.request();
+    const { name, args } = request.postDataJSON();
+    // The live commit can refresh the cached shelf before the topic version
+    // arrives. Let that pass finish so we can hold the fresh Files pass.
+    if (name === 'topic_files' && args.topic_id === topic && args.cursor == null) readingFreshFiles = true;
+    if (laterPages(request)) await paused;
     await route.continue();
   };
   const filesRead = cursor => page.waitForResponse(async response => {
