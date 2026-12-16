@@ -9,6 +9,7 @@ assert.ok(out);
 const hidden = flags.includes('--hidden');
 const quick = flags.includes('--quick');
 const onlyWidth = Number(flags.find(flag => flag.startsWith('--width='))?.slice('--width='.length));
+const minWidth = Number(flags.find(flag => flag.startsWith('--min-width='))?.slice('--min-width='.length));
 const onlyLook = flags.find(flag => flag.startsWith('--look='))?.slice('--look='.length);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -23,7 +24,7 @@ try {
     [390, 1024, 1440].flatMap(width => ['black', 'paper'].flatMap(look =>
       ['light', 'dark'].map(theme => [width, look, theme])));
   for (const [width, look, colorScheme] of cells) {
-    if ((onlyWidth && onlyWidth !== width) || (onlyLook && onlyLook !== look)) continue;
+    if ((onlyWidth && onlyWidth !== width) || (minWidth && width < minWidth) || (onlyLook && onlyLook !== look)) continue;
     const key = `one-${width}-${look}-${colorScheme}`;
     const topic = key + '-main', otherTopic = key + '-other';
     const phone = width === 390;
@@ -289,13 +290,21 @@ try {
       async function showCard(id, selector) {
         const item = dossier.locator(`[data-id="${id}"]`);
         const surface = item.locator(selector).filter({ visible: true }).first();
-        for (let attempt = 0; attempt < 12 && !await surface.isVisible(); ++attempt) {
+        for (let attempt = 0; attempt < 16 && !await surface.isVisible(); ++attempt) {
           const fold = item.locator(':scope > .fold-line:visible').first();
-          const group = dossier.locator('.stack-run[aria-expanded=false]:visible').first();
           const earlier = dossier.getByRole('button', { name: /^(Load|Show) earlier replies$/ }).first();
-          const control = await fold.count() ? fold : await group.count() ? group : earlier;
-          try { await control.click({ timeout: 700 }); }
-          catch (error) { if (error.name !== 'TimeoutError') throw error; }
+          const prefix = dossier.locator('.stack-run[aria-expanded=false]:visible').filter({ hasText: /earlier replies/ }).first();
+          const group = dossier.locator('.stack-run[aria-expanded=false]:visible').first();
+          const control = await fold.count() ? fold : await earlier.count() ? earlier : await prefix.count() ? prefix : group;
+          const loading = control === earlier || control === prefix;
+          const ids = loading ? await dossier.locator('[data-id]').evaluateAll(nodes => nodes.map(node => node.dataset.id).join(',')) : null;
+          try {
+            await control.click({ timeout: 900 });
+            if (loading) await page.waitForFunction(({ root, ids }) => {
+              const shown = document.querySelector(`#messages [data-center-dossier][data-dossier="${root}"]`);
+              return shown && Array.from(shown.querySelectorAll('[data-id]'), node => node.dataset.id).join(',') !== ids;
+            }, { root: ask.message_id, ids }, { timeout: 1800 });
+          } catch (error) { if (error.name !== 'TimeoutError') throw error; }
         }
         if (!await surface.isVisible()) {
           const drawn = await item.evaluateAll(nodes => nodes.map(node => ({
