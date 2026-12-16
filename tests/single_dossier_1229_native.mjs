@@ -60,7 +60,20 @@ try {
 
   function watch(page, cell, name) {
     page.setDefaultTimeout(7000);
-    page.on('pageerror', error => cell.errors.push(error.message));
+    let reloading = false;
+    const discarded = { errors: [], cancelled: [] };
+    const viewURL = origin + '/api/view';
+    page.on('pageerror', error => {
+      // WebKit reports reads cancelled by a document reload as fetch errors.
+      if (engine === 'webkit' && reloading &&
+          error.stack?.startsWith('Fetch API cannot load ' + viewURL + ' due to access control checks.'))
+        discarded.errors.push(error.message);
+      else cell.errors.push(error.message);
+    });
+    page.on('requestfailed', request => {
+      if (engine === 'webkit' && reloading && request.url() === viewURL && request.failure()?.errorText === 'cancelled')
+        discarded.cancelled.push(request.postDataJSON()?.name);
+    });
     const log = cell[name] = [];
     page.on('response', async response => {
       const path = new URL(response.url()).pathname;
@@ -73,6 +86,14 @@ try {
         rows: answer.items?.length, unread: answer.items?.filter(row => row.unread || row.waits).length,
         more: Boolean(answer.next_cursor) });
     });
+    return async function reload() {
+      reloading = true;
+      try { await page.reload(); }
+      finally { reloading = false; }
+      if (!discarded.errors.length) return;
+      cell.discardedWebKitReads = discarded;
+      assert.ok(discarded.cancelled.length, 'WebKit must confirm the departing document cancelled a read');
+    };
   }
 
   async function trialContext(width, colorScheme, look) {
@@ -141,7 +162,7 @@ try {
     const context = await trialContext(width, colorScheme, look);
     try {
       const page = await context.newPage();
-      watch(page, cell, 'page');
+      const reload = watch(page, cell, 'page');
       const { roots, topic, url } = await seed(size, 'run-' + ++run);
       await page.goto(url);
       await ready(page);
@@ -230,7 +251,7 @@ try {
           await page.locator('#reader[open]').waitFor();
           await page.waitForFunction(id => document.querySelector('#messages [data-center-dossier]')?.dataset.dossier === id, roots[0]);
           await page.locator('#reader-close').click();
-          await page.reload();
+          await reload();
           await ready(page);
           await mode(page, true);
           await page.waitForFunction(id => document.querySelector('#messages [data-center-dossier]')?.dataset.dossier === id, roots[0]);
