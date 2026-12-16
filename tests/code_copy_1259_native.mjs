@@ -11,6 +11,8 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const fence = '\x60'.repeat(3);
 const script = 'npm test -- --grep fence';
+const linkedCode = 'npm test';
+const linkedBody = '[`npm test`](/?topic=t1)\n\n[Run `npm test` now](/?topic=t1)';
 const block = 'blocks';
 const multiple = 'cd ~/theseus/designer\n./an inbox\n./an watch --once';
 const body = [
@@ -33,17 +35,19 @@ const note = await control({ method: 'wiki_frame_setup', notes: true, notes_suff
 const { origin } = await control({ method: 'ready' });
 const fixtures = {};
 const clippedFence = fence + '\n' + 'Unfinished excerpt. '.repeat(160) + '\n' + fence;
-for (const [name, words] of Object.entries({ plain: body, designed: body, own: ticket, clipped: clippedFence })) {
+for (const [name, words] of Object.entries({ plain: body, designed: body, own: ticket, clipped: clippedFence,
+  linked: linkedBody, 'linked-own': linkedBody })) {
   const topic = 'code-copy-' + name;
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: topic }] });
-  const sent = await control({ method: 'agent_message', topic_id: topic, operation_id: topic, join: name !== 'own',
-    sender: name === 'own' ? 'person' : undefined, source: 'topic', body: words, whole_topic: true,
+  const own = name === 'own' || name === 'linked-own';
+  const sent = await control({ method: 'agent_message', topic_id: topic, operation_id: topic, join: !own,
+    sender: own ? 'person' : undefined, source: 'topic', body: words, whole_topic: true,
     post_args: { divergence_reason: 'Put the code sample in its own dossier.' } });
   assert.equal(sent.status, 'committed', JSON.stringify(sent));
   fixtures[name] = { topic, id: sent.result.message_id };
 }
 await control({ method: 'outcome_reference', operation_id: 'code-copy-notebook', item_id: 'code-copy-notebook',
-  title: 'Notebook code', body: '## Command\n' + body });
+  title: 'Notebook code', body: '## Command\n' + body + '\n\n' + linkedBody });
 
 const chip = (host, words = script) => host.locator('code.md-code').filter({ hasText: words }).first();
 const cardOf = (p, { id }) => p.locator('#messages .message-card[data-id="' + id + '"]');
@@ -191,6 +195,38 @@ async function verifyEditing(p, host, words, field, body, screenshot) {
     'caret is inside the clicked code: ' + JSON.stringify({ caret, value }));
 }
 
+async function verifyLinkedCode(p, host, editable) {
+  const link = host.getByRole('link', { name: linkedCode, exact: true });
+  const code = link.locator('code.md-code');
+  await code.waitFor();
+  assert.equal(await link.locator('button').count(), 0, 'Copy is outside the anchor');
+  assert.equal(new URL(await link.getAttribute('href'), origin).searchParams.get('topic'), 't1');
+  if (editable) {
+    const id = await code.getAttribute('id');
+    if (!p.phone) await code.hover();
+    const button = id ? p.locator('button[aria-controls="' + id + '"]') :
+      link.locator('xpath=following-sibling::*[1]').getByRole('button', { name: 'Copy' });
+    await copy(p, button, linkedCode);
+    assert.equal(await p.locator('.message-edit-in-card textarea:visible, .deck-editor:visible').count(), 0, 'Copy leaves editing closed');
+  } else {
+    const url = p.url();
+    await copy(p, code, linkedCode, { position: await textPoint(code) });
+    assert.equal(p.url(), url, 'pressing the code leaves the link closed');
+    if (!p.phone) {
+      const box = await code.boundingBox();
+      const writes = await p.evaluate(() => window.writes.length);
+      await p.mouse.move(box.x + 7, box.y + box.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(box.x + box.width - 7, box.y + box.height / 2, { steps: 8 });
+      await p.mouse.up();
+      assert.ok((await p.evaluate(() => getSelection().toString())).length > 2, 'drag selects linked code');
+      assert.equal(await p.evaluate(() => window.writes.length), writes, 'drag leaves the clipboard alone');
+      assert.equal(p.url(), url, 'drag leaves the link closed');
+      await p.evaluate(() => getSelection().removeAllRanges());
+    }
+  }
+}
+
 try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) for (const look of ['black', 'paper']) {
@@ -239,6 +275,7 @@ try {
       const notebook = await open(context, '/?cards=code-copy-notebook');
       const notebookCard = notebook.locator('.deck-card:not(.deck-writing)').first();
       await verifyFences(notebook, notebookCard);
+      await verifyLinkedCode(notebook, notebookCard, true);
       await verifyEditing(notebook, notebookCard, script, notebook.locator('.deck-editor'));
       assert.deepEqual(notebook.errors, []);
       await notebook.close();
@@ -259,6 +296,23 @@ try {
       assert.equal(await excerpt.locator('.fence-copy[data-message="' + clipped.id + '"]').count(), 0);
       assert.deepEqual(excerpt.errors, []);
       await excerpt.close();
+      for (const editable of [false, true]) {
+        const fixture = editable ? fixtures['linked-own'] : fixtures.linked;
+        const page = await open(context, '/?topic=' + fixture.topic);
+        const card = cardOf(page, fixture);
+        await verifyLinkedCode(page, card, editable);
+        if (!editable && !page.phone) {
+          await card.getByRole('link', { name: linkedCode, exact: true }).focus();
+          await page.keyboard.press('Enter');
+        } else {
+          const textLink = card.getByRole('link', { name: 'Run npm test now' });
+          const box = await textLink.boundingBox();
+          await gesture(textLink, page.phone, { position: { x: 5, y: box.height / 2 } });
+        }
+        await page.waitForURL(url => url.searchParams.get('topic') === 't1');
+        assert.deepEqual(page.errors, []);
+        await page.close();
+      }
       results.push({ width, look, passed: true });
       console.log(engine, name, 'passed');
     } catch (error) {

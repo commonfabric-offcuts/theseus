@@ -250,17 +250,12 @@ export function wireInlineCode(doc, code, { editable, external }) {
     code.addEventListener('click', event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const press = state.inlinePress;
-      if ((press?.code === code && press.dragged) || doc.getSelection()?.isCollapsed === false) {
-        event.stopPropagation();
-        return;
-      }
       event.preventDefault();
       event.stopPropagation();
+      if ((press?.code === code && press.dragged) || doc.getSelection()?.isCollapsed === false) return;
       copy();
     });
   }
-  // A code span in a link leaves the rest of the link and its keyboard stop intact.
-  if (code.closest?.('a')) return;
   const { button } = copyButton(doc, 'inline-code-copy');
   code.classList.toggle('inline-code-editable', editable);
   if (editable) button.dataset.editable = '';

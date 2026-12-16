@@ -964,6 +964,25 @@ test('a Copy button inside inline code leaves both backticks in the quoted range
   assert.equal(body.slice(start, end), '`exact words`');
 });
 
+test('linked code has Copy outside its link and keeps one atomic source range', () => {
+  const href = 'https://example.test/task';
+  const label = '[Run `npm test`](' + href + ')';
+  const body = 'Before ' + label + ' after.';
+  for (const editableCode of [false, true]) {
+    const host = render(body, { copyFences: true, editableCode });
+    const [link] = byTag(host, 'a'), [code] = byClass(link, 'md-code');
+    assert.equal(link.href, href);
+    assert.equal(code.classList.contains('inline-code-click'), !editableCode);
+    assert.equal(byTag(link, 'button').length, 0);
+    const [button] = byClass(host, 'inline-code-copy');
+    assert.equal(button.attributes['aria-label'], 'Copy');
+    assert.equal(link.nextSibling, button.parentNode);
+    const words = code.childNodes[0];
+    assert.equal(body.slice(format.sourcePosition(words, 1), format.sourcePosition(words, 2, true)), label);
+    assert.equal(format.sourcePosition(link.nextSibling, 0), body.indexOf(label) + label.length);
+  }
+});
+
 test('only a terminated closing line proves a fence complete in an excerpt, including quoted fences', () => {
   for (const marker of ['```', '~~~~']) {
     for (const quote of ['', '> ']) {

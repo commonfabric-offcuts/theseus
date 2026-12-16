@@ -1242,20 +1242,36 @@ function addFenceCopy(doc, wrap, code, external) {
 }
 
 export function wireCodeWords(host, { doc = host.ownerDocument, editable = false, external = false, designed = false } = {}) {
-  const visit = node => {
+  const visit = (node, linked = null) => {
     for (const child of node.childNodes ?? []) {
       if (child.nodeType !== 1) continue;
       const span = SOURCE.get(child);
-      if (span && child.classList.contains('md-code')) {
+      if ((span || linked) && child.classList.contains('md-code')) {
+        // Let a drag from a read-only linked chip select words instead of
+        // starting the anchor's native drag operation.
+        if (linked && !editable) linked.anchor.draggable = false;
         const button = wireInlineCode(doc, child, { editable, external });
-        if (button) child.append(placed(button, { start: span.end, end: span.end }));
+        if (button && linked) linked.buttons.push(button);
+        else if (button) child.append(placed(button, { start: span.end, end: span.end }));
+      } else if (span?.link && child.tagName === 'A') {
+        // Named labels borrow the link's source range. Keep their controls
+        // outside the anchor so selection and link activation stay separate.
+        const buttons = [];
+        visit(child, { anchor: child, buttons });
+        if (buttons.length) {
+          const controls = doc.createElement('span');
+          controls.className = 'linked-code-controls';
+          const edge = { start: span.end, end: span.end };
+          controls.append(...buttons.map(button => placed(button, edge)));
+          child.after(placed(controls, edge));
+        }
       } else {
         // A designed fence can copy the visible text after mentions are filtered.
         if (designed && span && child.classList.contains('md-fence') && child.childNodes.length === 1 &&
             child.childNodes[0].classList?.contains('md-pre')) {
           addFenceCopy(doc, child, child.childNodes[0], external);
         }
-        visit(child);
+        visit(child, linked);
       }
     }
   };
