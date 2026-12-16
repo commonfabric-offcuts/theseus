@@ -56,10 +56,11 @@ import uuid
 from .contract import ACTOR_SEAT_ENDED, Refusal, _prefix
 from .database_contention import longest_write
 from .query_links import query_link
+from .removal import unsent
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
-from . import codex_quota, health_watchers, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
+from . import codex_quota, health_watchers, hosted_connector_health, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
 from .agent_roles import ROLE_MASK_SQL, audit_holders, role_holders, roles_in_mask
 
 
@@ -718,6 +719,8 @@ class Health:
                     reds["parked:" + agent] = fact
         for key in health_watchers.red_groups(db, asks, now):
             reds[key] = {"kind": key, "posted": False}
+        if hosted_connector_health.active(db).fetchone():
+            reds["connector_sign_in"] = {"kind": "connector_sign_in", "posted": False}
         return reds
 
     @staticmethod
@@ -779,7 +782,10 @@ class Health:
         With always False (the server's settling) it commits only when what is
         red, the moment kept for it, or what is told changed, and returns
         whether it advanced the commit."""
+        from . import stale_asks
+
         clock_posted = self._clock_settle_due(db, now)
+        stale_changed = stale_asks.settle_due(self, db, now)
         if owner_wait_notices.deadline(db) is None:
             owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
         routes = self._health_routes(db)
@@ -790,7 +796,7 @@ class Health:
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted or notice_posted
+        posted = self._health_tell(db, now, routes, every) or clock_posted or stale_changed or watcher_posted or notice_posted
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
@@ -830,6 +836,23 @@ class Health:
             db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (DUE_KEY, str(due)))
         return True
 
+    @staticmethod
+    def _health_notice_ids(announced, key):
+        entry = announced.get(key)
+        notices = entry.get("notices") if isinstance(entry, dict) else None
+        return notices if isinstance(notices, dict) else {}
+
+    def _health_recovery_parent(self, db, announced, workspace_id, topic_id, cleared):
+        # The saved references name open conditions only. Seek the one shared
+        # root by primary key, without scanning older Conversation notices.
+        ids = [self._health_notice_ids(announced, key).get(workspace_id) for key in cleared]
+        if not ids or not all(isinstance(mid, str) and mid == ids[0] for mid in ids):
+            return None
+        root = db.execute(
+            "SELECT id FROM messages WHERE id=? AND topic_id=? AND author_id=? "
+            "AND reply_to IS NULL AND private_to IS NULL", (ids[0], topic_id, HEALTH_ACTOR)).fetchone()
+        return root["id"] if root and not unsent(db, root["id"]) else None
+
     def _health_tell(self, db, now, routes, every):
         """When what is told changed, keep it and post one notice per outcome concerned; returns
         whether it wrote. What was last told is kept in metadata only to post the difference: it is
@@ -845,48 +868,69 @@ class Health:
             return False
         went_red = {key: fact for key, fact in told.items() if key not in announced}
         went_green = {key: self._health_cleared(db, key, now) for key in announced if key not in told}
-        db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (ANNOUNCED_KEY, json.dumps({key: {"actor_id": fact.get("actor_id")} for key, fact in told.items()},
-                                              sort_keys=True, separators=(",", ":"))))
+        kept = {key: {"actor_id": fact.get("actor_id"), "notices": dict(self._health_notice_ids(announced, key))}
+                for key, fact in told.items()}
         # Who each change concerns: an agent's change, that agent; the runner's, every agent it wakes.
         concerned = {}
         for key in set(went_red) | set(went_green):
             agents = sorted(routes) if key == "runner" else [key.split(":", 1)[1]]
             for agent in agents:
                 concerned.setdefault(agent, set()).add(key)
-        if not concerned:
-            return True
-        marks = ",".join("?" * len(concerned))
         outcomes, about = {}, {}
-        for workspace_id, agent in db.execute(
-                "SELECT workspace_id,actor_id FROM workspace_members WHERE actor_id IN (%s) "
-                "UNION SELECT id,coordinator_id FROM workspaces WHERE coordinator_id IN (%s) ORDER BY 1,2" % (marks, marks),
-                list(concerned) * 2):
-            outcomes.setdefault(workspace_id, set()).update(concerned[agent])
-            about.setdefault(workspace_id, set()).add(agent)
+        if concerned:
+            marks = ",".join("?" * len(concerned))
+            for workspace_id, agent in db.execute(
+                    "SELECT workspace_id,actor_id FROM workspace_members WHERE actor_id IN (%s) "
+                    "UNION SELECT id,coordinator_id FROM workspaces WHERE coordinator_id IN (%s) ORDER BY 1,2" % (marks, marks),
+                    list(concerned) * 2):
+                outcomes.setdefault(workspace_id, set()).update(concerned[agent])
+                about.setdefault(workspace_id, set()).add(agent)
         for workspace_id in sorted(outcomes):
             keys = outcomes[workspace_id]
             conversation = self._conversation_of(db, workspace_id)
             if conversation is None:
                 continue
-            lines = notice_lines({key: went_red[key] for key in keys if key in went_red},
-                                 {key: went_green[key] for key in keys if key in went_green}, told)
+            red = {key: went_red[key] for key in keys if key in went_red}
+            green = {key: went_green[key] for key in keys if key in went_green}
+            lines = notice_lines(red, green, told)
             body = "Health: %s\n\nThe Health page, under the instance name, says more; agents can run aim-next health." % " ".join(lines)
             if not self._health_author(db):
-                return True
+                break
             # The people in it see the link light; only an agent the notice is not about gets it as work.
             people = {row[0] for row in db.execute("SELECT p.actor_id FROM topic_participants p JOIN actors a ON a.id=p.actor_id "
                                                    "WHERE p.topic_id=? AND p.active=1 AND a.kind='human'", (conversation["id"],))}
+            settled_for = about[workspace_id] | people
+            snapshot = {"body": body, "attachments": [], "quotes": [], "addressees": []}
+            if not red:
+                parent = self._health_recovery_parent(db, announced, workspace_id, conversation["id"], green)
+                if parent:
+                    snapshot["reply_to"] = parent
+            if "runner" in keys:
+                coordinator = db.execute(
+                    "SELECT a.id FROM workspaces w JOIN actors a ON a.id=w.coordinator_id "
+                    "JOIN topic_participants p ON p.actor_id=a.id AND p.topic_id=? AND p.active=1 "
+                    "WHERE w.id=? AND a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED,
+                    (conversation["id"], workspace_id)).fetchone()
+                if coordinator:
+                    actor = coordinator["id"]
+                    if "runner" in green and not (concerned.get(actor, set()) & (keys - {"runner"})):
+                        settled_for.discard(actor)
+                    if actor not in settled_for:
+                        snapshot.update(intent="tell", addressees=[actor])
             db.execute("SAVEPOINT health_notice")
             try:
-                self._publish(db, HEALTH_ACTOR, "health-" + uuid.uuid4().hex, conversation["id"],
-                              {"body": body, "attachments": [], "quotes": [], "addressees": []}, topic=conversation,
-                              settled_for=about[workspace_id] | people)
+                result, _ = self._publish(db, HEALTH_ACTOR, "health-" + uuid.uuid4().hex, conversation["id"],
+                                          snapshot, topic=conversation, settled_for=settled_for)
             except Refusal:
                 # A notice that cannot be posted there (its conversation is full,
                 # say) leaves the act it reports alone; the page still says it.
                 db.execute("ROLLBACK TO health_notice")
+            else:
+                for key in red:
+                    kept[key]["notices"][workspace_id] = result["message_id"]
             db.execute("RELEASE health_notice")
+        db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (ANNOUNCED_KEY, json.dumps(kept, sort_keys=True, separators=(",", ":"))))
         return True
 
     def _health_due(self, db, now, reds, asks, notice_started):
@@ -895,9 +939,14 @@ class Health:
         The running runner's lease's end (it is red once that passes
         unrenewed), and when a runner's absence will have lasted long enough
         to be told."""
+        from . import stale_asks
+
         state = self._runner_state(db)
         clock_due = self._clock_next_due(db)
         moments = [] if clock_due is None else [clock_due]
+        stale_due = stale_asks.next_due(db)
+        if stale_due is not None:
+            moments.append(stale_due)
         watch_due = health_watchers.next_due(db, asks, now, notice_started)
         if watch_due is not None:
             moments.append(watch_due if watch_due > now else now + 1000)
@@ -946,7 +995,8 @@ class Health:
         author = self._health_author(db)
         for row in ready:
             agents = sorted(row["agents"])
-            db.execute("UPDATE health_watches SET noticed=1 WHERE source_id=?", (row["source_id"],))
+            db.executemany("UPDATE health_watches SET noticed=1 WHERE source_id=? AND agent_id=?",
+                           [(row["source_id"], agent) for agent in agents])
             if not author:
                 continue
             topic = db.execute("SELECT * FROM topics WHERE id=?", (row["topic_id"],)).fetchone()
@@ -1071,6 +1121,7 @@ class Health:
             (source["id"], actor, answer["id"]),
         )
         db.execute("UPDATE health_watches SET closed=1 WHERE source_id=? AND agent_id=?", (source["id"], actor))
+        health_watchers.edit_answered(db, source["id"], actor)
         self._announce_answer_link(db, source, actor)
         return dict(result, changed=True), []
 
@@ -1208,6 +1259,8 @@ class Health:
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db)}
+        if "connector_sign_in" in reds:
+            answer["connector_sign_in"] = hosted_connector_health.visible(db, actor)
         seats_by_home = collections.defaultdict(list)
         for agent in agents:
             seat = agent["actor_id"]
@@ -1287,6 +1340,7 @@ def report_lines(answer, at):
                 retry = _count(retrying, "message", "messages") + " will try again"
                 uncertain = f", and {unconfirmed:,} may not have arrived" if unconfirmed else ""
                 problems.append(f"Signal to {person['name']}: {retry}{uncertain}.")
+    problems.extend(answer.get("connector_sign_in", ()))
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
         if failing:

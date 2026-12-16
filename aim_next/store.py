@@ -13,6 +13,7 @@ from typing import Any
 
 
 from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
+from .data_subjects import register_answer_words
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
@@ -64,7 +65,8 @@ from .rail_dimming import RailDimming, DIM_SCHEMA
 from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
-from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA
+from .cover_trial import CoverTrial, CheckStopped, stopped as cover_check_stopped
+from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA, STEADY_ORDER, set_steady_order, steady_order
 from .cover_refresh import CoverRefresh, WRITER_SCHEMA
 from .dossier_move import DossierMove, IMAGE_EDIT_UP, MOVE_SCHEMA
 from .dossier_tags import DossierTags, TAG_SCHEMA, RESOURCE_TAG_SCHEMA, TAG_COUNTS_UP
@@ -82,7 +84,7 @@ from .tool_records import Records as ToolRecords
 from .withdrawal import Withdrawal, WITHDRAWAL_SCHEMA
 from .questions import Questions, QUESTION_SCHEMA
 from .answer_delivery import AnswerDelivery, ANSWER_UP
-from .action_performance import ActionPerformance
+from .action_performance import ActionPerformance, COMPLETION_SAMPLE_KINDS
 from .refresh_delivery import RefreshDelivery, REQUEST_UP
 from . import message_edit, removal
 from .removal import Removal, REMOVAL_UP
@@ -107,14 +109,16 @@ from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
 from .knowledge import Knowledge, KNOWLEDGE_HISTORY_UP, KNOWLEDGE_UP
-from .knowledge_pages import WikiPages
+from .knowledge_pages import WikiPages, wiki_record_key
 from .research_wikis import ResearchWikis
 from .wiki_proposals import WikiProposals
 from .knowledge_wiki import WIKI_PLACEMENT_INDEX_UP, WIKI_UP
 from .wiki_records import WikiRecords
+from .wiki_recording import command_actor as wiki_recording_actor
 from .wiki_suggestions import WikiSuggestions
 from .wiki_frame import WikiFrameViews
 from .wiki_views import WikiViews
+from .wiki_pictures import WikiPictures
 from .wiki_dossiers import WikiDossiers
 from .knowledge_wiki_later import WIKI_LATER_UP
 from .data_subjects import DataSubjectMessages
@@ -178,9 +182,11 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
+        register_answer_words(db)
         register_dossier_author(db)
         # Reused names and fresh textual mentions use the same Unicode comparison.
         db.create_function('actor_name_key', 1, name_key, deterministic=True)
+        db.create_function('wiki_record_key', 1, wiki_record_key, deterministic=True)
         db.execute("PRAGMA synchronous=EXTRA")
         db.execute("PRAGMA fullfsync=ON")
         db.execute("PRAGMA foreign_keys=ON")
@@ -274,7 +280,7 @@ from .team import Team
 
 
 class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, DataSubjectMessages, ResearchWikis, WikiFrameViews):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverTrial, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -640,13 +646,25 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     raise Refusal("UNKNOWN_COMMAND", "Unsupported command kind")
                 since = db.execute("SELECT coalesce(max(seq),0) FROM changes").fetchone()[0]
                 token = delegation.current_act.set(act)
+                # Reuse the authenticated writer for Wiki policy checks.
+                recording_actor = wiki_recording_actor.set((db, actor, identity["kind"]))
                 try:
                     result, affected = (effect if effect is not None else handler)(db, actor, envelope)
                 finally:
+                    wiki_recording_actor.reset(recording_actor)
                     delegation.current_act.reset(token)
                 # A reached, archived or completed outcome is kept to read: nothing a command writes may land in it (D42, 4.5, item 404).
                 self._refuse_closed(db, actor, kind, since)
                 receipt = self._receipt(envelope, "committed", True, result, affected)
+            except CheckStopped as exc:
+                db.execute("ROLLBACK TO effect")
+                db.execute("RELEASE effect")
+                # Only trial bookkeeping survives. The reply remains unrecorded
+                # and keeps the writer's saved operation available to reconcile.
+                cover_check_stopped(db, exc, stored_op)
+                db.commit()
+                hold.released()
+                return self._refusal(envelope, exc)
             except Refusal as exc:
                 db.execute("ROLLBACK TO effect")
                 if not exc.recorded:
@@ -670,10 +688,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 reading = actor, result["acknowledged"]
             # A private observation adds no browser content and must not wake the page's refresh readers.
             # If the same transaction publishes a health notice, _health_commit still advances content.
-            opening_sample = (kind == "performance.record" and receipt["status"] == "committed"
-                              and writer is None and identity["kind"] == "human"
-                              and all(row["kind"] == "topic_open" for row in envelope["args"]["records"]))
-            self._health_commit(db, now, content_unchanged=opening_sample, read_through=reading)
+            opening_sample = completion_sample = False
+            if kind == "performance.record" and receipt["status"] == "committed" and writer is None and identity["kind"] == "human":
+                kinds = {row["kind"] for row in envelope["args"]["records"]}
+                opening_sample = kinds == {"topic_open"}
+                completion_sample = not COMPLETION_SAMPLE_KINDS.isdisjoint(kinds)
+            # Team follows even commits that leave the feed's content version alone.
+            self._health_commit(db, now, always=not completion_sample,
+                                content_unchanged=opening_sample or completion_sample, read_through=reading)
             db.commit()
             hold.released()
             return receipt
@@ -733,7 +755,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
-                        "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled()
+                        "actor_name": identity["name"],
+                        **({STEADY_ORDER: steady_order(db, actor)} if kind == "human" else {}),
+                        **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
                         **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
             if view_name == "operation":
@@ -1077,6 +1101,23 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 room -= encoded_size
         return answer
 
+    def _command_dossier_order_set(self, db, actor, envelope):
+        if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can change their own dossier order preference")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"enabled"} or type(args["enabled"]) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Set the signed-in person's steady dossier order to true or false")
+        current = steady_order(db, actor)
+        revision, enabled = current["revision"], args["enabled"]
+        _revision(envelope["expected"], "order_revision", revision)
+        if enabled == current["enabled"]:
+            return dict(current, changed=False), []
+        revision += 1
+        set_steady_order(db, actor, enabled, revision)
+        self._change(db, "actor", actor, STEADY_ORDER, actor, revision)
+        return {"enabled": enabled, "revision": revision, "changed": True}, [
+            {"kind": STEADY_ORDER, "id": actor, "version": revision}]
+
     def _view_actors(self, db, actor, args):
         """The instance's enabled people and agents, in id order: who can be added to a team or topic.
 
@@ -1086,12 +1127,20 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         kind = args.get("kind")
         if kind is not None and kind not in ("human", "agent"):
             raise Refusal("INVALID_ARGUMENT", "An actor is a human or an agent")
+        directory_filter, filter_values = "", ()
+        if "ids" in args:
+            ids = args["ids"]
+            if not isinstance(ids, list) or len(ids) > LIMITS["recipients"]:
+                raise Refusal("INVALID_ARGUMENT", "Actor IDs must be a list within the recipient limit")
+            directory_filter = " AND id IN (SELECT value FROM json_each(?))"
+            filter_values = (_json([_identifier(value, "actor ID") for value in ids]),)
         runtime = kind == "agent" and args.get("with_runtime") is True
         hosted = ", EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=a.id) AS has_seat" if runtime else ""
         rows = db.execute("SELECT id,kind,substr(CAST(name AS BLOB),1,1025) AS name_prefix, "
                           + ACTOR_SEAT_ENDED + " AS seat_ended" + hosted + " FROM actors AS a "
-                          "WHERE enabled=1 AND id>?" + (" AND kind=?" if kind else "") + " ORDER BY id LIMIT ?",
-                          (args.get("cursor", ""),) + ((kind,) if kind else ()) + (limit + 1,)).fetchall()
+                          "WHERE enabled=1 AND id>?" + (" AND kind=?" if kind else "") +
+                          directory_filter + " ORDER BY id LIMIT ?",
+                          (args.get("cursor", ""),) + ((kind,) if kind else ()) + filter_values + (limit + 1,)).fetchall()
 
         def item(row):
             name, truncated = _prefix(row["name_prefix"])

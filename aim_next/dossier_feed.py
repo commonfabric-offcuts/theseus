@@ -10,6 +10,7 @@ from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .contract import Refusal, _identifier
 from .delivery import _now_ms
 from .cover_values import display_cover_nature
+from .dossier_attachment_titles import NAME_BYTES, sender_label, sender_name, title_fields, wordless_sql
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
@@ -413,6 +414,36 @@ def dossier_title(root, revision, name, body):
     return mark(root, revision, line)
 
 
+def _dock_openings(db, actor, workspace, ids, acts):
+    candidates = [root for root in ids if not withheld(root) and not (acts.get(root, {}).get("name") or {}).get("text")]
+    # Keep both title inputs inside the existing opening read. The admitted
+    # rows seek attachment removals by id, and one row carries the roster
+    # for first-name collisions. Hex preserves even a truncated UTF-8 prefix.
+    return {row["id"]: row for row in db.execute(
+        "WITH openings AS MATERIALIZED ("
+        " SELECT m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
+        " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line,"
+        " CASE WHEN r.kind IS NULL AND " + wordless_sql() +
+        " AND m.id IN (SELECT value FROM json_each(:candidates)) THEN ("
+        "   SELECT json_group_array(json(a.value)) FROM json_each(m.attachments) a"
+        "   LEFT JOIN attachment_removals gone ON gone.media_id=json_extract(a.value,'$.id')"
+        "   WHERE gone.media_id IS NULL) END AS title_attachments"
+        " FROM messages m LEFT JOIN message_removals r ON r.message_id=m.id"
+        " WHERE m.id IN (SELECT value FROM json_each(:ids)) AND " + VISIBLE +
+        ") SELECT openings.*,"
+        " CASE WHEN title_attachments <> '[]' THEN ("
+        "   SELECT hex(substr(CAST(a.name AS BLOB),1,:name_bytes)) FROM actors a WHERE a.id=author_id"
+        " ) END AS sender,"
+        " CASE WHEN id=(SELECT id FROM openings WHERE title_attachments <> '[]' LIMIT 1) THEN ("
+        "   SELECT json_group_object(a.id,hex(substr(CAST(a.name AS BLOB),1,:name_bytes)))"
+        "   FROM workspace_members member CROSS JOIN actors a ON a.id=member.actor_id"
+        "   WHERE member.workspace_id=:workspace"
+        " ) END AS roster"
+        " FROM openings",
+        {"ids": json.dumps(ids), "actor": actor, "workspace": workspace,
+         "candidates": json.dumps(candidates), "name_bytes": NAME_BYTES + 1})}
+
+
 def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
@@ -420,12 +451,9 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
     groups = json.dumps(unread_groups(db, actor, topic["id"]))
     acts = current_acts(db, actor, ids, source_items=False, section_times=False)
     human = include_archive_state and human_reader(db, actor, {})
-    first = {row["id"]: row for row in db.execute(
-        "SELECT m.id," + revision("m") + " AS revision,"
-        " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line"
-        " FROM messages m LEFT JOIN message_removals r ON r.message_id=m.id"
-        " WHERE m.id IN (SELECT value FROM json_each(:ids)) AND " + VISIBLE,
-        {"ids": json.dumps(ids), "actor": actor})}
+    first = _dock_openings(db, actor, topic["workspace_id"], ids, acts)
+    roster = next((row["roster"] for row in first.values() if row["roster"] is not None), "{}")
+    members = {member: sender_name(bytes.fromhex(label)) for member, label in json.loads(roster).items()}
     items = []
     for row in rows:
         root = row["id"]
@@ -470,8 +498,12 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
                 stage = "Accepted" if done else "Delivered"
             else:
                 stage = "Working" if cover.get("sections") else "Open"
-        item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread,
-                "waits": waits, "starred": starred, "kind": kind, "stage": stage}
+        attachments = json.loads(source["title_attachments"]) if source["title_attachments"] else []
+        author = source["author_id"]
+        fallback = title_fields(author, source["sent_ms"], attachments,
+                                lambda: sender_label(author, sender_name(bytes.fromhex(source["sender"])), members))
+        item = {"root_id": root, "title": title or fallback.pop("attachment_name", None) or "Untitled dossier",
+                "unread": unread, "waits": waits, "starred": starred, "kind": kind, "stage": stage, **fallback}
         if waits:
             item["wait_counts"] = {"questions": int(wait_kind == "questions"), "to_accept": int(wait_kind == "to_accept")}
         aside_done = current.get("aside_done") or {}
@@ -491,6 +523,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         if include_placement and not hidden:
             item["placement"] = {"observed_through": observed, "through": through, "order_key": row["rank"],
                                  "aside_revision": current.get("aside_revision", 0),
+                                 "place_revision": current.get("place_revision", 0),
                                  "aside_keep": current.get("aside_keep", False),
                                  "trash_revision": current.get("trash_revision", 0)}
         items.append(item)

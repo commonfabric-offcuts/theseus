@@ -28,9 +28,11 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
 import { afterPaint } from './after-paint.mjs';
-import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
+import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
+import { dossierPreview, foldedMessagePreview } from './message-preview.mjs';
+import { clearFoldPicture, paintFoldPicture } from './card-images.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { paintRemoval } from './message-removal.mjs';
@@ -90,9 +92,14 @@ export function forgetStackMessages(list, retained) {
     const map = state[name]; if (map) for (const id of map.keys()) if (!retained.has(id)) map.delete(id);
   }
   for (const [head, reply] of state.sentRows) if (!retained.has(head) || !retained.has(reply)) state.sentRows.delete(head);
-  for (const [root, fold] of state.arrivalFolds) {
-    if (!retained.has(root)) state.arrivalFolds.delete(root);
-    else for (const set of [fold.ids, fold.shown]) for (const id of set) if (!retained.has(id)) set.delete(id);
+  for (const hold of state.replyPlaces.values()) {
+    for (const id of hold.arrivals) if (!retained.has(id)) hold.arrivals.delete(id);
+  }
+  for (const folds of [state.arrivalFolds, state.deferredArrivalFolds]) {
+    for (const [root, fold] of folds) {
+      if (!retained.has(root)) folds.delete(root);
+      else for (const set of [fold.ids, fold.shown]) for (const id of set) if (!retained.has(id)) set.delete(id);
+    }
   }
   for (const view of state.openRuns.values()) for (const set of [view.kept, view.opened, view.shown]) {
     for (const id of set) if (!retained.has(id)) set.delete(id);
@@ -273,9 +280,10 @@ export function stackState(list) {
       if (left || top) scrolled.set(box, { left, top });
       else scrolled.delete(box);
     }, { capture: true, passive: true });
-    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), landingPeeks: new Set(), pendingPeeks: new Set(), replySources: new Set(), here: new Map(), renaming: null,
+    const state = { scrolled, replyPlaces: new Map(), levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), landingPeeks: new Set(), pendingPeeks: new Set(), replySources: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), waitingMembers: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(), exchangeViews: new Map(), arrivalFolds: new Map(),
+      deferredArrivalFolds: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
     indexedStacks(state, state.stacks);
     states.set(list, state);
@@ -1144,7 +1152,10 @@ function pendingQuestionForReader(stack, viewer, answer, messages) {
   // A reply elsewhere can answer a more recent note. Keep the outstanding
   // Ask visible so its reader can follow that reply without treating it as an answer.
   const elsewhere = latestReplyElsewhere(stack, newest);
-  if (elsewhere || newest === fallback) return { pending: newest, elsewhere };
+  // An edit-added reply can belong to this same message while the original
+  // Ask still waits on its own recipients.
+  const answeredEdit = answer?.reply_to === newest.id && newest.added_edit_asks?.includes(answer.author_id);
+  if (elsewhere || newest === fallback || answeredEdit) return { pending: newest, elsewhere };
   return fallback ? { pending: fallback, elsewhere: latestReplyElsewhere(stack, fallback) } : null;
 }
 
@@ -1207,7 +1218,8 @@ function paintPendingQuestion(section, pending, elsewhere, entry, { state, nameO
   edit.hidden = expanded || !state.on?.pendingEdit?.(pending);
   question.setAttribute('aria-expanded', String(expanded));
   detailText(question.children[1], words);
-  detailText(waiting.children[0], pending.addressees.map(nameOf).join(', '));
+  const waitingOn = pending.added_edit_asks?.length ? pending.question?.waiting_on : null;
+  detailText(waiting.children[0], (waitingOn ?? pending.addressees).map(nameOf).join(', '));
   const open = event => {
     if (expanded || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
         !pair.isConnected || !revealPendingQuestion(entry)) return;
@@ -1404,7 +1416,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const current = target => row.isConnected && row.contains(target) &&
     row.closest('.reply-stack')?.dataset.stack === stack.id && drawnIndexes.get(state)?.get(stack.id)?.stack.id === stack.id;
   card.dataset.dossierHead = String(original);
-  const head = headOf(stack, { preview: original ? messagePreview : () => 'Dossier', unread });
+  const head = headOf(stack, { preview: original ? dossierPreview : () => 'Dossier', unread });
   if (!original) {
     head.count += 1;
     head.repliers = [...new Set([stack.head.author_id, ...head.repliers])];
@@ -1676,6 +1688,10 @@ function paintFoldedWords(row, item, doc, nameOf, record, capAuthor = false) {
     }
   }
   words.textContent = messagePreview(item);
+  if (item.attachments?.length) {
+    const attachmentWords = foldedMessagePreview(item);
+    if (words.textContent !== attachmentWords) words.textContent = attachmentWords;
+  }
   words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   if (record) paintRecordEmoji(row, item, nameOf);
   else row.querySelector(':scope > .record-emoji')?.remove();
@@ -1702,6 +1718,7 @@ function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
   else if (!floating) delete entry.dataset.stackContext;
   const card = cardIn(entry);
   try {
+    if (!folded) clearFoldPicture(foldedRows.get(card));
     if (!folded) { foldedRows.get(card)?.remove(); if (card.dataset.folded) card.dataset.folded = 'false'; return; }
     let row = foldedRows.get(card);
     if (!row) {
@@ -1712,6 +1729,16 @@ function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
     if (floating) row.firstElementChild?.classList.remove('sr-only');
     row.classList.toggle('stack-record-row', Boolean(record));
     paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
+    paintFoldPicture(row, item, card);
+    const waiting = row.querySelector(':scope > .folded-edit-wait');
+    if (item.added_edit_asks?.length && item.awaiting_ask_reply && item.question?.waiting_on?.length) {
+      const label = waiting ?? element(doc, 'span', 'folded-edit-wait');
+      if (!waiting) {
+        label.append(element(doc, 'span', 'stack-pending-recipients'), waitingDots(doc, 'Waiting for a reply'));
+        row.append(label);
+      }
+      detailText(label.firstElementChild, item.question.waiting_on.map(nameOf).join(', '));
+    } else waiting?.remove();
     const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
     if (at !== row) card.insertBefore(row, at);
     card.dataset.folded = 'true';
@@ -1759,12 +1786,19 @@ export function paintFoldedNames(list, messages, state = stackState(list), roots
 // row comes after its tab. on false takes the row away.
 function paintEarlier(entry, item, on, { nameOf, doc }) {
   const card = cardIn(entry);
-  if (!on) { earlierRows.get(card)?.remove(); if (card.dataset.earlier) card.dataset.earlier = 'false'; return; }
+  if (!on) {
+    const row = earlierRows.get(card);
+    clearFoldPicture(row);
+    row?.remove();
+    if (card.dataset.earlier) card.dataset.earlier = 'false';
+    return;
+  }
   let row = earlierRows.get(card);
   if (!row) { row = element(doc, 'span', 'message-earlier'); row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words')); earlierRows.set(card, row); }
   const [author, said] = row.children;
   paintByline(author, item, nameOf);
-  said.textContent = messagePreview(item);
+  said.textContent = foldedMessagePreview(item);
+  paintFoldPicture(row, item, card);
   said.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);
   const tab = headRows.get(card)?.parentElement === card ? headRows.get(card) : null;
@@ -2196,8 +2230,12 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
     },
   });
   if (ids) {
-    for (const id of ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
-    state.arrivalFolds.set(stack.id, { ids, shown: new Set() });
+    const fold = { ids, shown: new Set() };
+    if (state.deferredArrivalFolds.has(stack.id)) state.deferredArrivalFolds.set(stack.id, fold);
+    else {
+      for (const id of ids) if (!state.landingPeeks.has(id)) state.peeked.delete(id);
+      state.arrivalFolds.set(stack.id, fold);
+    }
   }
   const fold = state.arrivalFolds.get(stack.id);
   if (!fold) return null;
@@ -2338,6 +2376,7 @@ function paintStack(section, stack, byId, context) {
     button.append(preview);
     return button;
   }) : null;
+  if (!recordToggle) clearFoldPicture(p.lines.get('record')?.querySelector('.stack-record-preview'));
   if (recordToggle) {
     const [label, preview] = recordToggle.children;
     const count = arrival?.items.length ?? 0;
@@ -2355,12 +2394,17 @@ function paintStack(section, stack, byId, context) {
     if (newestRecord) {
       preview.dataset.messageId = newestRecord.id;
       paintFoldedWords(preview, newestRecord, doc, nameOf, true);
+      const recordCard = byId.get(newestRecord.id);
+      paintFoldPicture(preview, newestRecord, recordCard && cardIn(recordCard));
       const color = colorOf(newestRecord);
       for (const name of AGENT_PALETTE) preview.classList.toggle(`agent-${name}`, color === name);
       preview.dataset.unread = String((arrival ? state.headerUnread : unread)(newestRecord));
       preview.dataset.color = color ? 'agent' : '';
       recordToggle.setAttribute('aria-description', [preview.dataset.unread === 'true' && 'Unread', ...[...preview.children].slice(0, 2).map(part => part.textContent)].filter(Boolean).join('. '));
-    } else recordToggle.removeAttribute('aria-description');
+    } else {
+      clearFoldPicture(preview);
+      recordToggle.removeAttribute('aria-description');
+    }
     recordToggle.setAttribute('aria-controls', p.replies.id);
     recordToggle.setAttribute('aria-expanded', String(record));
     recordToggle.onclick = () => {
@@ -2809,6 +2853,99 @@ export function repaintStackReading(list, ids, messages) {
   } finally { restoreFocus(); }
 }
 
+// A live reply can change the order key before it is painted. Capture only
+// the dossiers receiving those replies, while their old sections are in place.
+export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewer, { includeOffscreen = false } = {}) {
+  if (!arrivals?.size || list.hidden || list.inert) return;
+  const state = stackState(list), roots = new Map();
+  for (const id of arrivals) {
+    const item = messages.get(id);
+    if (item?.reply_to && item.author_id !== viewer) {
+      const root = item.stack_position?.root_id ?? drawnIndexes.get(state)?.get(item.reply_to)?.stack.dossier;
+      if (!root) continue;
+      if (!roots.has(root)) roots.set(root, []);
+      roots.get(root).push(id);
+    }
+  }
+  if (!roots.size) return;
+  const line = state.newLine;
+  if (line?.dataset.line === 'new' && !line.inert && !state.replyLineHeld && replyPlaceVisible(list, line))
+    state.replyLineHeld = line;
+  for (const stack of state.stacks) {
+    const root = stack.dossier;
+    const replies = roots.get(root);
+    if (!replies || state.apart.has(stack.id)) continue;
+    const hold = state.replyPlaces.get(root);
+    if (hold) {
+      for (const id of replies) hold.arrivals.add(id);
+      continue;
+    }
+    if (!includeOffscreen && !replyPlaceVisible(list, state.sections.get(stack.id) ?? entryFor(stack.id))) continue;
+    const position = positionOf(stack);
+    state.replyPlaces.set(root, { orderKey: keyOf(stack), orderTie: stack.orderTie ?? stack.lifted,
+      placeRevision: position?.place_revision ?? 0, asideRevision: position?.aside_revision ?? 0,
+      arrivals: new Set(replies) });
+  }
+}
+
+export function replyPlaceVisible(list, node) {
+  if (!node || node.hidden || node.parentElement !== list) return false;
+  const box = node.getBoundingClientRect(), { visualViewport, innerHeight } = list.ownerDocument.defaultView;
+  const top = visualViewport?.offsetTop ?? 0;
+  return box.height > 0 && box.bottom > top && box.top < top + (visualViewport?.height ?? innerHeight);
+}
+
+export function forgetSeenReplyOffers(list, ids) {
+  const state = states.get(list);
+  if (!state?.replyPlaces.size) return;
+  const index = drawnIndexes.get(state);
+  for (const id of ids) {
+    const root = index.get(id)?.stack.dossier;
+    state.replyPlaces.get(root)?.arrivals.delete(id);
+  }
+}
+
+// Removing a hold only selects a new feed order. Core and the Dock keep
+// reading the saved keys.
+export function releaseReplyPlaces(list, { offscreen = false, offerAbove = null } = {}) {
+  const state = stackState(list);
+  const line = state.replyLineHeld;
+  const releaseLine = Boolean(line && (!offscreen || !offerAbove && !replyPlaceVisible(list, line)));
+  if (releaseLine) state.replyLineHeld = null;
+  if (!state.replyPlaces.size) return releaseLine;
+  if (!offscreen) { state.replyPlaces.clear(); return true; }
+  const visible = new Set(state.stacks.filter(stack => state.replyPlaces.has(stack.dossier) &&
+    !state.apart.has(stack.id) && replyPlaceVisible(list, state.sections.get(stack.id))).map(stack => stack.dossier));
+  let released = releaseLine;
+  for (const [root, hold] of state.replyPlaces) {
+    if (visible.has(root)) continue;
+    if (offerAbove) {
+      if (hold.advances) for (const id of hold.arrivals) offerAbove(id);
+      continue;
+    }
+    state.replyPlaces.delete(root);
+    released = true;
+  }
+  return released;
+}
+
+function heldReplyOrder(state, stacks) {
+  if (!state.replyPlaces.size) return stacks;
+  const holds = state.replyPlaces, retained = new Set();
+  const result = stacks.map(stack => {
+    const place = holds.get(stack.dossier);
+    if (!place || state.apart.has(stack.id)) return stack;
+    const position = positionOf(stack);
+    if ((position?.place_revision ?? 0) !== place.placeRevision || (position?.aside_revision ?? 0) !== place.asideRevision) return stack;
+    retained.add(stack.dossier);
+    const key = keyOf(stack);
+    place.advances = key > place.orderKey || key === place.orderKey && (stack.orderTie ?? stack.lifted) > place.orderTie;
+    return { ...stack, orderKey: place.orderKey, orderTie: place.orderTie };
+  });
+  for (const root of holds.keys()) if (!retained.has(root)) holds.delete(root);
+  return result;
+}
+
 export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
@@ -2826,21 +2963,21 @@ export function arrangeStacks(list, messages, options = {}) {
   const admitted = [...byId.keys()].map(id => messages.get(id)).filter(Boolean);
   state.trashedRoots = trashedDossiers(admitted);
   state.trashed = new Set(admitted.filter(item => state.trashedRoots.has(item.stack_position?.root_id)).map(item => item.id));
-  // At document top New above stands for arrivals not drawn yet. Keep their
-  // actual cards connected, without admitting them to dossier layout. Their
-  // records remain in messages; this changes neither unread nor order keys.
+  // New above stands for dossiers kept outside the header-visible feed.
+  // Keep their cards connected, including replies whose root is still loading.
+  // Their records remain in messages, with the same unread and order keys.
   const waiting = new Map();
-  for (const id of state.waiting) {
-    if (!byId.has(id) || !messages.has(id) || state.trashed.has(id)) state.waiting.delete(id);
-  }
-  if (state.waiting.size) for (const item of admitted) {
-    const { id } = item, root = item.stack_position?.root_id;
-    if (state.trashed.has(id) || (!state.waiting.has(id) && !state.waiting.has(root))) continue;
-    // Keep a held first message and its replies together until New above
-    // reveals the dossier. A reply must not stand in for that first message.
-    const entry = byId.get(id);
-    entry.hidden = true;
-    waiting.set(id, entry); byId.delete(id);
+  if (state.waiting.size) {
+    const kept = new Set();
+    for (const item of admitted) {
+      const { id } = item, root = item.stack_position?.root_id ?? item.reply_to ?? id;
+      if (state.trashed.has(id) || !state.waiting.has(root)) continue;
+      const entry = byId.get(id);
+      entry.hidden = true;
+      waiting.set(id, entry); byId.delete(id);
+      kept.add(root);
+    }
+    for (const root of state.waiting) if (!kept.has(root)) state.waiting.delete(root);
   }
   state.waitingMembers = new Set(waiting.keys());
   // Retain hidden entries so a restore can use the same cards and drafts.
@@ -2879,7 +3016,7 @@ export function arrangeStacks(list, messages, options = {}) {
   }
   const placed = heldEdits.size ? paged.map(item =>
     heldEdits.has(item.id) ? { ...item, edit_placement: heldEdits.get(item.id) } : item) : paged;
-  const gathered = withDossierHeads(ordered(gather(placed, { viewer, filled: state.filled, apart: state.apart })), messages, { apart: state.apart, sourceRoots });
+  const gathered = withDossierHeads(ordered(heldReplyOrder(state, gather(placed, { viewer, filled: state.filled, apart: state.apart }))), messages, { apart: state.apart, sourceRoots });
   const stacks = visibleStacks(gathered, viewer);
   if (options.reading?.size) {
     const previous = drawnIndexes.get(state);
@@ -2976,7 +3113,11 @@ export function arrangeStacks(list, messages, options = {}) {
   // and so does anything else that is not a dossier, More or the composer at
   // rest (a line, or what holds the composer's place while it is up).
   reconcile(list, top, moved, node => (node === home ? resting : node.dataset.id ? messages.has(node.dataset.id) : !node.dataset.line && (node === options.pageEnd || node === state.controls || node === state.more || node.classList.contains('reply-stack'))));
-  for (const [id, section] of state.sections) if (!live.has(id)) { section.remove(); state.sections.delete(id); }
+  for (const [id, section] of state.sections) if (!live.has(id)) {
+    clearFoldPicture(parts.get(section)?.lines.get('record')?.querySelector('.stack-record-preview'));
+    section.remove();
+    state.sections.delete(id);
+  }
   // The archive shelf: the dossiers below More, in their order, for the right rail's foot; after reconcile, so the
   // sections it reads its replicas' look from are on the page.
   state.on?.archived?.(archiveRows(state));

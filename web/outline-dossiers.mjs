@@ -1,13 +1,13 @@
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
-import { messagePreview } from './message-preview.mjs';
+import { dossierPreview } from './message-preview.mjs';
 import { routeHref, paintUnread, landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
 
 const PAGE = 50, TOPICS_PER_PAGE = 20;
-export const dossierTitle = item => item.name || messagePreview({ ...item, preview: true }) || 'Untitled dossier';
+export const dossierTitle = item => item.name || dossierPreview({ ...item, preview: true }) || 'Untitled dossier';
 export function dossierRows(stars) {
   const seen = new Set();
   return stars.filter(star => {
@@ -19,6 +19,7 @@ export function dossierRows(stars) {
 const plain = e => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 const option = e => !e.defaultPrevented && e.button === 0 && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
 const starredDossier = 'a.ol-dossier[data-dossier-id]';
+const starTopicId = ({ dataset }) => dataset.topicId ?? dataset.starTopicId;
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   left <= clientX && clientX < right && top <= clientY && clientY < bottom;
 
@@ -107,11 +108,11 @@ export class OutlineDossiers {
       // Their own mutation echo used to synchronously read every parent again.
       if (records.some(record => !record.target.closest?.('.ol-dossiers'))) this.sync();
     });
-    this.observer.observe(outline.list, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','inert','open']});
+    this.observer.observe(outline.list, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','inert','open','data-star-topic-id']});
     const Observer = outline.doc.defaultView.IntersectionObserver;
     this.viewport = Observer ? new Observer(entries => {
       for (const { target, isIntersecting } of entries) {
-        const state = this.states.get(target.dataset.topicId ?? target.dataset.parentTopicId);
+        const state = this.states.get(starTopicId(target) ?? target.dataset.parentTopicId);
         if (!state?.visible) continue;
         if (target === state.parent) state.parentVisible = isIntersecting;
         else if (target === state.box) state.boxVisible = isIntersecting;
@@ -156,7 +157,9 @@ export class OutlineDossiers {
       stars: state.stars.map(star => this.pageStars
         ? { topic_id: star.topic_id, star: star.star, item_id: star.item_id, title: star.title, owner_scope: star.owner_scope }
         : { topic_id: star.topic_id, star: star.star, dossier: {
-          id: star.dossier.id, name: dossierTitle(star.dossier), unread: star.dossier.unread, addressed: star.dossier.addressed,
+          id: star.dossier.id, name: star.dossier.title_from ? star.dossier.name : dossierTitle(star.dossier),
+          ...(star.dossier.title_from && { title_from: star.dossier.title_from }),
+          unread: star.dossier.unread, addressed: star.dossier.addressed,
           oldest_unread: star.dossier.oldest_unread?.id ? { id: star.dossier.oldest_unread.id } : undefined,
           removal: star.dossier.removal?.kind === 'retracted' ? { kind: 'retracted' } : undefined,
         } }),
@@ -210,14 +213,14 @@ export class OutlineDossiers {
     });
   }
   parents() {
-    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id]')].filter(el =>
+    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id], a[data-star-topic-id]')].filter(el =>
       (el.getClientRects().length && !el.closest('[inert]')) ||
-      (this.saved?.has(el.dataset.topicId) && !el.closest('[hidden], details:not([open])')));
-    return [...new Map(parents.map(parent => [parent.dataset.topicId, parent])).values()];
+      (this.saved?.has(starTopicId(el)) && !el.closest('[hidden], details:not([open])')));
+    return [...new Map(parents.map(parent => [starTopicId(parent), parent])).values()];
   }
   sync() {
     if (!this.outline.handles || this.outline.starsPaused && !this.saved?.size) return;
-    const parents = this.parents(), ids = new Set(parents.map(el => el.dataset.topicId));
+    const parents = this.parents(), ids = new Set(parents.map(starTopicId));
     for (const [id, state] of this.states) {
       if (!ids.has(id) && state.visible) {
         this.viewport?.unobserve(state.parent);
@@ -227,7 +230,7 @@ export class OutlineDossiers {
       }
     }
     for (const parent of parents) {
-      const id = parent.dataset.topicId;
+      const id = starTopicId(parent);
       let state = this.states.get(id);
       const saved = this.saved?.get(id);
       if (!state) {
@@ -260,8 +263,9 @@ export class OutlineDossiers {
   place({ parent, box }) {
     // TopicRail can redraw the rows. Keep each known child immediately after
     // its parent, with Notebook pages after the dossier rows.
-    const after = this.pageStars && parent.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')
-      ? parent.nextElementSibling : parent;
+    const anchor = parent.dataset.starTopicId ? parent.parentElement : parent;
+    const after = this.pageStars && anchor.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')
+      ? anchor.nextElementSibling : anchor;
     if (after.nextElementSibling !== box) {
       after.after(box);
       this.viewport?.observe(box);
@@ -294,7 +298,7 @@ export class OutlineDossiers {
       return active && this.epoch === epoch && move === this.outline.starMove && (!handles || active === handles) &&
         binding === JSON.stringify(bindingOf(active.bootstrap)) && this.states.get(id) === state &&
         state.visible !== false && state.box.isConnected !== false && state.parent?.isConnected !== false &&
-        state.parent?.dataset?.topicId === id && state.parent?.getClientRects?.().length !== 0 &&
+        state.parent && starTopicId(state.parent) === id && state.parent.getClientRects?.().length !== 0 &&
         !state.parent?.closest?.('[inert]') && this.outline.doc?.visibilityState !== 'hidden' &&
         active.topicReadAllowed?.() !== false && active.starContinuationCurrent?.() !== false;
     };
@@ -302,8 +306,8 @@ export class OutlineDossiers {
   }
   refresh(alreadyReading = null, topicIds = null) {
     const parents = this.sync() ?? [];
-    return Promise.all(parents.filter(parent => !topicIds || topicIds.has(parent.dataset.topicId)).map(parent => {
-      const state = this.states.get(parent.dataset.topicId);
+    return Promise.all(parents.filter(parent => !topicIds || topicIds.has(starTopicId(parent))).map(parent => {
+      const state = this.states.get(starTopicId(parent));
       if (state?.inViewport === false) { state.stale = true; return true; }
       if (this.recoveries?.get(state)?.more) {
         // Keep this change window pending while the exact continuation waits
@@ -545,5 +549,11 @@ export class OutlineDossiers {
     for (const node of [...state.box.children]) if(!nodes.includes(node)) node.remove();
     state.box.dataset.loaded = String(state.loaded);
     this.outline.scheduleSnapshot?.();
+  }
+
+  repaintPictureTitles() {
+    for (const state of this.states.values()) {
+      if (state.stars.some(star => star.dossier?.title_from)) this.paint(state);
+    }
   }
 }

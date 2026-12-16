@@ -15,6 +15,7 @@ from .search_index import INSERT as SEARCH_INSERT
 from .search_query import MAX_QUERY_CHARACTERS, match_expression
 from .stacks import StackRoots
 from .whispers import VISIBLE
+from .wiki_recording import require_page_recording
 from .workspace_links import canonical_url, unsafe_text
 
 RESEARCH_AGENT_KEY = "research_agent.v1:"
@@ -426,13 +427,17 @@ def _knowledge_result(fact_id, revision, changed=True):
     return {"fact_id": fact_id, "fact_revision": revision, "changed": changed}
 
 
-def _validation(fact):
-    status = "unchecked"
+def _validation_status(fact):
     if fact["state"] == "wrong" or fact["wrong_by"] is not None:
-        status = "disputed"
-    elif fact["confirmed_by"] is not None:
-        status = "validated"
-    return dict(validation_status=status, confirmed_by=fact["confirmed_by"], confirmed_ms=fact["confirmed_ms"],
+        return "disputed"
+    if fact["confirmed_by"] is not None:
+        return "validated"
+    return "unchecked"
+
+
+def _validation(fact):
+    return dict(validation_status=_validation_status(fact), confirmed_by=fact["confirmed_by"],
+                confirmed_ms=fact["confirmed_ms"],
                 wrong_by=fact["wrong_by"], wrong_ms=fact["wrong_ms"])
 
 
@@ -555,13 +560,19 @@ class Knowledge:
             origin = {"page_id": page["id"], "section": section}
             context = {"wiki_id": wiki["id"], **origin, "columns": setting["columns"],
                        "page_kind": setting["filter"].get("page_kind")}
+            placement = ("Use placement={new_page: {name, kind}, section, field, value} for each field of a new option. "
+                         "Use a page_id instead when updating an existing option. ")
+            if setting.get("rows") == "records":
+                context["rows"] = "records"
+                placement = ("Use the option's name as args.subject for every field of that option. "
+                             "For each value use placement={page_id, section, field, value} with the Table's "
+                             "page_id and section from the JSON above. ")
             instructions = (
                 "Research options for this Table:\n\n```json\n" + _json(context) + "\n```\n\n"
                 "Reply in this dossier with your sourced findings. Use the raw knowledge.propose command "
                 "with target.wiki_id from the Table and target.topic_id from this Find out topic. "
                 "Give args.subject, words, why, and source={kind: message, ref: your findings message ID}. "
-                "Use placement={new_page: {name, kind}, section, field, value} for each field of a new option. "
-                "Use a page_id instead when updating an existing option. For every proposal set "
+                + placement + "For every proposal set "
                 "args.offered_for to " + _json(origin) + ". Reply with the options and any open questions."
             )
             done_when = "The Table has sourced options to review."
@@ -615,7 +626,7 @@ class Knowledge:
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
             "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms,"
-            "about,field,section,value,date_ms,superseded_by "
+            "about,field,section,subject,value,date_ms,superseded_by "
             "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
@@ -665,12 +676,13 @@ class Knowledge:
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
     def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now,
-                               *, placement=(None, None, None, None), state="current", why=None, aside_reason=None, names=()):
+                               *, placement=(None, None, None, None), state="current", why=None,
+                               aside_reason=None, names=(), date_ms=None):
         fact_id = "k-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
-                   "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason))
+                   "pinned,author_id,created_ms,about,field,section,value,state,why,aside_reason,date_ms) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why, aside_reason, date_ms))
         db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
         if names:
@@ -702,22 +714,35 @@ class Knowledge:
     def _command_knowledge_supersede(self, db, actor, envelope):
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
         workspace, topic_id = fact["workspace_id"], fact["topic_id"]
-        fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
+        args = envelope["args"]
+        fields, sources = self._knowledge_fields(db, actor, topic_id, {
+            key: value for key, value in args.items() if key != "date_ms"
+        }, default_kind=fact["kind"])
+        date = fact["date_ms"]
+        if "date_ms" in args:
+            if fact["kind"] != "question" or fields[1] != "fact" or fact["about"] is None:
+                raise Refusal("INVALID_ARGUMENT", "Give a date when answering a Wiki question")
+            from .knowledge_pages import _wiki_date
+            date = _wiki_date(args["date_ms"])
+        require_page_recording(db, actor, fact["about"], fact_ids=(fact["id"],))
         checks_value_slot = fields[1] != "question" and (fact["state"] == "wrong" or fact["kind"] == "question")
-        if fact["about"] is not None and checks_value_slot:
-            self._check_wiki_correction(db, fact)
+        renamed_value = fields[1] != "question" and fields[2] != fact["subject"]
+        if fact["about"] is not None and (checks_value_slot or renamed_value):
+            self._check_wiki_correction(db, fact, fields[2], renamed=not checks_value_slot)
         now, operation = _now_ms(), envelope["operation_id"]
         new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
                                                     fields, sources, fact["pinned"], now,
                                                     placement=(fact["about"], fact["field"], fact["section"], None))
-        if fact["date_ms"] is not None:
-            db.execute("UPDATE knowledge_facts SET date_ms=? WHERE id=?", (fact["date_ms"], new_id))
+        if date is not None:
+            db.execute("UPDATE knowledge_facts SET date_ms=? WHERE id=?", (date, new_id))
         if fact["kind"] == fields[1] == "task":
             db.execute("UPDATE knowledge_facts SET (done_ms,done_by)=(SELECT done_ms,done_by FROM knowledge_facts "
                        "WHERE id=?) WHERE id=?", (fact["id"], new_id))
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
-                       "AND rel='task_owner' AND target_kind='actor'", (new_id, fact["id"]))
+                       "AND ((rel='task_owner' AND target_kind='actor') OR "
+                       "(rel='task_from' AND target_kind='name'))", (new_id, fact["id"]))
+        linked_answers = False
         if fact["kind"] == fields[1] == "question":
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
@@ -728,9 +753,10 @@ class Knowledge:
         elif fact["kind"] == "question" and fields[1] == "fact":
             self._insert_answer_link(db, new_id, fact["id"])
         elif fact["kind"] != "question" and fields[1] != "question":
-            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
-                       "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
-                       "AND rel='answers' AND target_kind='fact'", (new_id, fact["id"]))
+            linked_answers = db.execute(
+                "INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
+                "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
+                "AND rel='answers' AND target_kind='fact'", (new_id, fact["id"])).rowcount > 0
         revision = fact["revision"] + 1
         db.execute("UPDATE knowledge_facts SET state='superseded',superseded_by=?,revision=? WHERE id=?",
                    (new_id, revision, fact["id"]))
@@ -742,6 +768,8 @@ class Knowledge:
         self._signal_linked_knowledge(db, fact["id"], workspace)
         if fact["about"] is not None:
             self._signal_wiki_page(db, fact["about"], workspace)
+        if linked_answers:
+            self._signal_linked_question_pages(db, fact)
         return dict(_knowledge_result(new_id, 1), superseded_fact_id=fact["id"],
                     superseded_fact_revision=revision), [replaced, added]
 
@@ -764,6 +792,7 @@ class Knowledge:
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong", "retired"))
         if fact["state"] == "retired":
             return _knowledge_result(fact["id"], fact["revision"], False), []
+        require_page_recording(db, actor, fact["about"], fact_ids=(fact["id"],), removing=True)
         db.execute("UPDATE knowledge_facts SET state='retired',revision=revision+1 WHERE id=?", (fact["id"],))
         result, changes = self._change_knowledge_fact(
             db, actor, envelope, fact, "retired",
@@ -814,6 +843,23 @@ class Knowledge:
         self._signal_knowledge_topic(db, question["topic_id"])
         if question["about"] is not None:
             self._signal_wiki_page(db, question["about"], question["workspace_id"])
+
+    def _signal_linked_question_pages(self, db, answer, *, also_signaled_page=None):
+        # The answering fact can be in a different topic or page. Notify the
+        # current questions that display its summary using the existing keys.
+        workspace = answer["workspace_id"]
+        scopes = db.execute(
+            "SELECT DISTINCT question.topic_id,question.about FROM knowledge_links link "
+            "CROSS JOIN knowledge_facts question ON question.id=link.target_id "
+            "WHERE link.fact_id=? AND link.rel='answers' AND link.target_kind='fact' "
+            "AND question.workspace_id=? AND question.kind='question' AND question.state='current' "
+            "AND question.field IS NULL AND question.about IS NOT NULL",
+            (answer["id"], workspace),
+        ).fetchall()
+        for topic in sorted({row["topic_id"] for row in scopes} - {answer["topic_id"]}):
+            self._signal_knowledge_topic(db, topic)
+        for page in sorted({row["about"] for row in scopes} - {answer["about"], also_signaled_page}):
+            self._signal_wiki_page(db, page, workspace)
 
     def _set_question_answer(self, db, actor, envelope, question, answer_id, *, now=None):
         state = "superseded" if answer_id is not None else "current"
@@ -918,6 +964,7 @@ class Knowledge:
                 raise Refusal("FORBIDDEN", "An answer and its question must be in the same outcome")
             if fact["kind"] == "question" or target["kind"] != "question":
                 raise Refusal("INVALID_ARGUMENT", "Link an answer to a question")
+            require_page_recording(db, actor, target["about"], removing=not linked)
             was_closed = self._question_closed_by_answer(db, target)
             if linked and target["state"] != "current" and not was_closed:
                 raise Refusal("FACT_STATE", "An answer needs a current question")
@@ -997,6 +1044,8 @@ class Knowledge:
                    (actor, now, fact["id"]))
         result, changes = self._change_knowledge_fact(db, actor, envelope, fact, "marked_wrong",
                                                      {"before": before, "after": after}, now=now)
+        if fact["kind"] != "question":
+            self._signal_linked_question_pages(db, fact)
         # Only the reader's own scope receives citation keys. The members of
         # either outcome alone must not learn about the other end of a use.
         db.execute(DISPUTED_DOSSIERS, {"fact": fact["id"], "workspace": fact["workspace_id"],
@@ -1066,13 +1115,14 @@ class Knowledge:
                     if anchor is None or anchor["deleted"] or (actor_kind == "agent" and anchor["draft"]):
                         return None
             elif kind == "file":
+                # Name the message that carries the file for its uploader too. A preview needs it.
+                carrier = visible_file_carrier(db, actor, None, ref)
+                if carrier is not None:
+                    return dict(visible, source_ref={"kind": "message", "id": carrier["id"]})
                 owned = db.execute("SELECT 1 FROM media_intents i WHERE i.id=? AND i.actor_id=? AND "
                                    + FILE_AVAILABLE, (ref, actor)).fetchone()
                 if not owned:
-                    carrier = visible_file_carrier(db, actor, None, ref)
-                    if carrier is None:
-                        return None
-                    return dict(visible, source_ref={"kind": "message", "id": carrier["id"]})
+                    return None
         except Refusal:
             return None
         return visible if kind in SOURCE_KINDS else None

@@ -3,10 +3,57 @@
 // stacks a folded message's row shows its author's own words …") read the row on the real page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { messagePreview } from '../web/message-preview.mjs';
+import { attachmentTitle, dossierPreview, foldedMessagePreview, messagePreview } from '../web/message-preview.mjs';
+import { clock } from '../web/times.mjs';
+import { StackFeed } from '../web/stack-feed.mjs';
+import { dossierPage } from '../web/notebook-dossiers.mjs';
+import { dossierTitle } from '../web/outline-dossiers.mjs';
 
 // Tony's reply that item 447 was raised on: a quoted line, a bare quote line, a blank line, then his own words.
 const TONY = '> - Release 69, 1:06 AM: moving messages/dossiers below More...\n>\n\nbank this - not a request but lets discuss:\n\nWhat if a dossier put aside said why?';
+
+test('wordless picture titles follow the reader’s calendar while their folds show the picture count', context => {
+  const sent = new Date(2026, 11, 12, 7, 9).getTime();
+  const now = context.mock.method(clock, 'now', () => new Date(2026, 11, 12, 23, 59).getTime());
+  const picture = { id: 'image', name: 'map.png', content_type: 'image/png' };
+  const item = { body: ' \n ', attachments: [picture],
+    title_from: { author_id: 'tony', sender: 'Tony', sent_ms: sent, pictures: 1 } };
+  assert.equal(dossierPreview(item), 'Tony, 7:09 AM');
+  assert.equal(foldedMessagePreview(item), 'Picture');
+  assert.equal(foldedMessagePreview({ ...item, attachments: [picture, picture, picture] }), '3 pictures');
+  now.mock.mockImplementation(() => new Date(2026, 11, 13, 0, 1).getTime());
+  assert.equal(attachmentTitle({ title_from: item.title_from }), 'Tony, Dec 12, 7:09 AM');
+  assert.equal(dossierPreview({ ...item, body: 'Harbor map' }), 'Harbor map');
+  assert.equal(dossierPreview({ ...item, removal: { kind: 'retracted' } }), '');
+  assert.equal(dossierPreview({ body: '', attachments: [picture, { name: 'notes.txt', content_type: 'text/plain' }] }), 'notes.txt');
+});
+
+test('confirming the shown picture title in Rename preserves the automatic title', context => {
+  const sent = new Date(2026, 11, 12, 7, 9).getTime();
+  context.mock.method(clock, 'now', () => sent);
+  const head = { id: 'root', body: '', title_from: { sender: 'Tony', sent_ms: sent, pictures: 1 } };
+  const writes = [], focuses = [];
+  const feed = {
+    rootOf: () => ({ item: head }), actsOf: () => ({}), arrange: () => {},
+    focusOn: id => focuses.push(id), act: (...args) => writes.push(args), remember: () => {}, say: () => {},
+  };
+  StackFeed.prototype.rename.call(feed, { id: 'root', head }, 'Tony, 7:09 AM');
+  assert.deepEqual(writes, []);
+  assert.deepEqual(focuses, ['root']);
+  StackFeed.prototype.rename.call(feed, { id: 'root', head }, 'Harbor map');
+  assert.deepEqual(writes, [['stack.name', head, { name: 'Harbor map' }]]);
+});
+
+test('Notebook and Outline show one reader-local title for the same picture dossier', async context => {
+  const sent = new Date(2026, 11, 12, 7, 9).getTime();
+  context.mock.method(clock, 'now', () => new Date(2026, 11, 13, 8, 0).getTime());
+  const root = { id: 'root', topic_id: 't1', body: '', stack_position: { root_id: 'root' },
+    title_from: { author_id: 'tony', sender: 'Tony Example', sent_ms: sent, pictures: 1 } };
+  const notebook = await dossierPage(async () => ({ items: [root], next_cursor: null }), 't1');
+  assert.equal(notebook.items[0].title, 'Tony Example, Dec 12, 7:09 AM');
+  assert.equal(dossierTitle({ ...root, name: '' }), notebook.items[0].title);
+  assert.equal(dossierTitle({ ...root, name: 'Given title' }), 'Given title');
+});
 
 test('a reply that begins with a quote shows the author\'s own words after it, colon and all, and nothing of the quote', () => {
   const line = messagePreview({ body: TONY, attachments: [] });

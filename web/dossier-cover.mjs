@@ -16,7 +16,8 @@ import { drawSettledEntries, refreshSettledCredit, settledParagraphParts } from 
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
-import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
+import { askReview, choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
+import { askCheckTier, checkDayLimit } from './ask-check-age.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
@@ -1121,6 +1122,9 @@ export function coverSheet(doc, cover, context, previous = null) {
     words.append(...inlineNodes(text, { doc }));
     line('cover-criterion', [label, text]).append(element(doc, 'span', 'cover-label', label), ' ', quotable(words, 'done_when', text));
   }
+  const closed = cover.closed_asks ?? [], now = clock.now();
+  const older = closed.filter(({ check }) => now - check.closed_ms >= checkDayLimit);
+  let settledBody = null;
   for (const field of sections) {
     const { key, label, text, at_ms: at } = field;
     const title = element(doc, 'span', 'cover-section-label', label);
@@ -1132,6 +1136,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       initiallyOpen: nodes.some(node => node.dataset?.coverShape === 'strip'),
     });
     section.classList.add('cover-structured-section');
+    if (key === 'settled') settledBody = body;
     const progress = positions.get(-1);
     for (const [index, position] of positions) {
       if (index < 0) continue;
@@ -1178,7 +1183,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     } else body.append(...nodes.filter((_, index) => !evidence.has(index)));
     wrapCoverItemReferences(doc, body);
     quotable(body, `section.${key}`, text);
-    line('cover-field', [key, text]).append(section);
+    line('cover-field', [key, text, key === 'settled' ? older : null]).append(section);
   }
   const items = linkedItems(doc, cover.items, { ...ctx, rootId: cover.root_id ?? ctx.rootId }, sameScope ? kept.items : null);
   if (items) {
@@ -1274,7 +1279,11 @@ export function coverSheet(doc, cover, context, previous = null) {
         };
       };
     }
-    const choices = choiceControls(doc, wait, { ...waitContext, answering: afterAnswer });
+    const review = wait.check && askReview(doc, { check: wait.check, now: clock.now(),
+      ask: { id: wait.ask_id, topic_id: ctx.topicId, sent_ms: wait.check.sent_ms,
+        edited_ms: wait.check.edited_ms, revision: wait.revision, body: wait.text } }, waitContext);
+    if (review?.position === 'before' && review.line) row.append(review.line);
+    const choices = choiceControls(doc, wait, { ...waitContext, answering: afterAnswer, review });
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
       group.prepend(link);
@@ -1304,6 +1313,12 @@ export function coverSheet(doc, cover, context, previous = null) {
       (choices.querySelector('.ask-choice-lines') ?? choices).prepend(answers);
     }
     else if (answers) row.append(answers);
+    if (!choices && review?.button) {
+      const group = element(doc, 'span', 'ask-review-actions');
+      group.append(review.button, review.status);
+      row.append(group);
+    }
+    if (review?.position !== 'before' && review?.line) row.append(review.line);
     if (inBlock) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       const choiceButtons = choices?.querySelector('button.ask-choice-chip');
@@ -1312,6 +1327,31 @@ export function coverSheet(doc, cover, context, previous = null) {
         row.append(replyToWait(doc, message, ctx, 'Reply'));
       }
       readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), answerWait: wait, ...order });
+    }
+  }
+  if (closed.length) {
+    const recent = closed.filter(({ check }) => now - check.closed_ms < checkDayLimit);
+    const appendClosed = (field, entries) => {
+      for (const { ask, check } of entries) {
+        const node = askReview(doc, { ask, check, now, inSettled: true }, {
+          ...ctx, reviewReply: coverActions?.reply ? (item, opener) => coverActions.reply(item.id, item.topic_id, opener) : undefined,
+        }).line;
+        const question = element(doc, 'p', 'cover-wait-question', ask.body);
+        const byline = waitByline(doc, node, { ask_id: ask.id, author_id: check.author_id, sent_ms: ask.sent_ms },
+          ctx.viewer === check.reader_id ? 'asked you' : `asked ${whom(check.reader_id, ctx)}`, cover, ctx);
+        node.firstChild.after(byline, question);
+        field.append(markSourceDecoration(node));
+      }
+    };
+    if (recent.length) appendClosed(line('cover-closed-asks', recent), recent);
+    if (older.length) {
+      if (!settledBody) {
+        const title = element(doc, 'span', 'cover-section-label', 'Settled');
+        const fold = coverDisclosure(title, { ...ctx, doc, sectionId: JSON.stringify(['structured', 'settled']), initiallyOpen: false });
+        line('cover-closed-settled', older).append(fold.section);
+        settledBody = fold.body;
+      }
+      appendClosed(settledBody, older);
     }
   }
   const decided = [];
@@ -1555,6 +1595,8 @@ function sharedLinks(cover, context) {
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
+  cover.waiting?.map(wait => wait.check && askCheckTier({ wait: { ...wait.check, ask_id: wait.ask_id } }, clock.now())),
+  cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
   cover.writer, cover.refresh, cover.refresh_revision, sharedLinks(cover, context), context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot, context.namer,
 ]) : '');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { OpenDossiers } from '../web/open-dossiers.mjs';
-import { miniDocument } from './fixtures/mini_dom.mjs';
+import { matches, miniDocument } from './fixtures/mini_dom.mjs';
 
 const rows = Array.from({ length: 53 }, (_, index) => ({ root_id: `m-${index + 1}` }));
 const firstPage = rows.slice(0, 40);
@@ -97,6 +97,25 @@ test('a late unstar corrects the row and toast without focusing a neighbor durin
   assert.notEqual(doc.activeElement, next, 'the old fold does not focus the newer swipe’s row');
 });
 
+test('a rail Archive failure stays visible when the next Archive offers Undo', () => {
+  const doc = miniDocument();
+  doc.body = doc.byId('body');
+  const rail = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, popup: { open: false }, undoNotices: new Map(),
+  });
+  const failure = rail.showUndo('Could not archive “Survey map”.', null, { tone: 'trouble' });
+  const success = rail.showUndo('Archived “Field journal”', () => {});
+  try {
+    const tray = doc.body.querySelector('.toast-tray');
+    assert.ok(tray.children.includes(failure), 'the succeeding Archive retains the failure');
+    assert.equal(tray.children.at(-1), success);
+    assert.ok(success.querySelector('button'));
+  } finally {
+    rail.dismissUndo(failure);
+    rail.dismissUndo(success);
+  }
+});
+
 test('the last dossier can hand focus to the count button before counts arrive', () => {
   const doc = miniDocument(), button = doc.createElement('button');
   button.hidden = true;
@@ -126,12 +145,17 @@ test('the count button names the Dock and its rows without changing its visible 
 test('the Dock popup heading takes Undo while its editor keeps the key', () => {
   const doc = miniDocument(), popup = doc.createElement('dialog'), heading = doc.createElement('h2');
   const input = doc.createElement('input'), box = doc.createElement('div'), undos = [];
+  const row = doc.createElement('button');
+  row.dataset.openDossier = 'm-dossier';
+  for (const control of [heading, input, row]) control.matches = selector => matches(control, selector);
   popup.root = true;
   popup.open = true;
+  popup.contains = node => popup === node || [...popup.descendants()].includes(node);
+  box.append(row);
   popup.append(heading, input, box);
   const view = Object.assign(Object.create(OpenDossiers.prototype), {
     doc, popup, heading, button: doc.createElement('button'), popList: { box },
-    undo: atHeading => { undos.push(atHeading); return true; },
+    undo: (atHeading, atDockRow) => { undos.push([atHeading, atDockRow]); return true; },
   });
   const press = target => {
     target.focus();
@@ -142,7 +166,8 @@ test('the Dock popup heading takes Undo while its editor keeps the key', () => {
   };
   assert.equal(press(heading), true);
   assert.equal(press(input), false);
-  assert.deepEqual(undos, [true]);
+  assert.equal(press(row), true);
+  assert.deepEqual(undos, [[true, false], [false, true]]);
 });
 
 test('Dock counts kept rows without adding them to the feed total', async () => {
@@ -210,4 +235,30 @@ test('retry of a failed append can continue from the still-current cursor', asyn
   assert.deepEqual([...list.unfiltered.items.values()], rows);
   assert.equal(list.error, null);
   assert.equal(list.unfiltered.moreRequest, null);
+});
+
+test('1210 an in-flight Dock move holds reply ranks and its Undo restores a shared rank', () => {
+  const doc = miniDocument(), list = doc.createElement('ul');
+  list.root = true;
+  const view = { list, rows: new Map(), note: doc.createElement('p'), more: doc.createElement('button'), pointerOver: true };
+  const page = { items: new Map(), cursor: null };
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, archiveFolds: new Map(), placements: new Map(), count: 3, pageFor: () => page,
+    paintRow() {},
+  });
+  const row = (root_id, order_key, place_revision = 0) => ({ root_id, placement: { order_key, place_revision } });
+  const paint = (rows, moving = false) => {
+    dock.moving = moving;
+    page.items = new Map(rows.map(item => [item.root_id, item]));
+    dock.paintList(view);
+    return [...list.children].map(item => item.querySelector('button').dataset.openDossier);
+  };
+  const a = row('a', 10), b = row('b', 10), c = row('c', 8);
+  assert.deepEqual(paint([a, b, c]), ['a', 'b', 'c']);
+  const reply = row('c', 15);
+  assert.deepEqual(paint([reply, a, b], true), ['a', 'b', 'c']);
+  assert.deepEqual(paint([reply, row('b', 12, 1), a]), ['b', 'a', 'c']);
+  assert.deepEqual(paint([reply, a, row('b', 10, 2)]), ['a', 'b', 'c']);
+  view.pointerOver = false;
+  assert.deepEqual(paint([reply, a, row('b', 10, 2)]), ['c', 'a', 'b']);
 });

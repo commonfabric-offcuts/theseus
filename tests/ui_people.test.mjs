@@ -26,7 +26,9 @@ class Element {
     this.style = new Map();
     this.style.setProperty = this.style.set.bind(this.style);
   }
+  get ownerDocument() { return globalThis.document; }
   getBoundingClientRect() { return { width: 300 }; }
+  addEventListener() {}
   // A node has one parent, as in a browser: putting it somewhere takes it from where it was.
   append(...nodes) { for (const node of nodes) { if (node instanceof Element) { node.detach(); node.parentNode = this; } this.children.push(node); } }
   detach() { if (this.parentNode) { const list = this.parentNode.children; list.splice(list.indexOf(this), 1); this.parentNode = null; } }
@@ -55,7 +57,7 @@ function dom(t) {
   const previous = globalThis.document;
   const listeners = new Map();
   let pointerTarget;
-  globalThis.document = { createElement: tag => new Element(tag),
+  globalThis.document = { body: new Element('body'), createElement: tag => new Element(tag),
     elementFromPoint: () => pointerTarget,
     addEventListener: (name, fn) => { const group = listeners.get(name) ?? []; group.push(fn); listeners.set(name, group); },
     emit: (name, event) => { if (name === 'pointerup') pointerTarget = event.target; for (const fn of listeners.get(name) ?? []) fn(event); } };
@@ -278,6 +280,37 @@ test('confirmed topic adds leave the picker before a delayed roster read and bot
   assert.deepEqual(sent, ['sara', 'smarter-agent']);
   panel.clearTopicUndo();
 });
+test('a topic reader can add through the picker without gaining Remove or Undo', async t => {
+  dom(t);
+  const host = new Element('div'), added = [], removed = [];
+  host.addEventListener = () => {};
+  host.classList.toggle = () => {};
+  const candidate = { id: 'sara', name: 'Sara' };
+  const panel = new PeoplePanel({ host, label: 'Add to topic', candidates: () => [candidate],
+    add: async id => {
+      added.push(id);
+      return { status: 'committed', result: { version: 2 } };
+    },
+    remove: id => removed.push(id),
+    topicAdd: { title: () => 'Release work', showAll() {} } });
+  panel.paint(people(['owner']), false, 1, true);
+  assert.equal(panel.opener.parentNode, panel.chips);
+  panel.toggle(true);
+  await panel.choices.children[0].onclick();
+  assert.deepEqual(added, ['sara']);
+  assert.deepEqual([...panel.removers.keys()], []);
+  assert.equal(panel.topicUndo, undefined);
+  assert.equal(await panel.changeTopic(candidate, false), false);
+  assert.deepEqual(removed, []);
+  panel.paint();
+  assert.equal(panel.row.hidden, false);
+  panel.paint(people(['owner', 'sara']), true, 2, true);
+  assert.ok(panel.removers.has('sara'));
+  panel.paint(people(['owner', 'sara']), false, 3, true);
+  assert.equal(panel.row.hidden, false);
+  assert.equal(panel.removers.size, 0);
+});
+
 const chips = host => host.filter(node => node.className === 'chip').map(chip => chip.children[0].textContent);
 const removable = host => host.filter(node => node.tag === 'button' && node.textContent === '×').map(node => node.attributes['aria-label']);
 const field = host => host.find(node => node.tag === 'input');
@@ -774,7 +807,7 @@ test('a recipient outside the topic is marked, with an offer to add them only fo
   const refused = chip('stranger');
   markReach(refused, 'stranger', () => ({ reachable: false, add: null }));
   assert.equal(refused.find(node => node.tag === 'button'), undefined);
-  assert.equal(refused.title, "A message to stranger is refused until they are in this topic. Its creator or the outcome's owner can add them.");
+  assert.equal(refused.title, "A message to stranger is refused until they are in this topic.");
 });
 
 // With no Refresh button, a change whose answer never came reads who is here
@@ -902,9 +935,10 @@ test('Undo pressed during a second topic add applies to the first add when the s
   panel.paint([], true, 1);
   await panel.changeTopic(first, true);
   const adding = panel.changeTopic(second, true);
-  await panel.topicUndo.notice.children[1].onclick();
-  assert.equal(panel.topicUndo.notice.children[0].textContent, 'Undoing…');
-  assert.equal(panel.topicUndo.notice.children[1].textContent, 'Undo');
+  const toast = () => document.body.find(node => node.className === 'release-toast topic-participation-undo');
+  await toast().children[1].onclick();
+  assert.equal(toast().children[0].textContent, 'Undoing…');
+  assert.equal(toast().children[1].textContent, 'Undo');
   assert.equal(requests.length, 2);
   completeAdd({ status: 'committed', result: { version: 3 } });
   await adding;
@@ -915,5 +949,5 @@ test('Undo pressed during a second topic add applies to the first add when the s
     { id: first.id, present: false, revision: 3 },
   ]);
   assert.deepEqual(panel.presentPeople().map(person => person.actor_id), [second.id]);
-  assert.equal(panel.topicUndo.notice.children[0].textContent, 'Added Scribe');
+  assert.equal(toast().children[0].textContent, 'Added Scribe');
 });
