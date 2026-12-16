@@ -236,14 +236,14 @@ export class CardReplies {
     }
     return row.p;
   }
-  async close(id, { focus = true, releaseHost = false } = {}) {
+  async close(id, { focus = true, releaseHost = false, finish = hide => hide() } = {}) {
     const row = this.rows.get(id);
     if (!row) return false;
     const opening = row.ui.opening;
     const current = () => this.rows.get(id) === row && row.ui.opening === opening && !this.disposed;
     if (!await this.registry.hideCard(row.p, { current }) || !current()) return false;
     if (releaseHost) row.keepOpen = false;
-    return this.hide(id, row, { focus });
+    return finish(() => this.hide(id, row, { focus }));
   }
   async clear(id) {
     const row = this.rows.get(id);

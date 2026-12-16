@@ -1693,12 +1693,11 @@ export class StackFeed {
     if (on && acts?.folded && !acts.starred) {
       if (this.hasOpenCardReply(item.id) && this.closeReplyToFold) {
         const doc = this.list.ownerDocument, active = doc.activeElement;
-        return Promise.resolve(this.closeReplyToFold(item.id)).then(closed => {
-          if (!closed) return false;
+        return Promise.resolve(this.closeReplyToFold(item.id, hide => {
           const current = this.actsOf(item.id, item);
-          if (!current.folded || current.starred) return false;
-          return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body));
-        }, error => this.refuseFold(error.message));
+          if (!current.folded || current.starred) { hide(); return false; }
+          return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body), hide);
+        })).then(Boolean, error => this.refuseFold(error.message));
       }
       if (this.state.peeked.has(item.id)) {
         this.captureEmptyReply?.(item.id)?.();
@@ -1729,8 +1728,9 @@ export class StackFeed {
     return this.setFold(item, on, { focus });
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
-  paintMessageFold(id, focus) {
+  paintMessageFold(id, focus, hideReply = null) {
     const paint = () => {
+      hideReply?.();
       this.arrange();
       if (focus) this.focusOn(id);
     };
@@ -1741,10 +1741,10 @@ export class StackFeed {
     foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(id), change, true,
       { afterHold: !floating && this.acting });
   }
-  applySavedFold(item, focus) {
+  applySavedFold(item, focus, hideReply = null) {
     const timing = timingCall(this, 'beginTiming', 'fold');
     this.state.peeked.delete(item.id);
-    this.paintMessageFold(item.id, focus);
+    this.paintMessageFold(item.id, focus, hideReply);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
     finishPaint(timing, 'fold_dom');
     return true;

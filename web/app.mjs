@@ -5046,7 +5046,7 @@ function feedOf() {
     keep: newOnPage, unread: newOnPage, headerUnread: views?.dossierPaging ? dossierForYou : undefined,
     acted: clearVisitNew, captureArchive: captureArchiveReading,
     captureEmptyReply: id => cardReplies?.captureEmpty(id),
-    closeReplyToFold: id => cardReplies?.close(id, { focus: false }),
+    closeReplyToFold: (id, finish) => cardReplies?.close(id, { focus: false, finish }),
     nameOf: id => (id === bootstrap.actor ? 'You' : displayActor(id)),
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, views?.dossierPaging ? dossierForYou : newOnPage)),
