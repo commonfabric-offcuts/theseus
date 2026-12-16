@@ -1179,20 +1179,23 @@ export class ThingsRail {
     }
   }
   async moreKnowledgeFiles(button, pages, imageCount) {
-    if (!this.knowledgeResources || button.disabled) return;
+    const host = this.knowledgeResources, handles = this.handles;
+    if (!host || button.disabled) return;
+    const hadFocus = this.doc.activeElement === button;
     this.knowledgeFilesWant = pages + 1;
-    this.filesFrom = this.doc.activeElement === button ? imageCount : null;
     button.disabled = true;
     try {
       await this.reload();
-      if (this.filesFrom !== null && this.lastFound?.filesPages >= pages + 1) {
-        this.filesFrom = null;
-        const part = this.sections.get('images');
-        if (this.doc.activeElement === this.doc.body)
-          (part.body.querySelector('.knowledge-files-next') ?? part.body.querySelector('.knowledge-resource-more'))?.focus();
-      }
     } finally {
       button.disabled = false;
+    }
+    if (hadFocus && this.doc.activeElement === this.doc.body && this.knowledgeResources === host &&
+        this.handles === handles && handles.readable?.() !== false) {
+      const part = this.sections.get('images');
+      const target = button.isConnected ? button :
+        part.body.querySelectorAll('[data-rail-image], [data-rail-file]')[imageCount] ??
+        part.body.querySelector('.knowledge-files-next, .knowledge-resource-more') ?? part.summary;
+      target?.focus({ preventScroll: true });
     }
   }
   // The Notebook's pages from its first, as many as the person has asked for

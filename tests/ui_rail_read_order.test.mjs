@@ -145,6 +145,33 @@ test('Knowledge Files discards delayed pagination after loss of topic access', a
   assert.equal(rail.keptKnowledgeFiles, null);
 });
 
+test('Knowledge Files restores focus when a refresh shortens the list during pagination', async () => {
+  const { rail, topic, started, release } = knowledgeFilesFixture();
+  await rail.reload();
+  const button = { disabled: false, isConnected: true };
+  const shortShelf = rail.lastFound.images.slice(0, 4);
+  rail.doc.body = {};
+  rail.doc.activeElement = button;
+  const fallback = { focus() { rail.doc.activeElement = fallback; } };
+  rail.sections = new Map([['images', { body: { querySelectorAll: () => [], querySelector: () => fallback } }]]);
+  rail.paint = function (found) {
+    this.lastFound = found;
+    button.isConnected = false;
+    this.doc.activeElement = this.doc.body;
+  };
+  const more = rail.moreKnowledgeFiles(button, 1, 24);
+  await started.promise;
+  topic.version += 1;
+  rail.handles.view = async name => name === 'topic_tools' ? { linked: [] } :
+    { topic_id: topic.id, items: shortShelf, next_cursor: null, total: 4 };
+  rail.topicChanged();
+  release.resolve();
+  await more;
+  assert.equal(rail.lastFound.images.length, 4);
+  assert.equal(rail.doc.activeElement, fallback);
+  assert.equal(rail.filesFrom, null);
+});
+
 test('the rail starts with a secondary in flight and a refused rail pass releases queued work', async () => {
   const order = new RailReadOrder(), calls = [], first = pending(), visible = pending();
   const deferred = order.defer(async () => { calls.push('recorded action'); await first.promise; });
