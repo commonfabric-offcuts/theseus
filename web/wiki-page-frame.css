@@ -478,7 +478,7 @@
 .wiki-fields-heading, .wiki-fields-table .wiki-fields-row {
   display: grid;
   grid-template-columns: var(--fields-columns);
-  align-items: end;
+  align-items: baseline;
   gap: 2px 14px;
   padding: 10px 14px;
 }
@@ -548,7 +548,8 @@
 }
 .topic-knowledge .wiki-fields-citation { max-inline-size: 100%; }
 .topic-knowledge .wiki-fields-source > :is(a, button) {
-  text-decoration: underline dotted;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
   text-underline-offset: 3px;
 }
 .wiki-fields-chip {
@@ -576,6 +577,29 @@
 .wiki-fields-row .wiki-fields-value > .wiki-discussion-button[data-quiet] { opacity: 0; }
 .wiki-fields-row:is(:hover, :focus-within) .wiki-fields-value > .wiki-discussion-button[data-quiet] { opacity: 1; }
 .wiki-fields-empty { display: flex; gap: .5rem; align-items: baseline; color: var(--knowledge-muted); }
+@media (min-width: 761px) {
+  .wiki-fields-table .wiki-fields-value { display: contents; }
+  .wiki-fields-table .wiki-fields-source { display: grid; justify-items: start; }
+  .wiki-fields-table .wiki-fields-label { grid-area: 1 / 1 / auto / -1; margin-block-end: 0; }
+  .wiki-fields-table .wiki-fields-row > :is(.wiki-fields-source, .wiki-fields-validation, .wiki-fields-updated),
+  .topic-knowledge .wiki-fields-table .wiki-fields-value > :is(.wiki-value-words, .wiki-discussion-button) { grid-row: 2; }
+  .wiki-fields-table .wiki-fields-row[data-continuation] > :is(.wiki-fields-source, .wiki-fields-validation, .wiki-fields-updated),
+  .topic-knowledge .wiki-fields-table .wiki-fields-row[data-continuation] .wiki-fields-value > :is(.wiki-value-words, .wiki-discussion-button) { grid-row: 1; }
+  .topic-knowledge .wiki-fields-table .wiki-fields-value > .wiki-value-words {
+    grid-column: 1;
+    min-block-size: 0;
+    padding-block: 0;
+    padding-inline-end: 28px;
+  }
+  .topic-knowledge .wiki-fields-table .wiki-fields-value > .wiki-discussion-button {
+    position: static;
+    grid-column: 1;
+    justify-self: end;
+    align-self: start;
+    min-block-size: 0;
+    margin: -3px 0;
+  }
+}
 @media (max-width: 760px) {
   .wiki-fields-bar { flex-wrap: wrap; }
   .wiki-fields-filter { flex-basis: 100%; }
@@ -598,8 +622,9 @@
     padding-block: 10px;
   }
   .wiki-fields-table .wiki-fields-row:has(> .wiki-fields-source[data-no-source]) {
-    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) max-content;
   }
+  .wiki-fields-table .wiki-fields-row:has(> .wiki-fields-source[data-no-source]) > .wiki-fields-validation { justify-self: end; }
   .wiki-fields-value { grid-column: 1 / -1; padding-inline-end: 44px; }
   .wiki-fields-source[data-no-source] { display: none; }
   .topic-knowledge .wiki-fields .wiki-fields-citation {

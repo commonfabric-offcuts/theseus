@@ -62,6 +62,32 @@ try {
     assert.ok(await find('Report').getByText('Disputed', { exact: true }).isVisible());
     const gates = find('East gates open');
     assert.ok(await gates.getByText('Not known yet', { exact: true }).isVisible());
+    const budget = find('Budget');
+    if (phone) {
+      const [known, unknown] = await Promise.all(
+        [budget, gates].map(row => row.locator('.wiki-fields-chip').boundingBox()));
+      assert.ok(Math.abs(known.x + known.width - unknown.x - unknown.width) <= 1);
+      result.statusRight = { withSource: known.x + known.width, withoutSource: unknown.x + unknown.width };
+    } else {
+      result.baseline = [];
+      for (const row of [budget, find('Report'), find('Passport records')]) {
+        const geometry = await row.evaluate(element => {
+          const top = selector => {
+            const words = document.createRange();
+            words.selectNodeContents(element.querySelector(selector));
+            return words.getClientRects()[0].top;
+          };
+          const value = top('.wiki-fields-lines');
+          const metrics = ['.wiki-fields-citation', '.wiki-fields-chip', '.wiki-fields-updated'].map(selector => top(selector) - value);
+          return { height: element.getBoundingClientRect().height, metrics,
+            decoration: getComputedStyle(element.querySelector('.wiki-fields-citation')).textDecorationStyle };
+        });
+        assert.ok(geometry.metrics.every(difference => Math.abs(difference) <= 6), JSON.stringify(geometry));
+        assert.equal(geometry.decoration, 'dotted');
+        result.baseline.push(geometry);
+      }
+      assert.ok(result.baseline[0].height <= 70, JSON.stringify(result.baseline[0]));
+    }
     assert.equal(await fields.getByRole('button', { name: /Add another contact/i }).count(), 1);
     assert.equal(await fields.getByRole('button', { name: /Add another budget/i }).count(), 0);
     const long = find('Report').locator('.wiki-value-words');
@@ -189,6 +215,8 @@ try {
     const [outer, inner] = await Promise.all([contact.boundingBox(), thread.boundingBox()]);
     assert.ok(inner.width >= outer.width - 32 && inner.width <= outer.width, JSON.stringify({ outer, inner }));
     result.thread = { outer: outer.width, inner: inner.width };
+    await thread.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, `${engine}-${width}-thread.png`) });
     await press(comments);
     await thread.waitFor({ state: 'detached' });
 
@@ -255,6 +283,19 @@ try {
     await press(frame.getByRole('button', { name: 'More facts', exact: true }));
     await fields.getByRole('button', { name: 'Marker 20', exact: true }).waitFor();
     assert.equal(await rows.count(), 40);
+    await press(frame.getByRole('tab', { name: 'Questions', exact: true }));
+    const question = find('Gate schedule');
+    await press(question.getByRole('button', { name: 'Answer', exact: true }));
+    const answer = question.getByRole('textbox', { name: 'Answer value' });
+    await answer.fill('The inspector will arrive on Tuesday.');
+    assert.equal(await answer.inputValue(), 'The inspector will arrive on Tuesday.');
+    const [questionBox, answerBox] = await Promise.all([question.boundingBox(), answer.boundingBox()]);
+    assert.ok(answerBox.x >= questionBox.x && answerBox.x + answerBox.width <= questionBox.x + questionBox.width);
+    result.answerBox = { row: questionBox.width, input: answerBox.width };
+    await answer.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, `${engine}-${width}-answer.png`) });
+    await press(question.getByRole('button', { name: 'Cancel', exact: true }));
+    await answer.waitFor({ state: 'detached' });
     if (phone && await frame.locator('.wiki-contents-toggle').getAttribute('aria-expanded') === 'false') {
       await press(frame.locator('.wiki-contents-toggle'));
     }

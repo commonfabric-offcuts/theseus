@@ -3,11 +3,11 @@ from __future__ import annotations
 import sqlite3
 
 
-def setup(command, path):
+def setup(command, path, agent):
     topic = {"topic_id": "t1"}
 
-    def commit(kind, label, args, target, expected=None):
-        result = command(kind, "fields-" + label, args, target, expected or {})
+    def commit(kind, label, args, target, expected=None, sender=None):
+        result = command(kind, "fields-" + label, args, target, expected or {}, sender=sender)
         assert result["status"] == "committed", result
         return result["result"]
 
@@ -59,4 +59,12 @@ def setup(command, path):
         add(f"crew-{i}", "Contact", f"Crew contact {i:02d}", section="Crew")
     for i in range(100):
         add(f"survey-{i}", "Survey marker", f"Marker {i:02d}", section="Survey")
+    question = commit("knowledge.propose", "inspection-question", {
+        "kind": "question", "subject": "Harbor", "words": "When is the south gate inspection?",
+        "why": "The inspector has not announced a time", "source": {"kind": "message", "ref": source},
+        "placement": {"page_id": page, "field": "Gate schedule", "section": "Questions"},
+    }, {**topic, "wiki_id": wiki}, sender=agent)
+    commit("knowledge.record_proposed", "record-inspection-question", {
+        "facts": [{key: question[key] for key in ("fact_id", "fact_revision")}],
+    }, {"wiki_id": wiki})
     return {"wiki": wiki, "page": page, "empty": empty, "contact": contact["fact_id"], "source": source}
