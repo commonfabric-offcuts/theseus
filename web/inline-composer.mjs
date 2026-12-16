@@ -5,7 +5,7 @@ import { recipientChoices, writingState, pasteImageError, pasteImages, namedPast
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
-import { addressedTo, excludeMention, pickedMention, proseNames } from './at-names.mjs';
+import { addressedTo, broadcasts, excludeMention, pickedMention, proseNames } from './at-names.mjs';
 import { broadcastChoice, broadcastWriting, wakeAudience, wakeScope } from './dossier-wake.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
@@ -937,8 +937,11 @@ export class InlineComposer {
       const names = draftNames(editor, this.firstOfferEditor);
       return [...new Set(names)];
     }
-    return editor ? addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor),
-      report, kept, exclusions ?? [], true) : [];
+    if (editor && (exclusions || kept || report || this.firstOfferEditor === editor || broadcasts(editor.draft.body))) {
+      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor),
+        report, kept, exclusions ?? [], true);
+    }
+    return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
   }
   designRecipients(names, draft = this.editor?.draft) {
     const { editor } = this;

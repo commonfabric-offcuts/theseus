@@ -28,7 +28,7 @@ import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
 import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, canWhisper,
   CHECKING_WHISPER_RECIPIENT, list, whisperDraft } from './whisper-choice.mjs';
-import { addressedTo, excludeMention, pickedMention, proseNames } from './at-names.mjs';
+import { addressedTo, broadcasts, excludeMention, pickedMention, proseNames } from './at-names.mjs';
 import { broadcastChoice, broadcastWriting, wakeAudience, wakeScope } from './dossier-wake.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { ComposeBar, revealCardReply } from './compose-bar.mjs';
@@ -1288,7 +1288,10 @@ export class Reader {
       const names = this.own(editor);
       return [...new Set(names)];
     }
-    return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor), report, undefined, exclusions ?? [], true) : [];
+    if (editor && (report || exclusions || broadcasts(editor.draft.body))) {
+      return addressedTo(editor.draft.body, this.members(editor), this.own(editor), report, undefined, exclusions ?? [], true);
+    }
+    return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor)) : [];
   }
   // Who the writing's destination can be sent to by name (app.mjs whisperPeople).
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }

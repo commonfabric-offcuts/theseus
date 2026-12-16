@@ -134,11 +134,13 @@ export function broadcasts(body) {
 
 // Exact source ranges for the displayed aliases. Block/inline code and
 // quotes stay literal in the message renderer.
-export function* broadcastTokens(text) {
+export function broadcastTokens(text) {
+  const spans = [];
   for (const word of text.matchAll(PROSE_NAME)) {
     const token = word[1].replace(/\.+$/u, '');
-    if (BROADCAST_NAMES.has(token.toLowerCase())) yield [word.index, word.index + token.length + 1];
+    if (BROADCAST_NAMES.has(token.toLowerCase())) spans.push([word.index, word.index + token.length + 1]);
   }
+  return spans;
 }
 
 export function proseNames(body, members, onMention, ignoreBroadcast = false) {

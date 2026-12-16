@@ -8,7 +8,7 @@ from collections import Counter
 
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_size, _prefix
 from .marks import MARKED
-from .topic_reading import ADDRESSED, SUBSCRIBED, sent_to_person, unjoined_grandparent, unread_delivery, unread_groups
+from .topic_reading import ADDRESSED, LISTENING, SUBSCRIBED, sent_to_person, unjoined_grandparent, unread_delivery, unread_groups
 from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
 from .removal import ACTIVE
 
@@ -501,9 +501,10 @@ class Delivery:
             mark_scope += " AND t.archived=0"
         index = "sqlite_autoindex_delivery_groups_1" if topics is not None else "eligible_groups"
         person = self._actor_kind(db, actor) == "human"
+        listening = SUBSCRIBED if person else LISTENING
         listeners = (
             "FROM delivery_groups g INDEXED BY " + index + " CROSS JOIN topics t ON t.id=g.topic_id "
-            "WHERE " + SUBSCRIBED + " AND g.pending_count>0" + scope
+            "WHERE " + listening + " AND g.pending_count>0" + scope
         )
         if person:
             from .stacks import StackRoots, dossiers_started_by

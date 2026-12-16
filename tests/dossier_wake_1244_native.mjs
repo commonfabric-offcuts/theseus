@@ -111,7 +111,8 @@ try {
           assert.equal((await chip.innerText()).trim(), 'Everyone here');
           assert.equal(sample.previewRequests, 0);
         }
-        await field.fill('@here One message for the room.');
+        const body = '@here One message for the room.\n\n> @everyone is quoted.\n\n```\n@all is code.\n```';
+        await field.fill(body);
         assert.equal(await page.locator('#inline-writing-body + .mention-issue:visible').count(), 0);
         const receipt = page.waitForResponse(response => {
           try { return response.request().postDataJSON()?.kind === 'message.send'; } catch { return false; }
@@ -122,9 +123,11 @@ try {
         const source = await control({ method: 'agent_view', actor, name: 'source', args: {
           source_ref: { kind: 'message', id: sent.result.message_id },
         } });
-        assert.equal(source.body, '@here One message for the room.');
+        assert.equal(source.body, body);
         assert.deepEqual(source.addressees, []);
-        await page.locator(`.message-card[data-id="${sent.result.message_id}"] .message-preview strong`).filter({ hasText: '@here' }).waitFor();
+        const emphasized = page.locator(`.message-card[data-id="${sent.result.message_id}"] .message-preview strong`);
+        await emphasized.filter({ hasText: '@here' }).waitFor();
+        assert.deepEqual(await emphasized.allTextContents(), ['@here']);
         if (enabled && look === 'black' && colorScheme === 'light') {
           const root = opened[0].result.message_id;
           const member = await control({ method: 'agent_message', topic_id: topic, sender: agent, whole_topic: true,

@@ -9,7 +9,7 @@ from .removal import ACTIVE
 from .outside_agents import records_for as outside_records
 from .reply_intent import reply_intent
 from .stacks import _LATEST_STACK_JOIN, dossier_members
-from .topic_reading import ADDRESSED, SUBSCRIBED
+from .topic_reading import ADDRESSED, LISTENING
 
 
 DATA_KINDS = ("fact", "page", "file", "wiki")
@@ -189,7 +189,7 @@ WITH RECURSIVE
     groups(topic_id,group_id) AS (
         SELECT scope.id,g.id FROM topic_scope scope
         CROSS JOIN delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
-        WHERE g.topic_id=scope.id AND g.pending_count>0 AND """ + SUBSCRIBED.replace("?", ":actor") + """
+        WHERE g.topic_id=scope.id AND g.pending_count>0 AND """ + LISTENING.replace("?", ":actor") + """
         UNION ALL
         SELECT scope.id,g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
         CROSS JOIN topic_scope scope
@@ -284,7 +284,7 @@ _PENDING_TOPICS = """
     SELECT t.id FROM delivery_groups g INDEXED BY eligible_groups
     CROSS JOIN topics t ON t.id=g.topic_id
     WHERE EXISTS (SELECT 1 FROM workspace_scope)
-      AND g.pending_count>0 AND """ + SUBSCRIBED.replace("?", ":actor") + """
+      AND g.pending_count>0 AND """ + LISTENING.replace("?", ":actor") + """
       AND t.workspace_id IN (SELECT id FROM workspace_scope)
     UNION
     SELECT t.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
@@ -379,7 +379,7 @@ _ANSWER_WORKSPACE = (
 _ANSWER_TOPICS = """
     SELECT t.id FROM delivery_groups g INDEXED BY eligible_groups
     CROSS JOIN topics t ON t.id=g.topic_id AND NOT t.archived
-    WHERE """ + SUBSCRIBED.replace("?", ":actor") + " AND g.pending_count>0" + _ANSWER_WORKSPACE + """
+    WHERE """ + LISTENING.replace("?", ":actor") + " AND g.pending_count>0" + _ANSWER_WORKSPACE + """
     UNION
     SELECT t.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
     CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending'

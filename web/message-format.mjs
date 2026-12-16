@@ -1480,7 +1480,7 @@ function paintBroadcastWords(host, body, doc) {
   if (!tokens.size) return;
   for (const node of textsIn(host)) {
     const mapped = SOURCE.get(node)?.words;
-    if (!mapped?.text.includes('@') || node.parentElement?.closest('code, pre, blockquote, .md-quote, strong')) continue;
+    if (!mapped?.text.includes('@') || node.parentElement?.closest('code, pre, blockquote, .md-quote, .md-pre, strong')) continue;
     const parts = [];
     const text = (start, end) => placed(doc.createTextNode(mapped.text.slice(start, end)), { words: mapped.slice(start, end) });
     let at = 0;

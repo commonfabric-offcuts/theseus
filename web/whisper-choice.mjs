@@ -278,14 +278,15 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   if (word) word.textContent = sendWord(state, names);
   const tip = recipientTip ? names.map(recipientTip).filter(Boolean).join(' ') : '';
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
-  if (to) { const words = projection ? wakeDetail(projection, shownNames) : toWords(shownNames, place);
-    const label = projection ? words : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
+  if (to) { const words = toWords(shownNames, place);
+    const label = projection ? wakeDetail(projection, shownNames) : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
       : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words;
     if (to.firstElementChild?.className !== 'to-note-words' || to.textContent !== label) {
       to.replaceChildren(node('span', label, 'to-note-words'));
     }
     if (to.title !== tip) to.title = tip;
-    to.toggleAttribute('data-dossier-wake', Boolean(projection));
+    if (projection) to.dataset.dossierWake = '';
+    else if (to.dataset?.dossierWake !== undefined) delete to.dataset.dossierWake;
     to.hidden = Boolean(projection) && !label;
   }
   if (chip) {
@@ -302,12 +303,13 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     const title = tip || (replyDefault ? 'Who sees this reply' : 'Who sees this message');
     if (chip.title !== title) chip.title = title;
     if (projection) {
+      chip.dataset.dossierWake = '';
       const spoken = [chipWords(state, shownNames, shownEveryone, audience), wakeDetail(projection, shownNames)].filter(Boolean).join(' · ');
       if (chip.getAttribute('aria-label') !== spoken) chip.setAttribute('aria-label', spoken);
-    } else if (chip.hasAttribute('data-dossier-wake')) {
+    } else if (chip.dataset?.dossierWake !== undefined) {
+      delete chip.dataset.dossierWake;
       chip.removeAttribute('aria-label');
     }
-    chip.toggleAttribute('data-dossier-wake', Boolean(projection));
     chip.classList.toggle('whispering', state.choice === 'whisper');
   }
   return state;
