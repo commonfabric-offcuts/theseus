@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from .contract import LIMITS, Refusal, _identifier, _json
+from .contract import LIMITS, Refusal, _identifier, _json, _revision
 
 
 PEOPLE_COMMANDS = {
@@ -202,7 +202,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
-            "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
+            "message.post": {"open_destination", "pencil_draft"}, "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
             "memory.create": {"item_revision"}, "memory.revise": {"item_revision"}, "memory.read": set(), "memory.star": {"star_revision"}, "memory.delete": {"item_revision"},
             "memory.batch": set(), "memory.batch_undo": set(),
@@ -414,7 +414,7 @@ VIEWS = {
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "wiki_id", "all_wikis", "everywhere", "kinds", "limit", "more",
-               "include_set_aside"},
+               "include_set_aside", "post_destinations", "current_topic_id"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
@@ -570,6 +570,17 @@ def _command_envelope(envelope):
         # topic.update may be fenced on field values instead (topic_state._fenced checks them).
         if (kind, key) in {("stack.move", "source_topic_id"), ("for_you.uncheck", "checking_question_id")}:
             _identifier(value, key)
+            continue
+        if (kind, key) == ("message.post", "pencil_draft"):
+            if not isinstance(value, dict) or set(value) != {"id", "generation", "revision"}:
+                raise Refusal("INVALID_ARGUMENT", "The pencil needs a saved draft identity and revision")
+            _identifier(value["id"], "draft")
+            _identifier(value["generation"], "draft generation")
+            _revision(value, "revision", value["revision"])
+            continue
+        if (kind, key) == ("message.post", "open_destination"):
+            if value not in ("topic", "conversation"):
+                raise Refusal("INVALID_ARGUMENT", "An open destination is a topic or Conversation")
             continue
         if key == "authority" or (kind, key) == ("topic.update", "topic_fields"):
             continue
