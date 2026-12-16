@@ -41,6 +41,10 @@ try {
       const newCard = header.getByRole('button', { name: 'New card (Return)', exact: true });
       const more = header.getByRole('button', { name: 'This page', exact: true });
       const field = surface => surface.locator('.deck-writing textarea');
+      const assertShortcutLine = async () => {
+        await notes.getByText(/^↑ ↓ pick · Return new card/).waitFor();
+        assert.equal(await notes.locator('.deck-keys [title]').count(), 0, 'Wiki Notes shortcut lines have no native tooltip');
+      };
       await newCard.waitFor({ timeout: 2500 });
       await more.waitFor();
       await header.getByRole('button', { name: 'Star', exact: true }).waitFor();
@@ -48,6 +52,7 @@ try {
       assert.equal(await frame.getByText('Drop or paste images, links and files', { exact: false }).isVisible(), false);
       assert.equal(await header.locator('button[title]').count(), 0);
       assert.equal(await frame.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+      if (width === 1440) await assertShortcutLine();
       result.sheet = true;
       await page.screenshot({ path: join(output, `notes-${width}-${look}.png`) });
 
@@ -80,6 +85,7 @@ try {
         const showHere = frame.getByRole('button', { name: 'Show Notebook here', exact: true });
         await press(showHere);
         assert.equal(await field(notes).inputValue(), draft);
+        assert.equal(await notes.locator('.deck-keys [title]').count(), 0);
         await press(header.getByRole('button', { name: 'Pop out into a window', exact: true }));
         const window = page.locator('.floating-window[data-notebook-page]');
         await field(window).waitFor();
@@ -88,6 +94,7 @@ try {
         await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
         await field(notes).waitFor();
         assert.equal(await field(notes).inputValue(), draft);
+        assert.equal(await notes.locator('.deck-keys [title]').count(), 0);
         result.transfers = true;
       }
       result.step = 'return to an unsent draft';
@@ -115,6 +122,7 @@ try {
         result.menuReopens++;
       }
       await notes.locator('.deck-card').getByText(draft, { exact: true }).waitFor();
+      if (width === 1440) await assertShortcutLine();
       result.preferences = true;
 
       result.step = 'review extracted records';

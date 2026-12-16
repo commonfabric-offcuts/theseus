@@ -109,7 +109,7 @@ export class WikiNotesTab {
           wikiPageId: this.page.id, wikiEnvelope: this.writing.envelope,
           send: (kind, target, args, expected, operation_id) => api.command(
             this.writing.envelope({ kind, target, args, expected, operation_id })),
-          idSuffix: `-wiki-notes-${item}`, shortKeys: true, attachFiles: true,
+          idSuffix: `-wiki-notes-${item}`, shortKeys: true, keyTooltips: false, attachFiles: true,
         });
         this.bindNote(note);
         return note;
