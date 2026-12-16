@@ -212,6 +212,7 @@ let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUp
 let topicKnowledge = null;
 let topicKnowledgeHost = null;
 let topicKnowledgeOpening = null;
+let topicTabScroll = null;
 let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
@@ -10797,20 +10798,30 @@ async function initialize() {
     reader: bootstrap.actor,
     pillMenu: openTopicPillMenu,
     feed: () => {
+      const fromKnowledge = Boolean(topicKnowledgeHost);
       if (closeTopicKnowledge() === false) return;
       beginWikiChoice();
       if (topic) rememberWikiView({ kind: 'topic', id: topic.id }, true);
       const opener = topicAgents?.opener;
       if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
-      else if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' });
+      else if (closeTopicAgents(false)) window.scrollTo({
+        top: fromKnowledge && topicTabScroll?.topic === topic?.id ? topicTabScroll.feed : 0,
+        behavior: 'instant',
+      });
     },
     agents: openAgentsTab,
     knowledge: opener => {
-      if (!topicKnowledge && topic) return openDestination(topicWikiTarget(topic.id), undefined, opener);
+      if (!topicKnowledge && topic) {
+        const saved = topicTabScroll?.topic === topic.id ? topicTabScroll.route : null;
+        return openDestination(saved ?? topicWikiTarget(topic.id), undefined, opener);
+      }
       beginWikiChoice();
     },
-    knowledgeHref: () => routeHref(isKnowledgeRoute(topicNavigation?.current) && topicNavigation.current.wiki
-      ? topicWikiTarget(topic.id, topicNavigation.current.wiki) : topicWikiTarget(topic.id)),
+    knowledgeHref: () => {
+      const route = isKnowledgeRoute(topicNavigation?.current) ? topicNavigation.current
+        : topicTabScroll?.topic === topic.id ? topicTabScroll.route : null;
+      return routeHref(route?.wiki ? topicWikiTarget(topic.id, route.wiki) : topicWikiTarget(topic.id));
+    },
     refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
     closePicker: () => { if (participantsPanel && !participantsPanel.row.hidden) participantsPanel.toggle(false, false); },
     forYou: bootstrap.actor_kind === 'human' ? async opener => {
@@ -11756,6 +11767,7 @@ async function initialize() {
   const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
   const showArrivingNote = () => {
     if (!stillArriving()) return null;
+    if (route.kind === 'topic') void run(showTopicKnowledge);
     return run(async () => (initialNote
       ? openNotebook(pageAnchor.id, { opener: $('main'),
         initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough,
@@ -12426,7 +12438,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (target.kind === 'topic' && target.id === topic?.id && views) {
     if (wikiRoute) {
       topicNavigation?.cancelPending();
-      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, !popped));
+      const fromTab = from === desktopTopicBar?.knowledgeTab;
+      return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, !popped, fromTab));
     }
     if (Object.keys(target).length === 2 && (topicKnowledgeHost || isKnowledgeRoute(topicNavigation?.current) ||
         (!popped && isKnowledgeRoute(shell.route())))) {
@@ -12523,6 +12536,17 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   // when it is the open topic's or its outcome's, in place on its outcome's page.
   if (target.page) {
     const page = { id: target.page, revision: target.revision ?? null };
+    if (!notebookQuote && target.kind === 'topic' && target.id === topic?.id && views &&
+        from?.closest('.message-card, #reader') && !topicKnowledgeHost) {
+      return run(async () => {
+        const current = () => !retired && landingSerial === landing && topic?.id === target.id;
+        if (!await openWikiAddress(topicWikiTarget(target.id), current, null, !popped) || !current()) return false;
+        const opener = desktopTopicBar?.knowledgeTab ?? $('main');
+        if (!page.revision) return openNotebook(page.id, { opener });
+        const source = await pageSource(page);
+        return current() && openSource(source, opener);
+      });
+    }
     // As it stands, it opens in the composer over the page (notebook-sheet.mjs); at a revision, to read.
     if (!page.revision) {
       const opener = from?.closest?.('dialog') ? registry?.current?.opener : from;
@@ -13184,7 +13208,7 @@ async function paintClosedWikiAddress(host, current = () => !retired) {
   host.hidden = false;
 }
 
-async function openWikiAddress(route, current, access = null, explicit = false) {
+async function openWikiAddress(route, current, access = null, explicit = false, fromTab = false) {
   if (!current() || api.signedOut || shell.peopleFenced || authorityReviewPending() ||
       topicKnowledge?.canLeave() === false) return false;
   const state = route.wiki ? access ?? await readWikiAddress(route) : null;
@@ -13193,7 +13217,7 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
     await reader.close();
     if (reader.dialog.open || !current()) return false;
   }
-  await showTopicKnowledge();
+  await showTopicKnowledge(fromTab && !route.wiki);
   if (!current()) return false;
   // An earlier arrival can lose its place while the Knowledge module loads.
   if (!topicKnowledge && !topicKnowledgeOpening) await showTopicKnowledge();
@@ -13231,6 +13255,9 @@ async function openWikiAddress(route, current, access = null, explicit = false) 
   }
   if (!attached()) return false;
   rememberWikiView(route, explicit);
+  if (fromTab && route.wiki && topicTabScroll?.topic === route.id) {
+    window.scrollTo({ top: topicTabScroll.knowledge, behavior: 'instant' });
+  }
   return true;
 }
 
@@ -13239,7 +13266,14 @@ function closeTopicKnowledge(force = false) {
   topicKnowledgeOpening = null;
   const host = topicKnowledgeHost;
   if (!host) return true;
+  if (!force && topicTabScroll && topicTabScroll.topic === topic?.id) {
+    topicTabScroll.knowledge = window.scrollY;
+    topicTabScroll.route = isKnowledgeRoute(topicNavigation?.current) ? topicNavigation.current : null;
+    topicTabScroll.factsOpen = Boolean(topicKnowledge?.factsOpen);
+    topicTabScroll.expandedResources = panes.things?.knowledgeResourceExpansion();
+  }
   topicKnowledgeHost = null;
+  panes.things?.unmountKnowledgeResources();
   if (topicKnowledge) {
     if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
     topicKnowledge.dispose();
@@ -13250,6 +13284,7 @@ function closeTopicKnowledge(force = false) {
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
   desktopTopicBar?.select('feed');
+  if (!force) panes.things?.shown();
   return true;
 }
 
@@ -13322,12 +13357,16 @@ function knowledgeControls(current) {
   };
 }
 
-function showTopicKnowledge() {
+function showTopicKnowledge(restoreScroll = false) {
   if (topicKnowledgeOpening) return topicKnowledgeOpening;
   if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
       authorityReviewPending() || !closeTopicAgents(false)) return;
   participantsPanel?.toggle(false, false);
   closeWindowAgentCard();
+  panes.things?.leave();
+  if (topicTabScroll?.topic !== topic.id) topicTabScroll = { topic: topic.id, feed: 0, knowledge: 0, route: null, factsOpen: false };
+  if (!topicKnowledgeHost) topicTabScroll.feed = window.scrollY;
+  const scrollTop = restoreScroll ? topicTabScroll.knowledge : 0;
   const host = topicKnowledgeHost = $('topic-knowledge');
   const status = node('p', 'Opening Knowledge…', 'knowledge-status');
   status.setAttribute('role', 'status');
@@ -13343,8 +13382,10 @@ function showTopicKnowledge() {
   const opening = import('./topic-knowledge.mjs').then(({ TopicKnowledge }) => {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
+    const controls = knowledgeControls(current);
+    let keeper, researcher;
     const shown = new TopicKnowledge({
-      host, topic, ...knowledgeControls(current), discussion: wikiDiscussionControls(current),
+      host, topic, ...controls, discussion: wikiDiscussionControls(current),
       beginWikiChoice,
       rememberWiki: (wiki, page, explicit) => {
         if (!current()) return;
@@ -13354,9 +13395,27 @@ function showTopicKnowledge() {
       },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
+      updateKeeper: id => {
+        if (!current()) return;
+        keeper = id;
+        desktopTopicBar?.setKnowledgePeople(keeper, researcher);
+      },
     });
     topicKnowledge = shown;
-    return Promise.all([shown.load(), shown.loadWikis()]);
+    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    return Promise.all([shown.load(), shown.loadWikis()]).then(async () => {
+      if (!current()) return;
+      if (restoreScroll && topicTabScroll.factsOpen) shown.showFacts(true, false);
+      void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
+        .then(answer => {
+          if (!current() || answer.topic_id !== topicId) return;
+          researcher = answer.research_agent?.id;
+          desktopTopicBar?.setKnowledgePeople(keeper, researcher);
+        }).catch(() => {});
+      if (!scrollTop) return;
+      await resources;
+      if (stillOpening() && window.scrollY === 0) window.scrollTo({ top: scrollTop, behavior: 'instant' });
+    });
   }).catch(error => {
     if (!stillOpening()) return;
     if (topicKnowledge) throw error;

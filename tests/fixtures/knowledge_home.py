@@ -67,6 +67,15 @@ if __name__ == "__main__":
     original_control = ui_http.item_757_control
 
     def control(store, command, actor, request):
+        if request.get("action") == "knowledge_resource_pages":
+            topic = request["topic"]
+            for number in range(request["count"]):
+                key = f"knowledge-resource-{topic}-{number}"
+                command("memory.create", key, {
+                    "title": f"Resource page {number + 1:02d}", "body": "Words for the Knowledge shelf.",
+                    "attachments": [], "references": [],
+                }, {"item_id": key, "owner_scope": {"kind": "topic", "id": topic}}, {"item_revision": 0})
+            return {"count": request["count"]}
         if request.get("action") != "knowledge_home_setup":
             return original_control(store, command, actor, request)
         keeper = "fixture-notebook-agent"
