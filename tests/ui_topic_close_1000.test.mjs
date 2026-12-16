@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeTopicCloseRecord } from '../web/topic-close-storage.mjs';
+import { mergeTopicCloseRecord, openTopicCloseJournal } from '../web/topic-close-storage.mjs';
 import { TopicCloseActions } from '../web/topic-close.mjs';
 import { topicUpdateEnvelope, topicFieldFences } from '../web/topic-state.mjs';
 import { TopicPages, TopicRail } from '../web/topic-navigation.mjs';
 import { closingTopics } from '../web/topic-close-projection.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { journalEnvironment } from './fixtures/item_721_idb.mjs';
 const binding={instanceId:'scratch',actor:'person',authority:{authority_id:'a',authority_epoch:'e'}};
 const original={id:'t',workspace_id:'w',title:'A topic',state:'waiting',waiting_on:['agent'],state_note:'Keep these words',archived:false,version:4,list_position:10};
 const envelope=(args={state:'done',keep_note:true},id='op')=>topicUpdateEnvelope({instance_id:binding.instanceId,authority:binding.authority},original,args,topicFieldFences(original,'archived' in args?'archived':'state'),id);
@@ -278,4 +279,28 @@ test('a stale Undo request keeps a dismissed forward rejection hidden', async ()
   assert.equal(kept.dismissed, true);
   assert.deepEqual(kept.receipt, refused(stale.envelope));
   assert.equal(kept.error, 'The topic changed on another device.');
+});
+
+test('reading a legacy confirmed notice removes its stale error while preserving Undo', async t => {
+  const { rows } = journalEnvironment(t);
+  const request = envelope();
+  const receipt = committed(request);
+  const scope = JSON.stringify([binding.instanceId, binding.actor]);
+  const key = JSON.stringify([scope, request.operation_id]);
+  const at = Date.now();
+  rows.set(key, {
+    ...binding, format: 1, id: request.operation_id, key, scope, pending: 0,
+    workspaceId: 'w', topic: original, envelope: request, phase: 'committed',
+    at, committedAt: at, undo: null, receipt, error: 'Sign in with a passkey.',
+  });
+
+  const journal = await openTopicCloseJournal(binding);
+  t.after(() => journal.close());
+  const row = await journal.get(request.operation_id);
+  assert.equal(row.error, null);
+  assert.deepEqual(row.receipt, receipt);
+  assert.equal(row.committedAt, at);
+  const actions = new TopicCloseActions({ journal, binding });
+  assert.equal(actions.canUndo(row, at + 599_999), true);
+  assert.equal(rows.get(key).error, 'Sign in with a passkey.', 'reading requires no storage repair write');
 });
