@@ -2799,10 +2799,21 @@ function forgetClosedReplySources(state) {
 // Repaint existing affected folders without gathering, sorting or reconciling
 // the outer list. False asks the caller to use the ordinary arrangement owner.
 // Preflight every affected folder before making any presentation change.
-export function repaintStackReading(list, ids, messages) {
+export function repaintStackReading(list, ids, messages, { center = null } = {}) {
   const state = states.get(list), frame = readingFrames.get(list);
   if (!state || !frame || frame.only !== state.only || frame.mode !== readingMode(state)) return false;
   const index = drawnIndexes.get(state), affected = new Set();
+  let departing = null;
+  if (center) {
+    const previous = index.get(state.singleDossierRoot)?.stack, next = index.get(center)?.stack;
+    if (state.only || !previous || previous === next || next?.id !== center || next.sourceStack ||
+        state.below.has(center) || state.coordination.has(center) ||
+        state.stacks.some(stack => stack.id !== center && stack.dossier === center) ||
+        [state.apart, state.filled, state.waitingMembers].some(group =>
+          [...group].some(id => messages.get(id)?.stack_position?.root_id === center))) return false;
+    departing = state.sections.get(previous.id);
+    if (!departing?.hasAttribute('data-center-dossier')) return false;
+  }
   for (const id of ids) {
     const found = index.get(id);
     if (found) affected.add(found.stack);
@@ -2832,6 +2843,13 @@ export function repaintStackReading(list, ids, messages) {
   const active = list.contains(doc.activeElement) ? doc.activeElement : null, moved = [];
   const restoreFocus = keepArrangementFocus(doc, active);
   try {
+  if (center) {
+    state.singleDossierRoot = center;
+    departing.hidden = true;
+    departing.removeAttribute('data-center-dossier');
+    // The following full arrangement will capture the new presentation.
+    readingFrames.delete(list);
+  }
   for (const { before, stack, section, byId } of ready) {
     state.stacks[state.stacks.indexOf(before)] = stack;
     for (const item of [stack.head, ...stack.replies]) {
@@ -2841,6 +2859,7 @@ export function repaintStackReading(list, ids, messages) {
       else state.folded.delete(item.id);
     }
     paintStack(section, stack, byId, { state, messages, keep, unread, nameOf, colorOf, doc, moved });
+    if (center) section.hidden = false;
     const heads = stack.replies.length && !state.only;
     for (const [id, entry] of byId) {
       if (Object.hasOwn(entry.dataset, 'exchangePlaceholder')) continue;
