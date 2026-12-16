@@ -117,6 +117,10 @@ try {
         return;
       }
       await surface.hover();
+      if (!archive) {
+        await page.mouse.wheel(-91, 0);
+        return;
+      }
       await page.mouse.wheel(-45, 0);
       assert.match(await swipeBand.textContent(), /Dock/);
       if (archive) {
@@ -185,8 +189,29 @@ try {
       }
       await card(middle).waitFor();
     }
-    const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    const receipt = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
+    receipt.catch(() => {});
+    await page.evaluate(({ root, swiping }) => {
+      let start;
+      const tick = () => {
+        const section = document.querySelector(`#messages [data-center-dossier][data-dossier="${root}"]`);
+        if (section?.getClientRects().length) window.nextDossierMs = performance.now() - start;
+        else if (performance.now() - start < 3000) requestAnimationFrame(tick);
+      };
+      if (swiping) document.addEventListener('wheel', event => {
+        if (event.target.closest('#messages .reply-stack') && event.deltaX < 0) {
+          if (start === undefined) requestAnimationFrame(tick);
+          start = performance.now();
+        }
+      }, { capture: true });
+      else document.addEventListener('click', event => {
+        if (start === undefined && event.target.closest('[data-center-put-away]')) {
+          start = performance.now();
+          requestAnimationFrame(tick);
+        }
+      }, { capture: true });
+    }, { root: nextAtDepth.message_id, swiping: rich });
     const started = performance.now();
     if (rich) await swipeRight(section(ask.message_id).locator(`[data-id="${middle}"] .message-preview`).first());
     else await press(put());
@@ -194,6 +219,8 @@ try {
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
     await section(nextAtDepth.message_id).waitFor();
     const nextMs = performance.now() - started;
+    await page.waitForFunction(() => Number.isFinite(window.nextDossierMs));
+    const centerPaintMs = await page.evaluate(() => window.nextDossierMs);
     assert.equal(cleared.result.message_id, ask.message_id);
     assert.ok(cleared.result.cleared_new.through > 0);
     const anchor = await control({ method: 'agent_view', actor, name: 'topic_messages',
@@ -213,6 +240,7 @@ try {
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.kept-dossier-toast').count(), 0, 'put-away does not show a toast');
+    await page.screenshot({ path: join(out, `${key}-caught.png`), animations: 'disabled' });
     await page.keyboard.press('Meta+z');
     await section(nextAtDepth.message_id).waitFor();
     await press(put());
@@ -228,7 +256,7 @@ try {
     await section(ask.message_id).waitFor();
     await press(put());
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
-    await page.route('**/api/command', async route => {
+    await page.route(url => url.pathname === '/api/command', async route => {
       const envelope = route.request().postDataJSON();
       if (!late && envelope?.kind === 'stack.clear_new' && envelope.target.message_id === ask.message_id) {
         late = await post('Later than the loaded boundary', { reply_to: ask.message_id, read: false,
@@ -243,7 +271,7 @@ try {
     await section(ask.message_id).waitFor();
     assert.equal(await reply.inputValue(), 'A draft that stays with the first dossier.');
     await page.screenshot({ path: join(out, `${key}-reply.png`), animations: 'disabled' });
-    const lateClear = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    const lateClear = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
     await press(put());
     const lateCleared = await lateClear;
@@ -258,7 +286,7 @@ try {
       if (!await ordinary.count()) await exposeDock(off);
       await press(ordinary);
       await section(seen.message_id).waitFor();
-      const retired = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      const retired = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
         response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
       retired.catch(() => {});
       try {
@@ -270,7 +298,8 @@ try {
         const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Archived' });
         const undo = notice.getByRole('button', { name: 'Undo' });
         await undo.waitFor();
-        const restore = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        await page.screenshot({ path: join(out, `${key}-archive.png`), animations: 'disabled' });
+        const restore = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
           response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
         restore.catch(() => {});
         await page.keyboard.up('Meta');
@@ -281,7 +310,7 @@ try {
     await press(page.locator('#inline-kind-message'));
     const dossierTitle = 'A separate dossier opened after publication';
     await page.locator('#inline-writing-body').fill(dossierTitle);
-    const published = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    const published = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'message.send').then(response => response.json());
     published.catch(() => {});
     await press(page.locator('#inline-send'));
@@ -295,12 +324,13 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.deepEqual(errors, []);
-    results.push({ key, nextMs, cleared: cleared.result.cleared_new });
+    results.push({ key, nextMs, centerPaintMs, cleared: cleared.result.cleared_new, longDossier: rich });
     await context.close();
   }
-  await writeFile(join(out, 'report.json'), JSON.stringify({ engine, browser: browser.version(), results }, null, 2));
 } finally {
+  const version = browser?.version();
   await browser?.close();
   fixture.stdin.end();
   await exit;
+  await writeFile(join(out, 'report.json'), JSON.stringify({ engine, browser: version, results }, null, 2));
 }
