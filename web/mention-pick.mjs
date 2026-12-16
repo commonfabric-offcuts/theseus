@@ -3,12 +3,8 @@ import { broadcastName, broadcasts, leadingNames } from './at-names.mjs';
 import { markSeatEnded } from './people.mjs';
 import { appendOutside } from './outside-agent.mjs';
 
-export function markMentionSeat(row, ended, scope = row) {
-  const hoverHints = !scope.closest?.('.for-you-reply');
-  markSeatEnded(row, ended, '', hoverHints);
-  if (!hoverHints && row.title === 'seat ended') row.removeAttribute('title');
-  if (!hoverHints && ended) row.setAttribute('aria-description', 'Seat ended');
-  else if (row.getAttribute('aria-description') === 'Seat ended') row.removeAttribute('aria-description');
+export function markMentionSeat(row, ended) {
+  markSeatEnded(row, ended);
 }
 
 // Completion changes only writing. Core still owns leading-@ addressing.
@@ -119,7 +115,7 @@ export class MentionPick {
       row.dataset.label = label;
       paintActorChoice(row, person.id, `@${label}${detail && detail !== token ? ' · ' + detail : ''}`);
       appendOutside(row, person);
-      markMentionSeat(row, person.seat_ended, this.field);
+      markMentionSeat(row, person.seat_ended);
       row.onclick = () => this.pick(row); return row;
     });
     this.list.replaceChildren(...rows); this.list.hidden = false;

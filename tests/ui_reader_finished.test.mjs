@@ -148,7 +148,7 @@ test('the page: + holds Add image, the note and Quote, the message keeps no row 
   const under = reader.slice(reader.indexOf('<footer class="source-actions">'), reader.indexOf('</footer>'));
   for (const id of ['mark-unread', 'start-from-message', 'add-to-pipeline'])
     assert.match(under, new RegExp(`<button id="${id}" class="menu-source"[^>]*hidden>`), `${id} is the ⋯'s, never a box under the message`);
-  assert.match(reader, /<button id="quote-selection"[^>]*class="quote-pill" title="Shift-click extends the lit passage · Return inserts it as a quote" hidden>/);
+  assert.match(reader, /<button id="quote-selection"[^>]*class="quote-pill" hidden>/);
   assert.match(reader, /<button id="reader-parent"[^>]*aria-label="Back to the topic"[^>]*>←<\/button>/, 'the back button is its arrow, named for a screen reader');
   assert.match(reader, /<div id="reader-stepping"><button id="next-message"[^>]*aria-label="Previous message \(above\)"[^>]*>↑<\/button><button id="previous-message"[^>]*aria-label="Next message \(below\)"[^>]*>↓<\/button><\/div>/,
     'up (newer) comes first, then down (older)');

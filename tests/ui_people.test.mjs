@@ -392,7 +392,7 @@ test('only a reader who may change the people gets remove buttons and "+ Add", a
   assert.deepEqual([chips(host), removable(host), opener(host), row(host).hidden], [['fable', 'tony'], [], undefined, true]);
   panel.paint(people(['fable', 'tony']), true);
   assert.deepEqual(removable(host), ['Remove fable']);
-  assert.deepEqual([opener(host).title, opener(host).attributes['aria-expanded'], row(host).hidden], ['Add to team', 'false', true],
+  assert.deepEqual([opener(host).getAttribute('aria-label'), opener(host).attributes['aria-expanded'], row(host).hidden], ['Add to team', 'false', true],
     'the people who can be added wait behind "+ Add"');
   assert.equal(host.find(node => node.tag === 'button' && node.textContent === 'Add'), undefined, 'there is no Add button');
   opener(host).onclick();
@@ -412,7 +412,7 @@ test('"+ Add" offers the people not yet in as names tapped once, narrowed by the
   opener(host).onclick();
   assert.equal(opened.length, 1, 'opening reads who can be added');
   assert.deepEqual(offered(host), ['Fable', 'AIM Core'], 'everyone not here, each once');
-  assert.deepEqual([offer(host, 'fable').attributes['aria-pressed'], offer(host, 'fable').title], ['false', 'Fable']);
+  assert.deepEqual([offer(host, 'fable').attributes['aria-pressed'], offer(host, 'fable').textContent], ['false', 'Fable']);
   field(host).value = 'core'; field(host).oninput();
   assert.deepEqual(offered(host), ['AIM Core'], 'the filter matches a name as well as an id');
   field(host).value = ' @AIM-core'; field(host).oninput();
@@ -459,7 +459,7 @@ test('a repaint that offers the same names keeps their buttons, so a tap across 
   assert.deepEqual([offer(host, 'fable'), offered(host)], [pressed, ['fable', 'ally', 'aim-core']], 'a name still offered keeps its button');
   candidates = [{ id: 'aim-core' }, { id: 'fable', name: 'Fable' }];
   panel.paint();
-  assert.deepEqual([offer(host, 'fable'), pressed.title, offered(host)], [pressed, 'Fable', ['aim-core', 'Fable']],
+  assert.deepEqual([offer(host, 'fable'), pressed.textContent, offered(host)], [pressed, 'Fable', ['aim-core', 'Fable']],
     'in its new place, with its new name, and whoever is no longer offered is gone');
   field(host).value = 'nobody'; field(host).oninput();
   assert.deepEqual([offered(host), row(host).find(node => node.className === 'muted')?.textContent], [[], 'No one by that name yet. Return adds it as typed.']);
@@ -767,7 +767,7 @@ test('a recipient outside the topic is marked, with an offer to add them only fo
   markReach(offered, 'stranger', name => ({ reachable: false, add: () => { added.push(name); return new Promise(resolve => { finishes.push(resolve); }); } }));
   assert.equal(offered.className, 'chip unreachable');
   assert.equal(offered.find(node => node.className === 'reach').textContent, ' · not in this topic');
-  assert.equal(offered.title, 'A message to stranger is refused until they are in this topic.', 'a manager is not sent to someone else');
+  assert.equal(offered.getAttribute('aria-description'), 'A message to stranger is refused until they are in this topic.', 'a manager is not sent to someone else');
   const button = offered.find(node => node.tag === 'button');
   assert.match(button.textContent, /Add to topic \(gets all its messages\)/);
   const clicked = button.onclick();
@@ -802,12 +802,12 @@ test('a recipient outside the topic is marked, with an offer to add them only fo
   assert.equal(off.className, 'chip unreachable');
   assert.equal(off.find(node => node.className === 'reach').textContent, ' · switched off');
   assert.equal(off.find(node => node.tag === 'button'), undefined, 'no one is offered an add that would not let them receive');
-  assert.match(off.title, /ghost is switched off/);
+  assert.match(off.getAttribute('aria-description'), /ghost is switched off/);
 
   const refused = chip('stranger');
   markReach(refused, 'stranger', () => ({ reachable: false, add: null }));
   assert.equal(refused.find(node => node.tag === 'button'), undefined);
-  assert.equal(refused.title, "A message to stranger is refused until they are in this topic.");
+  assert.equal(refused.getAttribute('aria-description'), "A message to stranger is refused until they are in this topic.");
 });
 
 // With no Refresh button, a change whose answer never came reads who is here
@@ -849,7 +849,7 @@ test('item 643 the topic Team closes by Done, Escape and an outside click, prese
   };
   panel.opener.onclick();
   assert.equal(panel.openerWord?.textContent, 'Done');
-  assert.equal(panel.opener.title, 'Done');
+  assert.equal(panel.opener.getAttribute('aria-label') ?? panel.opener.textContent, 'Done');
   panel.input.value = 'fab';
   press(panel.input); assert.equal(panel.row.hidden, false);
   press(panel.choices); assert.equal(panel.row.hidden, false);
@@ -871,7 +871,7 @@ test('item 643 the topic Team closes by Done, Escape and an outside click, prese
   panel.opener.onclick(); panel.paint(people(['tony']), false);
   assert.equal(panel.row.hidden, true); assert.equal(panel.openerWord.textContent, '+ Add');
   panel.paint(people(['tony']), true);
-  assert.equal(panel.opener.title, 'Add to topic');
+  assert.equal(panel.opener.getAttribute('aria-label') ?? panel.opener.textContent, 'Add to topic');
   assert.equal(panel.opener.getAttribute('aria-expanded'), 'false');
   assert.deepEqual(sent, [], 'neither closing nor losing permission submits the filter');
 });

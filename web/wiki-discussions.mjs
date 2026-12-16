@@ -148,7 +148,6 @@ export class WikiDiscussions {
     const words = count ? '💬 ' + count : '💬';
     const total = `${(count ?? 0).toLocaleString()} ${count === 1 ? 'message' : 'messages'}`;
     let name = 'Discuss ' + label;
-    const title = count ? total : 'Start a discussion';
     // Replacing unchanged text can drop a held press in WebKit.
     if (unread > 0) {
       let mark = button.querySelector('.discussion-unread');
@@ -161,7 +160,6 @@ export class WikiDiscussions {
     } else if (button.textContent !== words) button.textContent = words;
     button.toggleAttribute('data-quiet', !count && !unread);
     if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name);
-    if (button.title !== title) button.title = title;
   }
 
   get unprotected() { return Boolean(this.active?.writer?.registry.hasUnprotectedWriting); }

@@ -73,7 +73,7 @@ import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavi
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
-import { LightPeek, paintAlsoWaiting, paintStanding, paintStandingFailed } from './outcome-light.mjs';
+import { paintAlsoWaiting, paintStanding, paintStandingFailed } from './outcome-light.mjs';
 import { keptToRead } from './outcome-light-words.mjs';
 import { paintKeptLine, sendEnd } from './outcome-end.mjs';
 import { OutcomeReferences } from './outcome-references.mjs';
@@ -314,7 +314,7 @@ const reviewState = editor => {
   return { hidden: !recovery, text: 'Check recovery', title: recovery ? 'Check saved writing and connection recovery' : '' };
 };
 const paintVersionButton = (button, editor) => {
-  const state = reviewState(editor); button.hidden = state.hidden; button.textContent = state.text; button.title = state.title;
+  const state = reviewState(editor); button.hidden = state.hidden; button.textContent = state.text;
 };
 function closeReview() {
   ++reviewSerial; comparison = null; redrawPendingReview = null; review.close();
@@ -1233,7 +1233,6 @@ function reviewControl(host, entry, owner = null) {
   const replies = `${entry.count} ${entry.count === 1 ? 'reply' : 'replies'}`;
   control.setAttribute('aria-label', entry.kept ? `${replies} set aside, words kept. Open` : `${replies} may not have sent. Review`);
   control.classList.toggle('kept', Boolean(entry.kept));
-  if (entry.kept) control.title = 'Replies you set aside, their words kept here to copy, or Undo'; else control.removeAttribute('title');
 }
 // The replies in doubt of the writing registered under this key, read again
 // from the registry at each draw and each act.
@@ -1255,8 +1254,8 @@ async function showPending(key, opener, registry, owner = null) {
   };
   // An act that changes whether a reply is set aside, then the writing and the list drawn again, whatever it answered.
   const settle = async (id, aside) => { try { await registry.setAside(writing(), id, aside); } finally { redrawWriting(writing()); draw(); } };
-  const asideButton = (label, name, tip, action) => {
-    const control = button(label, action); control.setAttribute('aria-label', name); control.title = tip; control.classList.add('aside-act'); return control;
+  const asideButton = (label, name, action) => {
+    const control = button(label, action); control.setAttribute('aria-label', name); control.classList.add('aside-act'); return control;
   };
   // A reply set aside, as Core lists it (registry.asidesOf), says its words went
   // back into the writing, or shows them, its images opened in place and its
@@ -1272,9 +1271,9 @@ async function showPending(key, opener, registry, owner = null) {
         card.append(node('p', 'Included in this reply · ' + imageSummary(editor, aside.attachments), 'muted'));
         for (const attachment of aside.attachments) card.append(attachmentControl(attachment, undefined, current, failure => reviewStatus(failure ? failure.message ?? String(failure) : '')));
       }
-      if (aside.body) card.append(asideButton('Copy', 'Copy this reply\'s words', 'Copy its words', async () => { await navigator.clipboard.writeText(aside.body); reviewStatus('Copied.'); }));
+      if (aside.body) card.append(asideButton('Copy', 'Copy this reply\'s words', async () => { await navigator.clipboard.writeText(aside.body); reviewStatus('Copied.'); }));
     }
-    card.append(asideButton('Undo', 'Undo set aside: this reply may not have sent', 'Put it back with the replies that may not have sent', () => settle(aside.id, false)));
+    card.append(asideButton('Undo', 'Undo set aside: this reply may not have sent', () => settle(aside.id, false)));
     return card;
   };
   const makeCard = (item, editor, local, statusKey) => {
@@ -5685,7 +5684,6 @@ function participantName(person, label = actorName(person)) {
     participantNames.set(person.actor_id, name);
   }
   if (name.textContent !== label) name.textContent = label;
-  name.title = person.seat_ended ? 'seat ended' : `Change ${label}'s color`;
   name.className = 'pill-name';
   return name;
 }
@@ -5722,16 +5720,7 @@ function topicTeamName(person, label, visiting) {
   if (name.textContent !== label) name.textContent = label;
   const addresses = () => mayAddress && !topicAgents;
   const agentsHeader = () => onHeader && topicAgents && !person.seat_ended;
-  const opensAgent = () => agentsHeader() && (topicAgents.page?.answer
-    ? topicAgents.page.answer.items.some(member => member.actor_id === id) : onTeam);
-  name.actionTip = () => {
-    if (!outcomeMembers) return '';
-    if (addresses()) return `${agent ? 'Ask' : 'Tell'} ${label}`;
-    if (agent) return opensAgent() ? `Open ${label}'s page` : `Open ${label} in Agents`;
-    return onTeam ? '' : `Change ${label}'s color`;
-  };
   name.refreshAction = () => {
-    name.title = person.seat_ended ? 'seat ended' : name.actionTip();
     if (agent && onTeam) paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
     else if (!agent && !onTeam && !addresses()) name.setAttribute('aria-haspopup', 'dialog');
     else name.removeAttribute('aria-haspopup');
@@ -5896,7 +5885,6 @@ function paintTopicAgentAttention(name, counts) {
       words.push(`${count} for you`);
       const split = waitWords(wait.wait_counts);
       if (split) words.push(split);
-      badge.title = tip;
       badge.setAttribute('aria-label', `${tip} (${count} waiting)`);
     } else {
       delete name.dataset.agentWaiting;
@@ -5905,7 +5893,6 @@ function paintTopicAgentAttention(name, counts) {
   }
   const visiting = name.hasAttribute('data-visiting') && wait?.count > 0;
   const visitorTip = visiting ? `${name.textContent} isn't in this topic · ${wait.count} waiting on you here` : '';
-  if (name.title !== 'seat ended') name.title = [name.actionTip(), ...(visitorTip ? [visitorTip] : words)].join(' · ');
   if (visitorTip) name.setAttribute('aria-label', visitorTip);
   else if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
   else name.removeAttribute('aria-label');
@@ -6304,7 +6291,7 @@ function paintReaderStar() {
   // release, and a repaint held for a press runs at that release (press-hold.mjs).
   if (button.textContent !== glyph) button.textContent = glyph;
   button.setAttribute('aria-pressed', String(starred));
-  button.setAttribute('aria-label', words); button.title = words;
+  button.setAttribute('aria-label', words);
 }
 function starFromReader() {
   const item = readerFeedItem();
@@ -6328,7 +6315,7 @@ function paintReaderAside() {
   const count = button.querySelector('.aside-count'), shown = String(offer.count);
   if (count.textContent !== shown) count.textContent = shown;
   button.setAttribute('aria-pressed', String(offer.below));
-  button.setAttribute('aria-label', words); button.title = words;
+  button.setAttribute('aria-label', words);
 }
 // The loaded feed owns its titles. An unloaded Reader source has one scoped
 // lookup, refreshed with acts and neighbors, never a second feed/history cache.
@@ -12639,17 +12626,16 @@ async function openDestination(target, title, from = null, writtenQuery = false,
 // and for one the shell refused once it had read the build (in-place-navigation.mjs, decide).
 function stayedWhy(error, said = () => error) {
   const notice = $('topic-navigation-status');
-  showLine(notice, said(false));
+  showLine(notice, said());
   // The open Reader or New message sheet covers the topic line.
   const near = $('reader').open ? 'reader-notice' : $('new-message-sheet').open ? 'inline-notice' : null;
   if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
 }
 function updatedNotice(reload) {
   if (releaseToasts) return releaseToasts.offerReload(reload, shell.confirmedBuild);
-  stayedWhy(null, (hoverHint = true) => {
+  stayedWhy(null, () => {
     const again = node('button', 'Reload'); again.type = 'button'; again.className = 'updated-reload';
     again.setAttribute('aria-label', 'Reload Theseus');
-    if (hoverHint) again.title = 'Reload Theseus';
     again.onclick = reload; return ['Theseus updated.', again];
   });
 }
@@ -12697,10 +12683,9 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
     return answer;
   };
   // What a row's light is made of, read when its peek opens (item 86).
-  const peek=homeRows?new LightPeek({host:$('light-tip'),read:async id=>checkedView(await api.view('outcome_light',{workspace_id:id},{readClass:'foreground'}),bootstrap.instance_id)}):null;
   outcomeRail=new OutcomeRail({instanceId:bootstrap.instance_id,current,host:$('workspaces'),more:$('more-workspaces'),
     retry:$('retry-workspaces'),message:$('outcomes-status'),empty:$('outcomes-empty'),read,open:openDestination,
-    denied:error=>readFailure(error).kind==='forbidden',pageMax:pageMax(),peek,painted,hoverHints:homeRows,
+    denied:error=>readFailure(error).kind==='forbidden',pageMax:pageMax(),painted,
     navigationCurrent:()=>{const serial=landingSerial;return()=>!retired&&landingSerial===serial;},
     readUnread:homeRows?async (item,current)=>{
       const view=(name,args)=>api.view(name,args,{readClass:'foreground',whileBusy:current})
@@ -12778,7 +12763,6 @@ async function initializeOutcomePage(route) {
     if (topicPencil) $('new-topic').replaceChildren(topicPencil);
     $('new-topic').classList.add('notebook-create');
     $('new-topic').setAttribute('aria-label', 'New topic');
-    $('new-topic').title = 'New topic';
     topicCards.paint(null);
     // Archived, completed or brought back (item 404): the page reads again, and once it is archived or completed the keys
     // go to Bring back on "Where it stands" (back, the target card gives them to the word that ended it).

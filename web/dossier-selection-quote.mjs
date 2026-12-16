@@ -20,7 +20,6 @@ export class DossierSelectionQuote {
     this.pill = template.cloneNode(true);
     this.pill.id = surface?.pillId ?? 'dossier-quote-selection';
     this.pill.classList.add('dossier-quote-pill');
-    this.pill.title = 'Quote selected text';
     this.pill.disabled = false;
     this.pill.hidden = true;
     this.doc.body.append(this.pill);

@@ -82,8 +82,7 @@ class NotebookWindow {
     this.add.setAttribute('aria-label', 'New card (Return)');
     this.add.onclick = () => this.page?.start();
     this.dock = node(doc, 'button', 'floating-window-action notebook-window-dock');
-    this.dock.title = 'Dock beside the feed';
-    this.dock.setAttribute('aria-label', this.dock.title);
+    this.dock.setAttribute('aria-label', 'Dock beside the feed');
     this.dock.append(glyph('layout', doc));
     this.dock.addEventListener('mousedown', event => event.preventDefault());
     this.dock.onclick = () => owner.dock?.(this);
@@ -169,7 +168,6 @@ class NotebookWindow {
     const title = scope?.kind === 'topic' && scope.id !== this.owner.currentTopic() && room?.topicId === scope.id
       ? room.title : null;
     this.topicLabel.textContent = title ? ' · in ' + title : '';
-    this.topicLabel.title = title ?? '';
     this.topicLabel.hidden = !title;
   }
 

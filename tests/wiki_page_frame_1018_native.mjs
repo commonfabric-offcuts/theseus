@@ -647,7 +647,7 @@ try {
     assert.equal(posted.status, 'committed', JSON.stringify(posted));
   }
   for (const { row, before } of keptRows) {
-    await row.locator('.wiki-discussion-button[title="1 message"]').waitFor();
+    await row.locator('.wiki-discussion-button').filter({ hasText: '1' }).waitFor();
     assert.equal(await row.evaluate((element, original) => element === original, before), true);
   }
   const finalRef = keptRows.at(-1).ref;
