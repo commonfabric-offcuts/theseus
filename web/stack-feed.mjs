@@ -29,7 +29,7 @@ import { dismissMenuIn } from './message-menu.mjs';
 import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
-import { keyAction, writing } from './pane-keys.mjs';
+import { keyAction, pageItself, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
 import { dossierPreview } from './message-preview.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -43,6 +43,7 @@ import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-panel.mjs';
 import { feedDossierSwipe } from './feed-dossier-swipe.mjs';
+import { oneDossierSwipe } from './one-dossier-swipe.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 
 // The line a card is pressed by and read from: its title bar on a dossier's
@@ -270,6 +271,7 @@ export class StackFeed {
     // sideways scrolls it instead. Native selection handles keep their drag.
     this.cancelSwipe = touchSwipe(list, target => {
       if (scrollsSideways(target, list)) return null;
+      if (this.singleDossierWorkflow?.view.enabled) return this.singleDossierSwipe(target);
       const gesture = this.gestureTarget(target);
       const title = target?.closest?.('.stack-head');
       if (title) {
@@ -476,6 +478,7 @@ export class StackFeed {
       },
       canKeepDossier: stack => this.canKeepDossier(stack),
       keepDossier: stack => this.keepDossier(stack),
+      putDossierAway: stack => this.putDossierAway(stack.dossier),
       // The shelf drawn or not decides whether the feed's Archived (N) and Earlier messages show (shownView's shelved).
       // The shelf taking over Archived (N) closes it, so it comes back closed should the shelf go (this arrange then
       // hides what sits below More, as shownView is read after this).
@@ -855,6 +858,8 @@ export class StackFeed {
   // the reader does next, and what it says lands on the page it left
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
+    this.singleDossierWorkflow?.dispose();
+    if (this.dossierKeysFromPage) this.doc.removeEventListener('keydown', this.dossierKeysFromPage);
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
     for (const dismiss of this.dossierNotices?.values() ?? []) dismiss();
     this.cancelArchiveFlights();
@@ -2165,10 +2170,12 @@ export class StackFeed {
     return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
-  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle } = {}) {
+  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
+    const view = this.singleDossierWorkflow?.view;
+    const archivingCenter = below && !position.below && !keep && !done && view?.enabled && view.root === root;
     const kept = below && (keep || this.keepArchivedStarred && this.state.starred.has(root));
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
@@ -2211,6 +2218,13 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
+      if (archivingCenter && view.enabled) {
+        return this.setAside(stack, position.through !== null, {
+          undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
+          keep: position.aside_keep === true, focus: false, at, undoRevision: asideRevision,
+          committed: this.reopenArchivedDossier(root, position.through),
+        });
+      }
       if (!done && !report && !landInRail) return this.setAside(stack, position.through !== null, {
         undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
         keep: position.aside_keep === true, at, undoRevision: asideRevision,
@@ -2282,7 +2296,8 @@ export class StackFeed {
           const archived = current && latest.below && !latest.aside_keep &&
             (!this.keepArchivedStarred || !latest.starred?.length);
           if (below && (done ? matchesDone(latest, doneMark) || unconfirmed
-                           : archived || unconfirmed && !kept)) {
+                           : archived || noticeWhenKept && current && latest.below ||
+                             unconfirmed && (!kept || noticeWhenKept))) {
             dismiss = this.showDossierUndo(`${done ? 'Marked done' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
           } else if (!below) {
             this.dossierNotices?.get(root)?.();
@@ -2292,7 +2307,8 @@ export class StackFeed {
         committed?.(result);
       };
     }
-    if (undo || moveFocus || landInRail || dock) callbacks.refused = () => {
+    if (undo || moveFocus || landInRail || dock || refused) callbacks.refused = error => {
+      refused?.(error);
       undo?.discard();
       const restoreFocus = !landInRail || railArrival?.refused();
       if (phoneSwipe) finishSwipe();
@@ -2417,8 +2433,77 @@ export class StackFeed {
     }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
+  installOneDossierWorkflow(workflow, reopenArchivedDossier) {
+    this.singleDossierWorkflow = workflow;
+    this.reopenArchivedDossier = reopenArchivedDossier;
+    const { doc } = this;
+    this.dossierKeysFromPage = event => {
+      const at = doc.activeElement;
+      if (!workflow.view.enabled || doc.querySelector('dialog[open]') ||
+          !(pageItself(at, doc) || at?.matches('.pinned-dock-button'))) return;
+      const action = keyAction(event);
+      if (action === 'undo' && this.undos.length) {
+        event.preventDefault();
+        this.undo();
+      } else if (action === 'open' && workflow.view.root) {
+        event.preventDefault();
+        if (!event.repeat) this.putDossierAway(workflow.view.root);
+      }
+    };
+    doc.addEventListener('keydown', this.dossierKeysFromPage);
+  }
+
+  putDossierAway(root) {
+    const workflow = this.singleDossierWorkflow;
+    if (workflow?.view.enabled && workflow.view.root === root) {
+      const section = workflow.view.section();
+      void workflow.putAway({ departure: section && this.departSingleDossier(section) });
+    }
+  }
+
+  singleDossierSwipe(target, desktop = false) {
+    const workflow = this.singleDossierWorkflow;
+    const view = workflow.view, root = view.root, section = view.section();
+    if (!section?.contains(target) || workflow.pending || writing(this.doc.activeElement) ||
+        this.doc.getSelection()?.isCollapsed === false) return null;
+    if (target.closest('input,textarea,select,[contenteditable]')) return null;
+    const current = () => !this.gone && view.enabled && view.root === root && view.section() === section &&
+      section.isConnected && !writing(this.doc.activeElement);
+    return oneDossierSwipe(section, {
+      current, desktop,
+      capture: node => this.departSingleDossier(node),
+      putAway: options => { void workflow.putAway(options); },
+    });
+  }
+
+  departSingleDossier(section) {
+    const departure = this.archiveShelf()?.departing(section, { dock: true, viewport: true });
+    if (departure) {
+      const content = departure.content ?? departure.ghost;
+      delete content.dataset.oneDossierSwipe;
+      content.style.removeProperty('--one-dossier-swipe-x');
+    }
+    return departure;
+  }
+
+  archiveSingleDossier(root) {
+    const stack = this.stackFor(root);
+    if (!stack) return Promise.resolve(false);
+    return new Promise((resolve, reject) => {
+      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, committed: () => resolve(true), refused: reject }))
+        resolve(false);
+    });
+  }
+
   // A wheel gesture can fold the feed card where it began.
   wheeled(event) {
+    if (this.singleDossierWorkflow?.view.enabled) {
+      // In the center the gesture commits at its threshold. Wheel momentum
+      // remains consumed by wheelSwipe after the next dossier replaces it.
+      wheelSwipe(this.list, event, target => scrollsSideways(target, this.list) ? null : this.singleDossierSwipe(target, true),
+        across => across < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true });
+      return;
+    }
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;
       const gesture = this.gestureTarget(target);
@@ -2461,6 +2546,20 @@ export class StackFeed {
     const done = action === 'open-all';
     if ((!trash && !extend && !done && !FEED_ACTIONS.includes(action)) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     if (!at || !this.list.contains(at)) return;
+    const workflow = this.singleDossierWorkflow;
+    if (workflow?.view.enabled) {
+      if (action === 'undo' && this.undos.length) {
+        event.preventDefault();
+        this.undo();
+        return;
+      }
+      const section = workflow.view.section();
+      if (action === 'open' && section?.contains(at)) {
+        event.preventDefault();
+        if (!event.repeat) this.putDossierAway(workflow.view.root);
+        return;
+      }
+    }
     if (extend) {
       const section = at.closest('.reply-stack');
       if (event.target !== at || section?.parentElement !== this.list ||
