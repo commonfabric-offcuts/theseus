@@ -44,6 +44,7 @@ import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-panel.mjs';
 import { feedDossierSwipe } from './feed-dossier-swipe.mjs';
 import { oneDossierSwipe } from './one-dossier-swipe.mjs';
+import { afterPaint } from './after-paint.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 
 // The line a card is pressed by and read from: its title bar on a dossier's
@@ -435,11 +436,14 @@ export class StackFeed {
     const previousStacks = this.state.stacks;
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     const preview = this.singleDossierWorkflow?.pendingPreview;
-    if (preview && preview === this.singleDossierRoot) {
-      const former = this.list.querySelector(':scope > .reply-stack[data-center-dossier]');
-      // The gesture has already captured the reading place and the flight.
-      // Repaint the departing rows while they are out of layout.
-      if (former && former.dataset.dossier !== preview) former.removeAttribute('data-center-dossier');
+    if (preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries &&
+        repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview })) {
+      // Paint the resident destination with the existing reading frame.
+      // Restore the full feed projection after it has been shown.
+      afterPaint(this.doc.defaultView, () => () => {
+        if (!this.gone && this.list.isConnected && this.singleDossierRoot === preview) this.arrange();
+      });
+      return;
     }
     this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
       arrange: () => this.arrange(),
