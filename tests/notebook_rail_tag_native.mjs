@@ -69,7 +69,7 @@ try {
       await row.locator('.rail-notebook-tag-more').waitFor();
       assert.equal(await row.locator('.rail-notebook-tag-more').textContent(), '+1');
       assert.deepEqual(await row.locator('.rail-notebook-tag').allTextContents(), ['Fieldwork', 'Reference']);
-      assert.equal(await row.locator('.rail-notebook-tags').getAttribute('title'), 'Fieldwork, Reference, Weekend');
+      assert.equal(await row.locator('.rail-notebook-tags').getAttribute('title'), null);
       await page.waitForFunction(id => document.activeElement?.dataset.pageId === id, item);
       await page.screenshot({ path: join(output, label + '-notebook-tags.png'), animations: 'disabled' });
       await page.keyboard.press('Alt+t');

@@ -86,7 +86,7 @@ try {
       await openRail();
       await badge(roots.pointer.root).waitFor();
       assert.deepEqual(run.lookups, [], 'the rail loaded without resolving any unread targets');
-      assert.equal(await badge(roots.pointer.root).getAttribute('title'), 'Show the oldest unread message');
+      assert.equal(await badge(roots.pointer.root).getAttribute('title'), null);
       if (!phone) await badge(roots.pointer.root).hover();
       await page.screenshot({ path: join(out, label + '-unread-badge.png'), animations: 'disabled' });
       await press(badge(roots.pointer.root));

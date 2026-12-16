@@ -357,8 +357,8 @@ export class FolderSelection {
     this.clearButton.disabled = blocked;
     this.create.disabled = this.move.disabled = blocked || Boolean(this.picking);
     this.alias.disabled = this.move.disabled || this.folderIds.size > 0 || !this.surface && !this.outcome?.folders.rows.size;
-    if (this.folderIds.size) this.alias.title = aliasesForTopics;
-    else this.alias.removeAttribute('title');
+    if (this.folderIds.size) this.alias.setAttribute('aria-description', aliasesForTopics);
+    else this.alias.removeAttribute('aria-description');
     this.retry.hidden = !this.pending || this.busy;
   }
 

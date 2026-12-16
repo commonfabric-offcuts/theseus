@@ -247,6 +247,14 @@ test('902 disclosure opens and folds two actual topic lists without navigation o
   assert.ok(f.reads.some(([name, args]) => name === 'workspace_topics' && args.workspace_id === 'w2'));
 });
 
+test('a folded outcome keeps its creation buttons out of the Tab order', async t => {
+  const f = await fixture(t);
+  const outcome = f.outcome('w2');
+  assert.equal(outcome.disclosure.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual([outcome.newFolder.tabIndex, outcome.newTopic.tabIndex], [-1, -1]);
+  assert.equal(outcome.newTopic.getAttribute('aria-label'), 'New topic in Outcome w2');
+});
+
 test('902 disclosure is a separate ordinary Tab button before the name with current expanded and controlled-list attributes', async t => {
   const f = await fixture(t), outcome = f.outcome('w2'), button = outcome.disclosure;
   assert.ok(button, 'disclosure exists');

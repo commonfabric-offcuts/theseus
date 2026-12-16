@@ -744,6 +744,19 @@ Pass `ids` to look up only the listed actor IDs, up to the recipient limit.
 Retain an opening's publish request before sending it; on uncertainty look up
 that operation, and resend the identical request only.
 
+## Hosted seat runtime
+
+`seat-runtime OUTCOME SEAT_REQUEST [--model MODEL] [--effort LEVEL] [--operation ID]`
+changes a ready hosted seat's settings for future turns. Supply either or both
+settings. Use `seat-status OUTCOME` to find the seat request on its origin team.
+The CLI reads its revision and sends `workspace.hosted_seat_runtime_set`. Use
+the same operation ID and options to repeat an interrupted write.
+
+The outcome's human owner may change these settings. An enabled agent may do
+so when that person is the agent's recorded owner, the agent holds Operate,
+and it is on the seat's origin team. A hosted operator must have a ready,
+active seat of its own.
+
 ## The pipeline
 
 An outcome's pipeline ([pipeline.md](pipeline.md)) has its own verbs. Times

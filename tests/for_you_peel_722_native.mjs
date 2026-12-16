@@ -85,14 +85,16 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
       const cornerBox = btn.closest('.for-you-list-row').querySelector('.for-you-check-corner').getBoundingClientRect();
       return {
         text: btn.textContent,
-        title: btn.title,
+        title: btn.getAttribute('title'),
+        description: btn.getAttribute('aria-description'),
         aria: btn.getAttribute('aria-label'),
         inside: box.width > 0 && box.left >= panelBox.left && box.right <= panelBox.right && cornerBox.right <= panelBox.right + 1,
       };
     });
     assert.deepEqual(popMeta, {
       text: '⧉',
-      title: 'Pop out (drag the header too)',
+      title: null,
+      description: 'You can also drag the header',
       aria: 'Pop out message',
       inside: true,
     });
