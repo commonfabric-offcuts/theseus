@@ -33,6 +33,144 @@ try {
     const act = (message_id, kind, args, topic = topic_id) => commit({
       topic_id: topic, method: 'stack_act', sender: actor, message_id, kind, args,
     });
+    // A closed row uses the saved Dock rank. The feed never draws it until
+    // it is reopened by the one fenced Bring back command.
+    const closedTopic = topic_id + '-closed';
+    const [closedOpening] = await control({ method: 'navigation_topics', topics: [{ id: closedTopic, title: 'Closed neighbor' }] });
+    const bottom = (await post('Bottom dossier', true, closedTopic)).message_id;
+    const quiet = await post('Closed dossier', false, closedTopic);
+    const top = (await post('Top dossier', false, closedTopic)).message_id;
+    await act(quiet.message_id, 'stack.aside', { through: quiet.seq, keep: true }, closedTopic);
+    await page.goto(origin + '/?topic=' + closedTopic);
+    await page.locator('body[data-ready=true]').waitFor();
+    if (phone) await page.locator('#things-open').tap();
+    const dock = page.locator('#things .open-dossiers-list');
+    const dockRow = id => dock.locator('button[data-open-dossier="' + id + '"]');
+    const dockAt = (id, at) => dockRow(id).and(dock.locator('[aria-posinset="' + at + '"]')).waitFor();
+    await dockAt(top, 1);
+    await dockRow(quiet.message_id).and(dock.locator('[data-kept]')).waitFor();
+    const feedRow = id => page.locator('#messages > .reply-stack[data-stack="' + id + '"]');
+    assert.equal(await feedRow(quiet.message_id).count(), 0);
+    const command = (request, kind, id) => new URL(request.url()).pathname === '/api/command' &&
+      request.postDataJSON()?.kind === kind && request.postDataJSON().target.message_id === id;
+    const receipt = (kind, id) => {
+      const answer = page.waitForResponse(res => command(res.request(), kind, id)).then(async res =>
+        ({ sent: res.request().postDataJSON(), result: await res.json() }));
+      answer.catch(() => {});
+      return answer;
+    };
+    // The Dock can redraw from the live event before the move's position read
+    // finishes. Wait for its completion announcement before the next gesture.
+    await page.evaluate(() => {
+      const said = document.getElementById('stack-said');
+      window.dockAnswers = [];
+      new MutationObserver(() => window.dockAnswers.push(said.textContent)).observe(said, { childList: true });
+    });
+    const moveSettled = (way, count = 1) => page.waitForFunction(([words, count]) =>
+      window.dockAnswers.filter(answer => answer === words).length >= count, ['Moved ' + way + ', placed here by you', count]);
+    const refusalWrites = [];
+    const countRefusal = request => { if (command(request, 'stack.place', top)) refusalWrites.push(request); };
+    page.on('request', countRefusal);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      window.dockRefusals = 0;
+      Element.prototype.animate = function (frames, options) {
+        if (options?.id === 'dock-move-refused') window.dockRefusals++;
+        return animate.call(this, frames, options);
+      };
+    });
+    await dockRow(top).press('Meta+ArrowUp');
+    await page.getByRole('status').filter({ hasText: /^Already at top$/ }).waitFor();
+    assert.equal(await page.evaluate(() => window.dockRefusals), 1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await dockRow(top).press('Meta+ArrowUp');
+    assert.equal(await page.evaluate(() => window.dockRefusals), 1, 'Reduced Motion skips the refusal nudge');
+    assert.equal(refusalWrites.length, 0);
+    await page.screenshot({ path: join(out, engine + '-' + width + '-dock-move-refused.png') });
+    page.off('request', countRefusal);
+    await dockRow(top).click({ button: 'right' });
+    const moveUp = page.getByRole('menuitem', { name: /Move up/ });
+    await moveUp.waitFor();
+    assert.equal(await moveUp.isDisabled(), true);
+    assert.match(await moveUp.textContent(), /Already at top/);
+    assert.equal(await moveUp.getAttribute('aria-description'), 'Already at top');
+    if (phone) {
+      const colors = button => {
+        const { color, backgroundColor } = getComputedStyle(button);
+        return { color, backgroundColor };
+      };
+      await page.mouse.move(5, 5);
+      const quietColors = await moveUp.evaluate(colors);
+      await moveUp.hover();
+      assert.equal(await moveUp.evaluate(button => button.matches(':hover')), true);
+      assert.deepEqual(await moveUp.evaluate(colors), quietColors, 'hover leaves the disabled phone move visually quiet');
+    }
+    await page.screenshot({ path: join(out, engine + '-' + width + '-dock-move-menu.png') });
+    await page.keyboard.press('Escape');
+
+    const downward = receipt('stack.place', top);
+    await dockRow(top).press('Meta+ArrowDown');
+    assert.equal((await downward).result.status, 'committed');
+    await moveSettled('down');
+    await dockAt(quiet.message_id, 1);
+    await dockAt(top, 2);
+    assert.equal(await dockRow(top).evaluate(el => el === document.activeElement), true);
+
+    const closedDown = receipt('stack.place', quiet.message_id);
+    await dockRow(quiet.message_id).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /Move down/ }).click();
+    assert.equal((await closedDown).result.status, 'committed');
+    await moveSettled('down', 2);
+    await dockAt(top, 1);
+    await dockAt(quiet.message_id, 2);
+
+    if (!phone) {
+      await page.locator('#open-dossiers-count').click();
+      const popup = page.locator('#open-dossiers-popup');
+      const row = popup.locator('button[data-open-dossier="' + quiet.message_id + '"]');
+      await row.waitFor();
+      const popupMove = receipt('stack.place', quiet.message_id);
+      await row.press('Meta+ArrowUp');
+      assert.equal((await popupMove).result.status, 'committed');
+      await moveSettled('up');
+      await row.and(popup.locator('.open-dossiers-rows > li:nth-child(1) > button[data-open-dossier]')).waitFor();
+      assert.equal(await row.evaluate(el => el === document.activeElement), true);
+      const popupUndo = receipt('stack.place', quiet.message_id);
+      await row.press('Meta+z');
+      assert.equal((await popupUndo).result.status, 'committed');
+      await page.locator('#stack-said').getByText('Put back', { exact: true }).waitFor();
+      await row.and(popup.locator('.open-dossiers-rows > li:nth-child(2) > button[data-open-dossier]')).waitFor();
+      await page.keyboard.press('Escape');
+      await dockAt(quiet.message_id, 2);
+    }
+
+    const moveRefusal = page.locator('.dock-move-notice [role="status"]');
+    const closedUp = Promise.race([
+      receipt('stack.place', quiet.message_id),
+      moveRefusal.waitFor().then(async () => { throw Error(await moveRefusal.textContent()); }),
+    ]);
+    closedUp.catch(() => {});
+    await dockRow(quiet.message_id).press('Meta+ArrowUp');
+    const movedClosed = (await closedUp).result;
+    assert.equal(movedClosed.status, 'committed');
+    await moveSettled('up', phone ? 1 : 2);
+    await dockAt(quiet.message_id, 1);
+    assert.equal(await dockRow(quiet.message_id).evaluate(el => el === document.activeElement), true);
+    assert.equal(await feedRow(quiet.message_id).count(), 0);
+
+    const returnReceipt = receipt('stack.aside', quiet.message_id);
+    await dockRow(quiet.message_id).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Back to the feed', exact: true }).click();
+    const restored = await returnReceipt;
+    assert.equal(restored.result.status, 'committed', JSON.stringify(restored.result));
+    assert.equal(restored.sent.expected.place_revision, movedClosed.result.place_revision);
+    assert.equal(restored.sent.args.key, movedClosed.result.key);
+    await feedRow(quiet.message_id).waitFor();
+    assert.deepEqual(await page.locator('#messages > .reply-stack').evaluateAll(rows => rows.map(row => row.dataset.stack)),
+      [quiet.message_id, top, bottom, closedOpening.result.message_id]);
+    console.log(engine + ' ' + width + ' ' + colorScheme + ': closed Dock moves, refused boundary, and fenced Bring back passed');
+
     const kept = await post('Survey index', true);
     await act(kept.message_id, 'message.star', { starred: true });
     await act(kept.message_id, 'stack.aside', { through: kept.seq, clear_new: true });
@@ -44,7 +182,10 @@ try {
     const rail = page.locator('#things');
     const row = id => rail.locator('button[data-open-dossier="' + id + '"]');
     const section = id => page.locator('#messages > .reply-stack[data-stack="' + id + '"]');
-    const order = () => rail.locator('button[data-open-dossier]').evaluateAll(rows => rows.map(row => row.dataset.openDossier));
+    const rows = '#things button[data-open-dossier]';
+    const order = () => page.locator(rows).evaluateAll(buttons => buttons.map(button => button.dataset.openDossier));
+    const railAt = (id, index) => page.waitForFunction(([selector, root, at]) =>
+      document.querySelectorAll(selector)[at]?.dataset.openDossier === root, [rows, id, index]);
     const place = request => new URL(request.url()).pathname === '/api/command' && request.postDataJSON()?.kind === 'stack.place';
     const writes = [], neighborReads = [];
     page.on('request', request => {
@@ -59,10 +200,41 @@ try {
       return receipt;
     };
     const [near, target, after, earlier] = dossiers.slice().reverse();
-    const notice = rail.locator('.dossier-set-notice');
-    const emptyMove = async id => {
-      await row(id).press('Meta+ArrowDown');
-      await notice.getByText('Open it in the feed to move it.', { exact: true }).waitFor();
+    const moveUnloadedAndUndo = async (id, topic, way, menu = false) => {
+      const before = await order(), from = before.indexOf(id);
+      const to = from + (way === 'up' ? -1 : 1);
+      assert.ok(from >= 0 && to >= 0 && to < before.length);
+      const expected = before.slice();
+      [expected[from], expected[to]] = [expected[to], expected[from]];
+      const positions = async () => {
+        const view = await control({ method: 'agent_view', actor, name: 'topic_open_dossiers',
+          args: { topic_id: topic, limit: 40 } });
+        return view.items.map(item => item.root_id);
+      };
+      const says = text => page.locator('#stack-said').getByText(text, { exact: true }).waitFor();
+      const focused = () => row(id).evaluate(element => element === document.activeElement);
+      const settled = replyToPlace(id);
+      const unloadedRefusal = page.getByRole('status').filter({ hasText: /^Open it in the feed to move it\.$/ })
+        .waitFor().then(() => { throw Error('The Dock refused to move an unloaded dossier.'); });
+      unloadedRefusal.catch(() => {});
+      if (menu) {
+        await row(id).click({ button: 'right' });
+        await page.getByRole('menuitem', { name: new RegExp('^Move ' + way) }).click();
+      } else await row(id).press(way === 'up' ? 'Meta+ArrowUp' : 'Meta+ArrowDown');
+      assert.equal((await Promise.race([settled, unloadedRefusal])).status, 'committed');
+      await says('Moved ' + way + ', placed here by you');
+      await railAt(id, to);
+      assert.deepEqual(await order(), expected);
+      assert.deepEqual(await positions(), expected);
+      assert.equal(await focused(), true);
+      const reversed = replyToPlace(id);
+      await row(id).press('Meta+z');
+      assert.equal((await reversed).status, 'committed');
+      await says('Put back');
+      await railAt(id, from);
+      assert.deepEqual(await order(), before);
+      assert.deepEqual(await positions(), before);
+      assert.equal(await focused(), true);
     };
     await page.goto(origin + '/?topic=' + topic_id);
     await page.locator('body[data-ready=true]').waitFor();
@@ -88,7 +260,7 @@ try {
       await page.keyboard.down('ArrowDown');
       await page.keyboard.up('ArrowDown');
       await page.keyboard.up('Meta');
-      const heading = rail.locator('.things-sec[data-key=dossiers] > summary > button');
+      const heading = rail.locator('.things-sec[data-key=dossiers] > summary > .things-disclosure');
       await heading.focus();
       unblock.resolve();
       assert.equal((await answered).status, 'committed');
@@ -120,20 +292,17 @@ try {
     await page.keyboard.press('Escape');
 
     await row(kept.message_id).waitFor();
-    await emptyMove(kept.message_id);
     const oldest = dossiers[0];
     await row(oldest).waitFor();
     assert.equal(await section(oldest).count(), 0);
-    const reads = neighborReads.length;
-    await emptyMove(oldest);
-    assert.equal(writes.length, 2);
-    assert.equal(neighborReads.length, reads, 'the shortcut never loads an older dossier');
     const shown = await page.locator('#messages > .reply-stack').evaluateAll(sections => sections.map(el => el.dataset.stack));
     const edge = shown.at(-1);
     assert.ok(edge && (await order()).indexOf(edge) < (await order()).indexOf(oldest));
-    await emptyMove(edge);
-    assert.equal(writes.length, 2, 'the shortcut will not move across an unloaded neighbor');
-    assert.equal(neighborReads.length, reads);
+    const reads = neighborReads.length;
+    await moveUnloadedAndUndo(oldest, topic_id, 'up');
+    await moveUnloadedAndUndo(edge, topic_id, 'down', true);
+    assert.equal(await section(oldest).count(), 0, 'the Dock does not have to open the dossier');
+    assert.equal(neighborReads.slice(reads).some(read => read.args.message_ids?.includes(oldest)), false);
 
     const forward = Promise.withResolvers();
     const holdStale = async route => {
@@ -246,6 +415,51 @@ try {
       assert.equal(writes.at(-1).expected.place_revision, firstMove.results[0].result.place_revision);
       assert.deepEqual(await swapKeys(), [8, 9, 7]);
     }
+    const longTopic = topic_id + '-long';
+    await control({ method: 'navigation_topics', topics: [{ id: longTopic, title: 'Long Dock' }] });
+    const longDossiers = [];
+    for (let i = 0; i < 20; i++) longDossiers.push((await post('Survey dossier ' + i, i === 0, longTopic)).message_id);
+    const appendReply = (root, index) => commit({ topic_id: longTopic, method: 'agent_message', sender: agent,
+      body: 'Field report ' + index + '. ' + 'Notes from the survey. '.repeat(12), reply_to: root,
+      reply_without_quote: 'The report concerns the entire dossier.' });
+    for (const root of longDossiers.slice(-5)) {
+      for (let i = 0; i < 26; i++) await appendReply(root, i);
+    }
+    await page.goto(origin + '/?topic=' + longTopic);
+    await page.locator('body[data-ready=true]').waitFor();
+    if (phone) await page.locator('#things-open').tap();
+    const distant = longDossiers[4];
+    await row(distant).waitFor();
+    assert.ok((await order()).length >= 20);
+    assert.equal(await section(distant).count(), 0);
+    await moveUnloadedAndUndo(distant, longTopic, 'up');
+    await moveUnloadedAndUndo(distant, longTopic, 'down');
+    if (phone) {
+      // Touch changes keyboard-focus styling. Use a real pointer in the
+      // phone layout and the keyboard in the desktop layout.
+      await row(distant).hover();
+      assert.equal(await row(distant).evaluate(button => button.matches(':hover')), true);
+    } else {
+      await row(distant).evaluate(button => button.focus({ preventScroll: true, focusVisible: true }));
+      await page.keyboard.press('Shift');
+      assert.equal(await rail.locator('button[data-open-dossier]:focus-visible').count(), 1);
+    }
+    const heldOrder = await order();
+    const refreshed = page.waitForResponse(async response =>
+      new URL(response.url()).pathname === '/api/view' &&
+      response.request().postDataJSON()?.name === 'topic_open_dossiers' &&
+      (await response.json()).items?.[0]?.root_id === distant);
+    await appendReply(longDossiers.at(-1), 26);
+    await appendReply(distant, 27);
+    await refreshed;
+    await row(distant).evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await order(), heldOrder, 'a live reply leaves Dock order under keyboard focus or the pointer in place');
+    await page.mouse.move(3, 3);
+    await page.evaluate(() => document.activeElement?.blur());
+    await railAt(distant, 0);
+    const stillUnloaded = longDossiers[1];
+    assert.equal(await section(stillUnloaded).count(), 0);
+    await moveUnloadedAndUndo(stillUnloaded, longTopic, 'down', true);
     await page.close();
     console.log(engine + ' ' + width + ' ' + colorScheme + ': rail move, focus, unloaded rows and both one- and two-write Undo passed');
   }

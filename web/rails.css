@@ -74,19 +74,35 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 @media(pointer:fine) and (hover:hover) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder{--folder-header-height:1.5rem;--folder-action-width:1.45rem}:root:not([data-rail-roomy]) .ol-folder-name{padding-block:0}}
 .ol-folder-body{margin-inline-start:.95rem;padding-inline-start:.35rem;border-inline-start:1px solid var(--line)}
 .ol-folder-body[hidden]{display:none}
-.ol-folder-foot{position:relative;display:flex;align-items:flex-start;gap:.25rem;flex-wrap:wrap}
-.ol-topics .ol-folder-foot>.topic-group{display:contents}
-.ol-topics .ol-folder-foot>.topic-group[hidden]{display:none}
-.ol-topics .ol-folder-foot>.topic-group>summary{order:-2;list-style:none}
-.ol-topics .ol-folder-foot>.topic-group:not([hidden])+.topic-group>summary::before{content:'·';padding-inline-end:.4rem}
-.ol-topics .ol-folder-foot>.topic-group[open]>summary{color:var(--ink)}
-.ol-topics .ol-folder-foot>.topic-group>.topic-list{width:100%}
-.ol-topics .ol-folder-foot>.topic-group:not([open])>:not(summary){display:none}
+.ol-footer-glyphs{display:flex;align-items:center;gap:.15rem;
+  --ol-footer-rest:color-mix(in srgb,var(--muted) 75%,var(--paper));--ol-footer-wait:#f0cf8e}
+:root[data-look=black] .ol-footer-glyphs{--ol-footer-rest:color-mix(in srgb,var(--muted) 85%,var(--paper))}
+@media(prefers-color-scheme:light){
+  :root[data-look=paper] .ol-footer-glyphs{--ol-footer-rest:color-mix(in srgb,var(--ink) 68%,var(--paper));--ol-footer-wait:#805b19}
+}
+.ol-topics .ol-footer-control{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:.15rem;
+  min-width:30px;min-height:30px;padding:0 .3rem;border:0;border-radius:.4rem;background:transparent;
+  color:var(--ol-footer-rest);text-decoration:none;font:inherit}
+.ol-topics .ol-footer-control[hidden],.ol-footer-count[hidden]{display:none}
+.ol-footer-control>.glyph{width:17px;height:17px;flex:none}
+.ol-topics .ol-footer-control:is(:hover,:focus,[aria-expanded=true],[aria-current=page],[data-fresh]){color:var(--ink)}
+.ol-topics .ol-footer-control:hover{background:var(--rail-hover,var(--row-hover))}
+.ol-topics .ol-footer-control[aria-current=page]{background:var(--row-current)}
+.ol-footer-count{font-size:.75rem;line-height:1}
+.ol-topic-foot>.topic-group:not([open]){display:none}
+.ol-conversation-control>.ol-footer-count{font-weight:700}
+.ol-conversation-control[data-waiting]::after{content:'';position:absolute;inset:.22rem .15rem auto auto;
+  width:5px;height:5px;border-radius:50%;background:var(--ol-footer-wait)}
+.outline[data-only=new] .ol-footer-control:not([data-fresh]){display:none}
+@media(max-width:760px),(pointer:coarse){
+  .ol-topics .ol-footer-control{min-width:44px;min-height:44px}
+  .ol-footer-control>.glyph{width:20px;height:20px}
+}
 .ol-topics .nav-item[data-folder-alias] .topic-rail-title{color:var(--muted);font-style:italic}
 .ol-alias-arrow{color:var(--accent);font-size:.85em;font-style:normal}
 .outline[data-only=new] .ol-folder:not([data-folder-fresh]):has(>.ol-folder-body[hidden]){display:none}
 .outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]:not([aria-selected=true]){opacity:.55}
-@media(max-width:760px),(pointer:coarse){.ol-folder-name,.ol-topics .ol-folder-foot>.topic-group>summary{min-height:44px}}
+@media(max-width:760px),(pointer:coarse){.ol-folder-name{min-height:44px}}
 @media(max-width:760px){.ol-topics .topic-list .ol-folder-name{width:100%;max-width:none}}
 /* Creation icons are quiet until their row has the pointer or keys. Touch always shows both. */
 .ol-pencil{display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:.5rem;background:transparent;color:var(--muted);opacity:0}
@@ -389,7 +405,10 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossiers-list .open-dossier-row{touch-action:pan-y pinch-zoom}
 .kept-dossier-toast span{overflow-wrap:anywhere}
-#open-dossiers-popup>.dossier-done-notice{position:sticky;inset:auto 0 0;max-width:100%;margin-top:.25rem}
+.message-menu-list button:disabled:is([data-menu-key=move-up],[data-menu-key=move-down]),
+:root .message-menu-list.menu-sheet button:disabled:is([data-menu-key=move-up],[data-menu-key=move-down]){
+  opacity:1;color:var(--muted);background:transparent
+}
 .dossier-notice-line{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dossier-notice-with-title{display:flex;white-space:pre}
 .dossier-notice-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -523,7 +542,6 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]){color:var(--dim-ink)}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work){visibility:hidden}
 #outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true]) :is(.ol-folder-title,.glyph){color:var(--dim-ink)}
-#outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true])>.ol-folder-marks{visibility:hidden}
 .rail-dim{display:inline-flex;align-items:center;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
 .rail-dim>span{padding:0 .35rem;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button{min-height:2.75rem;min-width:2.75rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}
@@ -588,11 +606,6 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
   font-size:.7rem;font-weight:700;pointer-events:none
 }
 
-#things .dossier-set-notice{
-  display:flex;align-items:center;gap:.5rem;justify-content:space-between;
-  padding:.4rem .6rem;color:var(--ink);background:var(--soft);border-radius:.45rem;font-size:.8rem;
-}
-#things .dossier-set-notice button{flex:none;min-height:2rem;padding:.15rem .5rem;font-size:inherit}
 .person-account { position: relative; width: 100%; }
 .person-account summary { display: flex; align-items: center; gap: .55rem; min-height: 2.75rem; padding: .25rem .45rem; border-radius: .6rem; cursor: pointer; list-style: none; }
 .person-account summary::-webkit-details-marker { display: none; }
@@ -728,7 +741,8 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 }
 .ol-folder-picker label { flex-basis:100% }
 .ol-folder-picker select { display:block;inline-size:100%;margin-block:.4rem }
-.ol-folder-rename input { inline-size:100%;min-inline-size:0;padding:.2rem .4rem;font:inherit }
+#rail .ol-folder-rename.rail-line { margin:.1rem .3rem .3rem .25rem }
+#rail .ol-selection-bar .ol-folder-rename.rail-line { margin:0 }
 
 #rail #outline [data-folder-drop=inside] {
   background:#164b48;
@@ -761,4 +775,47 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
+}
+
+.dock-view-switch{display:inline-flex;align-items:center;gap:.125rem;margin-inline-start:auto}
+.dock-view-switch[hidden],.dock-popup-count[hidden]{display:none}
+.dock-view-button,.pinned-dock-button{position:relative;display:inline-grid;place-items:center;flex:none;
+  min-inline-size:44px;min-block-size:44px;padding:0;border:0;border-radius:.45rem;background:transparent;color:var(--ink)}
+.dock-view-button[aria-pressed=true]{background:var(--row-current)}
+.dock-view-button[aria-disabled=true]{cursor:wait}
+.dock-view-button:focus-visible,.pinned-dock-button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.dock-view-icon{inline-size:14px;block-size:14px}
+.dock-view-button[data-view=one] .dock-view-icon{border:1.5px solid currentColor;border-radius:2px}
+/* Three stacked cards. Three plain lines is the phone's menu button. */
+.dock-view-button[data-view=feed] .dock-view-icon{position:relative;block-size:4px}
+.dock-view-button[data-view=feed] .dock-view-icon,
+.dock-view-button[data-view=feed] .dock-view-icon::before,
+.dock-view-button[data-view=feed] .dock-view-icon::after{box-sizing:border-box;border:1.25px solid currentColor;border-radius:1.5px}
+.dock-view-button[data-view=feed] .dock-view-icon::before,
+.dock-view-button[data-view=feed] .dock-view-icon::after{content:"";position:absolute;inset-inline:-1.25px;block-size:4px}
+.dock-view-button[data-view=feed] .dock-view-icon::before{inset-block-start:-6.25px}
+.dock-view-button[data-view=feed] .dock-view-icon::after{inset-block-start:3.75px}
+/* Beside the page the switch fits the Dock's heading. A touch screen keeps 44 px. */
+@media(pointer:fine) and (min-width:761px){
+  .dock-view-switch{gap:0;border:1px solid var(--line);border-radius:.4rem;overflow:hidden}
+  .dock-view-button{min-inline-size:1.6rem;min-block-size:1.1rem;border-radius:0;color:var(--muted)}
+  .dock-view-button+.dock-view-button{border-inline-start:1px solid var(--line)}
+  .dock-view-button:is(:hover,[aria-pressed=true]){color:var(--ink)}
+  .dock-view-icon{inline-size:12px;block-size:12px}
+}
+.dock-popup-count{color:var(--muted);font-size:.82rem;padding-inline-end:.45rem}
+[data-single-dossier-dock] .open-dossiers-list{max-height:none;overflow:visible;mask-image:none}
+[data-single-dossier-dock] .open-dossiers-below,[data-single-dossier-dock] .open-dossiers-hide{display:none}
+.open-dossiers-popup[data-single-dossier-dock]{overflow:auto;overscroll-behavior:contain}
+.pinned-dock-button{margin-inline-start:auto}
+.pinned-dock-button[data-new]::before{content:"";position:absolute;inset-block-start:11px;inset-inline-end:9px;
+  inline-size:7px;block-size:7px;border-radius:50%;background:var(--highlight)}
+.pinned-dock-button[hidden],
+body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pinned-dock-button{display:none}
+@media(min-width:1181px){
+  body:has(#things:not([hidden]) [data-key=dossiers]:not([hidden])) .pinned-dock-button{display:none}
+}
+@media(max-width:1180px){
+  body:not([data-topic-agents],[data-topic-knowledge]):has(#messages:not([hidden])):has(.topic-header-bar:not([hidden]) .pinned-dock-button:not([hidden]))
+    .open-dossiers-count{display:none}
 }

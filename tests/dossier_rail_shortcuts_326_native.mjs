@@ -71,7 +71,7 @@ try {
     const rail = page.locator('#things');
     const section = rail.locator('.things-sec[data-key=dossiers]');
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
-    const notice = rail.locator('.dossier-set-notice');
+    const notice = page.locator('.toast-tray > .dossier-set-notice');
     const toast = page.locator('.kept-dossier-toast');
     const press = locator => phone ? locator.tap() : locator.click();
     const capture = name => page.screenshot({ path: join(out, `${label}-${name}.png`), animations: 'disabled' });

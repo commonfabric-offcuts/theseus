@@ -312,8 +312,11 @@ class Delivery:
             due = None
         if pending and old["claim_token"] is not None and old["claim_until_ms"] > _now_ms():
             due = old["claim_until_ms"]
+        # A held delivery or converted subscription can become eligible out
+        # of sequence. The runner's capture must still cover all arrivals.
+        high = old["last_seq"] if last_seq is None else max(old["last_seq"], last_seq)
         db.execute("UPDATE recipient_schedule SET pending_count=?,wake_generation=wake_generation+1,last_seq=?,next_due_ms=?,retry_count=?,handed_seq=? WHERE recipient_id=?",
-                   (pending, last_seq if last_seq is not None else old["last_seq"], due, retry, handed, actor))
+                   (pending, high, due, retry, handed, actor))
 
     def _rearm_released_deliveries(self, db, recipient, oldest, now):
         # A held row retains its sequence. A running turn or in-flight claim
@@ -723,6 +726,10 @@ class Delivery:
             (body, message["edited_ms"]), message["revision"] = words_at(db, row["message_id"], row["revision"], plain=True), row["revision"]
         message["body"], message["preview"], message["whisper"] = (mark(row["message_id"], message["revision"], body[:256]), len(body) > 256,
                                                                    bool(message["whisper"]))
+        from .outside_agents import record_for
+        outside = record_for(db, message["author_id"])
+        if outside is not None:
+            message.update(outside=True, outside_owner=outside["owner_label"])
         message["withdrawal"] = self._withdrawal_value(db, row["message_id"])
         self._removal_fields(db, row["recipient_id"], [message])
         message["question"] = self._read_question(db, row["recipient_id"], row["message_id"]) if message["intent"] == "ask" else None
@@ -789,6 +796,7 @@ class Delivery:
     def _view_deliveries(self, db, actor, args):
         limit = _page_size(args)
         start_group, start_seq = _position(args.get("cursor"))
+        outside_topic = self._outside_request_topic(db, actor) if self._outside_access is not None else None
         groups = db.execute("SELECT id FROM delivery_groups INDEXED BY eligible_groups WHERE recipient_id=? AND active=1 AND pending_count>0 AND id>=? ORDER BY id LIMIT 100", (actor, start_group)).fetchall()
         answer = {"instance_id": self.instance_id, "items": [], "next_cursor": None}
         last = (start_group, start_seq)
@@ -803,7 +811,8 @@ class Delivery:
                     if len(answer["items"]) == limit:
                         answer["next_cursor"] = _cursor(*last)
                         return answer
-                    if ((row["retraction_id"] is not None and not self._retraction_readable(db, actor, row))
+                    if ((outside_topic is not None and row["topic_id"] != outside_topic)
+                            or (row["retraction_id"] is not None and not self._retraction_readable(db, actor, row))
                             or (row["request_id"] is not None and not self._request_readable(db, actor, row))
                             or not self._correction_readable(db, actor, row)
                             or not self._retirement_copy_readable(db, row)):

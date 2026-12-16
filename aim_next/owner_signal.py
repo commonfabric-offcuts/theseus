@@ -6,7 +6,7 @@ import json
 import uuid
 from urllib.parse import urlencode
 
-from .contract import READABLE, _json
+from .contract import ACTOR_SEAT_ENDED, READABLE, _json
 from .message_edit import words
 from .owner_signal_transport import DEFAULT_RECIPIENT, configured_senders, sender_settings
 from .whispers import VISIBLE
@@ -70,6 +70,30 @@ def record_machine_alerts(db, alerts, now, *, db_path, instance_id, sender_revis
     for condition, words in alerts.items():
         _enqueue(db, dict(id=f"{MACHINE_ID_PREFIX}{condition}:{now}", recipient=RECIPIENT,
                           queued_ms=now, machine_alert=words))
+
+
+def record_connector_alert(db, notice_id, words, agent, recipient, now):
+    if enabled_recipient(db, recipient):
+        _enqueue(db, dict(id=notice_id, recipient=recipient, queued_ms=now,
+                          connector_alert=words, agent=agent))
+
+
+def retire_connector_alert(db, notice_id):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (NOTICE + notice_id,)).fetchone()
+    notice = json.loads(row[0]) if row else {}
+    if "connector_alert" in notice:
+        db.execute("DELETE FROM metadata WHERE key=?", (_pending_key(notice),))
+        _retire(db, notice_id)
+        # A definite refusal left a retry we can cancel if none of its sources
+        # are still live. An in-flight or uncertain send keeps its receipt.
+        db.execute(
+            "DELETE FROM metadata AS batch WHERE key>=? AND key<? "
+            "AND json_extract(batch.value,'$.state')='retry' "
+            "AND EXISTS (SELECT 1 FROM json_each(batch.value,'$.notice_ids') WHERE value=?) "
+            "AND NOT EXISTS (SELECT 1 FROM json_each(batch.value,'$.notice_ids') i "
+            "JOIN metadata n ON n.key=?||i.value WHERE json_extract(n.value,'$.retired') IS NOT 1)",
+            (*_range(ACTIVE), notice_id, NOTICE),
+        )
 
 
 def active_sender(db_path, instance_id, *, recipient=RECIPIENT):
@@ -171,10 +195,12 @@ def format_batch(notices, origin, *, ask_text=True):
     """Fit consecutive notices in one Signal, preserving every source link."""
     entries, used = [], 0
     separator = " | "
+    connector_link = ""
     for notice in notices:
-        if "machine_alert" in notice:
-            first = notice["machine_alert"]
-            prefix = "Health: "
+        connector = "connector_alert" in notice
+        if "machine_alert" in notice or connector:
+            first = notice["connector_alert"] if connector else notice["machine_alert"]
+            prefix = "" if connector else "Health: "
             link = f"{origin.rstrip('/')}/?health="
         else:
             first = next(
@@ -189,21 +215,35 @@ def format_batch(notices, origin, *, ask_text=True):
                 prefix = f"{author} needs you: " if ask_text else f"{author} asks you "
             query = {"topic": notice["topic_id"], "message": notice["message_id"]}
             link = f"{origin.rstrip('/')}/?{urlencode(query)}"
-        required = len(prefix) + len(link) + bool(first) + (len(separator) if entries else 0)
+        previous_connector = bool(entries and entries[-1][4])
+        boundary = (1 if connector or previous_connector else len(separator)) if entries else 0
+        if connector:
+            required = boundary + len(first) + (0 if connector_link else 1 + len(link))
+        else:
+            required = boundary + len(prefix) + len(link) + bool(first)
         if used + required > SIGNAL_LIMIT:
             break
-        entries.append((notice["id"], prefix, first, link))
+        entries.append((notice["id"], prefix, first, link, connector))
         used += required
+        if connector:
+            connector_link = link
     if not entries:
         raise ValueError("A Signal notice needs a source link that fits")
     lines = []
-    for index, (_, prefix, first, link) in enumerate(entries):
+    for index, (_, prefix, first, link, connector) in enumerate(entries):
+        if index:
+            lines.append("\n" if connector or entries[index - 1][4] else separator)
+        if connector:
+            lines.append(first)
+            continue
         allowance = (SIGNAL_LIMIT - used) // (len(entries) - index)
         if len(first) > allowance:
             first = first[:allowance - 1] + "…" if allowance else ""
         used += len(first)
         lines.append(prefix + (first + " " if first else "") + link)
-    return [entry[0] for entry in entries], separator.join(lines)
+    if connector_link:
+        lines.extend(("\n", connector_link))
+    return [entry[0] for entry in entries], "".join(lines)
 
 
 def oldest_notice(db, recipient):
@@ -259,16 +299,19 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
         for row in rows if is_actionable(
             {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}, row)
     ]
-    if recipient != RECIPIENT:
-        return visible
-    machine_ids = [notice_id for notice_id in ids if notice_id.startswith(MACHINE_ID_PREFIX)]
-    if not machine_ids:
+    alert_ids = [notice_id for notice_id in ids
+                 if notice_id.startswith("connector:") or recipient == RECIPIENT and notice_id.startswith(MACHINE_ID_PREFIX)]
+    if not alert_ids:
         return visible
     rows = db.execute(
         "SELECT n.value FROM json_each(?) i JOIN metadata n ON n.key=?||i.value "
+        "LEFT JOIN actors a ON a.id=json_extract(n.value,'$.agent') "
         "WHERE json_extract(n.value,'$.recipient')=? AND json_extract(n.value,'$.queued_ms')>=? "
-        "AND json_type(n.value,'$.machine_alert')='text'",
-        (_json(machine_ids), NOTICE, recipient, cutoff),
+        "AND ((i.value LIKE 'machine:%' AND json_type(n.value,'$.machine_alert')='text') "
+        "OR (i.value LIKE 'connector:%' AND json_type(n.value,'$.connector_alert')='text' "
+        "AND a.kind='agent' AND a.enabled=1 AND NOT "
+        + ACTOR_SEAT_ENDED + "))",
+        (_json(alert_ids), NOTICE, recipient, cutoff),
     )
     by_id = {notice["id"]: notice for notice in visible}
     for row in rows:

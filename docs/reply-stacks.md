@@ -173,8 +173,11 @@ keeps the stars, unread state and waits. A newer message that names the
 reader or replies to one of their messages puts the dossier back in the feed.
 
 A hidden row's root `stack_position` carries `aside_keep: true` while the
-latest aside retains its hide boundary. Back to the feed still sends
-`stack.aside {through: null}` with the observed `aside_revision`. For Undo,
+latest aside retains its hide boundary. Back to the feed sends
+`stack.aside {through: null}` with the observed `aside_revision`. To bring a
+Dock row back at its current rank, provide its observed `order_key` as
+`key` and also its `place_revision` in `expected`. Core checks both fences
+and the current rank. For Undo,
 send the prior `through`, `key` (the saved `order_key`) and `keep: true`,
 fenced by the `aside_revision` in the successful Back to the feed result.
 Core restores that boundary and key and returns `keep: true` with the
@@ -383,6 +386,9 @@ a visible answer replies to it. The existing on-screen receipt makes a card
 eligible for folding on the next arrival. Focus, selection, writing and
 window references protect cards during the fold. Opening the Record still
 groups folded messages by exchange where the dossier has named exchanges.
+In the feed, a fold that would leave blank space above the reader waits until
+the dossier is off screen. New above applies waiting folds and places the
+first new message below the header if the top of the feed would hide it.
 The fold is a page presentation choice and writes no Core message acts.
 A floating dossier window applies the same rule to the replies it holds.
 Its Record opens in the window, groups named exchanges and keeps a visible
@@ -911,8 +917,14 @@ their acts.
   heading's #s) or emphasis marks. A reply that begins by quoting what it
   answers shows the words after the quote. A message that is only quotes
   shows its first quoted line inside quote marks (“…”), so it reads as a
-  quote and not as the author's words; one with only attachments says
-  "Attached:" and their names; an empty one shows nothing. The line is never
+  quote and not as the author's words. An unnamed dossier whose opening is
+  only pictures shows the sender's first name and the time in the reader's
+  time zone, for example “Tony, 7:09 AM” today or “Tony, Dec 12, 7:09 AM” on
+  another day. It uses the sender's full name when that first name is shared
+  in the outcome. Core sends the sender label and timestamp with the
+  attachment-title projection. A wordless file uses its filename. A folded
+  picture-only message shows “Picture” or the picture count and a thumbnail.
+  An empty message shows nothing. The line is never
   cut at a colon or a full stop: the row's ellipsis shortens a line too long
   for it, and a line over 200 characters (a short name's limit) ends at a
   word with "…". The message itself is unchanged, and a pipeline item's
@@ -1738,11 +1750,11 @@ section to read its next page.
 
 Both Dock reads include a placement for each available root. It
 carries `observed_through` (the newest visible member's sequence), the saved
-`through` or null, `order_key`, `aside_keep`, `aside_revision`, and
-`trash_revision`. A row quiets with one `stack.aside` through the observed
-boundary and `keep: true`, returns with `through: null` and the row's
-`order_key` as `key`, or trashes with one `stack.trash` through the
-observed boundary. The return uses that key in both the feed projection
+`through` or null, `order_key`, `aside_keep`, `aside_revision`,
+`place_revision`, and `trash_revision`. A row quiets with one `stack.aside`
+through the observed boundary and `keep: true`, returns with `through: null`
+and the row's current `order_key` and `place_revision`, or trashes with one
+`stack.trash` through the observed boundary. The return uses that key in both the feed projection
 and the write, so the row keeps its place after refresh. Each uses the
 row's revision and lets the act event refresh the lists. Quiet and Trash also
 include newer members already loaded in the feed. Quiet preserves unread

@@ -258,6 +258,30 @@ of a whispered dossier between the same two people. Otherwise it is refused
 with `WHISPER_STAYS_PRIVATE`.
 The same membership and privacy rules apply to a wait's source message.
 
+### Opt-in reply check
+
+`cover_trial.set` names `{workspace_id, actor_id}` and takes `{enabled}`.
+Only the outcome owner or coordinator can change the setting for an agent
+on its team. `cover_trial` reads the setting and counts for that outcome.
+The setting is off until enabled and applies in the named outcome across
+hosts. A coordinator cannot change how the agent replies in another
+outcome. It requires no schema change.
+
+An enrolled agent replying to a public dossier with a written cover must
+check it if the agent wrote the current cover, answers a person, or opens
+or settles a wait. `message.post` and `submission.prepare` accept
+`cover_check: {root_id, cover_revision, update?}`. A prepared send keeps the
+check with its frozen writing. Omit `update` to
+confirm the revision as read. An update accepts any of `stands`, `now`,
+and `next`. The reply and optional cover revision commit together.
+`COVER_CHECK_NEEDED` and a stale cover refusal leave the reply unrecorded
+and return the current root, revision, stands, Now, and Next. Private
+replies, drafts, reactions, and acknowledgements are outside the check.
+
+Successful reply receipts distinguish updates from confirmations. The
+trial also counts distinct refused operations and tracks dossiers with a
+refused reply until a checked reply lands there.
+
 ### Reading it
 
 Each message's `acts` (on `topic_messages` and `message_acts`) carry `cover`,
@@ -485,9 +509,11 @@ these linked waits; eligible per-question answers and attention clear together.
 Schema 54 records links without changing legacy asks. See
 [asking-person-cover.md](asking-person-cover.md) for fields and fences.
 
-For an open linked Ask, the asked person sees its current message text above
-the choices even when the Ask lies outside the loaded Record. A proposed
-payload can show its source words above Accept. The cover's opening read carries
+For an open linked Ask, the asked person sees its current message context
+above the choices even when the Ask lies outside the loaded Record. The card
+omits the repeated question from the start of the author's words, including
+after a leading quote. A proposed payload can show its source words above
+Accept. The cover's opening read carries
 these excerpts only to the reader who can act and read the source. Each carries
 the source revision and covers up to 8,192 source characters. If the excerpt
 ends before the message does, a link opens the whole message.

@@ -351,6 +351,11 @@ class RetirementUndo(RetirementHandoff):
         if hold['state'] != 'holding' or _now_ms() >= hold['undo_until_ms']:
             raise Refusal('RETIREMENT_UNDO_CLOSED', 'The retirement’s Undo minute has ended')
         agent, snapshot = retirement['actor_id'], hold['snapshot']
+        from .outside_agents import require_admission
+        if snapshot['teams']:
+            require_admission(db, actor, agent)
+        for member in snapshot['participants']:
+            require_admission(db, actor, agent, member['topic_id'])
         unchanged, legacy_signal_unchanged = set(), set()
         for source in snapshot['topics']:
             row = db.execute('SELECT version,' + TOPIC_STATE + ' FROM topics WHERE id=?', (source['id'],)).fetchone()

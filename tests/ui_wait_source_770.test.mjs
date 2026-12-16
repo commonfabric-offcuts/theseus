@@ -19,7 +19,9 @@ test('770 each sheet wait links to message, recorded ask, or canonical root in t
   const links = sheet.querySelectorAll('a.cover-wait-source');
   assert.deepEqual(links.map(target), ['source','ask','root','root']);
   assert.deepEqual(links.map(link=>link.text), Array(4).fill('asks you'));
-  assert.deepEqual(sheet.querySelectorAll('.cover-note').map(node=>node.text), Array(4).fill('Default: Keep it.'));
+  assert.deepEqual(sheet.querySelectorAll('.cover-note').map(node=>node.text), [
+    "If you don't answer: Keep it.", "If you don't answer: Keep it.", 'Default: Keep it.', 'Default: Keep it.',
+  ]);
   // Core removes inaccessible IDs; this is the exact projection shape after
   // both source fields are withheld, and therefore must open the root.
   assert.equal(target(coverSheet(doc,cover([wait({})]),context).querySelector('a.cover-wait-source')),'root');

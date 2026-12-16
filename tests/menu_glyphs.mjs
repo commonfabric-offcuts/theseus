@@ -23,7 +23,7 @@ export const GLYPH_OF = Object.freeze({
   'Ask for a cover': 'coverplus',
   'Open the cover request': 'link',
   'Copy Link': 'link', 'Show full message': 'full', Edit: 'pencil', 'Edit page': 'pencil', 'Mark unread': 'unread', 'Mark read': 'read',
-  'Ask for update':'refresh','Start new':'topic','Start a new dossier':'new-dossier','Withdraw question':'undo',Unsend:'undo',Retract:'undo',
+  'Ask for update':'refresh','Quote in':'topic','Move dossier to':'movetopic','Move dossier to a new topic':'movetopic','Start a new dossier':'new-dossier','Withdraw question':'undo',Unsend:'undo',Retract:'undo',
   'Mark topic done':'kept','Archive topic':'archive','Move to topic…':'movetopic',Reply:'reply',
   // Item 601: an archive act shows the Reader's archive tray, in every menu.
   'Archive': 'archive', 'Bring back': 'back',
@@ -118,6 +118,9 @@ export const APPROVED = Object.freeze({
   undo: { d: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
   move: { d: 'M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3' },
   topic: { d: 'M4 5h16v11H9l-5 4z M12 8v5 M9.5 10.5h5' },
+  // Item 1128 places the Conversation and Done glyphs in the outline footer.
+  conversation: { d: 'M4 5h16v11H9l-5 4z' },
+  'topics-done': { d: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18z M8 12l2.5 2.5L16 9' },
   pipeline: { d: 'M4 6h10 M4 11h10 M4 16h6 M17 13v7 M13.5 16.5h7' },
   layout: { d: 'M3.5 5h17v14h-17z M12 5v14' },
   'right-rail': { d: 'M3.5 5h17v14h-17z M14.5 5v14' },
@@ -175,7 +178,7 @@ export const ROWS = `(()=>{const signature=${signature.toString()};const FROM=${
     const m=pen.measureText(text);return m.width>0&&m.actualBoundingBoxAscent+m.actualBoundingBoxDescent>0};
   const sources=Object.fromEntries(Object.entries(FROM).map(([name,at])=>[name,drawing(document.querySelector(at))]));
   return [...document.querySelectorAll('[role=menu] [role=menuitem], [role=menu].menu-palette [role=menuitemcheckbox], .menu-palette .palette-pair-words')].filter(b=>b.getClientRects().length).map(b=>{
-  const palette=b.closest('.menu-palette'),kind=palette?(b.closest('.palette-keys')?'key':b.closest('.palette-seg')?'start':b.closest('.palette-marks')?'mark':'row'):'row';
+  const palette=b.closest('.menu-palette'),kind=palette?(b.closest('.palette-keys')?'key':b.closest('.palette-seg')?'segment':b.closest('.palette-marks')?'mark':'row'):'row';
   const glyphs=[...b.querySelectorAll('[data-glyph]')],keys=b.querySelector('.menu-keys, kbd');
   const words=[...b.childNodes].filter(n=>!(n.nodeType===1&&n.matches('.menu-keys, kbd, [data-glyph]')));
   const range=document.createRange();if(words.length){range.setStartBefore(words[0]);range.setEndAfter(words.at(-1))}
@@ -190,8 +193,11 @@ export const ROWS = `(()=>{const signature=${signature.toString()};const FROM=${
 
 // Each row that does not carry exactly its glyph, as "words: has [..], wants name"; none when every row does.
 const paletteKeys=new Set(['fold','fold-stack','open-stack','level','move-up','move-down','join-up','join-down','undo','reset','moves']);
-const paletteStarts=new Set(['Start a topic from this','Start a new dossier']);
-const glyphless=row=>row.menu==='This message'&&(row.kind==='key'&&paletteKeys.has(row.key)||row.kind==='start'&&paletteStarts.has(row.key));
+const segmentCaption = new Map([
+  ['Start a new dossier', 'This topic'], ['Start a topic from this', 'New topic'],
+  ['Move dossier to a new topic', 'New topic…'], ['Move to topic…', 'Another…'],
+]);
+const glyphless=row=>row.menu==='This message'&&(row.kind==='key'&&paletteKeys.has(row.key)||row.kind==='segment'&&segmentCaption.has(row.key));
 const expectedGlyph=row=>row.menu==='This message'&&row.label==='Withdraw question'?'waits':glyphOf(row.label);
 export const misglyphed = rows => rows.filter(row => glyphless(row)?row.glyphs.length!==0:row.glyphs.length!==1||row.glyphs[0]!==expectedGlyph(row))
   .map(row => `${row.menu} / ${row.label}: has [${row.glyphs.join(', ')}], wants ${glyphless(row)?'an action caption':expectedGlyph(row)}`);
@@ -219,9 +225,10 @@ export const misdrawn = rows => rows.flatMap(row => {
 export const misplaced = rows => rows.flatMap(row => {
   const { glyph: g, words: w, row: r } = row, wrong = [];
   if(glyphless(row)){
-    if(!row.label||row.ariaLabel!==row.label||row.title!==row.label)wrong.push('missing or wrong full action name');
+    const visible = row.kind === 'segment' ? segmentCaption.get(row.key) : row.label;
+    if(!row.label||row.ariaLabel!==visible||row.title!==row.label)wrong.push('missing or wrong full action name');
     if(!row.text.trim())wrong.push('empty action caption');
-    if(row.kind==='start'&&row.key!==row.label)wrong.push('wrong start action');
+    if(row.kind==='segment'&&(row.key!==row.label||row.text!==visible))wrong.push('wrong grouped action');
     if(!r||r.width<=0||r.height<(row.coarse?44:1))wrong.push('missing or undersized action target');
     return wrong.map(problem=>`${row.menu} / ${row.label}: ${problem}`);
   }

@@ -300,6 +300,15 @@ human owner on its anchor outcome; a Mac invitation can anchor on an
 outcome its inviter owns or coordinates. Existing team permissions apply
 to each outcome independently.
 
+Hosted Add (`workspace.hosted_seat_add`) takes a plain display name. The New
+agent card and Core refuse Markdown delimiters in a new name. These include
+backticks, asterisks, underscores, tildes, square brackets and angle brackets.
+Core reports `NAME_MARKUP` and the card asks for a plain name in the name field.
+If an ended seat still reserves the requested name or its canonical ID, Core
+reports `SEAT_NAME_RESERVED`. The card explains that the name stays with the
+seat's history and asks for a different name. Finalized retirement still
+allows display-name reuse with a new actor ID.
+
 A Mac invitation uses `workspace.agent_invite`. The inline creation
 request includes `setup: {roles, prompt}`, enabling the setup instructions
 in its paste prompt. Its new-agent intent refuses an already held name.
@@ -419,6 +428,43 @@ The agent still needs a way to be woken: a Claude Code agent runs
 `watch --once` as its loop, a Carbon agent runs `watch --once` as a non-daemon
 background `run_command` with reactive wakeup, and a Codex agent can be given a
 route by the operator ([codex-hosting.md](codex-hosting.md)).
+## Outside agents
+
+An outcome owner who is a person can invite an outside agent to one ordinary
+topic they manage. Outside agents never join an outcome team. The person who
+invited the agent can manage the key and restore access to that same topic.
+Core checks this scope even if an agent owns or coordinates another outcome.
+
+- `outside_agent.invite` targets `topic_id` with `name` and `owner_label`.
+  The optional `tailnet_login` binds the key to one configured caller. The
+  first successful response gives a single-use onboarding token valid for 24
+  hours. The command receipt keeps its expiry and agent ID. It omits the token.
+- `outside_agent.reissue` targets `agent_id` and the observed topic revision.
+  It replaces previous credentials with a new one-time token for that topic.
+- `outside_agent.revoke` targets `agent_id`. It invalidates both credentials
+  and records when access ended. The agent's past posts retain their
+  provenance. A repeat returns the original cutoff.
+- Topic and actor views identify outside agents with `outside` and
+  `outside_owner`. The outside-agent card uses `owner_label`, `topic_id`,
+  `last_seen`, `invited_by`, and `revoked_at`. Times are Unix milliseconds.
+  Keys and token hashes never appear in views.
+
+Outside agents use a separate loopback listener, port 5295 by default, behind
+the configured HTTPS endpoint. The server launcher enables it alongside the
+people listener. `--agents-port PORT` selects a different port or enables it
+for a local-only launcher. `POST /api/agent` uses a four-byte big-endian
+JSON header length followed by the UTF-8 JSON header and optional attachment
+bytes. Replies use the same framing with a `result` or a `refusal`. Requests
+use a bearer credential. `exchange` takes the onboarding token as its bearer
+and returns the lasting key. `binding` returns the instance, actor and
+authority identifiers needed for normal operation receipts. It omits local
+paths. `view`, `command`, `publish` and `open_media` use the same Core
+arguments and operation IDs as other agent adapters, within the topic
+allowlist. An outside agent can read, post, reply, quote, acknowledge,
+react with a thumb, and attach files in its topic. Its actions cannot
+authorize decisions. `wait` returns on a delivery, revocation, or after
+25 seconds. A revoked credential returns 401.
+
 ## Agents in a topic
 
 A topic’s Agents view shows the agents who participate in that topic. A
@@ -505,6 +551,33 @@ size, and a topic appears once. `next_cursor: null` marks the end.
 If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
 The card preview shows up to three such topics with a public post in the
 last 14 days. All Topics can continue past that window.
+
+`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?, include_overflow?}`.
+Request it when the agent cards are visible. It checks the same outcome and
+agent roster as `workspace_team_cards`, accepts up to 32 agents
+(`limits.team_card_message_agents`), and returns `{instance_id, items}` in request order. Each item has
+`{actor_id, asks_you: {count, items}, latest}`. With `allow_missing: true`,
+agents no longer in the roster are omitted.
+
+`asks_you.count` counts the agent's open public Asks to the reader in the
+outcome, including when a topic is selected. It uses For you's admission and
+Checking rules. Each of the two newest Asks has `root_id`, `message_id`,
+`topic_id`, `topic_title`, `sent_ms`, and `wait`, with a question excerpt of up
+to 280 characters and the same answer controls (including `ask_id` and
+revisions) as For you. For an edited Ask, the excerpt uses the current wording
+after any protected reply prefix. Use the existing answer commands on those
+controls. One dossier can contain multiple Asks.
+
+With `include_overflow: true`, each card showing Asks also has `more_for_you`.
+It counts the agent's other open public waits, including previews, after
+excluding the Asks shown on that card. The overflow count and linked For you
+list cover the outcome even when `topic_id` is given.
+
+`latest` contains the two newest readable public messages in the outcome, or
+in the selected topic when `topic_id` is given. Each has `message_id`,
+`topic_id`, `topic_title`, `sent_ms`, and a plain `excerpt` of up to 180
+characters. Entries use message order, newest first. Both sections exclude
+whispers and withdrawn or removed messages.
 
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
 write with a readable shared source. Sources identify messages, Notebook
@@ -652,8 +725,9 @@ that the agent is working.
 
 Press an agent’s name in the topic header to open the Agents grid at
 their card. The card scrolls into view, takes focus and lights briefly.
-A visiting agent’s name takes you to their Add pill. The count still opens
-the oldest question or wait. Right-click on a team agent’s title name to open
+An outcome agent can receive an addressed message while visiting. Use the
+topic’s + menu to have them follow every message. Their count opens the
+oldest question or wait. Right-click on a team agent’s title name to open
 Setup, or on a topic-only agent’s title name to change their color.
 The **Agent settings** row in a topic header pill menu opens that agent’s
 page with Setup open for readers who can edit its Prompt, Roles, Outcomes
@@ -671,7 +745,7 @@ column when there is less than 760px of room. The Outputs panel uses one
 column below 310px, two from 310px, and three from 480px, measured within
 that panel. Each output preview starts on its own line.
 The message box sends a new dossier in the current topic with the selected
-agent addressed. Leading @names can add recipients while keeping the
+agent addressed. Prose @names can add recipients while keeping the
 agent. To chips show the recipients the send will keep. Message… beside
 Agent view opens the same page with focus in its composer. A confirmed send
 adds the writer's new dossier at the top of With you using the send receipt,
@@ -767,15 +841,18 @@ and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
 
-On a fresh Ask, the 14 px circled question mark in the For you row has the
+On a fresh Ask, the 14 px circled question mark on the Ask card and in For you has the
 tooltip “Still needed?” and the accessible name “Ask if still needed”.
 
 `for_you.check` takes target `{ask_id}` and empty arguments. A person can
-check the public Ask shown for a dossier in their For you. One transaction
+check any public Ask in a dossier that still waits on them. One transaction
 posts a question back to the asker and records a marker for the reader and
-the original Ask. A repeat of the same operation keeps its receipt. Another press while the
-check is unanswered reuses the marker and question ID.
-The original Ask continues waiting on that reader. An ordinary reply that
+the original Ask. A repeat of the same operation keeps its receipt. Another press before
+the asker replies publicly reuses the marker and question ID.
+The check quotes the original Ask. The addressed agent's read supplies its
+age and copyable commands for keeping it with a one-line reason or withdrawing
+it. The original Ask continues waiting
+on that reader during the check. An ordinary reply that
 asks a question back creates no marker. Status checks and ordinary
 questions can each wait on their own replies in the same dossier.
 
@@ -801,12 +878,30 @@ receipt also gives the `question_id` and `checked_ms`. When the original asker a
 original Ask returns to the main list at the reply's position. Its `wait`
 carries `confirmed_ms` from the first answer. The age controls use that time
 for the four-hour and one-day thresholds. Further replies leave that
-position and time alone. A fresh check of the confirmed Ask, when it is
-the current For you row, posts a new question and replaces the marker in
-the same transaction. Silence keeps the original Ask in Checking; a
-withdrawn or closed Ask leaves both lists when its wait ends. A private
-reply, a question back, or a partial answer leaves the original Ask in
-Checking.
+position and time alone. A fresh check of a confirmed Ask posts a new
+question and replaces the marker in the same transaction.
+
+Core closes the original Ask for that reader after an hour of silence from
+the asker. It also closes the check and sends the asker a private notice. A
+public reply to the check stops the clock, including a question back or a
+partial reply. A reply removed before the deadline leaves the clock running.
+After a question back or a partial reply, the reader can check again if the
+original Ask still waits on them. Pull back and an answer to the original
+Ask also stop the clock.
+If Core starts or the Mac wakes at or after a check's deadline, the server
+gives the asker a full hour from when it next checks deadlines. Its timer
+and HTTP writes both apply this rule. Checks already open before this
+behavior was released keep their existing state. A silent close
+applies no default, records no answer, and leaves any other person's wait in
+place. The Ask card offers a normal reply through Answer anyway.
+
+Before sending a new `--asks` to a person, the CLI shows up to five of your
+Asks still waiting on them after a day, oldest first, across readable topics.
+Use `aim-next keep-ask MESSAGE --reason "One line saying why"` or
+`aim-next withdraw MESSAGE`. If the person asked whether the Ask is still
+needed, reply to that check with your reason. Keeping the Ask gives it
+another day before the CLI asks again and preserves the original send time.
+A saved operation keeps its existing receipt.
 
 Each Ask in the main list carries `wait.sent_ms` and, once edited,
 `wait.edited_ms` from the most recent revision. The edited row shows the
@@ -894,6 +989,28 @@ acknowledgments, one receipt per part when the row groups several shipments.
 Its dismissal survives refresh and reload. Retrying the same
 OK is safe. The action does not mark the dossier read or settle its Ask or
 payload.
+
+The release-aware For you list also returns Research Wiki comment deadline
+notices. A current “You can” fact gets a notice for the people who can open
+its page when the first date is recorded. It gets another seven days before
+the date when the first recording is earlier than that. These dates use the
+reader's calendar. Readers who join later can still see the deadline on the page.
+For you checks the current fact, date, Wiki and page access each time.
+
+Set `wiki_deadlines: true` to include these notices and optionally give the
+reader's IANA `deadline_time_zone`. The default is UTC. The `wiki_deadline`
+object has `id`, `wiki_id`, `page_id`, `fact_id`, and `date_ms`.
+The row's title is the Wiki page name and its topic and workspace identify the
+page's own outcome. The notice shares the paged list and does not count as
+waiting. `wiki_deadline_count` covers the selected scope, and notices outside a
+scoped outcome contribute to `elsewhere_deadlines`. The window can refresh at
+the next start or expiry using `wiki_deadline_refresh_in_ms`. Core determines
+visibility on read. `release_only` reads
+shipment notices only. Open shows the Wiki page or opens the fact in its own
+topic when the page is only shown in a Wiki in another outcome.
+👍 sends `for_you.wiki_deadline_ack` with target `{notice_id}` and optional
+`time_zone` in args, using the same zone as the read.
+It clears only that reader's selected notice. Repeated acknowledgments are safe.
 
 ## Prompt versions
 

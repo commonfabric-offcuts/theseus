@@ -1,6 +1,7 @@
 import { opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { leadingNames } from './at-names.mjs';
 import { markSeatEnded } from './people.mjs';
+import { appendOutside } from './outside-agent.mjs';
 
 // Completion changes only writing. Core still owns leading-@ addressing.
 export function mentionQuery(value, start, end = start) {
@@ -18,8 +19,8 @@ export function mentionChoices(members, filter) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-function mentionToken({ id, name, preferName }, members) {
-  const fallback = opaquePersonId(id) ? null : id;
+function mentionToken({ id, name, preferName }, members, allowOpaqueId) {
+  const fallback = !allowOpaqueId && opaquePersonId(id) ? null : id;
   if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.')) return fallback;
   const enabled = members.filter(person => person.enabled !== false);
   const key = name.toLowerCase();
@@ -29,8 +30,8 @@ function mentionToken({ id, name, preferName }, members) {
 }
 
 export class MentionPick {
-  constructor({field, members, admits, insert}) {
-    Object.assign(this, {field, members, admits, insert});
+  constructor({field, members, admits, insert, allowOpaqueId = false}) {
+    Object.assign(this, {field, members, admits, insert, allowOpaqueId});
     this.active = 0; this.query = null; this.list = null; this.listeners = [];
     const on = (type, handler, capture = false) => {
       field.addEventListener(type, handler, capture); this.listeners.push([type, handler, capture]);
@@ -68,7 +69,7 @@ export class MentionPick {
   paint(selectedId) {
     const members = this.members();
     const choices = mentionChoices(members, this.query.filter)
-      .map(person => ({ person, token: mentionToken(person, members) })).filter(({ token }) => token);
+      .map(person => ({ person, token: mentionToken(person, members, this.allowOpaqueId) })).filter(({ token }) => token);
     if (!choices.length) { this.close(); return; }
     this.ensureList();
     const selected = choices.findIndex(({ person }) => person.id === selectedId);
@@ -83,6 +84,7 @@ export class MentionPick {
       const label = person.choiceLabel?.() ?? token;
       row.dataset.label = label;
       paintActorChoice(row, person.id, `@${label}${detail && detail !== token ? ' · ' + detail : ''}`);
+      appendOutside(row, person);
       markSeatEnded(row, person.seat_ended);
       row.onclick = () => this.pick(row); return row;
     });
@@ -108,7 +110,7 @@ export class MentionPick {
     const members = this.members();
     const { actorId, token, label } = row.dataset;
     const person = mentionChoices(members, query.filter).find(person => person.id === actorId);
-    if (!person || mentionToken(person, members) !== token || (person.choiceLabel?.() ?? token) !== label) {
+    if (!person || mentionToken(person, members, this.allowOpaqueId) !== token || (person.choiceLabel?.() ?? token) !== label) {
       this.field.focus({preventScroll:true});
       this.query = query;
       this.paint(actorId);

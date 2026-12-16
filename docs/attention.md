@@ -129,6 +129,12 @@ effect uses one overlay with up to three reusable marks, and its visual count
 steps on contact. A wait that arrives after a fall begins goes into the next
 batch. The animation makes no additional reads and does not move the feed.
 
+For you places up to three links from the whole question before the picture
+previews and named file pills. It reserves each picture's space while loading.
+The card uses the existing message source read after paint and only while the
+card is visible. An edit or file removal invalidates the displayed source.
+Links and attachments open with the usual message controls.
+
 A person sent a message by name keeps reading that message after they lose
 its topic, but can no longer read through the topic; `topic_readable` is
 false, and they settle it with `delivery.ack`. When the topic is archived, a
