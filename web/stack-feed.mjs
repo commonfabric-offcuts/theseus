@@ -2167,7 +2167,7 @@ export class StackFeed {
     return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
-  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, archiveNotice = false } = {}) {
+  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -2283,10 +2283,9 @@ export class StackFeed {
           const unconfirmed = !latest || latest.aside_revision < asideRevision;
           const archived = current && latest.below && !latest.aside_keep &&
             (!this.keepArchivedStarred || !latest.starred?.length);
-          // The current center can keep showing an archived dossier until
-          // this callback advances it. Use the receipt for that departure.
-          if (below && (archiveNotice && result.through !== null ||
-              (done ? matchesDone(latest, doneMark) || unconfirmed : archived || unconfirmed && !kept))) {
+          if (below && (done ? matchesDone(latest, doneMark) || unconfirmed
+                           : archived || noticeWhenKept && current && latest.below ||
+                             unconfirmed && (!kept || noticeWhenKept))) {
             dismiss = this.showDossierUndo(`${done ? 'Marked done' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
           } else if (!below) {
             this.dossierNotices?.get(root)?.();
@@ -2472,7 +2471,7 @@ export class StackFeed {
     const stack = this.stackFor(root);
     if (!stack) return Promise.resolve(false);
     return new Promise((resolve, reject) => {
-      if (!this.setAside(stack, true, { focus: false, archiveNotice: true, committed: () => resolve(true), refused: reject }))
+      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, committed: () => resolve(true), refused: reject }))
         resolve(false);
     });
   }

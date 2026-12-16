@@ -180,9 +180,10 @@ try {
       await swipeBand.waitFor();
       await swipeBand.waitFor({ state: 'detached' });
       assert.equal(await section(ask.message_id).count(), 1);
-      while (!await card(middle).count()) {
+      for (let more = 0; more < 8 && !await card(middle).count(); ++more) {
         await press(section(ask.message_id).getByRole('button', { name: 'Load earlier replies' }).first());
       }
+      await card(middle).waitFor();
     }
     const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
@@ -210,6 +211,8 @@ try {
     await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first());
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
+    assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('.kept-dossier-toast').count(), 0, 'put-away does not show a toast');
     await page.keyboard.press('Meta+z');
     await section(nextAtDepth.message_id).waitFor();
     await press(put());
@@ -251,20 +254,28 @@ try {
     assert.ok(arrival.items[0].seq > lateCleared.result.cleared_new.through, 'the clear stops before the late arrival');
     assert.equal(arrival.items[0].unread, true, 'the later reply in the same dossier remains new');
     if (!phone) {
-      const waiting = dockRow(ask.message_id).first();
-      if (!await waiting.count()) await exposeDock(off);
-      await press(waiting);
-      await section(ask.message_id).waitFor();
+      const ordinary = dockRow(seen.message_id).first();
+      if (!await ordinary.count()) await exposeDock(off);
+      await press(ordinary);
+      await section(seen.message_id).waitFor();
       const retired = page.waitForResponse(response => response.url().endsWith('/api/command') &&
         response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
       retired.catch(() => {});
       try {
-        await swipeRight(section(ask.message_id).locator('.dossier-cover'), { archive: true });
+        await swipeRight(section(seen.message_id).locator('.message-preview').first(), { archive: true });
         const archived = await retired;
         assert.equal(archived.status, 'committed', JSON.stringify(archived));
-        assert.equal(archived.result.message_id, ask.message_id);
+        assert.equal(archived.result.message_id, seen.message_id);
+        assert.equal(archived.result.changed, true);
         const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Archived' });
-        await notice.getByRole('button', { name: 'Undo' }).waitFor();
+        const undo = notice.getByRole('button', { name: 'Undo' });
+        await undo.waitFor();
+        const restore = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+          response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
+        restore.catch(() => {});
+        await page.keyboard.up('Meta');
+        await press(undo);
+        assert.equal((await restore).result.through, null);
       } finally { await page.keyboard.up('Meta'); }
     }
     await press(page.locator('#inline-kind-message'));
