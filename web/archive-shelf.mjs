@@ -39,7 +39,7 @@ function copyDossierViewport(section, top, bottom) {
     }
     const frame = child.getBoundingClientRect();
     const replies = copyOf(child, false);
-    replies.style.height = `${frame.height}px`;
+    replies.style.flex = `0 0 ${frame.height}px`;
     for (const reply of child.children) {
       const rect = reply.getBoundingClientRect();
       if (!rect.height || rect.bottom <= top || rect.top >= bottom) continue;
@@ -49,6 +49,7 @@ function copyDossierViewport(section, top, bottom) {
         width: `${rect.width}px`, height: `${rect.height}px` });
       replies.append(copy);
     }
+    if (frame.height && !replies.childElementCount) replies.style.display = 'block';
     content.append(replies);
   }
   return content;

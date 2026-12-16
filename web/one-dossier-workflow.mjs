@@ -112,7 +112,11 @@ export class OneDossierWorkflow {
   }
 
   async advance(root, next, departure, archived) {
-    await this.view.open(next, { focus: false });
+    const opening = this.view.open(next, { focus: false });
+    // A resident open selects synchronously. Retire the old writing surface
+    // in that same turn, before the layout observers settle the new center.
+    if (next === this.pendingPreview && this.centered(next)) this.onChange(null);
+    await opening;
     if (!this.centered(next)) return;
     this.arrived(departure);
     if (!archived) this.leaving(root, departure);
