@@ -90,6 +90,7 @@ import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
+import { appendOutside, OutsideAgentCard, outsideAudience, paintOutsideWarning } from './outside-agent.mjs';
 import { answerCountWords, TopicHeaderBar } from './topic-header-bar.mjs';
 import { outcomeColors } from './outcome-colors.mjs';
 import { TopicSettings } from './topic-settings.mjs';
@@ -3890,6 +3891,7 @@ function keepRetiringWikiWriter(writer) {
   return retiredWriting.attempt;
 }
 
+const wikiReplyComposers = new Set();
 function wikiDiscussionControls(current) {
   return {
     message: item => {
@@ -3984,12 +3986,17 @@ function wikiDiscussionControls(current) {
         if ((await Promise.all(parked.map(keepRetiringWikiWriter))).some(saved => !saved))
           throw Error('Keep this page open until the earlier Wiki reply can be saved.');
       }
-      const reads = (name, args) => api.view(name, args, { readClass: 'foreground', whileBusy: still });
-      const roster = opened && opened.topic.id !== topic.id ? await scopedReplyRecipients(opened, reads) : null;
+      const reads = (name, args, { readClass = 'foreground' } = {}) => api.view(name, args, { readClass, whileBusy: still });
+      const roster = opened && opened.topic.id !== topic.id ? await scopedReplyRecipients(opened, reads, still) : {
+        followRecipients: ui => {
+          wikiReplyComposers.add(ui);
+          return () => wikiReplyComposers.delete(ui);
+        },
+      };
       if (!still()) return null;
       return { api, bootstrap, journal: registry.journal, template: cardReplies.template,
         review: (...args) => run(() => showVersions(...args)), callbacks: {
-        actorLabel, reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, people: whisperPeople,
+        actorLabel, reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience, people: whisperPeople,
         ...roster, reviewState,
         images: async editor => checkedView(await api.view('topic_images', {
           topic_id: editor.context.topicId,
@@ -4478,7 +4485,16 @@ function bindCardImageMenus(card, item) {
   }
 }
 // Prefer the reader’s saved choice. Only agents have default colors.
-const colorShown = (id, kind = 'agent') => id === bootstrap.actor ? null : colors?.color(id, kind) ?? defaultColor(id, kind);
+const colorShown = (id, kind = 'agent') => id === bootstrap.actor || outsidePerson(id) ? null
+  : colors?.color(id, kind) ?? defaultColor(id, kind);
+let outsideParticipants = new Map(), outsideDirectory = new Map();
+function outsidePerson(id, records = null) {
+  return (records ? records.find(person => actorId(person) === id && person.outside === true)
+    : outsideParticipants.get(id)) ?? outsideDirectory.get(id);
+}
+function topicOutsideAudience(id) {
+  return id === topic?.id ? outsideAudience(views?.participants) : [];
+}
 // Only the label changes; all record lookup, color and routing keep the ID.
 const historicalActors = new Map();
 let paintedRetiredRevision = 0;
@@ -5281,7 +5297,7 @@ function topicTeamName(person, label, visiting) {
   // page already reads for addressing before offering a Team destination.
   const id = person.actor_id, agent = person.kind === 'agent';
   const onHeader = desktopTopicBar?.active;
-  if (!outcomeMembers && !onHeader) return null;
+  if (!person.outside && !outcomeMembers && !onHeader) return null;
   const onTeam = outcomeMembers?.some(member => member.actor_id === id) ?? false;
   const mayAddress = onHeader && id !== bootstrap.actor && person.enabled !== false;
   if (!onHeader && !onTeam && !agent) return participantName(person, label);
@@ -5290,6 +5306,14 @@ function topicTeamName(person, label, visiting) {
     name = node('button', label, 'pill-name');
     name.type = 'button';
     topicTeamNames.set(id, name);
+  }
+  if (person.outside === true) {
+    if (name.outsideLabel !== label) { name.textContent = label; name.outsideLabel = label; }
+    appendOutside(name, person);
+    name.refreshAction = () => name.setAttribute('aria-haspopup', 'dialog');
+    name.refreshAction();
+    name.onclick = () => run(() => showOutsideAgentCard(id, person.topic_id, name));
+    return name;
   }
   if (onTeam) name.dataset.topicTeam = id;
   else delete name.dataset.topicTeam;
@@ -5491,6 +5515,7 @@ function paintTopicAgentAttention(name, counts) {
 // Each person in the topic is one pill in their colour: the reader's own is
 // black, as their messages are.
 function participantPill(person) {
+  if (person.outside === true) return 'outside-person-pill';
   if (person.actor_id === bootstrap.actor) return 'own-pill';
   const color = colorShown(person.actor_id, person.kind);
   const tint = color ? `agent-${color}` : '';
@@ -5641,7 +5666,23 @@ function paintCardAuthor(author, item) {
       if (pill?.dataset?.windowAgentTrigger !== undefined) unwireWindowAgentPill(pill);
   }
   const byline = principal ?? (!item.writer_id && item.author_kind === 'agent' ? writer : null);
-  if (!floating && byline && item.author_id !== bootstrap.actor) {
+  const outside = item.outside === true;
+  if (byline && outside) {
+    appendOutside(byline, item);
+    byline.tabIndex = 0;
+    byline.setAttribute('role', 'button');
+    byline.setAttribute('aria-haspopup', 'dialog');
+    byline.onclick = event => {
+      event.stopPropagation();
+      run(() => showOutsideAgentCard(item.author_id, item.topic_id, byline));
+    };
+    byline.onkeydown = event => {
+      if (event.isComposing || event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      byline.click();
+    };
+  }
+  if (!outside && !floating && byline && item.author_id !== bootstrap.actor) {
     byline.tabIndex = 0;
     byline.setAttribute('role', 'button');
     if (item.author_kind !== 'agent') byline.setAttribute('aria-haspopup', 'dialog');
@@ -5688,9 +5729,11 @@ function whisperPeople() {
     typeof freshness.hasUnclassifiedContent === 'function' && typeof freshness.dirty?.has === 'function' &&
     !freshness.hasUnclassifiedContent() && !['topic', 'workspace_members', 'actors', 'availability'].some(key => freshness.dirty.has(key));
   const members = topicId => [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
-    .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor)
+    .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor &&
+      (person.outside !== true || person.receiving !== false))
     .map(person => ({
       id: person.actor_id, name: person.name ?? null,
+      ...(person.outside === true ? { outside: true, outside_owner: person.outside_owner } : {}),
       ...(person.kind === 'agent' || opaquePersonId(person.actor_id) ? { choiceLabel: () => actorLabel(person.actor_id) } : {}),
       preferName: person.kind === 'human' && !person.name_truncated && rosterIsCurrent(),
       ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
@@ -8810,6 +8853,12 @@ async function checkAvailability(read, current, topicDenied = true) {
   views.resetStars();
   if (topicDenied) {
     closeWindowAgentCard();
+    const warning = $('outside-topic-warning');
+    if (warning) {
+      warning.hidden = true;
+      warning.replaceChildren();
+      delete warning.warningKey;
+    }
     closeTopicAgents(false, true);
     closeTopicKnowledge(true);
     wikiFiling?.close();
@@ -9492,7 +9541,7 @@ async function initialize() {
     transfer: transferCoverAsk, review: showCoverAskRecovery,
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage, payloadFiles: drawCoverPayloadFiles,
-    colorOf: id => colorShown(id), canReply: coverWritingAvailable,
+    colorOf: id => colorShown(id), outsidePerson, canReply: coverWritingAvailable,
     reply: (...args) => run(() => replyBelowCover(...args)),
     replyToChoice: (...args) => run(() => replyToChoice(...args)),
     sharedLinks: (root, topicId) => topicSharedLinks?.topicId === topicId && topicSharedLinks.current()
@@ -10058,7 +10107,7 @@ async function initialize() {
     images: topicImages, imageBytes,
     actorLabel,
     admits: (p, editor) => registry?.isCurrent(p, editor),
-    reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded,
+    reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience,
     uploads: editor => registry.sessionFor(editor).uploads,
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
@@ -10109,12 +10158,13 @@ async function initialize() {
     sourceRedrawn: () => { paintReaderThumb$(); noteRead(); },
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,
     actorName: displayActor,
+    openOutside: (source, opener) => run(() => showOutsideAgentCard(source.author_id ?? source.author, source.topic_id, opener)),
     observeActorHistory: source => rememberActorHistory(historicalActors, source),
     actorLabel,
     admits: (p, editor) => registry?.isCurrent(p, editor),
     writes: (p, editor) => registry?.isWritable(p, editor),
     closing: p => registry?.isClosing(p),
-    reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded,
+    reach: recipientReach, addressable: addressPeople, seatEnded: actorSeatEnded, outsidePerson, outsideAudience: topicOutsideAudience,
     revisionOffer,
     retrySource: () => run(retrySource),
     uploads: editor => registry?.sessionFor(editor).uploads,
@@ -11103,14 +11153,25 @@ function openSent(item) {
 // The topic's participants and the names the composer offers. Readers may
 // add participants. The topic creator and outcome organisers may remove them.
 function paintParticipants(current, participants) {
+  outsideParticipants = new Map(participants.filter(person => person.outside === true).map(person => [actorId(person), person]));
+  paintOutsideWarning($('outside-topic-warning'), outsideAudience(participants),
+    (person, opener) => run(() => showOutsideAgentCard(person.actor_id, current.id, opener)));
+  const card = outsideAgentCard;
+  if (card?.person.topic_id === current.id && !card.busy) {
+    const next = participants.find(person => person.actor_id === card.person.actor_id && person.outside === true);
+    if (!next) closeOutsideAgentCard();
+    else if (next.last_seen !== card.person.last_seen || next.revoked_at !== card.person.revoked_at ||
+        next.outside_owner !== card.person.outside_owner || current.title !== card.title) card.paint(next, current.title);
+  }
   const people = participants.map(person => !person.seat_ended && actorSeatEnded(person.actor_id) ? { ...person, seat_ended: true } : person);
   const mayAdd = canAddTopicParticipants(current);
   participantsPanel?.paint(people, mayAdd && managesTopic(current, bootstrap.actor), current.version, mayAdd);
   topicAgents?.page?.paint();
   // The team's entries come first: they carry names, which participants do not.
   // A disabled person cannot be sent to, so they are not offered.
-  fillNames($('addressable-names'), [...outcomeMembers ?? [], ...participants].filter(person => person.enabled !== false)
-    .map(person => ({ id: person.actor_id, name: person.name, kind: person.kind })), personChoice);
+  fillNames($('addressable-names'), [...outcomeMembers ?? [], ...participants].filter(person => person.enabled !== false &&
+    (person.outside !== true || person.receiving !== false))
+    .map(person => ({ ...person, id: person.actor_id })), personChoice);
   // Who may be addressed changed: repaint the recipient chips and choice.
   paintVisitorRecipients();
   coverAsks?.paintRecipients(current.id);
@@ -11121,14 +11182,26 @@ function topicVisitingAgents() {
     Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
 }
 function paintVisitorRecipients() {
-  if (reader?.sessions) { reader.paintRecipients(); reader.paintChoice?.(); }
-  if (inline?.editor) { inline.paintRecipients(); inline.paintChoice?.(); }
+  if (reader?.sessions) {
+    reader.paintRecipients(); reader.paintChoice?.();
+    if (reader.input?.mentions?.open) reader.input.mentions.update();
+  }
+  if (inline?.editor) {
+    inline.paintRecipients(); inline.paintChoice?.();
+    if (inline.input?.mentions?.open) inline.input.mentions.update();
+  }
   cardReplies?.paint();
+  for (const ui of wikiReplyComposers) if (ui.editor) {
+    ui.paintRecipients();
+    ui.paintChoice();
+    if (ui.input?.mentions?.open) ui.input.mentions.update();
+  }
 }
 // The topic's people a message can be to, as names tapped once: everyone in it but the reader.
 function addressPeople() {
   return (participantsPanel?.presentPeople() ?? views?.participants ?? [])
-    .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor).map(person => person.actor_id);
+    .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor &&
+      (person.outside !== true || person.receiving !== false)).map(person => person.actor_id);
 }
 function designMentionPeople(topicId) {
   return [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
@@ -11151,7 +11224,7 @@ function recipientReach(name, topicId = topic?.id) {
     if (panel === participantsPanel && topicId === topic?.id && panel?.topicAdd.current()) return setParticipation(name, true);
   } : null;
   const known = [...present, ...outcomeMembers ?? []].find(person => person.actor_id === name);
-  if (known?.enabled === false) return { reachable: false, disabled: true };
+  if (known?.enabled === false || known?.outside === true && known.receiving === false) return { reachable: false, disabled: true };
   if (present.some(person => person.actor_id === name)) return { reachable: true };
   if (known?.kind === 'agent' && outcomeMembers?.some(person => person.actor_id === name)) {
     return { reachable: true, visiting: true };
@@ -11244,6 +11317,7 @@ async function refreshDirectory(fresh = false) {
   while (fresh && directoryRead) await directoryRead.catch(() => {});
   directoryRead ??= readDirectory(api, bootstrap.instance_id, { readClass: fresh ? 'foreground' : 'background' }).then(({ items }) => {
     directoryPeople = items;
+    outsideDirectory = new Map(items.filter(person => person.outside === true).map(person => [actorId(person), person]));
     directoryNames = new Map(items.map(person => [actorId(person), person.name]));
     fillNames($('directory-names'), items, personChoice);
     $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
@@ -12476,6 +12550,8 @@ function closeTopicAgents(restore = true, force = false) {
 }
 
 async function showMessageAuthorCard(item, name, card) {
+  const outside = item.outside === true ? item : outsidePerson(item.author_id);
+  if (outside) return showOutsideAgentCard(item.author_id, item.topic_id, name);
   const source = views, access = listAccessEpoch, gesture = readingGesture;
   const author = name.closest('.message-author');
   const selector = name.classList.contains('delegated-for') ? '.delegated-for' : '.author-name';
@@ -12488,6 +12564,102 @@ async function showMessageAuthorCard(item, name, card) {
     await showTopicAgents({ member: item.author_id, opener: card, sourceName: displayActor(item.author_id) });
   }
 }
+
+let outsideAgentCard = null, outsideCardOpen = 0;
+function closeOutsideAgentCard(restore = false) {
+  outsideCardOpen += 1;
+  outsideAgentCard?.remove(restore);
+  outsideAgentCard = null;
+}
+
+async function showOutsideAgentCard(id, topicId, anchor) {
+  if (outsideAgentCard?.anchor === anchor) return closeOutsideAgentCard(true);
+  if (!id || !topicId || retired || !anchor.isConnected) return;
+  closeWindowAgentCard();
+  const opening = outsideCardOpen, access = listAccessEpoch, view = views, activeApi = api;
+  const current = () => outsideCardOpen === opening && !retired && views === view && access === listAccessEpoch &&
+    anchor.isConnected && !topicUnavailable && !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
+  const read = async (name, args) =>
+    checkedView(await activeApi.view(name, args, { readClass: 'foreground' }), bootstrap.instance_id);
+  const ownerCard = async () => {
+    if (bootstrap.actor_kind !== 'human') return null;
+    try {
+      const person = await read('outside_agent', { agent_id: id });
+      return person.agent_id === id && person.outside === true ? { ...person, actor_id: id } : null;
+    } catch (error) {
+      if (readFailure(error).kind === 'forbidden') return null;
+      throw error;
+    }
+  };
+  if (!current()) return;
+  let record = topicId === topic?.id ? views?.participants?.find(person => person.actor_id === id && person.outside === true) : null;
+  let title = topicId === topic?.id ? topic.title : '';
+  if (!record) {
+    const owned = await ownerCard();
+    if (!current()) return;
+    topicId = owned?.topic_id ?? topicId;
+    const opened = await read('topic', { topic_id: topicId });
+    if (!current() || opened.topic.id !== topicId) return;
+    record = opened.participants.find(person => person.actor_id === id && person.outside === true) ?? owned;
+    title = opened.topic.title;
+  }
+  if (!record || record.topic_id !== topicId || !current()) return;
+  const mayCutOff = person => current() && bootstrap.actor_kind === 'human' && person.invited_by === bootstrap.actor;
+  const operations = outsideRevokeOperations;
+  const card = new OutsideAgentCard({
+    anchor, name: displayActor(id), person: record, title, nameOf: displayActor, reader: bootstrap.actor, mayCutOff,
+    close: restore => { if (outsideAgentCard === card) closeOutsideAgentCard(restore); },
+    revoke: async person => {
+      if (outsideAgentCard !== card || !mayCutOff(person)) return null;
+      const authority = { ...bootstrap.authority };
+      const key = JSON.stringify([authority.authority_id, authority.authority_epoch, id]);
+      const operation = operations.get(key) ?? crypto.randomUUID();
+      operations.set(key, operation);
+      const receipt = await pipelineSend('outside_agent.revoke', { agent_id: id }, {}, {}, operation);
+      if (receipt?.operation_id !== operation || receipt?.instance_id !== bootstrap.instance_id)
+        throw Error('Could not confirm the cut-off. Try again.');
+      if (receipt.status === 'rejected') {
+        operations.delete(key);
+        throw Error(receipt.error?.message || 'Core refused to cut off this agent.');
+      }
+      const result = receipt.result;
+      if (receipt.status !== 'committed' || result?.agent_id !== id || result.outside !== true ||
+          result.topic_id !== topicId || !Number.isSafeInteger(result.revoked_at))
+        throw Error('Could not confirm the cut-off. Try again.');
+      operations.delete(key);
+      const updated = { ...person, ...result, receiving: false };
+      const owns = current() && outsideAgentCard === card;
+      const version = receipt.affected?.find(change => change.kind === 'topic' && change.id === topicId)?.version;
+      const showingInviteTopic = topic?.id === topicId && views?.participants;
+      if (owns && showingInviteTopic && Number.isSafeInteger(version) && topic.version <= version) {
+        views.participants = views.participants.map(row => row.actor_id === id ? updated : row);
+        paintParticipants(topic, views.participants);
+      } else if (owns) {
+        const latest = await read('topic', { topic_id: topicId });
+        if (outsideAgentCard !== card || !current()) return null;
+        if (showingInviteTopic) {
+          freshness?.invalidate('topic', latest.topic.version, true);
+          freshness?.request();
+        }
+        const projected = latest.participants.find(row => row.actor_id === id && row.outside === true);
+        return projected ?? updated;
+      }
+      freshness?.request();
+      return owns ? updated : null;
+    },
+  });
+  outsideAgentCard = card;
+  if (mayCutOff(record)) {
+    try {
+      const latest = await ownerCard();
+      if (current() && outsideAgentCard === card && !card.busy && card.person === record &&
+          latest?.topic_id === topicId) card.paint({ ...record, ...latest });
+    } catch {
+      // The topic already supplied this reader with the same card fields.
+    }
+  }
+}
+const outsideRevokeOperations = new Map();
 
 function topicAgentWaiting(actor) {
   const counts = views?.dossierPaging?.agentAttention?.waiting_by_author;
@@ -12546,6 +12718,7 @@ function wireWindowAgentPill(pill, actor, anchor = () => pill) {
 
 function closeWindowAgentCard(surface) {
   if (windowAgentCard && (!surface || surface.contains(windowAgentCard.anchor()))) windowAgentCard.close(false);
+  if (!surface || outsideAgentCard && surface.contains(outsideAgentCard.anchor)) closeOutsideAgentCard();
 }
 
 let readAgentDetails;
@@ -13061,7 +13234,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   }
   if (creation && current()) await page.openCreation();
 }
-async function scopedReplyRecipients(opened, read) {
+async function scopedReplyRecipients(opened, read, owns) {
   const destination = opened.topic;
   const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
     await readMembers({ view: read }, bootstrap.instance_id,
@@ -13069,25 +13242,55 @@ async function scopedReplyRecipients(opened, read) {
       if (readFailure(error).kind === 'forbidden') return [];
       throw error;
     });
-  const participants = opened.participants.filter(person => person.actor_id !== bootstrap.actor && person.enabled);
-  const roster = new Map([...members, ...participants].filter(person => person.actor_id !== bootstrap.actor)
-    .map(person => [person.actor_id, person]));
-  const offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended)
-    .map(person => ({ id: person.actor_id, name: person.name, seat_ended: person.seat_ended }));
+  let projection, participants, roster, offered;
+  const project = records => {
+    projection = records;
+    participants = records.filter(person => person.actor_id !== bootstrap.actor && person.enabled &&
+      (person.outside !== true || person.receiving !== false));
+    roster = new Map([...members, ...participants].filter(person => person.actor_id !== bootstrap.actor)
+      .map(person => [person.actor_id, person]));
+    offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended)
+      .map(person => ({ ...person, id: person.actor_id }));
+  };
+  project(opened.participants);
   return {
     addressable: () => participants.map(person => person.actor_id),
     actorLabel: id => roster.get(id)?.name || actorLabel(id),
+    outsidePerson: id => outsidePerson(id, projection),
+    outsideAudience: id => id === destination.id ? outsideAudience(projection) : [],
     seatEnded: id => roster.get(id)?.seat_ended === true,
     people: () => ({ everyone: participants.map(person => person.actor_id), members: () => offered,
       kindOf: id => id === bootstrap.actor ? undefined : roster.get(id)?.kind }),
-    reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
+    reach: id => projection.some(person => person.actor_id === id && person.outside === true && person.receiving === false)
+      ? { reachable: false, disabled: true } : roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
+    followRecipients: ui => {
+      const current = () => owns() && !ui.disposed;
+      const refresh = reloader(async () => {
+        if (!current()) return;
+        const next = checkedView(await read('topic', { topic_id: destination.id }, { readClass: 'background' }), bootstrap.instance_id);
+        if (!current() || next.topic.id !== destination.id || !Array.isArray(next.participants)) return;
+        project(next.participants);
+        if (ui.editor && !ui.root.hidden) {
+          ui.paintRecipients();
+          ui.paintChoice();
+          if (ui.input?.mentions?.open) ui.input.mentions.update();
+        }
+      });
+      const stop = live?.listen(event => {
+        if (!current()) stop?.();
+        else if (refreshesContent(event)) void refresh().catch(() => {});
+      });
+      // Close the gap between reading the destination and mounting its composer.
+      void refresh().catch(() => {});
+      return stop;
+    },
   };
 }
 
 async function openScopedCardReply(id, topicId, workspaceId, host, opener, current) {
   const owns = () => current() && host.isConnected;
-  const read = async (name, args) => checkedView(await api.view(name, args, {
-    readClass: 'foreground', whileBusy: owns,
+  const read = async (name, args, { readClass = 'foreground' } = {}) => checkedView(await api.view(name, args, {
+    readClass, whileBusy: owns,
   }), bootstrap.instance_id);
   const elsewhere = topicId !== topic.id;
   const opened = elsewhere ? await read('topic', { topic_id: topicId }) : null;
@@ -13095,7 +13298,7 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
   if (!owns()) return;
   if (destination?.id !== topicId || destination.workspace_id !== workspaceId ||
       destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
-  const recipientScope = elsewhere ? await scopedReplyRecipients(opened, read) : null;
+  const recipientScope = elsewhere ? await scopedReplyRecipients(opened, read, owns) : null;
   if (!owns()) return;
   await cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener });
 }
@@ -13213,7 +13416,7 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
     layer, workspace, phoneChip: topic || team ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
     live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
-    nameOf: displayActor, colorOf: colorShown, notice: status,
+    nameOf: displayActor, colorOf: colorShown, outsidePerson, notice: status,
     dismissed: forYouDismissals(), dismissedAnswers: dismissedForYouAnswers(),
     answerDismissed: () => { if (topic) refreshDossierCounts(); },
     openAnswer: async (item, opener) => {

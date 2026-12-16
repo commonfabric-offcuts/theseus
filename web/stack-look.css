@@ -2820,3 +2820,30 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 .for-you-answer .for-you-result:empty, .for-you-answer .for-you-reply:empty { display: none; }
 
 .for-you-answer [hidden] { display: none; }
+
+.for-you-place:has(.outside-provenance) {
+  max-width: 100%;
+  min-width: 0;
+  overflow: visible;
+}
+.for-you-agent:has(.outside-provenance) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  background: transparent;
+  padding-inline: 0;
+}
+:is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-meta:has(.outside-provenance) {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.open-dossier-detail:has(.outside-provenance) {
+  white-space: normal;
+}
+.outside-reader-author {
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: start;
+}

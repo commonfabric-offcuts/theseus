@@ -4,6 +4,7 @@
 // it folded into one quiet line, a button that opens its card below it and
 // folds it away again.
 import { paintAuthor } from './marks.mjs';
+import { appendOutside } from './outside-agent.mjs';
 import { linkWords } from './links.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -83,7 +84,10 @@ export function paintOwnNoteFold(entry, item) {
 // A fold's line carries the Unread pill of a message marked unread; any other entry has no line.
 export function paintFold(entry, marked) {
   const fold = folds.get(entry);
-  if (fold) paintAuthor(fold.author, fold.name, null, marked);
+  if (fold) {
+    paintAuthor(fold.author, fold.name, null, marked);
+    if (fold.item.outside === true) appendOutside(fold.author.querySelector('.author-name'), fold.item);
+  }
 }
 
 // The entry opened to show its card, and that card, to take the focus.

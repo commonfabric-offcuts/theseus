@@ -2428,3 +2428,111 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 @media (max-width: 760px), (any-pointer: coarse) {
   .message-data-subject { min-block-size: 44px; }
 }
+
+:root {
+  /* Each place's own light or dark decides: Black is dark on a Light Mac too. */
+  --outside-ink: light-dark(#624009, #ffd086);
+  --outside-background: light-dark(#fff1d9, #241909);
+  --outside-border: light-dark(#956826, #bb8740);
+  --outside-panel: light-dark(#fffbf2, #171612);
+  --outside-panel-ink: light-dark(#2a2115, #f8f3e9);
+  --outside-panel-muted: light-dark(#5c5141, #c7c0b4);
+  --outside-cut-ink: light-dark(#791c15, #ffd3cb);
+  --outside-cut-background: light-dark(#ffe5e1, #3e1916);
+  --outside-cut-border: light-dark(#a64137, #e18779);
+}
+.outside-provenance {
+  display: inline-flex;
+  align-items: center;
+  gap: .3em;
+  margin-inline-start: .35em;
+  font-size: .85em;
+  color: inherit;
+}
+.outside-tag {
+  padding: .06em .32em;
+  border: 1px solid var(--outside-border);
+  border-radius: .25em;
+  background: var(--outside-background);
+  color: var(--outside-ink);
+  font-size: .9em;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+.outside-owner { font-weight: 550; }
+/* Where room is short the name gives way and the mark stays whole. The card and the message say whose agent it is. */
+:is(.stack-who, .floating-window-byline, .cover-wait-byline) .outside-owner { display: none; }
+.stack-who:has(> .outside-provenance) { display: inline-flex; align-items: center; }
+.stack-who > .stack-who-name { min-inline-size: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-who > .outside-provenance { flex: none; }
+.outside-topic-warning:not([hidden]) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem 1rem;
+  margin-block: .65rem 1rem;
+  padding: .5rem .75rem;
+  color: var(--outside-ink);
+  background: var(--outside-background);
+  border: 1px solid var(--outside-border);
+  border-radius: .6rem;
+}
+.outside-manage {
+  border: 0;
+  padding: .35em;
+  color: inherit;
+  background: transparent;
+  text-decoration: underline dotted;
+  text-underline-offset: .22em;
+}
+.outside-writing-hint {
+  display: block;
+  width: fit-content;
+  padding: .12em .42em;
+  border-radius: .25em;
+  color: var(--outside-ink);
+  background: var(--outside-background);
+  font-size: .85em;
+}
+.outside-agent-card {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 1000;
+  inline-size: max-content;
+  max-inline-size: min(30rem, calc(100vw - 24px));
+  max-block-size: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+  color: var(--outside-panel-ink);
+  background: var(--outside-panel);
+  border: 1px solid var(--outside-border);
+  border-radius: .75rem;
+  box-shadow: 0 6px 28px #0005;
+}
+.outside-card-details { min-block-size: 0; overflow: auto; }
+.outside-agent-card h2 { margin: 0; font-size: 1.12rem; }
+.outside-card-owner { margin: .3rem 0 0; }
+.outside-card-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .35rem .8rem;
+  margin: .8rem 0;
+}
+.outside-card-fields dd { margin: 0; }
+.outside-agent-card p, .outside-card-fields dt { color: var(--outside-panel-muted); }
+.outside-cut-off {
+  flex-shrink: 0;
+  min-block-size: 44px;
+  padding: .5rem .8rem;
+  font-weight: 700;
+  border-radius: .45rem;
+  border: 1px solid var(--outside-cut-border);
+  background: var(--outside-cut-background);
+  color: var(--outside-cut-ink);
+}
+.outside-card-status { margin: .55rem 0 0; }
+.outside-card-status:empty { display: none; }
+.outside-agent-card [hidden] { display: none; }

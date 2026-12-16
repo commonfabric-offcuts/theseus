@@ -159,7 +159,7 @@ class OutsideAgents:
 
     def _view_outside_agent(self, db, actor, args):
         agent = args.get("agent_id")
-        return dict(agent_id=agent, **card(self._outside_card_for_owner(db, actor, agent)))
+        return dict(instance_id=self.instance_id, agent_id=agent, **card(self._outside_card_for_owner(db, actor, agent)))
 
     def _reissue_outside_agent(self, db, actor, envelope, private=None):
         if private is None:

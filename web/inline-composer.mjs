@@ -1,5 +1,6 @@
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { paintAddress, visitingAddressTip } from './people.mjs';
+import { paintOutsideWriting } from './outside-agent.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
@@ -913,7 +914,7 @@ export class InlineComposer {
     const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
     const names = this.names(editor);
     paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people,
-      nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
+      nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded, outsidePerson: this.callbacks.outsidePerson,
       named: recipientChoices(names).map(({ name }) => name), reach: this.callbacks.reach,
       topicId: editor.context?.topicId, remove: off,
       toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
@@ -972,6 +973,7 @@ export class InlineComposer {
     const { readOnly, sendDisabled } = status;
     const editor = this.editor;
     if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
+      paintOutsideWriting(this.field, []);
       this.designPicker?.update(null);
       this.input?.paintMentionProblem(null);
       if (editor) this.paintKind();
@@ -984,6 +986,9 @@ export class InlineComposer {
     const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
       : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
+    const privateMessage = whisperDraft(draft, Boolean(this.cardReply && this.presentation?.source?.whisper));
+    const outside = this.callbacks.outsideAudience?.(editor.context?.topicId) ?? [];
+    paintOutsideWriting(this.field, privateMessage ? outside.filter(person => names.length === 1 && names[0] === person.actor_id) : outside);
     const everyone = this.$('recipient-everyone');
     if (everyone) {
       everyone.hidden = Boolean(day) || !names.length || whisperDraft(draft, Boolean(this.cardReply && this.presentation?.source?.whisper));

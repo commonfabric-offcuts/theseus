@@ -13,6 +13,7 @@ import { ReaderLayout } from './layout.mjs';
 import { composerWidth } from './composer-width.mjs';
 import { imageBarrier, currentImages } from './upload-state.mjs';
 import { paintAddress, visitingAddressTip } from './people.mjs';
+import { appendOutside, paintOutsideWriting } from './outside-agent.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
 import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
@@ -1220,7 +1221,7 @@ export class Reader {
     const offered = this.callbacks.addressable?.() ?? [];
     const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
     paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people, named: [...new Set(named)],
-      nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
+      nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded, outsidePerson: this.callbacks.outsidePerson,
       reach: this.callbacks.reach, topicId: editor.context?.topicId, remove: off, toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
       summary: this.naming && { host: this.naming.named, opener: this.naming.opener } });
     this.callbacks.recipientsPainted?.(named, editor.context.topicId);
@@ -1308,6 +1309,7 @@ export class Reader {
     const editor = this.sessions?.reply, row = this.$('intent-row'), place = this.mode === 'note' ? null : this.place(editor), note = this.$('destination-note');
     note.textContent = place?.note ?? ''; note.hidden = !place?.note;
     if (!editor || this.mode === 'note') {
+      paintOutsideWriting(this.field, []);
       this.input?.paintMentionProblem(null);
       clearChoice(row, this.field, this.$('send-reply'), this.$('who-sentence'), this.$('writing-to'));
       this.paintLine();
@@ -1315,9 +1317,12 @@ export class Reader {
     }
     const names = this.names(editor, problem => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem,
       matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); })));
+    const privateMessage = whisperDraft(editor.draft, Boolean(this.source?.whisper));
+    const outside = this.callbacks.outsideAudience?.(editor.context?.topicId) ?? [];
+    paintOutsideWriting(this.field, privateMessage ? outside.filter(person => names.length === 1 && names[0] === person.actor_id) : outside);
     const everyone = this.$('recipient-everyone');
     if (everyone) {
-      everyone.hidden = !names.length || whisperDraft(editor.draft, Boolean(this.source?.whisper));
+      everyone.hidden = !names.length || privateMessage;
       everyone.disabled = Boolean(this.field?.readOnly);
     }
     paintChoice(row, { draft: editor.draft, names, kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [],
@@ -1528,8 +1533,19 @@ export class Reader {
     const author = nameOf(messageWriter(source));
     const principal = delegationLabel(source, nameOf);
     const originText = node('span', undefined, 'reader-origin-text');
-    if (author) originText.append(author);
-    if (principal) originText.append(' ', delegatePill(document, principal));
+    const outside = source.outside === true ? source : this.callbacks.outsidePerson?.(source.author_id ?? source.author);
+    if (outside) {
+      const button = node('button', principal || author, 'outside-reader-author');
+      button.type = 'button';
+      button.setAttribute('aria-haspopup', 'dialog');
+      appendOutside(button, outside);
+      button.onclick = () => this.callbacks.openOutside?.(source, button);
+      if (principal) originText.append(author, ' ');
+      originText.append(button);
+    } else {
+      if (author) originText.append(author);
+      if (principal) originText.append(' ', delegatePill(document, principal));
+    }
     if (provenance) originText.append(author ? ' · ' : '', provenance);
     originText.append(...sent, ...edited);
     paintWithdrawal(originText, source, document, true);

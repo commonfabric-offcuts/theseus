@@ -6,6 +6,7 @@ from . import message_edit, reply_passages, whispers
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .removal import ACTIVE
+from .outside_agents import records_for as outside_records
 from .reply_intent import reply_intent
 from .stacks import _LATEST_STACK_JOIN, dossier_members
 from .topic_reading import ADDRESSED, SUBSCRIBED
@@ -489,15 +490,18 @@ def discussion_answers(db, actor, *, workspace=None, excluded_workspace=None, to
     if not window:
         return {"answer_count": db.execute(query + _ANSWER_COUNT, params).fetchone()[0]}
     rows = db.execute(query + _ANSWER_PAGE, params).fetchall()
+    rows_with_answers = rows if rows[0]["message_id"] is not None else []
+    outside_authors = outside_records(db, (row["author_id"] for row in rows_with_answers))
 
     def shape(row):
         item = {key: row[key] for key in ("message_id", "revision", "seq", "author_id", "topic_id",
                                           "workspace_id", "question_id", "kind", "ref", "label", "topic_title")}
         item["question"] = row["question"]
         item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], row["excerpt"])
+        outside = outside_authors.get(row["author_id"])
+        if outside is not None:
+            item.update(outside=True, outside_owner=outside["owner_label"])
         return item
-
-    rows_with_answers = rows if rows[0]["message_id"] is not None else []
     page = _bounded_page({}, rows_with_answers, params["limit"] - 1, shape, "seq",
                          byte_limit=LIMITS["summary_utf8_bytes"] // 3)
     result = {"answer_count": rows[0]["answer_count"], "answers": page["items"], "next_answer_cursor": page["next_cursor"]}
