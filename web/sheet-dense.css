@@ -336,6 +336,51 @@ dialog.composer-home[open]:not(.notebook-mode){
     grid-template-rows: repeat(6, minmax(min-content, auto)) minmax(min-content, 1fr);
   }
 }
+/* The selected route and Send share the full row, even in a narrow sheet. */
+#new-message-sheet.composer-home[open]:not(.notebook-mode) > #inline-composer:has(>.compose-head #inline-post-destination:not([hidden])) {
+  grid-template-columns: var(--plus-width,1.75rem) minmax(0,1fr) auto auto;
+  grid-template-areas:
+    "kinds kinds kinds close"
+    "who who status status"
+    "act act act act"
+    "review review review review"
+    "notice notice notice notice"
+    "panel panel panel panel"
+    "strip strip strip strip"
+    "plus field field field";
+  grid-template-rows: repeat(7,minmax(min-content,auto)) minmax(min-content,1fr);
+
+  >.compose-head>.compose-actions { min-width:0; justify-self:stretch; }
+  >.compose-head>.to-note { display:none; }
+  >.pencil-destination { min-width:0; }
+  .pencil-kinds { flex-wrap:wrap; }
+}
+.pencil-post-destination {
+  align-items:center;
+  gap:.5rem;
+  min-width:0;
+  min-height:2.5rem;
+  padding:.35rem .6rem;
+  border:1px solid var(--sheet-hair);
+  border-radius:.5rem;
+  background:transparent;
+  color:var(--ink);
+  font-size:.8rem;
+  line-height:1.25;
+  text-align:left;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.pencil-post-destination:not([hidden]) { display:flex; }
+.pencil-post-destination:hover { background:var(--soft); }
+.pencil-post-destination>span:first-child { min-width:0; }
+.pencil-post-destination>span:last-child { flex:none; color:var(--sheet-quiet); }
+.pencil-post-options>button { display:flex; align-items:baseline; justify-content:space-between; gap:.25rem .75rem; flex-wrap:wrap; }
+.pencil-post-options>button>span { min-width:0; }
+.pencil-post-options>button>.muted { font-size:.75rem; }
+@media(pointer:coarse) {
+  .pencil-post-options>button,.pencil-post-destination { min-height:2.75rem; }
+}
 /* Below the side-by-side preview, the added Design rows also need their content height. */
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer:has(#inline-design-mobile:not([hidden])) {
   grid-auto-rows: minmax(min-content, auto);
