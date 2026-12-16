@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutcomeFollowing } from '../web/outcome-following.mjs';
-import { questionHandover, waitingQuestions } from '../web/question-handover.mjs';
+import { fallbackWords, questionHandover, waitingQuestions } from '../web/question-handover.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
 import { totals, elsewhere, shownUnder, OutlineRail } from '../web/outline-rail.mjs';
@@ -58,6 +58,22 @@ test('the preview prefers the current stand-in, last choice on the team, then co
   assert.equal(waitingQuestions(3, 'Eve'), '3 questions already wait on you here. Eve will see them.');
   assert.equal(waitingQuestions(1, 'Eve'), '1 question already waits on you here. Eve will see it.');
   assert.equal(waitingQuestions(0, 'Eve'), '');
+  const [lead, , agent] = show().choices;
+  assert.equal(fallbackWords(agent, lead), 'Questions Eve asks you go to Coordinator.');
+  assert.equal(fallbackWords(lead, lead), 'Questions Coordinator asks you itself still reach you.');
+  assert.equal(fallbackWords(null, null), '');
+});
+
+test('leaving New via another disclosure refreshes topics in previously hidden unfollowed outcomes', () => {
+  const rail = Object.create(OutlineRail.prototype);
+  const loads = [];
+  Object.assign(rail, { filter: 'new', following: { ids: new Set(['hidden']) }, opened: { set() {} },
+    isOpen: () => true, paint() {}, reload: dirty => loads.push(dirty) });
+  rail.setOpen({ id: 'visible' }, false);
+  assert.equal(rail.filter, null);
+  assert.equal(loads.length, 1);
+  assert.deepEqual([...loads[0]], ['topics']);
+  assert.deepEqual([...loads[0].topicWorkspaces], ['hidden']);
 });
 
 test('changing who gets questions is a separate fenced write, and Follow omits the agent', async () => {

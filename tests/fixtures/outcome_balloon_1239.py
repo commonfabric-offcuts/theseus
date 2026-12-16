@@ -64,7 +64,13 @@ class BalloonFixture(OutsideFixture):
             return {"origin": self.server.origin, "title": LONG_TITLE,
                     "conversation": self.conversation, "empty_conversation": self.empty_conversation}
         if method == "global_waits":
-            return self.store().view(OWNER, "for_you", {"window": True})["count"]
+            return self.store().view(OWNER, "for_you", {"window": True, "releases": True})["count"]
+        if method == "while_hidden":
+            self.command("message.post", "while-hidden", {
+                "body": "Please see the new reply.", "intent": "tell", "addressees": [OWNER],
+                "divergence_reason": "Activity during the New filter",
+            }, {"topic_id": "wide-topic"}, sender=AGENT)
+            return {}
         if method == "uncovered":
             question = "Can you check this yourself?"
             self.command("message.post", "ask-short", {

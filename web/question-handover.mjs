@@ -22,6 +22,12 @@ export function waitingQuestions(count, name) {
     `${count} questions already wait on you here. ${name} will see them.`;
 }
 
+export function fallbackWords(agent, coordinator) {
+  if (!agent) return '';
+  if (coordinator && coordinator.id !== agent.id) return `Questions ${agent.name} asks you go to ${coordinator.name}.`;
+  return `Questions ${agent.name} asks you itself still reach you.`;
+}
+
 // A disclosure of real buttons lets even one long unbroken name wrap on phones.
 export function handoverSheet(doc, title, changing, { choices, current, selected, count }) {
   const dialog = doc.createElement('dialog');
@@ -30,10 +36,13 @@ export function handoverSheet(doc, title, changing, { choices, current, selected
   dialog.innerHTML = `<h2 id="handover-heading"></h2>
     <p>Questions to you in <strong></strong> go to</p>
     <details><summary></summary><div role="group" aria-label="Who gets questions"></div></details>
-    <p role="status"></p>
+    <p role="status"></p><p class="handover-fallback"></p>
     <footer><button type="button" class="quiet">Cancel</button><button type="button" class="primary"></button></footer>`;
   dialog.querySelector('h2').textContent = changing ? 'Change who gets questions' : 'Unfollow';
   dialog.querySelector('strong').textContent = title;
+  dialog.querySelector('p').hidden = !choices.length;
+  const fallback = dialog.querySelector('.handover-fallback');
+  const coordinator = choices.find(agent => agent.coordinator);
   const picker = dialog.querySelector('details'), summary = picker.querySelector('summary');
   const list = picker.querySelector('div'), status = dialog.querySelector('[role=status]');
   const submit = dialog.querySelector('.primary');
@@ -44,9 +53,10 @@ export function handoverSheet(doc, title, changing, { choices, current, selected
     selected = agent?.id;
     summary.textContent = agent ? label(agent) : 'Choose an agent';
     for (const button of list.children) button.setAttribute('aria-pressed', String(button.value === selected));
-    status.textContent = choices.length ? waitingQuestions(count, agent?.name) : 'No enabled agent can take questions in this outcome.';
+    status.textContent = choices.length ? waitingQuestions(count, agent?.name) : 'No agent here can take your questions, so they still reach you.';
+    fallback.textContent = fallbackWords(agent, coordinator);
     picker.hidden = !choices.length;
-    submit.disabled = !selected || (changing && selected === current);
+    submit.disabled = choices.length ? !selected || (changing && selected === current) : changing;
   };
   for (const agent of choices) {
     const button = doc.createElement('button');
@@ -60,7 +70,7 @@ export function handoverSheet(doc, title, changing, { choices, current, selected
   const choice = new Promise(resolve => {
     dialog.querySelector('.quiet').onclick = () => dialog.close();
     submit.onclick = () => dialog.close('save');
-    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'save' ? selected : null); };
+    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'save' ? { selected } : null); };
   });
   doc.body.append(dialog);
   dialog.showModal();

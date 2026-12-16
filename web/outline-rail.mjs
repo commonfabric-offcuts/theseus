@@ -299,16 +299,7 @@ export class OutlineRail {
     this.onlyWaiting = element(doc, 'button', { type: 'button', className: 'chip ol-only', id: 'outline-only-waiting' }, lamp, this.waitingCount, ' waiting on you');
     for (const [chip, filter] of [[this.onlyNew, 'new'], [this.onlyWaiting, 'waiting']]) {
       chip.setAttribute('aria-pressed', 'false');
-      chip.onclick = () => {
-        const leavingNew = this.filter === 'new';
-        this.filter = this.filter === filter ? null : filter;
-        this.paint();
-        if (this.filter === 'new') this.reload();
-        else if (leavingNew && this.following?.ids?.size) {
-          // These expanded rows skipped topic refreshes while New hid them.
-          this.reload(Object.assign(new Set(['topics']), { topicWorkspaces: this.following.ids, sidebar: true }));
-        }
-      };
+      chip.onclick = () => this.setFilter(this.filter === filter ? null : filter);
     }
     const sums = element(doc, 'div', { className: 'ol-sums' }, this.onlyNew, this.onlyWaiting);
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
@@ -700,11 +691,11 @@ export class OutlineRail {
     }
     const { dialog, choice } = handoverSheet(this.doc, title, changing, options);
     this.handover = dialog;
-    const selected = await choice;
+    const answer = await choice;
     if (this.handover !== dialog) return;
     this.handover = null;
-    if (!selected || this.handles !== handles || handles.readable?.() === false) return;
-    await this.setUnfollowed(id, true, preview.unfollow_revision, selected);
+    if (!answer || this.handles !== handles || handles.readable?.() === false) return;
+    await this.setUnfollowed(id, true, preview.unfollow_revision, answer.selected);
   }
   async setUnfollowed(id, unfollowed, revision, standIn) {
     const handles = this.handles;
@@ -1049,12 +1040,22 @@ export class OutlineRail {
       this.message.textContent = readFailure(error).message; this.message.hidden = false;
     } finally { outcome.asking = false; }
   }
+  setFilter(filter) {
+    const leavingNew = this.filter === 'new';
+    this.filter = filter;
+    this.paint();
+    if (filter === 'new') this.reload();
+    else if (leavingNew && this.following?.ids?.size) {
+      // These expanded rows skipped topic refreshes while New hid them.
+      this.reload(Object.assign(new Set(['topics']), { topicWorkspaces: this.following.ids, sidebar: true }));
+    }
+  }
   // Opens or folds one outcome, from its disclosure or the existing keys.
   setOpen(outcome, open, { load = true } = {}) {
     if (this.isOpen(outcome.id) === open && !this.filter) return;
     const run = this.run;
-    this.opened.set(outcome.id, open); this.filter = null;
-    this.paint();
+    this.opened.set(outcome.id, open);
+    this.setFilter(null);
     if (open && load) Promise.resolve(this.loadTopics(outcome)).then(() => {
       if (run !== this.run) return;
       this.paint();

@@ -61,7 +61,8 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .question-handover [role=group] button{width:100%;border:none;background:transparent}
 .question-handover [role=group] button:is([aria-pressed=true],:hover){background:var(--row-current)}
 .question-handover [role=status]{margin-top:.8rem;color:var(--muted);font-size:.9rem}
-.question-handover [role=status]:empty{display:none}
+.question-handover .handover-fallback{color:var(--muted);font-size:.84rem;margin-top:.65rem}
+.question-handover :is([role=status],.handover-fallback):empty{display:none}
 .question-handover footer{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1.15rem}
 .ol-outcome-unread{flex:none;margin-inline-start:.25rem}
 .ol-name-line .topic-state{font-weight:500}
