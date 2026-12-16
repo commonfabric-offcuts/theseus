@@ -394,6 +394,12 @@ sources, author and original topic when placed or moved.
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
 | `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
+| `knowledge.field_add` | `{page_id}` | `field`, `section`, `subject`, `words`, `sources` |
+
+`knowledge.field_add` creates a fact already placed in the named page and
+section. A new field accepts many values. An existing one-value slot with a
+current value returns `FIELD_OCCUPIED`. The add and placement share one
+operation receipt, so a retry returns the original fact.
 
 Pages accept duplicate names. Retirement keeps the page, its Wiki memberships
 and facts. Contents reads use only current pages. The page remains readable
@@ -521,7 +527,7 @@ The Wiki Fields client can pass `fields: {sort, direction, filter}` to
 `knowledge_page`. The object is opt-in. Its defaults are `field`, `asc`, and
 an empty filter. The sort keys are `field` (field then displayed value),
 `source` (the first readable source as displayed), `status` (unchecked,
-validated, disputed), and `updated` (the most recent recorded fact change,
+validated, disputed, not known), and `updated` (the most recent recorded fact change,
 or creation for older facts without history). Descending order reverses the
 sort. Ties use field, value, and fact ID. A fact with no field uses its
 subject as its heading.
@@ -530,7 +536,9 @@ The filter matches a literal, case-insensitive substring of the field,
 displayed value, or any readable citation's label or reference. It applies
 before pagination. `fact_count` and `field_count` count all matching facts
 and distinct headings in the requested scope, including on continuation
-pages. Each item also carries `updated_ms`. Use `sources: true` for the
+pages. `total_fact_count` reports the same section count before filtering.
+Each item also carries `updated_ms` and `field_many`. The latter is true
+for a named field that accepts more than one value. Use `sources: true` for the
 first readable source on each item. When changing the filter, order, or
 scope, start again without a cursor. Follow Core's cursor between
 requests of the same query.

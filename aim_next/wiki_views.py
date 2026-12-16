@@ -269,6 +269,31 @@ class WikiViews:
         self._signal_wiki_page(db, page["id"], page["workspace_id"])
         return result, [change]
 
+    def _command_knowledge_field_add(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"page_id"} or set(args) != {"field", "section", "subject", "words", "sources"}:
+            raise Refusal("INVALID_ARGUMENT", "Give a Wiki page, field, section and the fact's words and sources")
+        page = self._current_view_page(db, actor, target["page_id"])
+        self._topic(db, actor, page["topic_id"])
+        section, label = _label(args["section"], "Section"), _label(args["field"], "Field")
+        require_page_recording(db, actor, page["id"])
+        fields, sources = self._knowledge_fields(db, actor, page["topic_id"], {
+            key: args[key] for key in ("subject", "words", "sources")
+        })
+        field, _ = self._wiki_field(db, page["topic_id"], label, None)
+        fact_id, change = self._insert_knowledge_fact(
+            db, actor, envelope["operation_id"], page["workspace_id"], page["topic_id"], fields, sources,
+            0, _now_ms(), placement=(page["id"], field, section, None),
+        )
+        # Adding never replaces a value. A filled one-value field refuses with FIELD_OCCUPIED.
+        self._check_wiki_correction(
+            db, {"id": fact_id, "about": page["id"], "field": field, "section": section}, fields[2],
+            point_to_existing=True,
+        )
+        self._signal_knowledge_topic(db, page["topic_id"])
+        self._signal_wiki_page(db, page["id"], page["workspace_id"])
+        return _knowledge_result(fact_id, 1), [change]
+
     def _wiki_task_fields(self, db, workspace, args):
         date = _wiki_date(args.get("date_ms"))
         owner = args.get("owner_id")
