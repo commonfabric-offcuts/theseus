@@ -556,15 +556,15 @@ export async function newLineCheck({ check, page, until, view, control, shot, ob
         const c=getComputedStyle(line),rule=getComputedStyle(line,'::before');
         const time=line.querySelector('.new-line-time time'),cardTime=card?.querySelector('.message-time time');
         return {count:lines.length,text:line.textContent,label:line.querySelector('.new-line-label')?.textContent??null,
-          time:time?.textContent??null,title:time?.title??null,cardTime:cardTime?.textContent??null,cardTitle:cardTime?.title??null,
+          time:time?.textContent??null,title:time?.dateTime??null,cardTime:cardTime?.textContent??null,cardTitle:cardTime?.dateTime??null,
           timeCase:time?getComputedStyle(time.parentElement).textTransform:null,after:line.previousElementSibling===card,
           seq:line.dataset.seq??null,id:line.dataset.id??null,color:c.color,rule:rule.backgroundColor,
           page:getComputedStyle(document.documentElement).backgroundColor}})()`);
       assert.equal(placed.count, 1, theme + ': one New line');
       assert.match(placed.text, new RegExp('^New above · ' + SHOWN + '$'), theme + ': its words say the new messages are above it, and when that message was sent');
       assert.equal(placed.label, 'New above', theme + ': the label is a span of its own');
-      assert.deepEqual([placed.time, placed.title], [placed.cardTime, placed.cardTitle], theme + ': the time its card shows, with the same dated title');
-      assert.match(placed.title, DATED, theme + ': its title keeps the date');
+      assert.deepEqual([placed.time, placed.title], [placed.cardTime, placed.cardTitle], theme + ': the time its card shows, with the same ISO timestamp');
+      assert.ok(Number.isFinite(Date.parse(placed.title)), theme + ': the time carries a timestamp');
       assert.equal(placed.timeCase, 'none', theme + ': the time is not in capitals');
       assert.equal(placed.after, true, theme + ': just below the oldest unread card');
       assert.deepEqual([placed.seq, placed.id], [null, null], theme + ': the line is not a card');

@@ -12,6 +12,8 @@ const now = new Date();
 const future = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 3);
 const label = 'You can comment until ' +
   new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(future);
+const factWords = ('Send notes about the tide to the survey desk. ' +
+  'Include the height and time of each observation. ').repeat(4).trim();
 await mkdir(output, { recursive: true });
 const browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 
@@ -43,15 +45,36 @@ async function check(width, look) {
     colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce', hasTouch: phone });
   try {
     const { origin } = await control({ method: 'ready' });
-    const { concept } = await control({ method: 'wiki_comment_deadline_setup', future, for_you: true, notice_only: phone });
+    const { concept, ordinary, dated } = await control({ method: 'wiki_comment_deadline_setup', future,
+      for_you: true, notice_only: phone });
+    const observedWords = new Map();
+    // Use the real notice read, then vary only the two fact previews for layout coverage.
+    await page.route('**/api/view', async route => {
+      if (route.request().postDataJSON()?.name !== 'for_you') return route.continue();
+      const response = await route.fetch();
+      const answer = await response.json();
+      for (const item of answer.items ?? []) {
+        const notice = item.wiki_deadline;
+        if (notice?.fact_id === ordinary.fact_id || notice?.fact_id === dated.fact_id) {
+          observedWords.set(notice.fact_id, notice.words);
+          notice.words = notice.fact_id === ordinary.fact_id ? factWords : '';
+        }
+      }
+      return route.fulfill({ response, json: answer });
+    });
     const title = phone ? 'For you' : 'For you · 1';
     const pageErrors = [];
+    const navigationCancellations = [];
+    const fixtureHost = new URL(origin).host;
     let changingDocument = false;
     let lastList;
     page.on('pageerror', error => {
-      if (engine !== 'webkit' || !changingDocument || !/\/api\/view due to access control checks\.$/.test(error.message)) {
-        pageErrors.push(error.message);
+      if (engine === 'webkit' && changingDocument && ['view', 'command'].some(endpoint =>
+        error.message === `/${fixtureHost}/api/${endpoint} due to access control checks.`)) {
+        navigationCancellations.push(error.message);
+        return;
       }
+      pageErrors.push(error.message);
     });
     const arrive = async action => {
       changingDocument = true;
@@ -93,6 +116,22 @@ async function check(width, look) {
       throw error;
     }
     assert.equal(await panel.locator(phone ? 'h2' : '.floating-window-name').first().textContent(), title);
+    assert.equal(observedWords.get(ordinary.fact_id), 'Send notes about the tide to the survey desk.');
+    assert.equal(observedWords.get(dated.fact_id), 'Send views about the channel to the survey desk.');
+    const preview = card.locator('.for-you-deadline-words');
+    const beginning = await preview.evaluate(node => node.previousElementSibling.textContent);
+    assert.equal(beginning, label);
+    assert.equal(await preview.textContent(), factWords);
+    assert.ok(await contrast(preview) >= 4.5, 'the muted fact text meets 4.5:1 contrast');
+    const lines = await preview.evaluate(node => {
+      const style = getComputedStyle(node);
+      return { count: node.clientHeight / parseFloat(style.lineHeight),
+        clipped: node.scrollHeight > node.clientHeight, clamp: style.webkitLineClamp };
+    });
+    assert.ok(Math.abs(lines.count - 2) < 0.1 && lines.clipped && lines.clamp === '2', JSON.stringify(lines));
+    const empty = rows.filter({ hasNotText: 'Tidal flow' });
+    await empty.getByText(label, { exact: true }).waitFor();
+    assert.equal(await empty.locator('.for-you-deadline-words').count(), 0);
     const open = card.getByRole('link', { name: 'Open', exact: true });
     const thumb = card.getByRole('button', { name: 'Acknowledge comment deadline' });
     const href = new URL(await open.getAttribute('href'), origin);
@@ -125,7 +164,8 @@ async function check(width, look) {
     assert.equal(await card.count(), 0);
     assert.equal(await panel.locator(phone ? 'h2' : '.floating-window-name').first().textContent(), title);
     assert.deepEqual(pageErrors, []);
-    console.log(`${engine} ${width} ${look}: open, acknowledge, unchanged waiting count, contrast, tap targets`);
+    if (navigationCancellations.length) console.log({ width, look, navigationCancellations });
+    console.log(`${engine} ${width} ${look}: fact preview, two-line clamp, empty fact, contrast, open, acknowledge, tap targets`);
   } finally {
     await page.close();
     child.stdin.end();

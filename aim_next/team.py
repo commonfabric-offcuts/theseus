@@ -677,7 +677,8 @@ class Team(TeamOutputs):
                 item = {"root_id": deadline["page_id"], "topic_id": deadline["topic_id"],
                         "workspace_id": deadline["workspace_id"], "title": deadline["page_name"],
                         "wait": {"kind": "wiki_deadline", "sent_ms": deadline["starts_ms"]},
-                        "wiki_deadline": {key: deadline[key] for key in ("id", "wiki_id", "page_id", "date_ms", "fact_id")}}
+                        "wiki_deadline": {key: deadline[key] for key in
+                                          ("id", "wiki_id", "page_id", "date_ms", "fact_id", "words")}}
                 size = len(_json(plain(item)).encode("utf-8")) + 1
                 if size > budget and items:
                     break

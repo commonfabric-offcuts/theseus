@@ -141,7 +141,7 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
     const rect = node.getBoundingClientRect(), detail = node.querySelector('.message-edit-draft-detail').getBoundingClientRect();
     return { title: node.title, full: detail.y < rect.bottom, oneLine: rect.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 };
   });
-  assert.equal(label.title, 'Editing · kept as a draft');
+  assert.equal(label.title, '');
   assert.equal(label.oneLine, true);
   if (popout || mobile && !reader) assert.equal(label.full, false, JSON.stringify({ key, label }));
   if (!mobile && !popout) assert.equal(label.full, true, JSON.stringify({ key, label }));

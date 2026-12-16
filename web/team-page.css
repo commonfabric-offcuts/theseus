@@ -679,20 +679,13 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   gap: 0 .35em;
 }
 .agent-send-destination {
-  display: flex;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-inline-size: 0;
   max-inline-size: 100%;
-  white-space: nowrap;
-}
-.agent-send-destination > span {
-  min-inline-size: 0;
-  max-inline-size: 40ch;
   overflow: hidden;
-  text-overflow: ellipsis;
-}
-.agent-send-destination > span:first-child {
-  flex-shrink: 0;
-  max-inline-size: min(40%, 24ch);
+  overflow-wrap: anywhere;
 }
 .agent-send-receipt a {
   color: var(--accent);
