@@ -57,7 +57,8 @@ export class OneDossierQueue {
 
 export class OneDossierWorkflow {
   constructor({ view, topic, queue, clearNew, archive, undo, leaving, arrived = () => {},
-    preloaded = () => false, prepareLayout = () => {}, sameInteraction = () => () => true, onChange, failed }) {
+    preloaded = () => false, prepareLayout = () => {}, sameInteraction = () => () => true,
+    sameSelection = () => () => true, onChange, failed }) {
     this.view = view;
     this.topic = topic;
     this.queue = queue;
@@ -69,6 +70,8 @@ export class OneDossierWorkflow {
     this.preloaded = preloaded;
     this.prepareLayout = prepareLayout;
     this.sameInteraction = sameInteraction;
+    this.sameSelection = sameSelection;
+    this.dismissed = new Map();
     this.onChange = onChange;
     this.failed = failed;
   }
@@ -76,12 +79,30 @@ export class OneDossierWorkflow {
   start() {
     this.view.registerWorkflow({
       changed: () => this.changed(),
-      next: rows => this.queue.choose(this.topic, rows).next?.root_id ?? null,
+      next: rows => this.queue.choose(this.topic, this.rows(rows)).next?.root_id ?? null,
     });
   }
 
+  // A receipt can precede the next Dock read. Exclude stale rows from both
+  // the queue and the Caught up count, but let a newer reply reopen an archive.
+  rows(rows = this.view.rows()) {
+    if (!this.dismissed.size) return rows;
+    const stale = new Map();
+    const visible = rows.filter(({ root_id, placement, kept }) => {
+      const result = this.dismissed.get(root_id);
+      if (!result) return true;
+      if (result.trashed ? placement?.trash_revision > result.trash_revision :
+        kept || placement?.aside_revision >= result.aside_revision ||
+        placement?.observed_through > result.through) return true;
+      stale.set(root_id, result);
+      return false;
+    });
+    this.dismissed = stale;
+    return visible;
+  }
+
   choices() {
-    return this.queue.choose(this.topic, this.view.rows(), this.view.root);
+    return this.queue.choose(this.topic, this.rows(), this.view.root);
   }
 
   changed() {
@@ -116,6 +137,48 @@ export class OneDossierWorkflow {
     return !this.disposed && this.view.enabled && this.view.root === root;
   }
 
+  // Capture the selection at the press, before the write or choice feedback.
+  // Only the automatic destination (including Caught up) belongs to this Undo.
+  dismissal(root) {
+    if (!this.centered(root)) return null;
+    const current = this.sameSelection();
+    let result, destination, still;
+    return {
+      commit: async (receipt, departure = null) => {
+        if (this.disposed) return;
+        const { through, aside_revision, trashed, trash_revision } = receipt;
+        result = { through, aside_revision, trashed, trash_revision };
+        this.dismissed.set(root, result);
+        if (!current() || !this.centered(root)) return this.view.notify();
+        destination = this.choices().next?.root_id ?? null;
+        if (!destination) {
+          this.view.clear();
+          still = this.sameSelection();
+          return;
+        }
+        const opening = this.advance(root, destination, departure, true);
+        // open starts navigation synchronously, even for a cold dossier.
+        still = this.sameSelection();
+        try { await opening; }
+        finally {
+          // An unavailable next dossier must not strand the dismissed one.
+          if (still() && this.centered(root)) {
+            destination = null;
+            this.view.clear();
+          }
+        }
+      },
+      restored: () => {
+        if (this.disposed) return;
+        if (this.dismissed.get(root) === result) this.dismissed.delete(root);
+        if (still?.() && (this.centered(destination) || this.centered(root))) {
+          // Opening the original also supersedes an unfinished advance.
+          void Promise.resolve(this.view.open(root)).catch(this.failed);
+        } else this.view.notify();
+      },
+    };
+  }
+
   async advance(root, next, departure, archived) {
     await this.view.open(next, { focus: false });
     if (!this.centered(next)) return;
@@ -142,8 +205,12 @@ export class OneDossierWorkflow {
     };
     try {
       if (archived) {
-        if (!await this.archive(root, departure)) return false;
+        const dismissal = this.dismissal(root);
+        const receipt = await this.archive(root, departure, dismissal.restored);
+        if (!receipt) return false;
         confirmed = true;
+        await dismissal.commit(receipt, departure);
+        return true;
       } else {
         const saving = this.clearNew(root, through);
         const next = this.choices().next?.root_id;

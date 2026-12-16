@@ -4929,7 +4929,11 @@ function registerOneDossierWorkflow(view) {
       const gesture = dossierIntent, serial = landingSerial;
       return () => target() && dossierIntent === gesture && landingSerial === serial;
     },
-    archive: root => target() && feed.archiveSingleDossier(root),
+    sameSelection: () => {
+      const serial = landingSerial;
+      return () => target() && landingSerial === serial;
+    },
+    archive: (root, departure, restored) => target() && feed.archiveSingleDossier(root, restored),
     undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
     }, { kind: 'put-dossier-away', ready }),
@@ -4976,7 +4980,7 @@ function registerOneDossierWorkflow(view) {
         caught = null;
         return;
       }
-      const count = view.rows().length;
+      const count = workflow.rows().length;
       const summary = row => [row.root_id, row.title, row.wait_counts?.questions];
       const title = topicDisplayTitle(topic);
       const key = JSON.stringify([title, count, choices.next && summary(choices.next), choices.passed.map(summary)]);
@@ -4992,14 +4996,7 @@ function registerOneDossierWorkflow(view) {
     },
     failed: status,
   });
-  feed.installOneDossierWorkflow(workflow, (root, through) => {
-    const center = view.root, atUndo = landingSerial, gesture = readingGesture;
-    const still = () => target() && view.enabled && view.root === center && readingGesture === gesture;
-    return result => {
-      if (result.through === through && still() && landingSerial === atUndo)
-        void Promise.resolve(view.open(root, { still })).catch(status);
-    };
-  });
+  feed.installOneDossierWorkflow(workflow);
   workflow.start();
 }
 
