@@ -1423,7 +1423,8 @@ class Conversation:
         question_counts = {} if args.get("one_dossier") and topic["kind"] == "topic" else None
         waits = self._dossier_wait_kinds(db, actor, topic["id"], question_counts) if roots else {}
         items = open_list_items(db, actor, topic, roots[:limit], waits,
-                                include_placement=topic["kind"] == "topic", newest_unread=question_counts is not None, stars=stars)
+                                include_placement=topic["kind"] == "topic", include_notices=args.get("include_notices", False),
+                                newest_unread=question_counts is not None, stars=stars)
         if question_counts is not None:
             visible = [item for item in items if "placement" in item]
             writing = [{"id": item["root_id"]} for item in visible]

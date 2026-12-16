@@ -2883,6 +2883,35 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 #messages[data-single-dossier-view] > :is(.reply-stack:not([data-center-dossier]),.topic-window-gaps,.topic-dossier-gap,.stack-controls,.moved-dossiers),
 #messages[data-single-dossier-view] > .reply-stack > .stack-placed-line{display:none}
 #messages[data-single-dossier-view] .reply-stack[data-center-dossier] > .stack-frame-head{display:block}
+#messages[data-notices-page] > :is(.topic-window-gaps, .topic-dossier-gap, .stack-controls, .moved-dossiers, .one-dossier-caught-up),
+main:has(#messages[data-notices-page]) .new-above,
+#messages[data-notices-page] > .reply-stack[data-notice-card] > :is(.stack-frame-head, .dossier-cover, .stack-placed-line),
+#messages[data-notices-page] > .reply-stack[data-notice-card]::after { display: none; }
+#messages[data-notices-page] > .reply-stack[data-notice-card] {
+  display: block;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--paper);
+  box-shadow: none;
+  padding: .2rem var(--stack-pad);
+}
+#messages[data-notices-page] > .reply-stack[data-notice-card]:not(:has(~ [data-notice-card])) {
+  border-radius: 0 0 var(--stack-r) var(--stack-r);
+  margin-bottom: 1.5rem;
+  padding-bottom: var(--stack-pad);
+}
+.notices-page-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: 1rem 0; }
+.notices-page-label {
+  margin-inline-end: auto;
+  padding: .5rem .8rem;
+  border-start-start-radius: var(--stack-r-tab);
+  border-start-end-radius: var(--stack-r-tab);
+  background: var(--paper);
+}
+.notices-page-label h2 { font-size: 1em; margin: 0; }
+.notices-page-detail { color: var(--muted); }
+.notices-page-heading button { min-block-size: 44px; }
 
 .for-you-place:has(.outside-provenance) {
   max-width: 100%;

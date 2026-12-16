@@ -18,7 +18,9 @@ import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 
 const PAGE = 40;
+export const NOTICE_DOCK_ROOT = '@notices';
 const ROW = 'button[data-open-dossier]';
+const DOCK_STOP = `${ROW}, button[data-open-notices]`;
 const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
@@ -75,9 +77,11 @@ function dossierPage(tag = null) {
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
     mayMove, planMove, writeMove,
-    focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc = title.ownerDocument, win = doc.defaultView }) {
+    focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, openNotices,
+    doc = title.ownerDocument, win = doc.defaultView }) {
     Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
+    this.openNotices = openNotices;
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
     this.undoNotices = new Map();
@@ -347,7 +351,7 @@ export class OpenDossiers {
         else last = middle;
       }
       const row = rows[first];
-      if (row) return { top, target: row, focus: row.querySelector(ROW), words: `${rows.length - first} more below ↓` };
+      if (row) return { top, target: row, focus: row.querySelector(DOCK_STOP), words: `${rows.length - first} more below ↓` };
       if (!more.hidden && more.getBoundingClientRect().bottom > edge) {
         const page = this.pageFor(list);
         const words = page.error ? 'Try again below ↓' : `${unloadedCount(page)} more to show ↓`;
@@ -520,7 +524,24 @@ export class OpenDossiers {
   get railPage() { return this.singleDossier ? this.unfiltered : this.narrowed ?? this.unfiltered; }
 
   fullRows() {
-    return Array.from(this.unfiltered.items.values(), row => this.projectWait?.(row) ?? row);
+    const rows = Array.from(this.unfiltered.items.values(), row => this.projectWait?.(row) ?? row);
+    const notices = this.openNotices ? this.noticeRows() : [];
+    if (notices.length < 2) return rows;
+    const grouped = new Set(notices.map(row => row.root_id));
+    const unread = notices.reduce((count, row) => count + row.unread, 0);
+    const unreadThrough = notices.find(row => row.unread)?.notice.seq;
+    return [...rows.filter(row => !grouped.has(row.root_id)),
+      { root_id: NOTICE_DOCK_ROOT, title: 'Notices', unread, unread_through: unreadThrough, waits: false }];
+  }
+
+  noticeRows() {
+    return [...this.unfiltered.items.values()].filter(row => row.notice && !this.archiveFolds.has(row.root_id) &&
+      !this.projectPlacement(row).kept).sort((a, b) => b.notice.seq - a.notice.seq);
+  }
+
+  setNoticesOpen(open) {
+    this.noticesOpen = open;
+    this.paint();
   }
 
   async loadFullRows() {
@@ -616,7 +637,7 @@ export class OpenDossiers {
     const button = this.pinnedButton;
     if (!button) return;
     button.hidden = !this.singleDossier;
-    const words = dockLabel(this.count);
+    const words = dockLabel(this.displayCount(this.count));
     if (button.title !== words) {
       button.title = words;
       button.setAttribute('aria-label', words);
@@ -676,7 +697,7 @@ export class OpenDossiers {
 
   seen(page, measuredRail = null) {
     if (!this.readCurrent() || this.doc.visibilityState !== 'visible') return false;
-    return page === this.unfiltered && (this.singleDossier || this.popup.open) ||
+    return page === this.unfiltered && (this.singleDossier || this.noticesOpen || this.popup.open) ||
       page === this.railPage && this.rail?.part.details.open && (this.rail === measuredRail || this.rail.visible());
   }
 
@@ -685,11 +706,18 @@ export class OpenDossiers {
     this.countAt = at;
     this.count = count;
     this.button.hidden = false;
-    const words = `(${count})`, label = dockLabel(count);
+    const display = this.displayCount(count);
+    const words = `(${display})`, label = dockLabel(display);
     if (this.button.textContent !== words) this.button.textContent = words;
     if (this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
     if (this.button.title !== label) this.button.title = label;
     this.paint(hold);
+  }
+
+  displayCount(count) {
+    if (count == null || !this.openNotices) return count;
+    const grouped = this.noticeRows().length;
+    return count - Math.max(0, grouped - 1);
   }
 
   invalidate() {
@@ -783,7 +811,7 @@ export class OpenDossiers {
     const request = page.moreRequest;
     const append = request && !page.dirty && page.cursor !== null;
     const items = new Map(append ? page.items : []);
-    const full = Boolean(this.singleDossier && page === this.unfiltered);
+    const full = Boolean((this.singleDossier || this.openNotices) && page === this.unfiltered);
     const want = full ? Infinity : request ? request.offset + PAGE : Math.max(page.items.size, PAGE);
     let cursor = append ? page.cursor : null;
     page.error = null;
@@ -1344,7 +1372,7 @@ export class OpenDossiers {
     this.paintViewMode();
     if (this.rail) {
       const { part } = this.rail;
-      const count = (this.railPage.tag ? this.railPage.listCount : this.count) ?? '';
+      const count = (this.railPage.tag ? this.railPage.listCount : this.displayCount(this.count)) ?? '';
       if (part.sum.textContent !== String(count)) part.sum.textContent = count;
     }
     this.paintList(this.popList);
@@ -1400,20 +1428,23 @@ export class OpenDossiers {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
     const count = page.tag ? page.listCount : this.count;
-    const label = dockLabel(count);
+    const label = dockLabel(page.tag ? count : this.displayCount(count));
     const before = this.doc.activeElement;
+    const notices = this.openNotices && !page.tag ? this.noticeRows() : [];
+    const grouped = new Set(notices.length >= 2 ? notices.map(row => row.root_id) : []);
+    const shown = grouped.size ? new Map([...page.items].filter(([id]) => !grouped.has(id))) : page.items;
     let lostFocus = false;
     if (list.getAttribute('aria-label') !== label) list.setAttribute('aria-label', label);
     // Remove rows that have left the list before ordering the survivors.
     // Moving the newly focused neighbor past an archived row would blur it.
     for (const [id, { item, button }] of rows) {
-      if (page.items.has(id)) continue;
+      if (shown.has(id)) continue;
       const menu = this.activeMenu?.anchor === button ? this.activeMenu : null;
       lostFocus ||= Boolean(page.tag && (item.contains(before) || menu?.root?.contains(before)));
       menu?.close(false);
       if (item.contains(this.doc.activeElement)) {
         if (this.doc.activeElement !== button) button.focus({ preventScroll: true });
-        foldDossierRow(button, button, sibling => page.items.has(sibling.querySelector(ROW)?.dataset.openDossier));
+        foldDossierRow(button, button, sibling => shown.has(sibling.querySelector(ROW)?.dataset.openDossier));
         this.markRailFocus();
       }
       item.remove();
@@ -1424,10 +1455,10 @@ export class OpenDossiers {
     let restoreFocus = focused;
     const ring = focused?.matches(':focus-visible');
     let next = list.firstElementChild;
-    let displayed = page.items.values(), heldRanks;
+    let displayed = shown.values(), heldRanks;
     view.orderDeferred = false;
     if (!this.singleDossier && !releaseOrder && rows.size && this.holdsRowOrder(view)) {
-      const pending = new Map(page.items), held = [];
+      const pending = new Map(shown), held = [];
       for (const item of list.children) {
         const id = item.querySelector(ROW)?.dataset.openDossier;
         const saved = pending.get(id);
@@ -1449,7 +1480,7 @@ export class OpenDossiers {
         } else heldRanks.set(root_id, previous?.orderKey ?? -Infinity);
       }
       if (placed.size) {
-        const canonical = new Map([...page.items.keys()].map((id, index) => [id, index]));
+        const canonical = new Map([...shown.keys()].map((id, index) => [id, index]));
         const lastByRank = new Map(), heldTies = new Set();
         for (const { root_id } of held) {
           if (placed.has(root_id)) continue;
@@ -1462,7 +1493,7 @@ export class OpenDossiers {
         held.sort((a, b) => heldRanks.get(b.root_id) - heldRanks.get(a.root_id) ||
           (heldTies.has(heldRanks.get(a.root_id)) ? 0 : canonical.get(a.root_id) - canonical.get(b.root_id)));
       }
-      view.orderDeferred = [...page.items.keys()].some((id, index) => id !== held[index].root_id);
+      view.orderDeferred = [...shown.keys()].some((id, index) => id !== held[index].root_id);
       displayed = held;
     }
     for (const saved of displayed) {
@@ -1504,11 +1535,41 @@ export class OpenDossiers {
       restoreFocus.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
     if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body)
       (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
+    this.paintNoticesRow(view, notices);
     const { words, hideMore, moreWords } = this.listStatus(page);
     if (view.words !== words) { view.words = words; showLine(note, words); }
     if (more.hidden !== hideMore) more.hidden = hideMore;
     if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
     view.below?.schedule();
+  }
+
+  paintNoticesRow(view, notices) {
+    const { list } = view;
+    if (notices.length < 2) {
+      const focused = this.doc.activeElement === view.notices?.button;
+      view.notices?.item.remove();
+      if (focused) (list.lastElementChild?.querySelector(ROW) ?? this.button).focus({ preventScroll: true });
+      return;
+    }
+    if (!view.notices) {
+      const controls = makeDossierListRow(this.doc, 'button', { folder: true });
+      const item = element(this.doc, 'li');
+      item.append(controls.button);
+      controls.button.type = 'button';
+      controls.button.dataset.openNotices = '';
+      controls.button.onclick = () => {
+        if (!this.readCurrent()) return;
+        this.close(false);
+        Promise.resolve(this.openNotices()).catch(this.failed);
+      };
+      view.notices = { ...controls, item };
+    }
+    const unread = notices.reduce((count, row) => count + row.unread, 0);
+    const detail = `${notices.length} posts, no replies`;
+    const { item } = view.notices;
+    paintDossierListRow(view.notices, { title: 'Notices', stage: detail, unread }, this.noticesOpen,
+      { singleDossier: true });
+    if (list.lastElementChild !== item) list.append(item);
   }
 
   listStatus(page, { busy = page.busy, error = page.error } = {}) {

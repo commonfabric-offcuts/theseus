@@ -34,7 +34,7 @@
   background: var(--highlight);
 }
 .one-dossier-caught-up button:hover { border-color: var(--muted); background: var(--row-hover); }
-.reply-stack[data-one-dossier-swipe] { translate: var(--one-dossier-swipe-x, 0px) 0; }
+:is(.reply-stack, #messages[data-notices-page])[data-one-dossier-swipe] { translate: var(--one-dossier-swipe-x, 0px) 0; }
 #messages > .reply-stack[data-prepared-dossier] {
   display: flex !important;
   position: fixed;

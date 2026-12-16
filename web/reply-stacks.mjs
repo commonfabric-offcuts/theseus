@@ -402,13 +402,17 @@ const archivedStarred = (state, stack) => state.starred?.has(dossierOf(stack)) =
 const keptInOpenDossiers = (state, stack) => state.keepArchivedStarred && state.below.has(stack.id) &&
   !positionOf(stack)?.aside_done?.ask_id && (positionOf(stack)?.aside_keep === true || archivedStarred(state, stack));
 const coordinationRevealed = (state, stack) => [stack.head, ...stack.replies].some(item => state.coordinationHere.has(item.id) || item.yours?.note === true);
+const shownNotice = (state, stack) => state.noticeRoots.has(stack.id) && stack.dossier === stack.id &&
+  !stack.replies.length && !state.below.has(stack.id) && !stack.head.removal && !stack.head.withheld;
 export function shownView(state) {
   // shelved: the archive shelf is drawn beside the page, holding what More would show, so More does not open the feed.
-  const only = state.only ?? null, shelved = Boolean(state.shelved), asideShown = Boolean(state.moreOpen && !shelved || only);
+  const only = state.noticeRoots ? null : state.only ?? null;
+  const shelved = Boolean(state.shelved), asideShown = Boolean(state.moreOpen && !shelved || only);
   const center = state.singleDossierRoot;
   const below = stack => (center === undefined || stack.dossier !== center) && state.below.has(stack.id);
   return { below, archivedStarred: stack => archivedStarred(state, stack), only, asideShown, shelved,
-    hidden: center === undefined ? stack => keptInOpenDossiers(state, stack) || (below(stack) && !asideShown) ||
+    hidden: state.noticeRoots ? stack => !shownNotice(state, stack)
+      : center === undefined ? stack => keptInOpenDossiers(state, stack) || (below(stack) && !asideShown) ||
       (!state.showCoordination && state.coordination.has(stack.id) && !coordinationRevealed(state, stack))
       : stack => stack.dossier !== center };
 }
@@ -436,7 +440,7 @@ export function drawn(list, id) {
   const state = stackState(list), view = shownView(state);
   if (state.waiting.has(id) || state.waitingMembers.has(id) || state.trashed.has(id)) return false;
   const found = drawnIndexes.get(state).get(id), stack = found?.stack;
-  if (stack ? view.hidden(stack) : state.singleDossierRoot !== undefined) return false;
+  if (stack ? view.hidden(stack) : state.singleDossierRoot !== undefined || state.noticeRoots) return false;
   const item = found?.item ?? { id };
   if (view.only) return Boolean(view.only(item));
   if (!stack || item === stack.head || state.landingPeeks.has(id)) return true;
@@ -3059,7 +3063,9 @@ export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
   forgetClosedReplySources(state);
+  const noticePage = options.noticePage;
   Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf, keepArchivedStarred: options.keepArchivedStarred,
+    noticeRoots: noticePage?.roots,
     headerUnread: options.headerUnread, singleDossierRoot: options.singleDossierRoot,
     again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
   if (on) state.on = on;
@@ -3224,10 +3230,26 @@ export function arrangeStacks(list, messages, options = {}) {
     top.push(state.controls);
   } else state.controls?.remove();
   top.push(...aside, ...keptSections);
+  const shownNotices = new Set();
+  if (noticePage) {
+    for (const stack of stacks) {
+      const section = state.sections.get(stack.id);
+      const visible = shownNotice(state, stack);
+      section.toggleAttribute('data-notice-card', visible);
+      if (visible) shownNotices.add(section);
+    }
+    const notices = [...shownNotices].sort((a, b) =>
+      noticePage.roots.get(b.dataset.dossier) - noticePage.roots.get(a.dataset.dossier));
+    const detail = notices.length ? `${notices.length} ${notices.length === 1 ? 'post' : 'posts'}, no replies` : 'No notices';
+    if (noticePage.detail.textContent !== detail) noticePage.detail.textContent = detail;
+    top.splice(0, top.length, noticePage.header, ...notices, ...top.filter(node => !shownNotices.has(node)));
+  } else {
+    for (const section of state.sections.values()) section.removeAttribute('data-notice-card');
+  }
   // Entries the page has that Core's messages do not name stay where they are,
   // and so does anything else that is not a dossier, More or the composer at
   // rest (a line, or what holds the composer's place while it is up).
-  reconcile(list, top, moved, node => (node === home ? resting : node.dataset.id ? messages.has(node.dataset.id) : !node.dataset.line && (node === options.pageEnd || node === state.controls || node === state.more || node.classList.contains('reply-stack'))));
+  reconcile(list, top, moved, node => (node === home ? resting : node.dataset.id ? messages.has(node.dataset.id) : !node.dataset.line && (node === noticePage?.header || node === options.pageEnd || node === state.controls || node === state.more || node.classList.contains('reply-stack'))));
   for (const [id, section] of state.sections) if (!live.has(id)) {
     clearFoldPicture(parts.get(section)?.lines.get('record')?.querySelector('.stack-record-preview'));
     section.remove();
@@ -3258,8 +3280,9 @@ export function arrangeStacks(list, messages, options = {}) {
   // unless Only new draws the New items there.
   const { asideShown } = shownView(state);
   for (const node of top) if (node !== state.controls && node !== home && node !== options.pageEnd) node.hidden =
-    state.singleDossierRoot !== undefined && node.classList.contains('reply-stack') && !node.hasAttribute('data-center-dossier') ||
-    withdrawn.has(node.dataset.id) || waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || keptSections.has(node) || aside.includes(node) && !asideShown;
+    noticePage ? node !== noticePage.header && !shownNotices.has(node) :
+      state.singleDossierRoot !== undefined && node.classList.contains('reply-stack') && !node.hasAttribute('data-center-dossier') ||
+      withdrawn.has(node.dataset.id) || waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || keptSections.has(node) || aside.includes(node) && !asideShown;
   // Detaching a card can reset its table or long-message scroll. Restore
   // only boxes known from their scroll events inside a node actually moved,
   // after every nested/outer move, without reading positions or descendants.
