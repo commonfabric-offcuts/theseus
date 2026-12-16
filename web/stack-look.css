@@ -822,7 +822,7 @@
 .reply-stack[data-compact=true]:not(.only-new *)>.stack-tools{top:0;right:0;height:2.75rem}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head-card>.stack-head{padding-right:max(.7rem,var(--stack-tools-room))}
 .reply-stack[data-compact=true]:not(.only-new *)>.stack-placed-line{display:none}
-#messages[data-show-coordination=false]>[data-coordination=agents]:not([data-coordination-revealed=true]){display:none}
+#messages[data-show-coordination=false]>[data-coordination=agents]:not([data-coordination-revealed=true],[data-center-dossier]){display:none}
 
 /* A dossier's cover (item 624, web/dossier-cover.mjs): first in the folder, under its tab and above the head's
    message, open or closed. It wears the folder's own colour, with a subtle inset shadow. Its pills are one language:

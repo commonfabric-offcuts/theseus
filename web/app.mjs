@@ -1687,6 +1687,7 @@ function stacksRedrawn(center = null) {
     paintDossierEnds(center);
     return;
   }
+  if (singleDossier?.enabled && singleDossier.root) singleDossier.notify();
   messageWindows?.sync();
   if (views?.dossierPaging && !readingStopped) {
     const rows = new Set($('messages').querySelectorAll('[data-dossier-ask]'));
@@ -4877,12 +4878,14 @@ function registerOneDossierWorkflow(view) {
       }
     }
     async function show(host) {
+      if (!view.section()) return;
       if (!opening.mount) {
         opening.mount = document.createElement('div');
         host.replaceChildren(opening.mount);
       }
       if (opening.loading) return;
-      const current = () => target() && view.root === root && replyOpening === opening && opening.mount.isConnected;
+      const current = () => target() && view.root === root && replyOpening === opening &&
+        opening.mount.isConnected && Boolean(view.section());
       const open = () => replies.open(root, opening.mount, { focus: false, inlineHost: true, keepOpen: true });
       opening.loading = true;
       let resting = false;
@@ -4969,9 +4972,9 @@ function registerOneDossierWorkflow(view) {
         openDossiers?.paint();
         openDossiers?.invalidate();
       }
-      const root = view.enabled ? view.root : null;
+      const root = view.enabled && view.root && view.section() ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
-      if (!choices || root || feed.noticePage) {
+      if (!choices || view.root || feed.noticePage) {
         caught?.remove();
         caught = null;
         return;
@@ -5411,7 +5414,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (singleDossier?.enabled) {
     const root = feedMessages().get(id)?.stack_position?.root_id;
     if (!root || !await prepareSingleDossier(root, mine) || !mine()) return false;
-    singleDossier.select(root, singleDossierPlace());
+    if (!selectSingleDossier(root)) return Boolean(await openExact());
   }
   if (waiting && stackFeed.landingEntry(id)?.dataset.id !== id) return Boolean(await openExact());
   const card = landOn(id, { full: true, record: Boolean(starRoot) });
@@ -8645,7 +8648,9 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (landWindow && await landWindow()) return true;
   if (!current()) return false;
   if (stackFeed?.noticePage) leaveDockNotices();
-  if (singleDossier?.enabled) singleDossier.select(root, singleDossierPlace());
+  if (singleDossier?.enabled) {
+    if (!selectSingleDossier(root)) return false;
+  }
   else if (revealHeader && !dossierSection(root)) {
     const position = views.messages.get(root)?.stack_position;
     if (!position?.below || position.starred?.length) stackFeed?.land(root);
@@ -8687,6 +8692,16 @@ function prepareSingleDossier(root, current, background = false) {
     loadDossierMembers(root, null, null, current, { background, keepPage: true });
 }
 
+function selectSingleDossier(root) {
+  const view = singleDossier, place = singleDossierPlace();
+  const previous = place ? view.root : null;
+  if (root !== view.root) view.select(root, place);
+  else if (!place) paintSingleDossier();
+  const section = view.section();
+  if (!section) view.select(previous === root ? null : previous);
+  return section;
+}
+
 async function openSingleDossier(root, { restore = true, focus = true, still = () => true,
   savedPlace = null, serial = ++landingSerial } = {}) {
   const view = singleDossier, access = listAccessEpoch;
@@ -8706,8 +8721,11 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     if (!current()) return false;
   }
   if (stackFeed?.noticePage) leaveDockNotices();
-  view.select(root, singleDossierPlace());
-  const section = view.section();
+  let section = selectSingleDossier(root);
+  // Records can still be resident after their last drawn cards were retired.
+  if (!section && prepared === true && current() &&
+      await loadDossierMembers(root, null, null, current, { keepPage: true }) && current())
+    section = selectSingleDossier(root);
   if (!section) return false;
   const title = section.querySelector('.stack-head') ?? section;
   const list = $('messages');
@@ -10666,7 +10684,11 @@ async function initialize() {
     openDossiers.setTag(railTag);
     if (bootstrap.actor_kind === 'human') {
       singleDossier = new SingleDossierView({ dock: openDossiers, preference: bootstrap.steady_dossier_order,
-        open: openSingleDossier, position: singleDossierPlace, section: () => dossierSection(singleDossier.root),
+        open: openSingleDossier, position: singleDossierPlace,
+        section: () => {
+          const section = dossierSection(singleDossier.root);
+          return section?.hasAttribute('data-center-dossier') ? section : null;
+        },
         preload: (root, still = () => true) => {
           const view = singleDossier, access = listAccessEpoch;
           const current = () => canReadOpenDossiers() && view.enabled && access === listAccessEpoch && still();
