@@ -157,6 +157,9 @@ class TopicDossiersCase(StackCase):
             self.assertEqual(self.counts()["unread_by_author"], {})
             self.assertEqual([row["root_id"] for row in listing["items"]][:2], [latest, kept])
             self.assertEqual(classified.call_count, first_scan, "both views reuse the same reader checkpoint")
+            notices = self.store.view("owner", "topic_open_dossiers", dict(args, include_notices=True, limit=1))
+            self.assertEqual((notices["notice_count"], notices["notice_unread"]), (1, 0))
+            self.assertEqual(classified.call_count, first_scan, "the notice summary reuses the warm visible roots")
 
             self.committed(self.join(latest, opening["dossiers"][-1]["root_id"]))
             joined = self.store.view("owner", "topic_opening", args)["feed"]

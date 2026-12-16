@@ -31,6 +31,7 @@ OPEN_LIST_SIZE = 40
 _FRONT_PAGES = OrderedDict()
 _FRONT_PAGES_LOCK = Lock()
 _FRONT_PAGE_LIMIT = 64
+_FRONT_PAGE_ROOT_LIMIT = 2048
 NOTICE_OPENING = ("m.private_to IS NULL AND m.intent IS NOT 'ask' AND r.kind IS NULL AND "
                   "EXISTS (SELECT 1 FROM actors a WHERE a.id=m.author_id AND a.kind='agent')")
 NOTICE_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
@@ -250,13 +251,15 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                tag=None, binding=None, collect_open=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
-    if (collect_open is None and binding is not None and before is None and through is None and window is None
+    if (binding is not None and before is None and through is None and window is None
             and tag is None and limit <= OPEN_LIST_SIZE):
         cache_key = _front_page_key(db, binding, actor, topic)
     if cache_key is not None:
         cached = _get_front_page(cache_key)
-        if cached is not None:
-            open_rows, listed_rows, counts = cached
+        if cached is not None and (collect_open is None or cached[3] is not None):
+            open_rows, listed_rows, counts, open_ids = cached
+            if collect_open is not None:
+                collect_open.extend(open_ids)
             selected = []
             if limit:
                 selected = ([dict(row, kept=kept) for row, kept in listed_rows[:limit + 1]]
@@ -267,6 +270,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     context = {} if context is None else context
     selected, open_count, archived, kept_count = [], 0, 0, 0
     open_rows, listed_rows = [], []
+    open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
@@ -274,8 +278,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
-            if collect_open is not None:
-                collect_open.append(row["id"])
+            if open_ids is not None and (collect_open is not None or len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT):
+                open_ids.append(row["id"])
         else:
             kept = topic["kind"] == "topic" and bool(keep)
             if not done and not kept:
@@ -323,7 +327,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     if kept_count:
         counts["open_dossiers"] = open_count + kept_count
     if cache_key is not None:
-        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts)))
+        roster = tuple(open_ids) if len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT else None
+        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts), roster))
     return selected, counts, gaps
 
 
