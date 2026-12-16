@@ -41,16 +41,22 @@ try {
     const key = `outcome-1242-${width}-${look}-${colorScheme}`;
     const context = await browser.newContext({ viewport: { width, height: 890 }, colorScheme, hasTouch: width === 390,
       isMobile: width === 390, reducedMotion: 'reduce' });
-    const page = await context.newPage();
-    page.setDefaultTimeout(12000);
+    let page;
     const steady = look === 'black';
     const result = { key, steady, errors: [] };
     results.push(result);
-    page.on('pageerror', error => result.errors.push(error.message));
-    const ready = () => page.locator('body[data-ready="true"]').waitFor();
+    const open = async path => {
+      const previous = page;
+      const opening = page = await context.newPage();
+      opening.setDefaultTimeout(12000);
+      opening.on('pageerror', error => {
+        if (page === opening) result.errors.push(error.message);
+      });
+      await previous?.close();
+      await opening.goto(origin + path);
+      await opening.locator('body[data-ready="true"]').waitFor();
+    };
     const press = locator => width === 390 ? locator.tap() : locator.click();
-    const summary = page.locator('#outcome-summary');
-    const sheet = page.locator('#outcome-summary-sheet');
     try {
       await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
       const { steady_dossier_order: order } = await control({ method: 'agent_view', actor, name: 'capabilities', args: {} });
@@ -58,11 +64,10 @@ try {
       const { conversation_id: feed } = await command('workspace.create', {}, {
         id: key, title: 'River access', purpose: 'Keep the river path open', team: [agent], coordinator: agent,
       });
-      await page.goto(origin + '/?workspace=' + key);
-      await ready();
+      await open('/?workspace=' + key);
       await page.locator('#outcome-details').waitFor();
       assert.equal(await page.locator('#topic-title').textContent(), 'River access');
-      assert.equal(await summary.isVisible(), false);
+      assert.equal(await page.locator('#outcome-summary').isVisible(), false);
       assert.equal(await page.locator('#outcome-page').isVisible(), false);
 
       const topic = key + '-topic';
@@ -88,8 +93,9 @@ try {
       });
       await command('pipeline.piece_start', { workspace_id: key }, { topic_id: buildTopic, numbers: [number], stage_id: 'build' });
 
-      await page.goto(origin + '/?conversation=' + key);
-      await ready();
+      await open('/?conversation=' + key);
+      const summary = page.locator('#outcome-summary');
+      const sheet = page.locator('#outcome-summary-sheet');
       await summary.getByRole('button', { name: '1 waits on you' }).waitFor();
       await summary.getByRole('button', { name: '1 new in its topics' }).waitFor();
       await summary.getByRole('button', { name: '1 being built' }).waitFor();
@@ -180,18 +186,16 @@ try {
       await command('memory.revise', { item_id: note }, {
         title: 'River notebook', body: 'Current river note', attachments: [], references: [],
       }, { item_revision: 1 });
-      await page.goto(origin + '/?workspace=' + key + '&page=' + note);
-      await ready();
+      await open('/?workspace=' + key + '&page=' + note);
       const notebook = page.locator('#notebook-sheet-dialog');
       await notebook.getByText('Current river note', { exact: true }).waitFor();
-      await page.goto(origin + '/?workspace=' + key + '&page=' + note + '&revision=1');
-      await ready();
+      await open('/?workspace=' + key + '&page=' + note + '&revision=1');
       await page.locator('#reader').getByText('Original river note', { exact: true }).waitFor();
       assert.equal(await page.locator('#topic-title').textContent(), 'River access plan');
       assert.deepEqual(result.errors, []);
       result.passed = true;
     } catch (error) {
-      await page.screenshot({ path: join(output, key + '-failure.png') }).catch(() => {});
+      await page?.screenshot({ path: join(output, key + '-failure.png') }).catch(() => {});
       throw error;
     } finally {
       await context.close();
