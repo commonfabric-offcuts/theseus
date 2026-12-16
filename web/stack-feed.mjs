@@ -444,9 +444,12 @@ export class StackFeed {
       // Restore the full feed projection after it has been shown.
       const current = () => !this.gone && this.list.isConnected &&
         this.arrangement === arrangement && this.singleDossierRoot === preview;
-      afterPaint(this.doc.defaultView, () => () => {
-        if (current()) void this.press.over().then(() => { if (current()) this.arrange(); });
-      });
+      const settle = () => {
+        if (!current()) return;
+        if (this.press.down) void this.press.over().then(settle);
+        else this.arrange();
+      };
+      afterPaint(this.doc.defaultView, () => settle);
       return;
     }
     this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, arrivals, on: {
@@ -464,7 +467,7 @@ export class StackFeed {
         }
       },
       earlier: (stack, count) => this.say(`${count === 1 ? 'The earlier message is' : `${count} earlier messages are`} shown, for this visit`),
-      arranged: () => this.arranged(), acted: id => this.acted(id), newest: (stack, mark) => this.newest(stack, mark),
+      arranged: center => this.arranged(center), acted: id => this.acted(id), newest: (stack, mark) => this.newest(stack, mark),
       landReply: (id, options) => this.landReply(id, options),
       exchangeHref: this.exchangeHref, continueExchange: this.continueExchange,
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),

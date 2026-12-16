@@ -87,7 +87,10 @@ try {
     });
     await control({ method: 'navigation_topics',
       topics: [{ id: topic, title: 'Field work' }, { id: otherTopic, title: 'Other field work' }] });
-    const nextAtDepth = await post('Baseline ticket', { join: true });
+    const tallNext = !hidden && width === 1024 && look === 'paper' && colorScheme === 'dark';
+    const nextAtDepth = await post(tallNext
+      ? 'Baseline ticket\n\n' + 'A full trail observation stays visible at the end of its dossier.\n\n'.repeat(40)
+      : 'Baseline ticket', { join: true });
     let ask;
     if (!hidden) {
       ask = await post('Which trail opens first?', {
@@ -355,6 +358,7 @@ try {
         if (section?.getClientRects().length) {
           timing.painted = performance.now();
           timing.replyHeight = document.querySelector('#inline-composer').offsetHeight;
+          timing.fullEnd = Boolean(section.querySelector('.message-card[data-dossier-end]'));
         }
         else if (performance.now() - timing.start < 3000) requestAnimationFrame(tick);
       };
@@ -389,6 +393,8 @@ try {
       assert.ok(paintTiming.centerPaintMs <= 100,
         `The loaded dossier missed the 100 ms final-input budget: ${JSON.stringify(paintTiming)}`);
     const firstComposerHeight = await page.evaluate(() => window.dossierPaint.replyHeight);
+    if (tallNext) assert.equal(await page.evaluate(() => window.dossierPaint.fullEnd), true,
+      'the tall endpoint can use its full height from the first frame');
     assert.ok(firstComposerHeight >= idleReplyHeight - 2,
       `the Reply box keeps its height while the next editor mounts (${firstComposerHeight} px, resting ${idleReplyHeight} px)`);
     assert.equal(cleared.result.message_id, ask.message_id);

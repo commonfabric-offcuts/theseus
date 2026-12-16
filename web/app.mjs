@@ -1677,7 +1677,11 @@ function takeNeighbors(presentation, core) {
 // Everything placed by what the page shows is placed again each time the
 // stacks are drawn (More opened or closed, Only new, an act, another device):
 // the Reader's ↑ and ↓, the New line and Earlier messages.
-function stacksRedrawn() {
+function stacksRedrawn(center = null) {
+  if (center) {
+    paintDossierEnds(center);
+    return;
+  }
   messageWindows?.sync();
   if (topic?.kind === 'topic' && !readingStopped) {
     const rows = new Set($('messages').querySelectorAll('[data-dossier-ask]'));
@@ -1698,19 +1702,7 @@ function stacksRedrawn() {
   if ($('reader').open && presentation?.core && registry.isSourceCurrent(presentation)) takeNeighbors(presentation, presentation.core);
   if (views) placeLine();
   if (views?.windowOptions) paintWindowGaps();
-  if (cardScroll) {
-    const feed = $('messages'), state = stackState(feed), full = new Map();
-    const messages = feedMessages();
-    if (!feed.hidden) for (const section of state.sections.values()) {
-      if (section.hidden || !section.isConnected) continue;
-      for (const id of [section.dataset.fullFirst, section.dataset.fullLatest]) {
-        if (!id || messageWindows?.isMoved(id) || state.folded.has(id) || state.earlierRows.has(id) || !drawn(feed, id)) continue;
-        const item = messages.get(id), entry = messageEntries.get(id);
-        if (entry && item && !item.acts?.folded) full.set(cardIn(entry), item);
-      }
-    }
-    cardScroll.dossierEnds(full);
-  }
+  paintDossierEnds();
   if (openDossiers) {
     const feed = $('messages'), state = stackState(feed), sections = new Map();
     for (const stack of state.stacks) {
@@ -1719,6 +1711,20 @@ function stacksRedrawn() {
     }
     openDossiers.observeSections(sections);
   }
+}
+function paintDossierEnds(center = null) {
+  if (!cardScroll) return;
+  const feed = $('messages'), state = stackState(feed), full = new Map();
+  const messages = feedMessages();
+  if (!feed.hidden) for (const section of center ? [center] : state.sections.values()) {
+    if (section.hidden || !section.isConnected) continue;
+    for (const id of [section.dataset.fullFirst, section.dataset.fullLatest]) {
+      if (!id || messageWindows?.isMoved(id) || state.folded.has(id) || state.earlierRows.has(id) || !drawn(feed, id)) continue;
+      const item = messages.get(id), entry = messageEntries.get(id);
+      if (entry && item && !item.acts?.folded) full.set(cardIn(entry), item);
+    }
+  }
+  cardScroll.dossierEnds(full);
 }
 // A Notebook page shown in the Reader is read once the person can see it, as
 // a message is (noteRead): in a visible, focused page. One shown in the
