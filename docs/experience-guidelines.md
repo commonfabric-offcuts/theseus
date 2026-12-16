@@ -162,10 +162,10 @@ and the writing. Focus stays visible and follows what the person did.
   the outline keeps it).
 - Touch: see "A phone by touch" below.
 - `tests/outcome_rail_native.mjs` (`native-rail`, `native-webkit-rail`): the
-  "rail item 654 …" cases tap a collapsed outcome and then the open one:
-  the first expands its topics with the drawer, page and scroll kept; the
-  second opens its Conversation. Topic taps and laptop clicks keep their way,
-  at 320, 375, 390 and 1280px, in light and dark.
+  "rail item 654 …" cases tap an outcome's name, then its balloon. The name
+  expands its topics and keeps the drawer, page and scroll in place. The
+  balloon opens its Conversation. The cases also check topic navigation at
+  320, 375, 390 and 1280 px in light and dark.
 
 ## Dismiss without losing work
 
@@ -533,7 +533,7 @@ nothing scrolls sideways, and nothing depends on hover.
   edge.
 - `tests/outcome_rail_native.mjs` (`native-rail`, `native-webkit-rail`): "rail
   at 320, 375 and 390 the pencil beside the outcome in the open drawer always
-  shows, 44px, …", in both themes; "rail each pencil's title line, at 320, 375
+  shows when the outcome is open, 44px, …", in both themes; "rail each pencil's title line, at 320, 375
   and 390 in the open drawer and on a laptop, …" draws each of its states
   (open, refused, busy, refused by the server) at each width, in both themes.
 - `tests/outcome_rail_native.mjs` (`native-rail`, `native-webkit-rail`): "rail

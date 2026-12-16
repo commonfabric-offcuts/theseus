@@ -45,17 +45,16 @@ the earlier setting keeps Roomy until a choice is saved under
 `theseus-rail-spacing`. A dragged width takes precedence in all three
 spacings. Phone and coarse-pointer layouts keep their existing dimensions.
 
-Each outcome has a row with a disclosure chevron, its light, its name and the
-line that says where it stands (item 902). The chevron opens or folds its
-topics in place, without navigation or reading the outcome page. Several
-outcomes can stay open. The name opens the outcome's home. On a phone (item 654), a
-tap on a collapsed outcome instead opens its topics in the drawer: the drawer,
-its scroll, the current page and every other outcome's fold stay as they were.
-A tap on an open outcome goes to its home, with its topics still open.
+Each outcome has a disclosure chevron, its light and name, and a speech balloon
+beside the name. Pressing the chevron or name folds or unfolds that outcome's
+topics in place. The balloon opens its Conversation, or its existing page for a
+legacy outcome without a Conversation. It carries the number of items waiting
+on you in that outcome when the number is positive. On a phone it has a 44 px
+target and stays beside the shortened name.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
-focus. Both controls are always visible on a phone. An open row's Right
-arrow still reaches its pencil. Right from the pencil reaches New folder.
+focus. Both controls are always visible on a phone. Right from an open
+outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
 The outcome and folder menus list New topic first and New folder second.
@@ -113,9 +112,10 @@ vanishes under the hand.
   The pencil beside the Outcomes heading is New outcome: a press opens its
   title line under the heading. On a laptop a pencil shows while the pointer
   is on its row (or the heading) or the keys are on that row or on the pencil,
-  and while its title line is open; on a phone's width, or wherever nothing
-  hovers, every pencil shows. Each is 44px to press, named ("New topic in …",
-  "New outcome"), with its tooltip. There is no + New topic row: the page's
+  and while its title line is open. On a phone, creation controls show at the
+  heading and on open outcomes. A pencil stays visible while its title line
+  is open. The phone pencils are 44px to press, named ("New topic in …",
+  "New outcome"), with their tooltips. There is no + New topic row: the page's
   own New topic, pulled into the outline under the outcome being read, stays
   out of sight there, and stays on the outcome page and the pages with the
   side rail. Each title line has four states, at a phone's width as on a
@@ -165,8 +165,8 @@ rail.
   badge, visually or in its accessible name (1164). Each topic under it shows
   its own count; Build topics keep theirs in the right rail. Folding restores
   the latest total from `workspaces`, without marking anything read. Counts
-  change as the live feed announces each commit. The outcome's name opens its
-  home; on a phone and at middle widths "Pipeline & pages" still carries the
+  change as the live feed announces each commit. Pressing the unread count
+  opens the first unread topic. On a phone and at middle widths "Pipeline & pages" still carries the
   Build-topic count to the right rail (`workspaces.build`,
   docs/workspaces-query.md).
 - **Chips.** "N new" and "N waiting on you" at the top add up every outcome
@@ -183,10 +183,9 @@ rail.
 - **Open and folded.** Each outcome keeps its own open or folded state in
   localStorage on this device, scoped to the reader and instance. Each change
   merges with the latest stored choices, so another tab's navigation cannot
-  overwrite a fold. On desktop, a name click opens the outcome without changing
-  its disclosure, and navigation or reload preserves every manual choice (944).
-  Before an all command, outcomes without a saved choice start folded there.
-  A phone retains its open-current arrival and first-tap expansion behavior.
+  overwrite a fold. Navigation and reload preserve every manual choice (944).
+  Before an all command, desktop outcomes without a saved choice start folded.
+  A phone retains its open-current arrival behavior.
   The existing keys open
   or fold one outcome or all outcomes (⌘→ ⌘←, → ←, ⇧⌘→ ⇧⌘←;
   docs/interaction.md, "Keys across the panes"). Open-all and Fold-all keep a
@@ -205,14 +204,15 @@ rail.
   until the reader moves it. There is no "Not in an outcome" group.
 - **Keys.** The outline's rows keep one roving Tab stop, with a separate Tab
   stop for each disclosure: ↑ and ↓ move through
-  its rows, Return opens one, → and ← take the tree's steps and then move to
-  the messages: → on a folded outcome opens it and shows its topics, the next
-  lands on its pencil (ringed), and the next goes on into the messages; Return
-  on the pencil opens the New topic line. ↑ from the first outcome lands on
+  its rows, with the balloon just after the name. Return on an outcome name
+  toggles its topics. Return on a balloon opens the outcome's Conversation or
+  its older page. Right on a folded outcome opens its topics, and Right from
+  the open outcome name reaches the balloon. Return on its pencil opens
+  the New topic line. Up from the first outcome lands on
   the Outcomes heading's pencil, where Return opens the New outcome line.
   ⌘Return starts a new message in the row's topic or the outcome's
-  Conversation. A click or a tap on a row leaves the keys on it, wearing their ring (item 462), including a phone tap that
-  only expands a collapsed outcome (item 654). A "Keys" line under the
+  Conversation. A click or a tap on a row leaves the keys on it, wearing their
+  ring (item 462). A "Keys" line under the
   outline lists them in plain words.
   The row the keys reach comes into view by the one rule for what the keys
   select (docs/interaction.md, "What the keys select comes into view"), in the
