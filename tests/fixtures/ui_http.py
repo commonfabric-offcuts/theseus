@@ -1355,7 +1355,7 @@ def main():
                     elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_setup":
                         from fixtures.wiki_chart_1110 import setup, setup_paging
                         keeper = on_team("wiki-chart")
-                        answer = setup(command, path, keeper)
+                        answer = setup(command, path, keeper, gaps=request.get("gaps", False))
                         if request.get("paging"):
                             answer.update(setup_paging(command, path, keeper, answer["page"], answer["wiki"]))
                     elif "--wiki-chart-fixture" in sys.argv and request["method"] == "wiki_chart_add":

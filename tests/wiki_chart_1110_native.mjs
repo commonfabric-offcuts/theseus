@@ -11,6 +11,7 @@ const output = process.argv[2];
 const preview = process.argv.includes('--preview');
 const expectMissing = process.argv.includes('--expect-missing');
 const paging = process.argv.includes('--paging');
+const gaps = process.argv.includes('--gaps');
 const look = process.env.AIM_LOOK ?? 'black';
 const colorScheme = process.env.AIM_COLOR_SCHEME ?? 'dark';
 await mkdir(output, { recursive: true });
@@ -21,7 +22,7 @@ const reads = [];
 let browser;
 try {
   const { origin } = await control({ method: 'ready' });
-  const { page: wikiPage, offer } = await control({ method: 'wiki_chart_setup', paging });
+  const { page: wikiPage, offer } = await control({ method: 'wiki_chart_setup', paging, gaps });
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const context = await browser.newContext({ viewport: { width: 1280, height: 920 }, colorScheme,
     timezoneId: 'America/Los_Angeles', locale: 'en-US' });
@@ -45,7 +46,60 @@ try {
   const dots = chart.locator('.wiki-chart-dot');
   const tab = name => frame.getByRole('tab', { name, exact: true });
   const section = name => frame.getByRole('heading', { name, exact: true }).locator('xpath=../..');
-  if (paging) {
+  if (gaps) {
+    const scenarios = [
+      ['One month missing', '2026. Nothing recorded in May 2026', [2, 2]],
+      ['Several months missing', '2026. Nothing recorded from April to July 2026', [2, 2]],
+      ['Two stretches missing', '2026. Nothing recorded in 2 stretches', [3, 1, 1]],
+      ['Daily records missing', '2026. Nothing recorded between May 2, 2026 and May 9, 2026', [2, 2]],
+      ['Across New Year', '2025–2026. Nothing recorded from November 2025 to February 2026', [2, 2]],
+      ['Within the usual range', '2026', [4]],
+      ['Only three recorded dates', '2026', [4]],
+      ['Isolated day in a dense chart', '2026. Nothing recorded in 2 stretches', [24, 1, 24]],
+    ];
+    report.gaps = [];
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 850 : 920 });
+      for (const [name, subtitle, lengths] of scenarios) {
+        await tab(name).click();
+        await plot.waitFor();
+        assert.equal(await chart.locator('.wiki-chart-subtitle').textContent(), 'Reading, ' + subtitle, name);
+        const geometry = await chart.locator('.wiki-chart-plane').evaluate(plane => ({
+          dots: Array.from(plane.querySelectorAll('.wiki-chart-dot'), dot => [parseFloat(dot.style.left), parseFloat(dot.style.top)]),
+          lines: Array.from(plane.querySelectorAll('polyline'), line =>
+            Array.from({ length: line.points.numberOfItems }, (_, index) => {
+              const { x, y } = line.points.getItem(index);
+              return [x, y];
+            })),
+        }));
+        assert.equal(geometry.dots.length, lengths.reduce((sum, count) => sum + count, 0), name);
+        let start = 0;
+        const expectedLines = [];
+        for (const length of lengths) {
+          if (length > 1) expectedLines.push(geometry.dots.slice(start, start + length));
+          else assert.equal(await dots.nth(start).isVisible(), true, name + ' keeps the isolated dot visible');
+          start += length;
+        }
+        assert.deepEqual(geometry.lines.map(line => line.length), expectedLines.map(line => line.length), name);
+        for (const [segment, line] of geometry.lines.entries()) {
+          for (const [index, [x, y]] of line.entries()) {
+            const [dotX, dotY] = expectedLines[segment][index];
+            assert.ok(Math.abs(x - dotX) < .001 && Math.abs(y - dotY) < .001, name);
+          }
+        }
+        assert.equal(await chart.locator('.wiki-chart-value:visible').count(), 2, name);
+        assert.ok(await chart.locator('.wiki-chart-dates:visible span').count() > 0, name);
+        if (name === 'Several months missing') await section(name).screenshot({
+          path: join(output, 'gap-' + width + '.png'), animations: 'disabled',
+        });
+        await chart.getByRole('button', { name: 'See as a table' }).click();
+        assert.equal(await chart.getByRole('row').count(), geometry.dots.length + 1, name);
+        await chart.getByRole('button', { name: 'See as a chart' }).click();
+        report.gaps.push({ name, width, subtitle, dots: geometry.dots.length, lines: geometry.lines.map(line => line.length) });
+      }
+    }
+    assert.deepEqual(report.pageErrors, []);
+  } else if (paging) {
     const title = 'From $200 in January 2025 to $154 in December 2026';
     const wholeRead = request => request.url().endsWith('/api/view') &&
       request.postDataJSON().name === 'knowledge_page_view' &&
@@ -285,7 +339,6 @@ try {
         await touch.locator('body[data-ready=true]').waitFor();
         await touch.getByRole('tab', { name: /^Knowledge/ }).click();
         await touch.getByRole('button', { name: 'Solar pilot', exact: true }).click();
-        await touch.getByRole('button', { name: /^Contents ·/ }).tap();
         await touch.locator('.wiki-contents-name').getByText('Rooftop solar', { exact: true }).tap();
         await touch.getByRole('tab', { name: 'Bill change', exact: true }).tap();
         const touchPlot = touch.locator('.wiki-chart-plane');

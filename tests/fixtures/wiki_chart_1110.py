@@ -6,17 +6,17 @@ def timestamp(iso):
     return (date.fromisoformat(iso) - date(1970, 1, 1)).days * 86_400_000
 
 
-def add_point(command, page, key, section, field, subject, iso, value):
+def add_point(command, page, key, section, field, subject, iso, value, *, offset_ms=0):
     fact = command("knowledge.add", f"chart-add-{key}", {
         "subject": subject, "words": subject,
         "sources": [{"kind": "url", "ref": f"https://example.com/bills/{key}", "label": f"Bill for {iso}"}],
     }, {"topic_id": "t1"})["result"]
     return command("knowledge.place", f"chart-place-{key}", {
-        "page_id": page, "section": section, "field": field, "date_ms": timestamp(iso), "value": value,
+        "page_id": page, "section": section, "field": field, "date_ms": timestamp(iso) + offset_ms, "value": value,
     }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})["result"]
 
 
-def setup(command, path, keeper):
+def setup(command, path, keeper, gaps=False):
     wiki = command("wiki.create", "chart-wiki", {
         "name": "Solar pilot", "purpose": "keeps", "keeper_id": keeper,
     }, {"topic_id": "t1"})["result"]["wiki_id"]
@@ -25,6 +25,9 @@ def setup(command, path, keeper):
     }, {"topic_id": "t1"})["result"]["page_id"]
     with sqlite3.connect(str(path)) as db:
         db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,0)", (wiki, page))
+    if gaps:
+        setup_gaps(command, page)
+        return {"wiki": wiki, "page": page}
     source = command("message.post", "chart-source", {
         "body": "An estimate interpolated from two power bills.", "divergence_reason": "Chart fixture",
     }, {"topic_id": "t1"})["result"]["message_id"]
@@ -66,6 +69,31 @@ def setup(command, path, keeper):
         "section": "Power bill", "kind": "chart", "expected_unit": "$", "filter": {"field": "Monthly bill"},
     }, {"page_id": page}, {"view_revision": 0})
     return {"wiki": wiki, "page": page, "offer": offer}
+
+
+def setup_gaps(command, page):
+    examples = [
+        ("One month missing", ("2026-03-01", "2026-04-01", "2026-06-30", "2026-07-31")),
+        ("Several months missing", ("2026-02-01", "2026-03-01", "2026-08-01", "2026-09-01")),
+        ("Two stretches missing", ("2026-01-01", "2026-01-02", "2026-01-04", "2026-01-10", "2026-01-18")),
+        ("Daily records missing", ("2026-05-01", "2026-05-02", "2026-05-09", "2026-05-10")),
+        ("Across New Year", ("2025-09-15", "2025-10-15", "2026-03-15", "2026-04-15")),
+        ("Within the usual range", ("2026-03-01", "2026-03-03", "2026-03-08", "2026-03-10")),
+        ("Only three recorded dates", ("2026-01-01", "2026-01-01", "2026-01-02", "2026-01-10")),
+        ("Isolated day in a dense chart", (
+            *(f"2026-01-{day:02d}" for day in range(1, 25)), "2026-02-05",
+            *(f"2026-03-{day:02d}" for day in range(1, 25)),
+        )),
+    ]
+    for number, (section, days) in enumerate(examples):
+        for index, iso in enumerate(days):
+            subject = f"{section} reading {index + 1}"
+            hour = 2 if section == "Only three recorded dates" and index == 1 else 0
+            add_point(command, page, f"gap-{number}-{index}", section, "Reading", subject, iso, f"${10 + index}",
+                      offset_ms=hour * 3_600_000)
+        command("knowledge.page_view_set", f"chart-setting-gap-{number}", {
+            "section": section, "kind": "chart", "expected_unit": "$", "filter": {"field": "Reading"},
+        }, {"page_id": page}, {"view_revision": 0})
 
 
 def seed_series(command, path, page, key, section, points):
