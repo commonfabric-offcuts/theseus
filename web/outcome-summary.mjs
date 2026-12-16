@@ -1,0 +1,152 @@
+const sections = {
+  waiting: { heading: 'Waiting on you', label: count => count === 1 ? '1 waits on you' : `${count} wait on you` },
+  building: { heading: 'Being built', label: count => `${count} being built` },
+  new: { heading: 'New in its topics', label: count => `${count} new in its topics` },
+};
+
+export class OutcomeSummary {
+  constructor(host, dialog, { read, current, navigate, reply, keepReply, named }) {
+    this.host = host;
+    this.dialog = dialog;
+    this.read = read;
+    this.current = current;
+    this.navigate = navigate;
+    this.reply = reply;
+    this.keepReply = keepReply;
+    this.named = named;
+    this.heading = dialog.querySelector('h2');
+    this.list = dialog.querySelector('ul');
+    this.notice = dialog.querySelector('[role="status"]');
+    this.closeButton = dialog.querySelector('[data-close]');
+    this.more = dialog.querySelector('[data-more]');
+    this.generation = 0;
+    this.countRead = 0;
+    this.buttons = new Map();
+    this.closeButton.onclick = () => void this.close();
+    dialog.addEventListener('cancel', this.cancel = event => {
+      event.preventDefault();
+      void this.close();
+    });
+    for (const name of Object.keys(sections)) {
+      const button = this.make('button');
+      button.type = 'button';
+      button.hidden = true;
+      button.dataset.section = name;
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-controls', dialog.id);
+      button.onclick = () => void this.show(name, button);
+      this.buttons.set(name, button);
+      host.append(button);
+    }
+  }
+
+  make(tag, words) {
+    const element = this.host.ownerDocument.createElement(tag);
+    if (words !== undefined) element.textContent = words;
+    return element;
+  }
+
+  paint(counts = {}) {
+    for (const [name, button] of this.buttons) {
+      const count = counts[name];
+      button.hidden = !Number.isSafeInteger(count) || count < 1;
+      if (!button.hidden) button.textContent = sections[name].label(count);
+    }
+    this.host.hidden = [...this.buttons.values()].every(button => button.hidden);
+  }
+
+  async update() {
+    const request = ++this.countRead;
+    try {
+      const { counts } = await this.read({});
+      if (request === this.countRead && this.current()) this.paint(counts);
+    } catch {
+      if (request === this.countRead && !this.current()) this.paint();
+    }
+  }
+
+  async close() {
+    if (this.openReply && !await this.keepReply(this.openReply)) return false;
+    this.generation += 1;
+    this.openReply = null;
+    this.dialog.close();
+    if (this.opener?.isConnected && !this.opener.hidden) this.opener.focus();
+    return true;
+  }
+
+  dispose() {
+    this.generation += 1;
+    this.countRead += 1;
+    this.dialog.removeEventListener('cancel', this.cancel);
+    this.dialog.close();
+    this.host.replaceChildren();
+    this.host.hidden = true;
+  }
+
+  async show(section, opener) {
+    if (!this.current() || this.dialog.open) return;
+    this.opener = opener;
+    this.heading.textContent = sections[section].heading;
+    this.list.replaceChildren();
+    this.dialog.showModal();
+    this.closeButton.focus();
+    await this.page(section, ++this.generation);
+  }
+
+  async page(section, generation, cursor = 0) {
+    const current = () => generation === this.generation && this.current() && this.dialog.open;
+    this.more.hidden = true;
+    this.notice.textContent = 'Opening…';
+    try {
+      const page = await this.read({ section, cursor, limit: 20 });
+      if (!current()) return;
+      for (const item of page.items) this.list.append(this.row(section, item, current));
+      this.notice.textContent = this.list.childElementCount ? '' : 'Nothing waiting here.';
+      if (page.next_cursor !== null) {
+        this.more.hidden = false;
+        this.more.textContent = 'More';
+        this.more.onclick = () => void this.page(section, generation, page.next_cursor);
+      }
+    } catch {
+      if (!current()) return;
+      this.notice.textContent = 'This list couldn’t open.';
+      this.more.hidden = false;
+      this.more.textContent = 'Retry';
+      this.more.onclick = () => void this.page(section, generation, cursor);
+    }
+  }
+
+  row(section, item, current) {
+    const row = this.make('li');
+    const label = section === 'building' ? `${item.number} · ${item.title}`
+      : section === 'new' ? `${item.title} · ${item.unread} new` : item.title;
+    const open = this.make('button', label);
+    open.type = 'button';
+    open.className = 'link-button';
+    open.onclick = async () => {
+      if (await this.close()) this.navigate(section, item, this.opener);
+    };
+    row.append(open);
+    if (section !== 'waiting' || !item.message_id || item.question === undefined) return row;
+    const question = this.make('p', item.question);
+    if (item.by) question.prepend(this.make('strong', `${this.named(item.by)} · `));
+    const answer = this.make('button', 'Answer');
+    answer.type = 'button';
+    const replyHost = this.make('div');
+    answer.onclick = async () => {
+      if (!current() || answer.disabled) return;
+      answer.disabled = true;
+      try {
+        if (this.openReply && this.openReply !== item.message_id && !await this.keepReply(this.openReply)) return;
+        this.openReply = item.message_id;
+        await this.reply(item, replyHost, answer, current);
+      } catch (error) {
+        if (current()) this.notice.textContent = error.message;
+      } finally {
+        if (current()) answer.disabled = false;
+      }
+    };
+    row.append(question, answer, replyHost);
+    return row;
+  }
+}
