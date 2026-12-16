@@ -13,7 +13,17 @@ const { control, exit } = fixtureControl(fixture);
 const results = [], errors = [];
 let browser, page;
 try {
-  const { origin, actor, agent } = await control({ method: 'ready' });
+  const { origin, actor, agent, instance_id, token } = await control({ method: 'ready' });
+  const headers = { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' };
+  const { authority: { authority_id, authority_epoch } } = await (await fetch(origin + '/api/bootstrap', { headers })).json();
+  const prepare = async (message_id, kind, args) => {
+    const expected = { authority: { authority_id, authority_epoch },
+      [kind === 'stack.aside' ? 'aside_revision' : 'star_revision']: 0 };
+    const saved = await (await fetch(origin + '/api/command', { method: 'POST', headers, body: JSON.stringify({
+      v: 1, instance_id, operation_id: randomUUID(), target: { message_id }, kind, expected, args,
+    }) })).json();
+    assert.equal(saved.status, 'committed', JSON.stringify(saved));
+  };
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const label = 'Open the trail · Mark done';
   const center = id => page.locator(`#messages [data-center-dossier][data-dossier="${id}"]:visible`);
@@ -31,8 +41,10 @@ try {
     page.setDefaultTimeout(7000);
     page.on('pageerror', error => errors.push(error.message));
     const press = locator => phone ? locator.tap() : locator.click();
-    for (const action of actions) for (const scenario of ['next', 'last', 'switch', 'refused']) {
+    for (const action of actions) for (const scenario of ['next', 'last', 'switch', 'refused', 'kept', 'starred', 'notices']) {
       if (phone && (action.endsWith('-key') || !['next', 'last'].includes(scenario))) continue;
+      if (scenario === 'kept' && !['done', 'choice'].includes(action)) continue;
+      if (scenario === 'starred' && action !== 'archive' || scenario === 'notices' && action !== 'done') continue;
       const key = [action, scenario, width].join('-');
       if (only.length && !only.includes(key)) continue;
       const row = { key, phase: 'fixture', writes: [] };
@@ -41,9 +53,7 @@ try {
       const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail plans' }] });
       if (scenario === 'last') {
         const { message_id, seq } = seed.result;
-        const saved = await control({ method: 'stack_act', sender: actor, operation_id: randomUUID(),
-          message_id, kind: 'stack.aside', args: { through: seq, clear_new: true } });
-        assert.equal(saved.status, 'committed', JSON.stringify(saved));
+        await prepare(message_id, 'stack.aside', { through: seq, clear_new: true });
       }
       const post = async (body, question, read) => {
         const receipt = await control({ method: 'agent_message', topic_id: topic, operation_id: randomUUID(),
@@ -54,11 +64,21 @@ try {
                 reason: null, closes: 0 }] } }),
           } });
         assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
-        return receipt.result.message_id;
+        return receipt.result;
       };
-      const other = scenario === 'switch' && await post('South trail report', false, true);
-      const next = scenario !== 'last' && await post('Is the west trail ready?', true, true);
-      const root = await post('Is the north trail ready?', true, true);
+      const other = scenario === 'switch' && (await post('South trail report', false, true)).message_id;
+      const next = !['last', 'notices'].includes(scenario) && (await post('Is the west trail ready?', true, true)).message_id;
+      const { message_id: root, seq } = await post('Is the north trail ready?', true, true);
+      const kept = scenario === 'kept';
+      if (kept) await prepare(root, 'stack.aside', { through: seq, keep: true });
+      if (scenario === 'starred') await prepare(root, 'message.star', { starred: true });
+      if (scenario === 'notices') {
+        for (const body of ['Trail notice', 'Bridge notice']) {
+          const sent = await control({ method: 'agent_message', topic_id: topic, operation_id: randomUUID(),
+            sender: agent, source: 'topic', addressees: [actor], body, divergence_reason: 'Independent notice.' });
+          assert.equal(sent.status, 'committed', JSON.stringify(sent));
+        }
+      }
       row.phase = 'open';
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
@@ -69,6 +89,7 @@ try {
         if (await page.locator('#things-close').isVisible()) await press(page.locator('#things-close'));
       }
       const stack = center(root);
+      if (kept) await press(page.locator(`button[data-open-dossier="${root}"]:visible`).first());
       await stack.waitFor();
       const trash = action.startsWith('trash');
       const kind = trash ? 'stack.trash' : action === 'choice' ? 'message.choose' : 'stack.aside';
@@ -104,7 +125,7 @@ try {
         } else await stack.hover();
         await press(trigger);
         row.phase = 'choose menu item';
-        const name = trash ? /^Move to Trash/ : action === 'done' ? /^Mark done/ : /^Archive/;
+        const name = trash ? /^Move to Trash/ : action === 'done' ? /^Mark done/ : /^(Archive|Close · it stays)/;
         await press(page.locator('.message-menu-list:visible').getByRole('menuitem', { name }));
       };
       await page.route('**/api/command', intercept);
@@ -121,11 +142,12 @@ try {
         if (action.startsWith('done')) assert.ok(answer.result.done);
         row.phase = 'advance';
         const destination = other || next;
-        await (destination ? center(destination) : caught()).waitFor();
+        if (scenario === 'notices') await page.locator('#messages .notices-page-heading').waitFor();
+        else await (destination ? center(destination) : caught()).waitFor();
         await notice().waitFor();
         assert.equal(await notice().count(), 1);
         assert.equal(await stack.count(), 0);
-        if (!destination) {
+        if (scenario === 'last') {
           assert.equal(await page.locator('#messages [data-center-dossier]:visible').count(), 0);
           assert.match(await page.locator('.one-dossier-caught-up').innerText(), /0 dossiers/);
         }
@@ -135,7 +157,8 @@ try {
         const [undo] = await Promise.all([response(reversal), press(notice().getByRole('button', { name: /Undo/ }))]);
         assert.equal(undo.status, 'committed', JSON.stringify(undo));
         assert.equal(undo.result.message_id, root);
-        assert.equal(trash ? undo.result.trashed : undo.result.through, trash ? false : null);
+        assert.equal(trash ? undo.result.trashed : undo.result.through, trash ? false : kept ? seq : null);
+        if (kept) assert.equal(undo.result.keep, true);
         await center(other || root).waitFor();
         assert.deepEqual(row.writes, [kind, reversal]);
       }

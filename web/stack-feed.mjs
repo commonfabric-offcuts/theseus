@@ -2124,9 +2124,10 @@ export class StackFeed {
   }
   prepareDoneChoice(askId, group, current) {
     const stack = this.stackFor(askId), before = stack && positionOf(stack);
-    if (!before || before.below || before.trashed) return null;
+    if (!before || before.trashed) return null;
     const root = before.root_id;
     const center = this.singleDossierWorkflow?.dismissal(root);
+    if (before.below && !center) return null;
     const focus = this.doc.activeElement;
     const handOff = group?.contains(focus) && this.list.contains(group) ? this.focusAfterDossier(root) : null;
     const departure = this.archiveShelf()?.departing(this.state.sections?.get(stack.id));
@@ -2177,17 +2178,18 @@ export class StackFeed {
     if (!found || this.gone) return;
     const { item, position } = found, root = before.root_id;
     if (position.aside_revision >= revision && !matchesDone(position, done)) return;
-    const args = { through: null, key: before.order_key };
+    const args = { through: before.below ? before.through : null, key: before.order_key,
+      ...(before.below && before.aside_keep && { keep: true }) };
     const restore = asideRevision => this.confirmedAct('stack.aside',
       { ...item, acts: { ...item.acts, aside_revision: asideRevision } }, args, undefined, true);
     try {
       const result = await restoreDone({ write: restore,
         read: () => readDonePosition(this.readNamed, this.instanceId, stack.head.topic_id, root),
         revision: Math.max(revision, position.aside_revision), root, done, current: () => !this.gone && current() });
-      if (this.gone || !current() || result?.through !== null) return;
+      if (this.gone || !current() || result?.through !== args.through) return;
       const placements = this.railPlacements ??= new Map();
       if ((placements.get(root)?.aside_revision ?? 0) <= result.aside_revision) {
-        placements.set(root, { ...args, aside_revision: result.aside_revision });
+        placements.set(root, { ...args, aside_keep: args.keep, aside_revision: result.aside_revision });
       }
       const from = this.shelf?.replicaRect(stack.id);
       this.shelf?.broughtBack(stack.id);
@@ -2225,9 +2227,12 @@ export class StackFeed {
     const { item, position } = found, root = item.id;
     // A swipe already owns its advance. Direct actions use the same queue
     // once their own receipt arrives, without issuing another write.
-    const center = below && !position.below && !keep && undoable && !restoreCenter
+    const center = below && (done || !position.below) && !keep && undoable && !restoreCenter
       ? this.singleDossierWorkflow?.dismissal(root) : null;
-    if (center) focus = false;
+    if (center) {
+      focus = false;
+      noticeWhenKept = true;
+    }
     const reopen = restoreCenter ?? center?.restored;
     const kept = below && (keep || this.keepArchivedStarred && this.state.starred.has(root));
     const active = focus ? this.doc?.activeElement : null;

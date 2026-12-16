@@ -83,6 +83,23 @@ test('Undo during a cold advance wins over its late read', async () => {
   assert.equal(view.root, 'a');
 });
 
+test('Undo recognizes the grouped Notices page, and a failed selection clears a missing section', async () => {
+  for (const notices of [true, false]) {
+    const { flow, view } = fixture([question(notices ? '@notices' : 'missing')]);
+    const open = view.open.bind(view);
+    view.open = async root => {
+      if (root === 'a') return open(root);
+      await open(notices ? null : root);
+      return notices;
+    };
+    const action = flow.dismissal('a');
+    await action.commit(archived);
+    assert.equal(view.root, null);
+    action.restored();
+    assert.equal(view.root, 'a');
+  }
+});
+
 test('Archive through putAway has a single owner for the advance and the restore', async () => {
   let restore;
   const { flow, view, opened } = fixture([question('a'), question('b')], {

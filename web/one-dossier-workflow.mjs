@@ -159,12 +159,14 @@ export class OneDossierWorkflow {
         const opening = this.advance(root, destination, departure, true);
         // open starts navigation synchronously, even for a cold dossier.
         still = this.sameSelection();
-        try { await opening; }
+        let opened = false;
+        try { opened = await opening; }
         finally {
-          // An unavailable next dossier must not strand the dismissed one.
-          if (still() && this.centered(root)) {
-            destination = null;
-            this.view.clear();
+          if (still() && !this.disposed && this.view.enabled) {
+            // A stale destination can be missing even after selection. A
+            // successful Notices landing intentionally has no dossier root.
+            if (!opened && (this.centered(root) || this.centered(destination))) this.view.clear();
+            destination = this.view.root;
           }
         }
       },
@@ -180,10 +182,11 @@ export class OneDossierWorkflow {
   }
 
   async advance(root, next, departure, archived) {
-    await this.view.open(next, { focus: false });
-    if (!this.centered(next)) return;
+    if (await this.view.open(next, { focus: false }) === false) return false;
+    if (!this.centered(next)) return true;
     this.arrived(departure);
     if (!archived) this.leaving(root, departure);
+    return true;
   }
 
   async putAway({ archived = false, departure = null, observedMessage } = {}) {
