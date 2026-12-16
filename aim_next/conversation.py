@@ -397,16 +397,18 @@ class Conversation:
         wiki_subject = snapshot.get("wiki_subject")
         if wiki_subject:
             wiki = self._wiki(db, draft_owner, wiki_subject["wiki_id"])
-            self._wiki_frame_page(db, draft_owner, wiki["id"], wiki_subject["page_id"])
+            if "page_id" in wiki_subject:
+                self._wiki_frame_page(db, draft_owner, wiki["id"], wiki_subject["page_id"])
             keeper = self._wiki_message_keeper(db, wiki)
             if wiki["topic_id"] != topic_id or not keeper or keeper["id"] not in snapshot["addressees"] or snapshot.get("whisper"):
-                raise Refusal("INVALID_RECIPIENT", "Address the Wiki’s current keeper or remove the page subject")
+                raise Refusal("INVALID_RECIPIENT", "Address the Wiki’s current keeper or remove the Wiki subject")
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          cover_check=snapshot.get("cover_check"))
         if wiki_subject:
             topic = db.execute("SELECT id,workspace_id FROM topics WHERE id=?", (topic_id,)).fetchone()
             self._record_subjects(db, actor, topic, result["message_id"], [
-                {"kind": "page", "ref": wiki_subject["page_id"]}, {"kind": "wiki", "ref": wiki_subject["wiki_id"]},
+                *([{"kind": "page", "ref": wiki_subject["page_id"]}] if "page_id" in wiki_subject else []),
+                {"kind": "wiki", "ref": wiki_subject["wiki_id"]},
             ])
         if placement is not None:
             result["placement"], folder_affected = placement
