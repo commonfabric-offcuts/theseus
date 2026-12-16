@@ -130,6 +130,11 @@ try {
       // that outcome's own ordinary topic must take us to its page.
       await open(unread);
       await navigated('wide-topic');
+      await open(name.locator('.ol-title'));
+      await navigated(facts.conversation);
+      await toggleState(true);
+      summary.openedFromChild = true;
+
       // Go between outcomes in the same document. Repeated full reloads can
       // interrupt pending rail reads in WebKit and hide state across moves.
       const empty = outcome('empty').locator('.ol-row > .ol-conversation-control');
@@ -140,8 +145,7 @@ try {
       };
       summary.namePresses = [];
       for (const keyboard of [false, true]) for (const expanded of [false, true]) {
-        if (summary.namePresses.length) await leaveWide();
-        await name.waitFor();
+        await leaveWide();
         const before = page.url();
         if ((await disclosure.getAttribute('aria-expanded') === 'true') !== expanded) await open(disclosure);
         await toggleState(expanded);
