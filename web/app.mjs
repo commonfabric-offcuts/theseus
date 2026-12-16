@@ -10544,15 +10544,18 @@ async function initialize() {
     if (!menuArrival && !openingPeopleLink) shell.rename(route, location.hash);
   }
   const routedOutcome = route.kind === 'conversation' ? route.id : null;
-  if (routedOutcome) {
-    const found = validate(await api.view('conversation', { workspace_id: routedOutcome })).conversation;
+  const openingConversation = routedOutcome
+    ? validate(await api.view('conversation', { workspace_id: routedOutcome }))
+    : null;
+  if (openingConversation) {
+    const found = openingConversation.conversation;
     if (retired) return;
     if (!found) {
-      route = { ...route, kind: 'workspace' };
+      route = outcomeArrival ?? { kind: 'workspace', id: routedOutcome, ...(route.member ? { person: route.member } : {}) };
       if (!outcomeArrival) shell.rename(route, location.hash);
       openingBackground?.release(); openingBackground = null;
       void refreshDirectory();
-      await initializeOutcomePage(route);
+      await initializeOutcomePage(route, openingConversation);
       run(() => initializeUnfinished(route));
       return;
     }
@@ -11629,7 +11632,7 @@ async function initialize() {
       if (outcomeSummary) void outcomeSummary.update();
       if (outcomeFeedHeader && (!dirty || dirty.has('topics'))) void outcomeFeedHeader.refresh();
       return outcomeScope.load(dirty, openingTrigger);
-    }, conversation: loadConversation, marks: loadMarks,
+    }, conversation: () => loadConversation(), marks: loadMarks,
       unread: loadUnread, read: openingTrigger => {
         if (outcomeReferences && imageWindowsCurrent()) void outcomeReferences.load();
         return loadReadState(openingTrigger);
@@ -11642,7 +11645,7 @@ async function initialize() {
   });
   $('review-versions').onclick = () => run(() => showVersions(reader.editor, $('review-versions'), reader.presentation));
   outcomeScope.load();
-  run(loadConversation);
+  run(() => loadConversation(openingConversation));
   $('updates-retry').onclick = () => run(async () => {
     if (updateState?.kind === 'reconnect') {
       reconnectRetried = null;
@@ -12317,10 +12320,10 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
 }
 // Retain the server's reply destination and coordinator rules. No special
 // page, extra message cache, filter or navigation row is painted.
-async function loadConversation() {
+async function loadConversation(openingAnswer = null) {
   if (!here) return true;
   try {
-    const answer = checkedView(await api.view('conversation', { workspace_id: here.workspaceId }, { readClass: 'background' }), bootstrap.instance_id);
+    const answer = openingAnswer ?? checkedView(await api.view('conversation', { workspace_id: here.workspaceId }, { readClass: 'background' }), bootstrap.instance_id);
     here.view = answer.conversation;
     if (reader?.sessions && (here.view?.coordinator?.actor_id ?? null) !== readerCoordinatorPainted) {
       reader.paintRecipients(); reader.paintChoice();
@@ -12894,7 +12897,7 @@ function initializeOutcomeNotes(workspace, current) {
   }
 }
 
-async function initializeOutcomePage(route) {
+async function initializeOutcomePage(route, openingConversation = null) {
   // There is no topic, implicit composer or source in a selection-only view.
   if(route.kind==='create')return initializeCreationPage(route);
   if(route.kind==='opening')return initializeOpeningPage(route);
@@ -13110,11 +13113,20 @@ async function initializeOutcomePage(route) {
     },changes,before,true);
     await before;
     if (retired) return;
-    readyRails(route.id, { outcomeChanges: changes, outcomeList: paintOutcomes, workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted, outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {
+    readyRails(route.id, { outcomeChanges: changes, outcomeList: paintOutcomes,
+      view: async (name, args, readClass = 'background', openingTrigger) => {
+        const opening = name === 'conversation' && args.workspace_id === route.id ? openingConversation : null;
+        if (opening) {
+          openingConversation = null;
+          return opening;
+        }
+        return checkedView(await api.view(name, args, { readClass, openingTrigger }), bootstrap.instance_id);
+      }, workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted, outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {
       const choice = outcomeChoices(onboarding.workspace).find(choice => choice.key === key);
       return choice ? choice.act() !== false : false;
     } });
     await reload();
+    openingConversation = null;
     if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {
       status('No Team entry is available for this person.');
     }

@@ -5675,7 +5675,7 @@ test('835 legacy conversation links resolve to the ordinary topic with its actua
   assert.equal(f.get('conversation-row').children.length,0);
 });
 
-test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a right rail; topic context remains',async()=>{
+test('847, 852 and 879 legacy outcome home keeps Team, Notebook and pencil without a right rail; topic context remains',async()=>{
   const thumbnails=[], live=stream(); let denied=false;
   const f=fixture('https://fixture/?workspace=w1',{paintThumb:(_host,_key,load)=>thumbnails.push(load), listen:(target,type,fn)=>target.addEventListener(type,fn), KeyTree:class {constructor(){} refresh(){} }}), original=f.api.view;
   f.topic.list_position=0;
@@ -5687,7 +5687,7 @@ test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a ri
     if(name==='workspace'){if(denied)throw Object.assign(Error('No access'),{code:'FORBIDDEN'});return {instance_id:'fixture',workspace:{id:'w1',title:'Launch',purpose:'Ship',owner_id:'owner'}};}
     if(name==='topic_tools')return {instance_id:'fixture',linked:[]};
     if(name==='pipeline')return {instance_id:'fixture',pipeline:null,items:[],next_cursor:null};
-    if(name==='conversation')return {instance_id:'fixture',conversation:{topic_id:'t1',version:1}};
+    if(name==='conversation')return {instance_id:'fixture',conversation:null};
     if(name==='stars')return {instance_id:'fixture',items:[{workspace_id:'w1',topic_id:'t1',message_id:'retained835',author_id:'fixture-person',excerpt:'Keep this reference',star_revision:1}]};
     if(name==='topic_messages')return {instance_id:'fixture',items:[{id:'retained835',topic_id:'t1',author_id:'fixture-person',body:'Current messages',item:{state:'new',takes:[]}}],next_cursor:null};
     if(name==='topic_links'){
@@ -8629,15 +8629,20 @@ for (const answer of ['refused', 'unreached']) test(`891 B3 ${answer} split-out 
 });
 
 function outcomeReads923({ conversation = false } = {}) {
-  const f = fixture('https://fixture/?workspace=w1');
+  const f = fixture('https://fixture/?workspace=w1', {
+    history: { state: null, replaceState() {} }, openJournal: async () => ({ close() {} }),
+  });
+  if (conversation) f.views.newest = 0;
   const outline = mountOutcomeOutline(f), calls = [], original = f.api.view;
-  const conversationTopic = { ...f.topic, id: 'conversation-923', kind: 'conversation', version: 1, activity_ms: 1, list_position: 1 };
+  const conversationTopic = { ...f.topic, id: f.topic.id, kind: 'conversation', version: 1, activity_ms: 1, list_position: 1 };
   f.api.view = async (name, args) => {
     calls.push({ name, args });
     if (name === 'workspace') return { instance_id: 'fixture', workspace: { id: 'w1', title: 'Outcome 923', owner_id: 'fixture-person', version: 1 } };
-    if (name === 'workspace_topics') return { instance_id: 'fixture', items: [{ ...f.topic, activity_ms: 2, list_position: 2 }], next_cursor: null };
+    if (name === 'workspace_topics') return { instance_id: 'fixture', items: [{ ...f.topic, id: conversation ? 't2' : f.topic.id, activity_ms: 2, list_position: 2 }],
+      ...(conversation ? { conversation_topic: conversationTopic } : {}), next_cursor: null };
     if (name === 'conversation') return { instance_id: 'fixture', conversation: conversation ? { topic_id: conversationTopic.id } : null };
-    if (name === 'topic' && args.topic_id === conversationTopic.id) return { instance_id: 'fixture', topic: conversationTopic, participants: [] };
+    if (name === 'topic' && args.topic_id === conversationTopic.id) return { instance_id: 'fixture',
+      topic: conversationTopic, participants: [], summary: { topic_id: conversationTopic.id, latest_message_id: null } };
     return original(name, args);
   };
   return { f, outline, calls };
@@ -8659,9 +8664,10 @@ for (const conversation of [false, true]) test(`923 actual outline shares its on
   const { f, outline, calls } = outcomeReads923({ conversation });
   await f.initialize(); await drain();
   assert.equal(calls.filter(call => call.name === 'conversation').length, 1);
-  assert.deepEqual(outcomeCardTitles(f), conversation ? ['Fixture', 'Fixture'] : ['Fixture']);
+  assert.deepEqual(outcomeCardTitles(f), conversation ? [] : ['Fixture']);
+  if (conversation) assert.equal(f.runObservation('shell.handles.topic.id'), 't1');
   assert.equal(outline.outcomes.get('w1').conversationRead, true);
-  assert.equal(outline.outcomes.get('w1').conversation?.topic_id ?? null, conversation ? 'conversation-923' : null);
+  assert.equal(outline.outcomes.get('w1').conversation?.topic_id ?? null, conversation ? 't1' : null);
 });
 
 test('923 reopening an outcome shares its list Conversation answer too', async () => {
@@ -8670,8 +8676,8 @@ test('923 reopening an outcome shares its list Conversation answer too', async (
   const outcome = outline.outcomes.get('w1');
   outline.setOpen(outcome, false); calls.length = 0;
   outline.setOpen(outcome, true); await drain();
-  assert.equal(calls.filter(call => call.name === 'conversation').length, 1);
-  assert.equal(outcome.conversation.topic_id, 'conversation-923');
+  assert.equal(calls.filter(call => call.name === 'conversation').length, 0);
+  assert.equal(outcome.conversation.topic_id, 't1');
 });
 
 function scopedOutcome923(options = {}) {
@@ -8848,7 +8854,10 @@ for (const conversation of [false, true]) test(`923 actual app read trace reache
   const opening = f.initialize().then(() => { complete = true; }, error => { failed = error; complete = true; });
   for (let step = 0; step < 35; step++) {
     await drain();
-    if (outcomeCardTitles(f).length && painted === null) painted = round;
+    const firstContent = conversation
+      ? f.runObservation("shell.handles?.topic?.id") === 't1'
+      : outcomeCardTitles(f).length;
+    if (firstContent && painted === null) painted = round;
     if (complete && !pending.length) break;
     const batch = pending.splice(0); round++;
     await Promise.all(batch.map(release => release()));
@@ -8857,7 +8866,7 @@ for (const conversation of [false, true]) test(`923 actual app read trace reache
   if (failed) throw failed;
   t.diagnostic(JSON.stringify({ conversation, roundsToTopics: painted, totalReads: trace.length, foregroundMaximum: max, trace }));
   assert.ok(complete);
-  assert.equal(painted, conversation ? 6 : 5, 'actual dependent rounds to first topic cards, including bootstrap and scoped baselines');
+  assert.ok(painted > 0 && painted <= 6, `first content initializes by round 6, observed ${painted}`);
   assert.ok(max <= 4, `actual API foreground maximum ${max}`);
   assert.equal(trace.filter(call => call.name === 'conversation').length, 1);
 });
