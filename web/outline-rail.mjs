@@ -177,7 +177,7 @@ function closedTopicGroup(doc, name, where) {
 function footerControl(doc, title, icon) {
   const badge = element(doc, 'span', { className: 'ol-footer-count', hidden: true });
   badge.setAttribute('aria-hidden', 'true');
-  const control = element(doc, 'button', { type: 'button', className: 'ol-footer-control', title, tabIndex: -1 },
+  const control = element(doc, 'button', { type: 'button', className: 'ol-footer-control', tabIndex: -1 },
     glyph(icon, doc, 17), badge);
   control.setAttribute('aria-label', title);
   return { control, badge };
@@ -203,8 +203,14 @@ function topicFooter(doc, done, archived, pick) {
     },
   };
   for (const { control } of entries) {
+    // A press selects the tree row. The footer only shows the ring for keys.
+    const clearPointerFocus = () => { delete control.dataset.pointerFocus; };
+    control.addEventListener('keydown', clearPointerFocus);
+    control.addEventListener('blur', clearPointerFocus);
     control.addEventListener('click', event => {
-      if (plainClick(event)) pick(row, control);
+      if (!plainClick(event)) return;
+      pick(row, control);
+      control.toggleAttribute('data-pointer-focus', event.detail > 0);
     });
   }
   controls.railFooter = row;
@@ -213,8 +219,8 @@ function topicFooter(doc, done, archived, pick) {
   return controls;
 }
 // A creation control borrows its drawing from the page's New message button.
-function creationButton(doc, { id, className, label, tip }, glyph) {
-  const button = element(doc, 'button', { type: 'button', className: 'ol-pencil ' + className, id, title: tip, tabIndex: -1 });
+function creationButton(doc, { id, className, label }, glyph) {
+  const button = element(doc, 'button', { type: 'button', className: 'ol-pencil ' + className, id, tabIndex: -1 });
   button.setAttribute('aria-label', label);
   button.append(glyph);
   return button;
@@ -297,7 +303,7 @@ export class OutlineRail {
     watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
     sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across every outcome');
     // New outcome is the heading's pencil, the first row of the outline's keys.
-    this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome', tip: 'New outcome' }, glyph('pencil', doc));
+    this.newOutcome = creationButton(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome' }, glyph('pencil', doc));
     const heading = element(doc, 'div', { className: 'rail-heading ol-heading' }, element(doc, 'h2', { textContent: 'Outcomes', id: 'outline-heading' }),
       element(doc, 'span', { className: 'ol-heading-tools' }, this.newOutcome));
     this.list = element(doc, 'ul', { className: 'ol-list' });
@@ -794,9 +800,9 @@ export class OutlineRail {
     waitingBadge.setAttribute('aria-hidden', 'true');
     balloon.append(waitingBadge);
     const newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
-      label: `New folder in ${item.title}`, tip: 'New folder' }, glyph('folder-plus', doc));
+      label: `New folder in ${item.title}` }, glyph('folder-plus', doc));
     const newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
-      label: `New topic in ${item.title}`, tip: 'New topic' }, glyph('pencil', doc));
+      label: `New topic in ${item.title}` }, glyph('pencil', doc));
     const row = element(doc, 'div', { className: 'ol-row' }, disclosure, name, balloon, newFolder, newTopic);
     // The tree's rows are the names and the topics (key-tree.mjs); what holds them is no list of its own.
     row.setAttribute('role', 'none');
@@ -815,15 +821,16 @@ export class OutlineRail {
     message.setAttribute('role', 'status');
     const done = closedTopicGroup(doc, 'done', item.title), archived = closedTopicGroup(doc, 'archived', item.title);
     const own = part('div', { className: 'ol-own' });
+    const conversationStars = part('div', { className: 'ol-conversation-stars' });
     const foldButton = part('button', { type: 'button', className: 'ol-topic-more', hidden: true });
     foldButton.dataset.foldToggle = 'true';
     const footer = part('div', { className: 'ol-topic-foot' });
     const glyphs = topicFooter(doc, done, archived, (row, control) => this.pickFooter(row, control));
     footer.append(more, retry, glyphs, done.details, archived.details);
-    own.append(message, host, foldButton, footer);
+    own.append(message, conversationStars, host, foldButton, footer);
     topics.append(own);
     outcome = { id, item, li, row, disclosure, name, title, unreadMark, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
-      parts: { host, foldButton, more, retry, message, done, archived }, balloon, waitingBadge, conversationStars: glyphs };
+      parts: { host, foldButton, more, retry, message, done, archived }, balloon, waitingBadge, conversationStars };
     balloon.addEventListener('click', event => {
       if (!plainClick(event)) return;
       event.preventDefault();
@@ -1054,7 +1061,7 @@ export class OutlineRail {
         if (dossiers) {
           parent = dossiers.previousElementSibling;
           while (parent?.classList.contains('ol-dossiers')) parent = parent.previousElementSibling;
-          if (parent?.railFooter) parent = outcome.balloon;
+          if (parent === outcome.conversationStars) parent = outcome.balloon;
         }
         const folder = el.closest('.ol-folder'), folderName = folder?.firstElementChild;
         const isFolder = el === folderName;
@@ -1424,7 +1431,12 @@ export class OutlineRail {
     return this.tree.focus(reading ? row => row.el.getAttribute('aria-current') === 'page' : null, { ring: reading });
   }
   // The phone's drawer opens (rail-drawer.mjs): on the outline's own place, ringed while the person's choice stands.
-  drawerOpened() { return this.tree.show(); }
+  drawerOpened(pointer) {
+    if (!this.tree.show()) return false;
+    const row = this.doc.activeElement;
+    if (row?.matches('.ol-footer-control')) row.toggleAttribute('data-pointer-focus', pointer === true);
+    return true;
+  }
   // A move begins (in-place-navigation.mjs): one begun from elsewhere than the
   // outline (from: what a press was on, the focus for a key, null for back and
   // forward) leaves the row chosen there no longer the person's last choice.
@@ -1457,9 +1469,9 @@ export class OutlineRail {
   folderCreationActions(outcome, row) {
     const { doc } = this, { id, name } = row.folder;
     row.newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
-      label: `New folder inside ${name}`, tip: 'New folder' }, glyph('folder-plus', doc));
+      label: `New folder inside ${name}` }, glyph('folder-plus', doc));
     row.newTopic = creationButton(doc, { id: `ol-pencil-${id}`, className: 'ol-new-topic',
-      label: `New topic in ${name}`, tip: 'New topic' }, glyph('pencil', doc));
+      label: `New topic in ${name}` }, glyph('pencil', doc));
     const buttons = element(doc, 'div', { className: 'ol-folder-create-buttons' }, row.newFolder, row.newTopic);
     row.actionMarks = element(doc, 'span', { className: 'ol-folder-marks ol-folder-action-marks' });
     row.actionMarks.setAttribute('aria-hidden', 'true');
@@ -1923,8 +1935,6 @@ export class OutlineRail {
       if (outcome.said !== said) {
         outcome.said = said;
         outcome.title.textContent = item.title + (item.title_truncated ? '…' : '');
-        // On hover, the whole name, which a one-line row may cut short.
-        if (outcome.name.title !== item.title) outcome.name.title = item.title;
         outcome.unreadMark.replaceChildren();
         const badge = paintUnread(outcome.unreadMark, counted);
         outcome.unreadMark.hidden = !badge;
@@ -1932,7 +1942,7 @@ export class OutlineRail {
           badge.dataset.lands = 'unread';
           outcome.row.style?.setProperty('--ol-unread-extra-digits', String(Math.max(0, badge.textContent.length - 2)));
         }
-        if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light);
+        if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light, { hoverHint: false });
         // The light leads the name; its words stay on the line under it.
         const lamp = outcome.standing.querySelector('.outcome-light');
         const line = outcome.name.firstChild;
@@ -2019,7 +2029,8 @@ export class OutlineRail {
       split.to_accept += item.wait_counts.to_accept;
     }
     const detail = waitTotal(split) === waiting ? waitWords(split) : '';
-    if (this.onlyWaiting.title !== detail) this.onlyWaiting.title = detail;
+    if (detail) this.onlyWaiting.setAttribute('aria-description', detail);
+    else this.onlyWaiting.removeAttribute('aria-description');
     const words = String(waiting);
     if (this.waitingCount.textContent !== words) this.waitingCount.textContent = words;
     this.onlyWaiting.disabled = !waiting && this.filter !== 'waiting';

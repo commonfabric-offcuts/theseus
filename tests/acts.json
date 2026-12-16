@@ -11726,7 +11726,7 @@
    "break": [
     [
      "web/rails.mjs",
-     "    shell.drawerFocus = () => rail.drawerOpened();\n",
+     "    shell.drawerFocus = pointer => rail.drawerOpened(pointer);\n",
      ""
     ]
    ],
@@ -17527,13 +17527,12 @@
    "break": [
     [
      "web/outline-rail.mjs",
-     "title: tip, tabIndex: -1 });",
-     "title: tip });"
+     "id, tabIndex: -1 });",
+     "id });"
     ]
    ],
    "check": {
-    "native": "rail",
-    "case": "rail on a laptop each pencil is quiet until the pointer"
+    "node": "tests/ui_outline_disclosure_902.test.mjs"
    }
   },
   {
@@ -17789,13 +17788,12 @@
    "break": [
     [
      "web/things-rail.mjs",
-     "      if (row.item) paintMarks(link, row.item, reader);\n",
+     "      if (row.item) paintMarks(link, row.item, reader, undefined, false, { hoverHints: false });\n",
      ""
     ]
    ],
    "check": {
-    "native": "rail",
-    "case": "a Build topic shows once, in the right rail, carrying"
+    "node": "tests/ui_rails.test.mjs"
    }
   },
   {
@@ -31752,12 +31750,12 @@
   },
   {
    "item": 613,
-   "act": "A topic row's unread count says in its tooltip that it shows the oldest unread message",
+   "act": "A topic row tells screen readers that Return opens its oldest unread message without showing a tooltip",
    "break": [
     [
      "web/topic-navigation.mjs",
-     "    count.dataset.lands = 'unread'; count.title = UNREAD_TIP;",
-     "    count.dataset.lands = 'unread';"
+     "    keys.textContent = '. Return shows the oldest unread message'; host.append(keys);",
+     "    keys.textContent = ''; host.append(keys);"
     ]
    ],
    "check": {

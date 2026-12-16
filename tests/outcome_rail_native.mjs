@@ -541,11 +541,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   });
 
   // The pencils of the outline as drawn (item 305): the Outcomes heading's, and each outcome's shown, with
-  // what shows of it (its opacity), its box against its row's name and the rail, its name and tooltip,
+  // what shows of it (its opacity), its box against its row's name and the rail, its name and absence of a tooltip,
   // whether its title line is open, and whether its glyph is New message's.
   const pencils = p => p.evaluate(`(()=>{const glyph=document.querySelector('#new-message svg path')?.getAttribute('d'),rail=document.getElementById('rail').getBoundingClientRect();
     const seen=(e,name)=>{if(!e)return null;const b=e.getBoundingClientRect(),n=name?.getBoundingClientRect();
-      return {shown:Number(getComputedStyle(e).opacity),visible:e.getClientRects().length>0,open:name?.closest('.ol-outcome')?.hasAttribute('data-open'),width:Math.round(b.width),height:Math.round(b.height),label:e.getAttribute('aria-label'),tip:e.title,
+      return {shown:Number(getComputedStyle(e).opacity),visible:e.getClientRects().length>0,open:name?.closest('.ol-outcome')?.hasAttribute('data-open'),width:Math.round(b.width),height:Math.round(b.height),label:e.getAttribute('aria-label'),tip:e.getAttribute('title'),
         expanded:e.getAttribute('aria-expanded'),glyph:Boolean(glyph)&&e.querySelector('svg path')?.getAttribute('d')===glyph,
         inRail:b.left>=rail.left-0.5&&b.right<=rail.right+0.5,besideName:n?b.left>=n.right-0.5&&b.top<n.bottom&&b.bottom>n.top:null}};
     return {heading:seen(document.getElementById('outline-new-outcome')),
@@ -574,9 +574,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
           continue;
         }
         assert.deepEqual([pen.visible, pen.shown, pen.width >= 44, pen.height >= 44, pen.glyph, pen.inRail], [true, 1, true, true, true, true], `${at}: ${id}'s visible pencil is 44px and uses New message's glyph: ${JSON.stringify(pen)}`);
-        if (id !== 'heading') assert.deepEqual([pen.besideName, pen.label, pen.tip], [true, `New topic in ${titles[id]}`, 'New topic'], `${at}: ${id}'s pencil sits beside its name, named and with its tooltip: ${JSON.stringify(pen)}`);
+        if (id !== 'heading') assert.deepEqual([pen.besideName, pen.label, pen.tip], [true, `New topic in ${titles[id]}`, null], `${at}: ${id}'s pencil sits beside its name, with its accessible name: ${JSON.stringify(pen)}`);
       }
-      assert.deepEqual([drawn.heading.label, drawn.heading.tip], ['New outcome', 'New outcome'], at + ': the heading\'s pencil is New outcome');
+      assert.deepEqual([drawn.heading.label, drawn.heading.tip], ['New outcome', null], at + ': the heading\'s pencil is New outcome');
       assert.deepEqual([drawn.plusRows, drawn.pageButton], [0, false], at + ': no + New topic row is left in the outline, nor the page\'s own New topic');
       // One tap: the line shows in the open drawer, under the outcome's row, with the focus in it; the outcome stays open and the page stays.
       const line = () => p.evaluate(`(()=>{const l=document.getElementById('ol-new-topic-w1'),r=document.getElementById('rail'),b=l?.getBoundingClientRect(),d=r.getBoundingClientRect(),row=document.querySelector('.ol-outcome[data-workspace-id=w1] .ol-row');
@@ -2026,7 +2026,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await keyedAt(p), row, `${what}: and ${back === 'ArrowDown' ? '↓' : '↑'} comes back to it`);
   };
 
-  await check('rail a press on an outline row opens its place in place with the keys kept on the row, wearing their ring: ↑ and ↓ go on from it and → into the page, for another outcome, a topic and the Conversation of the outcome being read; Return keeps the keys there too; back lands on the page\'s heading with no ring; at 390 the drawer closes and opens again on the row tapped, ringed; item 654 phone expands before navigation', async () => {
+  await check('rail on desktop a press opens its place in place with the keys kept on the row, wearing their ring: ↑ and ↓ go on from it and → into the page; back lands on the heading with no ring', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-ring-o', title: 'Ring outcome', topic: { id: 'rail-ring-t', title: 'Ring topic' } });
     const p = await open('rail-ring', '/?topic=t1');
     await settled(p, 'the topic is up');
@@ -2124,26 +2124,32 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.match(await keyedAt(p), /^message:/, '↓ from the heading lights a message, as on a fresh page');
     assert.deepEqual((await rings()).rails, [], 'and rings nothing in the rails');
     assert.deepEqual(p.errors, []); await p.close();
-    // At 390 a tap on a row in the drawer opens its place and the drawer closes, as before: a closed drawer shows
-    // none of its rows, so the focus is on the heading, not "☰ Outcomes". Opened again, it is on the row tapped, ringed.
+  });
+
+  // Keep the phone drawer's focus check independent of desktop navigation.
+  await check('rail a press on an outline row opens its place in place with the keys kept on the row at 390', async () => {
+    const outcome = 'rail-ring-phone-o', topic = 'rail-ring-phone-t';
+    await control({ method: 'light_outcome', outcome, title: 'Phone ring outcome', topic: { id: topic, title: 'Phone ring topic' } });
+    const name = `.ol-outcome[data-workspace-id="${outcome}"] .ol-name`;
+    const topicRow = `#outline a[data-topic-id="${topic}"]`;
     const phone = await open('rail-ring-phone', '/?topic=t1', 'phone');
-    // The right rail reads nothing at 390 until it is opened, so the page is up once its own list is in the outline.
-    await until(() => phone.evaluate("document.body?.dataset.ready==='true' && Boolean(document.querySelector('#outline #topic-navigation'))").catch(() => false), 'the topic is up at 390');
-    await until(async () => (await outline(phone)).outcomes['rail-ring-o'], 'the drawer lists the other outcome');
+    await until(() => phone.evaluate("document.body?.dataset.ready==='true'"), 'the topic is up at 390');
+    await until(async () => (await outline(phone)).outcomes[outcome], 'the drawer lists the other outcome');
     await tap(phone, '#rail-open');
     await until(async () => (await drawer(phone)).open, '"☰ Outcomes" opens the drawer');
     await phone.evaluate(`document.querySelector('${name}').scrollIntoView({block:'center'})`);
     await tap(phone, name);
-    await until(async () => (await outline(phone)).outcomes['rail-ring-o'].open, 'item 654: the first tap expands');
+    await until(async () => (await outline(phone)).outcomes[outcome].open, 'item 654: the first tap expands');
     assert.equal((await drawer(phone)).open, true, 'item 654: expansion keeps the drawer open');
     assert.equal(await phone.evaluate('location.search'), '?topic=t1', 'item 654: expansion keeps the current page');
-    await tap(phone, name);
-    await arrived(phone, '?conversation=rail-ring-o', null, 'the tapped outcome\'s Conversation opens');
+    await until(() => phone.evaluate(`Boolean(document.querySelector('${topicRow}')?.getClientRects().length)`), 'the topic row is drawn');
+    await tap(phone, topicRow);
+    await arrived(phone, '?topic=' + topic, 'Phone ring topic', 'the tapped topic opens');
     assert.equal((await drawer(phone)).open, false, 'the drawer is closed');
     assert.equal(await keyedAt(phone), 'topic-title', 'the focus is on the Conversation\'s heading');
     await tap(phone, '#rail-open');
     await until(async () => (await drawer(phone)).open, '"☰ Outcomes" opens the drawer again');
-    await pressedRow(phone, 'name:rail-ring-o', 'at 390, the drawer opened again');
+    await pressedRow(phone, 'topic:' + topic, 'at 390, the drawer opened again');
     await shot(phone, 'rail-pressed-row-drawer');
     assert.deepEqual(phone.errors, []); await phone.close();
   });
@@ -2442,7 +2448,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       p = await open('rail-pencil-' + theme, '/?topic=t1', 'laptop', theme);
       await settled(p, theme + ': the topic is up');
       await until(() => p.evaluate("Boolean(document.querySelector('#outline .ol-outcome[data-workspace-id=rail-pencil]'))"), theme + ': the outline lists the second outcome');
-      // The pointer off the outline and the keys in none of it: no pencil shows, though each is there, 44px, named, with its tooltip.
+      // The pointer off the outline and the keys in none of it: no pencil shows, though each is there, 44px, and named.
       await p.point('#topic-title', 'move');
       let drawn = await pencils(p);
       assert.ok(drawn.heading && drawn.outcomes.w1 && drawn.outcomes['rail-pencil'], theme + ': the heading and each outcome have a pencil: ' + JSON.stringify(drawn));
@@ -2450,9 +2456,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.deepEqual([drawn.plusRows, drawn.pageButton], [0, false], theme + ': no + New topic row is left in the outline, nor the page\'s own New topic');
       for (const [id, pen] of [['heading', drawn.heading], ...Object.entries(drawn.outcomes)]) {
         assert.deepEqual([pen.width >= 44, pen.height >= 44, pen.glyph, pen.inRail], [true, true, true, true], `${theme}: ${id}'s pencil is 44px, New message's glyph, in the rail: ${JSON.stringify(pen)}`);
-        if (id !== 'heading') assert.deepEqual([pen.besideName, pen.label, pen.tip], [true, `New topic in ${titles[id]}`, 'New topic'], `${theme}: ${id}'s pencil sits beside its name, named and with its tooltip: ${JSON.stringify(pen)}`);
+        if (id !== 'heading') assert.deepEqual([pen.besideName, pen.label, pen.tip], [true, `New topic in ${titles[id]}`, null], `${theme}: ${id}'s pencil sits beside its name, with its accessible name: ${JSON.stringify(pen)}`);
       }
-      assert.deepEqual([drawn.heading.label, drawn.heading.tip], ['New outcome', 'New outcome'], theme + ': the heading\'s pencil is New outcome');
+      assert.deepEqual([drawn.heading.label, drawn.heading.tip], ['New outcome', null], theme + ': the heading\'s pencil is New outcome');
       assert.equal((await keyTree(p)).stops, 1, theme + ': the pencils, a folded outcome\'s too, leave the outline one Tab stop');
       // The pointer on a folded outcome's row shows its pencil, and only its; on the heading, the heading's.
       await hover('.ol-outcome[data-workspace-id="rail-pencil"] .ol-name');

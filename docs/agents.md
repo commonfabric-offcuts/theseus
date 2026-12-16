@@ -10,7 +10,14 @@ topic, acknowledge, and wait for the next change without polling.
 
 One act that carries its content, for a topic that already exists.
 
-- `target`: `{topic_id}`. `expected`: `{}` beyond the captured authority.
+- `target` names the `topic_id`. The pencil can set `expected.open_destination`
+  to `"topic"` or `"conversation"` for a new public dossier. Core checks the
+  selected destination in the posting transaction and refuses if it has
+  closed or the Conversation has lost its coordinator. Core also checks that
+  prose mentions resolve within the recipients shown by the pencil. The
+  matching `expected.pencil_draft` carries the saved draft's `id`,
+  `generation` and `revision`. A committed post advances that draft in
+  the same transaction and returns its empty successor as `next_draft`.
 - `args`: `{body, attachments, addressees, intent, reply_to, quotes}`. `body`
   is required. The others are optional and default to empty or absent, except
   that a message naming addressees says whether it asks or tells them:
@@ -278,10 +285,14 @@ The gear on a Team agent card opens Setup on that card. Core's
 `workspace_team_agent_setup` view scopes setup to one agent on a Team
 the reader belongs to. It pages the reader's active outcomes, with each
 outcome's current membership and permission to edit it. Runtime
-details require access to the seat's own outcome. The owner can
-save Model and Reasoning effort on a ready hosted seat with
-`workspace.hosted_seat_runtime_set` and its last read `seat_revision`.
+details require access to the seat's own outcome. The human owner can save
+Model and Reasoning effort on that outcome's ready hosted seats. An enabled
+agent owned by the same person can also save those settings while it is on
+the seat's origin team and holds the current Operate role. If that agent has
+a hosted seat, its own seat must be ready and active. The command
+`workspace.hosted_seat_runtime_set` requires the seat revision read from Core.
 Core supplies the saved settings when the hosted runner starts a fresh turn.
+Adding, retrying, and ending hosted seats require the human owner.
 
 Setup uses the same prompt versions, Notebook sources, role catalog,
 membership changes and retirement receipts as the other Team controls.

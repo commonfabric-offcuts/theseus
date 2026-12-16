@@ -223,6 +223,7 @@ export function sendWord(state, names) {
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
   answeringAsk = null, place = null, to = null, recipientTip, onChoose, nameOf = nameForId, wake = null }) {
+  const hoverHints = !row.closest?.('.for-you-reply');
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -261,7 +262,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     // Why a choice is greyed out is part of its name, as words a screen reader says after it.
     const label = value === 'ask' && asker ? `Ask ${asker} back (keeps the question open)` : WORDS[value];
     if (value === 'ask' && chip.textContent !== label) chip.textContent = label;
-    chip.title = why;
+    if (hoverHints) chip.title = why;
     if (why) chip.setAttribute('aria-label', `${label}, ${why}`); else chip.removeAttribute('aria-label');
   }
   const shownNames = names.map(nameOf), shownEveryone = everyone.map(nameOf);
@@ -284,7 +285,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     if (to.firstElementChild?.className !== 'to-note-words' || to.textContent !== label) {
       to.replaceChildren(node('span', label, 'to-note-words'));
     }
-    if (to.title !== tip) to.title = tip;
+    if (hoverHints && to.title !== tip) to.title = tip;
     if (projection) to.dataset.dossierWake = '';
     else if (to.dataset?.dossierWake !== undefined) delete to.dataset.dossierWake;
     to.hidden = Boolean(projection) && !label;
@@ -301,7 +302,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
       chip.textContent = chipWords(state, shownNames, shownEveryone, audience);
     }
     const title = tip || (replyDefault ? 'Who sees this reply' : 'Who sees this message');
-    if (chip.title !== title) chip.title = title;
+    if (hoverHints && chip.title !== title) chip.title = title;
     if (projection) {
       chip.dataset.dossierWake = '';
       const spoken = [chipWords(state, shownNames, shownEveryone, audience), wakeDetail(projection, shownNames)].filter(Boolean).join(' · ');

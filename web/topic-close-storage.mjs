@@ -1,9 +1,17 @@
 // Separate browser work queue; no schema change to editor/image/creation data.
 const scopeOf = binding => JSON.stringify([binding.instanceId, binding.actor]);
+
+// Older tabs could save an error from a forward attempt after confirmation.
+function normalizeTopicCloseRecord(row) {
+  if (row.phase === 'committed' && row.receipt?.status === 'committed' && !row.undo?.envelope && !row.undo?.receipt)
+    return { ...row, error: null };
+  return row;
+}
+
 // The operation and Core receipts are immutable. Concurrent tabs may add Undo,
 // never erase one another's kept choice or demote a known result to unknown.
 export function mergeTopicCloseRecord(old, next) {
-  if (!old) return next;
+  if (!old) return normalizeTopicCloseRecord(next);
   const immutable = ['id', 'instanceId', 'actor', 'authority', 'workspaceId', 'topic', 'envelope', 'origin'];
   if (immutable.some(key => JSON.stringify(old[key]) !== JSON.stringify(next[key]))) throw Error('The saved topic action identity changed.');
   const row = structuredClone(next);
@@ -19,8 +27,18 @@ export function mergeTopicCloseRecord(old, next) {
   }
   if (row.receipt?.status === 'rejected') { row.phase = 'rejected'; row.error = row.receipt.error?.message ?? null; }
   else if (row.undo?.receipt) { row.phase = row.undo.receipt.status === 'committed' ? 'undone' : 'committed'; row.error = row.undo.receipt.error?.message ?? null; }
-  else if (row.receipt) row.phase = row.undo?.envelope ? 'undo_pending' : 'committed';
-  else if (old.phase === 'uncertain') row.phase = 'uncertain';
+  else if (row.receipt) {
+    row.phase = row.undo?.envelope ? 'undo_pending' : 'committed';
+    // A retry of the forward request cannot supply the newer Undo's error.
+    const undoError = [next, old].find(saved => saved.phase === 'undo_pending' && saved.undo?.id === row.undo?.id);
+    row.error = row.undo?.envelope ? undoError?.error ?? null : null;
+  } else if (old.phase === 'uncertain') row.phase = 'uncertain';
+  // Dismiss belongs to the terminal notice that was visible. An Undo creates
+  // a different notice even when its rejection returns to 'committed'.
+  // A rejected forward request cannot reach Undo.
+  const sameNotice = saved => saved.phase === row.phase && (row.phase === 'rejected' ||
+    (saved.undo?.id === row.undo?.id && saved.undo?.receipt?.status === row.undo?.receipt?.status));
+  row.dismissed = [old, next].some(saved => saved.dismissed === true && sameNotice(saved));
   return row;
 }
 export async function openTopicCloseJournal(binding, idb = globalThis.indexedDB) {
@@ -40,7 +58,11 @@ export async function openTopicCloseJournal(binding, idb = globalThis.indexedDB)
   let closed = false;
   const listeners = new Set(), channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('theseus-topic-close:' + scope) : null;
   if (channel) channel.onmessage = event => { if (typeof event.data?.id === 'string') for (const listener of listeners) listener(event.data.id); };
-  const publicRow = row => { if (!row) return null; const {key, scope: ignored, pending, ...value} = row; return value; };
+  const publicRow = row => {
+    if (!row) return null;
+    const { key, scope: ignored, pending, ...value } = row;
+    return normalizeTopicCloseRecord(value);
+  };
   db.onversionchange = () => { closed = true; db.close(); channel?.close(); listeners.clear(); };
   const valid = row => row?.format === 1 && row.scope === scope && row.key === JSON.stringify([scope, row.id]) &&
     row.instanceId === binding.instanceId && row.actor === binding.actor && row.envelope?.operation_id === row.id &&
@@ -93,8 +115,7 @@ export async function openTopicCloseJournal(binding, idb = globalThis.indexedDB)
           const cursor = event.target.result;
           if (!cursor || rows.length === limit) { finish(rows); return; }
           if (!valid(cursor.value)) { fail(Error('A saved topic action cannot be read safely. It has been kept.')); return; }
-          const { key, scope: ignored, pending: flag, ...row } = cursor.value;
-          rows.push(row); cursor.continue();
+          rows.push(publicRow(cursor.value)); cursor.continue();
         };
       });
     },

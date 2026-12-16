@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mentionQuery, mentionChoices, MentionPick } from '../web/mention-pick.mjs';
+import { mentionQuery, mentionChoices, markMentionSeat, MentionPick } from '../web/mention-pick.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { addressedTo } from '../web/at-names.mjs';
 
@@ -36,6 +36,29 @@ function fixture() {
   const key=(key,extra={})=>{const event={key,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...extra};return {event,handled:picker.key(event)};};
   return {field,doc,host,state,picker,type,key};
 }
+
+test('For you mentions keep the ended marker through roster updates without a title', () => {
+  const f = fixture();
+  f.host.className = 'for-you-reply';
+  f.type('@alpha');
+  const row = f.picker.list.children[0];
+  markMentionSeat(row, true);
+  assert.equal(row.getAttribute('data-seat-ended'), '');
+  assert.equal(row.getAttribute('aria-description'), 'Seat ended');
+  assert.equal(row.title, '');
+
+  f.state.members[0].seat_ended = true;
+  f.type('@alph');
+  const reopened = f.picker.list.children[0];
+  assert.equal(reopened.getAttribute('data-seat-ended'), '');
+  assert.equal(reopened.getAttribute('aria-description'), 'Seat ended');
+  assert.equal(reopened.title, '');
+
+  f.host.className = 'feed-reply';
+  markMentionSeat(reopened, true);
+  assert.equal(reopened.title, 'seat ended');
+  assert.equal(reopened.getAttribute('aria-description'), null);
+});
 
 test('keys select, Return replaces only the token, and completion keeps the field focused', () => {
   const f=fixture();f.type('Before @zz after',8);

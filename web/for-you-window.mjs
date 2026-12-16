@@ -235,22 +235,29 @@ export class ForYouWindow {
     this.pages = 1;
     this.serial = 0;
     this.reload = reloader(async () => {
-      if (this.wantsMore) {
-        this.wantsMore = false;
-        if (this.cursor != null) await this.load(this.cursor, true);
-      }
-      if (this.refreshPending) {
-        this.refreshPending = false;
-        await this.load();
-      }
-      if (this.wantsCheckingMore) {
-        this.wantsCheckingMore = false;
-        await this.loadMoreChecking();
-      }
-      while (this.needsTopicPage() && this.refreshTimer == null) {
-        const cursor = this.cursor;
-        --this.scope.searchPages;
-        if (!await this.load(cursor) || JSON.stringify(cursor) === JSON.stringify(this.cursor)) break;
+      this.readingList = true;
+      this.cancelEmptyClose();
+      try {
+        if (this.wantsMore) {
+          this.wantsMore = false;
+          if (this.cursor != null) await this.load(this.cursor, true);
+        }
+        if (this.refreshPending) {
+          this.refreshPending = false;
+          await this.load();
+        }
+        if (this.wantsCheckingMore) {
+          this.wantsCheckingMore = false;
+          await this.loadMoreChecking();
+        }
+        while (this.needsTopicPage() && this.refreshTimer == null) {
+          const cursor = this.cursor;
+          --this.scope.searchPages;
+          if (!await this.load(cursor) || JSON.stringify(cursor) === JSON.stringify(this.cursor)) break;
+        }
+      } finally {
+        this.readingList = false;
+        this.updateEmptyClose();
       }
     });
     const options = { signal: this.listeners.signal };
@@ -316,6 +323,7 @@ export class ForYouWindow {
 
   refresh(delay = refreshDelay) {
     if (!this.available()) return;
+    this.cancelEmptyClose();
     this.win.clearTimeout(this.refreshTimer);
     this.refreshTimer = this.win.setTimeout(() => {
       this.refreshTimer = null;
@@ -471,8 +479,8 @@ export class ForYouWindow {
     this.outcomeOpener = opener;
     opener.setAttribute('aria-expanded', 'true');
     this.closed = null;
-    this.win.clearTimeout(this.emptyTimer);
-    this.emptyTimer = null;
+    this.cancelEmptyClose();
+    this.emptyCloseArmed = false;
     if (this.everywhere) {
       this.everywhere = false;
       this.resetPages();
@@ -515,8 +523,8 @@ export class ForYouWindow {
     }
     this.closed = null;
     opener.setAttribute('aria-expanded', 'true');
-    this.win.clearTimeout(this.emptyTimer);
-    this.emptyTimer = null;
+    this.cancelEmptyClose();
+    this.emptyCloseArmed = false;
     if (this.phone.matches) {
       if (this.sheet?.open) this.paint();
       else this.openSheet(null, true);
@@ -552,6 +560,7 @@ export class ForYouWindow {
   showScope(everywhere) {
     if (!this.scope || this.scope.everywhere === everywhere) return;
     this.scope.everywhere = everywhere;
+    this.emptyCloseArmed = false;
     this.paint();
     this.list.parentElement.scrollTop = 0;
     if (this.answerCount || this.topic?.answers) this.refresh(0);
@@ -562,6 +571,7 @@ export class ForYouWindow {
     if (this.scope && !this.scope.everywhere) this.scope.everywhere = true;
     else this.everywhere = !this.everywhere;
     this.closed = null;
+    this.emptyCloseArmed = false;
     this.resetPages();
   }
 
@@ -593,6 +603,7 @@ export class ForYouWindow {
     }
     this.redrawAgedRows();
     if (id && [...this.rows.values()].some(row => row.superseded && waitSource(row.item) === id)) this.refresh();
+    this.updateEmptyClose();
   }
 
   async load(cursor = null, foreground = false) {
@@ -900,6 +911,7 @@ export class ForYouWindow {
       }
     } finally {
       this.answerMore.disabled = false;
+      this.updateEmptyClose();
     }
   }
 
@@ -935,7 +947,7 @@ export class ForYouWindow {
         const mark = outsideMark(this.doc, item);
         const author = mark ? [this.nameOf(item.author_id), mark, ' · '] : [];
         row.words.replaceChildren(...author, ...forYouWords(this.doc, item.text, { partial: true }));
-        if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc));
+        if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc, { hoverHint: false }));
       }
       row.item = item;
       rows.set(item.question_id, row);
@@ -1058,7 +1070,7 @@ export class ForYouWindow {
       return { kind: 'cover-answer', answer: active.dataset.answer, item: row.item };
     const choices = optionChipsOf(row.element);
     const choiceIndex = choices.indexOf(active);
-    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, title: active.title, item: row.item };
+    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, option: active.dataset.option, item: row.item };
     for (const cls of [
       'cover-accept', 'cover-answer-retry', 'ask-choice-retry', 'ask-choice-close',
       'ask-choice-reopen', 'for-you-dismiss',
@@ -1091,9 +1103,9 @@ export class ForYouWindow {
       } else if (saved.kind === 'choice') {
         const choices = optionChipsOf(row.element);
         const exact = choices[saved.index];
-        target = exact && exact.title === saved.title
+        target = exact && exact.dataset.option === saved.option
           ? exact
-          : choices.find(chip => chip.title === saved.title) ?? null;
+          : choices.find(chip => chip.dataset.option === saved.option) ?? null;
       } else if (saved.kind === 'committing-class') {
         target = row.element.querySelector('.' + saved.cls);
       }
@@ -1213,7 +1225,7 @@ export class ForYouWindow {
     }
     const frame = this.frame = new FloatingWindow({
       layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
-      margin: dockMargin, minimumWidth: dockMinimumWidth,
+      margin: dockMargin, minimumWidth: dockMinimumWidth, hoverHints: false,
       // Keep the list usable below the sticky scope controls.
       minimumHeight: () => this.scope ? scopedMinimumHeight : 0,
       onResize: height => {
@@ -1500,6 +1512,7 @@ export class ForYouWindow {
     }
     const elsewhere = this.onDesktopOutcome() && !this.everywhere &&
       (this.elsewhere > 0 || this.elsewhereReleases > 0 || this.elsewhereDeadlines > 0);
+    this.keepElsewhereSummary = elsewhere && !this.scope && !this.outcomeOpener;
     const checking = this.hasChecking;
     const answerRows = this.visibleAnswers();
     const answers = answerRows.length > 0;
@@ -1531,6 +1544,7 @@ export class ForYouWindow {
     if (frame.panel.getAttribute('role') !== role) frame.panel.setAttribute('role', role);
     const wasHidden = frame.panel.hidden;
     frame.panel.hidden = false;
+    if (first || checking || answers) this.emptyCloseArmed = true;
     if (wasHidden || !this.shown) {
       this.shown = true;
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
@@ -1542,8 +1556,6 @@ export class ForYouWindow {
     if (outcomeStarting) {
       frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
     } else if (first || this.scope || elsewhere || checking || answers) {
-      this.win.clearTimeout(this.emptyTimer);
-      this.emptyTimer = null;
       const peek = isNotice(first) ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
@@ -1552,8 +1564,6 @@ export class ForYouWindow {
           ': ' + withoutInlineEmphasis(first.wait.text));
       } else if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {
-      this.win.clearTimeout(this.emptyTimer);
-      this.emptyTimer = null;
       frame.byline.textContent = '';
     } else {
       frame.byline.textContent = ' — Nothing needs you';
@@ -1564,10 +1574,7 @@ export class ForYouWindow {
     frame.footer.hidden = !checking && (!this.outcomeScopeButton || this.outcomeScopeButton.hidden);
     const tally = forYouTitle(frame.name, titleCount);
     const title = countLabel(titleCount);
-    if (frame.panel.getAttribute('aria-label') !== title) {
-      frame.panel.setAttribute('aria-label', title);
-      frame.name.title = title;
-    }
+    if (frame.panel.getAttribute('aria-label') !== title) frame.panel.setAttribute('aria-label', title);
     const scopeTopic = this.scope && !this.scope.everywhere ? this.topic.id : null;
     const total = Number.parseInt(titleCount, 10);
     if (folded) {
@@ -1586,17 +1593,53 @@ export class ForYouWindow {
         topic: scopeTopic, format: value => value + ' new', folded: true,
       });
     } else this.playTitleArrival(tally, titleCount);
-    if (!this.scope && !this.outcomeOpener && !elsewhere && !checking && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
-      this.emptyTimer = this.win.setTimeout(() => {
-        this.emptyTimer = null;
-        if (this.empty.hidden || this.hasChecking || !this.frame) return;
-        frame.state.folded = true;
-        frame.place();
-        if (this.motion.matches) this.hideWindow();
-        else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
-          .then(() => { if (!this.empty.hidden && !this.hasChecking) this.hideWindow(); }, () => {});
-      }, emptyTime);
+    this.updateEmptyClose();
+  }
+
+  canCloseEmpty() {
+    const frame = this.frame;
+    return this.emptyCloseArmed && frame?.panel.isConnected && !frame.panel.hidden &&
+      this.desktop.matches && !this.phone.matches && this.available() && !this.fenced &&
+      this.loaded && !this.readFailed && !this.readingList && this.refreshTimer == null && !this.refreshPending &&
+      !this.wantsMore && !this.wantsCheckingMore && !this.answerMore?.disabled &&
+      !this.keepElsewhereSummary && !this.hasChecking && !this.empty.hidden &&
+      !frame.body.querySelector('.card-reply-composer:not([hidden])');
+  }
+
+  cancelEmptyClose() {
+    if (this.emptyTimer != null) this.win.clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
+    this.emptyAnimation?.cancel();
+    this.emptyAnimation = null;
+  }
+
+  updateEmptyClose() {
+    if (!this.canCloseEmpty()) {
+      this.cancelEmptyClose();
+      return;
     }
+    if (this.emptyTimer != null || this.emptyAnimation) return;
+    const frame = this.frame;
+    const finish = () => {
+      if (this.frame !== frame || !this.canCloseEmpty()) return;
+      frame.state.folded = true;
+      this.finishWindow();
+    };
+    this.emptyTimer = this.win.setTimeout(() => {
+      this.emptyTimer = null;
+      if (this.frame !== frame || !this.canCloseEmpty()) return;
+      if (this.motion.matches) {
+        finish();
+        return;
+      }
+      const animation = frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180);
+      this.emptyAnimation = animation;
+      animation.finished.then(() => {
+        if (this.emptyAnimation !== animation) return;
+        this.emptyAnimation = null;
+        finish();
+      }, () => {});
+    }, emptyTime);
   }
 
   inTopic(row) {
@@ -1875,8 +1918,6 @@ export class ForYouWindow {
       const link = row.element.querySelector('.agent-card-wait-dossier');
       if (!link) continue;
       link.textContent = attachmentTitle(row.item);
-      const meta = link.closest('.agent-card-wait-meta');
-      if (meta) meta.title = meta.textContent;
     }
   }
 
@@ -1920,7 +1961,7 @@ export class ForYouWindow {
     }
     const entry = { item, element, result: false, checkTier };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
-    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
+    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true, hoverHints: false,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
       committing: () => () => this.settle(entry, '', 'chip'),
       answering: () => receipt => {
@@ -1930,7 +1971,7 @@ export class ForYouWindow {
     const heading = card.querySelector('.agent-card-wait-source');
     if (Number.isFinite(wait.confirmed_ms)) {
       const confirmed = node(doc, 'span', 'for-you-confirmed', 'Still needed · confirmed ');
-      confirmed.append(timeNode(wait.confirmed_ms, doc));
+      confirmed.append(timeNode(wait.confirmed_ms, doc, { hoverHint: false }));
       heading.before(confirmed);
     }
     const summary = forYouContext(doc, wait, heading, title);
@@ -2037,7 +2078,6 @@ export class ForYouWindow {
       const corner = node(doc, 'button', 'for-you-check-corner');
       corner.append(glyph('still-needed', doc, 14));
       corner.setAttribute('aria-label', 'Ask if still needed');
-      corner.title = 'Still needed?';
       corner.onclick = runCheck(corner);
       card.querySelector('.agent-card-wait-meta')?.after(corner);
       entry.corner = corner;
@@ -2089,7 +2129,6 @@ export class ForYouWindow {
     }
     const footer = node(doc, 'footer', 'for-you-footer');
     const link = node(doc, 'a', 'for-you-dossier');
-    link.title = title;
     link.setAttribute('aria-label', `in ${title}`);
     const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
     cue.setAttribute('aria-hidden', 'true');
@@ -2136,7 +2175,7 @@ export class ForYouWindow {
       };
       if (this.popOut) {
         const pop = node(doc, 'button', 'for-you-pop', '⧉');
-        pop.title = 'Pop out (drag the header too)';
+        pop.setAttribute('aria-description', 'You can also drag the header');
         pop.setAttribute('aria-label', 'Pop out message');
         pop.onclick = () => {
           if (!context.current() || pop.disabled || entry.checking) return;
@@ -2378,16 +2417,22 @@ export class ForYouWindow {
     for (const row of this.answers.values()) {
       if (this.keepAnswerReply && !await this.keepAnswerReply(row.item)) return false;
     }
+    this.finishWindow();
+    return true;
+  }
+
+  finishWindow() {
     this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
     for (const id of this.checkingRows.keys()) this.closed.add(id);
     for (const row of this.answers.values()) this.closed.add(answerKey(row.item));
     this.hideWindow();
     this.finishScope(true);
     this.finishOutcome(true);
-    return true;
   }
 
   hideWindow() {
+    this.cancelEmptyClose();
+    this.emptyCloseArmed = false;
     this.arrivals?.stop();
     this.cancelTear();
     this.menu?.close(false);
@@ -2427,7 +2472,7 @@ export class ForYouWindow {
     this.stopSourceChanges?.();
     this.win.clearTimeout(this.refreshTimer);
     this.refreshAtDeadline();
-    this.win.clearTimeout(this.emptyTimer);
+    this.cancelEmptyClose();
     this.win.clearTimeout(this.ageTimer);
     if (this.placement) this.win.cancelAnimationFrame(this.placement);
     this.sizes?.disconnect();
