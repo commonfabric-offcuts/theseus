@@ -1,3 +1,4 @@
+import { preparedDossierOf } from '../web/reply-stacks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -30,7 +31,7 @@ function model(s=source) {
  const context=vm.createContext({windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,restorePendingSendPlace:()=>assert.fail('canonical reading fixture has no local submission'),window:win,document,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,entries:()=>nodes,drawn:(l,id)=>nodes.some(n=>n.dataset.id===id&&!n.hidden),typingField:()=>false,views:{messages:new Map()},bootstrap:{actor:'viewer'},messageEntries:new Map(),topic:{id:'isolated-topic'},stackState:()=>({stacks:[]}),cardIn:e=>e,reveal:()=>{},button:(text,activate)=>({activate,style:{},setAttribute:()=>{}}),$:id=>({messages:list,main,'new-message-sheet':home})[id],opened:e=>e,ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++serial,f);return serial},cancelAnimationFrame:id=>frames.delete(id)});
  context.revisionOf=item=>item.revision??1;
  Object.assign(context,{trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{}});
- Object.assign(context,{captureInteraction,interactionTarget,menu:null,topicAgents:null,messageWindows:null,clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
+ Object.assign(context,{preparedDossierOf,captureInteraction,interactionTarget,queueMicrotask,menu:null,topicAgents:null,messageWindows:null,stackFeed:null,clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
  vm.runInContext(cut(s)+`;globalThis.api785={captureListAnchor,recordListArrivals,restoreListAnchor,keepListAnchor,watchListAnchor,rememberListAnchor,paintNewAbove,offers:newAbove,pill:()=>newAboveButton,stop:()=>anchorWatch.stop(),settle:(records=[])=>anchorWatch.mutations.cb(records),act:()=>[...[]],state:()=>({anchorActing,anchorDepth,anchorHold})};`,context);
  // Real model arrivals populate the same accepted-record and entry maps used
  // by the product repaint producer. A test-only ownership token grants nothing.
@@ -38,7 +39,10 @@ function model(s=source) {
  return {context,api:context.api785,win,nodes,list,main,document,scrolls,observers,listeners,frames,node,
   record:(saved,height)=>{const e=insertArrival(height);context.api785.recordListArrivals(saved);return e;},
   arrive:height=>{let entry;context.api785.keepListAnchor(()=>{entry=insertArrival(height)});return entry;},
-  dispatch:(target,kind,event)=>{for(const f of events.get(target+':'+kind)??[])f(event);},flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
+  dispatch:(target,kind,event={})=>{
+    const input=kind==='wheel'?{type:kind,deltaX:0,deltaY:120,...event}:{type:kind,...event};
+    for(const f of events.get(target+':'+kind)??[])f(input);
+  },flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
@@ -72,7 +76,7 @@ test('item 785 real source observers reject unrelated layout, accept deliberate 
  const standing=model().listeners.size,m=unrelatedLayoutControl785();assert.equal(m.observers.length,2);assert.ok(m.observers[1].observed.size);
  m.dispatch('document','wheel');m.flush();m.win.scrollY+=120;const wanted=m.win.scrollY;m.api.settle();assert.equal(m.win.scrollY,wanted,'own deliberate scroll supersedes old anchor');
  // All event callbacks are capture-owned; invoking here is a model control, never native proof.
- for(const callback of m.listeners)callback();assert.ok(m.frames.size);m.api.stop();assert.ok(m.observers.every(o=>o.disconnected));assert.equal(m.frames.size,0);assert.equal(m.listeners.size,standing);
+ for(const callback of m.listeners)callback({});assert.ok(m.frames.size);m.api.stop();assert.ok(m.observers.every(o=>o.disconnected));assert.equal(m.frames.size,0);assert.equal(m.listeners.size,standing);
 });
 test('907 Agents coalesces placement work triggered by hidden-feed observers', () => {
   const model907 = model();

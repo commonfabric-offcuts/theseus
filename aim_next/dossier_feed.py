@@ -445,7 +445,8 @@ def _dock_openings(db, actor, workspace, ids, acts):
          "candidates": json.dumps(candidates), "name_bytes": NAME_BYTES + 1})}
 
 
-def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False, stars=None):
+def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False,
+                    newest_unread=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
@@ -470,13 +471,17 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         through = current.get("aside")
         return_after = through if human and not current.get("trashed") else None
         unread = newest_other = 0
+        unread_through = None
         observed = row["seq"]
         wait_kind = wait_kinds.get(root)
         waits = wait_kind in ("questions", "to_accept")
         reader_stage = "Checking" if wait_kind == "checking" else "Waiting on you" if waits else None
         starred = stars is not None and root in stars
         for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
-            unread += member["pending"] + member["marked"]
+            signals = member["pending"] + member["marked"]
+            unread += signals
+            if newest_unread and signals:
+                unread_through = max(unread_through or 0, member["seq"])
             if include_placement:
                 observed = max(observed, member["seq"])
             starred = starred or bool(member["starred"])
@@ -514,6 +519,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
                         author_name=outside_names.get(author, author))
         if waits:
             item["wait_counts"] = {"questions": int(wait_kind == "questions"), "to_accept": int(wait_kind == "to_accept")}
+        if newest_unread and not hidden:
+            item["unread_through"] = unread_through
         aside_done = current.get("aside_done") or {}
         if include_archive_state:
             below = through is not None and newest_other <= through

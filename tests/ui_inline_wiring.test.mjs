@@ -7090,6 +7090,20 @@ test('1007 supplies a new prefill to an empty Tell and preserves writing already
   assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
 });
 
+test('1237 Tell from a Wiki front page keeps the Wiki subject and existing writing', () => {
+  const f = pencil894(null, { popped: false });
+  f.write('');
+  const wiki = { id: 'wiki-records', name: 'Harbor records', topic_id: 't1', keeper: { id: 'keeper' } };
+  f.inline.popWikiMessage({ ...wiki, topic_id: 'other-topic' }, null);
+  assert.equal(f.sheet.open, false);
+  f.inline.popWikiMessage(wiki, null);
+  assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: wiki.id });
+  assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
+  f.write('Keep this message.');
+  f.inline.popWikiMessage(wiki, null, { prefill: 'Do not replace the message.' });
+  assert.equal(f.editor.draft.body, 'Keep this message.');
+});
+
 function target911(f, value) {
   const select = f.get('inline-note-page'); select.value = value;
   select.handlers.change?.({ target: select });

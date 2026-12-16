@@ -1,3 +1,4 @@
+import { preparedDossierOf } from '../web/reply-stacks.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -33,10 +34,12 @@ function nearBottom(withWindow = false) {
   };
   const main = { append() {}, hasAttribute: () => false, querySelector: () => null, style: style() };
   const context = vm.createContext({
+    preparedDossierOf,
     window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledgeHost: null, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
-    activeWritingPlace: () => null,
+    activeWritingPlace: () => null, actedListCard: () => null, listActAnchor: null, savedDossierHold: null,
+    feedViewportTop: () => 0, cardIn: entry => entry,
     readingFeedTop: () => 0, cardRead: () => false, revisionOf: item => item?.revision ?? 1, newAbove: new Set(), newAboveButton: null, getComputedStyle: () => ({ fontSize: '16px' }),
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
     stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null, holdVisibleReplyPlaces() {},

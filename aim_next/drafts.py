@@ -206,8 +206,8 @@ class Drafts:
                 raise Refusal("INVALID_ARGUMENT", "Give the excluded mention names")
         wiki_subject = args.get("wiki_subject")
         if wiki_subject is not None:
-            if not isinstance(wiki_subject, dict) or set(wiki_subject) != {"wiki_id", "page_id"}:
-                raise Refusal("INVALID_ARGUMENT", "Give the Wiki and page for this message")
+            if not isinstance(wiki_subject, dict) or set(wiki_subject) not in ({"wiki_id"}, {"wiki_id", "page_id"}):
+                raise Refusal("INVALID_ARGUMENT", "Give the Wiki, or the Wiki and page, for this message")
             result["wiki_subject"] = {key: _identifier(value, key) for key, value in wiki_subject.items()}
         if "divergence_reason" in args:
             result["divergence_reason"] = reason(args["divergence_reason"])

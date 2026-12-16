@@ -712,6 +712,18 @@ metadata. The note below their messages identifies the source before an
 agent acts. When an internal agent sends a local Mac path into a shared
 topic, the recorded receipt can suggest attaching the file.
 
+## Dossier wake trial
+
+`aim-next dossier-wake OUTCOME [on|off]` reads or sets the outcome's
+dossier wake trial. The outcome's owner or coordinator can use it. The
+setting is off by default. Turn it on for Theseus Ops for the agreed trial
+and record the activation time printed by the command. Turn it off to
+restore topic-wide subscriptions on the next send.
+
+In an enabled outcome, `@everyone`, `@all` and `@here` in your own prose
+send that message to the topic's usual audience. Quotes and code keep
+these words literal. An Ask still needs a named answerer.
+
 ## Openings and membership
 
 The CLI passes every command kind and view name through unchanged, so the
