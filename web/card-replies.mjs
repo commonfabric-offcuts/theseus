@@ -177,7 +177,13 @@ export class CardReplies {
     }
     if (!row || this.disposed || this.registry.disposed) return null;
     if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
-    if (row.keepOpen && !keepOpen) return row.p;
+    if (row.keepOpen && !keepOpen) {
+      if (focus && row.ui.field.getClientRects().length && !this.registry.current) {
+        row.ui.field.focus({ preventScroll: true });
+        if (row.ui.field.ownerDocument.activeElement === row.ui.field) timingCall(timing, 'endpoint', 'reply_focused');
+      }
+      return row.p;
+    }
     if (recipientScope) Object.assign(row.ui.callbacks, recipientScope);
     if (row.card !== card && (inlineHost || (row.inlineHost && focus))) {
       row.card.removeAttribute('data-card-reply');

@@ -117,6 +117,10 @@ try {
         return;
       }
       await surface.hover();
+      if (!archive) {
+        await page.mouse.wheel(-91, 0);
+        return;
+      }
       await page.mouse.wheel(-45, 0);
       assert.match(await swipeBand.textContent(), /Dock/);
       if (archive) {
@@ -185,7 +189,7 @@ try {
       }
       await card(middle).waitFor();
     }
-    const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    const receipt = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
     receipt.catch(() => {});
     await page.evaluate(({ root, swiping }) => {
@@ -252,7 +256,7 @@ try {
     await section(ask.message_id).waitFor();
     await press(put());
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
-    await page.route('**/api/command', async route => {
+    await page.route(url => url.pathname === '/api/command', async route => {
       const envelope = route.request().postDataJSON();
       if (!late && envelope?.kind === 'stack.clear_new' && envelope.target.message_id === ask.message_id) {
         late = await post('Later than the loaded boundary', { reply_to: ask.message_id, read: false,
@@ -267,7 +271,7 @@ try {
     await section(ask.message_id).waitFor();
     assert.equal(await reply.inputValue(), 'A draft that stays with the first dossier.');
     await page.screenshot({ path: join(out, `${key}-reply.png`), animations: 'disabled' });
-    const lateClear = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    const lateClear = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
     await press(put());
     const lateCleared = await lateClear;
@@ -282,7 +286,7 @@ try {
       if (!await ordinary.count()) await exposeDock(off);
       await press(ordinary);
       await section(seen.message_id).waitFor();
-      const retired = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      const retired = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
         response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
       retired.catch(() => {});
       try {
@@ -295,7 +299,7 @@ try {
         const undo = notice.getByRole('button', { name: 'Undo' });
         await undo.waitFor();
         await page.screenshot({ path: join(out, `${key}-archive.png`), animations: 'disabled' });
-        const restore = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        const restore = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
           response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
         restore.catch(() => {});
         await page.keyboard.up('Meta');
@@ -306,7 +310,7 @@ try {
     await press(page.locator('#inline-kind-message'));
     const dossierTitle = 'A separate dossier opened after publication';
     await page.locator('#inline-writing-body').fill(dossierTitle);
-    const published = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    const published = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'message.send').then(response => response.json());
     published.catch(() => {});
     await press(page.locator('#inline-send'));
@@ -324,8 +328,9 @@ try {
     await context.close();
   }
 } finally {
-  await writeFile(join(out, 'report.json'), JSON.stringify({ engine, browser: browser?.version(), results }, null, 2));
+  const version = browser?.version();
   await browser?.close();
   fixture.stdin.end();
   await exit;
+  await writeFile(join(out, 'report.json'), JSON.stringify({ engine, browser: version, results }, null, 2));
 }
