@@ -38,7 +38,10 @@ function model(s=source) {
  return {context,api:context.api785,win,nodes,list,main,document,scrolls,observers,listeners,frames,node,
   record:(saved,height)=>{const e=insertArrival(height);context.api785.recordListArrivals(saved);return e;},
   arrive:height=>{let entry;context.api785.keepListAnchor(()=>{entry=insertArrival(height)});return entry;},
-  dispatch:(target,kind,event={type:kind})=>{for(const f of events.get(target+':'+kind)??[])f(event);},flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
+  dispatch:(target,kind,event={})=>{
+    const input=kind==='wheel'?{type:kind,deltaX:0,deltaY:120,...event}:{type:kind,...event};
+    for(const f of events.get(target+':'+kind)??[])f(input);
+  },flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
