@@ -404,7 +404,7 @@ export class PencilSearch {
     const title = doc.createElement('strong');
     if (row.research) {
       option.className = 'pencil-search-research';
-      title.title = title.textContent = row.title;
+      title.textContent = row.title;
       const detail = doc.createElement('span');
       const outcome = this.outcomeList?.rows.find(row => row.id === this.research.workspaceId);
       detail.textContent = `${outcome?.title ?? 'This outcome'} · Findings as facts and one Notebook page`;
@@ -429,7 +429,6 @@ export class PencilSearch {
     }
     if (row.kind === 'knowledge') {
       title.textContent = row.words ?? row.excerpt;
-      title.title = title.textContent;
       const meta = doc.createElement('span');
       meta.className = 'pencil-fact-meta';
       const chip = doc.createElement('span');
@@ -449,7 +448,7 @@ export class PencilSearch {
       for (const source of (row.sources ?? []).slice(0, 2)) {
         const preview = doc.createElement('span');
         preview.className = 'knowledge-source';
-        preview.title = preview.textContent = source.label || source.ref;
+        preview.textContent = source.label || source.ref;
         meta.append(preview);
       }
       const added = doc.createElement('span');
@@ -471,7 +470,6 @@ export class PencilSearch {
       tags.className = 'pencil-search-tags';
       const labels = doc.createElement('span');
       labels.textContent = row.tags.join(', ');
-      labels.title = labels.textContent;
       tags.append(tagMark(doc, { class: 'glyph', 'data-glyph': 'tag', 'aria-hidden': 'true' }), labels);
       if (row.more_tags > 0) {
         const more = doc.createElement('span');

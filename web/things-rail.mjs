@@ -1225,7 +1225,7 @@ export class ThingsRail {
         if (!this.wide?.matches) this.close(false);
         this.handles.open(target, row.title, link);
       };
-      if (row.item) paintMarks(link, row.item, reader, undefined, false, { hoverHints: false });
+      if (row.item) paintMarks(link, row.item, reader, undefined, false);
       if (sub) link.append(sub);
       if (row.topic === here) link.setAttribute('aria-current', 'page');
       return link;
@@ -1274,7 +1274,7 @@ export class ThingsRail {
         }
         if (item.id === this.notebookPage) link.setAttribute('aria-current', 'page');
         link.pageTarget = { ...scope, page: item.id }; link.notebookScope = scope;
-        paintChanged(link, item, { hoverHints: false });
+        paintChanged(link, item);
         // A page shows its own first words under its title, so it reads as a page rather than a link.
         const words = openingWords(item.body, this.notebookName(item));
         if (words) link.append(element(doc, 'span', { className: 'things-opening', textContent: words }));
@@ -1352,7 +1352,7 @@ export class ThingsRail {
         const name = attachment.name;
         const link = paintFileTile(doc, element(doc, 'a', {
           href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }),
-        }), { name, kind: 'PDF', words: name.replace(/\.pdf$/i, ''), hoverHint: false });
+        }), { name, kind: 'PDF', words: name.replace(/\.pdf$/i, '') });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1374,7 +1374,7 @@ export class ThingsRail {
         const link = paintFileTile(doc, element(doc, 'a', {
           href: routeHref({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
         }),
-          { name, kind: 'FILE', hoverHint: false });
+          { name, kind: 'FILE' });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&

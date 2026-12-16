@@ -25,7 +25,7 @@ function withDocument(t) {
   return globalThis.document;
 }
 // The author line as [class, aria-label, title] for each mark, in order, and where the marks sit among its parts.
-const marksOf = author => author.querySelectorAll('.carry').map(mark => [mark.className, mark.getAttribute('aria-label'), mark.title, mark.getAttribute('role')]);
+const marksOf = author => author.querySelectorAll('.carry').map(mark => [mark.className, mark.getAttribute('aria-label'), mark.getAttribute('aria-label'), mark.getAttribute('role')]);
 const parts = author => author.children.map(child => (typeof child === 'string' ? child : child.className));
 // The time's own parts: the separator, then the time and the marks held together so a wrapping line keeps them side by side.
 const timeParts = author => {
@@ -44,7 +44,7 @@ test('a message carries its images, and the reader\'s own note and saved reply o
   assert.deepEqual(carriesOf(item('m1', 1, { withheld: true, attachments: [] })), { images: 0, note: false, reply: false });
 });
 
-test('the marks sit in the card\'s line just after its time, each a named, titled glyph and never a control', t => {
+test('the marks sit in the card\'s line just after its time, each a named glyph and never a control', t => {
   withDocument(t);
   const author = document.createElement('span');
   const sent = Date.UTC(2026, 10, 14, 15, 4);

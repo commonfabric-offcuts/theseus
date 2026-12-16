@@ -72,7 +72,6 @@ try {
       assert.equal(await open.locator('..').textContent(), 'The reply comes back in that dossier. Open ›');
       const layout = await receipt.evaluate(node => {
         const [, destination, reply] = node.children;
-        const [name, title] = destination.querySelectorAll('span');
         const link = reply.querySelector('a');
         const range = document.createRange();
         range.selectNodeContents(reply);
@@ -80,18 +79,15 @@ try {
         return {
           replyOneLine: Math.max(...tops) - Math.min(...tops) < 3,
           wraps: reply.getBoundingClientRect().top > destination.getBoundingClientRect().top + 5,
-          agentVisible: name.scrollWidth <= name.clientWidth,
-          visibleTitle: title.textContent,
-          fullTitle: title.title,
-          titleFits: title.scrollWidth <= title.clientWidth,
+          fullDestination: destination.textContent,
+          lineLimit: getComputedStyle(destination).webkitLineClamp,
+          titleFits: destination.scrollWidth <= destination.clientWidth,
           linkRects: link.getClientRects().length,
           noOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
         };
       });
-      assert.equal(layout.agentVisible, true, variant);
-      assert.equal(layout.fullTitle, topic, variant);
-      assert.match(layout.visibleTitle, /\S…$/u, 'the ellipsis directly follows visible title text');
-      assert.ok(topic.startsWith(layout.visibleTitle.slice(0, -1)), 'the displayed title is a prefix');
+      assert.equal(layout.fullDestination, `Sent to Builder in “${topic}”.`, variant);
+      assert.equal(layout.lineLimit, '2');
       assert.equal(layout.titleFits, true, variant);
       assert.equal(layout.linkRects, 1, variant);
       assert.equal(layout.noOverflow, true, variant);
@@ -166,16 +162,15 @@ try {
         const rail = page.getByRole('separator', { name: 'Rail width' });
         const railBox = await rail.boundingBox();
         assert.ok(railBox, 'the app rail can resize without a viewport change');
-        const title = receipt.locator('.agent-send-destination > span:last-child');
+        const title = receipt.locator('.agent-send-destination');
         const beforeDrag = await title.textContent();
         await page.mouse.move(railBox.x + railBox.width / 2, railBox.y + 140);
         await page.mouse.down();
         await page.mouse.move(479, railBox.y + 140, { steps: 6 });
         await page.mouse.up();
         await page.waitForFunction(oldTitle => {
-          const title = document.querySelector('.agent-send-destination > span:last-child');
-          return title?.textContent.length < oldTitle.length &&
-            /\S…$/u.test(title.textContent) && title.scrollWidth <= title.clientWidth;
+          const title = document.querySelector('.agent-send-destination');
+          return title?.textContent === oldTitle && title.scrollWidth <= title.clientWidth;
         }, beforeDrag);
       }
       await open.focus();

@@ -559,8 +559,8 @@ export class AgentDraft {
         const row = this.outcomes.find(row => row.id === outcome);
         const required = Boolean(this.creation.topicId && outcome === this.workspace);
         toggle.disabled = required || !this.eligible(row);
-        if (required) toggle.title = 'The agent starts on this topic’s outcome.';
-        else if (toggle.disabled) toggle.title = 'Only an outcome owner or coordinator can add agents to its team.';
+        if (required) toggle.setAttribute('aria-description', 'The agent starts on this topic’s outcome.');
+        else if (toggle.disabled) toggle.setAttribute('aria-description', 'Only an outcome owner or coordinator can add agents to its team.');
       }
     }
     const label = programs.find(([id]) => id === this.program)[1];

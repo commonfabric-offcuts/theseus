@@ -123,7 +123,7 @@ function placeLink(doc, href, text, open, className = '') {
 
 // A glyph button: its name for screen readers, a tooltip, and a target a finger can hit.
 function glyph(doc, text, name, onclick) {
-  const button = el(doc, 'button', { type: 'button', className: 'quiet glyph-button', textContent: text, title: name });
+  const button = el(doc, 'button', { type: 'button', className: 'quiet glyph-button', textContent: text });
   button.setAttribute('aria-label', name);
   button.onclick = onclick;
   return button;
@@ -461,7 +461,6 @@ export class TopicTools {
       const chip = el(doc, 'button', { type: 'button', className: 'choice-chip tool-chip', textContent: tool.name });
       chip.setAttribute('data-focus-key', `tool:${tool.tool_id}`);
       chip.setAttribute('aria-pressed', String(tool.linked));
-      chip.title = tool.linked ? `Take this topic off ${tool.name}` : `This topic improves ${tool.name}`;
       // aria-disabled, not disabled, while it saves: the chip keeps the focus for the next tap.
       chip.setAttribute('aria-disabled', String(this.pending.has(tool.tool_id)));
       chip.onclick = () => { if (!this.pending.has(tool.tool_id)) this.toggle(tool); };

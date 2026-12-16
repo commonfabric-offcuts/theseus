@@ -67,17 +67,17 @@ function timers(start) {
   };
 }
 
-test('a shown time is a <time> whose words follow the day and whose title keeps the date', t => {
+test('a shown time is a <time> whose words follow the day and whose datetime keeps the timestamp', t => {
   const now = clock.now; t.after(() => { clock.now = now; });
   const { doc } = page(), sent = at(2026, 10, 5, 16, 40);
   clock.now = () => at(2026, 10, 5, 20, 0);
   const node = timeNode(sent, doc);
   doc.body.append(node, new Node('time'));
-  assert.deepEqual([node.tag, node.textContent, node.title, node.dateTime, node.dataset.ms], ['time', '4:40 PM', '4:40 PM Thu Nov 5', new Date(sent).toISOString(), String(sent)]);
+  assert.deepEqual([node.tag, node.textContent, node.title, node.dateTime, node.dataset.ms], ['time', '4:40 PM', undefined, new Date(sent).toISOString(), String(sent)]);
   clock.now = () => at(2026, 10, 6, 0, 0);
   repaintTimes(doc);
   assert.equal(node.textContent, 'Yesterday 4:40 PM');
-  assert.equal(node.title, '4:40 PM Thu Nov 5');
+  assert.equal(node.title, undefined);
   clock.now = () => at(2026, 10, 7, 0, 0);
   repaintTimes(doc);
   assert.equal(node.textContent, '4:40 PM Thu Nov 5');
@@ -90,7 +90,7 @@ test('a cover time range shares a day and period when possible', t => {
   clock.now = () => at(2026, 10, 5, 14);
   paintTimeRange(node, at(2026, 10, 5, 7, 1), at(2026, 10, 5, 7, 54));
   assert.equal(node.textContent, '7:01–7:54 AM');
-  assert.equal(node.title, '7:01 AM Thu Nov 5 – 7:54 AM Thu Nov 5');
+  assert.equal(node.title, undefined);
   clock.now = () => at(2026, 10, 6, 0);
   repaintTimes(doc);
   assert.equal(node.textContent, 'Yesterday 7:01–7:54 AM');
