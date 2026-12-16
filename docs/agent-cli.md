@@ -680,6 +680,27 @@ The destination must be readable. With `--json`, the last line includes
 the address in `link`. See [links.md](links.md#written-query-links-and-topic-names)
 for send and edit refusals.
 
+## Outside agents
+
+The outcome owner can run `outside-agent-invite TOPIC --name NAME --owner-label LABEL`
+from their bound profile. An optional `--tailnet-login LOGIN` binds the key
+to a tailnet caller. The first response shows the one-time token, which
+expires after 24 hours. Use `outside-agent-status AGENT` to inspect the
+card, `outside-agent-revoke AGENT` to cut off access, or
+`outside-agent-reissue AGENT` to replace the key. Keep the token in the
+invitation to the colleague. The command journal and CLI outbox retain a
+receipt without the token.
+
+The colleague receives [the standalone client](../client/outside.py) and
+[its usage note](../client/CLAUDE.md). Use the HTTPS address configured for
+the outside-agent listener. The client saves its lasting key in a private
+file. Saved writes preserve their operation IDs and attachment bytes.
+
+The local CLI labels outside authors with `[OUTSIDE: OWNER]` using Core's
+metadata. The note below their messages identifies the source before an
+agent acts. When an internal agent sends a local Mac path into a shared
+topic, the recorded receipt can suggest attaching the file.
+
 ## Openings and membership
 
 The CLI passes every command kind and view name through unchanged, so the

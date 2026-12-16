@@ -851,6 +851,7 @@
 .cover-words{min-width:0;overflow-wrap:anywhere}
 .cover-label{color:var(--muted);font-size:.78rem;font-weight:600;letter-spacing:.02em}
 .cover-note{display:block;color:var(--muted);font-size:.8rem}
+.cover-open-answer-reason{min-inline-size:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .cover-src{color:var(--muted);font-size:.74rem;font-variant-numeric:tabular-nums;opacity:.85;white-space:nowrap}
 .cover-words>.words-link{overflow-wrap:anywhere}
 .cover-wait-lead,.cover-wait-question{display:block}
