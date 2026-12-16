@@ -449,7 +449,7 @@ try {
     await section(ask.message_id).waitFor();
     // The resident center paints before the saved editor finishes opening.
     await page.waitForFunction(expected =>
-      document.querySelector('#inline-center-dossier-reply textarea')?.value === expected, draft);
+      document.querySelector('#inline-center-dossier-reply textarea[id$="-writing-body"]')?.value === expected, draft);
     assert.equal(await reply.inputValue(), draft);
     await page.screenshot({ path: join(out, `${key}-reply.png`), animations: 'disabled' });
     await page.locator('#inline-composer').screenshot({ path: join(out, `${key}-composer.png`), animations: 'disabled' });
