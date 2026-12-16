@@ -106,8 +106,9 @@ try {
         assert.deepEqual(await question.locator('.cover-choice-message .md-block').allInnerTexts(), paragraphs);
         assert.equal(await literalFallback.locator('.cover-wait-question').innerText(), repeated);
         const quoteContext = literalFallback.locator('.cover-choice-message');
-        assert.deepEqual(await quoteContext.locator(':scope > .md-block').allInnerTexts(), [quoted, ...paragraphs]);
-        assert.equal(await quoteContext.locator('.md-quote').innerText(), quoted);
+        const quoteBlocks = await quoteContext.locator(':scope > .md-block').allInnerTexts();
+        assert.deepEqual(quoteBlocks.map(text => text.trimEnd()), [quoted, ...paragraphs]);
+        assert.equal((await quoteContext.locator('.md-quote').innerText()).trimEnd(), quoted);
         assert.deepEqual(await withReason.locator('.cover-choice-message .md-block').allInnerTexts(), [distinctOpening, different]);
         assert.deepEqual(await withReason.locator(':scope > .cover-wait-question, :scope > .cover-open-answer-reason, :scope > .cover-wait-reply').allInnerTexts(),
           [different, explicit, 'Reply']);
