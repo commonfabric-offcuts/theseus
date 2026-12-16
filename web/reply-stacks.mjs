@@ -3240,7 +3240,7 @@ export function arrangeStacks(list, messages, options = {}) {
     }
     const notices = [...shownNotices].sort((a, b) =>
       noticePage.roots.get(b.dataset.dossier) - noticePage.roots.get(a.dataset.dossier));
-    const detail = notices.length ? `${notices.length} ${notices.length === 1 ? 'post' : 'posts'}, no replies` : 'No notices';
+    const detail = notices.length ? `${notices.length} ${notices.length === 1 ? 'post' : 'posts'} nobody has replied to` : 'No notices';
     if (noticePage.detail.textContent !== detail) noticePage.detail.textContent = detail;
     top.splice(0, top.length, noticePage.header, ...notices, ...top.filter(node => !shownNotices.has(node)));
   } else {

@@ -185,6 +185,12 @@ class DossierBatch:
         elif act in ("stack.aside", "stack.trash"):
             latest = _seen_seq(db, actor, topic_id)
 
+        notice_roots = None
+        if act == "stack.aside" and options.get("notices_only"):
+            from .dossier_feed import lone_notice_roots
+            waits = self._dossier_wait_kinds(db, actor, topic_id)
+            notice_roots = lone_notice_roots(db, actor, topic_id, (target["message_id"] for target in targets), waits)
+
         roots = StackRoots(db, actor)
         refused, unchanged, plans = [], [], []
         trash = act == "stack.trash"
@@ -197,6 +203,8 @@ class DossierBatch:
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
                 if roots.root(root) != root:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
+                if notice_roots is not None and (root not in notice_roots or each["through"] != message["seq"]):
+                    raise Refusal("STACK_CHANGED", "A notice has changed. Open the Dock and try again.")
                 changes = self._preflight_batch_act(db, actor, message, each, act, options, tag, latest)
                 if changes:
                     plans.append((root, changes))
@@ -331,14 +339,6 @@ class DossierBatch:
         through = target["through"]
         if through < message["seq"] or through > latest:
             raise Refusal("INVALID_ARGUMENT", "The observed sequence must include the root and be in the topic's history")
-        if act == "stack.aside" and options.get("notices_only"):
-            opening = db.execute(
-                "SELECT 1 FROM messages m JOIN actors a ON a.id=m.author_id "
-                "LEFT JOIN message_removals r ON r.message_id=m.id "
-                "WHERE m.id=? AND m.private_to IS NULL AND m.intent IS NOT 'ask' AND a.kind='agent' AND r.kind IS NULL",
-                (root,)).fetchone()
-            if through != message["seq"] or opening is None or _dossier_totals(db, actor, root)[2] != 1:
-                raise Refusal("STACK_CHANGED", "A notice has changed. Open the Dock and try again.")
         if act == "stack.trash":
             prior, revision = _snapshot(db, actor, root, "trash")
             _revision({"trash_revision": target["revision"]}, "trash_revision", revision)
@@ -350,6 +350,10 @@ class DossierBatch:
 
         prior, revision = _snapshot(db, actor, root, "aside")
         _revision({"aside_revision": target["revision"]}, "aside_revision", revision)
+        if options.get("notices_only") and prior["through"] is not None:
+            from .dossier_feed import _archived
+            if _archived(db, actor, message["topic_id"], root, prior["through"], {}):
+                raise Refusal("STACK_CHANGED", "This notice has already left the feed. Open the Dock again.")
         if prior["through"] == through and not prior.get("keep"):
             return []
         if prior["through"] is not None and not prior.get("keep"):

@@ -370,6 +370,7 @@ class TopicDossiersCase(StackCase):
         joined_into = self.post("Notice with an older joined post")
         self.committed(self.act("stack.join", lone, {"into": joined_into}))
         plain = self.post("A newer notice")
+        foreground = self.post("A newer ordinary opening", actor="owner")
         args = {"topic_id": "t1"}
         for reader, expected in (("owner", {plain}), ("agent-a", {hidden_reply, plain})):
             ordinary = self.store.view(reader, "topic_open_dossiers", args)["items"]
@@ -379,6 +380,9 @@ class TopicDossiersCase(StackCase):
             for row in notices:
                 if row["root_id"] in expected:
                     self.assertEqual(row["notice"], {"seq": row["placement"]["observed_through"], "aside_revision": 0})
+            front = self.store.view(reader, "topic_open_dossiers", dict(args, include_notices=True, limit=1))
+            self.assertEqual([row["root_id"] for row in front["items"]], [foreground])
+            self.assertEqual(front["notice_count"], len(expected))
 
     def test_open_list_displays_kinds_without_replacing_legacy_birth_words(self):
         recorded = {}

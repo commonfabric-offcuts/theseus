@@ -53,6 +53,11 @@ try {
     page.setDefaultTimeout(12000);
     cell.errors = [];
     page.on('pageerror', error => cell.errors.push(error.message));
+    let followingDockPages = 0;
+    page.on('request', request => {
+      const view = request.postDataJSON();
+      if (view?.name === 'topic_open_dossiers' && view.args?.cursor && !view.args.one_dossier) followingDockPages++;
+    });
     const dock = page.locator(phone ? '#open-dossiers-popup' : '#things .things-sec[data-key=dossiers]');
     const notices = dock.locator('button[data-open-notices]');
     const header = page.locator('#messages .notices-page-heading');
@@ -78,6 +83,7 @@ try {
     for (let n = 3; n <= 49; n++) roots.push(await post(`Notice ${n}`));
     await notices.getByText('49 posts, no replies').waitFor();
     assert.equal((await dockRows()).filter(row => row.notice).length, 49);
+    assert.equal(followingDockPages, 0, 'The ordinary Dock waits for an explicit request before paging');
     await notices.click();
     await header.getByRole('heading', { name: 'Notices' }).waitFor();
     roots.push(await post('Notice 50 while the grouped page is open'));
@@ -90,9 +96,11 @@ try {
     await dock.locator(`[data-open-dossier="${second}"]`).waitFor();
     await notices.getByText('49 posts, no replies').waitFor();
     if (phone) await page.locator('#open-dossiers-count').click();
-    const putAway = page.waitForResponse(response => response.request().postDataJSON()?.args?.act === 'stack.clear_new');
-    await header.getByRole('button', { name: 'Put away' }).click();
-    assert.equal((await (await putAway).json()).result.cleared_new.length, 49);
+    const [putAway] = await Promise.all([
+      page.waitForResponse(response => response.request().postDataJSON()?.args?.act === 'stack.clear_new'),
+      header.getByRole('button', { name: 'Put away' }).click(),
+    ]);
+    assert.equal((await putAway.json()).result.cleared_new.length, 49);
     await header.waitFor({ state: 'detached' });
     assert.ok((await dockRows()).filter(row => row.notice).every(row => row.unread === 0));
 
@@ -105,18 +113,26 @@ try {
     await header.getByRole('heading', { name: 'Notices' }).waitFor();
     assert.equal(await cards.count(), 49);
     await page.screenshot({ path: join(out, key + '.png') });
-    const archiveResponse = page.waitForResponse(response => response.request().postDataJSON()?.args?.act === 'stack.aside');
-    await header.getByRole('button', { name: 'Archive', exact: true }).click();
-    assert.equal((await (await archiveResponse).json()).result.changes.length, 49);
+    const [archiveResponse] = await Promise.all([
+      page.waitForResponse(response => response.request().postDataJSON()?.args?.act === 'stack.aside'),
+      header.getByRole('button', { name: 'Archive', exact: true }).click({ timeout: 6000 }),
+    ]).catch(async error => {
+      cell.status = await page.locator('#app-status').textContent();
+      cell.grouped = await cards.count();
+      throw error;
+    });
+    assert.equal((await archiveResponse.json()).result.changes.length, 49);
     const toast = page.locator('.release-toast').filter({ hasText: 'Archived 49 notices' });
     await toast.waitFor();
     assert.equal(await toast.count(), 1);
     const archivedRows = await dockRows();
     assert.equal(archivedRows.filter(row => row.notice).length, 0);
     assert.ok(archivedRows.some(row => row.root_id === second));
-    const undoResponse = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.batch_undo');
-    await toast.getByRole('button', { name: /Undo/ }).click();
-    assert.equal((await (await undoResponse).json()).result.changes.length, 49);
+    const [undoResponse] = await Promise.all([
+      page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.batch_undo'),
+      toast.getByRole('button', { name: /Undo/ }).click(),
+    ]);
+    assert.equal((await undoResponse.json()).result.changes.length, 49);
     assert.equal((await dockRows()).filter(row => row.notice).length, 49);
     assert.deepEqual(cell.errors, []);
     cell.checked = { group: 50, promotion: 1, read: 49, archived: 49, undo: 49 };

@@ -18,7 +18,7 @@ from .outside_agents import records_for as outside_records
 from .message_edit import held_ids, mark, revision, withheld, words
 from .stacks import (
     ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred,
-    dossier_unread_for_roots, human_reader, topic_stars,
+    dossier_members, dossier_unread_for_roots, human_reader, topic_stars,
 )
 from .topic_preview import opening
 from .topic_reading import unread_delivery, unread_groups
@@ -31,6 +31,27 @@ OPEN_LIST_SIZE = 40
 _FRONT_PAGES = OrderedDict()
 _FRONT_PAGES_LOCK = Lock()
 _FRONT_PAGE_LIMIT = 64
+NOTICE_OPENING = ("m.private_to IS NULL AND m.intent IS NOT 'ask' AND r.kind IS NULL AND "
+                  "EXISTS (SELECT 1 FROM actors a WHERE a.id=m.author_id AND a.kind='agent')")
+NOTICE_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
+
+
+def lone_notice_roots(db, actor, topic, roots, waits):
+    """Recognize lone public notices without reading their bodies or reader marks."""
+    candidates = [root for root in roots if root not in waits and not withheld(root)]
+    if not candidates:
+        return set()
+    eligible = [row[0] for row in db.execute(
+        "SELECT m.id FROM json_each(:roots) AS wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "LEFT JOIN message_removals r ON r.message_id=m.id WHERE m.topic_id=:topic AND " + NOTICE_OPENING,
+        {"roots": json.dumps(candidates), "topic": topic})]
+    if not eligible:
+        return set()
+    alone = [row[0] for row in db.execute(
+        NOTICE_MEMBERS + " SELECT root FROM members GROUP BY root HAVING count(*)=1",
+        {"roots": json.dumps(eligible), "actor": actor})]
+    covers = current_acts(db, actor, alone, source_items=False, section_times=False) if alone else {}
+    return {root for root in alone if not (covers.get(root, {}).get("cover") or {}).get("waiting")}
 
 
 def _front_page_key(db, binding, actor, topic):
@@ -220,10 +241,10 @@ def addressed_open_roots(db, actor, topic, recipient):
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
-               tag=None, binding=None):
+               tag=None, binding=None, collect_open=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
-    if (binding is not None and before is None and through is None and window is None
+    if (collect_open is None and binding is not None and before is None and through is None and window is None
             and tag is None and limit <= OPEN_LIST_SIZE):
         cache_key = _front_page_key(db, binding, actor, topic)
     if cache_key is not None:
@@ -247,6 +268,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
+            if collect_open is not None:
+                collect_open.append(row["id"])
         else:
             kept = topic["kind"] == "topic" and bool(keep)
             if not done and not kept:
@@ -423,8 +446,7 @@ def _dock_openings(db, actor, workspace, ids, acts, *, include_notices):
     return {row["id"]: row for row in db.execute(
         "WITH openings AS MATERIALIZED ("
         " SELECT m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
-        " CASE WHEN :include_notices AND m.intent IS NOT 'ask' AND m.private_to IS NULL AND r.kind IS NULL"
-        " THEN EXISTS (SELECT 1 FROM actors a WHERE a.id=m.author_id AND a.kind='agent') END AS notice_author,"
+        " CASE WHEN :include_notices AND " + NOTICE_OPENING + " THEN 1 END AS notice_author,"
         " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line,"
         " CASE WHEN r.kind IS NULL AND " + wordless_sql() +
         " AND m.id IN (SELECT value FROM json_each(:candidates)) THEN ("

@@ -2896,6 +2896,14 @@ main:has(#messages[data-notices-page]) .new-above,
   box-shadow: none;
   padding: .2rem var(--stack-pad);
 }
+#messages[data-notices-page] > .reply-stack[data-notice-card] > .stack-tools {
+  inset-block-start: .25rem;
+  inset-inline-end: var(--stack-pad);
+  height: var(--stack-tool-size);
+}
+#messages[data-notices-page] > .reply-stack[data-notice-card] .message-author {
+  padding-inline-end: var(--stack-tools-room);
+}
 #messages[data-notices-page] > .reply-stack[data-notice-card]:not(:has(~ [data-notice-card])) {
   border-radius: 0 0 var(--stack-r) var(--stack-r);
   margin-bottom: 1.5rem;

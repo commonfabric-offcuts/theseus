@@ -745,6 +745,9 @@ and is the only visible message in its dossier carries
 `notice: {seq, aside_revision}`. This includes Theseus's runner notices.
 The sequence is the opening's, so a client can order notices by when they
 were posted and archive through the same message it showed.
+The first page in the ordinary feed also returns `notice_count` for the
+whole Dock. The feed uses this count with the first 40 rows. Opening Notices
+loads the remaining Dock pages when needed.
 For an unnamed, wordless picture opening, `title_from` carries the sender
 identity and label, `sent_ms`, and the picture count. The client formats the
 timestamp in the reader's time zone. A wordless file uses its filename as
