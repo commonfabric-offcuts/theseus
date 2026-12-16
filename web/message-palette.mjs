@@ -54,19 +54,19 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
     button.setAttribute('aria-label',item.label);
     if(item.description)button.setAttribute('aria-description',item.description);
-    button.title=item.tooltip??item.label;return button;
+    return button;
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
     const button=buttonFor(item),on=pressed.has(item.label),name=item.label+(item.keys?' '+item.keys:'');
     button.classList.add('palette-icon');button.setAttribute('role','menuitemcheckbox');
     button.setAttribute('aria-pressed',String(on));button.setAttribute('aria-checked',String(on));
-    button.setAttribute('aria-label',name);button.title=name;button.replaceChildren(glyphFor(item));return button;
+    button.setAttribute('aria-label',name);button.replaceChildren(glyphFor(item));return button;
   });
   marksRow.append(...markButtons);const linkButtons=[];
   if(parts.link){
     const button=buttonFor(parts.link);button.classList.add('palette-icon','palette-link');
-    button.setAttribute('aria-label','Copy link');button.title='Copy link';button.replaceChildren(glyphFor(parts.link));
+    button.setAttribute('aria-label','Copy link');button.replaceChildren(glyphFor(parts.link));
     marksRow.append(button);linkButtons.push(button);
   }
   const rowButtons=[],rows=element('div','palette-rows');

@@ -26,7 +26,7 @@ test('860 Reader preserves thumb count, names, and the separate own thumb button
   const { doc, line } = fixture(), thumb = doc.createElement('button');
   const item = ask({ reactions: reactions({ thumbs: [{ actor_id: 'reader' }, { actor_id: 'another' }] }) });
   paintReaderReactions(line, item, 'reader', 'human'); paintReaderThumb(thumb, item, 'reader');
-  assert.match(line.text, /👍 2 you, another/); assert.equal(line.title, '👍 you, another: read and understood');
+  assert.match(line.text, /👍 2 you, another/); assert.equal(line.getAttribute('title'), null);
   assert.equal(choices(line).length, 2); assert.equal(thumb.hidden, false); assert.equal(thumb.getAttribute('aria-pressed'), 'true');
   paintReaderReactions(line, ask(), 'reader', 'human');
   assert.doesNotMatch(line.text, /👍/); assert.equal(line.getAttribute('title'), null);

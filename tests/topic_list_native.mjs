@@ -100,7 +100,7 @@ export async function listChecks({ check, page, until, control, view, shot }) {
     // The pointer rests on the first row; someone says where the last topic stands, which is activity.
     await p.point(resting, 'move');
     await state('list-pointer-review', last, { state: 'review', note: 'Pointer check' });
-    await until(() => p.evaluate(`document.querySelector('#topics .nav-item[data-topic-id="${last}"] .topic-state')?.title.includes('Pointer check') ?? false`), 'the row says what changed while the pointer rests');
+    await until(() => p.evaluate(`document.querySelector('#topics .nav-item[data-topic-id="${last}"] .topic-state')?.getAttribute('aria-description')?.includes('Pointer check') ?? false`), 'the row says what changed while the pointer rests');
     assert.deepEqual(await rows(p), before, 'no row moved under the pointer');
     const spot = await p.box(resting);
     assert.equal(await p.evaluate(`document.elementFromPoint(${spot.x + 12}, ${spot.y + 12})?.closest('.nav-item')?.dataset.topicId`), first, 'the pointer is still on the row it rested on');

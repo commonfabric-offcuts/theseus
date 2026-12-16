@@ -157,7 +157,7 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     await chooseWhisper(p);
     await addressTo(p, second);
     assert.deepEqual(await choice(p), { whisper: 'checkeddisabled', tell: '', ask: '' }, 'the two names still hold the private choice');
-    assert.equal(await p.evaluate(`document.querySelector('#intent-row button[data-intent="whisper"]').title`), 'A whisper goes to one person. With more than one name, choose Tell or Ask.');
+    assert.equal(await p.evaluate(`document.querySelector('#intent-row button[data-intent="whisper"]').getAttribute('aria-label')`), 'Whisper, A whisper goes to one person. With more than one name, choose Tell or Ask.');
     assert.match(await line(p), /A whisper goes to one person/u);
     assert.equal(await word(p), 'Whisper');
     assert.equal(await p.evaluate("document.querySelector('#send-reply').disabled"), true);

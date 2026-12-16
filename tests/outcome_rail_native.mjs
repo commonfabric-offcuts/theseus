@@ -5158,7 +5158,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       brandIn:brand.parentElement.id||brand.parentElement.className,home:shown(document.getElementById('outcomes-home')),
       uses:shown(uses)?{rows:text(uses,'.tool-row'),names:text(uses,'.tool-name'),used:text(uses,'h3'),add:shown(uses.querySelector('.finder-open')),offs:text(uses,'.glyph-button').length}:null,
       small:buttons.filter(b=>innerWidth<761&&b.getBoundingClientRect().height<43.5).map(b=>b.textContent),
-      unnamed:buttons.filter(b=>b.classList.contains('glyph-button')&&!(b.getAttribute('aria-label')&&b.title)).length,
+      unnamed:buttons.filter(b=>b.classList.contains('glyph-button')&&!b.getAttribute('aria-label')).length,
       scroll:document.documentElement.scrollWidth<=innerWidth}})()`);
   // A command held before the server has it: Chrome's Fetch, or WebKit's own route.
   const holdTool = async (p, kind) => {
@@ -5258,7 +5258,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       inside: lines.every(e => box(e).left >= -0.5 && box(e).right <= Math.min(innerWidth, box(column).right) + 0.5),
       brand: [...brand.children].filter(shown).map(name), dot: Boolean(brand.querySelector('.wordmark .presence-dot')), brandIn: brand.parentElement === column,
       name: label.textContent, quiet: [label, guide].every(e => e && getComputedStyle(e).color === muted),
-      guide: guide ? { named: Boolean(guide.getAttribute('aria-label') && guide.title), height: box(guide).height } : null,
+      guide: guide ? { named: Boolean(guide.getAttribute('aria-label')), height: box(guide).height } : null,
       scroll: document.documentElement.scrollWidth <= innerWidth };
   })()`);
   // The page at the top of the column that holds the three, then at its end, for the review.
@@ -5344,7 +5344,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.deepEqual(drawn.brand.filter(name => drawn.lines.includes(name)), [], where + ': and holds none of the three: ' + drawn.brand.join(' '));
       assert.match(drawn.name, new RegExp('^' + facts.actor + ' · '), where + ': the workspace name is filled in');
       assert.equal(drawn.quiet, true, where + ': the name and the guide\'s ? keep their quiet colour');
-      assert.equal(drawn.guide.named, true, where + ': the guide\'s ? is named, with its tooltip');
+      assert.equal(drawn.guide.named, true, where + ': the guide\'s ? has an accessible name');
       if (phone) assert.ok(drawn.guide.height >= 44, where + `: the guide's ? is a finger's target (${drawn.guide.height}px)`);
       if (kind === 'topic') {
         assert.deepEqual([drawn.column, drawn.order], ['rail', ['brand', 'outline', 'rail-foot']], where + ': in the rail, under the outline' + (phone ? ', at the drawer\'s end' : ''));

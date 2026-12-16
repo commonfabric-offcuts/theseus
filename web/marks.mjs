@@ -212,7 +212,7 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
   held.className = 'card-carries';
   for (const [kind, words] of marks) {
     const mark = doc.createElement('span');
-    mark.className = `carry carry-${kind}`; mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', words); mark.title = words;
+    mark.className = `carry carry-${kind}`; mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', words);
     held.append(mark);
   }
   return held;
@@ -267,7 +267,7 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   // Keep the live press target when a floating header repaints during a press.
   const pills = children.filter(child => child.dataset?.windowAgentTrigger !== undefined);
   const core = [...content.children].map(child => pills.find(pill => pill.className === child.className &&
-    pill.textContent === child.textContent && pill.title === child.title) ?? child);
+    pill.textContent === child.textContent && pill.getAttribute('aria-label') === child.getAttribute('aria-label')) ?? child);
   const at = core.findIndex(child => child.classList.contains('message-time'));
   const kept = names => names.flatMap(name => details.has(name) ? [details.get(name)] : []);
   const desired = at < 0 ? [...core, ...kept(['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'])]
@@ -288,7 +288,7 @@ export function paintNoteCorner(card, item, open, doc = document) {
   if (corner) { if (card.lastElementChild !== corner) card.append(corner); return; }
   corner = doc.createElement('span'); corner.className = 'note-corner';
   corner.setAttribute('role', 'button'); corner.tabIndex = 0;
-  corner.setAttribute('aria-label', 'Open your private note'); corner.title = 'Open your private note';
+  corner.setAttribute('aria-label', 'Open your private note');
   const ink = doc.createElement('span'); ink.className = 'note-corner-glyph carry-note';
   ink.setAttribute('aria-hidden', 'true'); corner.append(ink);
   const press = () => open(item.id, corner);

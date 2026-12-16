@@ -897,7 +897,6 @@ function dayTimeline(doc, day, labels, start, historyWindow, finishSpan, finishQ
         cx: x(stamp), cy: 93, r: Math.min(9, 2.6 + Math.max(0, items.length - 1) * 1.4),
         class: 'release-day-release', tabindex: 0, role: 'img', 'aria-label': words, 'data-release': release,
       });
-      dot.append(svg(doc, 'title', {}, words));
       const show = () => { readout.textContent = words; };
       const leave = () => { if (doc.activeElement !== dot) readout.textContent = ''; };
       dot.addEventListener('pointerenter', show);
@@ -935,7 +934,7 @@ function dayWait(doc, item, ref) {
   const note = doc.createElement('span');
   note.className = 'release-day-wait';
   note.textContent = names ? waitingLabel(names) : `waits: ${item.wait}`;
-  if (names) note.title = `Waiting on ${names.join(', ')}`;
+  if (names) note.setAttribute('aria-description', `Waiting on ${names.join(', ')}`);
   return note;
 }
 
@@ -984,7 +983,6 @@ function dayCard(doc, day, range, asks, passages) {
     row.className = 'release-day-row';
     const number = text('span', 'release-day-number', `#${item.number}`);
     const title = text('span', 'release-day-title', item.title);
-    title.title = item.title;
     row.append(number, title);
     if (item.late_minutes !== null && item.first_ms !== null) {
       row.classList.add('release-day-late');

@@ -102,7 +102,6 @@ async function appendHistoryPage(state, item, read, before) {
       source.revision !== item.revision || !page?.items?.length) {
     more.disabled = false;
     more.textContent = 'Try again';
-    more.title = unavailable;
     return;
   }
   for (const [revision, edited_ms] of page.items) {
@@ -119,7 +118,6 @@ async function appendHistoryPage(state, item, read, before) {
   } else {
     more.disabled = false;
     more.textContent = 'Earlier revisions';
-    more.title = '';
     more.onclick = () => appendHistoryPage(state, item, read, page.before);
   }
 }
