@@ -82,7 +82,7 @@ export class OutcomeSummary {
   }
 
   async close() {
-    const closing = this.answerOpening = {};
+    const closing = this.beginAnswer();
     if (this.openReply && !await this.keepReply(this.openReply)) return false;
     if (this.answerOpening !== closing) return false;
     this.generation += 1;
@@ -90,6 +90,13 @@ export class OutcomeSummary {
     this.dialog.close();
     if (this.opener?.isConnected && !this.opener.hidden) this.opener.focus();
     return true;
+  }
+
+  beginAnswer(button = null) {
+    if (this.answerOpening?.button) this.answerOpening.button.disabled = false;
+    const opening = this.answerOpening = { button };
+    if (button) button.disabled = true;
+    return opening;
   }
 
   fence() {
@@ -165,9 +172,8 @@ export class OutcomeSummary {
     const replyHost = this.make('div');
     answer.onclick = async () => {
       if (!current() || answer.disabled) return;
-      const opening = this.answerOpening = {};
+      const opening = this.beginAnswer(answer);
       const ownsReply = () => current() && this.answerOpening === opening;
-      answer.disabled = true;
       try {
         if (this.openReply && this.openReply !== item.message_id && !await this.keepReply(this.openReply)) return;
         if (!ownsReply()) return;
@@ -185,7 +191,7 @@ export class OutcomeSummary {
       } catch (error) {
         if (ownsReply()) this.notice.textContent = error.message;
       } finally {
-        if (current()) answer.disabled = false;
+        if (ownsReply()) answer.disabled = false;
       }
     };
     row.append(question, answer, replyHost);

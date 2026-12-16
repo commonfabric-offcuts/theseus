@@ -12692,10 +12692,7 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
     try {
       const answer = checkedView(await api.view('workspace', { workspace_id: id },
         { readClass: 'background', whileBusy: current }), bootstrap.instance_id);
-      if (serial === readSerial && current() && answer.workspace.id === id) {
-        repaintWorkspace(answer.workspace);
-        await standings();
-      }
+      if (serial === readSerial && current() && answer.workspace.id === id) repaintWorkspace(answer.workspace);
     } catch (error) {
       if (serial === readSerial && current() && readFailure(error).kind === 'forbidden') {
         opener.hidden = true;
@@ -12722,6 +12719,7 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
     changed: async ({ refused }) => {
       if (refused && !details.open) status(targets.notice);
       await refresh();
+      await standings();
       await freshness?.request({ refresh: true });
     },
   });
@@ -12820,7 +12818,11 @@ function initializeOutcomeFeedHeader(id, repaintWorkspace) {
       opener.textContent = saved.purpose?.trim() || 'About this outcome';
       opener.hidden = false;
     },
-    paintTitle, refresh, showDetails,
+    paintTitle, showDetails,
+    async refresh() {
+      await refresh();
+      await standings();
+    },
     fence() {
       readSerial += 1;
       details.close();

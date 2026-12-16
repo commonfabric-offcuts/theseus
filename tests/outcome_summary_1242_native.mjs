@@ -181,6 +181,40 @@ try {
           release.resolve();
           await page.unroute('**/api/view', delayFirstEditor);
         }
+
+        const returnWords = 'Which route should open on Tuesday?';
+        const returnId = await askRoute(returnWords);
+        const releaseReturn = Promise.withResolvers();
+        const isReturnEditor = request => request?.name === 'editor_state' && request?.args?.source_ref?.id === returnId;
+        const delayReturn = async route => {
+          if (isReturnEditor(route.request().postDataJSON())) await releaseReturn.promise;
+          await route.continue();
+        };
+        await page.route('**/api/view', delayReturn);
+        try {
+          await press(summary.getByRole('button', { name: '3 wait on you' }));
+          const answer = words => sheet.locator('li').filter({ hasText: words }).getByRole('button', { name: 'Answer', exact: true });
+          const started = page.waitForRequest(request => request.url().endsWith('/api/view') &&
+            isReturnEditor(request.postDataJSON()));
+          started.catch(() => {});
+          await press(answer(returnWords));
+          await started;
+          await press(answer(secondWords));
+          const secondReply = sheet.locator(`[id="reply-${second}-writing-body"]`);
+          await secondReply.waitFor();
+          assert.equal(await secondReply.inputValue(), 'The Friday reply is still being written.');
+          await press(answer(returnWords));
+          releaseReturn.resolve();
+          const returned = sheet.locator(`[id="reply-${returnId}-writing-body"]`);
+          await returned.waitFor();
+          assert.equal(await returned.evaluate(field => field === document.activeElement), true);
+          await secondReply.waitFor({ state: 'hidden' });
+          await press(sheet.getByRole('button', { name: 'Close', exact: true }));
+          await sheet.waitFor({ state: 'hidden' });
+        } finally {
+          releaseReturn.resolve();
+          await page.unroute('**/api/view', delayReturn);
+        }
       }
 
       await press(summary.getByRole('button', { name: '1 being built' }));
@@ -237,9 +271,31 @@ try {
         await press(page.locator('#outcome-details'));
         const standing = details.locator('#outcome-standing');
         const restore = standing.locator('button[data-key="bring-back"]');
-        await press(restore);
-        await restore.waitFor({ state: 'hidden' });
-        assert.equal(await standing.getByText(/Bringing back/).count(), 0);
+        let failWorkspace = true, failedWorkspace = 0;
+        const failWorkspaceRead = async route => {
+          const { name, args } = route.request().postDataJSON() ?? {};
+          if (args?.workspace_id !== key) return route.continue();
+          if (failWorkspace && name === 'workspace') {
+            failedWorkspace++;
+            return route.fulfill({ status: 503, json: { error: { code: 'TEST_REFUSAL', message: 'Fixture read refused.' } } });
+          }
+          if (failWorkspace && name === 'outcome_light') {
+            const response = await route.fetch();
+            const light = await response.json();
+            if (light.lead?.kind !== 'archived' && light.light) failWorkspace = false;
+            return route.fulfill({ response });
+          }
+          return route.continue();
+        };
+        await page.route('**/api/view', failWorkspaceRead);
+        try {
+          await press(restore);
+          await restore.waitFor({ state: 'hidden' });
+          assert.equal(await standing.getByText(/Bringing back/).count(), 0);
+          assert.ok(failedWorkspace, 'The workspace header read failed while the standing recovered.');
+        } finally {
+          await page.unroute('**/api/view', failWorkspaceRead);
+        }
         await press(details.getByRole('button', { name: 'Close', exact: true }));
       } else await press(bringBack);
       await bringBack.waitFor({ state: 'hidden' });
