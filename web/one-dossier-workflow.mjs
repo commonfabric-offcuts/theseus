@@ -110,14 +110,14 @@ export class OneDossierWorkflow {
     if (!archived) this.leaving(root, departure);
   }
 
-  async putAway({ archived = false, departure = null } = {}) {
+  async putAway({ archived = false, departure = null, observedMessage } = {}) {
     const { view } = this;
-    const root = view.root, through = view.lastMessage();
+    const root = view.root, through = observedMessage ?? view.lastMessage();
     if (!root || !through || !this.centered(root)) return false;
     if (this.pending) {
       // The newly visible dossier can take one deliberate follow-up action.
       if (root === this.pendingPreview)
-        this.followUp = { root, archived, departure, still: this.sameInteraction() };
+        this.followUp = { root, archived, departure, observedMessage: through, still: this.sameInteraction() };
       return false;
     }
     this.pending = true;

@@ -149,24 +149,29 @@ test('a refused clear restores the prior center unless a later gesture owns the 
 test('a second put-away follows the confirmed clear on the dossier where it was pressed', async () => {
   const saving = Promise.withResolvers(), cleared = [];
   const rows = [row('first', { questions: 1 }), row('next', { unread: 1 }), row('third', { unread: 1 })];
+  let lastShown = 'last-shown';
   const view = {
-    enabled: true, root: 'first', rows: () => rows, lastMessage: () => 'last-shown',
+    enabled: true, root: 'first', rows: () => rows, lastMessage: () => lastShown,
     open(root) { this.root = root; },
     preload() {},
   };
   const flow = new OneDossierWorkflow({
     view, topic: 'here', queue: new OneDossierQueue(), preloaded: () => true,
-    clearNew: root => { cleared.push(root); return root === 'first' ? saving.promise : Promise.resolve(1); },
+    clearNew: (root, observed) => {
+      cleared.push([root, observed]);
+      return root === 'first' ? saving.promise : Promise.resolve(1);
+    },
     undo: (restore, ready) => () => ready() ? restore() : false,
     leaving: () => {}, onChange: () => {}, failed: assert.fail,
   });
   const first = flow.putAway();
   assert.equal(view.root, 'next');
   const followUp = flow.putAway();
-  assert.deepEqual(cleared, ['first']);
+  assert.deepEqual(cleared, [['first', 'last-shown']]);
+  lastShown = 'a-later-reply';
   saving.resolve(1);
   await first;
   await followUp;
-  assert.deepEqual(cleared, ['first', 'next']);
+  assert.deepEqual(cleared, [['first', 'last-shown'], ['next', 'last-shown']]);
   assert.equal(view.root, 'third');
 });
