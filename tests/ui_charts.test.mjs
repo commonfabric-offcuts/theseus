@@ -10,7 +10,7 @@ import { CHART_RELEASES, chartColumns, checkChart, problemsChart } from '../web/
 const release = (number, value, more = {}) => ({ run_id: 'r' + number, release: number, candidate: false, label: `Release ${number}`, at_ms: Date.UTC(2026, 10, number - 10),
   value, words: `${value} minutes`, detail: {}, source: 'release-check', note: '', ...more });
 const marks = root => root.querySelectorAll('rect');
-const titleOf = mark => mark.querySelector('title').textContent;
+const labelOf = mark => mark.getAttribute('aria-label');
 const rows = card => card.querySelector('tbody').children.map(row => row.children.map(cell => cell.textContent));
 
 test('the chart shows the last releases oldest first, one per release, and the newest candidate last', () => {
@@ -26,7 +26,7 @@ test('every mark is in the numbers table, names its release and value, and a can
   installDocument(t);
   const card = checkChart({ name: 'Release check time', unit: 'min', readings: [release(21, 22, { candidate: true, label: 'Release 21 candidate' }), release(20, 18), release(19, 17)] });
   const drawn = marks(card.querySelector('svg'));
-  assert.deepEqual(drawn.map(titleOf), ['Release 19: 17 min', 'Release 20: 18 min', 'Release 21 candidate: 22 min']);
+  assert.deepEqual(drawn.map(labelOf), ['Release 19: 17 min', 'Release 20: 18 min', 'Release 21 candidate: 22 min']);
   assert.deepEqual(drawn.map(mark => mark.getAttribute('tabindex')), ['0', '0', '0'], 'each mark takes the keyboard');
   assert.deepEqual(drawn.map(mark => mark.getAttribute('class')), ['chart-mark s1', 'chart-mark s1', 'chart-mark s1 hollow']);
   assert.deepEqual(card.querySelectorAll('.chart-key').map(key => key.textContent), ['Hollow: a candidate, not shipped']);
@@ -47,20 +47,20 @@ test('a reading with two parts draws two series with a legend; one series has no
   assert.equal(single.querySelector('.chart-legend'), null);
   const wake = runs => release(20, 2, { words: 'slowest agent 2 s', detail: { series: { fable: { runs }, 'aim-ux': { runs: [1, 1.2] } } } });
   const oneRun = checkChart({ name: 'Wake replay', unit: 's', readings: [wake([2, 2.4])] });
-  assert.deepEqual(marks(oneRun.querySelector('svg')).map(titleOf), ['fable, Release 20: half within 2.2 s', 'aim-ux, Release 20: half within 1.1 s']);
+  assert.deepEqual(marks(oneRun.querySelector('svg')).map(labelOf), ['fable, Release 20: half within 2.2 s', 'aim-ux, Release 20: half within 1.1 s']);
   assert.equal(oneRun.querySelector('.chart-legend'), null, 'one reading of each member needs no legend');
   const twoRuns = checkChart({ name: 'Wake replay', unit: 's', readings: [wake([2, 2.4]), { ...wake([3, 3]), release: 19, run_id: 'r19', label: 'Release 19' }] });
   assert.deepEqual(twoRuns.querySelectorAll('.chart-key').map(key => key.textContent), ['Release 19', 'Release 20'], 'oldest first, as the bars');
   const worded = checkChart({ name: 'Deck read-through', unit: '', readings: [release(20, null, { words: 'Read aloud, no stumbles', source: 'reported', note: 'by tony' })] });
   assert.equal(marks(worded.querySelector('svg')).length, 0);
-  assert.equal(titleOf(worded.querySelector('.chart-words')), 'Release 20: Read aloud, no stumbles');
+  assert.equal(labelOf(worded.querySelector('.chart-words')), 'Release 20: Read aloud, no stumbles');
   assert.equal(rows(worded)[0][3], 'Reported: by tony');
 });
 
 test('problems found before a check stack by kind per release, and a release before the count began says so', t => {
   installDocument(t);
   const card = problemsChart({ releases: [{ release: 21, counts: { defect: 2, design_miss: 1 }, closed: 1 }, { release: 20, counts: null, state: 'live' }] });
-  assert.deepEqual(marks(card.querySelector('svg')).map(titleOf), ['Release 21: 1 design miss', 'Release 21: 2 defects']);
+  assert.deepEqual(marks(card.querySelector('svg')).map(labelOf), ['Release 21: 1 design miss', 'Release 21: 2 defects']);
   assert.deepEqual(rows(card), [['Release 21', '1', '2', '3 found, 1 closed'], ['Release 20', '', '', 'Not counted: the count began later']]);
 });
 
@@ -72,17 +72,17 @@ test('the mark under the pointer, or holding the focus, is said in words under i
     assert.ok(line, 'every chart has its line');
     assert.equal(line.textContent, '', 'empty until a mark is pointed at or focused');
     root.dispatch('pointerover', { target: first });
-    assert.equal(line.textContent, titleOf(first), 'the pointer on a mark says it');
+    assert.equal(line.textContent, labelOf(first), 'the pointer on a mark says it');
     root.dispatch('pointerover', { target: root });
     assert.equal(line.textContent, '', 'off the marks, nothing is said');
     root.dispatch('focusin', { target: second });
-    assert.equal(line.textContent, titleOf(second), 'a mark taking the focus says it');
+    assert.equal(line.textContent, labelOf(second), 'a mark taking the focus says it');
     root.dispatch('pointerover', { target: first });
-    assert.equal(line.textContent, titleOf(first), 'the pointer wins while it is on a mark');
+    assert.equal(line.textContent, labelOf(first), 'the pointer wins while it is on a mark');
     root.dispatch('pointerleave', { target: root });
-    assert.equal(line.textContent, titleOf(second), 'and the focused mark is said again once the pointer leaves');
+    assert.equal(line.textContent, labelOf(second), 'and the focused mark is said again once the pointer leaves');
     root.dispatch('focusout', { target: second, relatedTarget: first });
-    assert.equal(line.textContent, titleOf(first), 'focus moving to the next mark says that one');
+    assert.equal(line.textContent, labelOf(first), 'focus moving to the next mark says that one');
     root.dispatch('focusout', { target: first, relatedTarget: null });
     assert.equal(line.textContent, '', 'focus leaving the chart empties the line');
   }

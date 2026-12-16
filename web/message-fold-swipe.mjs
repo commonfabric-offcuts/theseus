@@ -17,11 +17,15 @@ function sideways(target, surface) {
 // it on the document while leaving scrolling on other surfaces to the browser.
 const bursts = new WeakMap();
 const watching = new WeakSet();
+export function continuingWheelSwipe(doc, event) {
+  const burst = bursts.get(doc);
+  return Boolean(burst?.done && event.timeStamp - burst.last < GAP && !event.ctrlKey && !event.metaKey);
+}
 function observeConsumedWheel(event) {
   const doc = event.currentTarget, burst = bursts.get(doc);
   if (!burst?.done) return;
   if (event.timeStamp - burst.last >= GAP) bursts.delete(doc);
-  else if (!event.ctrlKey && !event.metaKey) burst.last = Math.max(burst.last, event.timeStamp);
+  else if (!event.ctrlKey && (burst.allowMeta || !event.metaKey)) burst.last = Math.max(burst.last, event.timeStamp);
 }
 
 function endDrag(state, accepted = false) {
@@ -107,7 +111,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, {
     if (burst) endDrag(burst);
     const act = release && !accepts(x) ? null : prepare(event.target, x);
     if (release && !act) { bursts.delete(doc); return; }
-    burst = { surface, x: 0, y: prevY, act, drag: act?.drag, accepts: act?.accepts ?? accepts, done: false, release, trailing: 0 };
+    burst = { surface, x: 0, y: prevY, act, drag: act?.drag, accepts: act?.accepts ?? accepts, done: false, release, allowMeta, trailing: 0 };
     bursts.set(doc, burst);
   }
   burst.last = event.timeStamp;

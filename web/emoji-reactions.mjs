@@ -56,7 +56,6 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     const words = `${emoji} ${names.length > 2 ? names.length : names.join(', ')}`;
     if (chip.textContent !== words) chip.textContent = words;
     const description = `${emoji} ${names.join(', ')}`;
-    chip.title = description;
     chip.dataset.emojiNames = description;
     chip.setAttribute('aria-label', description);
     if (allowed) {
@@ -72,8 +71,7 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
   if (allowed) {
     add = prior.get('') ?? button(doc, '+☺', 'reaction-count emoji-add');
     add.dataset.emoji = '';
-    add.title = 'Add emoji reaction';
-    add.setAttribute('aria-label', add.title);
+    add.setAttribute('aria-label', 'Add emoji reaction');
     add.setAttribute('aria-haspopup', 'dialog');
     add.onclick = event => {
       event.stopPropagation();

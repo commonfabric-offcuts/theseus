@@ -66,8 +66,8 @@ test('1272 actual sheet and hover tooltip use the current awaited reader', () =>
   assert.equal(other.querySelector('.cover-note').text, generic);
   assert.equal(other.querySelector('.topic-state').text, 'Waits on Casey');
   assert.match(other.querySelector('.topic-state').href, /message=ask/);
-  assert.equal(coverPills(doc, value, context('owner')).querySelector('.pill-waits').title, wait.text + ' ' + mine);
-  assert.equal(coverPills(doc, value, context('other')).querySelector('.pill-waits').title, wait.text + ' ' + generic);
+  assert.equal(waitWords(wait, context('owner')), mine);
+  assert.equal(coverPills(doc, value, context('other')).querySelector('.pill-waits').getAttribute('title'), null);
   assert.equal(JSON.stringify(value), before);
 });
 
