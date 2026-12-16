@@ -54,7 +54,8 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
     button.setAttribute('aria-label',item.label);
     if(item.description)button.setAttribute('aria-description',item.description);
-    button.title=item.tooltip??item.label;return button;
+    if (item.key !== 'split' && item.key !== 'split-sources') button.title=item.tooltip??item.label;
+    return button;
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{

@@ -3,6 +3,32 @@ import assert from 'node:assert/strict';
 import { laterPosition, positionOf } from '../web/stack-order.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 const position = (messages, acts, extra = {}) => ({ root_id:'root', through:4, aside_revision:1, below:true, at:{messages,acts}, ...extra });
+test('1282 removing the source named by a position refreshes only the relevant visit, even off page', () => {
+  const reads = [];
+  const views = new TopicViews({ instanceId: 'i', topicId: 't', invalidate: (...args) => reads.push(args) });
+  const p = position(4, 2, { joined_source_id: 'older' });
+  for (const id of ['root', 'reply']) views.messages.set(id, { id, stack_position: p });
+  views.learnRemoval('unrelated', { kind: 'unsent' });
+  assert.deepEqual(reads, []);
+  views.learnRemoval('older', { kind: 'retracted' });
+  assert.deepEqual(reads, [['acts', 0, true]]);
+  views.learnPositions([{ message_id: 'root', stack_position: p }]);
+  for (const item of views.messages.values()) assert.ok(!item.stack_position.joined_source_id);
+  const other = position(4, 2, { joined_source_id: 'second' });
+  assert.equal(views.learnPositions([{ message_id: 'root', stack_position: other }]), true);
+  views.learnPositions([{ message_id: 'root', stack_position: p }]);
+  assert.equal(views.messages.get('reply').stack_position.joined_source_id, 'second');
+});
+test('1282 unsending the newest join can lower the topic clock without losing a second source', async () => {
+  const views = new TopicViews({ instanceId: 'i', topicId: 't' });
+  const start = position(4, 2, { joined_source_id: 'newest', placed: 8 });
+  views.messages.set('root', { id: 'root', stack_position: start });
+  views.learnRemoval('newest', { kind: 'unsent' });
+  const replacement = position(4, 1, { joined_source_id: 'second', placed: 5 });
+  await views.readPositions(async () => ({ instance_id: 'i', topic_id: 't',
+    items: [{ message_id: 'root', stack_position: replacement }] }));
+  assert.deepEqual(views.messages.get('root').stack_position, { ...start, joined_source_id: 'second' });
+});
 test('cover revisions and unloaded dossier stars each refresh partial stacks without stale reads reversing either', () => {
   const views = new TopicViews({ instanceId:'i', topicId:'t' });
   const cover = { stands:'Materials chosen', waiting:[], payload:null };

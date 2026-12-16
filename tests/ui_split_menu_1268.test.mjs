@@ -13,7 +13,7 @@ for (const phone of [false, true]) test(`1268 header and reply menu reach unload
 
 function fixture({ state = 'unloaded', loaded = false } = {}) {
   const r = renderer799('reader'), position = { root_id: 'destination', name: { text: 'Destination' }, name_revision: 1,
-    placed: 8, place_revision: 2, cover: { stands: 'Kept destination cover' }, through: state === 'archive' ? 4 : null,
+    joined_source_id: 'source', placed: 8, place_revision: 2, cover: { stands: 'Kept destination cover' }, through: state === 'archive' ? 4 : null,
     below: state === 'archive', at: { acts: 8, messages: 4 } };
   const destination = { id: 'destination', seq: 1, topic_id: 'topic', author_id: 'reader', acts: {}, stack_position: position };
   const source = { id: 'source', seq: 2, topic_id: 'topic', author_id: 'reader', body: 'Source words',
@@ -47,6 +47,22 @@ function fixture({ state = 'unloaded', loaded = false } = {}) {
   const select = async () => { const menu = menus.at(-1), action = menu.items.find(item => item.key === 'split:source'); assert.ok(action); menu.close(true); await action.act(); };
   return { ...r, feed, source, position, calls, reads, focuses, notices, menus, start, select };
 }
+for (const phone of [false, true]) test(`1282 Split back out… follows joined sources, including off-page sources, phone=${phone}`, () => {
+  const f = fixture();
+  const keys = () => f.feed.menuItems(f.messages.get('destination'), { phone }).first.map(item => item.key);
+  delete f.position.joined_source_id;
+  assert.ok(!keys().includes('split-sources'), 'a reply and a reader alone do not mean a join');
+  f.position.joined_source_id = 'source';
+  assert.ok(keys().includes('split-sources'), 'the joined source need not be on this page');
+  delete f.position.joined_source_id;
+  assert.ok(!keys().includes('split-sources'), 'splitting the last source removes the picker');
+  f.add([f.source]);
+  assert.ok(keys().includes('split-sources'), 'a newly joined source before the position refresh');
+  assert.ok(!keys().includes('split'));
+  assert.ok(f.feed.menuItems(f.messages.get('source'), { phone }).first.some(item => item.key === 'split'));
+  assert.deepEqual(f.reads, [], 'opening the menu does not search topic history');
+});
+
 for (const state of ['unloaded', 'folded', 'only-new', 'archive', 'older-page']) test('1268 real feed menu splits source in ' + state + ' state and preserves dossier facts', async () => {
   const f = fixture({ state }); const before = structuredClone(f.source);
   await f.start('reply', state === 'only-new'); await f.select(); await f.feed.chain;

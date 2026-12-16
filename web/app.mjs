@@ -7665,7 +7665,7 @@ function railDossierMenu(item, anchor, choose, notice) {
     position: true, below: position.below, asideDone: position.aside_done, trashed: position.trashed, found: true, reader: false,
     keepOnArchive: item.topic_id === topic?.id && Boolean(views?.dossierPaging && position.starred?.length),
     phone: Boolean(window.matchMedia?.('(max-width: 760px)').matches), open: false,
-    joined: Boolean(acts.joined), placed: position.placed != null, undo: true,
+    joined: Boolean(acts.joined), splitSources: position.joined_source_id, placed: position.placed != null, undo: true,
     foldable: true, openable: true,
   } } })];
 }
