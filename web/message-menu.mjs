@@ -558,10 +558,12 @@ export class MessageMenu {
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no, update } = this.buttons;
     const choice = this.updateChoice?.(item, card);
-    const keepChoice = this.host.contains(card) && this.keepChoice?.(item);
+    const keepChoice = this.keepChoice && this.host.contains(card) && this.keepChoice(item);
     const keep = Boolean(keepChoice);
-    this.buttons.keep.setAttribute('aria-label', keepChoice?.putAway ? PUT_AWAY : CLOSE_IN_DOCK);
-    this.buttons.keep.removeAttribute('title');
+    if (keepChoice) {
+      this.buttons.keep.setAttribute('aria-label', keepChoice.putAway ? PUT_AWAY : CLOSE_IN_DOCK);
+      this.buttons.keep.removeAttribute('title');
+    }
     const canUpdate = Boolean(choice);
     if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep) {
       this.barActions = { update: canUpdate, keep };

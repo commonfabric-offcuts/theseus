@@ -1,4 +1,5 @@
 import {glyph} from './glyphs.mjs';
+import { COVER_REQUEST_KEY } from './stack-menu-items.mjs';
 
 const keyOf=item=>item.key??item.label;
 const pressed=new Set(['Unstar','Mark read','Bring back']);
@@ -36,7 +37,7 @@ function dossierPaletteParts(items) {
   return {
     leading: pick(['reply']),
     retract: byKey.get('retract-opening'),
-    marks: pick(['star', 'Mark unread', 'Mark read', 'cover-refresh', 'Edit', 'Copy Link', 'Copy text']),
+    marks: pick(['star', 'Mark unread', 'Mark read', COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
     rows: groupRows(pick(['floating-window', 'open-tab', 'open-window', 'keep-dossier', 'mark-done', 'aside',
       'trash', 'File to wiki…', 'Tags…', ...quote.choices.keys(), ...move.choices.keys(), 'split-sources']), [open, quote, move]),
     keys: items.filter(item => keyItems.has(keyOf(item))),

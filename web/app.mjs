@@ -32,7 +32,7 @@ import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 import { panes } from './panes.mjs';
-import { ARCHIVE_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
@@ -5133,7 +5133,16 @@ function openCenterDossierMenu(item, anchor, first = [], at = null) {
   const copy = menu?.copyChoice?.(item, { say: anchor, cover });
   const target = new URL(routeHref({ ...topicTarget(item.topic_id, item.id), land: 'dossier' }), location.href);
   const choices = items.flatMap(choice => {
-    if (choice.key === 'cover-refresh' && refresh) return [];
+    if (choice.key === COVER_REQUEST_KEY) {
+      if (refresh) return [];
+      if (choice.state) {
+        return [{ ...choice, awaiting: choice.state().busy, act: async () => {
+          await choice.act();
+          const { error } = choice.state();
+          if (error) status(Error(error));
+        } }];
+      }
+    }
     if (choice.key === 'keep-dossier') return [];
     if (choice.key === 'aside') return [{ ...choice, keys: choice.glyph === 'archive' ? ARCHIVE_KEYS : '' }];
     if (choice.key === 'File to wiki…') return [{ ...choice, glyph: 'knowledge', keys: '⌥K' }];
@@ -5148,7 +5157,7 @@ function openCenterDossierMenu(item, anchor, first = [], at = null) {
   }
   if (refresh) {
     const { pending, busy } = refresh.state();
-    choices.push({ ...refresh, key: 'cover-refresh', awaiting: pending || busy });
+    choices.push({ ...refresh, key: COVER_REQUEST_KEY, awaiting: pending || busy });
   }
   if (copy) choices.push(copy);
   if (!topicUnavailable && !outcomeReached && !topic?.archived && !choices.some(choice => choice.key === 'reply')) {

@@ -4,6 +4,7 @@ export const STARRED_FOLD_REASON = 'Starred messages stay in view; unstar it to 
 export const CLOSE_IN_DOCK = 'Close · it stays in the Dock';
 export const PUT_AWAY = 'Put away';
 export const ARCHIVE_KEYS = '⌥⌘→';
+export const COVER_REQUEST_KEY = 'cover-refresh';
 export function dossierArchiveLabel(below, keepOnArchive) {
   return below ? 'Bring back' : keepOnArchive ? CLOSE_IN_DOCK : 'Archive';
 }
@@ -16,7 +17,7 @@ export function dossierReplyMenuItem(act) {
 export function stackMenuItems(s, act) {
   const choice = (key, label, glyph, args = [], extra = {}) => ({ key, label, glyph, ...extra, act: () => act(key, ...args) });
   const items = [choice('star', s.starred ? 'Unstar' : 'Star for me', s.starred ? 'starred' : 'star', [!s.starred])];
-  if (s.cover) items.push({ ...s.cover, key: 'cover-refresh' });
+  if (s.cover) items.push({ ...s.cover, key: COVER_REQUEST_KEY });
   if (s.head) items.push(choice('rename', 'Rename', 'pencil'));
   if (s.keepDossier) items.push(choice('keep-dossier', 'Close', 'close', [], { keys: s.dockShortcuts ? '⌘→' : '', showLabel: s.phone }));
   const closes = !s.below && Boolean(s.keepOnArchive) && !s.keepDossier;
