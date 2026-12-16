@@ -12,7 +12,7 @@ export const same = (a, b) => {
 };
 const pair = a => a && typeof a.authority_id === 'string' && a.authority_id && typeof a.authority_epoch === 'string' && a.authority_epoch
   ? { authority_id: a.authority_id, authority_epoch: a.authority_epoch } : null;
-const fields = ['body', 'attachments', 'quotes', 'addressees', 'intent', 'whisper', 'reply_to', 'exchange_id', 'caret', 'wiki_subject', 'mention_exclusions'];
+const fields = ['body', 'attachments', 'quotes', 'addressees', 'intent', 'whisper', 'reply_to', 'exchange_id', 'caret', 'wiki_subject', 'mention_exclusions', 'pencil_destination'];
 const recognizedDraft = (draft, note = false) => {
   const allowed = note ? ['body', 'caret', 'attachments', 'quotes', 'addressees'] : [...fields, 'generation', 'reply_through'];
   return draft && Object.keys(draft).every(key => [...allowed, 'id', 'revision', 'source_ref'].includes(key)) &&
@@ -20,6 +20,9 @@ const recognizedDraft = (draft, note = false) => {
     (!Object.hasOwn(draft, 'intent') || [null, 'ask', 'tell', 'reply_default'].includes(draft.intent)) &&
     (draft.mention_exclusions == null ||
       Array.isArray(draft.mention_exclusions) && draft.mention_exclusions.every(name => typeof name === 'string')) &&
+    (!Object.hasOwn(draft, 'pencil_destination') || (['topic', 'outcome'].includes(draft.pencil_destination?.kind) &&
+      Object.keys(draft.pencil_destination).length === 5 &&
+      ['topicId', 'workspaceId', 'outcome', 'topic'].every(name => typeof draft.pencil_destination[name] === 'string'))) &&
     (!Object.hasOwn(draft, 'whisper') || [null, true, false].includes(draft.whisper)) &&
     ['attachments', 'quotes', 'addressees'].every(key => !Object.hasOwn(draft, key) ||
       Array.isArray(draft[key]) && (!note || draft[key].length === 0));

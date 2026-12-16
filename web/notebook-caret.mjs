@@ -12,7 +12,7 @@ export function caretRevealBy(caret, area, top, maximum) {
 // A textarea exposes its selection offsets but no caret rectangle. Lay out
 // the same text/font/width in an inert, hidden projection. The native producer
 // independently checks the result against actual painted textarea carets.
-export function caretRect(field) {
+export function caretRect(field, width) {
   const doc = field.ownerDocument, view = doc.defaultView, style = view.getComputedStyle(field);
   const mirror = doc.createElement('div'), suffix = doc.createElement('span');
   mirror.setAttribute('aria-hidden', 'true'); mirror.inert = true;
@@ -22,7 +22,7 @@ export function caretRect(field) {
     'textAlign', 'direction', 'wordBreak', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
     'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'boxSizing'])
     mirror.style[property] = style[property];
-  const fieldRect = field.getBoundingClientRect(); mirror.style.width = `${fieldRect.width}px`;
+  const fieldRect = field.getBoundingClientRect(); mirror.style.width = `${width ?? fieldRect.width}px`;
   const at = field.selectionDirection === 'backward' ? field.selectionStart : field.selectionEnd;
   mirror.append(doc.createTextNode(field.value.slice(0, at)));
   suffix.textContent = field.value.slice(at) || '\u200b'; mirror.append(suffix); doc.body.append(mirror);

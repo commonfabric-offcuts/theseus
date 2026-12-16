@@ -9,7 +9,7 @@ const visibleDossier = item => item.sourceRef?.kind === 'topic' && Number.isSafe
 // The Wiki subject belongs to its original topic draft.
 const NO_WRITING = { mention_exclusions: null, body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null, caret: { start: 0, end: 0 } };
 export const WRITING_FIELDS = Object.freeze(Object.keys(NO_WRITING));
-const DRAFT_FIELDS = [...WRITING_FIELDS, 'wiki_subject'];
+const DRAFT_FIELDS = [...WRITING_FIELDS, 'wiki_subject', 'pencil_destination'];
 export const noWriting = () => copy(NO_WRITING);
 
 // Keep the chosen way to send in the two fields Core reads from a draft.
@@ -27,7 +27,7 @@ export const written = draft => Boolean(draft.body.trim() || draft.attachments.l
 // Whether a reply or note holds anything the person wrote or chose. Core keeps
 // the same rule: only writing holds on to the Notebook revision it is about.
 export const holdsWriting = draft => Boolean(draft && (draft.body || draft.attachments?.length || draft.quotes?.length ||
-  draft.addressees?.length || draft.wiki_subject || ['reply_to', 'exchange_id', 'opening'].some(name => draft[name] != null)));
+  draft.addressees?.length || draft.wiki_subject || draft.pencil_destination || ['reply_to', 'exchange_id', 'opening'].some(name => draft[name] != null)));
 // Names a reply took from its offer go back to being offered when nothing else
 // is written (Editor.offerAddressees).
 const reoffer = (draft, offered) => {
@@ -181,7 +181,8 @@ export class Editor {
     if (editsReply) this.startReplyWriting();
     // Only writing fields may be changed by user input, never its identity.
     for (const field of DRAFT_FIELDS) {
-      if (Object.hasOwn(patch, field)) this.draft[field] = copy(patch[field]);
+      if (field === 'pencil_destination' && patch[field] === null) delete this.draft[field];
+      else if (Object.hasOwn(patch, field)) this.draft[field] = copy(patch[field]);
     }
     if (offered.length && holdsWriting(this.draft)) {
       this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];

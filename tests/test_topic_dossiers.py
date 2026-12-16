@@ -157,6 +157,9 @@ class TopicDossiersCase(StackCase):
             self.assertEqual(self.counts()["unread_by_author"], {})
             self.assertEqual([row["root_id"] for row in listing["items"]][:2], [latest, kept])
             self.assertEqual(classified.call_count, first_scan, "both views reuse the same reader checkpoint")
+            notices = self.store.view("owner", "topic_open_dossiers", dict(args, include_notices=True, limit=1))
+            self.assertEqual((notices["notice_count"], notices["notice_unread"]), (1, 0))
+            self.assertEqual(classified.call_count, first_scan, "the notice summary reuses the warm visible roots")
 
             self.committed(self.join(latest, opening["dossiers"][-1]["root_id"]))
             joined = self.store.view("owner", "topic_opening", args)["feed"]
@@ -356,6 +359,34 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(denied["counts"], placement_counts(self.store.view("agent-b", "topic_dossier_counts", args)["counts"]))
         visible = self.store.view("agent-a", "topic_open_dossiers", args)
         self.assertIn(hidden, [row["root_id"] for row in visible["items"]])
+
+    def test_open_list_notices_use_visible_membership_and_public_agent_openings(self):
+        lone = self.post("A notice")
+        self.post("An ordinary opening", actor="owner")
+        self.post("A question", addressees=["owner"], intent="ask")
+        self.post("A private post", actor="owner", addressees=["agent-a"], whisper=True)
+        hidden_reply = self.post("Notice with a whisper")
+        self.participation("agent-b", True)
+        self.post("Private reply", actor="owner", addressees=["agent-b"], reply_to=hidden_reply, whisper=True)
+        replied = self.post("Notice with a reply")
+        self.post("Public reply", actor="owner", reply_to=replied)
+        joined_into = self.post("Notice with an older joined post")
+        self.committed(self.act("stack.join", lone, {"into": joined_into}))
+        plain = self.post("A newer notice")
+        foreground = self.post("A newer ordinary opening", actor="owner")
+        args = {"topic_id": "t1"}
+        for reader, expected in (("owner", {plain}), ("agent-a", {hidden_reply, plain})):
+            ordinary = self.store.view(reader, "topic_open_dossiers", args)["items"]
+            self.assertFalse(any("notice" in item for item in ordinary))
+            notices = self.store.view(reader, "topic_open_dossiers", dict(args, include_notices=True))["items"]
+            self.assertEqual({row["root_id"] for row in notices if row.get("notice")}, expected)
+            for row in notices:
+                if row["root_id"] in expected:
+                    self.assertEqual(row["notice"], {"seq": row["placement"]["observed_through"], "aside_revision": 0})
+            front = self.store.view(reader, "topic_open_dossiers", dict(args, include_notices=True, limit=1))
+            self.assertEqual([row["root_id"] for row in front["items"]], [foreground])
+            self.assertEqual(front["notice_count"], len(expected))
+            self.assertEqual(front["notice_unread"], sum(row["unread"] for row in notices if "notice" in row))
 
     def test_open_list_displays_kinds_without_replacing_legacy_birth_words(self):
         recorded = {}
