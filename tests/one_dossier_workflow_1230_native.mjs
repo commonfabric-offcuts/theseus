@@ -323,8 +323,8 @@ try {
     results.push({ key, nextMs, centerPaintMs, cleared: cleared.result.cleared_new, longDossier: rich });
     await context.close();
   }
-  await writeFile(join(out, 'report.json'), JSON.stringify({ engine, browser: browser.version(), results }, null, 2));
 } finally {
+  await writeFile(join(out, 'report.json'), JSON.stringify({ engine, browser: browser?.version(), results }, null, 2));
   await browser?.close();
   fixture.stdin.end();
   await exit;

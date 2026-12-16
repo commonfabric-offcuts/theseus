@@ -78,7 +78,12 @@ existing Archive action. The page remembers passed-over questions across
 topic switches until reload. It looks for the next open question first and
 then New, across the full Dock. The caught-up page offers newly arrived
 dossiers for the reader to open. Reply uses the active dossier’s saved reply
-editor, and Dossier uses the regular topic draft.
+editor, and Dossier uses the regular topic draft. The one-dossier Dock reads
+each page with `one_dossier: true` to get the number of open questions, the
+sequence of the newest unread member, and the signed-in reader’s saved reply
+indicator for this topic. Those extra fields let the Dock show a pencil
+before the dossier is loaded and let the queue ignore New marks already
+cleared by putting it away.
 
 The exact unmodified LIVE94 public Build is frozen in
 `tests/fixtures/item_731_original_web.{json,tar.gz}`. Native comparisons run it
