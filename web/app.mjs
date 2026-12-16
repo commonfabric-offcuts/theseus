@@ -10712,7 +10712,7 @@ async function initialize() {
       writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
-      currentChanged: root => forYouWindow?.setCurrent(root), chooseView: chooseDossierView,
+      currentChanged: syncForYouDossier, chooseView: chooseDossierView,
       openNotices: openDockNotices,
       rowsChanged: () => { syncDockNotices(); singleDossier?.notify(); },
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
@@ -13362,6 +13362,7 @@ function closeTopicKnowledge(force = false) {
   }
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
+  syncForYouDossier();
   desktopTopicBar?.select('feed');
   if (!force) panes.things?.shown();
   return true;
@@ -13452,6 +13453,7 @@ function showTopicKnowledge(restoreScroll = false) {
   host.replaceChildren(status);
   host.hidden = false;
   document.body.dataset.topicKnowledge = '';
+  syncForYouDossier();
   desktopTopicBar?.select('knowledge');
   window.scrollTo({ top: 0, behavior: 'instant' });
   const topicId = topic.id, access = listAccessEpoch, landing = landingSerial;
@@ -13530,6 +13532,7 @@ function closeTopicAgents(restore = true, force = false) {
   showing.host.hidden = true;
   delete document.body.dataset.topicAgents;
   delete document.body.dataset.agentDay;
+  syncForYouDossier();
   if (!force && showing.returnToTeam && topic?.id) shell.rename({ kind: 'topic', id: topic.id }, location.hash);
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
@@ -13960,6 +13963,7 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   host.hidden = false;
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
+  syncForYouDossier();
   desktopTopicBar?.setAgents(true);
   refreshTopicPillActions();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -14483,6 +14487,10 @@ async function openPhoneForYou(opener) {
   if (phoneTopicWaits) return desktopTopicBar.jumpToWait();
 }
 
+function syncForYouDossier(root = openDossiers?.current ?? null) {
+  forYouWindow?.setCurrent(topicKnowledgeHost || topicAgents ? null : root);
+}
+
 async function openForYouWindow({ teamWorkspace = null } = {}) {
   const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
   const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
@@ -14585,7 +14593,18 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
       changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
     reply: async (item, host, opener) => {
       if (!topic) return openWait(item, opener);
-      await openScopedCardReply(sourceOf(item), item.topic_id, item.workspace_id, host, opener, current);
+      const id = sourceOf(item);
+      if (item.topic_id === topic.id && singleDossier?.enabled && singleDossier.root === id) {
+        // The centered dossier already owns this draft. Bring its editor
+        // back into view before focusing it through CardReplies.
+        if (topicKnowledgeHost || topicAgents) desktopTopicBar?.feed();
+        if (topicKnowledgeHost || topicAgents) return;
+        if (forYouWindow.sheet?.open && !await forYouWindow.closeSheet()) return;
+        if (!current() || !singleDossier?.enabled || singleDossier.root !== id) return;
+        if (inline?.chooseKind('dossier-reply') === false) return;
+        host = $('inline-center-dossier-reply');
+      }
+      await openScopedCardReply(id, item.topic_id, item.workspace_id, host, opener, current);
     },
     keepReply: async item => !cardReplies?.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
     popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {
@@ -14693,7 +14712,7 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   stopForYouActivation?.();
   stopForYouActivation = null;
   if (topic) forYouWindow.setTopic(topic.id, topicDisplayTitle(topic), phoneTopicWaits, topicAnswerCount);
-  forYouWindow.setCurrent(openDossiers?.current);
+  syncForYouDossier();
   if (!team) forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
   return forYouWindow;
