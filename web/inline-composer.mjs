@@ -124,11 +124,12 @@ export class InlineComposer {
       this.searchInput = new PencilInput(this, { field: this.search.input });
     }
     if (!cardReply && callbacks.conversation) {
-      this.kinds.push('conversation');
+      const showTab = callbacks.conversation.showTab !== false;
+      if (showTab) this.kinds.push('conversation');
       this.conversation = new PencilConversation({ ...callbacks.conversation, changed: () => {
         if (!this.disposed) this.paintStatus();
       } });
-      this.$('kind-conversation').hidden = false;
+      this.$('kind-conversation').hidden = !showTab;
       this.$('conversation-new').addEventListener('click', () => {
         const result = this.conversation.result;
         if (result?.target) {
@@ -1016,7 +1017,7 @@ export class InlineComposer {
     this.bar.writes(this.cardReply ? this.editor.key : p.topic.id);
     this.clearAgentSendReceipt?.();
     this.field.disabled = false; showLine(this.$('notice'), '');
-    this.$('destination').textContent = `To ${p.topic.title}`;
+    this.$('destination').textContent = `To ${p.topic.outcome_title ?? p.topic.title}`;
     if (keepOpen && (this.mode === 'conversation' || this.selectedPost())) this.recoverConversationWriting();
     if (keepOpen && this.selectedPost()) this.checkSelectedPost();
     this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();

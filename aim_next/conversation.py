@@ -247,6 +247,12 @@ def _reply_words_preview(whole, cut, basis):
     return {"tail": body[visible:], "partial": len(body) < len(words)}
 
 
+def _topic_display_title(db, topic):
+    if topic["kind"] == "conversation":
+        return db.execute("SELECT title FROM workspaces WHERE id=?", (topic["workspace_id"],)).fetchone()[0]
+    return topic["title"]
+
+
 class Conversation:
     def _topic(self, db, actor, topic_id, manage=False):
         _identifier(topic_id, "topic_id")
@@ -1248,7 +1254,7 @@ class Conversation:
 
     def _view_reply_destination(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
-        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": topic["title"],
+        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": _topic_display_title(db, topic),
                 "archived": bool(topic["archived"])}}
 
     def _view_topic(self, db, actor, args):
@@ -1290,6 +1296,8 @@ class Conversation:
         if retired_revision is not None:
             topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
+        if topic["kind"] == "conversation":
+            topic["outcome_title"] = _topic_display_title(db, topic)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
         target = None if self._outside_access is not None else self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
@@ -1322,10 +1330,7 @@ class Conversation:
 
     def _view_topic_opening(self, db, actor, args):
         header = self._view_topic(db, actor, args)
-        topic = header["topic"]
-        if topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "Opening snapshots require a canonical topic")
-        topic_id = topic["id"]
+        topic_id = header["topic"]["id"]
         answer = {
             "instance_id": self.instance_id,
             "topic_id": topic_id,
@@ -1437,17 +1442,14 @@ class Conversation:
         before = cursor_key(args.get("cursor"))
         notice_summary = [] if before is None and args.get("include_notices") and not args.get("one_dossier") else None
         context = {}
-        if tag is not None and topic["kind"] == "conversation":
-            roots, counts = [], {"open": 0, "archived": 0}
-        else:
-            roots, counts, _ = page_roots(db, actor, topic, limit, before,
-                                         include_kept=True, context=context, tag=tag, binding=self.binding,
-                                         collect_open=notice_summary)
-        stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots and topic["kind"] == "topic" else None
-        question_counts = {} if args.get("one_dossier") and topic["kind"] == "topic" else None
+        roots, counts, _ = page_roots(db, actor, topic, limit, before,
+                                     include_kept=True, context=context, tag=tag, binding=self.binding,
+                                     collect_open=notice_summary)
+        stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
+        question_counts = {} if args.get("one_dossier") else None
         waits = self._dossier_wait_kinds(db, actor, topic["id"], question_counts) if roots else {}
         items = open_list_items(db, actor, topic, roots[:limit], waits,
-                                include_placement=topic["kind"] == "topic", include_notices=args.get("include_notices", False),
+                                include_placement=True, include_notices=args.get("include_notices", False),
                                 newest_unread=question_counts is not None, stars=stars)
         if question_counts is not None:
             visible = [item for item in items if "placement" in item]
@@ -1689,7 +1691,7 @@ class Conversation:
                 if item["id"] in extras:
                     item["dossier_layout_extra"] = True
             dossier_exchanges.add_feed_fields(self, db, actor, topic, items, dossier_layouts)
-        elif (dossier_preview_ids is None and topic["kind"] == "topic" and dossier is None and
+        elif (dossier_preview_ids is None and dossier is None and
               (not backwards or args.get("message_ids") is not None) and self._actor_kind(db, actor) == "human"):
             dossier_exchanges.add_feed_fields(self, db, actor, topic, items)
         from .edit_placement import edit_placement_fields
@@ -1701,7 +1703,8 @@ class Conversation:
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
-            answer.update(topic_id=topic["id"], topic_title=topic["title"], newest_seq=_seen_seq(db, actor, topic["id"]))
+            answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, topic),
+                          newest_seq=_seen_seq(db, actor, topic["id"]))
         # The early body bound cannot account for reaction, removal, reading,
         # private-writing and act fields added afterward. Bound the final plain
         # envelope too, dropping only the far end of this traversal. Markers
