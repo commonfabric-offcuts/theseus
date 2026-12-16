@@ -1,4 +1,5 @@
 import {glyph} from './glyphs.mjs';
+import { COVER_REQUEST_KEY } from './stack-menu-items.mjs';
 
 const keyOf=item=>item.key??item.label;
 const pressed=new Set(['Unstar','Mark read','Bring back']);
@@ -13,6 +14,42 @@ const quote = { label: 'Quote in', glyph: 'topic', choices: new Map([
 const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
   ['Move dossier to a new topic', 'New topic…'], ['Move to topic…', 'Another…'],
 ]) };
+
+const open = { label: 'Open in', glyph: 'layout', choices: new Map([
+  ['floating-window', '⧉'], ['open-tab', 'Tab'], ['open-window', 'Window'],
+]) };
+
+function groupRows(rows, families) {
+  const groups = new Set();
+  return rows.flatMap(item => {
+    const group = families.find(each => each.choices.has(keyOf(item)));
+    if (!group) return [item];
+    if (groups.has(group)) return [];
+    groups.add(group);
+    const entries = [...group.choices.keys()].flatMap(choice => rows.filter(row => keyOf(row) === choice));
+    return [{ group, entries }];
+  });
+}
+
+function dossierPaletteParts(items, showRename) {
+  const byKey = new Map(items.map(item => [keyOf(item), item]));
+  const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
+  return {
+    leading: pick(['reply']),
+    retract: byKey.get('retract-opening'),
+    marks: pick(['star', 'Mark unread', 'Mark read', COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
+    sections: [
+      groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
+      pick(['keep-dossier', 'mark-done', 'aside', 'trash']),
+      groupRows(pick(['File to wiki…', 'Tags…', ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+        ...(showRename ? ['rename'] : [])]), [quote, move]),
+      [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
+    ],
+    keys: items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
+    link: null,
+    danger: [],
+  };
+}
 
 // Classification changes presentation only; exact offered items/acts stay owned
 // by their source. In particular two start buttons never share an action.
@@ -32,23 +69,13 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
   }
   const rank=item=>{const n=rowOrder.indexOf(keyOf(item));return n<0?rowOrder.length:n;};
   rows.sort((a,b)=>rank(a)-rank(b));
-  const groups = new Map();
-  const groupedRows = rows.flatMap(item => {
-    const key = keyOf(item);
-    const group = [quote, move].find(group => group.choices.has(key));
-    if (!group) return [item];
-    if (groups.has(group)) return [];
-    const entries = [...group.choices.keys()].flatMap(choice => rows.filter(row => keyOf(row) === choice));
-    groups.set(group, entries);
-    return [{ group, entries }];
-  });
   return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,
     leading:reply?[reply,...leading]:leading,
-    rows: groupedRows};
+    rows: groupRows(rows, [quote, move])};
 }
 
-export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename}) {
-  const parts=messagePaletteParts(items,{showRename}),element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
+export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false}) {
+  const parts=dossier?dossierPaletteParts(items,showRename):messagePaletteParts(items,{showRename}),element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
     button.dataset.menuLabel=item.label;button.dataset.menuKeys=item.keys??'';
@@ -59,9 +86,16 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
   const marksRow=element('div','palette-marks'),markButtons=parts.marks.map(item=>{
     const button=buttonFor(item),on=pressed.has(item.label),name=item.label+(item.keys?' '+item.keys:'');
-    button.classList.add('palette-icon');button.setAttribute('role','menuitemcheckbox');
-    button.setAttribute('aria-pressed',String(on));button.setAttribute('aria-checked',String(on));
-    button.setAttribute('aria-label',name);button.replaceChildren(glyphFor(item));return button;
+    button.classList.add('palette-icon');
+    if (!dossier || ['star', 'Mark read', 'Mark unread'].includes(keyOf(item))) {
+      button.setAttribute('role','menuitemcheckbox');
+      button.setAttribute('aria-pressed',String(on));button.setAttribute('aria-checked',String(on));
+    }
+    if (keyOf(item) === 'Copy Link') {
+      button.classList.add('palette-link');
+      button.setAttribute('aria-label', 'Copy link');
+    } else button.setAttribute('aria-label',name);
+    button.replaceChildren(glyphFor(item));return button;
   });
   marksRow.append(...markButtons);const linkButtons=[];
   if(parts.link){
@@ -70,8 +104,15 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     marksRow.append(button);linkButtons.push(button);
   }
   const rowButtons=[],rows=element('div','palette-rows');
-  for(const entry of parts.rows) {
-    if(entry.group) {
+  for (const section of parts.sections ?? [parts.rows]) {
+    if (!section.length) continue;
+    if (dossier && (rows.children.length || marksRow.children.length)) rows.append(separator());
+    for (const entry of section) {
+      if (!entry.group) {
+        const button = buttonFor(entry);
+        rows.append(button);rowButtons.push(button);
+        continue;
+      }
       const pair=element('div','palette-pair'),words=element('span','palette-pair-words'),choices=element('span','palette-seg');
       const { group, entries } = entry;
       pair.setAttribute('role','group');pair.setAttribute('aria-label',group.label);words.textContent=group.label;
@@ -79,11 +120,11 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       for (const item of entries) {
         const button = buttonFor(item), label = group.choices.get(keyOf(item));
         button.replaceChildren(label);
-        button.setAttribute('aria-label', label);
+        button.setAttribute('aria-label', keyOf(item) === 'floating-window' ? item.label : label);
         choices.append(button);rowButtons.push(button);
       }
       pair.append(words,choices);rows.append(pair);
-    } else {const button=buttonFor(entry);rows.append(button);rowButtons.push(button);}
+    }
   }
   const dangerButtons=parts.danger.map(item=>{const button=buttonFor(item);button.classList.add('palette-danger');return button;});
   const foot=element('div','palette-keys'),keyButtons=[];
@@ -100,13 +141,21 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     foot.append(span);
   }
   root.classList.add('menu-palette');
+  root.classList.toggle('dossier-palette', dossier);
   const leadingButtons=parts.leading.map(buttonFor);
+  if (parts.retract) {
+    const retract = buttonFor(parts.retract);
+    retract.classList.add('palette-icon', 'palette-danger', 'palette-retract');
+    retract.replaceChildren(glyphFor(parts.retract));
+    leadingButtons.push(retract);
+  }
   if(leadingButtons.length){
-    const overflow=element('div','palette-rows');overflow.append(...leadingButtons);
+    const overflow=element('div',dossier?'palette-reply-row':'palette-rows');
+    overflow.append(...leadingButtons);
     root.append(overflow,separator());
   }
   if(markButtons.length||linkButtons.length)root.append(marksRow);
-  if(rowButtons.length){if(root.children.length)root.append(separator());root.append(rows);}
+  if(rowButtons.length){if(root.children.length && !dossier)root.append(separator());root.append(rows);}
   if(dangerButtons.length){if(root.children.length)root.append(separator());root.append(...dangerButtons);}
   if(keyButtons.length){if(root.children.length)root.append(separator());root.append(foot);}
   const buttons=[...leadingButtons,...markButtons,...linkButtons,...rowButtons,...dangerButtons,...keyButtons];

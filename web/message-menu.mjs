@@ -28,7 +28,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
+import { archiveDossierKey, fileDossierKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
@@ -43,6 +43,7 @@ import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
 import { glyph } from './glyphs.mjs';
 import {renderMessagePalette} from './message-palette.mjs';
+import { ARCHIVE_KEYS, CLOSE_IN_DOCK, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
@@ -416,7 +417,7 @@ export class MessageMenu {
       reply: make('reply', '', 'Reply'),
       update: make('update', '', 'Ask for update'),
       more: make('more', '⋯', 'More for this message'),
-      keep: make('keep', '', 'Close dossier · it stays in the Dock'),
+      keep: make('keep', '', CLOSE_IN_DOCK),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
     showGlyph(this.buttons.keep, 'close', doc);
@@ -454,16 +455,18 @@ export class MessageMenu {
     const section = entry?.parentElement;
     return section?.dataset?.unframed === 'true' ? section.querySelector(':scope > .stack-tools') : null;
   }
-  tagTarget(event) {
-    if (event.code !== 'KeyT' || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+  dossierControlTarget(event, code) {
+    if (event.code !== code || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.repeat || open) return null;
     const at = this.doc.activeElement;
     if (writing(at) || writing(event.target) || at?.isContentEditable ||
         this.doc.querySelector('dialog[open]:not([data-card-reply])') || this.host.closest('[inert]')) return null;
     if (!pageItself(at, this.doc) && !this.host.contains(at) && !this.ownsControls(at)) return null;
-    const selected = visibleFeedSelection(this.doc, this.host, shownSelected);
-    if (!selected) return null;
-    const { entry } = selected;
+    const dossier = at?.closest('.stack-frame-head, .stack-toggle, .stack-tools, .dossier-cover')?.closest('.reply-stack');
+    const entry = dossier && !dossier.closest('[inert]') && dossier.getClientRects().length
+      ? dossier.querySelector(':scope > [data-id]')
+      : visibleFeedSelection(this.doc, this.host, shownSelected)?.entry;
+    if (!entry) return null;
     const foldLine = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : null;
     const trigger = this.moreFor(entry);
     const card = cardIn(entry);
@@ -557,7 +560,12 @@ export class MessageMenu {
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no, update } = this.buttons;
     const choice = this.updateChoice?.(item, card);
-    const keep = Boolean(this.keepChoice && this.host.contains(card) && this.keepChoice(item));
+    const keepChoice = this.keepChoice && this.host.contains(card) && this.keepChoice(item);
+    const keep = Boolean(keepChoice);
+    if (keepChoice) {
+      this.buttons.keep.setAttribute('aria-label', keepChoice.putAway ? PUT_AWAY : CLOSE_IN_DOCK);
+      this.buttons.keep.removeAttribute('title');
+    }
     const canUpdate = Boolean(choice);
     if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep) {
       this.barActions = { update: canUpdate, keep };
@@ -825,7 +833,7 @@ export class MessageMenu {
     const item = entry && this.item(entry.dataset.id);
     if (!item) return;
     const card = cardIn(entry);
-    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.();
+    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.act();
     if (name === 'edit') {
       const choice = this.editChoice?.(item, card);
       if (!choice) { this.paintBar(); return; }
@@ -1157,7 +1165,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     bindAction(button, item);
     return button;
   };
-  const palette = label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton,
+  const dossier = label === 'This dossier';
+  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier,
     glyphFor: item => glyphs[items.indexOf(item)], showRename: Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
@@ -1195,6 +1204,15 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     .map(focusTarget).find(Boolean);
   const keys = event => {
     event.stopPropagation();
+    if (dossier && (archiveDossierKey(event) || fileDossierKey(event))) {
+      const key = archiveDossierKey(event) ? ARCHIVE_KEYS : FILE_TO_WIKI_KEYS;
+      const choice = buttons.find(button => button.dataset.menuKeys === key);
+      if (choice) {
+        event.preventDefault();
+        if (!event.repeat) choice.click();
+      }
+      return;
+    }
     if (foot && (event.key === ' ' || event.key === 'Enter')) {
       // Native button activation can span confirmation. Keep the key held
       // while muted from activating on repeat or on release.
@@ -1242,7 +1260,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   root.addEventListener('keydown', keys);
   root.addEventListener('click', event => event.stopPropagation());
   doc.addEventListener('scroll', scrolled, true);
-  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons[items.indexOf(select)], settle(confirmed, words = '') {
+  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));
