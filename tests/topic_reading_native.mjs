@@ -617,7 +617,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await shot(p, 'reading-' + name.replaceAll(' ', '-') + '-note');
       const b = await p.evaluate(`(()=>{const n=document.querySelector(${JSON.stringify(corner)}),b=n.getBoundingClientRect();return {w:b.width,h:b.height,name:n.getAttribute('aria-label'),title:n.title}})()`);
       assert.ok(b.w>=44-layoutTolerancePx&&b.h>=44-layoutTolerancePx, 'layoutTolerancePx=1: note corner is a 44px target');
-      assert.equal(b.name, 'Open your private note'); assert.equal(b.title,b.name);
+      assert.equal(b.name, 'Open your private note'); assert.equal(b.title, '');
       await closeReader(p, size==='laptop'?'laptop':'phone');
       // Close returns to the corner; a native Tab/Shift-Tab returns there too.
       await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(corner)})`), 'focus returns to note corner');
@@ -1806,7 +1806,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       shown:b.width>0&&b.height>0&&w.getClientRects().length>0,inside:b.left>=k.left&&b.right<=k.right&&b.top>=k.top&&b.bottom<=k.bottom,
       running:[...w.children].filter(d=>getComputedStyle(d).animationName==='item-waiting').length,
       ink:[...w.children].every(d=>getComputedStyle(d).backgroundColor===ink)}})(document.querySelector(${JSON.stringify(card(id))}))`);
-  const showing = d => d !== null && d.count === 3 && d.role === 'img' && d.label === WAITING && d.title === WAITING && d.shown && d.inside && d.ink;
+  const showing = d => d !== null && d.count === 3 && d.role === 'img' && d.label === WAITING && d.title === '' && d.shown && d.inside && d.ink;
   // What Core says of each of the person's messages in a topic: whether it waits for a reply, by its words.
   const waits = async topic => Object.fromEntries((await view('topic_messages', { topic_id: topic, direction: 'before', limit: 50 })).items
     .filter(item => item.author_id === facts.actor).map(item => [item.body, item.awaiting_reply]));
@@ -2258,7 +2258,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await control({ method: 'agent_thumb', operation_id: name + '-ux', sender: 'aim-ux', message_id: ids.elsewhere });
       await fromAbout();
       assert.ok(await readerCounts(p, 1, ['aim-ux']), `${device}: the Reader shows 👍 1 and aim-ux: ${JSON.stringify(await readerSays(p))}`);
-      assert.deepEqual(await thumb(), { text: '👍', title: 'Thumbs-up: read and understood', label: 'Thumbs-up: read and understood' }, `${device}: the composer's 👍 stays the reader's own`);
+      assert.deepEqual(await thumb(), { text: '👍', title: '', label: 'Thumbs-up: read and understood' }, `${device}: the composer's 👍 stays the reader's own`);
       await shot(p, name);
       await closeReader(p, device);
       assert.deepEqual(p.errors, []); await p.close();
@@ -2272,19 +2272,19 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         ['theirs', { sender: 'aim-core', join: true, body: 'A message with another person’s thumbs-up.' }]]);
       await control({ method: 'agent_thumb', operation_id: topic + '-other', sender: 'aim-ux', message_id: ids.theirs });
       const p = await open(topic, device, topic, ids.theirs);
-      const button = () => p.evaluate(`(b=>({text:b.textContent,pressed:b.getAttribute('aria-pressed'),title:b.title}))(document.querySelector('#thumb-source'))`);
+      const button = () => p.evaluate(`(b=>({text:b.textContent,pressed:b.getAttribute('aria-pressed'),label:b.getAttribute('aria-label')}))(document.querySelector('#thumb-source'))`);
       const count = () => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.theirs) + ' .reaction-number')})?.textContent`);
-      const off = { text: '👍', pressed: 'false', title: 'Thumbs-up: read and understood' };
+      const off = { text: '👍', pressed: 'false', label: 'Thumbs-up: read and understood' };
       await readerByClick(p, device, ids.theirs, 'A message with another');
       assert.deepEqual(await button(), off, device + ': someone else’s reaction is not on the composer button');
       assert.equal(await count(), '1', device + ': the message retains the aggregate');
-      assert.ok(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.theirs) + ' .reaction-count')}).title.includes('aim-ux')`), device + ': the message names the other reader');
+      assert.ok(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.theirs) + ' .reaction-count')}).getAttribute('aria-label').includes('aim-ux')`), device + ': the message names the other reader');
       await press(p, device, '#thumb-source');
       await until(async () => await thumbsBy(ids.theirs, facts.actor) === 1 && await readerOn(p) === null, device + ': your thumb records once and closes the Reader');
       await until(() => foldedRow(p, ids.theirs), device + ': your thumb folds the card');
       await unfoldRow(p, device, ids.theirs);
       await readerByClick(p, device, ids.theirs, 'A message with another');
-      assert.deepEqual(await button(), { text: '👍', pressed: 'true', title: 'You said you read and understood it. Press to take it back.' }, device + ': your own state is selected without the aggregate');
+      assert.deepEqual(await button(), { text: '👍', pressed: 'true', label: 'You said you read and understood it. Press to take it back.' }, device + ': your own state is selected without the aggregate');
       assert.equal(await count(), '2', device + ': both reactions remain on the message');
       assert.ok(await readerCounts(p, 2, ['you', 'aim-ux']), device + ': and the Reader shows both: ' + JSON.stringify(await readerSays(p)));
       await press(p, device, '#thumb-source');
@@ -3587,11 +3587,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     const ids = await seed(topic, [['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'From aim-core.' }],
       ['mine', { sender: 'person', addressees: ['aim-core'], body: 'Mine, for aim-core to thumb up.' }]]);
     const p = await open('reading-live-thumb', 'laptop', topic, ids.mine);
-    const count = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(ids.mine) + ' > .message-reactions .reaction-count')});return c?{number:c.querySelector('.reaction-number').textContent,title:c.title}:null})()`);
+    const count = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(ids.mine) + ' > .message-reactions .reaction-count')});return c?{number:c.querySelector('.reaction-number').textContent,label:c.getAttribute('aria-label')}:null})()`);
     assert.equal(await count(), null, 'no count before the agent thumbs it up');
     await control({ method: 'agent_thumb', operation_id: topic + '-on', sender: 'aim-core', message_id: ids.mine });
     await until(async () => (await count())?.number === '1', 'the card counts the agent\'s thumbs-up, with no reload');
-    assert.equal((await count()).title, '👍 aim-core: read and understood', 'and names the agent');
+    assert.match((await count()).label, /^Thumbs-up: aim-core\./, 'and names the agent');
     await control({ method: 'agent_thumb', operation_id: topic + '-off', sender: 'aim-core', message_id: ids.mine, thumbed: false });
     await until(async () => await count() === null, 'taken back, the count goes');
     assert.deepEqual(p.errors, []);
