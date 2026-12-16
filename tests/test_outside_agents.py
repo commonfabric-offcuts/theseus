@@ -5,6 +5,7 @@ from http.client import HTTPConnection
 import hashlib
 import json
 from pathlib import Path
+import socket
 import threading
 import time
 from unittest.mock import patch
@@ -262,3 +263,34 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
             listener.limits = outside_http.RequestLimits()
             outcomes = [self.call(listener, key, "binding")[0] for _ in range(4)]
         self.assertEqual(outcomes, [200, 200, 200, 429])
+
+    def test_disconnected_watch_releases_its_slot_for_reconnect(self):
+        local, listener, key = self.external_fixture()
+        self.assertIsNotNone(local.live_feed)
+        ready, released = threading.Event(), threading.Event()
+        original_subscribe, original_unsubscribe = local.live_feed.subscribe, local.live_feed.unsubscribe
+
+        def subscribed():
+            descriptor = original_subscribe()
+            ready.set()
+            return descriptor
+
+        def unsubscribed(descriptor):
+            original_unsubscribe(descriptor)
+            released.set()
+
+        frame = b'{"method":"wait"}'
+        request = ("POST /api/agent HTTP/1.0\r\n"
+                   "Authorization: Bearer %s\r\nContent-Type: application/octet-stream\r\n"
+                   "Content-Length: %d\r\n\r\n" % (key, len(frame) + 4)).encode("ascii")
+        with patch.object(local.live_feed, "subscribe", side_effect=subscribed), \
+                patch.object(local.live_feed, "unsubscribe", side_effect=unsubscribed), \
+                socket.create_connection(listener.server_address, timeout=2) as client:
+            client.sendall(request + len(frame).to_bytes(4, "big") + frame)
+            self.assertTrue(ready.wait(2))
+            client.shutdown(socket.SHUT_RDWR)
+            self.assertTrue(released.wait(1), "disconnect must release the native watch promptly")
+        self.committed(self.command("message.post", {"body": "A new fixture delivery"}, {"topic_id": "t1"}))
+        status, result, _ = self.call(listener, key, "wait")
+        self.assertEqual(status, 200, result)
+        self.assertTrue(result["result"]["items"])

@@ -133,7 +133,14 @@ class OutsideHandler(BaseHTTPRequestHandler):
                 if feed.state()[1] is not None:
                     raise Refusal("OUTSIDE_WATCH_BUSY", "The change feed ended", recorded=False)
                 remaining = deadline - time.monotonic()
-                if remaining <= 0 or not select.select([descriptor], [], [], remaining)[0]:
+                if remaining <= 0:
+                    return store.view(actor, "deliveries", {})
+                readable, _, _ = select.select([descriptor, self.connection], [], [], remaining)
+                if self.connection in readable:
+                    # A wait has consumed its entire request. A socket event
+                    # means the client left or tried to send another request.
+                    raise ConnectionResetError("The watch request disconnected")
+                if descriptor not in readable:
                     return store.view(actor, "deliveries", {})
                 os.read(descriptor, 4096)
         finally:
