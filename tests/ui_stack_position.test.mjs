@@ -18,6 +18,9 @@ test('1282 removing the source named by a position refreshes only the relevant v
   assert.equal(views.learnPositions([{ message_id: 'root', stack_position: other }]), true);
   views.learnPositions([{ message_id: 'root', stack_position: p }]);
   assert.equal(views.messages.get('reply').stack_position.joined_source_id, 'second');
+  views.messages.set('previously-unloaded', { id: 'previously-unloaded' });
+  views.learnPositions([{ message_id: 'previously-unloaded', stack_position: p }]);
+  for (const item of views.messages.values()) assert.equal(item.stack_position.joined_source_id, 'second');
 });
 test('1282 unsending the newest join can lower the topic clock without losing a second source', async () => {
   const views = new TopicViews({ instanceId: 'i', topicId: 't' });

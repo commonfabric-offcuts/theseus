@@ -711,8 +711,14 @@ export class TopicViews {
   visiblePosition(known, answer) {
     const next = laterPosition(known, answer);
     if (!this.removals.has(next?.joined_source_id)) return next;
-    const keep = known?.root_id === next.root_id && !this.removals.has(known.joined_source_id);
-    return { ...next, joined_source_id: keep ? known.joined_source_id : null };
+    // A newly paged reply has no prior position of its own. Its siblings
+    // may already have learned a replacement on the same snapshot.
+    for (const item of this.messages.values()) {
+      const p = item.stack_position;
+      if (p?.root_id === next.root_id && p.at.acts === next.at.acts && p.joined_source_id &&
+          !this.removals.has(p.joined_source_id)) return { ...next, joined_source_id: p.joined_source_id };
+    }
+    return { ...next, joined_source_id: null };
   }
   // Keeps the later of each read position, for every loaded message of its
   // dossier. True when what places a dossier changed (samePlace): every act in
