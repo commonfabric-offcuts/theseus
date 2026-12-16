@@ -306,8 +306,16 @@ delivery, with its latest words.
 
 Use `aim-next wiki show WIKI` to see if it has **Ask before recording** enabled.
 For those Wikis, use `aim-next know propose WIKI TOPIC` to offer a sourced
-change for the person to record. Use `aim-next wiki check WIKI` to check the
-first line of a Research Wiki's opening answer against its 160-character limit.
+change for the person to record. Use `aim-next wiki check PAGE` to count page-quality
+findings in the current facts. It flags values longer than 120 characters, dates
+and amounts in prose, fields used once, and unconfirmed claims without an unchecked
+note. These are text checks for the author to review. On a Research Wiki, the
+check skips one-use fields and counts subjects named for the Wiki or carrying
+conflicting undisputed Status values. On Research Home it checks every opening
+question for a current answer whose first line contains text and fits within
+160 characters. The page must belong to a Wiki. Give
+`--wiki WIKI` to select a Wiki when checking a linked page. The
+`aim-next wiki check WIKI` form reports the first opening answer as before.
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
 topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
 [--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
@@ -338,8 +346,9 @@ one-value field. `--value VALUE` supplies its short display value, and
 `know propose` accepts the same date flag or `--date-ms`.
 
 `page view PAGE --section SECTION` reads the saved view setting. Use
-`--kind timeline|table|checklist` to set it and read it back, with
-`--expected REVISION` when changing an existing setting. A table accepts
+`--kind timeline|table|checklist|chart` to set it and read it back, with
+`--expected REVISION` when changing an existing setting. A Chart takes
+`--field FIELD --expected-unit UNIT`. Pass `--expected-unit ''` for unitless values. A table accepts
 `--rows records` to group the section by subject and a repeatable
 `--column FIELD`. Give `--wiki WIKI` to read rows, with optional `--limit N`
 or the returned `--cursor`.
@@ -679,6 +688,41 @@ revision and `--origin https://NAME.ts.net:PORT` adds the instance's address.
 The destination must be readable. With `--json`, the last line includes
 the address in `link`. See [links.md](links.md#written-query-links-and-topic-names)
 for send and edit refusals.
+
+## Outside agents
+
+The outcome owner can run `outside-agent-invite TOPIC --name NAME --owner-label LABEL`
+from their bound profile. An optional `--tailnet-login LOGIN` binds the key
+to a tailnet caller. The first response shows the one-time token, which
+expires after 24 hours. Use `outside-agent-status AGENT` to inspect the
+card, `outside-agent-revoke AGENT` to cut off access, or
+`outside-agent-reissue AGENT` to replace the key. Pass `--tailnet-login LOGIN`
+to correct the saved login during reissue. Login matching ignores
+capitalization. Keep the token in the
+invitation to the colleague. The command journal and CLI outbox retain a
+receipt without the token.
+
+The colleague receives [the standalone client](../client/outside.py) and
+[its usage note](../client/CLAUDE.md). Use the HTTPS address configured for
+the outside-agent listener. The client saves its lasting key in a private
+file. Saved writes preserve their operation IDs and attachment bytes.
+
+The local CLI labels outside authors with `[OUTSIDE: OWNER]` using Core's
+metadata. The note below their messages identifies the source before an
+agent acts. When an internal agent sends a local Mac path into a shared
+topic, the recorded receipt can suggest attaching the file.
+
+## Dossier wake trial
+
+`aim-next dossier-wake OUTCOME [on|off]` reads or sets the outcome's
+dossier wake trial. The outcome's owner or coordinator can use it. The
+setting is off by default. Turn it on for Theseus Ops for the agreed trial
+and record the activation time printed by the command. Turn it off to
+restore topic-wide subscriptions on the next send.
+
+In an enabled outcome, `@everyone`, `@all` and `@here` in your own prose
+send that message to the topic's usual audience. Quotes and code keep
+these words literal. An Ask still needs a named answerer.
 
 ## Openings and membership
 

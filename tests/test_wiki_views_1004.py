@@ -85,6 +85,34 @@ class WikiViewsCase(ReaderCase):
         self.rejected(self.store.view("outsider", "knowledge_task_history", history), "FORBIDDEN")
         self.rejected(self.complete(task, True, 3, actor="outsider"), "FORBIDDEN")
 
+    def test_field_add_places_the_fact_with_its_source_and_replays_once(self):
+        args = {"field": "Contact", "section": "Crew", "subject": "Field log", "words": "Ana at the desk",
+                "sources": [{"kind": "message", "ref": self.opening["id"], "label": "Work log"}]}
+        target = {"page_id": self.page}
+        self.rejected(self.command("knowledge.field_add", args, target, actor="outsider"), "FORBIDDEN")
+        first = self.command("knowledge.field_add", args, target, op="add-contact")
+        fact = self.committed(first)["fact_id"]
+        self.assertEqual(self.command("knowledge.field_add", args, target, op="add-contact"), first)
+        self.committed(self.command("knowledge.field_add", dict(args, words="Ben at the gate"), target))
+        read = self.store.view("owner", "knowledge_page", {"wiki_id": self.wiki, "page_id": self.page,
+                                                          "section": "Crew", "fields": {}, "sources": True})
+        self.assertEqual([(row["words"], row["field_many"]) for row in read["items"]],
+                         [("Ana at the desk", True), ("Ben at the gate", True)])
+        self.assertEqual(read["items"][0]["fact_id"], fact)
+        self.assertEqual(read["items"][0]["source"]["label"], "Work log")
+        self.assertEqual(self.sql("SELECT count(*) FROM knowledge_facts"), [(2,)])
+
+    def test_field_add_refuses_an_occupied_one_value_slot_without_leaving_a_fact(self):
+        fact = self.fact(self.page, "Field log", "About", "Phone", cardinality="one")
+        args = {"field": "Phone", "section": "About", "subject": "Field log", "words": "0423 555", "sources": []}
+        before = self.sql("SELECT id,state,revision FROM knowledge_facts")
+        refusal = self.command("knowledge.field_add", args, {"page_id": self.page})
+        self.rejected(refusal, "FIELD_OCCUPIED")
+        self.assertEqual(refusal["error"]["details"], {"fact_id": fact})
+        self.assertEqual(self.sql("SELECT id,state,revision FROM knowledge_facts"), before)
+        read = self.store.view("owner", "knowledge_page", {"page_id": self.page, "fields": {}})
+        self.assertEqual([(row["fact_id"], row["field_many"]) for row in read["items"]], [(fact, False)])
+
     def test_timeline_includes_dated_facts_and_tasks_in_keyset_order(self):
         task = self.task("Check the reading", 300)
         early = self.fact(self.page, "First record", "Tasks", "Reading", date=100)

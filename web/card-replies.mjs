@@ -82,6 +82,7 @@ export class CardReplies {
   retire(id) {
     this.loads.delete(id); this.queue.delete(id);
     const row = this.rows.get(id); if (!row) return;
+    row.stopRecipients?.();
     row.observer?.disconnect(); row.ui.dispose(); row.ui.root.remove(); this.rows.delete(id);
   }
   dispose() { this.disposed = true; for (const id of this.rows.keys()) this.retire(id); this.queue.clear(); }
@@ -211,6 +212,10 @@ export class CardReplies {
     } else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
     this.mount(() => { row.p.hidden = false; this.paint(); });
+    if (recipientScope) {
+      row.stopRecipients?.();
+      row.stopRecipients = recipientScope.followRecipients?.(row.ui);
+    }
     // The center's box is always ready to write in, so it never rests on one clipped line.
     if (keepOpen) row.ui.bar.expand();
     this.changed(id);
@@ -255,6 +260,7 @@ export class CardReplies {
     return true;
   }
   hide(id, row, { focus = true } = {}) {
+    row.stopRecipients?.(); row.stopRecipients = null;
     row.p.hidden = true;
     this.closed.add(id); row.ui.bar.close(); row.ui.root.hidden = true; row.card.removeAttribute('data-card-reply');
     row.ui.bar.setTall(false);

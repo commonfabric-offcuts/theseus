@@ -1,3 +1,5 @@
+import { appendOutside } from './outside-agent.mjs';
+
 // The stored author still owns the message and its reply path. Only its byline
 // and visual identity can show who wrote it.
 export const messageWriter = item => item.writer_id ?? item.author_id ?? item.author;
@@ -21,4 +23,5 @@ export function paintByline(node, item, nameOf) {
   node.textContent = nameOf(writer);
   const principal = delegationLabel(item, nameOf);
   if (principal) node.append(' ', delegatePill(node.ownerDocument, principal));
+  appendOutside(node, item);
 }

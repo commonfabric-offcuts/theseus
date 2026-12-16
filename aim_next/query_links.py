@@ -198,8 +198,7 @@ def _internal_route(address, origins=()):
             for value in params.values():
                 _identifier(value)
             route = _route_target(params)
-            _check_fragment(parts.fragment, params)
-            return route
+            return _check_fragment(parts.fragment, params) or route
     except (ValueError, Refusal):
         pass
     raise _unopenable("The destination is not a complete Theseus link.")
@@ -255,6 +254,8 @@ def _check_fragment(fragment, params):
         raise _unopenable("The link has an invalid menu action.")
     action, choice = menu["act"], menu.get("choice")
     keys = set(params)
+    if keys == {"topic"} and action == "wiki-fact" and choice:
+        return ("fact", _identifier(choice, "fact_id"), ("topic", params["topic"]), None)
     if keys == {"topic"} and action in ("topic-rename", "topic-settings", "topic-write") and choice is None:
         return
     if keys == {"workspace"} and action in ("onboarding", "outcome-rename") and choice is None:
@@ -339,6 +340,13 @@ class InternalLinks:
                     raise Refusal("FORBIDDEN", "No readable image")
             name = self._act_value(db, ident, "name", "") or {}
             return query_link({"topic": topic["id"], "message": ident}), name.get("name") or "Message in " + topic["title"]
+        if kind == "fact":
+            fact = self._knowledge_fact(db, reader, ident)
+            topic = self._topic(db, reader, fact["topic_id"])
+            if scope and scope != ("topic", topic["id"]):
+                raise _unopenable("That fact is not in the named topic.")
+            link = query_link({"topic": topic["id"]}) + "#" + urlencode({"act": "wiki-fact", "choice": fact["id"]})
+            return link, fact["subject"]
         if kind == "wiki":
             wiki = self._wiki(db, reader, ident)
             topic = self._topic(db, reader, wiki["topic_id"])
@@ -387,8 +395,8 @@ class InternalLinks:
 
     def _view_internal_link(self, db, actor, args):
         kind, ident, revision = args.get("kind"), _identifier(args.get("id")), args.get("revision")
-        if kind not in ("topic", "message", "page", "wiki", "wiki_page"):
-            raise Refusal("INVALID_ARGUMENT", "Name a message, topic, Notebook page, Wiki, or Wiki page")
+        if kind not in ("topic", "message", "page", "wiki", "wiki_page", "fact"):
+            raise Refusal("INVALID_ARGUMENT", "Name a message, topic, Notebook page, Wiki, Wiki page, or fact")
         if "revision" in args and (kind != "page" or type(revision) is not int or not 1 <= revision < 10**18):
             raise Refusal("INVALID_ARGUMENT", "Only a Notebook page can take a revision")
         location = {"topic_id", "wiki_id"} & args.keys()
@@ -458,10 +466,12 @@ class InternalLinks:
                 rows = db.execute(
                     "SELECT d.recipient_id,r.reason,a.enabled FROM deliveries d INDEXED BY ordinary_message_delivery "
                     "JOIN actors a ON a.id=d.recipient_id "
+                    "JOIN delivery_groups g ON g.id=d.group_id "
                     "JOIN delivery_reasons r ON r.delivery_id=d.id "
                     "LEFT JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=d.recipient_id "
                     "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL AND "
-                    "(r.reason='addressed' OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
+                    "(r.reason='addressed' OR (r.reason='dossier' AND g.active=1) "
+                    "OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
                     (message["id"],),
                 ).fetchall()
                 addressed = [row for row in rows if row["reason"] == "addressed"]

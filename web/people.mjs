@@ -1,5 +1,6 @@
 import { checkedView } from './freshness.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
+import { appendOutside, outsideName } from './outside-agent.mjs';
 import { actorChoice as distinctName, actorId, actorName, nameForId, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { glyph } from './glyphs.mjs';
 import { mountToast } from './toast-tray.mjs';
@@ -55,7 +56,8 @@ export function fillNames(list, people, choiceName = distinctName) {
     option.value = choiceName(person, people);
     option.dataset.actorId = person.id;
     option.dataset.personName = actorName(person);
-    if (person.kind) option.label = person.kind;
+    if (person.outside === true) option.label = outsideName(actorName(person), person);
+    else if (person.kind) option.label = person.kind;
     options.push(option);
   }
   list.replaceChildren(...options);
@@ -214,7 +216,7 @@ function placeChips(host, chips) {
 // phone (docs/reader.md): everyone named, each with only a ×, and opener
 // (+ Someone) for the rest. It never lists anyone not named, so it is the
 // same size however big the team.
-export function paintAddress(host, field, { people, named, toggle, remove, reach, summary = null, nameOf = nameForId, seatEnded = () => false, topicId }) {
+export function paintAddress(host, field, { people, named, toggle, remove, reach, summary = null, nameOf = nameForId, seatEnded = () => false, outsidePerson = () => null, topicId }) {
   const at = document.activeElement, holder = [...host.children].find(chip => chip === at || [...chip.children ?? []].includes(at));
   const held = holder ? { name: holder.dataset.name, inner: holder !== at ? at.textContent : null } : null;
   const was = new Map([...host.children].map(chip => [chip.dataset.name, chip]));
@@ -228,6 +230,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
   const chips = offered.map(id => {
     const chip = kept(id, 'choice', () => element('button', { type: 'button', className: 'choice-chip' }));
     paintActorChoice(chip, id, nameOf(id));
+    appendOutside(chip, outsidePerson(id));
     markSeatEnded(chip, seatEnded(id));
     chip.setAttribute('aria-pressed', named.includes(id) ? 'true' : 'false');
     chip.onclick = () => toggle(id, !named.includes(id));
@@ -249,6 +252,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
       return fresh;
     });
     paintActorChoice(chip.nameNode, name, nameOf(name));
+    appendOutside(chip.nameNode, outsidePerson(name));
     markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out?.setAttribute('aria-label', `Remove ${nameOf(name)}`);
     if (answer) chip.title = answer.reachable ? visitingAddressTip(name, answer, nameOf) : reachTip(answer, nameOf(name));
@@ -256,7 +260,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
     chips.push(chip);
   }
   placeChips(host, chips);
-  if (summary) paintNamed(summary, named, remove, answers, nameOf, seatEnded);
+  if (summary) paintNamed(summary, named, remove, answers, nameOf, seatEnded, outsidePerson);
   if (!held) return;
   const next = chips.find(chip => chip.dataset.name === held.name);
   // The same button on the new chip (its words say which), or the chip itself.
@@ -268,7 +272,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
 // (its offer to add them is in the naming sheet). A chip is kept while it
 // shows the same, so a press held across a repaint still clicks, and a ×
 // that held the focus as its chip went hands it to opener.
-function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded) {
+function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded, outsidePerson) {
   const held = [...host.children].some(chip => chip.contains(document.activeElement));
   const was = new Map([...host.children].map(chip => [chip.dataset.name, chip]));
   const chips = [...new Set(named)].map(name => {
@@ -281,6 +285,7 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded)
       chip.append(chip.nameNode, out); Object.assign(chip, { out, away }); chip.dataset.name = name;
     }
     paintActorChoice(chip.nameNode, name, nameOf(name));
+    appendOutside(chip.nameNode, outsidePerson(name));
     markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out.setAttribute('aria-label', `Remove ${nameOf(name)}`);
     chip.title = away ? `${reachTip(answer, nameOf(name))} + Someone says more.` : visitingAddressTip(name, answer, nameOf);
@@ -344,6 +349,16 @@ export class PeoplePanel {
       this.directory.onclick = () => { this.toggle(false); topicAdd.showAll(this.opener); };
       const hint = element('p', { className: 'topic-add-hint', textContent: 'Press a name to add it. Type its first letters to jump.' });
       this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.followHeading, this.choices, this.directory, hint);
+      if (topicAdd.inviteOutside) {
+        this.outsideInvite = element('button', { type: 'button', className: 'topic-add-directory',
+          textContent: 'Someone else’s agent…', hidden: true });
+        this.outsideInvite.onclick = () => {
+          if (!topicAdd.mayInviteOutside()) return;
+          this.toggle(false, false);
+          topicAdd.inviteOutside(this.opener);
+        };
+        this.row.append(this.outsideInvite);
+      }
       if (placement) {
         this.row.id = 'topic-add-people';
         this.opener.setAttribute('aria-controls', this.row.id);
@@ -464,6 +479,7 @@ export class PeoplePanel {
     const hasTeam = this.topicAdd?.hasTeam?.() !== false;
     if (this.heading) this.heading.textContent = hasTeam ? `On ${this.topicAdd.title()}` : 'People and agents';
     if (this.directory) this.directory.hidden = !hasTeam;
+    if (this.outsideInvite) this.outsideInvite.hidden = !this.topicAdd.mayInviteOutside();
     if (this.followHeading) this.followHeading.hidden = !addable.some(person => person.kind === 'agent');
     const was = new Map([...this.choices.children].filter(chip => chip.dataset?.id !== undefined).map(chip => [chip.dataset.id, chip]));
     const at = document.activeElement, held = this.choices.contains(at) ? at.dataset?.id : undefined;

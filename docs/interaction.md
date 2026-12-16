@@ -16,7 +16,9 @@ selects1. The rail menu uses the same choice writer.
 
 Option-click and Option-Shift-click a folder to dim or undim its row.
 The folder keeps its open or folded state, and its children keep their own
-choices. Hover over a dimmed folder to show its usual ink and marks.
+choices. Hover over a dimmed folder to show its usual ink. A closed dimmed
+folder keeps its unread count visible. It brightens when something inside
+waits on you, then returns to its saved dim choice when the last wait clears.
 
 Each person's two saved Dim presets are available on their devices.
 Updated rails read `rail_dimming` with `version: 2`. Version 2 adds
@@ -343,18 +345,14 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   open, and More; past an open outcome's last row comes the next outcome,
   since the outline lists no Notebook (its pages are the right rail's). Home
   and End go to the first and last; ↑ from the first outcome lands on the
-  heading's pencil. Return on a row showing its focus ring opens it in place: a topic, or an outcome's
-  home with its topics, without folding other outcomes; on a pencil it
-  opens its title line (docs/rails.md, "The outline"). A click or a tap on a
-  row opens it too, and leaves the keys on it with their ring, so ↑ ↓ and →
-  go on from there. On a phone, a tap on a collapsed outcome first opens its
-  topics in the rail, leaving the drawer and the current page as they were;
-  a tap on an open outcome goes to its home (item 654). A topic tap
-  still opens that topic. Laptop name clicks navigate; the separate chevron
-  opens or folds topics in place. ⌘→ opens the focused
+  heading's pencil. Return opens a topic, opens an outcome's Conversation
+  from its balloon, or opens a pencil's title line. Return on an outcome
+  name folds or unfolds its topics, as does a click or tap. The drawer and
+  current page stay in place. A click or tap also keeps the focus ring on
+  the row. ⌘→ opens the focused
   outcome (or a focused topic's outcome) and ⌘← folds it, with the keys on its
-  row; → opens a folded outcome and shows its topics, the next → lands on its
-  pencil, and the next goes on into the messages; on Done (N) or Archived (N)
+  row. → opens a folded outcome and shows its topics. The next → lands on its
+  balloon, then its topic and folder pencils. On Done (N) or Archived (N)
   → opens the group or goes to its first row; ← goes to the row it is under or
   folds an open one. ⇧⌘→ opens every outcome and ⇧⌘← folds every
   one, including outcomes loaded later, from anywhere in the outline. An

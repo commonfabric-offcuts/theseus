@@ -91,7 +91,10 @@ def reaction_row(db, actor, message_id, kind):
 
 def answered_since(db, topic, actor, message, *, excluding=None):
     """Read exact reply evidence and preserve the answer effect of older writing."""
+    from .outside_agents import cannot_settle_decision
     from .questions import QUESTION_BACK, exact_reply_start
+    if cannot_settle_decision(db, actor, message):
+        return False
     start = exact_reply_start(db)
     decision = False
     if message["go_ahead"]:

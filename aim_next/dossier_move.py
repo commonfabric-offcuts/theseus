@@ -351,13 +351,29 @@ class DossierMove:
                     self._acknowledge(db, row["recipient_id"], row)
                 elif not lost_copy and row["state"] == "held":
                     db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
-            elif row["kind"] == "subscription":
-                participant = db.execute("SELECT epoch FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=1",
-                                         (destination["id"], row["recipient_id"])).fetchone()
-                if participant and row["active"]:
-                    key = (row["recipient_id"], destination["id"], participant[0])
-                    db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'subscription',?,?) ON CONFLICT DO NOTHING", key)
-                    group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
+            elif row["kind"] in ("subscription", "dossier"):
+                recipient = row["recipient_id"]
+                participant = None
+                if row["kind"] == "subscription":
+                    participant = db.execute("SELECT epoch FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=1",
+                                             (destination["id"], recipient)).fetchone()
+                elif row["state"] in ("pending", "held"):
+                    try:
+                        self._topic(db, recipient, destination["id"])
+                    except Refusal as error:
+                        if error.code != "FORBIDDEN":
+                            raise
+                    else:
+                        removed = db.execute("SELECT 1 FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=0",
+                                             (destination["id"], recipient)).fetchone()
+                        if row["active"] and not removed:
+                            group = self._dossier_delivery_group(db, recipient, destination["id"])
+                if row["active"] and (participant or group != row["group_id"]):
+                    if participant:
+                        key = (recipient, destination["id"], participant[0])
+                        db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'subscription',?,?) ON CONFLICT DO NOTHING", key)
+                        group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
+                        db.execute("UPDATE delivery_reasons SET participant_epoch=? WHERE delivery_id=? AND reason='subscription'", (participant[0], row["id"]))
                     if row["state"] == "pending" and group != row["group_id"]:
                         db.execute("UPDATE deliveries SET group_id=? WHERE id=?", (group, row["id"]))
                         # One pending delivery crossed between these groups.
@@ -366,7 +382,6 @@ class DossierMove:
                                    "first_pending_seq=(SELECT seq FROM deliveries INDEXED BY pending_group_deliveries "
                                    "WHERE group_id=delivery_groups.id AND state='pending' ORDER BY seq LIMIT 1) WHERE id IN (?,?)",
                                    (row["group_id"], row["group_id"], group))
-                    db.execute("UPDATE delivery_reasons SET participant_epoch=? WHERE delivery_id=? AND reason='subscription'", (participant[0], row["id"]))
                 elif row["state"] == "pending" and row["active"]:
                     self._acknowledge(db, row["recipient_id"], row)
                 elif row["state"] == "held":

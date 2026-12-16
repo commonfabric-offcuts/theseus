@@ -101,10 +101,10 @@ try {
     assert.equal(await visibility(), 'visible');
     const normalInk = await ink();
     await page.mouse.move(800, 100);
-    assert.equal(await visibility(), 'hidden');
+    assert.equal(await visibility(), 'visible');
     assert.notEqual(await ink(), normalInk);
     await page.screenshot({ path: `${output}/folded-folder-dimmed.png`, animations: 'disabled' });
-    report.cases.push({ gesture: 'Option on folded folder', folder: 'folded', marksHideAway: true, brightOnHover: true });
+    report.cases.push({ gesture: 'Option on folded folder', folder: 'folded', unreadBadgeVisibleWhenDimmed: true, brightOnHover: true });
 
     const other = await open(b);
     await saved(other);

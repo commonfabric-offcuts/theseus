@@ -13,7 +13,7 @@
    .reply-stack              a stack; data-stack (its head's id), data-seq,
                              data-dossier (its canonical root), data-empty,
                              data-fold = head | folded | open,
-                             data-head-open, data-placed, data-single,
+                             data-head-open, data-placed, data-single, data-unframed,
                              data-renaming = true | false,
                              data-color = agent (with its agent-* class) | ''
      > [data-id]             its head's entry (a card, or a fold's card), the
@@ -238,6 +238,62 @@
   .reply-stack{--stack-base-tools:2}
   .reply-stack>.stack-tools>.stack-tool:is([data-tool=reply],[data-tool=keep]){display:none}
   .reply-stack>.stack-tools>.stack-tool[data-tool=dossier-reply]:not([hidden]){display:grid}
+}
+
+/* A person's original message has its face and byline tools before the
+   dossier acquires a reply, name or cover. Keep the words at the same inset. */
+.reply-stack[data-unframed=true] {
+  margin:0 0 1.25rem;
+  padding:0;
+  border:0;
+  background:none;
+  box-shadow:none;
+}
+.reply-stack[data-unframed=true]::before,
+.reply-stack[data-unframed=true]::after,
+#messages .reply-stack[data-unframed=true] > .stack-frame-head { display:none; }
+.reply-stack[data-unframed=true] > .message-card,
+.reply-stack[data-unframed=true] > .message-fold > .message-card {
+  border-radius:.95rem;
+  padding-inline:calc(1.15rem + var(--stack-pad));
+}
+.reply-stack[data-unframed=true] .message-card > .message-author {
+  padding-inline-end:calc(2 * var(--stack-tool-size) + .35rem);
+}
+.reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools > [data-card-tool=pop] { display:none; }
+.reply-stack[data-unframed=true] .message-card > .message-reactions > [data-react=thumb][data-thumb-chip] { display:none; }
+#main[data-hide-unwatched] :is(#messages, #message-windows > .message-window:not([data-cross-topic-window]))
+  .reply-wait[data-unwatched=true] { display:none; }
+.reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools:has(>[data-card-tool=pop]):not(:has(>button:not([hidden],[data-card-tool=pop]))) { display:none; }
+.reply-stack[data-unframed=true] > .stack-tools {
+  --stack-tools-shown:1;
+  --stack-tools-held:1;
+  inset-block-start:.55rem;
+  inset-inline-end:.6rem;
+  height:2.25rem;
+  gap:.15rem;
+}
+.reply-stack[data-unframed=true] > .stack-tools > [data-tool=cover],
+.reply-stack[data-unframed=true]:not(:hover,:focus-within,:has(>.lit)) > .stack-tools > :not([data-tool=reply],[data-tool=menu]) { display:none; }
+.reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb] .reaction-ungiven-emoji { filter:grayscale(1) brightness(.65); }
+.reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb][aria-pressed=true] .reaction-ungiven-emoji { filter:none; }
+.reply-stack[data-unframed=true] > .stack-rename {
+  position:relative;
+  inset:0;
+  order:-1;
+  margin-bottom:.4rem;
+}
+@media (min-width:761px) and (pointer:fine) {
+  .reply-stack[data-unframed=true]:has(> .stack-tools > [data-tool=thumb]) .message-card > .message-author {
+    padding-inline-end:calc(3 * var(--stack-tool-size) + .5rem);
+  }
+}
+@media (max-width:760px), (pointer:coarse) {
+  .reply-stack[data-unframed=true] { --stack-tool-size:2.75rem; }
+  .reply-stack[data-unframed=true] > .stack-tools { inset-block-start:.2rem; height:2.75rem; }
+  .reply-stack[data-unframed=true] > .stack-tools > .stack-tool[data-tool=reply] { display:grid; }
+  .reply-stack[data-unframed=true] > .stack-tools > .stack-tool:not([data-tool=reply],[data-tool=menu]) { display:none; }
+  .reply-stack[data-unframed=true] .message-card > .message-reactions > .reaction-count[data-react=thumb][data-thumb-chip] { display:inline-flex; }
 }
 
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,
@@ -851,6 +907,7 @@
 .cover-words{min-width:0;overflow-wrap:anywhere}
 .cover-label{color:var(--muted);font-size:.78rem;font-weight:600;letter-spacing:.02em}
 .cover-note{display:block;color:var(--muted);font-size:.8rem}
+.cover-open-answer-reason{min-inline-size:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .cover-src{color:var(--muted);font-size:.74rem;font-variant-numeric:tabular-nums;opacity:.85;white-space:nowrap}
 .cover-words>.words-link{overflow-wrap:anywhere}
 .cover-wait-lead,.cover-wait-question{display:block}
@@ -1642,8 +1699,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 /* The tab follows the finger over a well sized to the tab at rest. */
 @property --feed-swipe-x{syntax:"<length>";inherits:true;initial-value:0px}
 #messages>.reply-stack .stack-head{touch-action:pan-y pinch-zoom}
+#messages>.reply-stack[data-unframed=true] > .message-card > .message-author{touch-action:pan-y pinch-zoom}
 #messages:has(>[data-feed-dossier-swipe]){overflow-x:clip;overflow-clip-margin:4px}
 .reply-stack[data-feed-dossier-swipe] :is(.stack-head-card>.stack-head,.stack-toggle){translate:var(--feed-swipe-x) 0}
+.reply-stack[data-unframed=true][data-feed-dossier-swipe] > :is([data-id],.stack-tools){translate:var(--feed-swipe-x) 0}
 .reply-stack[data-feed-dossier-swipe] .stack-head-card>.stack-head{background:var(--stack-folder)}
 .dossier-swipe-band.feed-dossier-swipe-band{inset:auto;overflow:hidden;border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;
   box-shadow:inset 0 1px 4px color-mix(in srgb,var(--ink) 20%,transparent);box-sizing:border-box;align-items:flex-start;
@@ -2037,6 +2096,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions>.message-card-reply{display:inline-grid;--window-action-size:44px}
   .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>.message-card-reply)>.reaction-first{display:inline-flex}
 }
+.reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-reply { display:none; }
 .message-window-resize{
   position:absolute;inset:auto 0 0 auto;width:16px;height:16px;cursor:nwse-resize;
   touch-action:none;background:linear-gradient(135deg,transparent 60%,#869398 61%,#869398 66%,transparent 67%,transparent 79%,#869398 80%,#869398 85%,transparent 86%)
@@ -2819,3 +2879,34 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 .for-you-answer .for-you-result:empty, .for-you-answer .for-you-reply:empty { display: none; }
 
 .for-you-answer [hidden] { display: none; }
+
+#messages[data-single-dossier-view] > :is(.reply-stack:not([data-center-dossier]),.topic-window-gaps,.topic-dossier-gap,.stack-controls,.moved-dossiers),
+#messages[data-single-dossier-view] > .reply-stack > .stack-placed-line{display:none}
+#messages[data-single-dossier-view] .reply-stack[data-center-dossier] > .stack-frame-head{display:block}
+
+.for-you-place:has(.outside-provenance) {
+  max-width: 100%;
+  min-width: 0;
+  overflow: visible;
+}
+.for-you-agent:has(.outside-provenance) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  background: transparent;
+  padding-inline: 0;
+}
+:is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-meta:has(.outside-provenance) {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.open-dossier-detail:has(.outside-provenance) {
+  white-space: normal;
+}
+.outside-reader-author {
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: start;
+}

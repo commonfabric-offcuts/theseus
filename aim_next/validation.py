@@ -52,6 +52,7 @@ COMMANDS = {
     "knowledge.page_picture_decide": "_command_knowledge_page_picture_decide",
     "knowledge.page_picture_undo": "_command_knowledge_page_picture_undo",
     "knowledge.task_add": "_command_knowledge_task_add",
+    "knowledge.field_add": "_command_knowledge_field_add",
     "knowledge.task_done_set": "_command_knowledge_task_done_set",
     "knowledge.place": "_command_knowledge_place",
     "wiki.create": "_command_wiki_create",
@@ -96,6 +97,9 @@ COMMANDS = {
     "workspace.delegation_set": "_command_workspace_delegation_set",
     "workspace.member_set": "_command_workspace_member_set",
     "workspace.agent_invite": "_command_workspace_agent_invite",
+    "outside_agent.invite": "_issue_outside_agent",
+    "outside_agent.revoke": "_command_outside_agent_revoke",
+    "outside_agent.reissue": "_reissue_outside_agent",
     "workspace.hosted_seat_add": "_command_workspace_hosted_seat_add",
     "workspace.hosted_seat_retry": "_command_workspace_hosted_seat_retry",
     "workspace.hosted_seat_end": "_command_workspace_hosted_seat_end",
@@ -188,6 +192,7 @@ COMMANDS = {
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
     "cover_trial.set": "_command_cover_trial_set",
+    "dossier_wake.set": "_command_dossier_wake_set",
     "stack.birth": "_command_stack_birth",
     "stack.cover_refresh": "_command_stack_cover_refresh",
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
@@ -206,6 +211,8 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "media.begin": {"media_revision"}, "media.publish": {"media_revision"},
             "workspace.member_set": {"workspace_revision"}, "workspace.owner_set": {"workspace_revision"},
             "workspace.agent_invite": {"workspace_revision"},
+            "outside_agent.invite": {"topic_revision"},
+            "outside_agent.reissue": {"topic_revision"},
             "workspace.hosted_seat_add": {"workspace_revision"},
             "workspace.hosted_seat_retry": {"seat_revision"},
             "workspace.hosted_seat_end": {"seat_revision"},
@@ -269,6 +276,8 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "media.begin": "media_revision", "media.publish": "media_revision",
                      "workspace.member_set": "workspace_revision", "workspace.owner_set": "workspace_revision",
                      "workspace.agent_invite": "workspace_revision",
+                     "outside_agent.invite": "topic_revision",
+                     "outside_agent.reissue": "topic_revision",
                      "workspace.hosted_seat_add": "workspace_revision",
                      "workspace.hosted_seat_retry": "seat_revision",
                      "workspace.hosted_seat_end": "seat_revision",
@@ -303,6 +312,7 @@ EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
+EXPECTED["outside_agent.revoke"] = set()
 for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo", "folder.edit_undo"):
     EXPECTED[kind] = set()
 for kind in ("folder.rename", "folder.delete", "folder.move"):
@@ -323,7 +333,7 @@ for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.w
              "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
              "knowledge.dismiss_wiki_suggestion", "knowledge.undo_wiki_suggestion_dismiss",
-             "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
+             "knowledge.research_agent", "knowledge.task_add", "knowledge.field_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
 for kind in ("knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done"):
     EXPECTED[kind] = {"page_revision"}
@@ -356,6 +366,7 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "outside_agent": {"agent_id"},
     "knowledge": {"topic_id", "cursor", "limit"},
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_research": {"wiki_id", "section", "cursor"},
@@ -497,6 +508,8 @@ VIEWS = {
     "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "cover_trial": {"workspace_id", "actor_id"},
+    "dossier_wake": {"workspace_id"},
+    "dossier_wake_audience": {"topic_id", "reply_to", "addressees"},
     "old_asks": {"recipients"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_cover_revision": {"message_id", "revision"},

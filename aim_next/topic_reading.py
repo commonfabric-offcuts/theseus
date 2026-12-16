@@ -39,6 +39,7 @@ from .whispers import VISIBLE
 # group, or a personal mark (marks.MARKED). Leaving the topic deactivates its
 # subscription. A person's New is limited to messages for them.
 SUBSCRIBED = "g.recipient_id=? AND g.kind='subscription' AND g.active=1"
+LISTENING = "g.recipient_id=? AND g.kind IN ('subscription','dossier') AND g.active=1"
 ADDRESSED = "g.recipient_id=? AND g.kind='direct' AND g.topic_id='' AND g.participant_epoch=0 AND g.active=1"
 
 
@@ -118,7 +119,7 @@ def unread_delivery(reader, *, human=None, message="m", root=None, creator=None)
 def unread_groups(db, actor, topic_id):
     """The groups whose pending deliveries are unread for actor in one topic, by the counts' own rule."""
     return [row[0] for row in db.execute(
-        "SELECT g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE " + SUBSCRIBED + " AND g.topic_id=? "
+        "SELECT g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE " + LISTENING + " AND g.topic_id=? "
         "UNION ALL SELECT g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE " + ADDRESSED,
         (actor, topic_id, actor))]
 

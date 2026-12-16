@@ -1,11 +1,13 @@
 import { afterPaint } from './after-paint.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { paintAddress, visitingAddressTip } from './people.mjs';
+import { paintOutsideWriting } from './outside-agent.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
-import { addressedTo, excludeMention, pickedMention, proseNames } from './at-names.mjs';
+import { addressedTo, broadcasts, excludeMention, pickedMention, proseNames } from './at-names.mjs';
+import { broadcastChoice, broadcastWriting, wakeAudience, wakeScope } from './dossier-wake.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
 import { showAgentSendReceipt } from './agent-send-receipt.mjs';
@@ -214,6 +216,7 @@ export class InlineComposer {
     if (!cardReply) this.pencilInput = new PencilInput(this);
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
       members:()=>this.members(),mentions:()=>this.kind==='message',
+      broadcast:()=>broadcastChoice(this),
       changed: editor => {
         this.clearAgentSendReceipt?.();
         this.addressAgentDay(editor);
@@ -837,21 +840,24 @@ export class InlineComposer {
   }
   popWikiMessage(wiki, page, { prefill = '', opener } = {}) {
     const editor = this.editor;
-    if (!wiki.keeper || page.topic_id !== wiki.topic_id || !this.admits() || this.state().readOnly || editor.conflict ||
-        editor.unavailable || editor.authorityRecovery || editor.dossierSendPending) return;
+    if (!wiki.keeper || editor?.context?.topicId !== wiki.topic_id || (page && page.topic_id !== wiki.topic_id) ||
+        !this.admits() || this.state().readOnly || editor.conflict || editor.unavailable ||
+        editor.authorityRecovery || editor.dossierSendPending) return;
     if (this.sheet?.open ? (this.mode ?? this.kind) !== 'message'
       : !this.pop('message', { returnFocus: opener, wikiMessage: true })) return;
     const subject = editor.draft.wiki_subject;
-    const samePage = subject?.wiki_id === wiki.id && subject.page_id === page.id;
+    const sameSubject = subject?.wiki_id === wiki.id && subject.page_id === page?.id;
+    const target = page ?? wiki;
     if (wikiMessageHasContent(editor)) {
-      if (samePage) {
-        this.wikiSubjectPage = page;
+      if (sameSubject) {
+        this.wikiSubjectTarget = target;
         this.paintStatus();
       } else this.notice('Your existing draft is open. Finish it before starting this Wiki message.');
       return;
     }
-    this.wikiSubjectPage = page;
-    editor.edit({ wiki_subject: { wiki_id: wiki.id, page_id: page.id }, addressees: [wiki.keeper.id],
+    this.wikiSubjectTarget = target;
+    const wikiSubject = page ? { wiki_id: wiki.id, page_id: page.id } : { wiki_id: wiki.id };
+    editor.edit({ wiki_subject: wikiSubject, addressees: [wiki.keeper.id],
       intent: 'tell', whisper: false, ...(prefill ? { body: prefill, caret: { start: prefill.length, end: prefill.length } } : {}) });
     this.callbacks.edit(editor, this.presentation);
     this.drawEditor();
@@ -866,7 +872,7 @@ export class InlineComposer {
         editor.conflict || editor.dossierSendPending) return false;
     editor.edit({ wiki_subject: null, addressees: [], intent: null, whisper: null,
       body: '', caret: { start: 0, end: 0 } });
-    this.wikiSubjectPage = null;
+    this.wikiSubjectTarget = null;
     this.callbacks.edit(editor, this.presentation);
     return true;
   }
@@ -993,7 +999,7 @@ export class InlineComposer {
     const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
     const names = this.names(editor);
     paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people,
-      nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
+      nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded, outsidePerson: this.callbacks.outsidePerson,
       named: recipientChoices(names).map(({ name }) => name), reach: this.callbacks.reach,
       topicId: editor.context?.topicId, remove: off,
       toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
@@ -1014,8 +1020,9 @@ export class InlineComposer {
       const names = draftNames(editor, this.firstOfferEditor);
       return [...new Set(names)];
     }
-    if (editor && (exclusions || kept || report || this.firstOfferEditor === editor)) {
-      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report, kept, exclusions ?? []);
+    if (editor && (exclusions || kept || report || this.firstOfferEditor === editor || broadcasts(editor.draft.body))) {
+      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor),
+        report, kept, exclusions ?? [], true);
     }
     return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
   }
@@ -1052,6 +1059,7 @@ export class InlineComposer {
     const { readOnly, sendDisabled } = status;
     const editor = this.editor;
     if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
+      paintOutsideWriting(this.field, []);
       this.designPicker?.update(null);
       this.input?.paintMentionProblem(null);
       if (editor) this.paintKind();
@@ -1064,17 +1072,22 @@ export class InlineComposer {
     const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
       : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
+    const privateMessage = whisperDraft(draft, Boolean(this.cardReply && this.presentation?.source?.whisper));
+    const wake = privateMessage || day ? null : wakeAudience(this, editor, this.presentation?.source, draft, names);
+    const outside = this.callbacks.outsideAudience?.(editor.context?.topicId) ?? [];
+    paintOutsideWriting(this.field, privateMessage ? outside.filter(person => names.length === 1 && names[0] === person.actor_id) : outside);
     const everyone = this.$('recipient-everyone');
     if (everyone) {
-      everyone.hidden = Boolean(day) || !names.length || whisperDraft(draft, Boolean(this.cardReply && this.presentation?.source?.whisper));
+      everyone.hidden = Boolean(day) || privateMessage || (wake ? Boolean(wake.broadcast) && !names.length : !names.length);
+      everyone.textContent = wake ? '@everyone' : 'Everyone here';
       everyone.disabled = readOnly;
     }
     const choice = paintChoice(this.$('intent-row'), { draft,
-      names, kindOf: this.kindOf,
+      names, kindOf: this.kindOf, wake,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
-      to: this.cardReply || day ? null : this.$('writing-to'),
+      to: day || this.cardReply && !wake ? null : this.$('writing-to'),
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
     this.$('send').disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true;
@@ -1152,7 +1165,9 @@ export class InlineComposer {
     editor.offerAddressees([]);
     this.naming.field.value = '';
     const excluded = excludeMention(editor.draft.mention_exclusions, ...proseNames(editor.draft.body, this.members(editor)));
-    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed });
+    const broadcast = wakeScope(this, editor)?.enabled ? broadcastWriting(editor.draft) : {};
+    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed, ...broadcast });
+    if (broadcast.body !== undefined) this.drawEditor();
     this.callbacks.edit(editor, p, { addressEveryone: true });
     this.paintRecipients(); this.paintChoice();
     this.$('who-done').focus({ preventScroll: true });
@@ -1177,8 +1192,9 @@ export class InlineComposer {
     if (chip) {
       chip.hidden = !subject || (this.mode ?? this.kind) !== 'message';
       if (!chip.hidden) {
-        const page = this.wikiSubjectPage;
-        const title = page?.id === subject.page_id ? page.name : 'this Wiki page';
+        const target = this.wikiSubjectTarget;
+        const title = target?.id === (subject.page_id ?? subject.wiki_id) ? target.name
+          : subject.page_id ? 'this Wiki page' : 'this Wiki';
         const label = 'About ' + title + ': ×';
         if (chip.textContent !== label) chip.textContent = label;
         chip.setAttribute('aria-label', 'Remove subject: ' + title);

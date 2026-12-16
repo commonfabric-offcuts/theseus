@@ -28,6 +28,8 @@ const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
 const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+import { appendOutside, outsideMark } from './outside-agent.mjs';
+
 const dockMargin = 12;
 const composerGap = 8;
 const dockMinimumWidth = 280;
@@ -197,11 +199,11 @@ function forYouContext(doc, wait, heading, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.answers = new Map();
@@ -816,6 +818,9 @@ export class ForYouWindow {
       [sourceLabel, superseded ? '' : item.label],
     ];
     for (const [element, text] of fields) if (element.textContent !== text) element.textContent = text;
+    const outside = superseded ? null : item.outside === true ? item : this.outsidePerson?.(item.author_id);
+    const mark = outsideMark(this.doc, outside);
+    if (mark) meta.replaceChildren(this.nameOf(item.author_id), mark, ' · ' + item.topic_title);
   }
 
   drawAnswer(item) {
@@ -927,7 +932,9 @@ export class ForYouWindow {
       const old = this.checkingRows.get(item.question_id);
       const row = old ?? this.drawChecking(item);
       if (!old || old.item.text !== item.text || old.item.sent_ms !== item.sent_ms) {
-        row.words.replaceChildren(...forYouWords(this.doc, item.text, { partial: true }));
+        const mark = outsideMark(this.doc, item);
+        const author = mark ? [this.nameOf(item.author_id), mark, ' · '] : [];
+        row.words.replaceChildren(...author, ...forYouWords(this.doc, item.text, { partial: true }));
         if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc));
       }
       row.item = item;
@@ -1540,7 +1547,10 @@ export class ForYouWindow {
       const peek = isNotice(first) ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
-      if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
+      if (first?.wait?.outside === true) {
+        frame.byline.replaceChildren(' — ', this.nameOf(first.wait.author_id), outsideMark(this.doc, first.wait),
+          ': ' + withoutInlineEmphasis(first.wait.text));
+      } else if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
@@ -1877,7 +1887,9 @@ export class ForYouWindow {
     const place = node(doc, 'span', 'for-you-place');
     const pill = release ? node(doc, 'span', 'for-you-agent for-you-release-badge', `Release ${release.number}`)
       : node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
-    if (!release) {
+    if (wait.outside === true) {
+      appendOutside(pill, wait);
+    } else if (!release) {
       const color = this.colorOf(wait.author_id);
       if (AGENT_PALETTE.includes(color)) pill.classList.add('agent-' + color);
     }
@@ -1895,7 +1907,7 @@ export class ForYouWindow {
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);
     element.append(card);
-    if (!release) {
+    if (!release && wait.outside !== true) {
       // Keep fourteen visible characters separate from the ellipsized tail.
       const asker = pill.textContent;
       let length = 0;

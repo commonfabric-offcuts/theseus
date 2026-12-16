@@ -171,7 +171,8 @@ export class WikiQuestionRow {
       const date = this.dateField?.value;
       const args = { kind: 'fact', subject: basis.subject, words, sources: [],
         ...(date && { date_ms: Date.parse(date) }) };
-      this.start(this.frame.card.command('supersede', basis, args), 'Retry answer', 'retire');
+      const undo = basis.kind === 'unknown' ? null : 'retire';
+      this.start(this.frame.card.command('supersede', basis, args), 'Retry answer', undo);
     };
     input.focus();
   }
@@ -325,7 +326,7 @@ export class WikiQuestionRow {
       this.doc.defaultView.setTimeout(() => {
         if (this.pending.get(this.key) === attempt) this.pending.delete(this.key);
       }, undoDuration);
-      if (attempt.undo) this.closePanel();
+      if (!attempt.keeperName) this.closePanel();
       if (this.frame.active()) await this.confirmed(attempt);
     } catch (error) {
       if (error.recorded) this.pending.delete(this.key);
@@ -345,7 +346,7 @@ export class WikiQuestionRow {
     if (attempt.noticed) return;
     attempt.noticed = true;
     if (this.pending.get(this.key) === attempt) this.pending.delete(this.key);
-    if (!attempt.undo) {
+    if (!attempt.undo && attempt.keeperName) {
       this.status.textContent = 'Asked ' + attempt.keeperName + '.';
       this.update(this.question);
       return;

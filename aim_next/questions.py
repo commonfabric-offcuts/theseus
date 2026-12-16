@@ -59,6 +59,9 @@ class Questions(AskReview):
                 or actor == parent["author_id"] or actor not in json.loads(parent["addressees"])
                 or private is not None and private != parent["author_id"]):
             return False
+        from .outside_agents import cannot_settle_decision
+        if cannot_settle_decision(db, actor, parent):
+            return False
         if parent["go_ahead"] and not decision and self._actor(db, actor)["kind"] == "human":
             return False
         return not (self._question_closed(db, parent["id"]) or self._withdrawal_value(db, parent["id"])

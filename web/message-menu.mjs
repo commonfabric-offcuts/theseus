@@ -31,7 +31,7 @@ import { dismissPopoverOnPress } from './dismiss.mjs';
 import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
-import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, answerOf, ANSWER_WORDS } from './reactions.mjs';
+import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow, preparedDossierOf } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
@@ -442,10 +442,17 @@ export class MessageMenu {
     return navigationStops(this.host);
   }
   // Whether the bar's ⋯ menu is open.
-  menuOpen() { return this.buttons.more.getAttribute('aria-expanded') === 'true'; }
-  // The ⋯ that shows the entry's menu and says "Link copied": the bar's, while
-  // the entry is lit; else none.
-  moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null; }
+  menuOpen() { return this.moreFor(this.lit)?.getAttribute('aria-expanded') === 'true'; }
+  // The lit entry's menu and "Link copied" anchor live on its byline or bar.
+  moreFor(entry) {
+    if (!entry || entry !== this.lit) return null;
+    return this.bylineTools(entry)?.querySelector('[data-tool=menu]') ??
+      (!this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null);
+  }
+  bylineTools(entry) {
+    const section = entry?.parentElement;
+    return section?.dataset?.unframed === 'true' ? section.querySelector(':scope > .stack-tools') : null;
+  }
   tagTarget(event) {
     if (event.code !== 'KeyT' || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.repeat || open) return null;
@@ -533,9 +540,18 @@ export class MessageMenu {
     }
     if (item.preview && !card.hidden) this.expand(card, item);
     this.paintCardTools(card, this.cardToolState(card, item));
-    // The shared menu owns whether Edit exists. Borrow its pencil only when
-    // offered; the bar and activation do not maintain a second permissions rule.
+    // The shared menu owns whether Edit exists. Recheck it before deciding
+    // where the controls can appear, including on a pressed stale action.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
+    if (this.lit?.parentElement?.dataset.unframed === 'true') {
+      this.bar.hidden = true;
+      if (open?.anchor === this.buttons.more) {
+        const focused = open.root.contains(this.doc.activeElement);
+        open.close(false);
+        if (focused) this.claim(this.lit);
+      }
+      return;
+    }
     this.buttons.reply.hidden = !this.buttons.edit.hidden;
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no, update } = this.buttons;
@@ -569,16 +585,7 @@ export class MessageMenu {
       update.setAttribute('aria-label', windowState?.label ?? choice.label);
       update.setAttribute('aria-disabled', String(state.pending || state.busy || Boolean(windowState?.until)));
     }
-    thumb.hidden = !mayThumb(item, this.viewer);
-    const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
-    const label = count ? `👍 ${count}` : '👍';
-    if (thumb.textContent !== label) thumb.textContent = label;
-    thumb.setAttribute('aria-pressed', String(ownThumb));
-    const pending = this.pending?.(item.id) ?? null;
-    thumb.disabled = pending !== null;
-    thumb.title = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
-    thumb.setAttribute('aria-label', count ? `${thumb.title}, ${count} total` : thumb.title);
-    paintThumbPending(thumb, pending);
+    this.paintThumbAction(thumb, item);
     const answerable = mayAnswer(item, this.viewer, this.kind), mine = answerOf(item, this.viewer);
     yes.hidden = no.hidden = !answerable;
     yes.setAttribute('aria-pressed', String(mine === 'yes')); no.setAttribute('aria-pressed', String(mine === 'no'));
@@ -711,6 +718,21 @@ export class MessageMenu {
   }
   paintCardReactions(card, item) {
     paintReactions(card, item, this.viewer, this.kind, this.doc, this.pending?.(item.id) ?? null, { nameOf: this.nameOf });
+    const byline = card.closest('.reply-stack[data-unframed=true]')?.querySelector(':scope > .stack-tools');
+    if (byline) {
+      let thumb = byline.querySelector('[data-tool=thumb]');
+      if (mayThumb(item, this.viewer)) {
+        if (!thumb) {
+          thumb = this.doc.createElement('button');
+          thumb.type = 'button';
+          thumb.className = 'stack-tool';
+          thumb.dataset.tool = 'thumb';
+          thumb.onclick = () => this.act('thumb', this.entryOf(card));
+          byline.prepend(thumb);
+        }
+        this.paintThumbAction(thumb, item);
+      } else thumb?.remove();
+    }
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
     const line = card.querySelector(':scope > .message-reactions');
     if (!line) return;
@@ -725,6 +747,24 @@ export class MessageMenu {
     const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
     if (reply.title !== label) { reply.title = label; reply.setAttribute('aria-label', label); }
     if (reply !== line.lastElementChild) line.append(reply);
+  }
+  paintThumbAction(button, item) {
+    button.hidden = !mayThumb(item, this.viewer);
+    const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
+    const label = count ? `👍 ${count}` : '👍';
+    if (button.textContent !== label) {
+      if (button.dataset.tool === 'thumb') {
+        const mark = ungivenThumb(this.doc);
+        if (count) mark.append(' ' + count);
+        button.replaceChildren(mark);
+      } else button.textContent = label;
+    }
+    button.setAttribute('aria-pressed', String(ownThumb));
+    const pending = this.pending?.(item.id) ?? null;
+    button.disabled = pending !== null;
+    button.title = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
+    button.setAttribute('aria-label', count ? `${button.title}, ${count} total` : button.title);
+    paintThumbPending(button, pending);
   }
   cardToolState(card, item) {
     const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
@@ -812,6 +852,8 @@ export class MessageMenu {
       this.light(null);
       return;
     }
+    const bylineMenu = name === 'more' ? this.bylineTools(entry)?.querySelector('[data-tool=menu]') : null;
+    if (bylineMenu) return bylineMenu.click();
     if (name === 'more') return this.more(item, this.buttons.more);
     if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => {
       this.paintCardTools(card, this.cardToolState(card, item));
@@ -990,11 +1032,15 @@ export class MessageMenu {
   // (StackFeed.paintStar), the bar through ⋯, and the message's inline
   // controls, including the reaction row. Shift-Tab comes back the same way.
   tab(event) {
-    if (!this.lit?.isConnected || preparedDossierOf(this.lit) || this.bar.style.visibility === 'hidden') return;
+    if (!this.lit?.isConnected || preparedDossierOf(this.lit)) return;
+    const byline = this.bylineTools(this.lit);
+    if (!byline && this.bar.style.visibility === 'hidden') return;
     const card = cardIn(this.lit), at = this.doc.activeElement;
     const star = card.querySelector(':scope > .message-author > .card-star, :scope > .message-author > .message-header-tail > .card-star');
     const folded = card.querySelector(':scope > .message-folded > .folded-thumb');
-    const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))].filter(each => each && !each.hidden && each.getClientRects().length);
+    const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))];
+    if (byline) order.splice(2, order.length - 2, ...byline.querySelectorAll('button'));
+    order.splice(0, order.length, ...order.filter(each => each && !each.hidden && each.getClientRects().length));
     if (!order.length) return;
     const inline = inlineStops(card);
     const index = order.indexOf(at), position = inline.indexOf(at);
@@ -1113,7 +1159,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     bindAction(button, item);
     return button;
   };
-  const palette=label==='This message'?renderMessagePalette({doc,root,items,makeButton,glyphFor:item=>glyphs[items.indexOf(item)]}):null;
+  const palette = label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton,
+    glyphFor: item => glyphs[items.indexOf(item)], showRename: Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
     if (!item.swatches) return makeButton(item, index);

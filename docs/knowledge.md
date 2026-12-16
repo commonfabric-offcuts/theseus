@@ -394,6 +394,12 @@ sources, author and original topic when placed or moved.
 | `knowledge.page_link` | `{page_id}` | `linked` (boolean) and `facts`, 1–25 distinct `{fact_id, fact_revision}` selections |
 | `knowledge.page_link_undo` | `{page_id, operation_id}` | None. The operation must be the reader's committed link batch. |
 | `knowledge.place` | `{fact_id}` | `page_id`, `field`, `section`, optional `cardinality` and `value` |
+| `knowledge.field_add` | `{page_id}` | `field`, `section`, `subject`, `words`, `sources` |
+
+`knowledge.field_add` creates a fact already placed in the named page and
+section. A new field accepts many values. An existing one-value slot with a
+current value returns `FIELD_OCCUPIED`. The add and placement share one
+operation receipt, so a retry returns the original fact.
 
 Pages accept duplicate names. Retirement keeps the page, its Wiki memberships
 and facts. Contents reads use only current pages. The page remains readable
@@ -521,7 +527,7 @@ The Wiki Fields client can pass `fields: {sort, direction, filter}` to
 `knowledge_page`. The object is opt-in. Its defaults are `field`, `asc`, and
 an empty filter. The sort keys are `field` (field then displayed value),
 `source` (the first readable source as displayed), `status` (unchecked,
-validated, disputed), and `updated` (the most recent recorded fact change,
+validated, disputed, not known), and `updated` (the most recent recorded fact change,
 or creation for older facts without history). Descending order reverses the
 sort. Ties use field, value, and fact ID. A fact with no field uses its
 subject as its heading.
@@ -530,7 +536,9 @@ The filter matches a literal, case-insensitive substring of the field,
 displayed value, or any readable citation's label or reference. It applies
 before pagination. `fact_count` and `field_count` count all matching facts
 and distinct headings in the requested scope, including on continuation
-pages. Each item also carries `updated_ms`. Use `sources: true` for the
+pages. `total_fact_count` reports the same section count before filtering.
+Each item also carries `updated_ms` and `field_many`. The latter is true
+for a named field that accepts more than one value. Use `sources: true` for the
 first readable source on each item. When changing the filter, order, or
 scope, start again without a cursor. Follow Core's cursor between
 requests of the same query.
@@ -744,6 +752,20 @@ compares the text inside the quotes. Within each rank, result order stays
 newest-first. Continue with the cursor from the same Wiki search.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
+
+For the Knowledge tab, pass `topic_id` and `kinds: ["knowledge_page", "knowledge"]`.
+The page group comes first and shows each matching page once. Its match
+names the readable Wiki to open with `wiki_id` and `wiki_name`. The facts group covers
+the topic's facts and readable facts linked into its outcome.
+
+`aim-next link FACT` prints a link that opens the topic's All facts view with
+the fact card selected. An authored link checks that the fact belongs to
+the named topic and that the writer and addressed readers can open it.
+
+The Knowledge tab reads each Wiki's available keeper and current readable fact
+count from knowledge_wikis. The result also gives the topic's Wiki count and
+its shared keeper when one keeper keeps every Wiki. The first knowledge page
+reports unplaced_count for readable current facts outside any readable Wiki.
 
 Use `all_wikis: true` in place of `wiki_id` to search all current Wikis the
 reader can open. The response includes `wiki_count` and one
@@ -1048,9 +1070,10 @@ cover only the returned page and follow the same access checks as their links.
 On a page from the Wiki’s own topic, the title action opens the composer
 addressed to its available keeper. A page shared from another topic stays
 readable when the reader has origin access, and Tell shows why it is disabled.
-The removable page subject is saved in the draft as
-`wiki_subject: {wiki_id, page_id}`. Publishing rechecks the page and keeper
-and records the existing page and Wiki subjects with the message.
+The removable subject is saved in the draft as
+`wiki_subject: {wiki_id, page_id}` from a page, or `wiki_subject: {wiki_id}` from
+the Wiki’s front screen. Publishing rechecks the current keeper and the
+page when specified, then records the subjects with the message.
 `knowledge_proposed` takes `request_page_id` to return proposals from public
 request dossiers with that page and Wiki subject. The scope follows the
 request when it proposes a new page or moves a fact. The page offers use the
@@ -1388,7 +1411,9 @@ the actor who set it and advances its revision when its options change.
 | `checklist` | Current tasks in the page section | `owner_id`, `done` | Open first, then `due` or `recent` |
 | `chart` | Dated amounts for one field, including that Wiki's open offers | Required `field`, optional `from_ms` and `through_ms` | `date` or `reverse_date` |
 
-A Chart setting also takes `expected_unit`, such as `"$"`, `"kg"`, or
+Set a Chart with `page view PAGE --section SECTION --kind chart --field FIELD
+--expected-unit UNIT`. Read its points with `page view PAGE --section SECTION
+--wiki WIKI`. A Chart setting takes `expected_unit`, such as `"$"`, `"kg"`, or
 `""` for unitless values. The field name is the basis for the series.
 The value must be a signed or unsigned decimal, optionally with correctly
 grouped thousands and a unit. A currency symbol can precede the amount.
