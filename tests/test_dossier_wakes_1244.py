@@ -152,8 +152,10 @@ class DossierWakesTest(AgentVerbCase):
         self.committed(self.post("Warm the first dossier.", self.root))
         branch = self.committed(self.post("Separate dossier.", by="agent-a"))["message_id"]
         self.assertEqual(self.preview(branch)["agents"], ["agent-a"])
+        previous = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
         self.committed(self.command("stack.join", {"into": self.root},
                                     {"message_id": branch}, {"join_revision": 0}))
+        self.assertGreater(self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"], previous)
         self.committed(self.post("For our second agent too.", branch, intent="tell", addressees=["agent-b"]))
         self.assertEqual(self.preview(self.root)["agents"], ["agent-a", "agent-b"])
         self.committed(self.command("stack.join", {"into": None},
@@ -172,6 +174,21 @@ class DossierWakesTest(AgentVerbCase):
         self.assertEqual(self.preview(branch, topic="destination")["agents"], ["agent-a", "agent-b"])
         move_reply = self.committed(self.post("After the move.", branch, topic="destination"))
         self.assertEqual(self.delivery_reasons(move_reply), [("agent-a", "dossier"), ("agent-b", "dossier")])
+
+    def test_index_does_not_prevent_repairing_a_legacy_join_cycle(self):
+        def join(message, into, revision):
+            return self.committed(self.command("stack.join", {"into": into},
+                                               {"message_id": message}, {"join_revision": revision}))
+
+        first = self.committed(self.post("First."))["message_id"]
+        reply = self.committed(self.post("Reply.", first, by="agent-a"))["message_id"]
+        other = self.committed(self.post("Other."))["message_id"]
+        join(reply, other, 0)
+        join(first, reply, 0)
+        join(reply, None, 1)
+        self.committed(self.setting())
+        join(first, None, 1)
+        self.assertEqual(self.preview(first)["agents"], ["agent-a"])
 
     def test_unsend_takes_a_sole_public_name_out_of_the_audience(self):
         self.committed(self.setting())

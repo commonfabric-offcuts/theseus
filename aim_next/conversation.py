@@ -799,12 +799,15 @@ class Conversation:
         audience.pop(actor, None)
         dossier = None
         if private is None and dossier_wakes.enabled(db, topic["workspace_id"]):
-            dossier = dossier_wakes.DossierAudience(db, topic["workspace_id"], parent["id"] if parent else None)
-        if dossier is not None and not internal_notice and not record_only:
-            if addressing.broadcasts(authored) and actor not in outside_subscribers and outside_record(db, writer) is None:
+            routes_by_dossier = not internal_notice and not record_only
+            broadcast = (routes_by_dossier and addressing.broadcasts(authored)
+                         and actor not in outside_subscribers and outside_record(db, writer) is None)
+            dossier = dossier_wakes.DossierAudience(
+                db, topic["workspace_id"], parent["id"] if parent else None, strict=routes_by_dossier and not broadcast)
+            if broadcast:
                 for recipient in outside_subscribers - set(addressees):
                     audience.pop(recipient, None)
-            else:
+            elif routes_by_dossier:
                 agents, coordinator = dossier_wakes.public_audience(db, actor, topic, dossier.people)
                 if not addressees and coordinator is not None:
                     agents.add(coordinator)

@@ -57,44 +57,54 @@ def _public_history(db, root):
         {"root": root, "actor": ""})}
 
 
+def _root(db, message_id, *, strict):
+    try:
+        return StackRoots(db, "").root(message_id)
+    except Refusal as error:
+        if strict or error.code != "STACK_CHANGED":
+            raise
+        return None
+
+
 class DossierAudience:
     """Public names by stable root. A topic move keeps the root and its members."""
 
-    def __init__(self, db, workspace_id, reply_to):
+    def __init__(self, db, workspace_id, reply_to, *, strict=True):
         self.prefix = _audience_prefix(workspace_id)
+        self.opening = reply_to is None
         self.key = None
         self.saved = None
         self.people = set()
         if reply_to is not None:
-            root = StackRoots(db, "").root(reply_to)
-            self.key = self.prefix + root
-            self.saved = _saved_audience(db, self.key)
-            self.people = _public_history(db, root) if self.saved is None else self.saved
+            root = _root(db, reply_to, strict=strict)
+            if root is not None:
+                self.key = self.prefix + root
+                self.saved = _saved_audience(db, self.key)
+                self.people = _public_history(db, root) if self.saved is None else self.saved
 
     def record_post(self, db, message_id, author, addressees):
         # The first public send to an older dossier seeds its history. The
         # remaining sends only add authors and explicitly named recipients.
         people = self.people | {author} | set(addressees)
-        if people != self.saved:
+        if (self.opening or self.key is not None) and people != self.saved:
             _save_audience(db, self.key or self.prefix + message_id, people)
 
 
 def record_edit(db, workspace_id, message_id, asked):
-    audience = DossierAudience(db, workspace_id, message_id)
+    audience = DossierAudience(db, workspace_id, message_id, strict=False)
     people = audience.people | set(asked)
-    if people != audience.saved:
+    if audience.key is not None and people != audience.saved:
         _save_audience(db, audience.key, people)
 
 
-def public_root(db, workspace_id, message):
-    if message["private_to"] is not None or not enabled(db, workspace_id):
-        return None
-    return StackRoots(db, "").root(message["id"])
+def public_root(db, message_id):
+    """Derived updates never prevent repairing broken or over-deep ancestry."""
+    return _root(db, message_id, strict=False)
 
 
 def refresh_public_dossiers(db, workspace_id, former_root, current_root, changed):
     """Rebuild only dossiers touched by a join, split or unsend."""
-    if former_root is None:
+    if former_root == current_root:
         return
     prefix = _audience_prefix(workspace_id)
     if current_root != changed:
