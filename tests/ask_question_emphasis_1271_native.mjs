@@ -30,17 +30,18 @@ try {
   assert.equal(ask.status, 'committed');
   const root = ask.result.message_id;
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, reducedMotion: 'reduce' });
-  page.setDefaultTimeout(10000);
-  page.setDefaultNavigationTimeout(20000);
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
   const open = async (topic, message) => {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(10000);
+    page.setDefaultNavigationTimeout(20000);
+    page.on('pageerror', error => errors.push(error.message));
     const url = new URL(origin);
     url.searchParams.set('topic', topic);
     if (message) url.searchParams.set('message', message);
     await page.goto(url.href);
     await page.locator('body[data-ready=true]').waitFor();
+    return page;
   };
   const check = async (surface, words, name) => {
     await words.waitFor();
@@ -49,8 +50,9 @@ try {
     await group.getByRole('button', { name: options[1], exact: true }).waitFor();
     assert.equal(await group.getAttribute('aria-label'), question);
     await surface.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
+    console.log(name + ' passed');
   };
-  await open(topic);
+  const page = await open(topic);
   const cover = page.locator('#messages .dossier-cover').filter({ hasText: question }).first();
   const card = page.locator(`#messages .message-card[data-id="${root}"]`);
   const feed = card.locator('.message-ask-choices');
@@ -58,17 +60,17 @@ try {
   if (!await feed.isVisible()) await card.locator('.stack-head .stack-who').click();
   await check(feed, feed.locator('.ask-choice-question'), 'feed');
   await check(cover, cover.locator('.cover-wait-question'), 'cover');
-  await open(topic, root);
-  const reader = page.locator('#reader[open] #reader-ask-choices');
+  const reading = await open(topic, root);
+  const reader = reading.locator('#reader[open] #reader-ask-choices');
   await check(reader, reader.locator('.ask-choice-question'), 'reader');
-  await page.locator('#reader-close').click();
-  await page.locator('#reader').waitFor({ state: 'hidden' });
-  await page.getByRole('tab', { name: 'Agents', exact: true }).click();
-  const agentAsk = page.locator(`[data-agent-card-ask="${root}"]`);
+  await reading.locator('#reader-close').click();
+  await reading.locator('#reader').waitFor({ state: 'hidden' });
+  await reading.getByRole('tab', { name: 'Agents', exact: true }).click();
+  const agentAsk = reading.locator(`[data-agent-card-ask="${root}"]`);
   await check(agentAsk, agentAsk.locator('.agent-card-ask-words'), 'agent');
 
-  await open(other);
-  const forYou = page.locator('.for-you-window');
+  const otherPage = await open(other);
+  const forYou = otherPage.locator('.for-you-window');
   await forYou.locator('.floating-window-title').click();
   const forYouRow = forYou.locator(`.for-you-list-row[data-dossier="${root}"]`);
   await check(forYouRow, forYouRow.locator('.agent-card-wait-source'), 'for-you');
