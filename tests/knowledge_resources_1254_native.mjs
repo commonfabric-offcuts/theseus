@@ -132,7 +132,6 @@ try {
             await batchMenu.waitFor({ state: 'hidden' });
             await page.keyboard.press('Escape');
             assert.equal(await pages.locator('.knowledge-resource-more').getAttribute('aria-expanded'), 'true');
-            await pages.locator('.knowledge-resource-more').click();
             await files.locator('.knowledge-resource-more').click();
             assert.equal(await files.locator('a.thumb:visible').count(), 4);
             await links.getByRole('button', { name: /^All \d+ ›$/ }).click();
@@ -147,16 +146,26 @@ try {
             assert.ok(feedY > 0, 'the fixture can scroll on Feed');
             await knowledge.evaluate(el => el.focus({ preventScroll: true }));
             await knowledge.press('Enter');
-            await pages.locator('.knowledge-resource-more').waitFor();
-            await page.evaluate(() => window.scrollTo(0, 130));
+            const expandedPages = pages.locator('.knowledge-resource-more[aria-expanded=true]');
+            await expandedPages.waitFor();
+            const lowerRow = pages.locator('a.row').nth(31);
+            await lowerRow.evaluate(row => row.scrollIntoView({ block: 'center' }));
             const knowledgeY = await page.evaluate(() => window.scrollY);
-            assert.ok(knowledgeY > 0, 'the fixture can scroll on Knowledge');
+            assert.ok(knowledgeY > 680, 'the reader is well inside the expanded list');
             await feed.evaluate(el => el.focus({ preventScroll: true }));
             await feed.press('Enter');
             await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 2, feedY);
             await knowledge.evaluate(el => el.focus({ preventScroll: true }));
             await knowledge.press('Enter');
+            await expandedPages.waitFor();
             await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 2, knowledgeY);
+            assert.equal(await pages.locator('a.row:visible').count(), 50);
+            assert.equal(await files.locator('a.thumb:visible').count(), 4);
+            assert.equal(await links.locator('.outcome-link:visible').count(), 4);
+            assert.ok(await lowerRow.evaluate(row => {
+              const box = row.getBoundingClientRect();
+              return box.height > 0 && box.top >= 0 && box.bottom <= window.innerHeight;
+            }), 'the page row stays visible at the restored scroll offset');
 
             const singlePage = await showTopic(page, origin, seed.blank_topic);
             const singleRow = singlePage.locator('[data-key=notebook] a.row').filter({ hasText: 'Resource page 01' });

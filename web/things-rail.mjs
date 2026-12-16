@@ -720,7 +720,12 @@ export class ThingsRail {
   // The keys leave the rail (panes.mjs): open over the page, it closes first.
   leave() { this.close(false); }
   control() { return this.doc.getElementById('things-open'); }
-  mountKnowledgeResources(host, status) {
+  knowledgeResourceExpansion() {
+    if (!this.knowledgeResources) return [];
+    return KNOWLEDGE_SECTIONS.map(([key]) => key)
+      .filter(key => this.sections.get(key).details.hasAttribute('data-resource-expanded'));
+  }
+  mountKnowledgeResources(host, status, expanded = []) {
     // A late Links update can repaint the last rail snapshot. The shelves
     // need their own read before they can show a whole Notebook count.
     this.serial++;
@@ -748,6 +753,7 @@ export class ThingsRail {
       part.summary.tabIndex = -1;
       part.details.open = true;
       part.details.hidden = true;
+      part.details.toggleAttribute('data-resource-expanded', expanded.includes(key));
       part.drawn = null;
       host.append(part.details);
     }

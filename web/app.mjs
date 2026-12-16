@@ -13252,6 +13252,7 @@ function closeTopicKnowledge(force = false) {
     topicTabScroll.knowledge = window.scrollY;
     topicTabScroll.route = isKnowledgeRoute(topicNavigation?.current) ? topicNavigation.current : null;
     topicTabScroll.factsOpen = Boolean(topicKnowledge?.factsOpen);
+    topicTabScroll.expandedResources = panes.things?.knowledgeResourceExpansion();
   }
   topicKnowledgeHost = null;
   panes.things?.unmountKnowledgeResources();
@@ -13383,20 +13384,19 @@ function showTopicKnowledge(restoreScroll = false) {
       },
     });
     topicKnowledge = shown;
-    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus);
-    return Promise.all([shown.load(), shown.loadWikis()]).then(() => {
+    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    return Promise.all([shown.load(), shown.loadWikis()]).then(async () => {
       if (!current()) return;
       if (restoreScroll && topicTabScroll.factsOpen) shown.showFacts(true, false);
-      if (scrollTop) void Promise.resolve(resources).then(() => {
-        if (stillOpening() && window.scrollY === 0) window.scrollTo({ top: scrollTop, behavior: 'instant' });
-      }).catch(() => {});
       void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
         .then(answer => {
           if (!current() || answer.topic_id !== topicId) return;
           researcher = answer.research_agent?.id;
           desktopTopicBar?.setKnowledgePeople(keeper, researcher);
         }).catch(() => {});
-      return scrollTop ? resources : undefined;
+      if (!scrollTop) return;
+      await resources;
+      if (stillOpening() && window.scrollY === 0) window.scrollTo({ top: scrollTop, behavior: 'instant' });
     });
   }).catch(error => {
     if (!stillOpening()) return;
