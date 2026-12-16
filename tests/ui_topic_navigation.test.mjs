@@ -510,7 +510,7 @@ test('a draft page is marked in a listing and a page not marked is not', async (
     const marked = new Node(), plain = new Node();
     paintChanged(marked, { revision: 2, read_revision: 2, draft: true });
     paintChanged(plain, { revision: 2, read_revision: 2, draft: false });
-    assert.deepEqual(marked.children.map(n => [n.className, n.textContent, n.title]), [['draft-mark', 'draft', DRAFT_TIP]]);
+    assert.deepEqual(marked.children.map(n => [n.className, n.textContent, n.title]), [['draft-mark', 'draft', undefined]]);
     assert.match(DRAFT_TIP, /agents do not read this page until the mark is cleared/);
     assert.deepEqual(plain.children, []);
   } finally { globalThis.document = previous; }

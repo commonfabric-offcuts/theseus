@@ -49,7 +49,6 @@ export function editChangeMark(doc, edited, changes = null, prefix = '') {
   const paint = () => {
     const accepted = !changes.shown();
     const label = accepted ? 'Show changes' : 'Accept changes';
-    toggle.title = label;
     toggle.setAttribute('aria-label', label);
     toggle.setAttribute('aria-pressed', String(accepted));
   };

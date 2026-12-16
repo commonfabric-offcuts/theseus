@@ -123,8 +123,7 @@ function inlineCardImage(row, image, name) {
     row.toggleAttribute('data-image-expanded', large);
     actions.hidden = !large;
     image.setAttribute('role', large ? 'link' : 'button');
-    image.title = large ? 'Open in a new tab' : `Expand ${name}`;
-    image.setAttribute('aria-label', large ? `Open ${name} in a new tab` : image.title);
+    image.setAttribute('aria-label', large ? `Open ${name} in a new tab` : `Expand ${name}`);
     image.alt = name;
   };
   const collapse = event => {
@@ -163,7 +162,7 @@ const show = (image, picture, row, inlineName, alt, decorative) => {
   if (decorative) return;
   image.tabIndex = 0; image.setAttribute('role', 'link');
   image.alt = alt ?? 'Open image in a new tab';
-  image.title = row.imageWindowSource ? 'Open image' : 'Open image in a new tab';
+  image.setAttribute('aria-description', row.imageWindowSource ? 'Open image' : 'Open image in a new tab');
   if (inlineName) inlineCardImage(row, image, inlineName);
 };
 // A thumbnail in the row, at its start unless place(image) puts it elsewhere:

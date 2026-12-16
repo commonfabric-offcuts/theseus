@@ -114,6 +114,26 @@ const sampleItems = () => [
   },
 ];
 
+test('For you can open a reply even when its dossier is already open', async () => {
+  const env = makeEnv(sampleItems());
+  const opened = [];
+  env.fy.reply = async (item, host, opener) => opened.push({ id: item.root_id, host, opener });
+  try {
+    await env.fy.load();
+    env.fy.frame.state.folded = false;
+    env.fy.setCurrent('r1');
+    const row = env.fy.rows.get('r1');
+    const composer = row.element.querySelector('.for-you-reply');
+    row.replyButton.onclick();
+    env.popped.add('m1');
+    env.fy.syncPoppedOut();
+    row.replyButton.onclick();
+    assert.deepEqual(opened, Array.from({ length: 2 }, () => ({ id: 'r1', host: composer, opener: row.replyButton })));
+  } finally {
+    env.fy.dispose();
+  }
+});
+
 test('a popped-out row still counts and brings its existing window forward', async () => {
   const items = sampleItems();
   const env = makeEnv(items);
