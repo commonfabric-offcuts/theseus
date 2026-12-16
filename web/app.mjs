@@ -4690,7 +4690,7 @@ function registerOneDossierWorkflow(view) {
       if (previousReply?.root.closest('#inline-center-dossier-reply')) {
         const previousOpening = previousReply.opening;
         const close = () => {
-          if (target() && replyRoot !== previous && owner.cards.get(previous) === presentation &&
+          if (target() && owner.cards.get(previous) === presentation &&
               replies.surface(presentation) === previousReply && previousReply.opening === previousOpening)
             void replies.close(previous, { focus: false, releaseHost: true }).catch(status);
         };
