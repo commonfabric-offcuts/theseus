@@ -15,15 +15,20 @@ from aim_next.server import create_server
 
 INSTANCE = "outside-agent-fixture"
 OWNER = "fixture-person"
+READER = "fixture-reader"
 TOPIC = "t1"
 
 
 class OutsideFixture:
     def __init__(self, root):
         self.path = root / "outside.sqlite3"
+        people = [{"id": OWNER, "kind": "human"}, {"id": "fixture-agent", "kind": "agent"}]
+        participants = ["fixture-agent"]
+        if "--invite-reader" in sys.argv[1:]:
+            people.append({"id": READER, "kind": "human"})
+            participants.append(READER)
         self.binding = initialize(
-            self.path, INSTANCE,
-            [{"id": OWNER, "kind": "human"}, {"id": "fixture-agent", "kind": "agent"}],
+            self.path, INSTANCE, people,
             authority_path=root / "control" / "authority.json",
         )["binding"]
         self.key = None
@@ -32,7 +37,7 @@ class OutsideFixture:
         self.command("workspace.create", "workspace", {"id": "w1", "title": "Isolated wiring", "team": []})
         self.command("opening.save", "save", {
             "workspace_id": "w1", "topic_id": TOPIC, "title": "Read here",
-            "body": "An ordinary message in the fixture topic.", "participants": ["fixture-agent"], "attachments": [],
+            "body": "An ordinary message in the fixture topic.", "participants": participants, "attachments": [],
         }, {"opening_id": "opening"}, {"opening_revision": 0})
         self.command("opening.publish", "publish", {}, {"opening_id": "opening"}, {"opening_revision": 1})
         self.server = create_server(self.store, INSTANCE, OWNER, REPO / "web", port=0)
@@ -54,6 +59,17 @@ class OutsideFixture:
         method = request["method"]
         if method == "ready":
             return {"origin": self.server.origin}
+        if method == "reader_origin":
+            if not getattr(self, "reader", None):
+                self.reader = create_server(self.store, INSTANCE, READER, REPO / "web", port=0)
+                self.reader_thread = threading.Thread(target=self.reader.serve_forever, daemon=True)
+                self.reader_thread.start()
+            return self.reader.origin
+        if method == "invite_view":
+            target = {"agent_id": request["agent_id"]}
+            return self.store().view(OWNER, "outside_agent", target)
+        if method == "invite_exchange":
+            return self.store().exchange_outside_key(request["token"], request["login"])["actor_id"]
         if method == "outside_invite":
             version = self.store().view(OWNER, "topic", {"topic_id": TOPIC})["topic"]["version"]
             invited = self.command("outside_agent.invite", "invite", {
@@ -115,6 +131,10 @@ def main():
             server.shutdown()
             server.server_close()
             thread.join()
+            if getattr(fixture, "reader", None):
+                fixture.reader.shutdown()
+                fixture.reader.server_close()
+                fixture.reader_thread.join()
 
 
 if __name__ == "__main__":

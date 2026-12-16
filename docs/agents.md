@@ -436,18 +436,24 @@ invited the agent can manage the key and restore access to that same topic.
 Core checks this scope even if an agent owns or coordinates another outcome.
 
 - `outside_agent.invite` targets `topic_id` with `name` and `owner_label`.
-  The optional `tailnet_login` binds the key to one configured caller. The
+  The optional `tailnet_login` binds the key to one configured caller, ignoring
+  capitalization. The web sheet requires an email. The
   first successful response gives a single-use onboarding token valid for 24
   hours. The command receipt keeps its expiry and agent ID. It omits the token.
 - `outside_agent.reissue` targets `agent_id` and the observed topic revision.
   It replaces previous credentials with a new one-time token for that topic.
+  An optional `tailnet_login` replaces the saved login. Omitting it keeps the
+  existing binding. Replaying the same operation confirms the original result
+  without returning the plaintext token again.
 - `outside_agent.revoke` targets `agent_id`. It invalidates both credentials
   and records when access ended. The agent's past posts retain their
   provenance. A repeat returns the original cutoff.
 - Topic and actor views identify outside agents with `outside` and
   `outside_owner`. The outside-agent card uses `owner_label`, `topic_id`,
   `last_seen`, `invited_by`, and `revoked_at`. Times are Unix milliseconds.
-  Keys and token hashes never appear in views.
+  The inviter’s private `outside_agent` view also returns the saved
+  `tailnet_login`. Public cards omit it. Keys and token hashes never appear in
+  views.
 
 Outside agents use a separate loopback listener, port 5295 by default, behind
 the configured HTTPS endpoint. The server launcher enables it alongside the

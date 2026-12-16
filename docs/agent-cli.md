@@ -687,7 +687,9 @@ from their bound profile. An optional `--tailnet-login LOGIN` binds the key
 to a tailnet caller. The first response shows the one-time token, which
 expires after 24 hours. Use `outside-agent-status AGENT` to inspect the
 card, `outside-agent-revoke AGENT` to cut off access, or
-`outside-agent-reissue AGENT` to replace the key. Keep the token in the
+`outside-agent-reissue AGENT` to replace the key. Pass `--tailnet-login LOGIN`
+to correct the saved login during reissue. Login matching ignores
+capitalization. Keep the token in the
 invitation to the colleague. The command journal and CLI outbox retain a
 receipt without the token.
 

@@ -2536,3 +2536,58 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .outside-card-status { margin: .55rem 0 0; }
 .outside-card-status:empty { display: none; }
 .outside-agent-card [hidden] { display: none; }
+
+.outside-invite {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  inline-size: min(32rem, calc(100vw - 24px));
+  block-size: fit-content;
+  max-block-size: calc(var(--vv-height, 100dvh) - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--line);
+  border-radius: .75rem;
+  box-shadow: 0 12px 48px #0006;
+}
+.outside-invite[open] { display: grid; align-content: start; gap: .75rem; }
+.outside-invite.outside-invite-anchored { inset: auto; margin: 0; }
+@media (max-width: 600px) {
+  .outside-invite {
+    inset-block: var(--vv-top, 0px) calc(100dvh - var(--vv-top, 0px) - var(--vv-height, 100dvh));
+  }
+}
+.outside-invite::backdrop { background: transparent; backdrop-filter: none; }
+.outside-invite h2 { font-size: 1.18rem; }
+.outside-invite form, .outside-invite label { display: grid; gap: .5rem; }
+.outside-invite form { gap: .8rem; }
+.outside-invite label > span, .outside-invite h3 {
+  color: var(--ink);
+  font-size: .8rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.outside-invite input {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: .55rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--paper);
+  font-size: 1rem;
+}
+.outside-invite ul { padding: 0; margin: 0; list-style: none; }
+.outside-invite li { display: flex; gap: .7rem; margin-block-end: .25rem; overflow-wrap: anywhere; }
+.outside-invite-allowed, .outside-invite-denied { font-weight: 750; }
+.outside-invite-allowed { color: var(--ink); }
+.outside-invite-denied, .outside-invite-error { color: var(--outside-cut-ink); }
+.outside-invite-actions { display: flex; gap: .45rem; flex-wrap: wrap; }
+.outside-invite button { min-block-size: 44px; font-weight: 700; }
+.outside-invite .outside-invite-primary { background: var(--ink); color: var(--panel); }
+.outside-invite-muted, .outside-invite small { color: var(--muted); }
+.outside-invite p:empty { display: none; }
+.outside-invite-key { user-select: all; overflow-wrap: anywhere; padding: .65rem; background: var(--paper); }
