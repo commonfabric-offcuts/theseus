@@ -16,7 +16,9 @@ selects1. The rail menu uses the same choice writer.
 
 Option-click and Option-Shift-click a folder to dim or undim its row.
 The folder keeps its open or folded state, and its children keep their own
-choices. Hover over a dimmed folder to show its usual ink and marks.
+choices. Hover over a dimmed folder to show its usual ink. A closed dimmed
+folder keeps its unread count visible. It brightens when something inside
+waits on you, then returns to its saved dim choice when the last wait clears.
 
 Each person's two saved Dim presets are available on their devices.
 Updated rails read `rail_dimming` with `version: 2`. Version 2 adds
