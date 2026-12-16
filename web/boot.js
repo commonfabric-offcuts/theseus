@@ -28,12 +28,12 @@ addEventListener('error', async event => {
     const status = document.getElementById('app-status');
     if (bootNoticeClosed) { status.hidden = true; return; }
     const again = document.createElement('button');
-    again.type = 'button'; again.className = 'updated-reload'; again.title = 'Reload Theseus'; again.textContent = 'Reload';
+    again.type = 'button'; again.className = 'updated-reload'; again.setAttribute('aria-label', 'Reload Theseus'); again.textContent = 'Reload';
     again.onclick = () => location.reload();
     // No module ran, so this fallback cannot import the page's notice helper.
     const close = document.createElement('button');
     close.type = 'button'; close.className = 'page-notice-close'; close.textContent = '×';
-    close.title = 'Close notice'; close.setAttribute('aria-label', 'Close notice');
+    close.setAttribute('aria-label', 'Close notice');
     close.onclick = () => {
       bootNoticeClosed = true; status.hidden = true;
       if (document.activeElement === close) document.getElementById('main')?.focus({ preventScroll: true });

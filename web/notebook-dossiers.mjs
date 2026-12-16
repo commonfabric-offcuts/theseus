@@ -66,7 +66,7 @@ export class NotebookDossiers {
       for (const row of page.items) {
         if (this.seen.has(row.id)) continue;
         this.seen.add(row.id);
-        const button = this.doc.createElement('button'); button.type = 'button'; button.textContent = row.title; button.title = row.title;
+        const button = this.doc.createElement('button'); button.type = 'button'; button.textContent = row.title;
         button.onclick = () => { this.close(); this.choose(row.id); }; this.list.append(button);
       }
       this.next = page.next; this.more.hidden = page.next === null;

@@ -75,7 +75,6 @@ export function wikiLinkTools(frame, trigger, pageId, title) {
   };
   const link = frame.button('', copy, 'wiki-link-tool wiki-copy-link');
   link.setAttribute('aria-label', label);
-  link.title = label;
   link.append(glyph('link', doc, 18));
   tools.append(link, trigger, notice);
   const items = phone => [

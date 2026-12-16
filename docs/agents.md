@@ -1016,7 +1016,8 @@ For you checks the current fact, date, Wiki and page access each time.
 
 Set `wiki_deadlines: true` to include these notices and optionally give the
 reader's IANA `deadline_time_zone`. The default is UTC. The `wiki_deadline`
-object has `id`, `wiki_id`, `page_id`, `fact_id`, and `date_ms`.
+object has `id`, `wiki_id`, `page_id`, `fact_id`, `date_ms`, and the current
+fact's `words` for a short preview on its card.
 The row's title is the Wiki page name and its topic and workspace identify the
 page's own outcome. The notice shares the paged list and does not count as
 waiting. `wiki_deadline_count` covers the selected scope, and notices outside a
