@@ -319,7 +319,7 @@ export class WikiNoteMentions {
     if (row.answer) {
       card.open = this.expanded.get(row.message_id) ?? true;
       const words = this.node('div', 'wiki-notes-mention-answer');
-      formatWords(words, row.answer.body);
+      formatWords(words, row.answer.body, { copyFences: true });
       const text = this.doc.createTreeWalker(words, 4);
       for (let node = text.nextNode(); node; node = text.nextNode()) markSourceDecoration(node);
       card.append(words);

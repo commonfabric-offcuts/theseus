@@ -271,7 +271,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     selected, open_count, archived, kept_count = [], 0, 0, 0
     open_rows, listed_rows = [], []
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
-    stars = None if topic["kind"] == "topic" else {}
+    stars = None
     gaps, anchor, gap = [], None, None
     for row in rows:
         boundary, keep, done = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False)
@@ -281,9 +281,9 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
             if open_ids is not None and (collect_open is not None or len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT):
                 open_ids.append(row["id"])
         else:
-            kept = topic["kind"] == "topic" and bool(keep)
+            kept = bool(keep)
             if not done and not kept:
-                if tag is not None and topic["kind"] == "topic":
+                if tag is not None:
                     kept = db.execute("SELECT " + dossier_starred("SELECT :root"),
                                       {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
                 else:
@@ -561,7 +561,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         aside_done = current.get("aside_done") or {}
         if include_archive_state:
             below = through is not None and newest_other <= through
-            kept = (below and topic["kind"] == "topic" and not aside_done.get("ask_id")
+            kept = (below and not aside_done.get("ask_id")
                     and (starred or current.get("aside_keep", False)))
             item["archived"] = below and not kept
             if item["archived"]:

@@ -244,7 +244,11 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
   const api = { bootstrap: async () => bootstrap, view: async (name, args) => {
     calls.push({ name, args });
-    if (name === 'topic') return { instance_id: 'fixture', topic, participants: [] };
+    if (name === 'topic') return { instance_id: 'fixture', topic, participants: [],
+      summary: { topic_id: topic.id, latest_message_id: [...views.messages.values()].at(-1)?.id ?? null } };
+    if (name === 'topic_dossiers') return { instance_id: 'fixture', topic_id: args.topic_id, items: [],
+      dossiers: [], next_cursor: null, newest_seq: views.newest, commit_seq: 1,
+      relevant_versions: { topic: 1 }, counts: { open: 0, archived: 0 } };
     if (name === 'workspace') return { instance_id: 'fixture', workspace: { title: 'Workspace' } };
     if (name === 'workspace_counts') return { instance_id: 'fixture', items: args.workspace_ids.map(id => ({ id, unread: 0, addressed: 0, build: { unread: 0, addressed: 0 }, cover_waiting: 0, light: null })) };
     if (name === 'marks') return { instance_id: 'fixture', topic_id: args.topic_id, items: [], next_cursor: null };
@@ -293,7 +297,11 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const reader = { keepReplyVisible: RealReader.prototype.keepReplyVisible, narrow: { addEventListener() {} }, layoutChoice: null, notice: what => { showLine(get('reader-notice'), what); events.push(['reader-notice', lineText(what)]); }, paintOffer() {}, paintStatus() {}, hideUnavailableSource() {}, drawSource() {}, drawAttachments() {}, paintOrigin: source => events.push(['origin', source]), paintTitle: source => events.push(['title', source.title]) };
   const views = { scope: {}, messages: new Map(), retain() {}, messagesPage() { paints.push('messages'); }, memoryPage() { paints.push('memory'); }, readUnread: async () => true, readState: async () => true, placeAfresh() {}, sighted() {}, opened() {}, refreshKeys: () => [], refresh: async () => {}, keys: () => [], runOf: () => 1, showAlone: () => false, aloneItem: () => null };
   Object.assign(views, { instanceId: bootstrap.instance_id, topicId: topic.id, starRoots: new Set(), starSerial: 0,
-    resetStars: TopicViews.prototype.resetStars, readStarred: TopicViews.prototype.readStarred, paint() {}, invalidate() {} });
+    resetStars: TopicViews.prototype.resetStars, readStarred: TopicViews.prototype.readStarred, paint() {}, invalidate() {},
+    reader: bootstrap.actor, dossierSeen: new Map(), dossierSightings: new Map(),
+    dossierRead: TopicViews.prototype.dossierRead, dossierReading: TopicViews.prototype.dossierReading,
+    confirmDossierReading: TopicViews.prototype.confirmDossierReading, unreadForDossier: TopicViews.prototype.unreadForDossier,
+    settleDossierMessage: TopicViews.prototype.settleDossierMessage, learnDossierReply: TopicViews.prototype.learnDossierReply });
   const fresh = { enabled: true, invalidate: (...args) => events.push(['invalidate', ...args]), request: async () => events.push(['request']), setVisible: () => events.push(['freshness-enabled']), schedule() {}, restartLag() {} };
   class IntersectionObserver {
     constructor(callback, options) { this.callback = callback; this.options = options; this.targets = []; observers.push(this); }
@@ -302,6 +310,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   }
   const scope = { ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
     headerNote: get('phone-note'),
+    performance,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
     window: { innerHeight: 600, scrollY: 0,
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
@@ -5068,11 +5077,14 @@ test('cards inside a reply stack count as read on screen, and a range breaks at 
 async function conversationPage(list, { waits = [], href = 'https://fixture/?topic=t1', folded = [], legacyPositions = false } = {}) {
   const painted = { tags: new Map(), asks: new Map(), about: new Map() }, renames=[];
   const f = fixture(href, { history: { state: null, replaceState(_state,_title,url) {renames.push(url);} },
-    paintItemTags: (card, item, shownWaits, _reader, open) => painted.tags.set(card.dataset.id, { card, item, waits: shownWaits, open }),
+    paintConversationItem: (card, item, open) => {
+      if (item.item) painted.tags.set(card.dataset.id, { card, item, open });
+    },
     paintAsksYou: (author, item, shownWaits, reader) => painted.asks.set(item.id, (shownWaits ?? []).some(wait => wait.on === reader && wait.ask_message_id === item.id)),
     paintAbout: (card, item, _reader, open) => painted.about.set(card.dataset.id, { item, open }) });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.topic.kind = 'conversation';
+  f.topic.outcome_title = 'Workspace';
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   const opens = [];
   f.registry.open = async (ref, options) => {
@@ -5146,7 +5158,8 @@ test('a covered dossier keeps its first sheet above every message through an edi
     assert.equal(standingWords.textContent || standingWords.children[0].textContent, stands);
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
-    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'dossier-reply', 'menu', 'keep']);
+    assert.deepEqual(tools.children.map(button => button.dataset.tool ?? button.getAttribute('aria-label')),
+      ['reply', 'dossier-reply', 'Pop out dossier', 'menu', 'keep']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };
@@ -5183,7 +5196,7 @@ test('on the conversation page replies stack under the message they answer, as i
   assert.equal(unreadDisclosureOf(stack), undefined);
   assert.equal(toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(toggle.className, 'stack-toggle');
-  assert.equal(painted.tags.size, 0, 'the retired item-tag painter is never called');
+  assert.deepEqual([...painted.tags.keys()].sort(), ['m1', 'm3', 'm6'], 'item outcomes follow their own cards');
   assert.ok(['m1','m2','m3','m4','m5','m6'].every(id => entryIn(f,id).dataset.item === undefined), 'no Only new markers');
   assert.deepEqual([painted.asks.get('m4'), painted.asks.get('m2')], [true, false], '"Asks you" on the stacked ask, and on no other');
 });
@@ -5196,7 +5209,7 @@ test('on the conversation page a link from a tag or the address lands on a reply
   for (const id of ['m2', 'm4']) entryIn(f, id).scrollIntoView = () => scrolled.push(id);
   assert.equal(entryIn(f, 'm2').hidden, true, 'the reply the item\'s Answered tag names is folded away');
   // "agent-a's reply" on m1's Answered tag.
-  painted.about.get('m1').open('message', 'm2'); await settle();
+  painted.tags.get('m1').open('message', 'm2'); await settle();
   assert.equal(stackOf('m2').dataset.fold, 'folded', 'the dossier stays closed');
   assert.equal(entryIn(f, 'm3').hidden, true, 'the other folded replies stay hidden');
   assert.deepEqual([entryIn(f, 'm2').hidden, scrolled, opens.at(-1)], [false, ['m2'], ['m2', 'm2']],
@@ -5647,7 +5660,7 @@ test('835 legacy conversation links resolve to the ordinary topic with its actua
   assert.equal(f.owners().registry.inline.editors.reply.context.topicId,'t1');
   assert.equal(f.owners().registry.inline.editors.reply.draft.body,'kept');
   assert.equal(f.get('topic-menu').hidden,true,'Core still refuses conversation settings');
-  assert.equal(f.get('topic-title').textContent,'Fixture');
+  assert.equal(f.get('topic-title').textContent,'Workspace');
   assert.equal(f.get('conversation-show').children.length,0);
   assert.equal(f.get('conversation-row').children.length,0);
 });
@@ -7322,7 +7335,7 @@ test('926 changing kind preserves the shared file reservation for the same writi
 test('894 real app constructor wires the existing command client and bootstrap into Notebook creation', () => {
   const f = fixture(), app = webSource('app.mjs');
   const owner = app.slice(app.indexOf('  inline = new InlineComposer({'), app.indexOf('  reader = new Reader({'));
-  const capability = f.runObservation('(() => { const topicImages = () => {}, imageBytes = () => {}, memoryAnswer = { reader_may_write: true }; ' + owner + '; return inline.callbacks.notebook; })()');
+  const capability = f.runObservation('(() => { here = { conversation: false }; const topicImages = () => {}, imageBytes = () => {}, memoryAnswer = { reader_may_write: true }; ' + owner + '; return inline.callbacks.notebook; })()');
   assert.ok(capability, 'topic pencil receives Notebook creation capability');
   assert.equal(capability.api, f.api); assert.equal(capability.bootstrap, f.bootstrap); assert.equal(typeof capability.open, 'function'); assert.equal(capability.mayWrite, true);
 });
@@ -7544,7 +7557,7 @@ for (const permission of [false, undefined]) test(`894 B3 actual app wiring deni
   const f = fixture(), app = webSource('app.mjs');
   const owner = app.slice(app.indexOf('  inline = new InlineComposer({'), app.indexOf('  reader = new Reader({'));
   const memoryAnswer = JSON.stringify(permission === undefined ? {} : { reader_may_write: permission });
-  const capability = f.runObservation('(() => { const topicImages = () => {}, imageBytes = () => {}, memoryAnswer = ' + memoryAnswer + '; ' + owner + '; return inline.callbacks.notebook; })()');
+  const capability = f.runObservation('(() => { here = { conversation: false }; const topicImages = () => {}, imageBytes = () => {}, memoryAnswer = ' + memoryAnswer + '; ' + owner + '; return inline.callbacks.notebook; })()');
   assert.equal(capability.mayWrite, false);
   assert.equal(capability.api, f.api); assert.equal(capability.bootstrap, f.bootstrap);
 });

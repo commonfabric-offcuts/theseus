@@ -438,7 +438,7 @@ export class SheetDossier {
         notice.textContent = item.withheld ? 'Message being edited.' : item.removal.kind === 'unsent' ? 'Message unsent.' : 'Message retracted.';
         card.append(notice);
       } else {
-        paintCardWords(card, item, cardWordOptions(item, { revision: item.revision, displayRules: this.displayRules?.() }));
+        paintCardWords(card, item, cardWordOptions(item, { revision: item.revision, copyFences: true, displayRules: this.displayRules?.() }));
         this.addAttachments(card, item, downloads);
         this.addDetails(card, item, rootId);
       }
