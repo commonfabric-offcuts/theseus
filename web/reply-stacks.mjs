@@ -2886,7 +2886,7 @@ export function repaintStackReading(list, ids, messages, { center = null, record
     if (!moved.some(node => node.contains(box))) continue;
     box.scrollLeft = position.left; box.scrollTop = position.top; state.scrolled.delete(box);
   }
-  if (!center) state.on?.arranged?.();
+  state.on?.arranged?.(center ? state.sections.get(center) : null);
   return true;
   } finally { restoreFocus(); }
 }
