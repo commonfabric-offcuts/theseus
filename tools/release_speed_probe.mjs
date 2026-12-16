@@ -183,9 +183,9 @@ export async function samplePage(page, server, delayed, { keyboardJump = false }
   return { cold, coldStars, switchStars, jump, reader, switchedOpen, link };
 }
 
-function measureOpening({ instance, actor, topic, windowIds, outcome }) {
-  const result = window.speedOpening = outcome
-    ? { titlePainted: null, cardsAttached: null, navigationShown: null, firstCard: null, ready: null }
+function measureOpening({ instance, actor, topic, windowIds, outcomeDossier }) {
+  const result = window.speedOpening = outcomeDossier
+    ? { titlePainted: null, cardsAttached: null, navigationShown: null, firstCard: null, firstCardSurface: null, ready: null }
     : { topicReady: null, restoreStart: null, firstCard: null, ready: null };
   if (windowIds.length) {
     const storageKey = 'theseus-message-windows:' + JSON.stringify([instance, actor]);
@@ -206,14 +206,24 @@ function measureOpening({ instance, actor, topic, windowIds, outcome }) {
     return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth
       && box.bottom > 0 && box.top < innerHeight;
   };
+  const cards = '#messages .message-card';
+  const outcomeCard = outcomeDossier && `${cards}[data-id="${CSS.escape(outcomeDossier)}"]`;
+  const oldOutcomeCards = '.outcome-topic-cards a.outcome-topic-card';
   const paint = () => {
-    const cards = outcome ? '.outcome-topic-cards a.outcome-topic-card' : '#messages .message-card';
-    if (outcome) {
+    if (outcomeDossier) {
       if (document.querySelector('#topic-title')?.textContent?.trim()) result.titlePainted ??= performance.now();
-      if (document.querySelector(cards)) result.cardsAttached ??= performance.now();
+      const feedCard = document.querySelector(outcomeCard);
+      const topicCards = Array.from(document.querySelectorAll(oldOutcomeCards));
+      if (feedCard || topicCards.length) result.cardsAttached ??= performance.now();
       const navigation = document.querySelector('#topic-navigation');
       if (navigation && !navigation.hidden) result.navigationShown ??= performance.now();
-      if (Array.from(document.querySelectorAll(cards)).some(shown)) result.firstCard ??= performance.now();
+      if (result.firstCard == null) {
+        const surface = shown(feedCard) ? 'feed-dossier' : topicCards.some(shown) ? 'topic-card' : null;
+        if (surface) {
+          result.firstCard = performance.now();
+          result.firstCardSurface = surface;
+        }
+      }
       if (document.body?.dataset.ready === 'true') result.ready ??= performance.now();
     } else {
       const topicReady = document.body?.dataset.ready === 'true' && !document.querySelector('#messages')?.inert;
@@ -224,7 +234,7 @@ function measureOpening({ instance, actor, topic, windowIds, outcome }) {
       if (firstCard) result.firstCard ??= performance.now();
       if (windows === windowIds.length && topicReady) result.ready ??= performance.now();
     }
-    const complete = outcome
+    const complete = outcomeDossier
       ? [result.titlePainted, result.cardsAttached, result.navigationShown, result.firstCard, result.ready]
           .every(mark => mark != null)
       : result.firstCard != null && result.ready != null;
@@ -242,11 +252,12 @@ async function quietViews(page) {
 }
 
 async function openingSample(browser, server, { windowIds = [], outcome = false } = {}) {
-  const { instance, actor, target_topic: topic } = server;
+  const { instance, actor, target_topic: topic, outcome_dossier: outcomeDossier } = server;
+  if (outcome) assert.ok(outcomeDossier, 'the board has an Outcome Feed dossier');
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
     await context.addInitScript(instrument, { instance, actor });
-    await context.addInitScript(measureOpening, { instance, actor, topic, windowIds, outcome });
+    await context.addInitScript(measureOpening, { instance, actor, topic, windowIds, outcomeDossier: outcome ? outcomeDossier : null });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     await page.goto(server.origin + (outcome ? '/?workspace=w' : '/?topic=' + topic));
@@ -311,10 +322,14 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
   }
 }
 
+export function sampleOutcomeOpening(browser, server) {
+  return openingSample(browser, server, { outcome: true });
+}
+
 export async function sampleWindowSpeed(browser, server) {
   assert.equal(new Set(server.window_roots).size, 3, 'three distinct same-topic window roots');
   const noWindows = await openingSample(browser, server);
   const withWindows = await openingSample(browser, server, { windowIds: server.window_roots });
-  const outcome = await openingSample(browser, server, { outcome: true });
+  const outcome = await sampleOutcomeOpening(browser, server);
   return { noWindows, withWindows, outcome };
 }
