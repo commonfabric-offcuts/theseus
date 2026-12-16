@@ -150,7 +150,7 @@ export class AgentDayReplies {
     card.toggleAttribute('data-cover-window-new', unread);
     fresh.hidden = !unread;
     paintCardWords(card, item, cardWordOptions(item, {
-      revision, editableCode: card.tabIndex === 0, displayRules: day.inside.displayRules(),
+      revision, copyFences: true, editableCode: card.tabIndex === 0, displayRules: day.inside.displayRules(),
     }));
     let source = card.querySelector(':scope > .agent-day-full-reply');
     if (item.preview || item.attachments?.length) {

@@ -4059,7 +4059,7 @@ function wikiDiscussionControls(current) {
       const author = node('span', undefined, 'message-author');
       card.append(author);
       paintCardAuthor(author, item);
-      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), displayRules: displayRules() }));
+      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: true, displayRules: displayRules() }));
       const cue = card.querySelector('.message-preview-cue');
       if (cue) {
         const link = node('a', cue.textContent, cue.className);

@@ -44,7 +44,7 @@ export function paintAnswerLinks(host, item) {
     return anchor;
   }));
 }
-export function cardWordOptions(item, { revision, showChanges = true, displayRules = [], copyFences = true, editableCode = false } = {}) {
+export function cardWordOptions(item, { revision, showChanges = true, displayRules = [], copyFences = 'feed', editableCode = false } = {}) {
   return { partial: item.preview === true, replyBasis: item.reply_basis ?? null,
     agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences, editableCode,
     revision, struck: item.struck ?? null, showChanges, displayRules, broadcastWords: !item.whisper && !item.outside };

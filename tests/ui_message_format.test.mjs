@@ -935,7 +935,7 @@ test('the Reader draws plain words as written, whitespace at the end aside, and 
   }
 });
 
-test('fence copy is opt-in, preserves payload and quote mapping, and excludes box tables', () => {
+test('fence copy is opt-in, preserves payload and quote mapping, and excludes inline code and box tables', () => {
   const body = '> ~~~~ text\r\n> \t  α <tag> & `literal`  \r\n> \r\n> end\r\n> ~~~~\r\n\r\nAfter `inline`.';
   assert.equal(byClass(render(body), 'fence-copy').length, 0);
   const host = render(body, { copyFences: true });
