@@ -11797,8 +11797,11 @@ async function initialize() {
       !registry.disposed && topic?.id === readerTopic && listAccessEpoch === pinEpoch;
     topicPins = new TopicPins({ host: $('topic-pins'), topicId: readerTopic, bootstrap, current, run,
       read: (name, args, options) => api.view(name, args, options),
-      send: (target, args) => api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
-        kind: 'topic_pin.set', target, expected: { authority: registry.runtime.current }, args }),
+      send: (target, args) => {
+        const { authority_id, authority_epoch } = registry.runtime.current;
+        return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+          kind: 'topic_pin.set', target, expected: { authority: { authority_id, authority_epoch } }, args });
+      },
       nameOf: displayActor, displayRules, onScreen, active: readingAllowed,
       see: (item, revision) => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision }),
       openTopic: (destination, message, opener) => openDestination({ ...topicTarget(destination.id, message), land: 'dossier' },

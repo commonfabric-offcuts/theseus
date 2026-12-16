@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import reader_fixture
+from unittest.mock import patch
+
+from aim_next import store as store_module
+from fixtures.scale_1250 import construction_batch
 
 
 class TopicPinsCase(reader_fixture.ReaderCase):
@@ -128,3 +132,28 @@ class TopicPinsCase(reader_fixture.ReaderCase):
         hidden = self.post("Private words", whisper=True, addressees=["agent-a"])
         self.rejected(self.set_pin(hidden, actor="other-reader"), "FORBIDDEN")
         self.assertEqual(self.pins("other-reader"), [])
+
+    def test_summary_reads_batch_pin_targets_in_a_large_topic(self):
+        roots = [self.post(f"Pinned dossier {n}") for n in range(7)]
+        with construction_batch(self.path):
+            for n in range(600):
+                self.post(f"Unrelated dossier {n}")
+        self.committed(self.set_pin(roots[0]))
+        original = store_module._connect
+        statements = []
+
+        def traced(*args, **kwargs):
+            db, runtime = original(*args, **kwargs)
+            db.set_trace_callback(statements.append)
+            return db, runtime
+
+        with patch.object(store_module, "_connect", traced):
+            self.assertEqual(len(self.pins()), 1)
+        one = len(statements)
+        for root in roots[1:]:
+            self.committed(self.set_pin(root))
+        statements.clear()
+        with patch.object(store_module, "_connect", traced):
+            self.assertEqual([pin["id"] for pin in self.pins()], roots)
+        self.assertEqual(len(statements), one, "six added roots need no extra store round trips")
+        self.assertTrue(any("json_each" in sql for sql in statements))

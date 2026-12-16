@@ -79,7 +79,7 @@ export class TopicPins {
     if (!this.current() || !this.started || this.abort.signal.aborted) return;
     if (this.loading) { this.readAgain = true; return this.loading; }
     this.loading = this.view('topic_pins', {}, 'background').then(answer => {
-      if (!answer) return;
+      if (!answer) return false;
       if (!Array.isArray(answer.pins)) throw Error('Pins could not be read.');
       const next = new Map();
       for (const pin of answer.pins) {
@@ -92,8 +92,10 @@ export class TopicPins {
       for (const [key, row] of this.rows) if (!next.has(key)) { this.close(row); row.host.remove(); }
       this.rows = next;
       this.paint();
+      return true;
     }).catch(error => {
       if (['forbidden', 'authority', 'resync'].includes(readFailure(error).kind)) this.dispose();
+      return false;
     }).finally(() => {
       this.loading = null;
       if (this.readAgain) { this.readAgain = false; void this.refresh(); }
@@ -122,8 +124,9 @@ export class TopicPins {
       const receipt = await this.send({ topic_id: this.topicId, message_id: id }, { kind, pinned });
       if (!this.current()) return;
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The pin change could not be confirmed.');
-      if (this.started) await this.refresh();
-      else await this.start();
+      await this.loading;
+      const confirmed = await (this.started ? this.refresh() : this.start());
+      if (!confirmed && this.current()) throw Error('The pin change is saved. Reopen the topic to update its Pins.');
     } finally {
       this.pending.delete(key);
     }
@@ -233,9 +236,10 @@ export class TopicPins {
         dossier_id: pin.root_id, ...(pin.kind === 'message' && { dossier_branch: pin.id }),
         limit: 20, ...(cursor !== null && { cursor }),
       };
-      const page = await this.view('topic_messages', args, 'foreground', current);
+      const page = await this.view('topic_messages', { ...args, read_marks: true }, 'foreground', current);
       if (!page) return;
-      for (const item of page.items) if (item.topic_id === this.topicId && !item.withheld && item.removal?.kind !== 'unsent')
+      for (const item of page.items) if (item.topic_id === this.topicId && item.stack_position?.root_id === pin.root_id &&
+          !item.withheld && item.removal?.kind !== 'unsent')
         row.items.set(item.id, item);
       this.paintPanel(row, pin.kind === 'cover' ? null : page.next_cursor, current);
       requestAnimationFrame(() => this.readShown());
