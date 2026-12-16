@@ -859,7 +859,7 @@ export class StackFeed {
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
     this.singleDossierWorkflow?.dispose();
-    if (this.undoDossierFromPage) this.doc.removeEventListener('keydown', this.undoDossierFromPage);
+    if (this.dossierKeysFromPage) this.doc.removeEventListener('keydown', this.dossierKeysFromPage);
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
     for (const dismiss of this.dossierNotices?.values() ?? []) dismiss();
     this.cancelArchiveFlights();
@@ -2174,6 +2174,8 @@ export class StackFeed {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
+    const view = this.singleDossierWorkflow?.view;
+    const archivingCenter = below && !position.below && !keep && !done && view?.enabled && view.root === root;
     const kept = below && (keep || this.keepArchivedStarred && this.state.starred.has(root));
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
@@ -2216,6 +2218,17 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
+      if (archivingCenter && view.enabled) {
+        const current = view.root;
+        const still = () => !this.gone && view.enabled && view.root === current;
+        return this.setAside(stack, false, {
+          undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
+          focus: false, at, undoRevision: asideRevision,
+          committed: result => {
+            if (result.through === null && still()) Promise.resolve(view.open(root, { still })).catch(this.status);
+          },
+        });
+      }
       if (!done && !report && !landInRail) return this.setAside(stack, position.through !== null, {
         undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
         keep: position.aside_keep === true, at, undoRevision: asideRevision,
@@ -2427,16 +2440,20 @@ export class StackFeed {
   installOneDossierWorkflow(workflow) {
     this.singleDossierWorkflow = workflow;
     const { doc } = this;
-    this.undoDossierFromPage = event => {
+    this.dossierKeysFromPage = event => {
       const at = doc.activeElement;
-      if (workflow.view.enabled && (pageItself(at, doc) || at?.matches('.pinned-dock-button')) &&
-          this.undos.at(-1)?.kind === 'put-dossier-away' && keyAction(event) === 'undo' &&
-          !doc.querySelector('dialog[open]')) {
+      if (!workflow.view.enabled || doc.querySelector('dialog[open]') ||
+          !(pageItself(at, doc) || at?.matches('.pinned-dock-button'))) return;
+      const action = keyAction(event);
+      if (action === 'undo' && this.undos.length) {
         event.preventDefault();
         this.undo();
+      } else if (action === 'open' && workflow.view.root) {
+        event.preventDefault();
+        if (!event.repeat) this.putDossierAway(workflow.view.root);
       }
     };
-    doc.addEventListener('keydown', this.undoDossierFromPage);
+    doc.addEventListener('keydown', this.dossierKeysFromPage);
   }
 
   putDossierAway(root) {

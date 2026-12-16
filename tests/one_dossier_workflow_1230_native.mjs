@@ -48,12 +48,17 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(8500);
     const errors = [];
-    let reloading = false;
+    let reloading = false, oldDocument = false;
     const discarded = { errors: [], cancelled: [] };
     const viewURL = origin + '/api/view';
     const pendingViews = new Set();
     let departingViews = new Set();
-    page.on('request', request => { if (request.url() === viewURL) pendingViews.add(request); });
+    page.on('framenavigated', frame => { if (frame === page.mainFrame()) oldDocument = false; });
+    page.on('request', request => {
+      if (request.url() !== viewURL) return;
+      pendingViews.add(request);
+      if (oldDocument) departingViews.add(request);
+    });
     page.on('requestfinished', request => pendingViews.delete(request));
     page.on('pageerror', error => {
       if (engine === 'webkit' && reloading &&
@@ -63,7 +68,7 @@ try {
     });
     page.on('requestfailed', request => {
       pendingViews.delete(request);
-      if (engine === 'webkit' && reloading && departingViews.has(request) && request.failure()?.errorText === 'cancelled')
+      if (engine === 'webkit' && departingViews.has(request) && request.failure()?.errorText === 'cancelled')
         discarded.cancelled.push(request.postDataJSON()?.name);
     });
     let id = 0;
@@ -238,7 +243,13 @@ try {
     await reply.waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').getAttribute('aria-selected'), 'true');
     assert.match(await reply.getAttribute('placeholder'), /Which trail opens first/);
-    await reply.fill('A draft that stays with the first dossier.');
+    const draft = 'A draft that stays with the first dossier. '.repeat(12).trim();
+    await reply.fill(draft);
+    assert.ok(await reply.evaluate(field => {
+      const style = getComputedStyle(field);
+      return style.whiteSpace === 'pre-wrap' && field.scrollWidth <= field.clientWidth + 2 &&
+        field.scrollHeight > parseFloat(style.lineHeight);
+    }), 'a long Reply wraps across multiple lines within the composer');
     let middleSurface;
     if (rich) {
       await reply.evaluate(field => field.blur());
@@ -340,10 +351,16 @@ try {
     assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.kept-dossier-toast').count(), 0, 'put-away does not show a toast');
     await page.screenshot({ path: join(out, `${key}-caught.png`), animations: 'disabled' });
+    const pageFocus = async () => {
+      await page.evaluate(() => document.activeElement?.blur());
+      assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+    };
     if (phone) await page.locator('.pinned-dock-button').focus();
+    else await pageFocus();
     await page.keyboard.press('Meta+z');
     await section(nextAtDepth.message_id).waitFor();
-    await press(put());
+    await pageFocus();
+    await page.keyboard.press('Meta+ArrowRight');
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     if (!phone) {
       await moveInPage(otherTopic);
@@ -352,10 +369,9 @@ try {
       await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     }
     departingViews = new Set(pendingViews);
-    reloading = true;
+    oldDocument = reloading = true;
     try { await page.reload(); }
-    finally { reloading = false; }
-    if (discarded.errors.length) assert.ok(discarded.cancelled.length, 'the departing document cancelled a view read');
+    finally { oldDocument = reloading = false; }
     await page.locator('body[data-ready=true]').waitFor();
     await section(ask.message_id).waitFor();
     await press(put());
@@ -373,7 +389,7 @@ try {
     assert.equal(await section(seen.message_id).count(), 0, 'arrival stays a choice on the caught-up page');
     await press(caught.getByRole('button', { name: /Which trail opens first/ }));
     await section(ask.message_id).waitFor();
-    assert.equal(await reply.inputValue(), 'A draft that stays with the first dossier.');
+    assert.equal(await reply.inputValue(), draft);
     await page.screenshot({ path: join(out, `${key}-reply.png`), animations: 'disabled' });
     const lateClear = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
@@ -408,8 +424,13 @@ try {
           response.request().postDataJSON()?.kind === 'stack.aside').then(response => response.json());
         restore.catch(() => {});
         await page.keyboard.up('Meta');
-        await press(undo);
+        if (colorScheme === 'light') await press(undo);
+        else {
+          await pageFocus();
+          await page.keyboard.press('Meta+z');
+        }
         assert.equal((await restore).result.through, null);
+        await section(seen.message_id).waitFor();
       } finally { await page.keyboard.up('Meta'); }
     }
     await press(page.locator('#inline-kind-message'));
@@ -429,6 +450,8 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('#messages .reply-stack')].filter(row => row.getClientRects().length).length > 1);
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.deepEqual(errors, []);
+    if (discarded.errors.length) assert.ok(discarded.cancelled.length,
+      `WebKit reported a reload cancellation without a departing view request: ${JSON.stringify(discarded)}`);
     results.push({ key, nextMs, ...paintTiming, cleared: cleared.result.cleared_new, longDossier: rich,
       ...(discarded.errors.length && { discardedWebKitViews: discarded }) });
     await context.close();
