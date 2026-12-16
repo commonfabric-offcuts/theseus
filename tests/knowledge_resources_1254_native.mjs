@@ -77,18 +77,19 @@ try {
               });
               return { tops, cards };
             });
-            assert.ok(boxes.tops.every((top, index) => index === 0 || top > boxes.tops[index - 1]));
-            assert.ok(boxes.cards.every(card => card.overflow <= 1));
-            if (phone) assert.ok(boxes.cards.every((card, index) => index === 0 || card.top > boxes.cards[index - 1].top));
+            assert.ok(boxes.tops.every((top, index) => index === 0 || top > boxes.tops[index - 1]), JSON.stringify(boxes));
+            assert.ok(boxes.cards.every(card => card.overflow <= 1), JSON.stringify(boxes.cards));
+            if (phone) assert.ok(boxes.cards.every((card, index) => index === 0 || card.top > boxes.cards[index - 1].top),
+              JSON.stringify(boxes.cards));
             else assert.ok(boxes.cards.every((card, index) => card.top === boxes.cards[0].top &&
               (index === 0 || card.left > boxes.cards[index - 1].left)));
 
             assert.equal(await pages.locator('a.row:visible').count(), 3);
             assert.match(await pages.locator('a.row:visible').first().textContent(), /Resource page 49/);
             assert.equal(await files.locator('a.thumb:visible').count(), 3);
-            assert.ok(await files.getByRole('link', { name: longName, exact: true }).isVisible());
+            await files.locator('a.thumb[aria-label="' + longName + '"]').waitFor();
             assert.equal(await files.locator('.sum').textContent(), '');
-            assert.ok(await files.getByRole('button', { name: 'Add file', exact: true }).isVisible());
+            await files.getByRole('button', { name: 'Add file', exact: true }).waitFor();
             await page.screenshot({ path: join(output, name + '-shelves.png') });
             await pages.locator('.knowledge-resource-more').click();
             assert.equal(await pages.locator('a.row:visible').count(), 50);
@@ -150,8 +151,8 @@ try {
                 inert: Boolean(card.closest('[inert], [aria-hidden=true]')), text: card.textContent })));
             await writeFile(join(output, name + '-failure.json'), JSON.stringify(shelves, null, 2) + '\n');
             await page.screenshot({ path: join(output, name + '-failure.png') });
-            results.push({ engine, width, look, status: 'failed', error: error.message });
-            console.error(name, error.message);
+            results.push({ engine, width, look, status: 'failed', error: error.stack });
+            console.error(name, error.stack);
           } finally {
             await context.close();
           }

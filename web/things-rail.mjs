@@ -712,6 +712,10 @@ export class ThingsRail {
   leave() { this.close(false); }
   control() { return this.doc.getElementById('things-open'); }
   mountKnowledgeResources(host, status) {
+    // A late Links update can repaint the last rail snapshot. The shelves
+    // need their own read before they can show a whole Notebook count.
+    this.serial++;
+    this.lastFound = null;
     this.knowledgeResources = host;
     this.knowledgeResourceKeys = new AbortController();
     host.addEventListener('keydown', event => this.tagShortcut(event), { signal: this.knowledgeResourceKeys.signal });
