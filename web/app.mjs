@@ -24,7 +24,7 @@ import { railDensity } from './rail-density.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { CardReplies } from './card-replies.mjs';
 import { CoverAsks } from './cover-ask.mjs';
-import { holdsWriting, noWriting, WRITING_FIELDS } from './editor.mjs';
+import { holdsWriting, noWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { same } from './cleanup.mjs';
 import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-target.mjs';
 import { MentionNotices } from './mention-notices.mjs';
@@ -4678,20 +4678,34 @@ function registerOneDossierWorkflow(view) {
       if (previousReply?.root.closest('#inline-center-dossier-reply'))
         void replies.close(previous, { focus: false }).catch(status);
     }
+    async function show(host) {
+      if (!opening.mount) {
+        opening.mount = document.createElement('div');
+        host.replaceChildren(opening.mount);
+      }
+      if (opening.loading) return;
+      const current = () => target() && view.root === root && replyOpening === opening && opening.mount.isConnected;
+      const open = () => replies.open(root, opening.mount, { focus: false, inlineHost: true, keepOpen: true });
+      opening.loading = true;
+      try {
+        let p = await open();
+        // Returning to a dossier before its previous pending editor finished
+        // can share that read. Its original mount has already been replaced.
+        if (!p && current()) p = await open();
+        if (!p || !current()) return;
+        const field = replies.surface(p)?.field;
+        if (!field) return;
+        field.placeholder = `Reply in ${title}…`;
+        field.setAttribute('aria-label', field.placeholder);
+        if (opening.focus === document.activeElement && !host.hidden) field.focus({ preventScroll: true });
+      } catch (error) {
+        if (current()) status(error);
+      } finally {
+        opening.loading = false;
+      }
+    }
     composer.setDossierReply(root && {
-      root,
-      show(host) {
-        const mount = document.createElement('div');
-        host.replaceChildren(mount);
-        void replies.open(root, mount, { focus: false, inlineHost: true, keepOpen: true }).then(p => {
-          if (!p || !target() || view.root !== root || replyOpening !== opening || !mount.isConnected) return;
-          const field = replies.surface(p)?.field;
-          if (!field) return;
-          field.placeholder = `Reply in ${title}…`;
-          field.setAttribute('aria-label', field.placeholder);
-          if (opening.focus === document.activeElement && !host.hidden) field.focus({ preventScroll: true });
-        }).catch(error => { if (target() && view.root === root) status(error); });
-      },
+      root, show,
       focusWhenReady() { opening.focus = document.activeElement; },
     });
   }
@@ -8465,7 +8479,7 @@ function learnRailTagCount({ key, count, count_more: more }) {
 function projectOpenDossierRow(row) {
   const editor = registry?.cards.get(row.root_id)?.editors.reply;
   const replyDraft = Boolean(stackFeed?.singleDossierWorkflow?.view.enabled &&
-    (row.reply_draft || editor && holdsWriting(editor.draft)));
+    (row.reply_draft || editor && written(editor.draft)));
   if (replyDraft !== Boolean(row.reply_draft)) row = { ...row, reply_draft: replyDraft };
   if (!row.waits) return row;
   const cover = stackFeed?.dossierCover(row.root_id, { alone: true })?.cover;
@@ -8492,10 +8506,10 @@ function projectOpenDossierRow(row) {
 
 async function readOpenDossiers(args, current, tag) {
   const topicId = topic.id;
-  const drafts = stackFeed?.singleDossierWorkflow?.view.enabled ? { reply_drafts: true } : {};
+  const workflow = stackFeed?.singleDossierWorkflow?.view.enabled ? { one_dossier: true } : {};
   const answer = checkedView(await registry.cleanup.list(options =>
     api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
-      { topic_id: topicId, ...args, ...drafts, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
+      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
   if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');

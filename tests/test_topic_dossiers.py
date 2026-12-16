@@ -99,7 +99,7 @@ class TopicDossiersCase(StackCase):
                  "attachments": [], "quotes": [], "addressees": []}
         target = {"draft_id": "draft-1230"}
         self.committed(self.command("draft.save", draft, target=target, expected={"draft_revision": 0}))
-        args = {"topic_id": "t1", "limit": 1, "reply_drafts": True}
+        args = {"topic_id": "t1", "limit": 1, "one_dossier": True}
         first = self.store.view("owner", "topic_open_dossiers", args)
         self.assertFalse(first["items"][0]["reply_draft"])
         args["cursor"] = first["next_cursor"]
@@ -109,7 +109,7 @@ class TopicDossiersCase(StackCase):
         self.assertNotIn("Private draft words", json.dumps(second))
         other = self.store.view("agent-a", "topic_open_dossiers", args)["items"][0]
         self.assertIs(other["reply_draft"], False)
-        ordinary = self.store.view("owner", "topic_open_dossiers", dict(args, reply_drafts=False))["items"][0]
+        ordinary = self.store.view("owner", "topic_open_dossiers", dict(args, one_dossier=False))["items"][0]
         self.assertNotIn("reply_draft", ordinary)
         self.committed(self.command("draft.save", dict(draft, body=""), target=target, expected={"draft_revision": 1}))
         cleared = self.store.view("owner", "topic_open_dossiers", args)["items"][0]

@@ -438,7 +438,7 @@ VIEWS = {
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
-    "topic_open_dossiers": {"topic_id", "cursor", "limit", "reply_drafts"},
+    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
@@ -508,7 +508,7 @@ VIEWS = {
     "dossier_tag_names": {"workspace_id", "message_id", "media_id", "page_id", "topic_id", "link_seq", "prefix", "limit", "cursor", "include_applied"},
     "dossier_topic_tags": {"topic_id", "cursor"},
     "dossier_tagged": {"topic_id", "name", "cursor"},
-    "topic_open_dossiers_by_tag": {"topic_id", "name", "cursor", "limit", "reply_drafts"},
+    "topic_open_dossiers_by_tag": {"topic_id", "name", "cursor", "limit", "one_dossier"},
     "dossier_archive_by_tag": {"topic_id", "name", "cursor", "limit"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
@@ -618,8 +618,8 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "window_snapshot is true or false")
     if name == "topic_messages" and type(args.get("read_marks", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "read_marks is true or false")
-    if "reply_drafts" in args and type(args["reply_drafts"]) is not bool:
-        raise Refusal("INVALID_ARGUMENT", "reply_drafts is true or false")
+    if "one_dossier" in args and type(args["one_dossier"]) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "one_dossier is true or false")
     if name == "topic_messages" and "dossier_branch" in args:
         _identifier(args["dossier_branch"], "dossier_branch")
         if "dossier_id" not in args or args["dossier_branch"] == args["dossier_id"] or set(args) & {"exchanges", "exchange_layout"}:
