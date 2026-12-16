@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { OneDossierQueue } from '../web/one-dossier-workflow.mjs';
+
+function row(root, { unread = 0, questions = 0, through = 1, kept = false } = {}) {
+  return { root_id: root, unread, wait_counts: { questions }, placement: { observed_through: through }, kept };
+}
+
+test('next dossier reads the entire Dock and gives open questions priority', () => {
+  const queue = new OneDossierQueue();
+  const rows = Array.from({ length: 60 }, (_, index) => row(String(index + 1)));
+  rows[0] = row('1', { unread: 3 });
+  rows[17] = row('18', { questions: 1, kept: true });
+  rows[54] = row('55', { questions: 1 });
+  rows[58] = row('59', { questions: 1 });
+  assert.equal(queue.choose('here', rows).next.root_id, '55');
+  assert.equal(queue.choose('here', rows, '55').next.root_id, '59');
+  assert.equal(queue.choose('here', rows.slice(0, 40)).next.root_id, '1');
+});
+
+test('put-away suppresses already observed unread and remembers skipped questions for this page', () => {
+  const queue = new OneDossierQueue();
+  const first = row('first', { questions: 1, unread: 12, through: 20 });
+  const second = row('second', { unread: 1, through: 25 });
+  const undo = queue.putAway('here', 'first', 20);
+  const choices = queue.choose('here', [first, second]);
+  assert.equal(choices.next, second);
+  assert.deepEqual(choices.passed, [first]);
+  assert.equal(queue.choose('elsewhere', [row('another-topic', { unread: 2 })]).next.root_id, 'another-topic');
+  assert.deepEqual(queue.choose('here', [first]).passed, [first]);
+  assert.equal(new OneDossierQueue().choose('here', [first]).next, first);
+  const late = row('first', { questions: 1, unread: 1, through: 26 });
+  assert.equal(queue.choose('here', [late, second]).next, late);
+  undo();
+  assert.equal(queue.choose('here', [first, second]).next, first);
+  assert.deepEqual(queue.choose('here', [first]).passed, []);
+});
