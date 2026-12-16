@@ -306,7 +306,8 @@ dialog.composer-home[open]:not(.notebook-mode){
   }
   /* Leave room for the full audience line when the controls share a row. */
   @container pencil-sheet (width < 584px) {
-    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) > #inline-composer:not(:has(>#inline-retry:not([hidden]))) {
+    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) >
+      #inline-composer:not(:has(>#inline-retry:not([hidden]))):where(:not([data-kind=dossier-reply])) {
       grid-template-columns:var(--plus-width,1.75rem) minmax(0,1fr) fit-content(min(10rem,30cqi)) auto auto auto;
       grid-template-areas:
         "kinds kinds kinds kinds kinds kinds"
