@@ -60,7 +60,20 @@ try {
 
   function watch(page, cell, name) {
     page.setDefaultTimeout(7000);
-    page.on('pageerror', error => cell.errors.push(error.message));
+    let reloading = false;
+    const discarded = { errors: [], cancelled: [] };
+    const viewURL = origin + '/api/view';
+    page.on('pageerror', error => {
+      // WebKit reports reads cancelled by a document reload as fetch errors.
+      if (engine === 'webkit' && reloading &&
+          error.stack?.startsWith('Fetch API cannot load ' + viewURL + ' due to access control checks.'))
+        discarded.errors.push(error.message);
+      else cell.errors.push(error.message);
+    });
+    page.on('requestfailed', request => {
+      if (engine === 'webkit' && reloading && request.url() === viewURL && request.failure()?.errorText === 'cancelled')
+        discarded.cancelled.push(request.postDataJSON()?.name);
+    });
     const log = cell[name] = [];
     page.on('response', async response => {
       const path = new URL(response.url()).pathname;
@@ -73,6 +86,14 @@ try {
         rows: answer.items?.length, unread: answer.items?.filter(row => row.unread || row.waits).length,
         more: Boolean(answer.next_cursor) });
     });
+    return async function reload() {
+      reloading = true;
+      try { await page.reload(); }
+      finally { reloading = false; }
+      if (!discarded.errors.length) return;
+      cell.discardedWebKitReads = discarded;
+      assert.ok(discarded.cancelled.length, 'WebKit must confirm the departing document cancelled a read');
+    };
   }
 
   async function trialContext(width, colorScheme, look) {
@@ -102,6 +123,35 @@ try {
     if (!await popup.evaluate(dialog => dialog.open))
       await page.locator(enabled ? '.pinned-dock-button' : '#open-dossiers-count').click();
     return popup;
+  }
+
+  async function checkSwitch(dockPanel, cell) {
+    const group = dockPanel.getByRole('group', { name: 'Dossier view' });
+    const layout = await group.evaluate(control => {
+      const compact = matchMedia('(pointer:fine) and (min-width:761px)').matches;
+      const buttons = Array.from(control.querySelectorAll('button'), button => {
+        const { width, height } = button.getBoundingClientRect();
+        return { width, height };
+      });
+      const icon = control.querySelector('[data-view=feed] .dock-view-icon');
+      const cards = [null, '::before', '::after'].map(part => {
+        const style = getComputedStyle(icon, part);
+        return { height: parseFloat(style.height), border: parseFloat(style.borderTopWidth), content: style.content };
+      });
+      const { top, bottom } = control.getBoundingClientRect();
+      const heading = control.parentElement.getBoundingClientRect();
+      return { compact, buttons, cards, insideHeading: top >= heading.top && bottom <= heading.bottom - 1 };
+    });
+    cell.switch = layout;
+    assert.equal(layout.buttons.length, 2);
+    if (layout.compact) {
+      assert.ok(layout.buttons.every(({ height }) => height < 44));
+      if (cell.width === 1440) assert.ok(layout.insideHeading, 'Keep the switch above the Dock heading rule');
+    } else {
+      assert.ok(layout.buttons.every(({ width, height }) => width >= 44 && height >= 44));
+    }
+    assert.ok(layout.cards.every(({ height, border }) => height >= 4 && border > 0));
+    assert.ok(layout.cards.slice(1).every(({ content }) => content === '""'));
   }
 
   async function openRow(page, width, root) {
@@ -141,7 +191,7 @@ try {
     const context = await trialContext(width, colorScheme, look);
     try {
       const page = await context.newPage();
-      watch(page, cell, 'page');
+      const reload = watch(page, cell, 'page');
       const { roots, topic, url } = await seed(size, 'run-' + ++run);
       await page.goto(url);
       await ready(page);
@@ -151,8 +201,8 @@ try {
         await mode(page, false);
       }
       const originalDock = await dock(page, width, false);
+      await checkSwitch(originalDock, cell);
       const enable = originalDock.getByRole('button', { name: 'One dossier at a time', exact: true });
-      assert.ok((await enable.boundingBox()).height >= 44);
       const mirrorContext = await trialContext(width, colorScheme, look);
       try {
         const mirror = await mirrorContext.newPage();
@@ -179,7 +229,7 @@ try {
           .locator('.open-dossier-unread[data-signal=waiting]:visible');
         assert.equal(await waiting.textContent(), '1');
         assert.equal(await full.locator('.open-dossiers-more:visible,.open-dossiers-below:visible').count(), 0);
-        if (width === 390 && size === 60) await page.screenshot({ path: join(out, `dock-${width}-${look}-${colorScheme}.png`) });
+        if (size === 60) await page.screenshot({ path: join(out, `dock-${width}-${look}-${colorScheme}.png`) });
         if (size > 1) {
           const other = roots[0];
           const cold = await openRow(page, width, other);
@@ -230,7 +280,7 @@ try {
           await page.locator('#reader[open]').waitFor();
           await page.waitForFunction(id => document.querySelector('#messages [data-center-dossier]')?.dataset.dossier === id, roots[0]);
           await page.locator('#reader-close').click();
-          await page.reload();
+          await reload();
           await ready(page);
           await mode(page, true);
           await page.waitForFunction(id => document.querySelector('#messages [data-center-dossier]')?.dataset.dossier === id, roots[0]);
