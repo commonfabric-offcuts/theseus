@@ -183,7 +183,8 @@ An ordinary group with a manual conflict resolution also records
 `measurements.train.carry_audits`. Each row binds `item`, `carry`, `base`,
 `tree`, `message_id`, and `revision`. The source approval stays in
 `items[].review`. Publication matches each separate verdict to the sealed
-group comparison and rereads the public message at its recorded revision.
+group comparison and requires the public message to still be at its recorded
+revision.
 
 When an ordinary train's hosted judgment lands, or the push run on a release
 deployed on another commit's run with its tree (`judged_tree`, above), or a

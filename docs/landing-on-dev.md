@@ -189,7 +189,7 @@ the recovery evidence beside the original deployment record.
 
 Keep the original group landing folder and attempt receipts available through
 later publication cleanup. If cleanup moved the successful attempt, restore
-that attempt from the retained copy to the absolute `attempt` path in
+the retained attempt as a directory at the absolute `attempt` path in
 `DEPLOY-START.json`, including its original passing `node-suite.exit`.
 When the attempt is still present, use it in place. Publication verification
 does not read `realdata`. Run the retry from the bound landing seat using the
