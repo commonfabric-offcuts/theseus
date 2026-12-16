@@ -17,7 +17,7 @@ import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
-import { OpenDossiers } from './open-dossiers.mjs';
+import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, questionOf, Resolutions, terminalQuestion } from './question-state.mjs';
 import { reviewDifferences } from './review-differences.mjs';
@@ -4380,6 +4380,7 @@ let windowGapHost = null, windowReadSerial = 0, coldArrivals = null;
 function topicWindowOptions() {
   const pins = new Set(windowTargets), visible = [], external = new Set();
   if (singleDossier?.enabled && singleDossier.root) pins.add(singleDossier.root);
+  for (const id of stackFeed?.noticePage?.roots.keys() ?? []) pins.add(id);
   if (messageWindows) for (const id of messageWindows.pins()) pins.add(id);
   const active = document.activeElement;
   const selection = document.getSelection?.();
@@ -4954,7 +4955,7 @@ function registerOneDossierWorkflow(view) {
       }
       const root = view.enabled ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
-      if (!choices || root) {
+      if (!choices || root || feed.noticePage) {
         caught?.remove();
         caught = null;
         return;
@@ -5389,6 +5390,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     return true;
   }
   if (windowOnly) return false;
+  if (stackFeed?.noticePage) leaveDockNotices();
   if (singleDossier?.enabled) {
     const root = feedMessages().get(id)?.stack_position?.root_id;
     if (!root || !await prepareSingleDossier(root, mine) || !mine()) return false;
@@ -8621,6 +8623,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (!current()) return false;
   if (landWindow && await landWindow()) return true;
   if (!current()) return false;
+  if (stackFeed?.noticePage) leaveDockNotices();
   if (singleDossier?.enabled) singleDossier.select(root, singleDossierPlace());
   else if (revealHeader && !dossierSection(root)) {
     const position = views.messages.get(root)?.stack_position;
@@ -8658,6 +8661,7 @@ function singleDossierPlace() {
 }
 
 function prepareSingleDossier(root, current, background = false) {
+  if (root === NOTICE_DOCK_ROOT) return false;
   return views.messages.has(root) && views.dossierPaging.replies.has(root) ||
     loadDossierMembers(root, null, null, current, { background, keepPage: true });
 }
@@ -8668,6 +8672,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   const current = () => view?.enabled && view === singleDossier && canReadOpenDossiers() &&
     serial === landingSerial && access === listAccessEpoch && still();
   if (!current() || !root) return false;
+  if (root === NOTICE_DOCK_ROOT) return openDockNotices({ restorePrevious: false });
   // A resident selection reaches its paint in the click's own turn.
   const prepared = prepareSingleDossier(root, current);
   if (!(prepared === true || await prepared) || !current()) return false;
@@ -8679,6 +8684,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     }
     if (!current()) return false;
   }
+  if (stackFeed?.noticePage) leaveDockNotices();
   view.select(root, singleDossierPlace());
   const section = view.section();
   if (!section) return false;
@@ -8703,6 +8709,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
 
 function paintSingleDossier({ modeChanged = false } = {}) {
   if (!singleDossier || retired) return;
+  if (modeChanged) leaveDockNotices();
   if (singleDossier.available) openDossiers.mountPinnedButton(desktopTopicBar?.bar);
   if (modeChanged && singleDossier.enabled && singleDossierStarted) {
     const field = document.activeElement?.closest('textarea, input, [contenteditable]');
@@ -8923,14 +8930,19 @@ async function readOpenDossiers(args, current, tag) {
   const workflow = stackFeed?.singleDossierWorkflow?.view.enabled ? { one_dossier: true } : {};
   const answer = checkedView(await registry.cleanup.list(options =>
     api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
-      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
+      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) }, options)), bootstrap.instance_id);
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
   if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
   if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
       !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
+      (answer.notice_count !== undefined && (!Number.isSafeInteger(answer.notice_count) || answer.notice_count < 0 ||
+        answer.notice_count > (answer.counts.open_dossiers ?? answer.counts.open) ||
+        !Number.isSafeInteger(answer.notice_unread) || answer.notice_unread < 0)) ||
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
+        (row.notice !== undefined && (!Number.isSafeInteger(row.notice?.seq) || row.notice.seq < 1 ||
+          !Number.isSafeInteger(row.notice.aside_revision) || row.notice.aside_revision < 0)) ||
         (row.reply_draft !== undefined && typeof row.reply_draft !== 'boolean') ||
         (row.unread_through != null && (!Number.isSafeInteger(row.unread_through) || row.unread_through < 1)) ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
@@ -8946,6 +8958,239 @@ async function readOpenDossiers(args, current, tag) {
       new Set(answer.items.map(row => row.root_id)).size !== answer.items.length)
     throw Error('The open dossier list could not be confirmed.');
   return answer;
+}
+
+function leaveDockNotices() {
+  const feed = stackFeed, page = feed?.noticePage;
+  if (!page) return;
+  feed.noticePage = null;
+  feed.list.removeAttribute('data-notices-page');
+  page.header.remove();
+  openDossiers?.setNoticesOpen(false);
+  feed.arrange(null, null, null, { keepAnchor: false });
+  singleDossier?.notify();
+  return page;
+}
+
+function syncDockNotices() {
+  const feed = stackFeed, dock = openDossiers, page = feed?.noticePage;
+  if (!page) return;
+  const request = page.sync = {};
+  const rows = dock.noticeRows();
+  if (rows.length < 2 && !page.busy && !page.action) {
+    leaveDockNotices();
+    if (!singleDossier?.enabled) window.scrollTo({ top: page.previous.scrollY, behavior: 'instant' });
+    else run(() => startSingleDossier({ explicit: page.previous.root }));
+    return;
+  }
+  if (rows.length === page.roots.size && rows.every(row => page.roots.has(row.root_id))) return;
+  const paging = views.dossierPaging, access = listAccessEpoch;
+  const current = () => feed === stackFeed && dock === openDossiers && feed.noticePage === page && page.sync === request &&
+    openDossierPage(paging, access);
+  const roots = new Map(rows.map(row => [row.root_id, row.notice.seq]));
+  for (const root of page.roots.keys()) if (!roots.has(root)) page.roots.delete(root);
+  if (roots.size === page.roots.size) {
+    feed.arrange();
+    return;
+  }
+  const windowReadStart = views.windowKnowledge;
+  run(async () => {
+    const cards = await readDockNoticeCards(roots, paging.topicId, current);
+    if (!cards || !current()) return;
+    const previous = page.roots;
+    page.roots = roots;
+    if (!admitDockNoticeCards(cards, roots, windowReadStart)) {
+      page.roots = previous;
+      paintViews('messages');
+    }
+  });
+}
+
+async function readDockNoticeCards(roots, topicId, current) {
+  const ids = [...roots.keys()].filter(id => !views.messages.has(id));
+  const pages = [];
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    const batch = ids.slice(offset, offset + 100);
+    const read = await readNamedMessagePages(batch, async message_ids =>
+      checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids },
+        { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id), current);
+    if (!read) return;
+    pages.push(...read);
+  }
+  await pressHold.over();
+  if (!current()) return;
+  if (pages.some(({ batch, page }) => !Array.isArray(page.items) || page.items.length !== batch.length ||
+      new Set(page.items.map(item => item.id)).size !== batch.length ||
+      page.items.some(item => !batch.includes(item.id) || item.topic_id !== topicId ||
+        item.seq !== roots.get(item.id) || item.withheld)))
+    throw Error('The notices could not be confirmed. Open the Dock and try again.');
+  return pages;
+}
+
+function admitDockNoticeCards(pages, roots, windowReadStart) {
+  for (const { page } of pages) {
+    if (!views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
+      draw: false, windowReadStart })) return false;
+  }
+  if ([...roots.keys()].some(root => !views.messages.has(root))) return false;
+  for (const root of roots.keys()) stackFeed.state.waiting.delete(root);
+  paintViews('messages');
+  return true;
+}
+
+async function openDockNotices({ restorePrevious = true } = {}) {
+  const dock = openDossiers, feed = feedOf(), paging = views.dossierPaging;
+  if (feed.noticePage) {
+    const header = feed.noticePage.header;
+    header.querySelector('h2').focus({ preventScroll: true });
+    header.scrollIntoView({ block: 'start', behavior: 'instant' });
+    return true;
+  }
+  const serial = ++landingSerial, access = listAccessEpoch;
+  const current = () => dock === openDossiers && feed === stackFeed && serial === landingSerial && openDossierPage(paging, access);
+  try {
+    const rows = await dock.loadNoticeRows();
+    if (!current() || rows.length < 2) return false;
+    const roots = new Map(rows.map(row => [row.root_id, row.notice.seq]));
+    const windowReadStart = views.windowKnowledge;
+    const pages = await readDockNoticeCards(roots, paging.topicId, current);
+    if (!pages || !current()) return false;
+    const latest = new Set(dock.noticeRows().map(row => row.root_id));
+    for (const root of roots.keys()) if (!latest.has(root)) roots.delete(root);
+    if (roots.size < 2) return false;
+    const previous = { scrollY: window.scrollY, root: restorePrevious ? singleDossier?.root : null };
+    const header = node('header', '', 'notices-page-heading');
+    const title = node('h2', 'Notices');
+    title.tabIndex = -1;
+    const detail = node('small', '', 'notices-page-detail');
+    const heading = node('div', '', 'notices-page-label');
+    heading.append(title, detail);
+    const close = node('button', 'Put away'), archive = node('button', 'Archive');
+    close.type = archive.type = 'button';
+    close.onclick = () => run(() => changeDockNotices(false));
+    archive.onclick = () => run(() => changeDockNotices(true));
+    header.append(heading, close, archive);
+    const { authority_id, authority_epoch } = registry.runtime.current;
+    const authority = { authority_id, authority_epoch };
+    feed.noticePage = { roots, header, detail, previous, requests: new Map(), topicId: paging.topicId, authority,
+      controls: [close, archive], putAway: archived => run(() => changeDockNotices(archived)) };
+    feed.list.setAttribute('data-notices-page', '');
+    dock.setNoticesOpen(true);
+    panes.things?.leave();
+    singleDossier?.clear();
+    if (!admitDockNoticeCards(pages, roots, windowReadStart)) {
+      leaveDockNotices();
+      paintViews('messages');
+      throw Error('The notices could not all be loaded. Open the Dock and try again.');
+    }
+    title.focus({ preventScroll: true });
+    header.scrollIntoView({ block: 'start', behavior: 'instant' });
+    return true;
+  } finally {
+    if (dock === openDossiers && !feed.noticePage) dock.setNoticesOpen(false);
+  }
+}
+
+async function changeDockNotices(archive) {
+  const feed = stackFeed, dock = openDossiers, page = feed?.noticePage, owner = registry, access = listAccessEpoch;
+  if (!page || page.busy || !canReadOpenDossiers()) return;
+  const current = () => feed === stackFeed && dock === openDossiers && owner === registry && access === listAccessEpoch &&
+    canReadOpenDossiers() && owner.runtime.current.authority_id === page.authority.authority_id &&
+    owner.runtime.current.authority_epoch === page.authority.authority_epoch;
+  const write = async (kind, target, args) => {
+    if (!current()) throw Error('This page changed. Open the Dock again.');
+    const key = JSON.stringify([kind, target, args]);
+    let request = page.requests.get(key);
+    if (!request) {
+      request = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind, target, args,
+        expected: { authority: page.authority } };
+      page.requests.set(key, request);
+    }
+    let receipt;
+    try { receipt = await api.command(request); }
+    catch (error) { receipt = error.details; }
+    if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id ||
+        receipt.kind !== kind || receipt.recorded !== true || !['rejected', 'committed'].includes(receipt.status) ||
+        receipt.error?.code === 'INTERNAL_ERROR')
+      throw Object.assign(Error('The notice change was not confirmed. Try again.'), { uncertain: true });
+    if (receipt.status !== 'committed' || receipt.result?.topic_id !== page.topicId) {
+      page.requests.delete(key);
+      throw Error(receipt.error?.details?.refusals?.[0]?.message ?? receipt.error?.message ?? 'The notices changed. Open the Dock again.');
+    }
+    return receipt;
+  };
+  const refresh = () => {
+    if (!current()) return;
+    dock.invalidate();
+    attention?.refresh();
+    freshness?.request({ refresh: true });
+  };
+  const target = { topic_id: page.topicId };
+  if (page.action && archive !== page.action.archive) {
+    status(page.action.archive ? 'Retry Archive to confirm the earlier request.' : 'Retry Put away to confirm the earlier request.');
+    return;
+  }
+  const action = page.action ??= { archive, offset: 0, archived: [],
+    rows: dock.noticeRows().filter(row => page.roots.has(row.root_id) && dossierSection(row.root_id)?.hasAttribute('data-notice-card')) };
+  const { rows, archived } = action;
+  const limit = bootstrap.limits?.dossier_batch_targets ?? 100;
+  let finished = true;
+  page.busy = true;
+  for (const button of page.controls) button.disabled = true;
+  try {
+    while (action.offset < rows.length) {
+      const batch = rows.slice(action.offset, action.offset + limit);
+      const targets = batch.map(({ root_id, notice }) => ({
+        message_id: root_id, through: notice.seq, ...(archive && { revision: notice.aside_revision }),
+      }));
+      const finishReading = targets.map(({ message_id, through }) => captureArchiveReading(message_id, through, true));
+      const receipt = await write('stack.batch', target, { act: archive ? 'stack.aside' : 'stack.clear_new', targets,
+        ...(archive && { clear_new: true, notices_only: true }) });
+      if (archive && receipt.result.changed) archived.push(receipt);
+      action.offset += batch.length;
+      if (current()) for (const finish of finishReading) finish();
+    }
+    if (!current() || feed.noticePage !== page) return;
+    leaveDockNotices();
+    if (singleDossier?.enabled && page.previous.root) await openSingleDossier(page.previous.root);
+    else if (current()) window.scrollTo({ top: page.previous.scrollY, behavior: 'instant' });
+    if (!current() || feed.noticePage) return;
+    const returnTo = dock.rail?.list.notices?.button;
+    (returnTo?.getClientRects().length ? returnTo : dock.singleDossier ? dock.pinnedButton : dock.button)
+      ?.focus({ preventScroll: true });
+  } catch (error) {
+    finished = !error.uncertain;
+    throw error;
+  } finally {
+    page.busy = false;
+    for (const button of page.controls) button.disabled = false;
+    if (finished) page.action = null;
+    if (finished && archived.length && current()) {
+      const count = archived.reduce((total, receipt) => total + receipt.result.changes.length, 0);
+      const remaining = archived.slice().reverse();
+      let dismiss;
+      const offerUndo = words => {
+        const undo = feed.remember(() => {
+          dismiss?.();
+          run(async () => {
+            try {
+              while (remaining.length) {
+                await write('stack.batch_undo', { ...target, operation_id: remaining[0].operation_id }, {});
+                remaining.shift();
+              }
+            } catch (error) {
+              if (error.uncertain && current()) offerUndo('Undo was not confirmed. Try again.');
+              throw error;
+            } finally { refresh(); }
+          });
+          return false;
+        }, { kind: 'notice-archive' });
+        dismiss = feed.showDossierUndo(words, undo, 'Notices', page);
+      };
+      offerUndo(`Archived ${count} ${count === 1 ? 'notice' : 'notices'}`);
+    }
+    refresh();
+  }
 }
 
 async function readKeptDossierRoot(root, current) {
@@ -10385,7 +10630,8 @@ async function initialize() {
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: root => forYouWindow?.setCurrent(root), chooseView: chooseDossierView,
-      rowsChanged: () => singleDossier?.notify(),
+      openNotices: openDockNotices,
+      rowsChanged: () => { syncDockNotices(); singleDossier?.notify(); },
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
       trash: trashOpenDossier,
       focusKept: root => {

@@ -74,15 +74,16 @@ the topic's, never another reader's own).
 reader-owned act in `args.act`. `args.targets` is an array of distinct
 canonical dossier roots in that topic with a maximum of 100
 (`capabilities.limits.dossier_batch_targets`). The envelope's `expected` contains
-the usual authority pair. Each target has `message_id` and `revision`, the
-root's revision for the named act. The other args and target fields are:
+the usual authority pair. Each target has `message_id` and, for placement or
+another revised act, the root's `revision`. The other args and target fields are:
 
 | `args.act` | Other args | Other target fields |
 | --- | --- | --- |
 | `message.star` | `starred: true` | `stars` and `fold_revision` on the root |
 | `message.star` | `starred: false` | `stars` |
 | `stack.tag` | `name`, `applied` | none. `revision` is for this normalized tag, including a previously cleared assignment |
-| `stack.aside` | optional `clear_new: true` | `through`, the observed message sequence through which to move this dossier below More |
+| `stack.aside` | optional `clear_new: true` and `notices_only: true` | `through`, the observed message sequence through which to move this dossier below More |
+| `stack.clear_new` | none | `through`, the opening message's sequence. Omit `revision`. |
 | `stack.trash` | `trashed: true` | `through`, the observed message sequence through which to clear New |
 
 `stars` maps every currently starred message ID in the dossier to its
@@ -96,6 +97,11 @@ targets pass preflight. This includes targets whose aside placement stays
 the same. The receipt's top-level `cleared_new` list gives each target's
 `message_id`, `through`, `deliveries` and `marks`. As in the single
 action, reading does not form part of positional Undo.
+The Notices archive uses `notices_only` to require the same lone public
+agent openings Core lists in the Dock. A reply that arrived before the
+batch is recorded refuses the batch without moving any dossier.
+Batch Clear New is a person's reading action. It clears through each named
+opening and leaves dossier placement and later replies alone.
 Batch Move to Trash always clears New through each supplied boundary.
 Core selects eligible deliveries and marks for the set after preflight,
 then settles the deliveries and their group counts together. Replies past

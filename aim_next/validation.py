@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from .contract import LIMITS, Refusal, _identifier, _json
+from .contract import LIMITS, Refusal, _identifier, _json, _revision
 
 
 PEOPLE_COMMANDS = {
@@ -202,7 +202,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
-            "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
+            "message.post": {"open_destination", "pencil_draft"}, "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
             "memory.create": {"item_revision"}, "memory.revise": {"item_revision"}, "memory.read": set(), "memory.star": {"star_revision"}, "memory.delete": {"item_revision"},
             "memory.batch": set(), "memory.batch_undo": set(),
@@ -414,7 +414,7 @@ VIEWS = {
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "wiki_id", "all_wikis", "everywhere", "kinds", "limit", "more",
-               "include_set_aside"},
+               "include_set_aside", "post_destinations", "current_topic_id"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
@@ -449,7 +449,7 @@ VIEWS = {
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
-    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier"},
+    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
@@ -571,6 +571,17 @@ def _command_envelope(envelope):
         if (kind, key) in {("stack.move", "source_topic_id"), ("for_you.uncheck", "checking_question_id")}:
             _identifier(value, key)
             continue
+        if (kind, key) == ("message.post", "pencil_draft"):
+            if not isinstance(value, dict) or set(value) != {"id", "generation", "revision"}:
+                raise Refusal("INVALID_ARGUMENT", "The pencil needs a saved draft identity and revision")
+            _identifier(value["id"], "draft")
+            _identifier(value["generation"], "draft generation")
+            _revision(value, "revision", value["revision"])
+            continue
+        if (kind, key) == ("message.post", "open_destination"):
+            if value not in ("topic", "conversation"):
+                raise Refusal("INVALID_ARGUMENT", "An open destination is a topic or Conversation")
+            continue
         if key == "authority" or (kind, key) == ("topic.update", "topic_fields"):
             continue
         if (kind, key) == ("submission.prepare", "reply_archive_confirmed"):
@@ -633,6 +644,8 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "read_marks is true or false")
     if "one_dossier" in args and type(args["one_dossier"]) is not bool:
         raise Refusal("INVALID_ARGUMENT", "one_dossier is true or false")
+    if "include_notices" in args and type(args["include_notices"]) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "include_notices is true or false")
     if name == "topic_messages" and "dossier_branch" in args:
         _identifier(args["dossier_branch"], "dossier_branch")
         if "dossier_id" not in args or args["dossier_branch"] == args["dossier_id"] or set(args) & {"exchanges", "exchange_layout"}:
