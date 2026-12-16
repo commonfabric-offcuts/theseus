@@ -62,3 +62,23 @@ test('the full Dock replays a cursor after a move crosses the page boundary', as
   assert.deepEqual(rows, reordered);
   assert.deepEqual(seen, [reordered.map(row => row.root_id)]);
 });
+
+test('center choices respect the last confirmed archive even while the Dock read lags', () => {
+  const row = { root_id: 'first', unread: 1, placement: { aside_revision: 0, observed_through: 5 } };
+  const newer = { root_id: 'arrived', unread: 1, placement: { aside_revision: 2, observed_through: 9 } };
+  const basePosition = { below: true, aside_revision: 1, at: { messages: 5 } };
+  const positions = new Map([
+    ['first', { ...basePosition, root_id: 'first' }],
+    ['arrived', { ...basePosition, root_id: 'arrived' }],
+  ]);
+  const view = new SingleDossierView({
+    dock: { fullRows: () => [row, newer] }, dossierPosition: root => positions.get(root),
+  });
+  assert.deepEqual(view.rows(), [newer], 'a newer Dock placement remains eligible');
+  positions.set('first', { ...positions.get('first'), starred: ['first'] });
+  assert.deepEqual(view.rows(), [{ ...row, kept: true }, newer], 'a starred dossier stays in the Dock as kept');
+  positions.set('first', { ...positions.get('first'), aside_revision: 2, below: false });
+  assert.deepEqual(view.rows(), [row, newer], 'undo restores the dossier before the next Dock read');
+  positions.set('arrived', { ...positions.get('arrived'), aside_revision: 3 });
+  assert.deepEqual(view.rows(), [row, newer], 'a Dock row with a later message remains eligible');
+});

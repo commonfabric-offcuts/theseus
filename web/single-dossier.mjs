@@ -6,8 +6,8 @@ export function dossierOrderPreference(value) {
 
 // The view remains behind the workflow registration until the whole switch ships.
 export class SingleDossierView {
-  constructor({ dock, preference, paint, open, preload, position, section }) {
-    Object.assign(this, { dock, paint, open, preload, position, section });
+  constructor({ dock, preference, paint, open, preload, position, section, dossierPosition = () => null }) {
+    Object.assign(this, { dock, paint, open, preload, position, section, dossierPosition });
     this.preference = dossierOrderPreference(preference);
     this.root = null;
     this.positions = new Map();
@@ -36,7 +36,21 @@ export class SingleDossierView {
     this.notify();
   }
 
-  rows() { return this.dock.fullRows(); }
+  rows() {
+    const rows = [];
+    for (const row of this.dock.fullRows()) {
+      const { root_id: root, placement } = row;
+      const position = this.dossierPosition(root);
+      // The feed learns the confirmed position before the Dock read returns.
+      // Keep a newer Dock placement or a row that already knows of a later reply.
+      if (!placement || position?.root_id !== root || !position.below ||
+          position.aside_revision <= placement.aside_revision ||
+          position.at.messages < placement.observed_through) rows.push(row);
+      else if (!position.aside_done?.ask_id && (position.aside_keep || position.starred?.length))
+        rows.push({ ...row, kept: true });
+    }
+    return rows;
+  }
   flightTarget(root) { return this.dock.visibleRailRow(root) ?? this.dock.pinnedButton; }
   lastMessage() {
     const section = this.section();
