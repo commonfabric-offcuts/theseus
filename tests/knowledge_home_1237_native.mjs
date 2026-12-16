@@ -111,7 +111,7 @@ try {
                   height: button.getBoundingClientRect().height,
                   overflow: button.scrollWidth - button.clientWidth })));
               assert.deepEqual(actions.map(button => button.action), ['pin', 'correct', 'retire', 'link']);
-              assert.ok(actions.every(button => button.top === actions[0].top && button.height >= 28 &&
+              assert.ok(actions.every(button => button.top === actions[0].top && Math.abs(button.height - 28) <= 1 &&
                 button.overflow <= 1), JSON.stringify(actions));
             }
             await page.screenshot({ path: join(output, name + '-fact.png') });

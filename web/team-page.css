@@ -2082,7 +2082,7 @@ dialog.wiki-filing {
 .knowledge-card-actions { gap: .35rem; margin-block-start: .8rem; padding-block-start: .7rem; border-block-start: 1px solid var(--knowledge-line); }
 @media (min-width: 761px) and (pointer: fine) {
   .topic-knowledge .knowledge-columns:has(.knowledge-card:not([hidden])) {
-    grid-template-columns: minmax(0, 1.35fr) minmax(min(55%, 17.5rem), 1fr);
+    grid-template-columns: minmax(0, 1.35fr) minmax(min(58%, 20rem), 1fr);
   }
   .topic-knowledge .knowledge-card-actions {
     display: grid;
