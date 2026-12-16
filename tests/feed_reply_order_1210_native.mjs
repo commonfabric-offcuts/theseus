@@ -383,6 +383,7 @@ try {
         }
         const before = observations.before = await measure();
         const part = await dossier(low).boundingBox();
+        const startsUnframed = scenario === 'first' && await dossier(low).getAttribute('data-unframed') === 'true';
         assert.ok(scenario === 'offscreen' ? part.y >= height : part.y < height && part.y + part.height > 0, 'the fixture establishes visibility before arrival');
         if (scenario === 'passive' && width === 390) await page.screenshot({ path: join(output, 'phone-before.png') });
         const reply = await post('arrival', 'Read the board at every start.', low);
@@ -397,7 +398,15 @@ try {
           await page.getByRole('button', { name: /new messages? above/i }).waitFor();
         } else {
           assert.deepEqual(after.order, before.order, 'the visible dossier keeps its order');
-          near(after.low, before.low, 'the visible dossier keeps its top');
+          if (startsUnframed) {
+            await dossier(low).and(page.locator('[data-unframed=false]')).waitFor({ state: 'attached' });
+            // The tab takes room above a peeking message. The current reading
+            // dossier above it keeps its position while the frame appears.
+            near(after.high, before.high, 'the reading dossier stays put when the peeking message gets a frame');
+            near(after.y, before.y, 'the framed peeking message does not scroll the feed');
+          } else {
+            near(after.low, before.low, 'the visible dossier keeps its top');
+          }
           if (scenario === 'typing') {
             const field = dossier(low).locator('.cover-ask-field:enabled').first();
             assert.equal(await field.inputValue(), 'Draft stays put');
