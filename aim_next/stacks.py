@@ -661,14 +661,13 @@ def human_reader(db, actor, context):
     return context["human_reader"]
 
 
-def _dossier_totals(db, actor, root, *, return_after=None, before=None):
+def _dossier_totals(db, actor, root, *, return_after=None):
     latest_other = "max(CASE WHEN m.author_id<>:actor THEN m.seq END)"
     if return_after is not None:
         latest_other = "max(CASE WHEN " + ARCHIVE_RETURN + " THEN m.seq END)"
     return db.execute(MEMBERS + " SELECT max(m.seq), " + latest_other + ", count(*)"
-                      " FROM members p CROSS JOIN messages m ON m.id=p.id" +
-                      (" WHERE m.seq<:before" if before is not None else ""),
-                      {"root": root, "actor": actor, "through": return_after, "before": before}).fetchone()
+                      " FROM members p CROSS JOIN messages m ON m.id=p.id",
+                      {"root": root, "actor": actor, "through": return_after}).fetchone()
 
 
 def _position_dossier(db, actor, root, acts, roots, context):

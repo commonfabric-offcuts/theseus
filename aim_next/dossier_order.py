@@ -113,16 +113,29 @@ def published_root(db, readers, topic_id, message_id, seq):
     )
 
 
-def _prior_return_at_rank(db, actor, topic, root, through, seq, roots):
+def _has_prior_return(db, actor, topic, root, through, seq, roots):
     # The saved tie normally points to the reply that returned this dossier.
     # Prove it still counts after joins, splits, removal or a placement change.
-    from .stacks import ARCHIVE_RETURN
+    from .stacks import ARCHIVE_RETURN, MEMBERS
+    keys = {"actor": actor, "topic": topic, "root": root, "through": through, "seq": seq}
     row = db.execute(
         "SELECT m.id FROM dossier_order o JOIN messages m ON m.seq=o.tie "
         "WHERE o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=:root "
         "AND m.topic_id=:topic AND m.seq<:seq AND " + VISIBLE + " AND " + ARCHIVE_RETURN,
-        {"actor": actor, "topic": topic, "root": root, "through": through, "seq": seq}).fetchone()
-    return row is not None and roots.root(row["id"]) == root
+        keys).fetchone()
+    if row is not None:
+        try:
+            if roots.root(row["id"]) == root:
+                return True
+        except Refusal as error:
+            if error.code != "STACK_CHANGED":
+                raise
+            # An old rank can point into an unrelated, irregular dossier.
+    # A reset or split can leave no usable rank witness. Seek only members of
+    # this dossier and stop as soon as a qualifying earlier reply is found.
+    return db.execute(
+        MEMBERS + " SELECT 1 FROM members p CROSS JOIN messages m ON m.id=p.id "
+        "WHERE m.seq<:seq AND " + ARCHIVE_RETURN + " LIMIT 1", keys).fetchone() is not None
 
 
 def published(db, readers, message):
@@ -154,8 +167,7 @@ def published(db, readers, message):
                     (root, actor)).fetchone()
                 if prior is None or prior[0] is None or seq <= prior[0]:
                     continue
-                if not _prior_return_at_rank(db, actor, topic, root, prior[0], seq, roots) and _archived(
-                        db, actor, topic, root, prior[0], {"roots": roots, "human_reader": True}, before=seq):
+                if not _has_prior_return(db, actor, topic, root, prior[0], seq, roots):
                     raise_to_top(db, actor, topic, root, seq)
                 continue
             if actor not in addressees and actor != answers:
