@@ -110,7 +110,7 @@ export class TeamCardCalendar {
     state.range.textContent = `${shortDate.format(Date.parse(state.start))}–${shortDate.format(Date.parse(isoDay(state.start, 13)))}`;
     const atStart = state.start <= this.recordsBegin;
     state.back.setAttribute('aria-disabled', String(atStart));
-    state.back.title = atStart ? `Records begin ${shortDate.format(Date.parse(this.recordsBegin))}` : '';
+    state.back.setAttribute('aria-description', atStart ? `Records begin ${shortDate.format(Date.parse(this.recordsBegin))}` : '');
     const current = calendarStart(this.today, state.bars);
     state.forward.setAttribute('aria-disabled', String(state.start >= current));
     state.today.setAttribute('aria-disabled', String(state.start === current));

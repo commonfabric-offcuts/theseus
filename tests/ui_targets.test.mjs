@@ -358,7 +358,7 @@ test('the owner sees Complete · Archive as two quiet named words in the kind bl
   assert.equal(line.textContent, 'Complete · Archive');
   for (const [button, title] of [[complete, 'Complete this outcome: it leaves your outcomes, and you can bring it back'],
     [archive, 'Archive this outcome: you’re not pursuing it; it leaves your outcomes, and you can bring it back']]) {
-    assert.deepEqual([button.getAttribute('type'), button.getAttribute('title'), button.getAttribute('aria-label')], ['button', title, title]);
+    assert.deepEqual([button.getAttribute('type'), button.getAttribute('title'), button.getAttribute('aria-label')], ['button', null, title]);
     assert.ok(button.className.split(' ').includes('link-button'), 'a quiet word, not a boxed button');
   }
   const kindBlock = f.hosts.target.querySelector('.tg-kind').parent;

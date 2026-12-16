@@ -310,7 +310,6 @@ export class WikiProposed {
       const counts = ' · ' + group.facts.length.toLocaleString() + newPageSuffix(newPageCount(group.facts));
       const heading = this.node('h3', this.offerPage ? 'wiki-offer-source' : 'knowledge-small-caps',
         this.offerPage ? title : title + counts);
-      if (this.offerPage) heading.title = title;
       header.append(heading);
       if (group.dossier_id && group.topic_id) {
         const link = this.node('a', 'knowledge-link', 'open dossier ↗');
