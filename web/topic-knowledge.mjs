@@ -380,6 +380,9 @@ export class TopicKnowledge {
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
           detail: { refresh: () => frame.refresh().catch(() => {}), focus: () => frame.pageBody.querySelector('h2')?.focus(),
             destinations: this.destinations, layout,
+            fieldsFact: id => frame.fieldTable?.facts.get(id),
+            fieldQuestion: fact => frame.fieldQuestionControls(fact),
+            releaseFieldQuestion: () => frame.releaseFieldQuestion(),
             sourceDiscussion: (row, source, topicId) => frame.discussions?.attach(row, {
               kind: 'file', ref: source.ref, topicId: source.topic_id ?? topicId, label: source.label || source.ref,
             }),
@@ -684,23 +687,28 @@ export class TopicKnowledge {
     host.append(separator);
   }
 
+  sourceControl(source, label, className = 'knowledge-source') {
+    const url = source.kind === 'url' && httpUrl(source.ref);
+    let control;
+    if (url) {
+      control = this.node('a', className, label);
+      control.href = url;
+      control.target = '_blank';
+      control.rel = 'noopener noreferrer';
+    } else if (['message', 'page', 'file'].includes(source.kind)) {
+      control = this.button(label, () => this.openSource(source, control), className);
+    } else {
+      control = this.node('span', className, label);
+    }
+    control.title = label;
+    return control;
+  }
+
   addSources(host, sources = [], inline = false, topicId = null) {
     for (const source of sources) {
       if (inline && host.childElementCount) this.addSourceSeparator(host);
       const label = source.label || sourceLabels[source.kind] || source.ref;
-      const url = source.kind === 'url' && httpUrl(source.ref);
-      let chip;
-      if (url) {
-        chip = this.node('a', 'knowledge-source', label);
-        chip.href = url;
-        chip.target = '_blank';
-        chip.rel = 'noopener noreferrer';
-      } else if (['message', 'page', 'file'].includes(source.kind)) {
-        chip = this.button(label, () => this.openSource(source, chip), 'knowledge-source');
-      } else {
-        chip = this.node('span', 'knowledge-source', label);
-      }
-      chip.title = label;
+      const chip = this.sourceControl(source, label);
       if (source.kind === 'file' && this.detail?.sourceDiscussion) {
         const row = this.node('div', 'wiki-source-file');
         row.append(chip);
@@ -724,6 +732,7 @@ export class TopicKnowledge {
     status.setAttribute('role', 'status');
     if (!read) {
       if (this.detail?.closeDiscussion?.() === false) return;
+      if (id !== this.cardId) this.detail?.releaseFieldQuestion?.();
       request = this.cardRequest = Symbol();
       this.cardId = id;
       this.cardRecordFields = recordFields;
@@ -785,6 +794,10 @@ export class TopicKnowledge {
       const content = this.detail ? this.node('div', 'knowledge-card-content') : this.card;
       if (this.detail) this.card.append(content);
       content.append(meta, this.node('p', 'knowledge-card-words', fact.words));
+      const fieldFact = this.detail?.fieldsFact?.(fact.fact_id);
+      if (fieldFact?.value && fieldFact.value !== fact.words) this.cardField(content, 'Value', fieldFact.value);
+      const question = this.detail?.fieldQuestion?.(fieldFact);
+      if (question) content.append(question);
       this.cardField(content, 'Sources', sourceList);
       if (fact.kind === 'task') this.taskHistory(content, fact.fact_id, current);
       this.cardField(content, 'Added', (fact.added_by?.name ?? fact.author_id) + ' · ' + date.format(fact.created_ms));
@@ -915,6 +928,7 @@ export class TopicKnowledge {
 
   closeCard(restore = true) {
     if (this.detail?.closeDiscussion?.() === false) return;
+    this.detail?.releaseFieldQuestion?.();
     this.cardRequest = null;
     this.cardId = this.cardTopicId = this.cardSnapshot = null;
     this.card.hidden = true;

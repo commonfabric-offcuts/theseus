@@ -14,13 +14,13 @@ from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .invite import name_key
 from .for_you_wiki_deadlines import COMMENT_FIELD, forget_deadline_notices, queue_deadline_notices
 from .knowledge import (
-    RECALL_SECONDS, SOURCE_KINDS, SOURCE_REF_BYTES, _knowledge_result, _knowledge_sources, _knowledge_text,
+    RECALL_SECONDS, SOURCE_KINDS, SOURCE_LIMIT, SOURCE_REF_BYTES, _knowledge_result, _knowledge_sources, _knowledge_text,
     _validation_status,
 )
 from .operation_records import committed_result
 from .search_query import _words
 from .wiki_fact_links import PAGE_HAS_FACT_LINK, WikiFactLinks, resolve_fact_names
-from .wiki_fields import fields_cursor, fields_options, read_fields
+from .wiki_fields import fields_cursor, fields_options, matching_citation, read_fields
 from .wiki_notes import NOTES_PREFIX, WikiNotes
 from .wiki_photos import WikiPhotos
 from .wiki_recording import require_page_recording, require_wiki_recording
@@ -537,7 +537,7 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             self._signal_linked_question_pages(db, fact, also_signaled_page=page["id"])
         return result, replaced + affected
 
-    def _check_wiki_correction(self, db, fact, subject, *, renamed=False):
+    def _check_wiki_correction(self, db, fact, subject, *, renamed=False, point_to_existing=False):
         # A disputed value can already have been followed by a newer current value.
         page = db.execute(
             "SELECT p.id,p.workspace_id,p.name FROM knowledge_pages p "
@@ -552,13 +552,15 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             return
         slot = wiki_value_slot(sections, page["name"], fact["section"], subject)
         condition, params = wiki_value_condition(sections, page["name"], slot)
-        if db.execute(
-            "SELECT 1 FROM knowledge_facts f INDEXED BY knowledge_page_facts "
+        existing = db.execute(
+            "SELECT f.id FROM knowledge_facts f INDEXED BY knowledge_page_facts "
             "WHERE f.about=? AND f.state='current' AND f.workspace_id=? AND f.field=? "
             "AND f.id<>? AND f.kind<>'question'" + condition + " LIMIT 1",
             (page["id"], page["workspace_id"], fact["field"], fact["id"], *params),
-        ).fetchone():
-            raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead")
+        ).fetchone()
+        if existing:
+            raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead",
+                          details={"fact_id": existing["id"]} if point_to_existing else None)
 
     def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now, sections, slot,
                             *, direct_placement=None, notify_linked_questions=False):
@@ -700,10 +702,14 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             item = dict(row, names=names.get(row["fact_id"], []), validation_status=_validation_status(row))
             del item["marked_names"], item["confirmed_by"], item["wrong_by"], item["field_key"]
             if fields:
-                del item["fields_key"], item["fact_count"], item["field_count"]
+                del item["fields_key"], item["fact_count"], item["field_count"], item["total_fact_count"]
             if not item["unchecked"] or (not wiki_page and pinned is not True):
                 del item["unchecked"]
             cardinality = item.pop("field_cardinality")
+            if fields:
+                item["field_many"] = cardinality == "many"
+                item["field_group"] = name_key(item["field"] or item["subject"])
+                item["field_unknown"] = bool(item["field_unknown"])
             if wiki_page and item["kind"] == "question" and item["state"] == "current":
                 if item["fact_id"] in answered:
                     item["answer"] = answered[item["fact_id"]]
@@ -713,6 +719,22 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
             if sources:
                 readable = self._knowledge_read_sources(db, actor, actor_kind, item["fact_id"], 1)
                 item["source"] = readable[0] if readable else None
+            if fields and fields["filter"]:
+                query = fields["filter"]
+                value = "Not known yet" if item["field_unknown"] else item["value"] if item["value"] is not None else item["words"]
+                item["field_match"] = {"label": query in item["field_group"], "value": query in name_key(value)}
+                if sources:
+                    primary = item["source"]
+                    match = matching_citation(primary, query)
+                    if match is None and not any(item["field_match"].values()):
+                        for citation in self._knowledge_read_sources(db, actor, actor_kind, item["fact_id"], SOURCE_LIMIT):
+                            match = matching_citation(citation, query)
+                            if match is not None:
+                                break
+                    if match is not None:
+                        item["field_match"]["source"] = True
+                        if match != primary:
+                            item["matching_source"] = match
             if discussions:
                 item["thread_count"] = counts.get(row["fact_id"], 0)
                 item["message_count"] = messages.get(row["fact_id"], 0)
