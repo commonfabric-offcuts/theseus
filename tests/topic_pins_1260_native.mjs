@@ -35,9 +35,13 @@ try {
       assert.equal(other.status, 'committed');
       const roots = [];
       for (const name of ['A map of the footpaths', 'Tide tables', 'Birdwatching stops',
-        'The lighthouse lookout', 'Signs at each turn', 'Opening the waterfront trail']) {
+        'The lighthouse lookout', 'Signs at each turn']) {
         roots.push(await post('pins-root-' + roots.length, name));
       }
+      const opening = await control({ method: 'agent_message', operation_id: 'pins-map', sender: 'person',
+        source: 'topic', body: 'Opening the waterfront trail', attachments: [{ name: 'Trail map.png', png: [60, 40] }] });
+      assert.equal(opening.status, 'committed');
+      roots.push(opening.result.message_id);
       const reply = await post('pins-reply', 'Where should we meet?', roots[5]);
       const child = await post('pins-child', 'Meet at the west gate.', reply);
       const long = 'Planning the first public walk along the restored waterfront';
@@ -211,8 +215,19 @@ try {
         return Math.min(parseFloat(style.paddingInlineStart), parseFloat(style.paddingBlockStart));
       });
       assert.ok(inset >= 8, 'cover text has space inside its own background');
+      assert.equal(await strip.locator('[data-pin-message]').count(), 0, 'cover alone cannot report message sightings');
       await page.screenshot({ path: out + '/' + label + '-cover.png' });
       await press(rowsShowing.nth(1).locator('.topic-pin-open'));
+      const dossierButton = rowsShowing.first().locator('.topic-pin-open');
+      await press(dossierButton);
+      const dossier = rowsShowing.first().locator('.topic-pin-panel');
+      const opener = dossier.locator(`[data-pin-message="${roots[5]}"]`);
+      await opener.getByText('Opening the waterfront trail', { exact: true }).waitFor();
+      const link = opener.getByRole('link', { name: 'Open message in topic ›' });
+      assert.equal(new URL(await link.getAttribute('href'), target).searchParams.get('message'), roots[5]);
+      assert.ok(await dossier.locator('.topic-pin-cover').isVisible());
+      await page.screenshot({ path: out + '/' + label + '-whole.png' });
+      await press(dossierButton);
       await press(title(/Where should we meet\?/));
       await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
       await press(title(/Where should we meet\?/));
@@ -252,6 +267,32 @@ try {
       await retracted.waitFor({ state: 'detached' });
       const pins = await control({ method: 'agent_view', actor: facts.actor, name: 'topic_pins', args: { topic_id: 't1' } });
       assert.equal(pins.pins.length, 6);
+      // A message pinned while joined still opens its own replies after a split.
+      const joined = roots[4];
+      const sign = await post('pins-sign', 'Turn left at the bridge.', joined);
+      const join = async into => {
+        const receipt = await control({ method: 'stack_act', operation_id: into ? 'pins-join' : 'pins-split',
+          sender: facts.actor, kind: 'stack.join', message_id: joined, args: { into } });
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      };
+      await join(roots[0]);
+      await set(joined, 'message');
+      await reload();
+      await press(strip.getByRole('button', { name: '+2 more', exact: true }));
+      const pinned = title(/Signs at each turn/);
+      const signReply = strip.locator(`[data-pin-message="${sign}"]`);
+      await press(pinned);
+      await signReply.waitFor();
+      await join(null);
+      await pinned.and(strip.locator('[aria-expanded="false"]')).waitFor();
+      for (let i = 0; i < 2; i++) {
+        await press(pinned);
+        await signReply.waitFor();
+        assert.deepEqual(await strip.locator('[data-pin-message]').evaluateAll(cards => cards.map(c => c.dataset.pinMessage)),
+          [joined, sign]);
+        await press(pinned);
+        await signReply.waitFor({ state: 'detached' });
+      }
       const preferences = await control({ method: 'agent_view', actor: facts.actor, name: 'capabilities', args: {} });
       await command('dossier_order.set', {}, { enabled: true }, { order_revision: preferences.steady_dossier_order.revision });
       await reload();

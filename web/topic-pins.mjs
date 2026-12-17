@@ -265,10 +265,12 @@ export class TopicPins {
     const current = () => still() && row.read === request;
     try {
       const items = cursor === null ? new Map() : new Map(row.items);
+      // A pinned reply can become its own dossier when it is split back out.
+      const branch = pin.kind === 'message' && pin.id !== pin.root_id;
       let loaded = 0, next = cursor;
       do {
         const args = pin.kind === 'cover' ? { message_ids: [pin.root_id] } : {
-          dossier_id: pin.root_id, ...(pin.kind === 'message' && { dossier_branch: pin.id }),
+          dossier_id: pin.root_id, ...(branch && { dossier_branch: pin.id }),
           limit: 20, ...(next !== null && { cursor: next }),
         };
         const page = await this.view('topic_messages', { ...args, window_snapshot: true, read_marks: true }, 'foreground', current);
@@ -297,7 +299,6 @@ export class TopicPins {
     const restoreFocus = row.panel.contains(focused);
     if (cover) {
       const card = row.cover ??= this.node('article', 'message-card topic-pin-cover');
-      card.dataset.pinMessage = root.id;
       const sheet = coverSheet(this.doc, cover, {
         viewer: this.bootstrap.actor, topicId: this.topicId, rootId: root.id, nameOf: this.nameOf,
         readOnly: true, current,
@@ -312,7 +313,7 @@ export class TopicPins {
       nodes.push(more);
     }
     for (const item of [...row.items.values()].sort((a, b) => a.seq - b.seq)) {
-      if (pin.kind === 'cover' || cover && item.id === pin.root_id) continue;
+      if (pin.kind === 'cover') continue;
       const signature = JSON.stringify([revisionOf(item), item.removal, item.withdrawal, item.preview, item.attachments]);
       const old = row.nodes.get(item.id);
       if (old?.signature === signature) {
@@ -321,6 +322,7 @@ export class TopicPins {
         continue;
       }
       const card = this.node('article', 'message-card');
+      // Only seeing a message card counts as reading its revision.
       card.dataset.pinMessage = item.id;
       const byline = this.node('header', 'message-author');
       paintByline(byline, item, this.nameOf);
