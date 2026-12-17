@@ -1,8 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AskChoices } from '../web/ask-choice-controls.mjs';
+import { AskChoices, paintChoiceRows } from '../web/ask-choice-controls.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const row = { ask_id: 'ask', actor_id: 'reader', revision: 4, can_choose: true, options: ['Tuesday', 'Friday'] };
+
+test('Ask choices remove paired emphasis from the question and accessible group name', () => {
+  const doc = miniDocument();
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  const host = doc.createElement('div');
+  const context = { viewer: row.actor_id, readOnly: true };
+  for (const [text, expected] of [
+    ['**Summary.** Which day?', 'Summary. Which day?'],
+    ['**Summary.** _Which day_ for `a ** b`?', 'Summary. Which day for `a ** b`?'],
+    ['Which marker ends in **?', 'Which marker ends in **?'],
+  ]) {
+    const choice = Object.freeze({ ...row, text });
+    paintChoiceRows(host, [choice], context);
+    assert.equal(host.querySelector('.ask-choice-question').textContent, expected);
+    assert.equal(host.querySelector('.ask-choice-group').getAttribute('aria-label'), expected);
+    assert.deepEqual(host.querySelectorAll('.ask-choice-label').map(chip => chip.textContent), row.options);
+    assert.equal(choice.text, text);
+  }
+});
 const receipt = request => ({ instance_id: 'fixture', operation_id: request.operation_id, kind: request.kind, status: 'committed', recorded: true, result: {
   message_id: row.ask_id, choice: { ordinal: request.args.ordinal, option: row.options[request.args.ordinal], reply_id: 'answer' }
 } });

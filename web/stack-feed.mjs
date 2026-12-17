@@ -38,7 +38,7 @@ import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } fro
 import { contact, heard, notTaken, NOT_TAKEN } from './api.mjs';
 import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
-import { foldInMotion, closeUp, quietDossierMotion, fadeQuietReturn } from './fold-motion.mjs';
+import { foldInMotion, stopFoldTranslation, closeUp, quietDossierMotion, fadeQuietReturn } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-panel.mjs';
@@ -295,10 +295,10 @@ export class StackFeed {
   get state() { return stackState(this.list); }
   // A star/menu action owns the hold before any optimistic change, and
   // includes synchronous focus transfers. Nested arrange calls use that hold.
-  cardAct(id, act, anchor = null) {
+  cardAct(id, act, anchor = null, { folding = false } = {}) {
     if (this.acting) return act();
     this.acting = true;
-    try { return this.hold(act, { id, anchor }); }
+    try { return this.hold(act, { id, anchor, folding }); }
     finally { this.acting = false; }
   }
   // A message's acts as the page shows them: what Core holds, with each act
@@ -1693,12 +1693,11 @@ export class StackFeed {
     if (on && acts?.folded && !acts.starred) {
       if (this.hasOpenCardReply(item.id) && this.closeReplyToFold) {
         const doc = this.list.ownerDocument, active = doc.activeElement;
-        return Promise.resolve(this.closeReplyToFold(item.id)).then(closed => {
-          if (!closed) return false;
+        return Promise.resolve(this.closeReplyToFold(item.id, hide => {
           const current = this.actsOf(item.id, item);
-          if (!current.folded || current.starred) return false;
-          return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body));
-        }, error => this.refuseFold(error.message));
+          if (!current.folded || current.starred) { hide(); return false; }
+          return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body), hide);
+        })).then(Boolean, error => this.refuseFold(error.message));
       }
       if (this.state.peeked.has(item.id)) {
         this.captureEmptyReply?.(item.id)?.();
@@ -1714,9 +1713,11 @@ export class StackFeed {
       if (this.actsOf(item.id, item).folded && closeReply()) this.arrange();
     } : null });
     if (undoable) this.remember(() => { this.setFold(item, !on, { undoable: false }); });
-    // In motion (fold-motion.mjs): the message closes to its row, or opens out of it.
-    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), on);
-    if (focus) this.focusOn(item.id);
+    if (on) this.paintMessageFold(item.id, focus);
+    else {
+      foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), false);
+      if (focus) this.focusOn(item.id);
+    }
     this.say(on ? item.yours?.note === true ? NOTE_FOLD : 'Folded to one line, for you only' : 'Unfolded');
     return sent;
   }
@@ -1727,11 +1728,25 @@ export class StackFeed {
     return this.setFold(item, on, { focus });
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
-  applySavedFold(item, focus) {
+  paintMessageFold(id, focus, hideReply = null) {
+    const floating = this.floatingEntry?.(id)?.isConnected;
+    const entry = () => this.cardEntryFor(id);
+    const paint = () => {
+      if (!floating) stopFoldTranslation(entry());
+      hideReply?.();
+      this.arrange();
+      if (focus) this.focusOn(id);
+    };
+    // Restore the acted card's top, with temporary scroll room if the feed
+    // shrank past it. The focus transfer inside the hold needs no reveal.
+    const change = floating ? paint : () => this.cardAct(id, paint, null, { folding: true });
+    foldInMotion(this.list.ownerDocument, entry, change, true,
+      { afterHold: !floating && this.acting });
+  }
+  applySavedFold(item, focus, hideReply = null) {
     const timing = timingCall(this, 'beginTiming', 'fold');
     this.state.peeked.delete(item.id);
-    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), true);
-    if (focus) this.focusOn(item.id);
+    this.paintMessageFold(item.id, focus, hideReply);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
     finishPaint(timing, 'fold_dom');
     return true;
@@ -1841,7 +1856,10 @@ export class StackFeed {
       this.say(!each.length ? 'Nothing to fold' : each.some(one => one.yours?.note === true) ? 'Folds saved; messages with your private notes stay whole' : each.length === 1 ? 'Folded to one line, for you only' : `${each.length} messages folded to one line, for you only`);
     }, () => {});
     this.remember(() => folded.then(each => { for (const one of each) this.setFold(one, false, { focus: false, undoable: false }); }, () => {}));
-    this.arrange();
+    this.cardAct(item.id, () => {
+      stopFoldTranslation(this.entryFor(item.id));
+      this.arrange();
+    }, null, { folding: true });
     return true;
   }
   // The explicit gesture is saved through the same queue/retry/refusal path
@@ -1959,13 +1977,16 @@ export class StackFeed {
   }
   // The archive shelf, at the foot of the right rail: none where the page has no right rail, and
   // there the feed keeps its own Archived (N).
+  trashChoice(stack, position) {
+    return { id: position.root_id, topic_id: stack.head.topic_id, body: stack.head.body,
+      acts: { trashed: position.trashed, trash_revision: position.trash_revision } };
+  }
   async trashStack(stack, dossierTitle) {
     const position = positionOf(stack);
     if (!position || this.gone) return;
     const id = position.root_id, topic_id = stack.head.topic_id;
     try {
-      let item = { id, topic_id, body: stack.head.body,
-        acts: { trashed: position.trashed, trash_revision: position.trash_revision } };
+      let item = this.trashChoice(stack, position);
       if (stack.archivedProjection) {
         const page = checkedView(await this.readNamed('topic_messages', { topic_id, message_ids: [id] }), this.instanceId);
         if (this.gone) return;
@@ -1976,7 +1997,7 @@ export class StackFeed {
       this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages), dossierTitle });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false } = {}) {
+  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false, settle } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
@@ -1997,8 +2018,9 @@ export class StackFeed {
           saved = { ...item, acts: { trashed: result.trashed, trash_revision: result.trash_revision } };
         else undo.discard();
       } : null,
-      refused: undo?.discard,
+      refused: () => { undo?.discard(); settle?.(false); },
       committed: result => {
+        settle?.(result.trashed);
         if (this.gone) return;
         if (!projected) this.shelf?.trashChanged(result);
         this.press.after('stacks', () => this.arrange());
@@ -2008,7 +2030,10 @@ export class StackFeed {
           restored?.(result);
         }
       },
-    }).catch(() => { if (!projected && !this.gone) this.shelf?.trash?.reload(); });
+    }).catch(error => {
+      if (!(error instanceof ActFailure)) settle?.(false);
+      if (!projected && !this.gone) this.shelf?.trash?.reload();
+    });
     return true;
   }
   trashPending(id, kind, field) {
@@ -2554,8 +2579,20 @@ export class StackFeed {
     if (target.closest('input,textarea,select,[contenteditable]')) return null;
     const current = () => !this.gone && view.enabled && view.root === root && view.section() === section &&
       section.isConnected && !writing(this.doc.activeElement);
+    if (this.doc.documentElement.dataset.foldOnSwipe === 'on') {
+      // Capture the card at gesture start. A swipe on the name bar always
+      // moves the dossier, even when the preference is on.
+      const gesture = this.gestureTarget(target);
+      if (gesture?.item && !gesture.whole) {
+        const { item } = gesture;
+        return Object.assign(() => {
+          if (current() && section.contains(target) && this.gestureTarget(target)?.item?.id === item.id)
+            this.setFold(item, true, { focus: false });
+        }, { horizontal: true });
+      }
+    }
     return oneDossierSwipe(section, {
-      current, desktop,
+      current, desktop, prepareTrash: () => this.prepareSingleDossierTrash(root),
       capture: node => this.departSingleDossier(node),
       putAway: options => { void workflow.putAway(options); },
     });
@@ -2580,6 +2617,27 @@ export class StackFeed {
       content.style.removeProperty('--one-dossier-swipe-x');
     }
     return departure;
+  }
+
+  prepareSingleDossierTrash(root) {
+    // A second swipe may wait for the previous put-away. Capture its
+    // revision and read boundary now, before another reply can arrive.
+    const stack = this.stackFor(root);
+    const position = stack && positionOf(stack);
+    if (position?.root_id !== root || position.trashed || stack.archivedProjection) return null;
+    const item = this.trashChoice(stack, position);
+    const through = this.observedThrough(root, position.at.messages);
+    return () => {
+      const latest = this.stackFor(root);
+      const now = latest && positionOf(latest);
+      if (now?.root_id !== root || now.trashed || latest.archivedProjection ||
+          now.trash_revision !== item.acts.trash_revision) return false;
+      // A busy or interrupted attempt can still commit on replay. Wait
+      // for the final callback that also owns the Undo notice.
+      return new Promise(settle => {
+        if (!this.setTrash(item, true, { through, settle })) settle(false);
+      });
+    };
   }
 
   archiveSingleDossier(root) {

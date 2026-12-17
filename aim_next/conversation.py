@@ -845,6 +845,9 @@ class Conversation:
                     audience.pop(recipient, None)
                 for recipient in agents - audience.keys():
                     audience[recipient] = {"dossier": None}
+        if private is None and not record_only and addressees:
+            from .unfollow import route_public
+            route_public(db, topic["workspace_id"], actor, addressees, audience)
         if len(audience) > LIMITS["recipients"]:
             raise Refusal("TOO_MANY_RECIPIENTS", "Resolved recipients exceed the limit; nobody was sent a partial message")
         self._recipients(db, list(audience))
