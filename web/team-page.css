@@ -2061,6 +2061,26 @@ dialog.wiki-filing {
   margin: 0; padding: .25rem .7rem .4rem; min-inline-size: 0;
   border: 1px solid var(--knowledge-line); border-radius: .625rem; background: var(--knowledge-paper);
 }
+/* Knowledge borrows the rail's controls, but the cards and their phone
+   selection bar sit on paper even when the surrounding page is dark. */
+:root[data-look=paper] :is(.knowledge-resources .things-sec, .knowledge-materials > .things-selection-bar) {
+  color-scheme: light;
+  --paper: var(--knowledge-paper);
+  --panel: #fffdf8;
+  --ink: var(--knowledge-ink);
+  --muted: var(--knowledge-muted);
+  --line: #d6d0c4;
+  --soft: #ece7dc;
+  --row-hover: var(--soft);
+  --row-current: #e9e3d5;
+  --focus: var(--knowledge-accent);
+  --accent: var(--knowledge-accent);
+  --warn: var(--highlight-text-light);
+  --warn-bg: var(--highlight-soft-light);
+}
+:root[data-look=paper] .knowledge-materials > .things-selection-bar {
+  background: var(--paper); color: var(--ink); border-radius: .625rem; padding-inline-start: .7rem;
+}
 .knowledge-resources .things-sec > :is(summary, .rail-heading) { gap: .4rem; height: auto; margin: 0; padding: .2rem 0; min-block-size: 2.65rem; cursor: default; text-transform: none; }
 .knowledge-resources :is(.things-disclosure, .sum:empty) { display: none; }
 .knowledge-resources .things-sec > :is(summary, .rail-heading) .things-section-name { margin: 0; font-size: .6875rem; letter-spacing: .075em; }
@@ -2112,6 +2132,11 @@ dialog.wiki-filing {
 .knowledge-resource-more { min-block-size: 2rem; padding-inline: .25rem; color: var(--knowledge-accent); }
 .knowledge-resources [aria-selected=true] { background: var(--row-current); }
 .knowledge-resources [data-dossier-selection-count] { font-size: 0; }
+/* Outrank the row and summary styles so the selected count replaces the total. */
+:root[data-look=paper] .knowledge-resources {
+  [aria-selected=true] { background: var(--row-current); box-shadow: inset 2px 0 var(--accent); }
+  [data-dossier-selection-count] { font-size: 0; }
+}
 .knowledge-resources [data-dossier-selection-count]::after {
   content: attr(data-dossier-selection-count); color: var(--knowledge-accent); font-size: .6875rem;
 }
