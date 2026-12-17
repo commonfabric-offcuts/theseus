@@ -110,15 +110,26 @@ LEGACY_DAY_COUNTS = "WITH " + DAY_WINDOWS + """
 
 
 def hour_windows(now, zone):
-    # Walk back from each local boundary. A repeated full hour keeps its
-    # fold, a skipped hour vanishes, and the first window ends at the read.
     windows = []
     end = now + 1
     for _ in range(HOURS):
-        local = datetime.fromtimestamp((end - 1) // 1000, zone)
-        start = int(local.replace(minute=0, second=0).timestamp()) * 1000
-        windows.append((start, end))
-        end = start
+        # Project back to the hour using the offset at the last included
+        # second. This stays on the correct occurrence of a repeated hour.
+        last = (end - 1) // 1000
+        local = datetime.fromtimestamp(last, zone)
+        start = last - local.minute * 60 - local.second
+        offset = local.utcoffset()
+        if datetime.fromtimestamp(start, zone).utcoffset() != offset:
+            # The offset changed inside this hour. Seek the first real
+            # second at the new offset (e.g. 03:45 in Pacific/Chatham).
+            while start < last:
+                mid = (start + last) // 2
+                if datetime.fromtimestamp(mid, zone).utcoffset() == offset:
+                    last = mid
+                else:
+                    start = mid + 1
+        windows.append((start * 1000, end))
+        end = start * 1000
     return windows[::-1]
 
 

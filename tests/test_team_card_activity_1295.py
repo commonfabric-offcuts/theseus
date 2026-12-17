@@ -76,6 +76,30 @@ class ActivityCase(unittest.TestCase):
             self.assertEqual(hours[-2:], [{"start_ms": hour - HOUR, "act_count": 1},
                                           {"start_ms": hour, "act_count": 1}])
 
+    def test_chatham_gap_preserves_activity_during_and_after_the_short_hour(self):
+        self.create_topic()
+        zone = "Pacific/Chatham"
+
+        def ms(clock):
+            local = datetime.fromisoformat("2027-09-26T" + clock).replace(tzinfo=ZoneInfo(zone))
+            return int(local.timestamp()) * 1000
+
+        # The clock jumps from 02:44:59 to 03:45. Include the instant of
+        # each read, one elapsed hour before each, and both sides of the jump.
+        jump = ms("03:45")
+        for at in (ms("03:50") - HOUR, ms("04:10") - HOUR, jump - 1, jump, ms("03:50"), ms("04:10")):
+            self.post(at, f"Act at {at}")
+        for clock, counts, slots in (("03:50", [1, 2, 2], 4), ("04:10", [1, 2, 2, 1], 5)):
+            with self.subTest(clock=clock):
+                activity = self.read(ms(clock), time_zone=zone)
+                starts = [hour["start_ms"] for hour in activity["hours"]]
+                self.assertEqual(len(starts), 12)
+                self.assertEqual(starts, sorted(set(starts)))
+                self.assertEqual(starts[-len(counts):], [ms("01:00"), ms("02:00"), jump, ms("04:00")][:len(counts)])
+                self.assertEqual([hour["act_count"] for hour in activity["hours"]], [0] * (12 - len(counts)) + counts)
+                self.assertEqual(activity["act_count"], sum(counts))
+                self.assertEqual(activity["work_ms"], slots * SLOT)
+
     def test_activity_survives_half_hour_dst_changes(self):
         self.create_topic()
         zone = "Australia/Lord_Howe"
