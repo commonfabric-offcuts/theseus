@@ -55,6 +55,22 @@ function wikiMessageHasContent(editor) {
     currentImages(editor).length > 0 || imageBarrier(editor);
 }
 
+// A pencil save can lose its second clause, then its first, as the row
+// narrows. Keep the whole announcement on the same live region throughout.
+function paintSaveStatus(node, message, sign) {
+  const compact = (sign === 'saving' || sign === 'saved') && node.closest?.('#new-message-sheet');
+  node.dataset.save = sign;
+  node.ariaLabel = compact ? message : null;
+  const split = compact && sign === 'saving' ? message.indexOf(' — ') : -1;
+  if (split < 0) {
+    node.textContent = message;
+    return;
+  }
+  const detail = node.ownerDocument.createElement('span');
+  detail.textContent = message.slice(split);
+  node.replaceChildren(message.slice(0, split), detail);
+}
+
 // The inline DOM adapter shares the existing registry/session/upload owners.
 // It has no source body, note editor or retry scheduler of its own.
 export class InlineComposer {
@@ -1158,7 +1174,7 @@ export class InlineComposer {
     this.field.disabled = true;
     for (const name of ['recipient-input', 'add-image', 'choose-image', 'send']) this.$(name).disabled = true;
     showLine(this.$('notice'), ['New message is unavailable.', error]);
-    this.$('save-state').textContent = 'Writing is disabled until this composer can load.';
+    paintSaveStatus(this.$('save-state'), 'Writing is disabled until this composer can load.', '');
     this.$('retry').textContent = 'Retry composer'; this.$('retry').hidden = false;
   }
   appendQuote(quote, p, chartWords, { coverLink = null } = {}) {
@@ -1430,9 +1446,10 @@ export class InlineComposer {
     if (editor.restoredVersion === editor.localVersion && this.field.value !== editor.draft.body) this.drawEditor();
     this.root.inert = !active; this.field.readOnly = state.readOnly;
     if(state.readOnly||!active)this.input?.mentions?.close();
-    this.$('save-state').textContent = this.presentation.availabilityUnconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message;
-    this.$('save-state').dataset.save = this.presentation.availabilityUnconfirmed ? '' : state.sign;
-    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign
+    const unconfirmed = this.presentation.availabilityUnconfirmed;
+    paintSaveStatus(this.$('save-state'), unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
+      unconfirmed ? '' : state.sign);
+    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), unconfirmed || !state.sign
       ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
     this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
