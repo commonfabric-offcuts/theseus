@@ -438,7 +438,7 @@ export class MessageWindows {
       this.coverTearouts.set(id, dossier);
     }
     const { actions, footer } = index;
-    actions.prepend(this.moreButton(id, index));
+    actions.prepend(this.moreButton(id));
     const history = element(this.doc, 'button', 'message-window-history', 'Earlier replies');
     const { footerActions, thumbs } = this.replyActions(id);
     footer.append(history, footerActions);
@@ -525,14 +525,17 @@ export class MessageWindows {
     return true;
   }
 
-  moreButton(id, index = null) {
+  closeForMenu(anchor) {
+    const key = anchor.closest('.message-window')?.dataset.windowKey;
+    const index = this.windows.get(key);
+    return index && (() => { if (this.windows.get(key) === index) this.close(key); });
+  }
+
+  moreButton(id) {
     const more = element(this.doc, 'button', 'message-window-more', '⋯');
-    more.setAttribute('aria-label', 'More for this message');
+    more.setAttribute('aria-label', 'More for this dossier');
     more.setAttribute('aria-haspopup', 'menu');
-    more.onclick = () => this.more(id, more, index && {
-      folded: index.folded,
-      cover: index.cover?.cover,
-    });
+    more.onclick = () => this.more(id, more);
     return more;
   }
 
@@ -734,7 +737,7 @@ export class MessageWindows {
       for (const id of saved.tornOut) if (typeof id === 'string' && id !== rootId) this.coverTearouts.set(id, rootId);
     }
     const { actions, body } = index, doc = this.doc;
-    index.more = this.moreButton(rootId, index);
+    index.more = this.moreButton(rootId);
     actions.prepend(index.more);
     this.setupDossierRecord(index, saved);
     const line = element(doc, 'div', 'message-window-reference');
@@ -795,7 +798,7 @@ export class MessageWindows {
     index.star.onclick = () => {
       if (this.current()) this.starMessage(root);
     };
-    index.actions.prepend(index.star, this.moreButton(root, index));
+    index.actions.prepend(index.star, this.moreButton(root));
     if (Array.isArray(saved?.tornOut)) {
       for (const id of saved.tornOut) if (typeof id === 'string' && id !== root) this.coverTearouts.set(id, root);
     }

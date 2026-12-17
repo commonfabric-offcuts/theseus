@@ -920,6 +920,27 @@ def topic_stars(db, actor, topic, context):
     return stars[topic]
 
 
+def _joined_source(db, actor, topic, root, context):
+    """One readable source is enough to show the picker, even on a page of replies."""
+    topics = context.setdefault("topics_with_joins", {})
+    if topic not in topics:
+        topics[topic] = db.execute(
+            "SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=? AND kind='join' LIMIT 1",
+            (topic,)).fetchone() is not None
+    if not topics[topic]:
+        return None
+    # Walk only this reader's dossier, never resolve unrelated join ancestry.
+    # A removed message still connects its replies but cannot be split out.
+    sources = context.setdefault("joined_sources", {})
+    if root not in sources:
+        rows = db.execute(MEMBERS + " SELECT m.id FROM members m WHERE m.id<>:root "
+                          "AND " + _LATEST_STACK_JOIN + " IS NOT NULL "
+                          "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id)",
+                          {"root": root, "actor": actor})
+        sources[root] = next((row[0] for row in rows if not withheld(row[0])), None)
+    return sources[root]
+
+
 def _seen_seq(db, actor, topic):
     """The newest sequence in the topic the reader can see: a whisper they are outside never moves it."""
     row = db.execute("SELECT m.seq FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
@@ -989,7 +1010,9 @@ def stack_positions(db, actor, items, *, context=None):
             from .dossier_move import move_fields
             order = dossier_order.rank(db, actor, topic, root)
             trash = {key: acts[key] for key in ("trashed", "trash_revision")} if "trash_revision" in acts else {}
+            source = _joined_source(db, actor, topic, root, context)
             positions[root] = {**move_fields(db, actor, root), **trash,
+                               **({"joined_source_id": source} if source else {}),
                                **{field: acts[field] for field in
                                   ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
