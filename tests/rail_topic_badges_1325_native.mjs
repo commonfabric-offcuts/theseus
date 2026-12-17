@@ -109,7 +109,12 @@ try {
         }
         const conversationBadge = outcome.locator('.ol-conversation-waiting');
         await conversationBadge.waitFor();
-        result.conversation = await conversationBadge.boundingBox();
+        // Expanding the footer can scroll the phone rail. Compare the badge
+        // within its outcome row, independently of the rail's scroll position.
+        result.conversation = await conversationBadge.evaluate(badge => {
+          const box = badge.getBoundingClientRect(), row = badge.closest('.ol-row').getBoundingClientRect();
+          return { x: box.left - row.left, y: box.top - row.top, width: box.width, height: box.height };
+        });
         result.rows = await Promise.all(topics.map(({ id }) => row(id).evaluate(link => {
           const box = link.getBoundingClientRect();
           const state = link.querySelector('.topic-state');
