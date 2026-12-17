@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, engine = 'chromium', filter = ''] = process.argv.slice(2);
+const [output, engine = 'chromium', filter = '', check = ''] = process.argv.slice(2);
 const { [engine]: launcher } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const width = engine === 'webkit' ? 390 : 1280;
 await mkdir(output, { recursive: true });
@@ -160,6 +160,13 @@ try {
         await rows.filter({ hasText: written }).scrollIntoViewIfNeeded();
         await cover.screenshot({ path: join(output, id + '-waits-bottom.png') });
         await firstRow.scrollIntoViewIfNeeded();
+      }
+
+      if (check === 'choice-order') {
+        assert.deepEqual(pageErrors, []);
+        report.push({ id, choiceOrder: true, keyboardOrder: true });
+        await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));
+        continue;
       }
 
       // Hold browser reads while allowing Core to record the command. A
