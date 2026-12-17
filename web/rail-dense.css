@@ -14,7 +14,7 @@
   .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
   @media (min-width:1181px){
     &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr) 18rem}
-    &[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge] .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
+    &[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge]:not([data-outcome-conversation]) .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
   }
   .rail{padding:1rem .55rem 1rem .2rem}
   .rail .brand{margin:0 0 .7rem .35rem;gap:.25rem}
@@ -216,7 +216,7 @@
   :root[data-rail-w] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr)}
   :root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:var(--rail-w) minmax(0,1fr)}
   @media (min-width:1181px){:root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr) 18rem}
-    :root[data-rail-w][data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge] .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr)}}
+    :root[data-rail-w][data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge]:not([data-outcome-conversation]) .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr)}}
   body.rail-resizing{cursor:col-resize;user-select:none}
 }
 .rail-resize{display:none}
@@ -243,7 +243,7 @@
   &:not([data-rail-w]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
   @media (min-width:1181px){
     &:not([data-rail-w])[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr) 18rem}
-    &:not([data-rail-w])[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge] .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
+    &:not([data-rail-w])[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge]:not([data-outcome-conversation]) .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
   }
   .rail{padding:1.1rem .6rem 1rem .3rem}
   .rail .wordmark{font-size:1.12rem}

@@ -711,6 +711,9 @@ their acts.
   folds it. On a message on its own a press on the header opens it, and on
   an agent's name opens its colour picker, as before; inside a dossier the
   colour is chosen from the participants.
+  If a fold near the start of the page needs extra space above the list
+  to keep the row in place, that space shrinks as the reader scrolls down.
+  The rows move only as far as the reader scrolls, even in small steps.
 - **Dealt with, folded (items 377, 1244).** A person's reply to a message
   (`reply_to`, including ✅/🚫 and replies to their own words) folds it for
   them in Core, through `Stacks._fold_answered`. Starred or already folded

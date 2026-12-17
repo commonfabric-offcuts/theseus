@@ -219,7 +219,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -2500,10 +2500,10 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   const landing = saved.dossierLanding;
   const section = landing && landing === savedDossierHold && landing.serial === landingSerial && dossierSection(landing.root);
   const afterAct = acted && actedListCard(acted.mark);
-  const foldRoom = afterAct && roomy?.folding === afterAct.mark;
-  // Keep a saved dossier's room and the current fold's room through automatic
-  // paints. Animated content can temporarily extend the scroll range.
-  if (!section && !foldRoom && roomy) { roomy(); roomy = null; }
+  // A wheel gesture ends the fold's anchor before the first scroll event.
+  // Keep unconsumed top room through passive paints on either side of it.
+  const keepRoom = afterAct ? roomy?.folding === afterAct.mark : roomy?.keepTop;
+  if (!section && !keepRoom && roomy) { roomy(); roomy = null; }
   const landed = control && last ? loadedAfter(list, present, last) : null;
   if (landed && !section) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
   if (acted && !afterAct && listActAnchor === acted.mark) listActAnchor = null;
@@ -2515,10 +2515,9 @@ function restoreListAnchor(saved, { painted = false } = {}) {
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
     const top = section ? landing.offset : interaction?.top ?? (line ? line.top : tops.get(anchor));
     const atNaturalLimit = afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
-    const previousRoom = roomy;
     const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction),
-      Boolean(section || interaction || foldRoom), { naturalLimit: atNaturalLimit });
-    if (roomy && roomy !== previousRoom && afterAct?.mark.folding) roomy.folding = afterAct.mark;
+      Boolean(section || interaction || keepRoom),
+      { naturalLimit: atNaturalLimit, folding: afterAct?.mark.folding ? afterAct.mark : null });
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
       // A whole-pixel scroll port can truncate fractional deltas. Round to
@@ -2607,11 +2606,20 @@ function clearScrolledRoom() {
     roomy.scrollY = window.scrollY;
     return;
   }
-  roomy(); roomy = null;
+  // Give back top room and the matching scroll offset together. Restoring
+  // the styles may already have clamped the page to its new end.
+  const y = window.scrollY, scroll = { y };
+  roomy = roomy(scroll) ?? null;
+  if (scroll.y !== y) {
+    const target = Number.isInteger(y) ? Math.round(scroll.y) : scroll.y;
+    const delta = target - window.scrollY;
+    if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+  }
+  if (roomy) roomy.scrollY = window.scrollY;
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -2645,7 +2653,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     }
 
     // Nested stack arrangements belong to the same repaint and the same hold.
-    if (anchorDepth || anchorActing && !act && !preserveReading) return paint();
+    if (anchorDepth || anchorActing && !act && !centerFold && !preserveReading) return paint();
     if (holdHeader) {
       anchorHold = listEndHold = null;
       anchorDepth++;
@@ -2681,7 +2689,15 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       saved.baseline = true;
       saved.retryEnd = true;
     }
-    const landing = act || interaction ? null : savedDossierHold;
+    // A folded center can be shorter than the viewport's current scroll
+    // range. Use the dossier landing hold so later paints keep that room.
+    if (centerFold) {
+      const section = dossierSection(centerFold);
+      if (section?.hasAttribute('data-center-dossier'))
+        savedDossierHold = { root: centerFold, offset: section.getBoundingClientRect().top, y: window.scrollY,
+          serial: landingSerial };
+    }
+    const landing = centerFold || !act && !interaction ? savedDossierHold : null;
     if (landing) {
       if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root))
         saved.dossierLanding = landing;
@@ -3652,7 +3668,7 @@ function watchListAnchor() {
 // list's end for a hold below it. The
 // next hold gives that room back, and keeps only what it needs.
 function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false,
-  { naturalLimit = false } = {}) {
+  { naturalLimit = false, folding = null } = {}) {
   const moved = position() - top;
   if (naturalLimit) return moved;
   let previous = retainRoom ? roomy : null;
@@ -3673,14 +3689,37 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       set(probe);
       set(probe + wantedEnd - (document.documentElement.scrollHeight - innerHeight));
     }
-    const installed = room.style.getPropertyValue(side), installedPriority = room.style.getPropertyPriority(side);
-    const release = () => {
+    // The added space includes any uncollapsed margin, but excludes padding
+    // already owned by an earlier hold. Measure while the card is still here.
+    let added = side === 'padding-top' ? position() - top - moved : 0;
+    let installed = room.style.getPropertyValue(side);
+    const installedPriority = room.style.getPropertyPriority(side);
+    const release = scroll => {
       if (roomy !== release || room.style.getPropertyValue(side) !== installed ||
           room.style.getPropertyPriority(side) !== installedPriority) return;
+      if (scroll && added > 0) {
+        if (scroll.y < added - .5) {
+          // Only shed what the reader has scrolled past. Keep the margin
+          // uncollapsed until there is room to give it back as well.
+          const padding = parseFloat(installed);
+          const consumed = Math.min(scroll.y, padding - 1);
+          if (consumed > 0) {
+            set(padding - consumed);
+            installed = room.style.getPropertyValue(side);
+            added -= consumed;
+            scroll.y -= consumed;
+          }
+          release.keepTop = true;
+          return release;
+        }
+        scroll.y = Math.max(0, scroll.y - added);
+      }
       if (before) room.style.setProperty(side, before, priority);
       else room.style.removeProperty(side);
-      if (retained) { roomy = retained; retained(); }
+      if (retained) { roomy = retained; return retained(scroll); }
     };
+    release.folding = folding;
+    release.keepTop = retained?.keepTop || Boolean(folding && added > 0);
     release.scrollY = window.scrollY;
     release.field = typingField(hold) ? hold : null;
     roomy = previous = release;
@@ -3705,7 +3744,8 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
   const home = $('new-message-sheet'), resting = home.parentElement === list && !home.open && home.contains(hold);
   if (!(short > 0) || !resting && !list.contains(hold) && !(list.compareDocumentPosition(hold) & Node.DOCUMENT_POSITION_FOLLOWING)) return moved;
   const [room, side] = resting ? [home, '--hold-room'] : [list, list.contains(hold) ? 'padding-top' : 'padding-bottom'];
-  keep(room, side, short);
+  const existing = previous && side === 'padding-top' ? parseFloat(getComputedStyle(list).getPropertyValue(side)) || 0 : 0;
+  keep(room, side, existing + short);
   return position() - top;
 }
 function inView(node) { const box = node.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }
@@ -10792,6 +10832,7 @@ async function initialize() {
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, title: topic.outcome_title ?? topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
+  document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
   } : null;
@@ -13566,9 +13607,21 @@ function showTopicKnowledge(restoreScroll = false) {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
     const controls = knowledgeControls(current);
+    const outcome = topic.kind === 'conversation';
     let keeper, researcher;
     const shown = new TopicKnowledge({
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
+      outcome: outcome ? {
+        makePage: notebookCreator,
+        openPage: (id, opener) => run(() => openNotebook(id, { opener })),
+        openTag: bootstrap.actor_kind === 'human' ? (name, opener) => {
+          if (!current()) return;
+          inline?.pop('search', { returnFocus: opener });
+          if (!$('new-message-sheet').open) return;
+          inline?.search?.setEverywhere(false);
+          inline?.search?.chooseTag(name);
+        } : null,
+      } : null,
       beginWikiChoice,
       rememberWiki: (wiki, page, explicit) => {
         if (!current()) return;
@@ -13578,18 +13631,45 @@ function showTopicKnowledge(restoreScroll = false) {
       },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
-      updateKeeper: id => {
+      updateKeeper: outcome ? null : id => {
         if (!current()) return;
         keeper = id;
         desktopTopicBar?.setKnowledgePeople(keeper, researcher);
       },
     });
     topicKnowledge = shown;
-    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
-    return Promise.all([shown.load(), shown.loadWikis()]).then(async () => {
+    const sections = shown.outcomeSections;
+    const resources = outcome ? null :
+      panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    if (sections) {
+      const changes = new OutcomeChanges({ api, bootstrap, workspaceId: topic.workspace_id, current });
+      const baseline = changes.baseline().catch(() => false);
+      const refresh = reloader(async () => {
+        await baseline;
+        if (!current()) return true;
+        try {
+          const { dirty, accept } = await changes.next();
+          const updated = await Promise.all([
+            dirty.has('knowledge') ? shown.reread(shown.view.bind(shown)) : null,
+            dirty.has('references') ? sections.loadPages() : null,
+            dirty.has('tags') ? sections.tags?.load() : null,
+          ]);
+          if (updated.some(result => result === false)) return false;
+          accept();
+          return true;
+        } catch (error) {
+          if (current() && readFailure(error).kind === 'forbidden') closeTopicKnowledge(true);
+          return false;
+        }
+      });
+      sections.stopWatching = live?.listen(event => {
+        if (current() && refreshesContent(event)) void refresh();
+      });
+    }
+    return Promise.all([shown.load(), shown.loadWikis(), sections?.loadPages(), sections?.tags?.load()]).then(async () => {
       if (!current()) return;
       if (restoreScroll && topicTabScroll.factsOpen) shown.showFacts(true, false);
-      void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
+      if (!outcome) void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
         .then(answer => {
           if (!current() || answer.topic_id !== topicId) return;
           researcher = answer.research_agent?.id;
@@ -15251,7 +15331,10 @@ function notebookWindowsOf() {
     readSource: ref => pipelineView('source', ref),
     created: (id, scope) => {
       if (scope.kind === 'topic' && scope.id === topic?.id) panes.things?.createdNotebookPage?.(id);
-      else if (scope.kind === 'workspace' && scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);
+      else if (scope.kind === 'workspace') {
+        if (scope.id === topicKnowledge?.outcomeSections?.workspace) void topicKnowledge.outcomeSections.createdPage(id);
+        else if (scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);
+      }
     },
   });
   shell.guard(() => windows.holds());
