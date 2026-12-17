@@ -301,3 +301,26 @@ test('1231 after Undo, a name cleared during the split check is caught before wr
   assert.equal(f.feed.undos.length, 0);
   assert.ok(f.refreshes());
 });
+
+test('1231 a restored row can open Join while the Undo receipt is still arriving', async t => {
+  const f = questionFixture(t), receipt = Promise.withResolvers(), send = f.feed.commandOf;
+  f.feed.commandOf = async envelope => {
+    if (envelope.args.into !== null) return send(envelope);
+    await receipt.promise;
+    return { status: 'committed', result: { changed: true, into: null, join_revision: 2 } };
+  };
+  const undo = f.feed.confirmedAct('stack.join', { id: 'old', topic_id: 'topic', acts: { join_revision: 1 } }, { into: null });
+  f.initial.join_revision = f.source.acts.join_revision = 2;
+  const ready = f.open();
+  await settled();
+  const menu = f.dock.activeMenu.root, button = menu.querySelectorAll('button')[1];
+  assert.ok(menu.isConnected);
+  assert.equal(button.getAttribute('aria-disabled'), 'true');
+  receipt.resolve();
+  await undo;
+  await ready;
+  assert.equal(button.getAttribute('aria-disabled'), null);
+  f.confirm();
+  await settled();
+  assert.deepEqual(f.calls.map(call => call.expected.join_revision), [2]);
+});

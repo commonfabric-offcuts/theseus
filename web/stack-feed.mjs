@@ -1369,6 +1369,9 @@ export class StackFeed {
         !message_ids.some(root => this.pending.has(root)) &&
         ![...this.doubts.values()].some(act => act.kind === 'stack.join' && message_ids.includes(act.item.id));
     };
+    // A refresh can already show the restored row before our own split
+    // receipt arrives. Keep Cancel available until its fence has settled.
+    if (message_ids.some(root => this.pending.get(root)?.some(mark => mark.joined === null))) await this.chain;
     if (!available() || !topic_id || !id || !into || id === into) throw Error('These dossiers are unavailable to join');
 
     // Capture the source fence before enabling the question. A join and
