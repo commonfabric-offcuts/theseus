@@ -17,6 +17,11 @@ const topics = [
   { id: 'badge-mixed', title: 'A question and unread' },
   { id: 'badge-agent', title: 'Waiting on an agent' },
 ];
+const groups = [
+  { id: 'badge-done', title: 'An unread Done topic', label: 'Done', state: { state: 'done' } },
+  { id: 'badge-archived', title: 'An unread Archived topic', label: 'Archived', state: { archived: true } },
+];
+const edgeTolerance = 0.5;
 const results = [];
 const committed = async request => {
   const receipt = await control(request);
@@ -26,7 +31,7 @@ const committed = async request => {
 let browser;
 try {
   const { actor, agent, origin, instance_id: instance } = await control({ method: 'ready' });
-  for (const receipt of await control({ method: 'navigation_topics', topics })) assert.equal(receipt.status, 'committed');
+  for (const receipt of await control({ method: 'navigation_topics', topics: [...topics, ...groups] })) assert.equal(receipt.status, 'committed');
   const post = (id, body, options = {}) => committed({ method: 'agent_message', operation_id: '1325-' + id,
     topic_id: id, sender: agent, join: true, whole_topic: true, body, ...options });
   const ask = { divergence_reason: 'Separate question for this fixture.', addressees: [actor], intent: 'ask',
@@ -42,6 +47,10 @@ try {
   await post('badge-mixed', 'Which page?', { post_args: ask });
   await committed({ method: 'topic_state', operation_id: '1325-wait-on-agent',
     topic_id: 'badge-agent', participants: [agent], args: { state: 'waiting', waiting_on: [agent] } });
+  for (const { id, state } of groups) {
+    await post(id, 'An unread update before this topic was filed.', { post_args: { divergence_reason: 'Separate fixture update.' } });
+    await committed({ method: 'topic_state', operation_id: '1325-file-' + id, topic_id: id, args: state });
+  }
 
   const { conversation } = await control({ method: 'agent_view', actor, name: 'conversation', args: { workspace_id: 'w1' } });
   await post(conversation.topic_id, 'Which page?', { join: false, member: true, post_args: ask });
@@ -75,6 +84,15 @@ try {
         const starBadge = outcome.locator(`a[data-dossier-id="${unreadPost.message_id}"] .unread-count`);
         await starBadge.waitFor();
         result.starRight = await starBadge.evaluate(badge => badge.getBoundingClientRect().right);
+        result.groups = [];
+        for (const { id, label: group } of groups) {
+          const button = outcome.locator(`.ol-footer-control[aria-label^="${group},"]`);
+          if (phone) await button.tap();
+          else await button.click();
+          const badge = row(id).and(outcome.locator('details[open] a')).locator('.unread-count');
+          await badge.waitFor();
+          result.groups.push({ group, right: await badge.evaluate(node => node.getBoundingClientRect().right) });
+        }
         const conversationBadge = outcome.locator('.ol-conversation-waiting');
         await conversationBadge.waitFor();
         result.rows = await Promise.all(topics.map(({ id }) => row(id).evaluate(link => {
@@ -109,10 +127,12 @@ try {
         assert.equal(agentWait.unread, undefined);
         assert.equal(agentWait.stateIcon, '"…"');
         for (const badge of result.rows) {
-          assert.ok(Math.abs(badge.x - badge.inset) <= 0.5, JSON.stringify(badge));
-          assert.ok(Math.abs(badge.x - unread.x) <= 0.5, JSON.stringify(badge));
+          assert.ok(Math.abs(badge.x - badge.inset) <= edgeTolerance, JSON.stringify(badge));
+          assert.ok(Math.abs(badge.x - unread.x) <= edgeTolerance, JSON.stringify(badge));
         }
-        assert.ok(Math.abs(result.starRight - unread.x) <= 1, `star badge ${result.starRight}, topic badge ${unread.x}`);
+        const trailingEdges = [{ group: 'Starred dossier', right: result.starRight }, ...result.groups];
+        const misaligned = trailingEdges.filter(({ right }) => Math.abs(right - unread.x) > edgeTolerance);
+        assert.deepEqual(misaligned, [], `trailing edges must align with topic badge at ${unread.x}`);
         for (const wait of [reader, mixed]) {
           assert.equal(wait.question, '"?"');
           assert.ok(wait.countRight < wait.questionLeft, JSON.stringify(wait));

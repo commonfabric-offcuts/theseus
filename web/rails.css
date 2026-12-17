@@ -409,7 +409,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .ol-dossiers{margin:0 0 .15rem .9rem;min-width:0}
 .ol-dossier{display:block;min-height:44px;padding:.55rem .5rem;color:var(--warn);font-size:.85rem;text-decoration:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:.4rem}
 #outline .ol-dossier[data-dossier-id]{
-  display:flex;align-items:baseline;gap:.25rem;padding-inline-end:.35rem
+  display:flex;align-items:baseline;gap:.25rem;padding-inline-end:.35rem;border-inline-end:1px solid transparent
 }
 #outline .ol-dossier[data-dossier-id] .ol-dossier-words{
   flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis
