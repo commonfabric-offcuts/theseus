@@ -8091,16 +8091,20 @@ function openReaderMenu() {
 }
 let readerCopyHeld = null;
 function openReaderMenuAt(at = null, host = null) {
-  const p = registry.current, ref = p?.source?.source_ref;
+  const p = registry.current;
   const held = readerCopyHeld; readerCopyHeld = null;
   const selected = !host && held && held.presentation === p && held?.source === p?.source ? held.selection : null;
-  const show = () => showReaderMenu(p, at, host, selected);
+  return withReaderMenu(p, () => showReaderMenu(p, at, host, selected));
+}
+
+function withReaderMenu(p, ready) {
+  const ref = p?.source?.source_ref;
   // A source opened alone may not have its opening in the feed. Reuse the
   // scoped window read, only on demand and only for the two named messages.
   const root = p?.dossierPosition?.root_id ?? p?.source?.dossier?.root_id;
   if (ref?.kind !== 'message' || !root || p.sourceUnavailable || p.source.topic_id !== topic?.id ||
-      topicUnavailable || !views?.dossierPaging || (feedMessages().has(ref.id) && feedMessages().has(root))) return show();
-  return run(() => loadReaderMenu(p, root, ref.id, show));
+      topicUnavailable || !views?.dossierPaging || (feedMessages().has(ref.id) && feedMessages().has(root))) return ready();
+  return run(() => loadReaderMenu(p, root, ref.id, ready));
 }
 
 async function loadReaderMenu(p, root, id, show) {
@@ -8117,8 +8121,18 @@ async function loadReaderMenu(p, root, id, show) {
   } finally {
     const ready = current();
     controller.abort();
-    if (ready) show();
+    if (ready) show(root);
   }
+}
+
+function readerShortcut(p, key) {
+  return withReaderMenu(p, observedRoot => {
+    // A late read may reveal that the message moved into a different dossier.
+    if (observedRoot && feedMessages().get(p.source.source_ref.id)?.stack_position?.root_id !== observedRoot) return;
+    const choice = readerMessageMenuItems(p).find(item => item.key === key);
+    if (!choice || choice.disabled || choice.awaiting || (key === 'aside' && choice.glyph !== 'archive')) return;
+    return choice.act();
+  });
 }
 
 function showReaderMenu(p, at, host, selected) {
@@ -11860,10 +11874,8 @@ async function initialize() {
     if (!readerDoor.open || reader.editing || reader.pendingSource || event.target.closest('dialog, [role="dialog"], [role="menu"]') !== readerDoor) return;
     const key = readerDossierKey(event);
     if (!key || !readerMessage()) return;
-    const choice = readerMessageMenuItems(registry.current).find(item => item.key === key);
-    if (!choice || choice.disabled || choice.awaiting || (key === 'aside' && choice.glyph !== 'archive')) return;
     event.preventDefault();
-    if (!event.repeat) choice.act();
+    if (!event.repeat) readerShortcut(registry.current, key);
   }, true);
   const readerMenuHost = target => target.closest('[data-attachment-menu], a, button, input, textarea, select, [contenteditable]') ? null : target.closest('.dossier-cover, #source-body');
   const cancelReaderHold = menuDoor(readerDoor, readerMenuHost, (host, at) => openReaderMenuAt(at, host), { context: false });
