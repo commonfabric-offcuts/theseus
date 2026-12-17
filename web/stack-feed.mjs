@@ -853,7 +853,7 @@ export class StackFeed {
       const sent = this.chain.then(() => this.send(doubt.kind, doubt.item, doubt.args, doubt.envelope, doubt.recorded, doubt.projected));
       this.chain = sent.catch(() => {});
       const over = () => { this.doubts.delete(op); this.notices.delete(op); };
-      sent.then(result => { over(); this.paintNotice(); doubt.committed?.(result); }, error => { over(); this.failed(doubt, error, false); })
+      sent.then(result => { over(); this.paintNotice({ settling: true }); doubt.committed?.(result); }, error => { over(); this.failed(doubt, error, false); })
         .finally(() => { this.settled(doubt.item.id); if (this.gone && !this.doubts.size) this.deafen(); });
     }
   }
@@ -880,19 +880,21 @@ export class StackFeed {
     return () => {
       let over = false;
       for (const [key, notice] of this.notices) if (notice.shows === what && notice.at < began) { this.notices.delete(key); over = true; }
-      if (over) this.paintNotice();
+      if (over) this.paintNotice({ settling: true });
     };
   }
   // The page's status line says every act not settled and every refusal not
   // over; with none, a line still showing what it last said goes quiet, and one
   // something else has written since is left as it is.
-  paintNotice() {
+  paintNotice({ settling = false } = {}) {
     const words = [...this.notices.values()].map(notice => notice.words).join(' ');
     // showLine replaces the text node, then appends the page's close button.
     // A new writer owns a new node, even if it used exactly the same words.
     const line = this.line(), text = line?.firstChild ?? line;
     const ours = this.noticeShown && text === this.noticeText && text?.textContent === this.noticeShown;
-    if (words ? !ours || this.noticeShown !== words : ours) {
+    // Removing one of several notices must not reclaim another writer's line.
+    if (!ours && settling) { this.noticeShown = ''; this.noticeText = null; return; }
+    if (ours ? this.noticeShown !== words : words) {
       this.status(words);
       const painted = this.line();
       this.noticeText = words ? painted?.firstChild ?? painted : null;
@@ -1841,7 +1843,7 @@ export class StackFeed {
           return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body), hide);
         })).then(Boolean, error => this.refuseFold(error.message));
       }
-      if (this.state.peeked.has(item.id) || this.state.reading.has(item.id) || this.state.landingPeeks.has(item.id)) {
+      if (this.state.peeked.has(item.id) || this.state.reading?.has(item.id) || this.state.landingPeeks?.has(item.id)) {
         this.captureEmptyReply?.(item.id)?.();
         return this.applySavedFold(item, focus);
       }
@@ -1888,8 +1890,8 @@ export class StackFeed {
   }
   releaseFoldPeek(id) {
     this.state.peeked.delete(id);
-    this.state.reading.delete(id);
-    this.state.landingPeeks.delete(id);
+    this.state.reading?.delete(id);
+    this.state.landingPeeks?.delete(id);
   }
   applySavedFold(item, focus, hideReply = null) {
     const timing = timingCall(this, 'beginTiming', 'fold');

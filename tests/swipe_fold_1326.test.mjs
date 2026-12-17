@@ -90,6 +90,20 @@ test('a newer line survives resolution, even when its writer used the same words
   }
 });
 
+test('partial settlement updates only a line still owned by the feed', () => {
+  for (const replaced of [true, false]) {
+    const { feed, line } = fixture();
+    feed.answered('fold', 'Fold failed', 'acts');
+    feed.answered('thumb', 'Thumb failed', 'reaction:m');
+    assert.equal(line.textContent, 'Fold failed Thumb failed×');
+    if (replaced) showLine(line, 'Other work saved');
+    feed.reading('acts')();
+    assert.equal(line.textContent, replaced ? 'Other work saved×' : 'Thumb failed×');
+    feed.reading('reaction:m')();
+    assert.equal(line.textContent, replaced ? 'Other work saved×' : '');
+  }
+});
+
 test('a newer saved revision wins over a late fold check and an unrelated read cannot confirm it', async () => {
   for (const missing of [true, false]) {
     const { feed, item, line } = fixture();
