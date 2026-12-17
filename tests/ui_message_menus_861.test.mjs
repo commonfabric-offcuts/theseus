@@ -8,7 +8,7 @@ import { configureCoverRefresh, firstCoverMenuItem } from '../web/cover-refresh.
 import { openLinksWith } from '../web/links.mjs';
 import { withdrawalItem } from '../web/question-withdrawal.mjs';
 import { removalItem } from '../web/message-removal.mjs';
-import { dossierReplyMenuItem, stackMenuItems } from '../web/stack-menu-items.mjs';
+import { ARCHIVE_KEYS, dossierReplyMenuItem, stackMenuItems } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const menuCode = app.slice(app.indexOf('function messageMenuItems(item,'), app.indexOf('function moveDossier(id,'));
@@ -35,10 +35,12 @@ function fixture({ phone = false, below = false, starred = false, folded = false
     isSourceCurrent: q => q === registry.current,
     close: async q => { calls.push(['close']); if (q !== registry.current) return false; registry.current = null; ++registry.generation; return true; },
     startDossier: async (q, options) => { calls.push(['dossier', q.source.source_ref.id, options]); registry.current = null; return true; } };
-  const reader = { presentation: p, source: p.source, quotable: true, layoutChoice: 'Wide',
+  const reader = { presentation: p, source: p.source, quotable: true, layoutShape: 'stacked', layoutChoice: phone ? null : 'Wide layout',
     quote: () => calls.push(['quote']), toggleLayout: () => calls.push(['layout']), names: () => ['fixture-agent'], notice: error => calls.push(['notice', error.message]) };
   let menu;
-  const env = { window: { matchMedia: () => ({ matches: phone }) }, document: doc, stackFeed: feed, stackMenuItems, dossierReplyMenuItem, topicUnavailable: false, outcomeReached: false,
+  const steps = ['↑', '↓'].map(textContent => Object.assign(doc.createElement('button'), { textContent }));
+  const env = { ARCHIVE_KEYS, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
+    window: { matchMedia: () => ({ matches: phone }) }, document: doc, stackFeed: feed, stackMenuItems, dossierReplyMenuItem, topicUnavailable: false, outcomeReached: false,
     topic: { id: 't-fixture' }, topicState:null, retired: false, registry, reader, messageEdit: null, pipelineRow: { on: true }, pipelineAddFor: null,
     bootstrap: { actor: 'fixture-human' }, messageEntries: new Map(), cardScroll: { clipped: () => true, showFull: () => calls.push(['full']) },
     cardIn: () => ({}), cardMenuActs: (_item, items) => items, run: fn => fn(),
@@ -54,7 +56,7 @@ function fixture({ phone = false, below = false, starred = false, folded = false
     openSource: async () => p, messageLink: (topic, id) => 'fixture/' + topic + '/' + id,
     whisperPeople: () => ({ kindOf: () => 'agent' }), inline: { show: () => calls.push(['show']), pop: () => calls.push(['pop']) },
     status: error => calls.push(['status', error.message]),
-    $: () => anchor, readerFeedItem: () => item, openMessageMenu: options => { menu = options; },
+    $: id => id === 'reader-stepping' ? { children: steps } : anchor, readerFeedItem: () => item, openMessageMenu: options => { menu = options; },
   };
   const make = overrides => new Function(...Object.keys({ ...env, ...overrides }), menuCode + '\n' + readerCode + '\nreturn { messageMenuItems, sharedMessageMenuItems, openReaderMenu, withMenuSource: typeof withMenuSource === "function" ? withMenuSource : null, leaveReaderForRename: typeof leaveReaderForRename === "function" ? leaveReaderForRename : null };')(...Object.values({ ...env, ...overrides }));
   return { ...r, p, reader, registry, feed, item, anchor, calls, make, menu: () => menu, methods: make({}) };
@@ -75,18 +77,24 @@ test('feed and Reader consume the same actions; arrangement, full message, quote
     assert.equal(labels(feed).includes('Text display'),false,'1091 Paragraphs moved atomically to the rail foot');
     assert.equal(labels(reader).includes('Text display'),false);
     assert.equal(labels(reader).some(label => /stack|latest|Show all|Show full|Move or join/.test(label)), false);
-    assert.ok(labels(feed).includes('Show full message')); assert.ok(labels(reader).includes('Quote selection')); assert.ok(labels(reader).includes('Wide'));
-    assert.equal(labels(feed).includes('Quote selection'), false); assert.equal(labels(feed).includes('Wide'), false);
+    assert.ok(labels(feed).includes('Show full message')); assert.ok(labels(reader).includes('Quote selection')); assert.equal(labels(reader).includes('Wide layout'), !phone);
+    assert.equal(labels(feed).includes('Quote selection'), false); assert.equal(labels(feed).includes('Wide layout'), false);
   }
 });
 
-test('1091 Reader retains exact topic completion/archive owners, Quote and Wide layout after message actions',()=>{
+test('1307 Reader keeps Quote and paired Layout while the topic header owns completion and archive',()=>{
   const f=fixture(),current={id:'t-fixture',state:'active',archived:false},calls=[];
   const methods=f.make({topicState:{topic:current,says:true,controls:{managed:true}},runTopicMenuAction:(topic,key)=>calls.push([topic,key])});
   methods.openReaderMenu();const items=f.menu().items;
-  assert.deepEqual(items.slice(-4).map(i=>i.label),['Mark topic done','Archive topic','Quote selection','Wide']);
-  items.find(i=>i.label==='Mark topic done').act();items.find(i=>i.label==='Archive topic').act();
-  assert.deepEqual(calls,[[current,'state'],[current,'archive']]);
+  assert.equal(f.menu().reader, true);
+  assert.deepEqual(items.filter(i => i.key?.startsWith('layout-')).map(i => [i.label, i.checked]),
+    [['Wide layout', false], ['Stacked layout', true]]);
+  assert.ok(items.some(i => i.label === 'Quote selection'));
+  assert.equal(items.some(i => ['Mark topic done', 'Archive topic'].includes(i.label)), false);
+  items.find(i => i.key === 'layout-stacked').act();
+  items.find(i => i.key === 'layout-wide').act();
+  assert.deepEqual(f.calls, [['layout']]);
+  assert.deepEqual(calls, []);
 });
 
 test('863 rail uses the actual page descriptor list; an unloaded topic constructs choices without calling owners', t => {
@@ -219,7 +227,7 @@ test('an agent whisper offers no topic/pipeline extraction, and an unavailable R
   const feed = f.methods.messageMenuItems(f.item, f.anchor); f.methods.openReaderMenu();
   for (const items of [feed, f.menu().items]) for (const label of ['Start a topic from this', 'Add to pipeline']) assert.equal(labels(items).includes(label), false);
   const unavailable = fixture({ unavailable: true }); unavailable.reader.quotable = false; unavailable.methods.openReaderMenu();
-  assert.deepEqual(labels(unavailable.menu().items), ['Wide']);
+  assert.deepEqual(unavailable.menu().items.map(i => i.key), ['layout-wide', 'layout-stacked', 'reader-above', 'reader-below', 'reader-close']);
 });
 
 test('the actual app source-open returns only the confirmed current presentation, never a cancelled or superseded source', async () => {
@@ -295,4 +303,23 @@ test('1167 the shared menu exposes lift only on a public, movable dossier', () =
   assert.equal(hasLift(f.item, f.make({ topic: { id: 't-fixture', archived: true } })), false);
   assert.equal(hasLift(f.item, f.make({ outcomeReached: true })), false);
   assert.equal(hasLift(f.item, f.make({ topicUnavailable: true })), false);
+});
+
+test('1307 Reader shortcuts are exact and leave writing, composition and already handled events alone', async () => {
+  const { readerDossierKey } = await import('../web/pane-keys.mjs');
+  for (const [event, expected] of [
+    [{ key: 'ArrowRight', metaKey: true }, 'keep-dossier'],
+    [{ key: 'ArrowRight', metaKey: true, shiftKey: true }, 'mark-done'],
+    [{ key: 'ArrowRight', metaKey: true, ctrlKey: true }, 'aside'],
+    [{ key: 'Backspace', metaKey: true }, 'trash'],
+    [{ code: 'KeyK', altKey: true }, 'File to wiki…'],
+    [{ code: 'KeyT', altKey: true }, 'Tags…'],
+  ]) {
+    assert.equal(readerDossierKey(event), expected);
+    for (const extra of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true },
+      { target: { closest: selector => selector.includes('textarea') } }, { ctrlKey: true, shiftKey: true }])
+      assert.equal(readerDossierKey({ ...event, ...extra }), null);
+  }
+  assert.equal(readerDossierKey({ key: 'ArrowRight' }), null);
+  assert.equal(readerDossierKey({ key: 'Backspace', altKey: true }), null);
 });

@@ -2973,12 +2973,12 @@ export class StackFeed {
     const stack = found?.stack, level = stack && levelOf(this.state, stack.id), position = stack && positionOf(stack);
     const centerDossier = Boolean(this.singleDossierRoot && stack?.dossier === this.singleDossierRoot);
     const line = () => at ?? lineOf(this.entryFor(item.id) && cardIn(this.entryFor(item.id)));
-    const dossierStarred = found?.head && position?.starred?.length > 0;
+    const dossierStarred = !reader && found?.head && position?.starred?.length > 0;
     const acts = this.actsOf(item.id, item);
     const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id));
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
-      trash: Boolean(found?.head && position && !position.trashed),
-      keepDossier: !reader && this.keepArchivedStarred && this.canKeepDossier(stack),
+      trash: Boolean((found?.head || reader) && position && !position.trashed),
+      keepDossier: this.keepArchivedStarred && this.canKeepDossier(stack),
       dockShortcuts: this.dockShortcuts, dockMoves: sourceAnchor?.matches?.('button[data-open-dossier]'),
       keepOnArchive: reader && this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
       head: found?.head, centerDossier,

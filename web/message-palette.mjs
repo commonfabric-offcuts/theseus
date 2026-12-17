@@ -18,6 +18,14 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
 const pin = { label: 'Pin to top', glyph: 'pin', choices: new Map([
   ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'],
 ]) };
+const readerPin = { ...pin, choices: new Map([...pin.choices, ['pin-message', 'This message']]) };
+const layout = { label: 'Layout', glyph: 'layout', choices: new Map([
+  ['layout-wide', 'Wide'], ['layout-stacked', 'Stacked'],
+]) };
+const readerKeys = [
+  ['message', ['reader-above', 'reader-below']], ['close', ['reader-close']], ['reply', ['reader-reply']],
+  ['fold', ['fold']],
+];
 const open = { label: 'Open in', glyph: 'layout', choices: new Map([
   ['floating-window', '⧉'], ['open-tab', 'Tab'], ['open-window', 'Window'], ['open-reader', 'Reader'],
 ]) };
@@ -52,21 +60,26 @@ export function cardPaletteParts(items) {
   };
 }
 
-function dossierPaletteParts(items, showRename) {
+function dossierPaletteParts(items, showRename, reader) {
+  const pins = reader ? readerPin : pin;
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   return {
     leading: pick(['reply']),
-    retract: byKey.get('retract-opening'),
-    marks: pick(['star', 'Mark unread', 'Mark read', COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
+    retract: byKey.get(reader ? 'retract-message' : 'retract-opening'),
+    marks: pick(['star', 'Mark unread', 'Mark read', reader ? 'Ask for update' : COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
     sections: [
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
       pick(['keep-dossier', 'mark-done', 'aside', 'trash']),
-      groupRows(pick(['File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
-        ...(showRename ? ['rename'] : [])]), [pin, quote, move]),
+      groupRows(pick(['File to wiki…', 'Tags…', ...pins.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+        ...(showRename ? ['rename'] : [])]), [pins, quote, move]),
+      ...(reader ? [
+        pick(['Quote selection', 'Add to pipeline', 'Discarded reply drafts', 'Withdraw question']),
+        groupRows(pick([...layout.choices.keys()]), [layout]),
+      ] : []),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
     ],
-    keys: items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
+    keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
     link: null,
     danger: [],
   };
@@ -95,9 +108,9 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
     rows: groupRows(rows, [pin, quote, move])};
 }
 
-export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false}) {
-  const arranged = dossier || card;
-  const parts = card ? cardPaletteParts(items) : dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(items, { showRename });
+export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
+  const arranged = dossier || card || reader;
+  const parts = card ? cardPaletteParts(items) : arranged ? dossierPaletteParts(items, showRename, reader) : messagePaletteParts(items, { showRename });
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
@@ -139,14 +152,16 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       }
       const pair=element('div','palette-pair'),words=element('span','palette-pair-words'),choices=element('span','palette-seg');
       const { group, entries } = entry;
-      const unpin = group === pin && entries.every(item => item.glyph === 'unpin');
+      const isPin = group === pin || group === readerPin;
+      const unpin = isPin && entries.every(item => item.glyph === 'unpin');
       const groupLabel = unpin ? 'Unpin' : group.label;
       pair.setAttribute('role','group');pair.setAttribute('aria-label',groupLabel);words.textContent=groupLabel;
       words.append(glyph(group.glyph,doc));
       for (const item of entries) {
-        const button = buttonFor(item), label = group === pin && !unpin ? item.label : group.choices.get(keyOf(item));
+        const button = buttonFor(item), label = isPin && !unpin ? item.label : group.choices.get(keyOf(item));
         button.replaceChildren(label);
-        button.setAttribute('aria-label', keyOf(item) === 'floating-window' ? item.label : label);
+        button.setAttribute('aria-label', keyOf(item) === 'floating-window' || group === layout ? item.label : label);
+        if (group === layout) button.setAttribute('aria-pressed', String(item.checked));
         choices.append(button);rowButtons.push(button);
       }
       pair.append(words,choices);rows.append(pair);
@@ -154,7 +169,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   }
   const dangerButtons=parts.danger.map(item=>{const button=buttonFor(item);button.classList.add('palette-danger');return button;});
   const foot=element('div','palette-keys'),keyButtons=[];
-  for(const [word,family]of families) {
+  for(const [word,family]of reader ? readerKeys : families) {
     const group=parts.keys.filter(item=>family.includes(keyOf(item)));if(!group.length)continue;
     const span=element('span','palette-key-group');
     if(word){const name=element('span','palette-key-word');name.textContent=word;span.append(name);}
@@ -168,6 +183,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   }
   root.classList.add('menu-palette');
   root.classList.toggle('dossier-palette', arranged);
+  root.classList.toggle('reader-palette', reader);
   const leadingButtons=parts.leading.map(buttonFor);
   if (parts.retract) {
     const retract = buttonFor(parts.retract);
