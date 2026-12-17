@@ -16,6 +16,9 @@ const topics = [
   { id: 'badge-reader', title: 'A question for you' },
   { id: 'badge-mixed', title: 'A question and unread' },
   { id: 'badge-agent', title: 'Waiting on an agent' },
+  { id: 'badge-directed', title: 'Sent to you' },
+  { id: 'badge-wait-unread', title: 'Waiting and unread' },
+  { id: 'badge-many', title: 'Several questions' },
 ];
 const groups = [
   { id: 'badge-done', title: 'An unread Done topic', label: 'Done', state: { state: 'done' } },
@@ -47,6 +50,15 @@ try {
   await post('badge-mixed', 'Which page?', { post_args: ask });
   await committed({ method: 'topic_state', operation_id: '1325-wait-on-agent',
     topic_id: 'badge-agent', participants: [agent], args: { state: 'waiting', waiting_on: [agent] } });
+  const tell = { divergence_reason: 'Separate fixture update.', addressees: [actor], intent: 'tell' };
+  await post('badge-directed', 'An update for you.', { post_args: tell });
+  await post('badge-wait-unread', 'An update while waiting.', { post_args: tell });
+  await committed({ method: 'topic_state', operation_id: '1332-wait-with-unread',
+    topic_id: 'badge-wait-unread', participants: [agent], args: { state: 'waiting', waiting_on: [agent] } });
+  // Two double-digit counts need to read as separate marks.
+  for (let i = 0; i < 16; ++i) await post('badge-many', i < 12 ? 'Which page?' : 'Another update.', {
+    operation_id: '1332-many-' + i, join: i === 0, post_args: i < 12 ? ask : tell,
+  });
   for (const { id, state } of groups) {
     await post(id, 'An unread update before this topic was filed.', { post_args: { divergence_reason: 'Separate fixture update.' } });
     await committed({ method: 'topic_state', operation_id: '1325-file-' + id, topic_id: id, args: state });
@@ -68,7 +80,7 @@ try {
       try {
         await context.addInitScript(({ instance, actor, look, density }) => {
           localStorage.setItem('theseus-look', look);
-          localStorage.setItem('theseus-highlight', '1');
+          localStorage.setItem('theseus-highlight', '2'); // Yellow
           localStorage.setItem('theseus-rail-spacing', density);
           localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
         }, { instance, actor, look, density });
@@ -80,6 +92,8 @@ try {
         const outcome = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
         const row = id => outcome.locator(`a[data-topic-id="${id}"]`);
         if (!await row('badge-reader').isVisible()) await outcome.locator('.ol-disclosure').first().click();
+        // The extra rows put the quiet, waiting-only topic behind Show more.
+        await outcome.locator('.ol-topic-more[aria-expanded=false]').click();
         for (const { id } of topics) await row(id).waitFor();
         const starBadge = outcome.locator(`a[data-dossier-id="${unreadPost.message_id}"] .unread-count`);
         await starBadge.waitFor();
@@ -95,6 +109,7 @@ try {
         }
         const conversationBadge = outcome.locator('.ol-conversation-waiting');
         await conversationBadge.waitFor();
+        result.conversation = await conversationBadge.boundingBox();
         result.rows = await Promise.all(topics.map(({ id }) => row(id).evaluate(link => {
           const box = link.getBoundingClientRect();
           const state = link.querySelector('.topic-state');
@@ -104,12 +119,17 @@ try {
           const unreadBox = unread?.getBoundingClientRect();
           const count = document.createRange();
           if (question) count.selectNodeContents(state);
-          return { id: link.dataset.topicId, x: Math.max(stateBox?.right ?? 0, unreadBox?.right ?? 0),
-            edge: box.right, inset: box.right - parseFloat(getComputedStyle(link).borderRightWidth) -
-              .35 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+          const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+          // Measure the question circle itself on Ask rows. The grey count can
+          // otherwise hide a misplaced question by taking the trailing slot.
+          return { id: link.dataset.topicId, x: question ? stateBox.right : unreadBox?.right ?? stateBox.right,
+            edge: box.right, inset: box.right - parseFloat(getComputedStyle(link).borderRightWidth) - .35 * rem,
             state: state?.textContent, stateIcon: state && getComputedStyle(state, '::before').content, unread: unread?.textContent, question: question?.content,
             countRight: question && count.getBoundingClientRect().right,
             questionLeft: question && stateBox.right - parseFloat(question.width), stateRight: stateBox?.right,
+            unreadColor: unread && getComputedStyle(unread).backgroundColor,
+            gap: question && unread ? stateBox.left - unreadBox.right : null,
+            expectedGap: parseFloat(getComputedStyle(link).columnGap) + .2 * rem,
             unreadLeft: unreadBox?.left };
         })));
         result.colors = await conversationBadge.evaluate(badge => {
@@ -117,8 +137,9 @@ try {
           const actual = getComputedStyle(badge);
           return { expected: [expected.backgroundColor, expected.color], actual: [actual.backgroundColor, actual.color] };
         });
-        if (look === 'paper' && density === 'compact') await outcome.screenshot({ path: join(output, label + '.png') });
-        const [unread, reader, mixed, agentWait] = result.rows;
+        if (look === 'paper' && (density === 'compact' || colorScheme === 'light'))
+          await outcome.screenshot({ path: join(output, label + '.png') });
+        const [unread, reader, mixed, agentWait, directed, waitUnread, many] = result.rows;
         assert.ok(unread.unread && unread.state === undefined);
         assert.equal(reader.state, '1');
         assert.equal(reader.unread, undefined);
@@ -126,6 +147,12 @@ try {
         assert.ok(mixed.unread);
         assert.equal(agentWait.unread, undefined);
         assert.equal(agentWait.stateIcon, '"…"');
+        assert.equal(directed.state, undefined);
+        assert.equal(waitUnread.stateIcon, '"…"');
+        assert.ok(waitUnread.stateRight < waitUnread.unreadLeft, JSON.stringify(waitUnread));
+        for (const pill of [directed, waitUnread]) assert.equal(pill.unreadColor, result.colors.expected[0]);
+        assert.equal(many.state, '12');
+        assert.equal(many.unread, '16');
         for (const badge of result.rows) {
           assert.ok(Math.abs(badge.x - badge.inset) <= edgeTolerance, JSON.stringify(badge));
           assert.ok(Math.abs(badge.x - unread.x) <= edgeTolerance, JSON.stringify(badge));
@@ -133,11 +160,15 @@ try {
         const trailingEdges = [{ group: 'Starred dossier', right: result.starRight }, ...result.groups];
         const misaligned = trailingEdges.filter(({ right }) => Math.abs(right - unread.x) > edgeTolerance);
         assert.deepEqual(misaligned, [], `trailing edges must align with topic badge at ${unread.x}`);
-        for (const wait of [reader, mixed]) {
+        for (const wait of [reader, mixed, many]) {
           assert.equal(wait.question, '"?"');
           assert.ok(wait.countRight < wait.questionLeft, JSON.stringify(wait));
         }
-        assert.ok(mixed.stateRight < mixed.unreadLeft);
+        for (const both of [mixed, many]) {
+          assert.equal(both.unreadColor, unread.unreadColor);
+          assert.notEqual(both.unreadColor, directed.unreadColor);
+          assert.ok(Math.abs(both.gap - both.expectedGap) <= edgeTolerance, JSON.stringify(both));
+        }
         assert.deepEqual(result.colors.actual, result.colors.expected);
       } catch (error) {
         result.error = error.stack;
