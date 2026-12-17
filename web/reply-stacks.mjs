@@ -2967,7 +2967,7 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
 // Only open dossiers in this feed have a place to protect. Even when More
 // shows an archived dossier, its next qualifying reply returns it at the top.
 const canHoldReplyPlace = (state, view, stack) =>
-  !state.apart.has(stack.id) && !state.below.has(stack.id) && !view.hidden(stack);
+  !state.apart.has(stack.id) && !state.below.has(stack.id) && !stack.archivedAtPaint && !view.hidden(stack);
 
 // A live reply can change the order key before it is painted. Capture only
 // the dossiers receiving those replies, while their old sections are in place.
@@ -3047,12 +3047,16 @@ export function releaseReplyPlaces(list, { offscreen = false, offerAbove = null 
 
 function heldReplyOrder(state, stacks) {
   if (!state.replyPlaces.size) return stacks;
-  // The previous paint still identifies archived dossiers here. Reawakening
-  // can change the order key without changing either manual revision.
-  const view = shownView(state), holds = state.replyPlaces, retained = new Set();
-  const result = stacks.map(stack => {
+  // The previous paint owns the visibility flags. A fetched or changing
+  // head can have a different ID from the newly gathered branch.
+  const view = shownView(state), holds = state.replyPlaces, eligible = new Map(), retained = new Set();
+  for (const stack of state.stacks) {
     const place = holds.get(stack.dossier);
-    if (!place || !canHoldReplyPlace(state, view, stack)) return stack;
+    if (place && canHoldReplyPlace(state, view, stack)) eligible.set(stack.dossier, place);
+  }
+  const result = stacks.map(stack => {
+    const place = eligible.get(stack.dossier);
+    if (!place || state.apart.has(stack.id)) return stack;
     const position = positionOf(stack);
     if ((position?.place_revision ?? 0) !== place.placeRevision || (position?.aside_revision ?? 0) !== place.asideRevision) return stack;
     retained.add(stack.dossier);
@@ -3162,6 +3166,9 @@ export function arrangeStacks(list, messages, options = {}) {
     const sent = state.sentRows.get(stack.id);
     if (sent && !stack.replies.some(item => item.id === sent)) state.sentRows.delete(stack.id);
     const position = positionOf(stack);
+    // A link can reveal an archived dossier outside More. Remember its
+    // boundary before a live read updates the messages' positions in place.
+    stack.archivedAtPaint = Boolean(position?.below);
     if (!position || !('level_revision' in position)) continue;
     const next = { root: position.root_id, level: position.level, revision: position.level_revision };
     const before = state.savedLevels.get(stack.id);

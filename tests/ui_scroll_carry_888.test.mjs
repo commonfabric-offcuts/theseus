@@ -344,3 +344,37 @@ test('1310 hidden coordination gains no header hold when a public reply brings i
   f.add([reply]);
   assert.deepEqual(order(f), ['b', 'c']);
 });
+
+test('1310 hiding a fetched dossier head drops the old hold on its loaded branch', () => {
+  const f = fixture(), state = stackState(f.list);
+  state.showCoordination = true;
+  f.add([{ ...positioned('b', 20), dossierSource: true }, positioned('branch', 21, 'b'), positioned('c', 22)]);
+  const paint = () => arrangeStacks(f.list, f.messages, { viewer: 'reader', quiet: item => item.id !== 'c' && item.id !== 'public' });
+  paint();
+  const agent = positioned('agent', 23, 'b');
+  holdAtHeader(f, [agent]);
+  f.add([agent]);
+  paint();
+  assert.ok(state.replyPlaces.has('b'));
+  assert.deepEqual(order(f), ['c', 'b']);
+  state.showCoordination = false;
+  paint();
+  assert.ok(state.coordination.has('b'));
+  assert.equal(state.replyPlaces.has('b'), false);
+  const incoming = positioned('public', 24, 'b');
+  holdAtHeader(f, [incoming]);
+  f.add([incoming]);
+  assert.deepEqual(order(f), ['b', 'c']);
+});
+
+test('1310 a link reveal leaves the archive boundary intact until a reply reopens the dossier', () => {
+  const f = fixture(), state = f.add([positioned('b', 21, null, true), positioned('c', 22)]);
+  state.here.set('b', { place: 'b:1' });
+  f.draw();
+  assert.equal(state.below.has('b'), false, 'temporarily shown in the feed');
+  const incoming = positioned('b3', 23, 'b');
+  f.messages.get('b').stack_position = incoming.stack_position;
+  holdAtHeader(f, [incoming]);
+  f.add([incoming]);
+  assert.deepEqual(order(f), ['b', 'c']);
+});
