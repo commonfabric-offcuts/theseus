@@ -2952,8 +2952,9 @@ export class StackFeed {
       event.preventDefault();
       this.undo(); return;
     }
-    const cover = (done || archive) && at.matches?.('.dossier-cover, .stack-frame-head .stack-name');
-    const title = cover || (archive && at.classList?.contains('stack-head')) ||
+    const tab = at.classList?.contains('stack-head') && !at.closest('.only-new');
+    const cover = (done || archive) && (tab || at.matches?.('.dossier-cover, .stack-frame-head .stack-name'));
+    const title = tab || cover || (archive && at.classList?.contains('stack-head')) ||
       at.classList?.contains('stack-toggle') || at.matches?.('.stack-frame-head .stack-name');
     const entry = title ? this.entryFor(at.closest('.reply-stack')?.dataset.stack) : entryOf(this.list, at);
     if (!entry || !(title || at === cardIn(entry) || at.classList?.contains('fold-line'))) return;

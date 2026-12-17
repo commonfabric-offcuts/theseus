@@ -103,6 +103,28 @@ test('784 no outline: rail hover and unringed hidden focus open current sheet wi
   }
 });
 
+test('1331 a focused dossier title keeps the whole-dossier Return target through hover', () => {
+  const f = fixture();
+  const title = f.make('span', 'stack-head', f.h);
+  title.focus();
+  f.move(f.b);
+  assert.equal(f.doc.activeElement, title);
+  assert.equal(f.menu.lit, null);
+  f.press();
+  assert.deepEqual(f.calls, [['reply', 'H', 'H']]);
+});
+
+test('1331 a click on tab metadata selects the whole dossier and its Reply', () => {
+  const f = fixture();
+  const tab = f.make('span', 'stack-head', f.h);
+  const details = f.make('span', 'stack-head stack-tab-details', tab);
+  const count = f.make('span', 'stack-count', details);
+  f.menu.claim(count);
+  assert.equal(f.doc.activeElement === tab, true);
+  f.press();
+  assert.deepEqual(f.calls, [['reply', 'H', 'H']]);
+});
+
 test('784 current outlined message wins over stale focus, including a suppressed rail focus ring', () => {
   for (const focus of ['head', 'a', 'link', 'toggle']) {
     const f = fixture(); f.menu.light(f.b); f.doc.activeElement = f[focus];
