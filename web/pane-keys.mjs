@@ -39,6 +39,12 @@ export function readingMovement(doc, within = null, at = doc.activeElement) {
 // :hover alone is not selection (in particular, a rail topic's hover).
 export const plainReturn = event => event?.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 
+export function focusedDossier(host, target = host.ownerDocument.activeElement) {
+  if (!target?.matches?.('.stack-toggle, .stack-head, .stack-frame-head .stack-name') || target.closest('.only-new')) return null;
+  const section = target.closest('.reply-stack');
+  return section?.parentElement === host ? section : null;
+}
+
 // Whether some of the element is actually drawn in the viewport and its
 // scrolling ancestors. A retained .lit or DOM focus outside that area is no
 // visible promise. This reads geometry only; it never scrolls or moves focus.
@@ -100,11 +106,12 @@ export function visibleFeedSelection(doc, host, shown) {
     const surface = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : shown(entry);
     if (returnShown(surface, doc)) return { entry, dossier: surface !== entry && surface?.matches?.('.reply-stack') ? surface : null };
   }
-  // With no lit message, a focused chevron draws the dossier outline, even
-  // after pointer focus. Its current title-bar Reply owns the target (StackFeed).
-  if (!host.querySelector('.lit') && host.contains(at) && at?.matches?.('.stack-toggle') && !at.closest('.only-new') && returnShown(shown(at), doc)) {
-    const entry = at.closest('.reply-stack')?.querySelector(':scope > [data-id]');
-    if (entry) return { entry, dossier: at.closest('.reply-stack') };
+  // A focused dossier handle draws the whole outline. Its title-bar Reply
+  // owns Return even when focus arrived there after Send or a pointer press.
+  const dossier = focusedDossier(host, at);
+  if (dossier && returnShown(dossier, doc)) {
+    const entry = dossier.querySelector(':scope > [data-id]');
+    if (entry) return { entry, dossier };
   }
   return null;
 }

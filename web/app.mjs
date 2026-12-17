@@ -1436,7 +1436,12 @@ function changed(editor) {
   const version = registry.localTopicVersion(editor);
   if (version > localEffectVersion) {
     releaseTopArrivals();
-    localEffectVersion = version; freshness?.invalidate('topic', version); freshness?.request();
+    localEffectVersion = version;
+    // Core can fold the answered message in the same transaction as the reply.
+    if (editor.context.kind === 'reply' && (editor.context.sourceRef.kind === 'message' ||
+        editor.submissions.some(item => item.receipt?.result?.topic?.version === version && item.snapshot?.reply_to)))
+      freshness?.invalidate('acts', 0, true);
+    freshness?.invalidate('topic', version); freshness?.request();
   }
 }
 // What the person sees is read: while the page is visible and has focus, and
@@ -11063,7 +11068,7 @@ async function initialize() {
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
         'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
-      currentChanged: syncForYouDossier, chooseView: chooseDossierView,
+      currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
       rowsChanged: () => { syncDockNotices(); singleDossier?.notify(); },
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
