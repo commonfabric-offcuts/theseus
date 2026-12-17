@@ -6727,7 +6727,7 @@ function wikiChoiceFollowUp(row, ordinal) {
   if (!tonight && !contested) return;
   const landing = landingSerial, gesture = readingGesture;
   const current = () => landingSerial === landing && readingGesture === gesture && !retired && !topicUnavailable &&
-    !shell.peopleFenced && !authorityReviewPending();
+    !shell.peopleFenced && !api.signedOut && (!registry || !authorityReviewPending());
   return async receipt => {
     if (!current()) return;
     const { topic_id: topicId, message_id: messageId } = receipt.result;
@@ -12994,6 +12994,7 @@ async function initializeOutcomePage(route) {
     side.append($('outcome-tools'));
     $('outcome-page').append($('outcomes-status'),$('retry-workspaces'),$('team-invite'),$('outcome-references'),$('page-here'),$('topic-navigation'),side,$('outcome-standing'),$('outcome-purpose'),$('target-panel'),$('pipeline-line'),$('also-waiting'),$('loop-panel'),$('problems-panel'));
     const pencil = $('topic-title-rename'), current = () => !retired && shell.page === thisRun;
+    configureOutcomeAnswers(current);
     outcomeColorPicker = new OutcomeColorPicker({ title: $('topic-title'), anchor: pencil, api, bootstrap, workspaceId: route.id, current });
     outcomeTitle = new OutcomeTitle({ host: $('topic-title-edit'), title: $('topic-title'), pencil, current,
       save: (title, workspace) => pipelineSend('workspace.update', { workspace_id: workspace.id }, { title }, { workspace_revision: workspace.version }),
@@ -13390,6 +13391,20 @@ function agentCardMessageActions(workspace, current, topicId = null) {
   };
 }
 
+// The Outcome and Team pages can both open For you without a topic.
+// Give their controls a fresh owner even when a topic just retired.
+function configureOutcomeAnswers(current) {
+  const refresh = () => { forYouWindow?.refresh(0); attention?.refresh(); };
+  const authority = () => bootstrap.authority;
+  reactions = new Reactions({
+    api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority, current,
+    recorded: refresh, resolved: refresh,
+  });
+  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority, current, refresh,
+    choiceFollowUp: wikiChoiceFollowUp });
+  configureAskChoices(() => choices);
+}
+
 async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(route))) {
   let openingTiming = beginTiming('agents_open');
   status('');
@@ -13420,14 +13435,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   } finally { timingCall(moduleLoaded, 'call'); }
   if (!current()) { finishUnpainted(openingTiming, 'agents_grid_dom'); return; }
   const messageActions = agentCardMessageActions(route.id, current);
-  const refreshAnswers = () => forYouWindow?.refresh(0);
-  const authority = () => bootstrap.authority;
-  reactions = new Reactions({
-    api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority, current,
-    recorded: refreshAnswers, resolved: refreshAnswers,
-  });
-  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority, current, refresh: refreshAnswers });
-  configureAskChoices(() => choices);
+  configureOutcomeAnswers(current);
   const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor, messageActions,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
