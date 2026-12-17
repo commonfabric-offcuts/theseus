@@ -8784,16 +8784,16 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   if (oldEntry && section.contains(oldEntry) && !oldEntry.getClientRects().length)
     oldEntry = reveal(oldEntry, { full: true, open: true, landing: true });
   const atCard = Boolean(oldEntry && section.contains(oldEntry) && oldEntry.getClientRects().length && Number.isFinite(place.cardTop));
-  // Keep the pin choices in view when the strip and the dossier opening fit together.
+  if (roomy) { roomy(); roomy = null; }
+  // Measure only the strip. The previous selection can leave temporary space on the list.
   const strip = fromPins && $('topic-pins');
   const bounds = strip && !strip.hidden && strip.getBoundingClientRect();
-  const showStrip = bounds?.height > 0 && title.getBoundingClientRect().top - bounds.top < innerHeight * .6;
+  const showStrip = bounds?.height > 0 && bounds.height < innerHeight * .6;
   const anchor = atCard ? oldEntry : place && !place.id ? section : showStrip ? strip : title;
   // Extra room on the list cannot move the strip, which is its preceding sibling.
   const landingTop = feedViewportTop() + 16;
   const top = atCard ? place.cardTop : place && anchor === section ? place.offset :
     anchor === strip ? Math.min(landingTop, bounds.top + window.scrollY) : landingTop;
-  if (roomy) { roomy(); roomy = null; }
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   if (roomy) roomy.scrollY = window.scrollY;
   if (focus) {
