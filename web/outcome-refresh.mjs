@@ -2,7 +2,7 @@
 // the repaint; these cursors confer no authority and persist nowhere.
 import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
-export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors']);
+export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors', 'knowledge']);
 export function outcomeInvalidation(workspace, actor) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
   for (const item of workspace) {
@@ -12,6 +12,7 @@ export function outcomeInvalidation(workspace, actor) {
     if (kind === 'topic') add('topics', 'standing', 'targets', 'pipeline', 'counts');
     else if (kind === 'folder') add('topics', 'counts');
     else if (kind === 'memory') add('references');
+    else if (kind === 'knowledge' || kind.startsWith('knowledge_')) add('knowledge');
     else if (kind === 'checks') add('targets', 'standing', 'counts');
     else if (kind === 'pipeline') add('pipeline', 'targets', 'topics', 'counts');
     else if (kind === 'hosted_seat') add('team');
@@ -24,6 +25,7 @@ export function outcomeInvalidation(workspace, actor) {
     if (kind === 'workspace' || kind === 'participation') return outcomeReads();
     if (['waiting', 'delivery', 'mark'].includes(kind)) add('topics', 'standing', 'counts');
     if (kind === 'outcome_order') add('outcomes');
+    if (kind === 'unfollowed_outcomes') add('following');
     if (kind === 'outcome_color') add('workspace', 'counts');
     if (kind === 'topic_order') add('topics');
     if (['acts', 'dossier_move', 'edit'].includes(kind)) add('stars', 'counts');
@@ -36,8 +38,8 @@ export function outcomeInvalidation(workspace, actor) {
 }
 
 export class OutcomeChanges {
-  constructor({ api, bootstrap, workspaceId, current = () => true, outcomesKey = null, onMemoryStars = null }) {
-    Object.assign(this, { api, bootstrap, current, onMemoryStars });
+  constructor({ api, bootstrap, workspaceId, current = () => true, outcomesKey = null, onMemoryStars = null, onActorChanges = null }) {
+    Object.assign(this, { api, bootstrap, current, onMemoryStars, onActorChanges });
     this.scopes = [{ kind: 'workspace', id: workspaceId }, { kind: 'actor', id: bootstrap.actor }];
     this.cursors = null; this.listeners = new Set();
     this.outlineReturn = false; this.initialized = false;
@@ -67,7 +69,10 @@ export class OutcomeChanges {
     if (!this.cursors) {
       const reconnecting = this.initialized;
       await this.baseline();
-      if (reconnecting) void this.onMemoryStars?.(null);
+      if (reconnecting) {
+        void this.onMemoryStars?.(null);
+        this.onActorChanges?.(null);
+      }
       return { dirty: outcomeReads(), accept() {} };
     }
     const cursors = [], items = [], outcomesKey = this.outcomesKey;
@@ -88,6 +93,7 @@ export class OutcomeChanges {
     const workspaceItems = (items[0] ?? []).filter(i => i?.resource_kind === 'workspace');
     const memoryStars = memoryStarVersions([...(items[1] ?? []), ...workspaceItems]);
     if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
+    if (items[1]?.length) this.onActorChanges?.(items[1]);
     const dirty = outcomeInvalidation(...items);
     if (outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => { if (this.current()) { this.cursors = cursors; this.readOutcomesKey = outcomesKey; } } };

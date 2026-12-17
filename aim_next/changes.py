@@ -21,6 +21,14 @@ _CURSOR_FIELDS = {"v", "kind", "instance_id", "authority_id", "authority_epoch",
                   "actor_id", "scope", "after_seq"}
 
 
+def latest_workspace_resource_change(db, workspace_id, kind, resource_id):
+    return db.execute(
+        "SELECT seq,version FROM changes INDEXED BY source_cover_changes "
+        "WHERE scope_kind='workspace' AND scope_id=? AND resource_kind=? AND resource_id=? "
+        "ORDER BY seq DESC LIMIT 1", (workspace_id, kind, resource_id),
+    ).fetchone()
+
+
 def _scope(value):
     if (not isinstance(value, dict) or set(value) != {"kind", "id"}
             or value["kind"] not in ("actor", "topic", "workspace")):
@@ -172,7 +180,7 @@ class Changes:
             affected = set()
             if deliveries:
                 for row in db.execute('SELECT d.topic_id,EXISTS(SELECT 1 FROM delivery_reasons r WHERE r.delivery_id=d.id '
-                                      "AND r.reason!='subscription') AS direct FROM deliveries d WHERE d.recipient_id=? AND d.id IN (%s)"
+                                      "AND r.reason NOT IN ('subscription','dossier')) AS direct FROM deliveries d WHERE d.recipient_id=? AND d.id IN (%s)"
                                       % ','.join('?'*len(deliveries)), (actor,)+tuple(deliveries)):
                     affected.add(row['topic_id'])
                     answer['attention_changed'] |= bool(row['direct'])

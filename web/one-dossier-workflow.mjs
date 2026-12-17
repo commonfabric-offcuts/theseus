@@ -1,0 +1,337 @@
+import { afterPaint } from './after-paint.mjs';
+
+const hasQuestion = row => row.waits !== false && (row.wait_counts?.questions ?? 0) > 0;
+const pageQueues = new WeakMap();
+
+export function oneDossierQueueFor(page, bootstrap) {
+  const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority.authority_epoch]);
+  let state = pageQueues.get(page);
+  if (state?.identity !== identity) {
+    state = { identity, queue: new OneDossierQueue() };
+    pageQueues.set(page, state);
+  }
+  return state.queue;
+}
+
+// The workflow lives for the current page session. Returning to a topic
+// retains its passed-over questions. A full reload starts a fresh workflow.
+export class OneDossierQueue {
+  constructor() {
+    this.putAwayByTopic = new Map();
+  }
+
+  putAway(topic, root, through) {
+    let saved = this.putAwayByTopic.get(topic);
+    if (!saved) {
+      saved = new Map();
+      this.putAwayByTopic.set(topic, saved);
+    }
+    const previous = saved.get(root);
+    saved.set(root, through);
+    return () => {
+      if (previous === undefined) saved.delete(root);
+      else saved.set(root, previous);
+      if (!saved.size) this.putAwayByTopic.delete(topic);
+    };
+  }
+
+  choose(topic, rows, current = null) {
+    const saved = this.putAwayByTopic.get(topic);
+    let question = null, unread = null;
+    const passed = [];
+    // The rows are the full Dock, in server order. A starred archived row
+    // may stay in the Dock without becoming an open dossier again.
+    for (const row of rows) {
+      if (row.kept || row.root_id === current) continue;
+      const through = saved?.get(row.root_id);
+      if (hasQuestion(row)) {
+        if (through === undefined) question ??= row;
+        else passed.push(row);
+      }
+      if (row.unread > 0 && (through === undefined || row.unread_through > through))
+        unread ??= row;
+    }
+    return { next: question ?? unread, passed };
+  }
+}
+
+export class OneDossierWorkflow {
+  constructor({ view, topic, queue, clearNew, archive, undo, leaving, trashedRoots, arrived = () => {},
+    preloaded = () => false, prepareLayout = () => {}, sameInteraction = () => () => true,
+    sameSelection = () => () => true, onChange, failed }) {
+    this.view = view;
+    this.topic = topic;
+    this.queue = queue;
+    this.clearNew = clearNew;
+    this.archive = archive;
+    this.trashedRoots = trashedRoots;
+    this.undo = undo;
+    this.leaving = leaving;
+    this.arrived = arrived;
+    this.preloaded = preloaded;
+    this.prepareLayout = prepareLayout;
+    this.sameInteraction = sameInteraction;
+    this.sameSelection = sameSelection;
+    this.dismissed = new Map();
+    this.onChange = onChange;
+    this.failed = failed;
+  }
+
+  start() {
+    this.view.registerWorkflow({
+      changed: () => this.changed(),
+      next: rows => this.queue.choose(this.topic, this.rows(rows)).next?.root_id ?? null,
+    });
+  }
+
+  // A receipt can precede the next Dock read. Exclude stale rows from both
+  // the queue and the Caught up count, but let a newer reply reopen an archive.
+  rows(rows = this.view.rows()) {
+    const trashed = this.trashedRoots?.();
+    if (trashed?.size) rows = rows.filter(row => !trashed.has(row.root_id));
+    if (!this.dismissed.size) return rows;
+    const stale = new Map();
+    const visible = rows.filter(({ root_id, placement, kept }) => {
+      const result = this.dismissed.get(root_id);
+      if (!result) return true;
+      if (result.trashed ? placement?.trash_revision > result.trash_revision :
+        kept || placement?.aside_revision >= result.aside_revision ||
+        placement?.observed_through > result.through) return true;
+      stale.set(root_id, result);
+      return false;
+    });
+    this.dismissed = stale;
+    return visible;
+  }
+
+  choices() {
+    return this.queue.choose(this.topic, this.rows(), this.view.root);
+  }
+
+  changed() {
+    if (this.disposed) return;
+    const { view } = this;
+    if (view.enabled && view.root && view.root === this.pendingPreview) {
+      this.preloading = null;
+      // Retarget Reply now. Rebuilding the full choice list can follow the
+      // first frame and the clear receipt.
+      this.onChange(null);
+      return;
+    }
+    const choices = view.enabled ? this.choices() : null;
+    const next = view.root ? choices?.next?.root_id : null;
+    if (next !== this.preloading) {
+      this.preloading = next;
+      this.prepareLayout(null);
+      if (next) {
+        const current = () => !this.disposed && view.enabled && this.preloading === next;
+        Promise.resolve(view.preload(next, current)).then(loaded => {
+          if (loaded && current()) this.prepareLayout(next);
+        }).catch(() => {
+          // Preloading is an optimization. Opening the dossier can retry.
+          if (current()) this.preloading = null;
+        });
+      }
+    }
+    this.onChange(choices);
+  }
+
+  centered(root) {
+    return !this.disposed && this.view.enabled && this.view.root === root;
+  }
+
+  get pendingDeparture() {
+    return this.pending || Boolean(this.advancing && this.centered(this.advancing.root) && this.advancing.still());
+  }
+
+  // Capture the selection at the press, before the write or choice feedback.
+  // Only the automatic destination (including Caught up) belongs to this Undo.
+  dismissal(root) {
+    if (!this.centered(root)) return null;
+    const current = this.sameSelection();
+    let result, destination, still;
+    return {
+      commit: async (receipt, departure = null) => {
+        if (this.disposed) return;
+        const { through, aside_revision, trashed, trash_revision } = receipt;
+        result = { through, aside_revision, trashed, trash_revision };
+        this.dismissed.set(root, result);
+        if (!current() || !this.centered(root)) return this.view.notify();
+        destination = this.choices().next?.root_id ?? null;
+        if (!destination) {
+          this.view.clear();
+          still = this.sameSelection();
+          return;
+        }
+        // Keep the departing selection through a cold read, including Undo
+        // while the old section is gone and the new one is still loading.
+        const opening = this.advance(root, destination, departure, true);
+        // open starts navigation synchronously, even for a cold dossier.
+        still = this.sameSelection();
+        const advance = this.advancing = { root, still };
+        let opened = false;
+        try { opened = await opening; }
+        finally {
+          if (this.advancing === advance) this.advancing = null;
+          if (still() && !this.disposed && this.view.enabled) {
+            // A stale destination can be missing even after selection. A
+            // successful Notices landing intentionally has no dossier root.
+            if (!opened && (this.centered(root) || this.centered(destination))) this.view.clear();
+            destination = this.view.root;
+          }
+        }
+      },
+      restored: () => {
+        if (this.disposed) return;
+        if (this.dismissed.get(root) === result) this.dismissed.delete(root);
+        if (still?.() && (this.centered(destination) || this.centered(root))) {
+          // Opening the original also supersedes an unfinished advance.
+          void Promise.resolve(this.view.open(root)).catch(this.failed);
+        } else this.view.notify();
+      },
+    };
+  }
+
+  async advance(root, next, departure, removed) {
+    if (await this.view.open(next, { focus: false }) === false) return false;
+    if (!this.centered(next)) return true;
+    this.arrived(departure);
+    if (!removed) this.leaving(root, departure);
+    return true;
+  }
+
+  async putAway({ archived = false, trash = null, departure = null, observedMessage } = {}) {
+    const { view } = this;
+    const root = view.root, through = observedMessage ?? view.lastMessage();
+    if (!root || !through || !this.centered(root)) return false;
+    if (this.pending) {
+      // The newly visible dossier can take one deliberate follow-up action.
+      if (root === this.pendingPreview)
+        this.followUp = { root, archived, trash, departure, observedMessage: through, still: this.sameInteraction() };
+      return false;
+    }
+    const removed = archived || Boolean(trash);
+    this.pending = true;
+    let preview, previewing, stillPreviewing, pendingUndo, restoreQueue;
+    let confirmed = false, undoRequested = false;
+    const restoreDossier = () => {
+      restoreQueue();
+      return view.open(root);
+    };
+    try {
+      if (archived) {
+        const dismissal = this.dismissal(root);
+        const receipt = await this.archive(root, departure, dismissal.restored);
+        if (!receipt) return false;
+        confirmed = true;
+        await dismissal.commit(receipt, departure);
+        return true;
+      } else if (trash) {
+        // A swipe waits on setTrash's own receipt and Undo. Only the
+        // shared put-away step below should advance this selection.
+        if (!await trash()) return false;
+        confirmed = true;
+      } else {
+        const saving = this.clearNew(root, through);
+        const next = this.choices().next?.root_id;
+        if (next && this.preloaded(next)) {
+          // Only Core's receipt changes the queue. The resident center can
+          // draw while it waits, with its Undo reserved ahead of older acts.
+          this.pendingPreview = preview = next;
+          previewing = this.advance(root, preview, departure, false);
+          stillPreviewing = this.sameInteraction();
+          pendingUndo = this.undo(restoreDossier, () => {
+            if (restoreQueue) return true;
+            this.followUp = null;
+            undoRequested = true;
+            stillPreviewing = this.sameInteraction();
+            return false;
+          });
+          previewing.catch(() => {});
+        }
+        const observed = await saving;
+        if (!Number.isSafeInteger(observed) || observed < 1)
+          throw Error('Putting this dossier away was not confirmed. Try again.');
+        confirmed = true;
+        restoreQueue = this.queue.putAway(this.topic, root, observed);
+        if (!pendingUndo && this.centered(root)) this.undo(restoreDossier);
+        if (previewing) {
+          await previewing;
+          if (this.centered(preview)) {
+            if (undoRequested && stillPreviewing() && !this.followUp?.still()) pendingUndo?.();
+            return true;
+          }
+        }
+      }
+      if (!this.centered(root)) return true;
+      const { next } = this.choices();
+      if (next) await this.advance(root, next.root_id, departure, removed);
+      else {
+        view.clear();
+        if (!removed) this.leaving(root, departure);
+      }
+      return true;
+    } catch (error) {
+      if (!confirmed) pendingUndo?.discard?.();
+      // A fresh trackpad swipe can commit on the preview without changing
+      // the pointer or keyboard reading-intent counter.
+      if (preview && this.centered(preview) && stillPreviewing() && !this.followUp?.still()) {
+        try { await view.open(root, { focus: false }); }
+        catch { /* The failed clear still needs its own notice. */ }
+      }
+      if (!this.disposed && view.enabled) this.failed(error);
+      return false;
+    } finally {
+      const followUp = this.followUp;
+      this.pending = false;
+      this.followUp = this.pendingPreview = null;
+      if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {
+        void this.putAway(followUp);
+      } else if (preview && this.centered(preview)) {
+        // A Dock update may have come in during the preview. Resume reads
+        // even if the clear was refused and the reader stayed here.
+        const win = view.section?.()?.ownerDocument?.defaultView;
+        afterPaint(win, () => () => { if (this.centered(preview)) this.changed(); });
+      }
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.preloading = null;
+    this.prepareLayout(null);
+  }
+}
+
+export function caughtUpDossierPage(doc, { title, count, choices, open, openDock }) {
+  const section = doc.createElement('section');
+  section.className = 'one-dossier-caught-up';
+  const heading = doc.createElement('h2');
+  heading.tabIndex = -1;
+  const description = doc.createElement('p');
+  const { passed, next } = choices;
+  const waits = passed.reduce((total, row) => total + row.wait_counts.questions, 0);
+  heading.textContent = next ? 'Something new' : waits ? 'Nothing else is new' : 'You’re all caught up';
+  description.textContent = waits === 1 ? 'One question still waits for you.' : waits
+    ? `${waits} questions still wait for you.`
+    : `Nothing new in ${title}.${count ? ` Its ${count} ${count === 1 ? 'dossier is' : 'dossiers are'} in the Dock.` : ''}`;
+  section.append(heading);
+  if (!next || waits) section.append(description);
+
+  function appendButton(label, act, arrival = false) {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (arrival) button.dataset.dossierArrival = '';
+    button.addEventListener('click', act);
+    section.append(button);
+  }
+
+  if (next) appendButton(next.title, () => open(next.root_id), true);
+  for (const row of passed.slice(0, 3)) {
+    if (row === next) continue;
+    appendButton(row.title, () => open(row.root_id));
+  }
+  if (openDock && !waits && !next) appendButton('Open the Dock', openDock);
+  return section;
+}

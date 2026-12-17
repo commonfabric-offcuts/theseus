@@ -1,18 +1,18 @@
 /* The outcome bench (960), on every screen (985): three columns from 1100px, one column below, with the
    Notebook as a section after the agents. These extra words come from the same list projections. */
 .outcome-topic-latest,.outcome-topic-footer,.outcome-page-opening,#outcome-agents{display:none}
-#outcome-tags{margin:1.35rem 0 0;min-width:0}
-#outcome-tags>ul{display:flex;flex-wrap:wrap;gap:.4rem;list-style:none;margin:0;padding:0;min-width:0}
-#outcome-tags>ul>li{max-width:100%;min-width:0}
-#outcome-tags .outcome-tag{display:inline-flex;align-items:center;gap:.45rem;max-width:100%;min-height:1.8rem;
+.outcome-tags{margin:1.35rem 0 0;min-width:0}
+.outcome-tags>ul{display:flex;flex-wrap:wrap;gap:.4rem;list-style:none;margin:0;padding:0;min-width:0}
+.outcome-tags>ul>li{max-width:100%;min-width:0}
+.outcome-tags .outcome-tag{display:inline-flex;align-items:center;gap:.45rem;max-width:100%;min-height:1.8rem;
   padding:.2rem .6rem;border:1px solid var(--op-hair,var(--line));border-radius:1rem;background:transparent;color:var(--ink);
   font-size:.8rem;line-height:1.25;text-align:left;overflow-wrap:anywhere}
-#outcome-tags .outcome-tag:hover{background:var(--soft)}
-#outcome-tags .outcome-tag small{color:var(--op-quiet,var(--muted));font-size:.72rem;font-variant-numeric:tabular-nums}
-#outcome-tags .outcome-tags-more{min-height:1.8rem;margin:.35rem 0 0;padding:0 .55rem;border:0;background:transparent;
+.outcome-tags .outcome-tag:hover{background:var(--soft)}
+.outcome-tags .outcome-tag small{color:var(--op-quiet,var(--muted));font-size:.72rem;font-variant-numeric:tabular-nums}
+.outcome-tags .outcome-tags-more{min-height:1.8rem;margin:.35rem 0 0;padding:0 .55rem;border:0;background:transparent;
   color:var(--op-quiet,var(--muted));font-size:.78rem}
-#outcome-tags .outcome-tags-more[aria-disabled=true]{opacity:.65}
-#outcome-tags .outcome-tags-status{color:var(--op-quiet,var(--muted));font-size:.78rem}
+.outcome-tags .outcome-tags-more[aria-disabled=true]{opacity:.65}
+.outcome-tags .outcome-tags-status{color:var(--op-quiet,var(--muted));font-size:.78rem}
 @media all{
   #outcome-page[data-outcome-wide]{
     --op-hair:color-mix(in srgb,var(--line) 70%,transparent);

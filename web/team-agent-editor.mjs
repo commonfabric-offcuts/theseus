@@ -126,7 +126,7 @@ export class TeamAgentEditor {
         this.controls();
       });
       choice.className = `team-editor-role-toggle agent-${ROLE_COLORS[role]}`;
-      if (Object.hasOwn(ROLE_DETAILS, role)) choice.title = ROLE_DETAILS[role];
+      if (Object.hasOwn(ROLE_DETAILS, role)) choice.setAttribute('aria-description', ROLE_DETAILS[role]);
       this.roleButtons.set(role, choice);
       roleGroups[this.inline && !resolved.includes(role) ? 1 : 0].append(choice);
     }

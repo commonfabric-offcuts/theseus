@@ -31,7 +31,7 @@ test('1190 a local click writes the entire path and line inside the gesture befo
   assert.equal(event.stopped, true); assert.equal(event.defaultPrevented, false);
   assert.equal(status(p.reference), null, 'a pending write is not announced as copied');
   answer.resolve(); await flush(); assert.equal(status(p.reference), 'Copied');
-  assert.equal(p.reference.title, reportedTarget); assert.equal(p.reference.textContent, 'Saved dose plan');
+  assert.equal(p.reference.getAttribute('title'), null); assert.equal(p.reference.textContent, 'Saved dose plan');
   assert.equal(p.reference.getAttribute('href'), null); assert.equal(p.reference.getAttribute('tabindex'), null);
 });
 
@@ -42,7 +42,7 @@ test('1190 copy preserves complete spaces line suffixes file forms and decoded M
     [String.raw`/a\<b\>/a\)plan.md:2`, '/a<b>/a)plan.md:2'],
   ]) {
     const p = rendered(clipboard(), `[the **plan**](<${written}>)`); bubble(p.reference, 'click'); await flush();
-    assert.deepEqual(p.saved, [copied]); assert.equal(p.reference.title, copied); assert.equal(status(p.reference), 'Copied');
+    assert.deepEqual(p.saved, [copied]); assert.equal(p.reference.getAttribute('title'), null); assert.equal(status(p.reference), 'Copied');
     assert.equal(p.reference.textContent, 'the plan'); assert.equal(drawnText(p.host), `[the **plan**](<${written}>)`);
   }
 });
@@ -51,7 +51,7 @@ test('1190 rejected clipboard answers show failure without a false copied result
   const p = rendered(clipboard(undefined, () => Promise.reject(Error('refused'))));
   bubble(p.reference, 'click'); await flush();
   assert.deepEqual(p.saved, [reportedTarget]); assert.equal(status(p.reference), 'Could not copy');
-  assert.equal(p.reference.title, reportedTarget); assert.equal(drawnText(p.host), reportedLink);
+  assert.equal(p.reference.getAttribute('title'), null); assert.equal(drawnText(p.host), reportedLink);
 });
 
 test('1190 unavailable and synchronously throwing clipboard APIs are handled as failures', async () => {
@@ -66,7 +66,7 @@ test('1190 feedback clears after one brief interval without changing the label o
   const p = rendered(); bubble(p.reference, 'click'); await flush();
   assert.equal(status(p.reference), 'Copied'); assert.deepEqual([...p.timers.values()].map(t => t.ms), [1500]);
   p.expire(); assert.equal(status(p.reference), null); assert.equal(p.reference.getAttribute('aria-description'), null);
-  assert.equal(p.reference.title, reportedTarget); assert.equal(p.reference.textContent, 'Saved dose plan');
+  assert.equal(p.reference.getAttribute('title'), null); assert.equal(p.reference.textContent, 'Saved dose plan');
 });
 
 test('1190 a late answer from an earlier click cannot replace the latest failure', async () => {

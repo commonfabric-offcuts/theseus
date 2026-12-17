@@ -3,11 +3,15 @@ from __future__ import annotations
 """Atomic current dossier membership, with unchanged message identities (docs/dossier-move-774.md)."""
 
 import json
+import uuid
 
-from .contract import READABLE, Refusal, _identifier, _page_size
+from .contract import READABLE, Refusal, _identifier, _json, _page_size
 from .delivery import _now_ms
+from .message_edit import edit_ask_rows
 from .stacks import MEMBERS, StackRoots
+from .operation_records import committed_result
 from .reactions import answered_yes
+from .stale_asks import silence_closed
 from .whispers import VISIBLE, visible
 from .removal import VISIBLE as NOT_UNSENT
 
@@ -120,6 +124,68 @@ def readers(db, topic):
                                    "UNION SELECT actor_id FROM topic_participants WHERE topic_id=?1 AND active=1", (topic,))}
 
 
+def lift_people(db, actor, source, found):
+    # Whispers and unsent words leave no public follower hints.
+    public_ids = {row[0] for row in db.execute(
+        "SELECT m.id FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) "
+        "AND m.private_to IS NULL AND " + NOT_UNSENT,
+        (_json([item["id"] for item in found]),),
+    )}
+    wrote, named = set(), {}
+    for item in found:
+        if item["id"] not in public_ids:
+            continue
+        wrote.add(item["author_id"])
+        for who in json.loads(item["addressees"]):
+            if item["intent"] == "ask":
+                named[who] = "asked"
+            else:
+                named.setdefault(who, "told")
+    named.update((row["recipient_id"], "asked") for row in edit_ask_rows(db, sorted(public_ids)))
+    unread = {row[0] for row in db.execute(
+        "SELECT DISTINCT d.recipient_id FROM json_each(?) ids "
+        "CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery "
+        "ON d.message_id=ids.value AND d.answer_id IS NULL "
+        "CROSS JOIN delivery_groups g ON g.id=d.group_id WHERE d.state IN ('pending','held') AND g.active=1",
+        (_json(sorted(public_ids)),),
+    )}
+    followers, everyone = [], True
+    for who, kind, on_team in db.execute(
+        "SELECT p.actor_id,a.kind,p.actor_id=:owner OR EXISTS ("
+        "SELECT 1 FROM workspace_members m WHERE m.workspace_id=:workspace AND m.actor_id=p.actor_id) "
+        "FROM topic_participants p JOIN actors a ON a.id=p.actor_id "
+        "WHERE p.topic_id=:topic AND p.active=1 AND a.enabled=1 ORDER BY p.actor_id",
+        {"owner": source["owner_id"], "workspace": source["workspace_id"], "topic": source["id"]},
+    ):
+        if kind == "agent" and (who in wrote or who in named):
+            everyone = False
+        if who == actor:
+            continue
+        if not on_team:
+            reason = "follows"
+        elif kind == "human":
+            reason = "person"
+        elif who in wrote:
+            reason = "wrote"
+        else:
+            reason = named.get(who, "unread" if who in unread else None)
+        followers.append({"actor_id": who, "reason": reason})
+    return {"followers": followers, "everyone": everyone}
+
+
+def has_reply_paths(db, found, after):
+    required = {item["author_id"] for item in found}
+    for item in found:
+        required.update(json.loads(item["addressees"]))
+    missing = required - after
+    # Retired agents cannot reply in any topic. Other missing reply paths still block moves.
+    return not missing or db.execute(
+        "SELECT 1 FROM json_each(?) missing WHERE NOT EXISTS (SELECT 1 FROM actors a "
+        "WHERE a.id=missing.value AND a.kind='agent' AND a.enabled=0) LIMIT 1",
+        (_json(sorted(missing)),),
+    ).fetchone() is None
+
+
 class DossierMove:
     def _move_root(self, db, actor, message_id):
         message, topic = self._acted_message(db, actor, {"message_id": message_id})
@@ -137,14 +203,29 @@ class DossierMove:
         return message, topic, root, fields
 
     def _command_stack_move(self, db, actor, envelope):
-        if set(envelope["target"]) != {"message_id"} or set(envelope["args"]) != {"topic_id"}:
+        args = envelope["args"]
+        if set(envelope["target"]) != {"message_id"} or set(args) not in ({"topic_id"}, {"new_topic"}, {"undo"}):
             raise Refusal("INVALID_ARGUMENT", "Name a dossier's first message and its new topic")
         message, source, root, fields = self._move_root(db, actor, envelope["target"]["message_id"])
         if message["id"] != root or envelope["expected"].get("source_topic_id") != source["id"]:
             raise Refusal("STACK_CHANGED", "This dossier moved or joined another; read it again before moving it")
         if envelope["expected"]["move_revision"] != fields["move_revision"]:
             raise Refusal("REVISION_CONFLICT", "This dossier moved since it was read; nothing was moved", {"move_revision": fields["move_revision"]})
-        destination = self._topic(db, actor, envelope["args"]["topic_id"])
+        found = members(db, root)
+        if len(found) > MAX_MEMBERS:
+            raise Refusal("DOSSIER_TOO_LARGE", "This dossier is too large to move in one act; nothing was moved")
+        omitted, affected = set(), []
+        if "new_topic" in args:
+            destination, omitted, affected = self._lift_topic(
+                db, actor, envelope["operation_id"], message, source, found, args["new_topic"])
+        elif "undo" in args:
+            lift = committed_result(db, actor, args["undo"], "stack.move")
+            if (not lift.get("opened") or lift.get("root_id") != root or lift.get("topic_id") != source["id"]
+                    or lift.get("move_revision") != fields["move_revision"]):
+                raise Refusal("FORBIDDEN", "This dossier moved again, or that was not your move to undo; nothing was moved")
+            destination = self._topic(db, actor, lift["from_topic_id"])
+        else:
+            destination = self._topic(db, actor, args["topic_id"])
         if destination["id"] == source["id"] or destination["workspace_id"] != source["workspace_id"]:
             raise Refusal("INVALID_ARGUMENT", "Choose another topic in this outcome")
         if any(t["archived"] or t["kind"] == "conversation" or t["replaced_by"] is not None for t in (source, destination)):
@@ -152,16 +233,11 @@ class DossierMove:
         closed = self._closed(db, source["workspace_id"])
         if closed is not None:
             raise self._closed_refusal(db, actor, source["workspace_id"], closed)
-        found = members(db, root)
-        if len(found) > MAX_MEMBERS:
-            raise Refusal("DOSSIER_TOO_LARGE", "This dossier is too large to move in one act; nothing was moved")
         before, after = readers(db, source["id"]), readers(db, destination["id"])
         if not after <= before:
             raise Refusal("MOVE_WOULD_EXPAND_ACCESS", "People in that topic could not read this dossier here; nothing was moved")
-        for item in found:
-            required = {item["author_id"]} | set(json.loads(item["addressees"]))
-            if not required <= after:
-                raise Refusal("MOVE_REPLY_PATH_UNAVAILABLE", "Someone in this dossier could not reply in that topic; nothing was moved")
+        if not has_reply_paths(db, found, after):
+            raise Refusal("MOVE_REPLY_PATH_UNAVAILABLE", "Someone in this dossier could not reply in that topic; nothing was moved")
         ids = [item["id"] for item in found]
         delivery_count = db.execute("SELECT count(*) FROM (SELECT 1 FROM deliveries WHERE message_id IN (%s) LIMIT ?)" % ",".join("?" * len(ids)), ids + [MAX_DELIVERIES + 1]).fetchone()[0]
         if delivery_count > MAX_DELIVERIES:
@@ -191,7 +267,9 @@ class DossierMove:
                    "ON CONFLICT(actor_id,topic_id,root_id) DO UPDATE SET key=excluded.key,entry_key=excluded.entry_key,tie=excluded.tie" % marks,
                    [destination["id"], source["id"]] + ids)
         db.execute("DELETE FROM dossier_order WHERE topic_id=? AND root_id IN (%s)" % marks, [source["id"]] + ids)
-        self._move_deliveries(db, ids, destination)
+        public_ids = {item["id"] for item in found if item["private_to"] is None} if omitted else set()
+        self._move_deliveries(db, ids, destination, omitted, public_ids)
+        self._move_reply_drafts(db, source["id"], destination["id"], ids, before)
         db.execute("UPDATE ask_cover_links SET topic_id=? WHERE ask_id IN (%s)" % marks,
                    [destination["id"]] + ids)
         # Cover waits follow their messages in this same transaction. Their
@@ -204,7 +282,7 @@ class DossierMove:
         self._refresh_files_on_messages(db, ids, topics=(source["id"], destination["id"]))
         if message["private_to"] is not None:
             self._announce_message_files(db, ids, from_topic=source["id"])
-        self._move_waits(db, found, source, destination, waiting, removed)
+        self._move_waits(db, found, source, destination, waiting, removed, omitted)
         self._refresh_cover_wait_roots(db, self._cover_wait_roots(db, ids))
         # Membership retains unsent history, while shared summaries count only
         # readable public messages. Retractions remain readable original words.
@@ -225,25 +303,89 @@ class DossierMove:
             if item["private_to"] is None or db.execute("SELECT kind FROM actors WHERE id=?", (item["author_id"],)).fetchone()[0] == "human":
                 db.execute("INSERT INTO reply_horizons VALUES (?,?,?) ON CONFLICT(topic_id,actor_id) DO UPDATE SET seq=max(seq,excluded.seq)",
                            (destination["id"], item["author_id"], item["seq"] + 1))
-        return {"root_id": root, "from_topic_id": source["id"], "topic_id": destination["id"],
-                "move_revision": next_revision, "changed": True}, []
+        result = {"root_id": root, "from_topic_id": source["id"], "topic_id": destination["id"],
+                  "move_revision": next_revision, "changed": True}
+        if "new_topic" in args:
+            result["opened"] = True
+        if "undo" in args and not db.execute("SELECT 1 FROM messages WHERE topic_id=? LIMIT 1", (source["id"],)).fetchone():
+            # Nothing else was said there, so the empty topic goes out of the way. Nothing is deleted.
+            _, archive_changes = self._set_topic_state(
+                db, source, actor, {"archived": True}, operation_id=envelope["operation_id"])
+            affected.extend(archive_changes)
+            result["emptied"] = True
+        return result, affected
 
-    def _move_deliveries(self, db, ids, destination):
+    def _lift_topic(self, db, actor, operation, message, source, found, new):
+        if not isinstance(new, dict) or set(new) != {"title", "followers"}:
+            raise Refusal("INVALID_ARGUMENT", "Give the new topic's title and who follows it")
+        if message["private_to"] is not None:
+            raise Refusal("MOVE_TOPIC_UNAVAILABLE", "A whisper stays in its topic: a new topic's name would show everyone it exists")
+        offered = lift_people(db, actor, source, found)["followers"]
+        people = {person["actor_id"] for person in offered}
+        followers = new["followers"]
+        if not isinstance(followers, list) or not all(isinstance(who, str) for who in followers) or set(followers) - people:
+            raise Refusal("INVALID_ARGUMENT", "Choose followers of this topic")
+        kept = [person["actor_id"] for person in offered if person["reason"] in ("follows", "person")]
+        chosen = list(dict.fromkeys(kept + followers))
+        topic_id = "t-" + uuid.uuid4().hex
+        self._open_topic(db, actor, topic_id, source["workspace_id"], new["title"], chosen,
+                         Refusal("INVALID_ARGUMENT", "A topic needs a title"))
+        home = db.execute("SELECT folder_id FROM folder_entries WHERE topic_id=? AND alias=0", (source["id"],)).fetchone()
+        affected = []
+        if home is not None:
+            _, affected = self._place_opened_topic(db, source["workspace_id"], topic_id, home["folder_id"], operation)
+        return self._topic(db, actor, topic_id), people - set(chosen), affected
+
+    def _settle_moved_copy(self, db, row):
+        if row["state"] != "held" and not (row["state"] == "pending" and row["active"]):
+            return
+        # Dropping a public Ask before an agent receives it is not an
+        # acknowledgment, even if the dossier later returns to this topic.
+        if row["kind"] in ("subscription", "dossier", "direct") and db.execute(
+                "SELECT 1 FROM messages m JOIN actors a ON a.id=? WHERE m.id=? "
+                "AND a.kind='agent' AND m.intent='ask' AND m.private_to IS NULL",
+                (row["recipient_id"], row["message_id"])).fetchone():
+            self._cancel_delivery_copy(db, row)
+        elif row["state"] == "pending":
+            self._acknowledge(db, row["recipient_id"], row)
+        else:
+            db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
+
+    def _move_deliveries(self, db, ids, destination, omitted, public_ids):
         marks = ",".join("?" * len(ids))
         rows = db.execute("SELECT d.*,g.kind,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
                           "WHERE d.message_id IN (%s)" % marks, ids).fetchall()
         for row in rows:
             group = row["group_id"]
             lost_copy = row['state'] in ('pending', 'held') and not self._retirement_copy_readable(db, row)
+            removed_follower = row["recipient_id"] in omitted and row["message_id"] in public_ids
             if lost_copy:
-                self._cancel_retirement_copy(db, row)
-            if row["kind"] == "subscription":
-                participant = db.execute("SELECT epoch FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=1",
-                                         (destination["id"], row["recipient_id"])).fetchone()
-                if participant and row["active"]:
-                    key = (row["recipient_id"], destination["id"], participant[0])
-                    db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'subscription',?,?) ON CONFLICT DO NOTHING", key)
-                    group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
+                self._cancel_delivery_copy(db, row)
+            elif removed_follower:
+                self._settle_moved_copy(db, row)
+            elif row["kind"] in ("subscription", "dossier"):
+                recipient = row["recipient_id"]
+                participant = None
+                if row["kind"] == "subscription":
+                    participant = db.execute("SELECT epoch FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=1",
+                                             (destination["id"], recipient)).fetchone()
+                elif row["state"] in ("pending", "held"):
+                    try:
+                        self._topic(db, recipient, destination["id"])
+                    except Refusal as error:
+                        if error.code != "FORBIDDEN":
+                            raise
+                    else:
+                        removed = db.execute("SELECT 1 FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=0",
+                                             (destination["id"], recipient)).fetchone()
+                        if row["active"] and not removed:
+                            group = self._dossier_delivery_group(db, recipient, destination["id"])
+                if row["active"] and (participant or group != row["group_id"]):
+                    if participant:
+                        key = (recipient, destination["id"], participant[0])
+                        db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'subscription',?,?) ON CONFLICT DO NOTHING", key)
+                        group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
+                        db.execute("UPDATE delivery_reasons SET participant_epoch=? WHERE delivery_id=? AND reason='subscription'", (participant[0], row["id"]))
                     if row["state"] == "pending" and group != row["group_id"]:
                         db.execute("UPDATE deliveries SET group_id=? WHERE id=?", (group, row["id"]))
                         # One pending delivery crossed between these groups.
@@ -252,12 +394,10 @@ class DossierMove:
                                    "first_pending_seq=(SELECT seq FROM deliveries INDEXED BY pending_group_deliveries "
                                    "WHERE group_id=delivery_groups.id AND state='pending' ORDER BY seq LIMIT 1) WHERE id IN (?,?)",
                                    (row["group_id"], row["group_id"], group))
-                    db.execute("UPDATE delivery_reasons SET participant_epoch=? WHERE delivery_id=? AND reason='subscription'", (participant[0], row["id"]))
-                elif row["state"] == "pending" and row["active"]:
-                    self._acknowledge(db, row["recipient_id"], row)
-                elif row["state"] == "held":
-                    db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
-            if row["kind"] in ("correction", "answer") and row["state"] == "pending" and row["active"] and not self._correction_readable(db, row["recipient_id"], row):
+                else:
+                    self._settle_moved_copy(db, row)
+            if (not removed_follower and row["kind"] in ("correction", "answer") and row["state"] == "pending"
+                    and row["active"] and not self._correction_readable(db, row["recipient_id"], row)):
                 self._acknowledge(db, row["recipient_id"], row)
             db.execute("UPDATE deliveries SET topic_id=?,group_id=? WHERE id=?", (destination["id"], group, row["id"]))
             db.execute("UPDATE delivery_reasons SET topic_id=? WHERE delivery_id=?", (destination["id"], row["id"]))
@@ -266,7 +406,7 @@ class DossierMove:
             if row["state"] != "retirement_held":
                 self._change(db, "actor", row["recipient_id"], "delivery", row["id"], row["revision"])
 
-    def _move_waits(self, db, found, source, destination, waiting, removed):
+    def _move_waits(self, db, found, source, destination, waiting, removed, omitted):
         ids = {item["id"] for item in found}
         open_questions = [item for item in found if item['intent'] == 'ask' and item['id'] not in removed
                           and not self._question_closed(db, item['id']) and not self._withdrawal_value(db, item['id'])]
@@ -274,13 +414,16 @@ class DossierMove:
             member = row["actor_id"]
             candidates = [item for item in open_questions if item["seq"] >= row["ask_seq"]
                           and member != item["author_id"] and member in json.loads(item["addressees"])
+                          and not silence_closed(db, item["id"], member)
                           and not self._answered_since(db, source, member, item)
                           and not answered_yes(self._reaction_row(db, member, item["id"], "thumb"))]
             # The original open wait is authoritative even for a held/go-ahead ask.
             original = next((item for item in open_questions if item['id'] == row['ask_message_id']), None)
-            if original is not None:
+            if original is not None and not silence_closed(db, original["id"], member):
                 if not any(item["id"] == original["id"] for item in candidates): candidates.append(original)
-            if candidates:
+            # Omitting a follower settles their public deliveries and their carried waits.
+            carry_wait = bool(candidates) and member not in omitted
+            if carry_wait:
                 ask = min(candidates, key=lambda item: item["seq"])
                 self._topic_ask_unthumbed(db, destination, member, ask)
             if row["ask_message_id"] in ids:
@@ -291,7 +434,7 @@ class DossierMove:
                     db.execute("UPDATE topic_waiting SET ask_message_id=NULL WHERE topic_id=? AND actor_id=?", (source["id"], member))
                 else:
                     db.execute("DELETE FROM topic_waiting WHERE topic_id=? AND actor_id=?", (source["id"], member))
-            if candidates or row["ask_message_id"] in ids:
+            if carry_wait or row["ask_message_id"] in ids:
                 for topic in (source, destination):
                     self._change(db, "actor", member, "waiting", topic["id"], topic["version"] + 1)
 
@@ -299,10 +442,29 @@ class DossierMove:
         _, source, root, fields = self._move_root(db, actor, _identifier(args.get("message_id")))
         # One owner of the rail's list, paging and personal order. Leave the raw
         # page intact; the picker omits its source after arranging the topics.
-        return self._view_workspace_topics(db, actor, {
+        found = members(db, root)
+        answer = self._view_workspace_topics(db, actor, {
             "workspace_id": source["workspace_id"],
             **{key: args[key] for key in ("limit", "cursor", "build") if key in args}},
             move_context={"workspace_id": source["workspace_id"], "root_id": root, "topic_id": source["id"], **fields})
+        public_root = any(item["id"] == root and item["private_to"] is None for item in found)
+        if len(found) <= MAX_MEMBERS and public_root:
+            from .file_tags import file_carrier_pairs
+
+            readable = db.execute(
+                "SELECT m.id,m.attachments FROM json_each(:ids) dossier "
+                "CROSS JOIN messages m ON m.id=dossier.value WHERE " + VISIBLE,
+                {"ids": _json([item["id"] for item in found]), "actor": actor},
+            ).fetchall()
+            pairs = [(row["id"], attachment["id"])
+                     for row in readable for attachment in json.loads(row["attachments"])]
+            files = file_carrier_pairs(db, actor, pairs)
+            answer["new_topic"] = {
+                "title": (self._act_value(db, root, "name", "") or {}).get("name"),
+                "messages": len(readable), "files": sum(pair in files for pair in pairs),
+                **lift_people(db, actor, source, found),
+            }
+        return answer
 
     def _view_topic_membership(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))

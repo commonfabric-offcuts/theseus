@@ -33,14 +33,15 @@ export class RailMenuCommands {
     this.reads.set(key, task);
     try { return await task; } finally { this.reads.delete(key); }
   }
-  async send(handles, envelope) {
+  async send(handles, envelope, timing = null) {
     const key = JSON.stringify([handles.bootstrap.instance_id, handles.bootstrap.actor, handles.bootstrap.authority,
-      envelope.kind, envelope.target, envelope.args, ...(envelope.kind === 'stack.tag' ? [envelope.expected.tag_revision] : [])]);
+      envelope.kind, envelope.target, envelope.args, ...(envelope.kind === 'stack.tag' ? [envelope.expected.tag_revision] : []),
+      ...(envelope.kind === 'outcome.unfollow_set' ? [envelope.expected.unfollow_revision] : [])]);
     if (this.flights.has(key)) return this.flights.get(key);
     const request = this.pending.get(key) ?? envelope; this.pending.set(key, request);
     const task = (async () => {
       let receipt;
-      try { receipt = await handles.api.command(request); }
+      try { receipt = await handles.api.command(request, { timing }); }
       catch { throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.'); }
       if (receipt?.recorded === true || receipt?.status === 'committed') this.pending.delete(key);
       if (receipt?.status !== 'committed') throw Object.assign(
@@ -87,14 +88,14 @@ export class RailMenuCommands {
     }
     return removed.length ? restore : null;
   }
-  message(handles, item, key, label) {
+  message(handles, item, key, label, timing = null) {
     if (key === 'star' && label === 'Unstar') return this.unstar(handles, item);
     let kind, args;
     if (key === 'star') { kind = 'message.star'; args = { starred: true }; }
     else if (key === 'fold') { kind = 'message.fold'; args = { folded: label !== 'Unfold' }; }
     else return false;
     const sent = this.send(handles, stackActEnvelope({ instanceId: handles.bootstrap.instance_id,
-      authority: handles.bootstrap.authority, kind, item, args }));
+      authority: handles.bootstrap.authority, kind, item, args }), timing);
     if (key === 'star' && args.starred && item.acts?.folded) return sent.then(() => {
       if (handles.current?.() === false || handles.readable?.() === false) throw Error('The star was saved, but the page changed before the message could be unfolded.');
       return this.message(handles, item, 'fold', 'Unfold');

@@ -14,7 +14,7 @@
   .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
   @media (min-width:1181px){
     &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr) 18rem}
-    &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:16.5rem minmax(0,1fr)}
+    &[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge]:not([data-outcome-conversation]) .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
   }
   .rail{padding:1rem .55rem 1rem .2rem}
   .rail .brand{margin:0 0 .7rem .35rem;gap:.25rem}
@@ -33,9 +33,9 @@
 
   /* An outcome: chevron, light, name, count, on one 26px line. */
   .ol-outcome{margin:0}
-  .ol-row{position:relative;grid-template-columns:.85rem minmax(0,1fr) 0;align-items:center;border-radius:.4rem}
+  .ol-row{position:relative;grid-template-columns:.85rem minmax(0,max-content) auto minmax(0,1fr) auto auto;align-items:center;border-radius:.4rem}
   .ol-row:hover{background:var(--rail-hover)}
-  .ol-row:has(>.ol-name[aria-current=page]){background:var(--row-current);color:var(--ink)}
+  .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]){background:var(--row-current);color:var(--ink)}
   .ol-disclosure{width:.85rem;height:1.625rem;min-height:0;border-radius:.3rem;justify-self:end}
   .ol-disclosure:hover{background:transparent}
   .ol-disclosure svg{width:.7rem;height:.7rem;transition:transform .12s}
@@ -45,17 +45,15 @@
   .ol-name-line .outcome-light{width:.5rem;height:.5rem;margin-right:.45rem;flex:none}
   .ol-name-line .outcome-light[data-light=waiting]{box-shadow:0 0 0 .12rem color-mix(in srgb,var(--highlight) 28%,transparent)}
   .ol-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-  .ol-name:has(.unread-count) .ol-title{padding-right:1.9rem}
   .ol-name small.standing{display:none}
-  /* The count sits flush right, so counts line up down the rail. */
+  /* Every count sits flush right, so counts line up down the rail and a name keeps its room. */
+  .ol-row:has(>.ol-name .unread-count){padding-inline-end:calc(1.75rem + .7rem * var(--ol-unread-extra-digits,0))}
+  .ol-outcome-unread{margin:0}
   .ol-name .unread-count,.ol-topics a.nav-item .unread-count,.ol-adopted a.nav-item .unread-count{position:absolute;right:.35rem;top:50%;transform:translateY(-50%);margin:0;min-width:1.15rem;height:1rem;padding:0 .3rem;font-size:.66rem;line-height:1rem;font-variant-numeric:tabular-nums}
   /* The light already says a question waits: the boxed line under the outcome goes. */
   .ol-row>.ol-waiting{display:none}
-  /* The controls cover the end of the name while its row is active, clear of the count. */
-  .ol-row{--create-end:.25rem}
-  .ol-row:has(.unread-count){--create-end:1.85rem}
-  .ol-row>:is(.ol-new-folder,.ol-new-topic){position:absolute;inset-inline-end:var(--create-end);top:50%;transform:translateY(-50%);width:var(--rail-create-width,1.5rem);height:1.4rem;min-height:0;border-radius:.3rem;background:var(--rail-hover)!important}
-  .ol-row>.ol-new-folder{inset-inline-end:calc(var(--create-end) + var(--rail-create-width,1.5rem) + .1rem)}
+  .ol-row>.ol-conversation-control{min-width:26px;min-height:1.625rem;padding:0 .1rem}
+  .ol-row>:is(.ol-new-folder,.ol-new-topic){width:var(--rail-create-width,1.5rem);height:1.4rem;min-height:0;border-radius:.3rem;background:var(--rail-hover)!important}
   .ol-row:has(>.ol-name[aria-current=page])>:is(.ol-new-folder,.ol-new-topic){background:var(--row-current)!important}
   .ol-row>:is(.ol-new-folder,.ol-new-topic) svg,.ol-folder-create-buttons>.ol-pencil svg{width:.8rem;height:.8rem}
 
@@ -94,8 +92,9 @@
   .ol-dossier:hover{background:var(--rail-hover)}
   .ol-dossiers>button{min-height:0;height:1.5rem;padding:0 .5rem;font-size:.75rem}
 
-  /* Done and Archived: one quiet line. */
-  .ol-topics .topic-group{display:inline-block;margin:0 .6rem 0 0}
+  /* Closed lists with a separate footer control occupy no line. */
+  .ol-topics .topic-group{margin:0 .6rem 0 0}
+  .ol-topics .topic-group:not([open], .ol-topic-foot>*){display:inline-block}
   .ol-topics .topic-group[open]{display:block}
   .ol-topics .topic-group>summary{min-height:0;height:1.4rem;padding:0 0 0 1.05rem;font-size:.7rem;list-style:none}
   .ol-topics .topic-group>summary::-webkit-details-marker{display:none}
@@ -147,7 +146,7 @@
   .ol-row>:is(.ol-new-folder,.ol-new-topic){width:1.9rem;min-width:0;height:2.5rem;min-height:0;border-radius:.4rem}
   .ol-row>:is(.ol-new-folder,.ol-new-topic) svg,.ol-folder-create-buttons>.ol-pencil svg{width:.95rem;height:.95rem}
   .rail .brand,.ol-sums,.ol-heading{margin-left:.45rem}
-  .ol-row{grid-template-columns:1.15rem minmax(0,1fr) auto auto}
+  .ol-row{grid-template-columns:1.15rem minmax(0,max-content) auto minmax(0,1fr) auto auto}
   .ol-disclosure{width:1.15rem;min-width:0;justify-self:end;border-radius:.35rem}
   .ol-disclosure:hover{background:transparent;color:var(--ink)}
   .ol-name{padding-left:.4rem}
@@ -217,7 +216,7 @@
   :root[data-rail-w] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr)}
   :root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:var(--rail-w) minmax(0,1fr)}
   @media (min-width:1181px){:root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr) 18rem}
-    :root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:var(--rail-w) minmax(0,1fr)}}
+    :root[data-rail-w][data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge]:not([data-outcome-conversation]) .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr)}}
   body.rail-resizing{cursor:col-resize;user-select:none}
 }
 .rail-resize{display:none}
@@ -244,7 +243,7 @@
   &:not([data-rail-w]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
   @media (min-width:1181px){
     &:not([data-rail-w])[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr) 18rem}
-    &:not([data-rail-w])[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:17.5rem minmax(0,1fr)}
+    &:not([data-rail-w])[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge]:not([data-outcome-conversation]) .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
   }
   .rail{padding:1.1rem .6rem 1rem .3rem}
   .rail .wordmark{font-size:1.12rem}
@@ -254,12 +253,14 @@
   .ol-heading .ol-pencil{width:1.6rem;height:1.6rem}
   .ol-heading .ol-pencil svg{width:.9rem;height:.9rem}
   /* An outcome: one 34px line, 15.2px name. */
-  .ol-row{grid-template-columns:1rem minmax(0,1fr) 0;border-radius:.45rem}
+  .ol-row{grid-template-columns:1rem minmax(0,max-content) auto minmax(0,1fr) auto auto;border-radius:.45rem}
   .ol-disclosure{width:1rem;height:2.125rem}
   .ol-disclosure svg{width:.8rem;height:.8rem}
   .ol-name{min-height:2.125rem;padding:0 .5rem 0 .35rem;font-size:.95rem}
+  .ol-row>.ol-conversation-control{min-height:2.125rem}
+  .ol-row>.ol-name{padding-inline-end:.15rem}
   .ol-name-line .outcome-light{width:.55rem;height:.55rem;margin-right:.55rem}
-  .ol-row>.ol-new-topic{width:1.75rem;height:1.6rem;border-radius:.35rem}
+  .ol-row>:is(.ol-new-folder,.ol-new-topic){width:1.35rem;height:1.6rem;border-radius:.35rem}
   .ol-row>.ol-new-topic svg{width:.9rem;height:.9rem}
   li.ol-outcome+li.ol-outcome{margin-top:.2rem}
   /* Topics: one 32px line each, 14.4px names. */

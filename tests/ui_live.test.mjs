@@ -20,10 +20,10 @@ function socket(url, protocols) {
     refuse() { s.onerror?.({}); s.onclose?.({ code: 1006 }); } };
   return s;
 }
-function fixture({ throws = 0, initialSeq = null } = {}) {
+function fixture({ throws = 0, initialSeq = null, renewing } = {}) {
   const sockets = [], events = [], times = clock(), now = { ms: 0 };
   let refusals = throws;
-  const live = new Live({ token: 'secret', initialSeq, origin: 'http://127.0.0.1:5192', timers: times, random: () => 0, now: () => now.ms,
+  const live = new Live({ token: 'secret', initialSeq, origin: 'http://127.0.0.1:5192', timers: times, random: () => 0, now: () => now.ms, renewing,
     socket: (url, protocols) => { if (refusals-- > 0) throw Error('blocked'); const s = socket(url, protocols); sockets.push(s); return s; } });
   live.listen(event => events.push(event));
   return { live, sockets, events, times, now };
@@ -130,11 +130,46 @@ test('a server that stops reconnects after a second; a feed that ended for anoth
   sockets[0].send({ seq: 1 }); sockets[0].send({ end: 'stopped' });
   assert.equal(live.connected, false);
   assert.equal(sockets[0].closed, true);
-  assert.deepEqual(events.slice(-1), [{ kind: 'state', state: 'down' }]);
+  assert.deepEqual(events.slice(-1), [{ kind: 'state', state: 'down', stopped: true }]);
   assert.equal(times.run(), 1000);
   sockets[1].send({ seq: 2 }); sockets[1].send({ end: 'database_moved' });
   assert.equal(times.run(), 1000);
   assert.deepEqual(events.filter(e => e.kind === 'commit').map(e => e.seq), [1, 2]);
+});
+
+test('an established browser retries a short gap every half second without redialing during renewal', () => {
+  let pending = false;
+  const { live, sockets, events, times, now } = fixture({ renewing: () => pending });
+  live.start();
+  sockets[0].refuse();
+  assert.equal(times.run(), 1000, 'a cold page keeps its ordinary backoff');
+  sockets[1].send({ seq: 1 }); sockets[1].send({ end: 'stopped' });
+  assert.equal(times.run(), 500);
+  sockets[2].refuse();
+  assert.deepEqual(events.at(-1), { kind: 'refused' });
+  pending = true;
+  live.wake();
+  assert.equal(times.run(), 500);
+  assert.equal(sockets.length, 3, 'the same timer is held while the token is refreshed');
+  pending = false;
+  assert.equal(times.run(), 500);
+  now.ms = 20000;
+  sockets[3].refuse();
+  assert.equal(times.run(), 1000, 'a longer gap returns to normal backoff');
+  sockets[4].refuse();
+  assert.equal(times.run(), 2000);
+});
+
+test('the short retry window does not reset on repeated one-frame connections', () => {
+  const { live, sockets, times, now } = fixture({ renewing: () => false });
+  live.start();
+  for (const time of [0, 500, 20000, 21000]) {
+    now.ms = time;
+    sockets.at(-1).send({ seq: 1 }); sockets.at(-1).send({ end: 'database_moved' });
+    assert.equal(times.run(), time < 20000 ? 500 : time === 20000 ? 1000 : 2000);
+  }
+  sockets.at(-1).send({ seq: 1 }); sockets.at(-1).send({ seq: 2 }); sockets.at(-1).drop();
+  assert.equal(times.run(), 500, 'a feed that reaches a commit earns a new short window');
 });
 
 test('a broken feed is not asked in a loop: each delivered-then-ended socket waits longer', () => {

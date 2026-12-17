@@ -1,8 +1,20 @@
-import { timingCall } from './action-timing.mjs';
+import { SharedReadTiming, timingCall } from './action-timing.mjs';
 import { POSITION_FORMAT, offeredPositionFormat, expandPositions } from './dossier-positions.mjs';
 
 const pictureTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 export const isPictureAttachment = attachment => pictureTypes.has(attachment?.content_type);
+
+const browserAbortWords = /^(?:signal is aborted without reason|the operation was aborted|this operation was aborted)\.?$/i;
+const abortWords = error => typeof error === 'string' ? error : error?.message;
+export const isReadCancellation = error => error?.name === 'AbortError' ||
+  error?.code === 20 || browserAbortWords.test(abortWords(error) ?? '');
+const cancelledRead = () => new DOMException('The read was cancelled.', 'AbortError');
+function readReason(signal) {
+  const reason = signal?.reason;
+  if (reason == null || browserAbortWords.test(abortWords(reason) ?? '') ||
+      reason?.code === 20 && reason.name !== 'AbortError') return cancelledRead();
+  return reason;
+}
 // An attempt that did not end in an answer the page can use. details is
 // Theseus's own answer, when it gave one: it answers every request it reads
 // with JSON (server.py _error and send_error), so an attempt without it got no
@@ -211,7 +223,7 @@ export class Deadline {
   failure() {
     for (const attempt of out.get(this.signal) ?? []) this.began = Math.max(this.began ?? attempt.began, attempt.began);
     if (this.began !== undefined) unansweredAttempt(this.began);
-    this.controller.abort();
+    this.controller.abort(new DOMException('The request deadline passed.', 'AbortError'));
     return Object.assign(new AttemptError(this.words, 0, null), this.began === undefined ? {} : { began: this.began }, this.code ? { code: this.code } : {});
   }
   // What the wait settles with, or this deadline's failure once it passes.
@@ -238,11 +250,13 @@ async function attempted(api, attempt, signal, read = null) {
   if (away) await stayed();
   if (read && api.peopleChecking) return PEOPLE_CHECKING;
   if (api.signedOut || api.peopleChecking) throw signInNeeded();
-  const began = clock, entry = { began };
+  const began = clock, entry = { began }, connection = api.connectionFence;
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
-    if (result !== PEOPLE_CHECKING) { doubted = false; answered(); }
+    if (result !== PEOPLE_CHECKING) {
+      doubted = false; answered(); api.connectionAnswered?.(result, connection);
+    }
     return result;
   }
   catch (error) {
@@ -251,7 +265,9 @@ async function attempted(api, attempt, signal, read = null) {
     if (error instanceof AttemptError) {
       error.began = began;
       if (!unreached(error)) { doubted = false; answered(); }
-      else if (!signal?.aborted) unansweredAttempt(began);
+      else if (!signal?.aborted && contact.answered <= began) {
+        unansweredAttempt(began); api.connectionMissed?.();
+      }
       if (sessionRefused(error)) api.refused(error);
     }
     throw error;
@@ -278,7 +294,7 @@ function readLane(limit, defer) {
       if (started) return;
       const at = waiting.indexOf(ticket);
       if (at >= 0) waiting.splice(at, 1);
-      reject(signal.reason ?? new DOMException('The read was cancelled.', 'AbortError'));
+      reject(readReason(signal));
       drain();
     };
     const start = () => {
@@ -303,10 +319,18 @@ function readLane(limit, defer) {
   });
 }
 
-// Leave spare places in the foreground server queue. The background lane
-// has one active read and two waiters.
+// Leave spare places in the foreground server queue. Background reads can
+// occupy one active place and two waiters.
 const foregroundRead = readLane(4, true);
 const backgroundRead = readLane(3, false);
+const BACKGROUND_TRANSPORT_MS = 20_000;
+
+function boundBackgroundTransport(send, callerSignal) {
+  if (callerSignal?.aborted) return Promise.reject(readReason(callerSignal));
+  const deadline = new Deadline(BACKGROUND_TRANSPORT_MS, 'Updates are taking longer than usual.');
+  const signal = callerSignal ? AbortSignal.any([callerSignal, deadline.signal]) : deadline.signal;
+  return deadline.bound(send(signal));
+}
 
 const BUSY_BACKOFF_MS = [250, 750, 1500];
 function orderedViewArgs(_key, value) {
@@ -317,7 +341,7 @@ function busyPause(ms, signal) {
   return new Promise((resolve, reject) => {
     const cancelled = () => {
       clearTimeout(timer); signal?.removeEventListener('abort', cancelled);
-      reject(signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError'));
+      reject(readReason(signal));
     };
     const timer = setTimeout(() => { signal?.removeEventListener('abort', cancelled); resolve(); }, ms);
     signal?.addEventListener('abort', cancelled, { once: true });
@@ -338,7 +362,7 @@ export async function repeatBusyRead(read, current, cancelled = () => new DOMExc
 
 export function waitForRead(wait, signal) {
   if (!signal) return wait;
-  const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+  const cancelled = () => readReason(signal);
   if (signal.aborted) return Promise.reject(cancelled());
   let abort;
   const cancellation = new Promise((_, reject) => {
@@ -346,6 +370,12 @@ export function waitForRead(wait, signal) {
     signal.addEventListener('abort', abort, { once: true });
   });
   return Promise.race([wait, cancellation]).finally(() => signal.removeEventListener('abort', abort));
+}
+
+// Waiting for the shared session must not keep a retired action alive.
+async function waitForConnection(ready, options, error) {
+  if (!await waitForRead(ready, options?.signal)) throw error ?? notAnswering();
+  if (options?.whileBusy?.() === false) throw new DOMException('The request was cancelled.', 'AbortError');
 }
 
 const openingBackgroundViews = new Set([
@@ -384,7 +414,7 @@ export class Api {
   }
 
   async waitForPeople(signal) {
-    const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+    const cancelled = () => readReason(signal);
     while (this.peopleCheck && !this.signedOut) {
       await waitForRead(this.peopleCheck.ready, signal);
     }
@@ -418,7 +448,12 @@ export class Api {
   request(path, data, options) {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
-    const send = async (reading = null) => {
+    // Existing background reads can confirm HTTP recovery if the socket alone fails.
+    const connectionManaged = path === '/api/command' || path === '/api/view' && foreground;
+    const signal = options?.signal;
+    const send = async (reading = null, replay = true) => {
+      const opening = connectionManaged && this.connectionGate?.();
+      if (opening) await waitForConnection(opening, options);
       if (reading && this.peopleChecking) await this.waitForPeople(options?.signal);
       timingCall(options?.timing, 'mark', 'api_queue');
       const admitted = timingCall(options?.timing, 'span', 'api_queue');
@@ -429,14 +464,22 @@ export class Api {
           if (read && !foreground && options?.whileBusy && !options.whileBusy())
             throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);
-          return this.attempt(path, data, options);
+          return read && !foreground
+            ? boundBackgroundTransport(signal => this.attempt(path, data, { ...options, signal }), signal)
+            : this.attempt(path, data, options);
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, reading);
-      const answer = await (read && !foreground ? backgroundRead(attempt, options?.signal, options?.batch) : attempt());
+      let answer;
+      try { answer = await (read && !foreground ? backgroundRead(attempt, signal, options?.batch) : attempt()); }
+      catch (error) {
+        const back = replay && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
+        if (!back) throw error;
+        await waitForConnection(back, options, error);
+        return send(reading, false);
+      }
       // A private read queued before the check must yield its foreground slot to confirmation.
-      if (answer === PEOPLE_CHECKING) return send(reading);
-      return answer;
+      return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
     };
     const retryBusyRead = reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
       read: true, current: options?.whileBusy,
@@ -454,18 +497,31 @@ export class Api {
   }
   async attempt(path, data, { signal, readClass, timing, passiveSession } = {}) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
+    const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
+    const receive = operation => {
+      if (!background || !signal) return operation();
+      signal.throwIfAborted();
+      // Dispatch under the session checked by the lane before yielding.
+      const pending = operation();
+      if (signal.aborted) {
+        Promise.resolve(pending).catch(() => {});
+        signal.throwIfAborted();
+      }
+      return waitForRead(pending, signal);
+    };
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
     timingCall(timing, 'count', 'requests');
     const fields = { request: request ?? null, operation };
     // Only this opaque identity may match a ResourceTiming entry. No URL is recorded.
-    const url = request ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
+    const tagged = request && timingCall(timing, 'wantsResourceTag') !== false;
+    const url = tagged ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
     if (path === '/api/view') timingCall(timing, 'mark', 'followup_read', fields);
     timingCall(timing, 'mark', 'fetch_dispatch', fields);
     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
     let response;
     try {
-      response = await this.fetcher(url, {
+      response = await receive(() => this.fetcher(url, {
         method: data === undefined ? 'GET' : 'POST',
         credentials: 'same-origin', cache: 'no-store',
         headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -473,7 +529,7 @@ export class Api {
           ...((path === '/api/view' || path === '/api/bootstrap') && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
         ...(data === undefined ? {} : { body: JSON.stringify(data) }),
         ...(signal ? { signal } : {}),
-      });
+      }));
     } catch (error) {
       throw interrupted('Connection interrupted. Confirmation is unknown; your writing is kept.', error);
     }
@@ -486,12 +542,12 @@ export class Api {
       }
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
-    try { body = await response.json(); } catch (error) {
-      throw new AttemptError('AIM returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+    try { body = await receive(() => response.json()); } catch (error) {
+      throw new AttemptError('Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
     try {
-      const exact = request && globalThis.performance?.getEntriesByName?.(new URL(url, globalThis.location?.href).href, 'resource');
+      const exact = tagged && globalThis.performance?.getEntriesByName?.(new URL(url, globalThis.location?.href).href, 'resource');
       if (exact?.length === 1 && exact[0].requestStart > 0 && exact[0].fetchStart > 0)
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
@@ -512,9 +568,10 @@ export class Api {
   }
   command(envelope, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
-    this.invalidateViews();
+    const changesContent = saved.kind !== 'performance.record';
+    if (changesContent) this.invalidateViews();
     return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy }).finally(() => this.invalidateViews());
+      { current: options?.whileBusy }).finally(() => { if (changesContent) this.invalidateViews(); });
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
@@ -533,7 +590,7 @@ export class Api {
     if (holds?.size && openingBackgroundViews.has(name)) return waitForRead(Promise.all(holds), options?.signal).then(results => {
       const { signal, whileBusy } = options ?? {};
       if (results.includes(false) || signal?.aborted || whileBusy && !whileBusy())
-        throw signal?.reason ?? new DOMException('The read was cancelled.', 'AbortError');
+        throw readReason(signal);
       return this.view(name, args, options);
     });
     const positions = name === 'topic_messages' || name === 'stack_positions';
@@ -541,21 +598,25 @@ export class Api {
       ? { ...args, position_format: POSITION_FORMAT } : args;
     const { signal, timing, whileBusy, readClass, openingTrigger, batch } = options ?? {};
     const data = { name, args: query };
-    // Keep individual timing, busy ownership and Deadline's contact tracking.
-    const read = timing || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const observingTeam = name === 'workspace_team';
+    // Keep busy ownership, Deadline's contact tracking and other individual timings.
+    const read = (timing && !observingTeam) || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
-      : this.shareView(data, readClass, signal, openingTrigger);
+      : this.shareView(data, readClass, signal, openingTrigger, timing);
     return positions ? read.then(expandPositions) : read;
   }
 
-  shareView(data, readClass, signal, openingTrigger) {
+  shareView(data, readClass, signal, openingTrigger, timing) {
     const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data], orderedViewArgs);
     let flight = this.viewsInFlight.get(key);
     if (!flight) {
       const controller = new AbortController();
       const forget = () => { if (this.viewsInFlight.get(key) === next) this.viewsInFlight.delete(key); };
-      const next = { controller, forget, readers: 0, settled: false };
-      next.answer = this.request('/api/view', data, { readClass, openingTrigger, signal: controller.signal }).finally(() => {
+      const observation = data.name === 'workspace_team' ? new SharedReadTiming() : null;
+      const next = { controller, forget, readers: 0, settled: false, observation };
+      next.answer = this.request('/api/view', data, {
+        readClass, openingTrigger, signal: controller.signal, timing: observation,
+      }).finally(() => {
         next.settled = true;
         forget();
       });
@@ -571,7 +632,7 @@ export class Api {
         signal?.removeEventListener('abort', abort);
         if (--flight.readers === 0 && !flight.settled) {
           flight.forget();
-          flight.controller.abort();
+          flight.controller.abort(cancelledRead());
         }
         return true;
       };
@@ -580,21 +641,32 @@ export class Api {
           // The last reader gets the transport's normal cancellation result,
           // including an AttemptError for an interrupted response body.
           flight.forget();
-          flight.controller.abort(signal.reason);
-        } else if (finish()) reject(signal.reason);
+          flight.controller.abort(readReason(signal));
+        } else if (finish()) reject(readReason(signal));
       };
       signal?.addEventListener('abort', abort, { once: true });
       flight.answer.then(answer => {
-        if (finish()) resolve(flight.readers ? structuredClone(answer) : answer);
-      }, error => { if (finish()) reject(error); });
+        if (!finish()) return;
+        if (timing) timingCall(flight.observation, 'apply', timing);
+        resolve(flight.readers ? structuredClone(answer) : answer);
+      }, error => {
+        if (!finish()) return;
+        if (timing) timingCall(flight.observation, 'apply', timing);
+        reject(error);
+      });
     });
   }
 
   upload(envelope, blob, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
     this.invalidateViews();
-    return this.retryBusy(() => attempted(this, () => this.sendUpload(saved, blob, options), options?.signal), options?.signal,
-      options?.timing, { current: options?.whileBusy }).finally(() => this.invalidateViews());
+    const send = async () => {
+      const opening = this.connectionGate?.();
+      if (opening) await waitForConnection(opening, options);
+      return attempted(this, () => this.sendUpload(saved, blob, options), options?.signal);
+    };
+    return this.retryBusy(send, options?.signal, options?.timing,
+      { current: options?.whileBusy }).finally(() => this.invalidateViews());
   }
 
   async retryBusy(send, signal, timing, { current, read = false } = {}) {
@@ -607,7 +679,10 @@ export class Api {
     // unrecorded refusal for this delivery of the saved operation.
     const retryable = answer => isBusy(answer) && (answer?.recorded === false || Boolean(read && current));
     for (let retry = 0; ; retry++) {
-      if (signal?.aborted || current && !current()) throw signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+      if (signal?.aborted || current && !current()) {
+        if (read) throw readReason(signal);
+        throw signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+      }
       const delay = BUSY_BACKOFF_MS[retry] ?? (current ? 3000 + Math.random() * 1000 : null);
       let receipt;
       try { receipt = await send(); }
@@ -648,9 +723,10 @@ export class Api {
     };
     return this.confirmedPeopleRead(send, options?.signal);
   }
-  openPdfPreview(instanceId, attachment, sourceRef, doc) {
+  // A caller that had to read the file's type first passes the tab it opened on the press. A phone blocks a later one.
+  openPdfPreview(instanceId, attachment, sourceRef, doc, opened = null) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
-    const tab = doc.defaultView.open('about:blank', '_blank');
+    const tab = opened ?? doc.defaultView.open('about:blank', '_blank');
     if (!tab) throw Error('Allow pop-ups to open the PDF.');
     try {
       tab.opener = null;

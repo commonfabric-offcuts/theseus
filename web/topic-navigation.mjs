@@ -8,6 +8,7 @@ import { activeAskFor, paintState, paintWork, stateTitle, waitingQuestion, waits
 import { arrangeItems, book, levelScope, orderOf, placeLevel, rowKey, scopeOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
 import { oldestFirst, presses } from './waiting-questions.mjs';
+import { unreached } from './api.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 
 const validId = id => typeof id === 'string' && id.length > 0 && [...id].length <= 200 && !/[\x00-\x1f]/.test(id);
@@ -25,12 +26,37 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
+export const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
+export function followPlainLink(event, open) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  return open();
+}
+export const topicWikiTarget = (id, wiki = null, page = null, section = null) => ({
+  kind: 'topic', id, ...(wiki === null ? { knowledge: '1' } : { wiki, ...(page === null ? {} : { wikiPage: page }) }),
+  ...(section === null ? {} : { wikiSection: section }),
+});
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
-  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier', 'waiting', 'question'].includes(route[key]) : validId(route[key]))) badRoute();
+  const validField = key => {
+    if (key === 'land') return [true, 'dossier', 'waiting', 'question'].includes(route[key]);
+    if (key === 'wikiSection') {
+      const section = route[key];
+      return typeof section === 'string' && section.trim().length > 0 && [...section].length <= 500;
+    }
+    if (key === 'choice' && route.act === 'discussion-answer')
+      return validId(route.choice.slice(route.choice.indexOf(':') + 1));
+    return validId(route[key]);
+  };
+  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(validField)) badRoute();
+  if ('wikiPage' in route && (!route.wiki || !/^kp-.+$/u.test(route.wikiPage))) badRoute();
+  if ('wikiSection' in route && !route.wikiPage) badRoute();
+  if ('wiki' in route && !/^wiki-.+$/u.test(route.wiki)) badRoute();
+  if ('knowledge' in route && (route.knowledge !== '1' || route.wiki)) badRoute();
+  if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage', 'wikiSection'].includes(key))) badRoute();
   // Landing links name a message. A waiting landing may need its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
@@ -54,6 +80,10 @@ export function routeHref(route) {
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
     ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) });
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
+  if (isKnowledgeRoute(route)) return '?' + new URLSearchParams({
+    topic: route.id, ...(route.wiki ? { wiki: route.wiki, ...(route.wikiPage ? { page: route.wikiPage } : {}),
+      ...(route.wikiSection ? { section: route.wikiSection } : {}) } : { view: 'knowledge' }),
+  });
   const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} :
     route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
     route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
@@ -85,6 +115,11 @@ export function parseRoute(url) {
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
+  else if (keys.length===2 && p.has('topic') && p.get('view')==='knowledge') route=topicWikiTarget(p.get('topic'));
+  else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page','section'].includes(key))) {
+    if (p.has('page') && p.has('wiki_page')) badRoute();
+    route=topicWikiTarget(p.get('topic'), p.get('wiki'), p.get('page') ?? p.get('wiki_page'), p.get('section'));
+  }
   // A Notebook page's link: its topic's or its outcome's, the page, and perhaps its revision.
   else if ([2,3].includes(keys.length) && (p.has('topic') || p.has('workspace')) && p.has('page') && (keys.length===2 || p.has('revision')) && !(p.has('topic') && p.has('workspace'))) {
     route={kind:p.has('topic')?'topic':'workspace',id:p.get('topic') ?? p.get('workspace'),page:p.get('page'),...(p.has('revision')?{revision:p.get('revision')}:{})};
@@ -371,6 +406,16 @@ function recoveredCard({ editor, attempts }) {
     !uploadWork(editor) && !currentImages(editor).length && !imageBarrier(editor);
 }
 
+// An image Theseus already holds (one the draft names, retained from it) loses nothing when the page leaves,
+// even while this page is still checking it; only an image still on its way to Theseus holds the press.
+export function writingImagesAttached(editors) {
+  return editors.every(editor =>
+    currentImages(editor).every(image =>
+      image.origin === 'retained-ref' ? editor.draft.attachments.some(ref => ref.id === image.retained_ref?.id) :
+      image.ready_descriptor && image.association?.cycle_id === editor.clientCycleId &&
+      editor.draft.attachments.some(ref => ref.id === image.association.media_id)));
+}
+
 export class TopicNavigation {
   constructor({ registry, topicId, current = topicId ? {kind:'topic',id:topicId} : {kind:'root'}, navigate, navigateTarget, beforeLeave, sending }) {
     Object.assign(this, { registry, topicId, current, navigate, navigateTarget, beforeLeave, sending }); this.serial = 0;
@@ -407,12 +452,7 @@ export class TopicNavigation {
     const sendGuard = () => {
       if (registry.hasInFlightSend || this.sending?.()) throw Error('Wait for the send to finish before changing topics.');
     };
-    // An image Theseus already holds (one the draft names, retained from it) loses nothing when the page leaves,
-    // even while this page is still checking it; only an image still on its way to Theseus holds the press.
-    const imagesAttached = () => editors.every(editor => currentImages(editor).every(image =>
-      image.origin === 'retained-ref' ? editor.draft.attachments.some(ref => ref.id === image.retained_ref?.id) :
-      image.ready_descriptor && image.association?.cycle_id === editor.clientCycleId &&
-      editor.draft.attachments.some(ref => ref.id === image.association.media_id)));
+    const imagesAttached = () => writingImagesAttached(editors);
     try {
       sendGuard();
       if (!imagesAttached()) throw Error('Stayed here: finish, retry, or remove the selected image before changing topics.');
@@ -639,11 +679,8 @@ export class TopicRail {
         }
       } else link.textContent = item.title;
       paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
-      // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
-      const seen = link.title;
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
-      link.title = [alias ?? item.title, seen, aliasesTruncated ? 'Also in more folders than the rail lists.' : ''].filter(Boolean).join(' · ');
     }
     if (this.selectTopic) link.draggable = hasPlacement(item);
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
@@ -699,6 +736,8 @@ export class TopicRail {
       // Exhaust this list before choosing from a later one or falling back
       // to the outcome. The same bounded pages supply the rail's More rows.
       if (!list.pages.started || list.pages.next !== null) return { more: list };
+      if (list.name === 'active' && this.outline && hasUnread(this.pages.conversation))
+        return { topic: this.pages.conversation };
     }
     return {};
   }
@@ -726,7 +765,7 @@ export class TopicRail {
     // where the list read last puts it.
     const owner = new Map();
     for (const list of this.lists) for (const item of list.pages.items) {
-      if (list.moved?.has(item.id)) continue;
+      if (list.moved?.has(item.id) || this.outline && item.kind === 'conversation') continue;
       const held = owner.get(item.id);
       if (!held || list.pages.readAt > held.pages.readAt) owner.set(item.id, list);
     }
@@ -789,7 +828,15 @@ export class TopicRail {
       const items = list.pages.items, held = groups && !list.details.open ? items.filter(item => item.id === this.pages.current?.id).length : items.length;
       const count = Math.max(groups ? groups[list.name] : 0, held);
       list.details.hidden = this.denied || count === 0;
-      list.label.textContent = `${list.name === 'done' ? 'Done' : 'Archived'} (${count})`;
+      const title = list.name === 'done' ? 'Done' : 'Archived';
+      list.label.textContent = `${title} (${count})`;
+      if (list.control) {
+        list.control.hidden = list.details.hidden;
+        list.control.setAttribute('aria-label', `${title}, ${count} ${count === 1 ? 'topic' : 'topics'}`);
+        list.control.setAttribute('aria-expanded', String(list.details.open));
+        list.badge.textContent = count;
+        list.badge.hidden = false;
+      }
       // A local reveal can show the current topic before the first read.
       // More starts that read when the group may hold additional topics.
       const unstarted = list.details.open && !list.pages.started && (!groups || count > held);
@@ -915,8 +962,9 @@ export class TopicRail {
         if (this.isDenied(error)) { this.denied = true; this.paint(asked); }
         this.failedMore = target && !first && !this.denied ? target : false;
         this.message.textContent = this.denied ? 'Workspace topics are unavailable. Retry to check access.' : error.message + ' Retry topics.';
-        this.message.hidden = false; this.retry.hidden = false;
-        if (this.lists.some(list => list.more === focused) && focused.hidden) this.retry.focus();
+        const covered = unreached(error) && this.host.ownerDocument.documentElement.hasAttribute('data-reconnecting');
+        this.message.hidden = this.retry.hidden = covered;
+        if (!covered && this.lists.some(list => list.more === focused) && focused.hidden) this.retry.focus();
         return false;
       }).finally(() => {
         this.loading = null;
@@ -981,7 +1029,7 @@ export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 
 export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   const count = paintUnread(host, item);
   if (count) {
-    count.dataset.lands = 'unread'; count.title = UNREAD_TIP;
+    count.dataset.lands = 'unread';
     const keys = document.createElement('span'); keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message'; host.append(keys);
   }
@@ -1010,7 +1058,7 @@ export function paintChanged(host, item) {
   if (since) paintCount(host, since, 'unread-count changed', `, changed since you read it, ${since} new revision${since === 1 ? '' : 's'}`);
   if (item.draft === true) {
     const mark = document.createElement('span');
-    mark.className = 'draft-mark'; mark.textContent = 'draft'; mark.title = DRAFT_TIP;
+    mark.className = 'draft-mark'; mark.textContent = 'draft';
     host.append(mark);
   }
 }

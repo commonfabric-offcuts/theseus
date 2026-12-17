@@ -7,6 +7,7 @@ import { retiredName } from './retired-actors.mjs';
 import { TopicAgentRoster, lightRosterTarget } from './topic-agent-roster.mjs';
 import { TeamManagement } from './team-management.mjs';
 import { TeamAgentEditor } from './team-agent-editor.mjs';
+import { finishPaint, finishUnpainted } from './action-timing.mjs';
 import { roleChips } from './role-chips.mjs';
 
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
@@ -518,13 +519,13 @@ export class TeamPage {
     return true;
   }
 
-  async load() {
-    if (!this.current()) return false;
+  async load(timing) {
     try {
+      if (!this.current()) return false;
       const topicId = this.topicAgents?.topicId;
       const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true,
         ...(this.cards && { card_locations: true }), ...(topicId && { topic_id: topicId }),
-        ...(this.openAgentDay && { workspace_waits: true }) });
+        ...(this.openAgentDay && { workspace_waits: true }) }, timing);
       if (!this.current()) return false;
       if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats ||
           topicId && answer.topic_id !== topicId) {
@@ -561,6 +562,7 @@ export class TeamPage {
           card.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
         }
       }
+      finishPaint(timing, 'agents_grid_dom');
       await this.refreshRetired();
       if (this.sheet.open) {
         const { member, action, category } = this.opener;
@@ -609,6 +611,8 @@ export class TeamPage {
       this.note.hidden = false;
       this.note.textContent = error?.message || 'Team could not be read.';
       return false;
+    } finally {
+      finishUnpainted(timing, 'agents_grid_dom');
     }
   }
 

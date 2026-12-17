@@ -74,15 +74,16 @@ the topic's, never another reader's own).
 reader-owned act in `args.act`. `args.targets` is an array of distinct
 canonical dossier roots in that topic with a maximum of 100
 (`capabilities.limits.dossier_batch_targets`). The envelope's `expected` contains
-the usual authority pair. Each target has `message_id` and `revision`, the
-root's revision for the named act. The other args and target fields are:
+the usual authority pair. Each target has `message_id` and, for placement or
+another revised act, the root's `revision`. The other args and target fields are:
 
 | `args.act` | Other args | Other target fields |
 | --- | --- | --- |
 | `message.star` | `starred: true` | `stars` and `fold_revision` on the root |
 | `message.star` | `starred: false` | `stars` |
 | `stack.tag` | `name`, `applied` | none. `revision` is for this normalized tag, including a previously cleared assignment |
-| `stack.aside` | optional `clear_new: true` | `through`, the observed message sequence through which to move this dossier below More |
+| `stack.aside` | optional `clear_new: true` and `notices_only: true` | `through`, the observed message sequence through which to move this dossier below More |
+| `stack.clear_new` | none | `through`, the opening message's sequence. Omit `revision`. |
 | `stack.trash` | `trashed: true` | `through`, the observed message sequence through which to clear New |
 
 `stars` maps every currently starred message ID in the dossier to its
@@ -96,6 +97,11 @@ targets pass preflight. This includes targets whose aside placement stays
 the same. The receipt's top-level `cleared_new` list gives each target's
 `message_id`, `through`, `deliveries` and `marks`. As in the single
 action, reading does not form part of positional Undo.
+The Notices archive uses `notices_only` to require the same lone public
+agent openings Core lists in the Dock. A reply that arrived before the
+batch is recorded refuses the batch without moving any dossier.
+Batch Clear New is a person's reading action. It clears through each named
+opening and leaves dossier placement and later replies alone.
 Batch Move to Trash always clears New through each supplied boundary.
 Core selects eligible deliveries and marks for the set after preflight,
 then settles the deliveries and their group counts together. Replies past
@@ -173,8 +179,11 @@ keeps the stars, unread state and waits. A newer message that names the
 reader or replies to one of their messages puts the dossier back in the feed.
 
 A hidden row's root `stack_position` carries `aside_keep: true` while the
-latest aside retains its hide boundary. Back to the feed still sends
-`stack.aside {through: null}` with the observed `aside_revision`. For Undo,
+latest aside retains its hide boundary. Back to the feed sends
+`stack.aside {through: null}` with the observed `aside_revision`. To bring a
+Dock row back at its current rank, provide its observed `order_key` as
+`key` and also its `place_revision` in `expected`. Core checks both fences
+and the current rank. For Undo,
 send the prior `through`, `key` (the saved `order_key`) and `keep: true`,
 fenced by the `aside_revision` in the successful Back to the feed result.
 Core restores that boundary and key and returns `keep: true` with the
@@ -383,6 +392,9 @@ a visible answer replies to it. The existing on-screen receipt makes a card
 eligible for folding on the next arrival. Focus, selection, writing and
 window references protect cards during the fold. Opening the Record still
 groups folded messages by exchange where the dossier has named exchanges.
+In the feed, a fold that would leave blank space above the reader waits until
+the dossier is off screen. New above applies waiting folds and places the
+first new message below the header if the top of the feed would hide it.
 The fold is a page presentation choice and writes no Core message acts.
 A floating dossier window applies the same rule to the replies it holds.
 Its Record opens in the window, groups named exchanges and keeps a visible
@@ -446,6 +458,32 @@ During the visit, a reply already drawn stays in its exchange even when a new
 answer changes the exchange's state or label. New replies join the same block
 in send order. An exchange that settles stays open until the dossier closes
 and reopens. Fold all and Open all change the visit alone.
+
+## Personal pins in a topic
+
+A signed-in person can pin a whole dossier, its current cover, or a reply
+and its branch to the top of that topic. Each reader has a separate list.
+Changing it leaves stars, feed order and everyone else's list alone.
+
+`topic_pin.set` takes `target {topic_id, message_id}`, the current authority,
+and `args {kind, pinned}`. The kind is `dossier` or `cover` for an opening
+message and `message` for a reply. Repeating the same boolean returns
+`changed: false`. The result includes both target IDs, kind and pinned state.
+Core keeps the ordered list in metadata under `topic_pins.v1:` followed by
+the JSON pair of reader and topic IDs. Adding a 51st pin returns `PIN_LIMIT`.
+
+`topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
+`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. Local rows
+include `root_id`, `title`, `dimmed` and the feed's `unread` count.
+Message rows also give `author_id`, `author_name` and `replies`, counting
+only visible descendants for both reply counts. Moved rows have `moved`
+and a `destination` with id, workspace_id and title when readable, otherwise
+null. Trash hides a pin until restore. Inaccessible whispers disappear.
+
+The page requests one summary after the reply box is ready. Opening a row
+reads its content through `topic_messages` with read marks. In one-dossier
+view, selecting a dossier brings it to the center. Changes made on another
+device appear on the next visit.
 
 ## Personal tag switches
 
@@ -699,6 +737,9 @@ their acts.
   folds it. On a message on its own a press on the header opens it, and on
   an agent's name opens its colour picker, as before; inside a dossier the
   colour is chosen from the participants.
+  If a fold near the start of the page needs extra space above the list
+  to keep the row in place, that space shrinks as the reader scrolls down.
+  The rows move only as far as the reader scrolls, even in small steps.
 - **Dealt with, folded (items 377, 1244).** A person's reply to a message
   (`reply_to`, including ✅/🚫 and replies to their own words) folds it for
   them in Core, through `Stacks._fold_answered`. Starred or already folded
@@ -707,6 +748,11 @@ their acts.
   Manual Fold/Unfold still records the person's own act. Agent answers follow
   item 955 below. The page keeps the folded row, reading place, keys and open
   Reader. ⌘Z restores page acts; it does not take back a reply's Core fold.
+- **Dossiers that open with a picture (item 1206).** A reply leaves the
+  opening picture in view for the person replying or the person whose
+  message an agent answers. A manual fold is saved and still applies after
+  a reply or reload. A picture in a later message follows the ordinary fold
+  rules.
 - **An agent's answer (item 955).** An agent replying publicly to a person's
   message in a topic dossier folds that message for its human author, leaving
   the answer open. A star, a private note with words, or an existing personal
@@ -911,8 +957,14 @@ their acts.
   heading's #s) or emphasis marks. A reply that begins by quoting what it
   answers shows the words after the quote. A message that is only quotes
   shows its first quoted line inside quote marks (“…”), so it reads as a
-  quote and not as the author's words; one with only attachments says
-  "Attached:" and their names; an empty one shows nothing. The line is never
+  quote and not as the author's words. An unnamed dossier whose opening is
+  only pictures shows the sender's first name and the time in the reader's
+  time zone, for example “Tony, 7:09 AM” today or “Tony, Dec 12, 7:09 AM” on
+  another day. It uses the sender's full name when that first name is shared
+  in the outcome. Core sends the sender label and timestamp with the
+  attachment-title projection. A wordless file uses its filename. A folded
+  picture-only message shows “Picture” or the picture count and a thumbnail.
+  An empty message shows nothing. The line is never
   cut at a colon or a full stop: the row's ellipsis shortens a line too long
   for it, and a line over 200 characters (a short name's limit) ends at a
   word with "…". The message itself is unchanged, and a pipeline item's
@@ -1068,6 +1120,10 @@ The ⋯ menu offers:
 - Rename (on a head)
 - Show or Hide the full message
 - Split back out (on a joined stack's first message)
+- Split back out… (on a dossier with joined sources, including in its floating
+  window). The position carries the reader's join status across page boundaries.
+  Opening the menu makes no history read. Choosing a source checks the current
+  join and its revision again before splitting.
 - every move above, with its keys where applicable. Of Fold its stack and Open its
   stack (→), only the step there is from where the stack stands
 
@@ -1738,11 +1794,11 @@ section to read its next page.
 
 Both Dock reads include a placement for each available root. It
 carries `observed_through` (the newest visible member's sequence), the saved
-`through` or null, `order_key`, `aside_keep`, `aside_revision`, and
-`trash_revision`. A row quiets with one `stack.aside` through the observed
-boundary and `keep: true`, returns with `through: null` and the row's
-`order_key` as `key`, or trashes with one `stack.trash` through the
-observed boundary. The return uses that key in both the feed projection
+`through` or null, `order_key`, `aside_keep`, `aside_revision`,
+`place_revision`, and `trash_revision`. A row quiets with one `stack.aside`
+through the observed boundary and `keep: true`, returns with `through: null`
+and the row's current `order_key` and `place_revision`, or trashes with one
+`stack.trash` through the observed boundary. The return uses that key in both the feed projection
 and the write, so the row keeps its place after refresh. Each uses the
 row's revision and lets the act event refresh the lists. Quiet and Trash also
 include newer members already loaded in the feed. Quiet preserves unread
@@ -1757,6 +1813,16 @@ in that topic and returns up to 24 files by default. Its cursor carries
 the message sequence and attachment ID. Notebook pages use their ordinary
 Notebook order and row shape. Saved Links use the outcome's visible saved
 rows and require outcome access.
+
+`topic_files` takes `topic_id` and optional `limit` and `cursor`. Each page
+considers up to 1,000 reader-visible messages and lists each media ID once
+at its newest eligible carrier in that window. Each result has the tagged
+Files fields and a `cursor` for that carrier. The first page returns `total`
+if it reaches the start of the visible
+history, or `total_at_least` for the files in the window. Continue through
+short or empty pages until `next_cursor` is null. Keep the first occurrence
+of each media ID across pages. A cursor is `[message sequence, media ID]`.
+A null media ID resumes below the entire message at the window boundary.
 
 The first Archived read carries the Tags panel in `tag_folds`. Its total
 counts names with eligible matches in the current topic, before the panel's

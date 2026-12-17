@@ -7,6 +7,7 @@ export class TopicCloseActions {
   constructor({ journal, binding, send, changed = () => {}, kept = () => {} }) {
     Object.assign(this, { journal, binding, send, changed, kept });
     this.rows = new Map(); this.flights = new Map(); this.changes = new Map();
+    this.journalTail = Promise.resolve();
   }
   current(row) { return row.instanceId === this.binding.instanceId && row.actor === this.binding.actor && same(row.authority, this.binding.authority); }
   canUndo(row, now = Date.now()) {
@@ -15,17 +16,30 @@ export class TopicCloseActions {
     const at = row.committedAt ?? row.at;
     return row.phase !== 'committed' || Number.isFinite(at) && now < at + TOPIC_CLOSE_UNDO_MS;
   }
-  async load() {
-    for (const row of [...await this.journal.list(), ...await this.journal.list(true)]) {
-      this.rows.set(row.id, row); if (this.current(row)) this.changed(row);
-    }
+  // Publish a foreground scan before applying later cross-tab or local writes.
+  withJournal(task) {
+    const next = this.journalTail.then(task);
+    this.journalTail = next.catch(() => {});
+    return next;
   }
-  async sync(id) {
-    const row = await this.journal.get(id);
-    if (row) { this.rows.set(id, row); if (this.current(row)) this.changed(row); }
+  load() {
+    return this.withJournal(async () => {
+      for (const row of [...await this.journal.list(), ...await this.journal.list(true)]) {
+        this.rows.set(row.id, row); if (this.current(row)) this.changed(row);
+      }
+    });
   }
-  async remember(row, fresh = false) {
-    const kept = await this.journal.put(row, fresh) ?? row; this.rows.set(kept.id, kept); this.changed(kept); return kept;
+  sync(id) {
+    return this.withJournal(async () => {
+      const row = await this.journal.get(id);
+      if (row) { this.rows.set(id, row); if (this.current(row)) this.changed(row); }
+    });
+  }
+  remember(row, fresh = false) {
+    return this.withJournal(async () => {
+      const kept = await this.journal.put(row, fresh) ?? row;
+      this.rows.set(kept.id, kept); this.changed(kept); return kept;
+    });
   }
   // Only a strictly completed local transaction admits drawing/departure/send.
   async act(topic, envelope, kept = this.kept, origin = null) {
@@ -40,15 +54,27 @@ export class TopicCloseActions {
   }
   change(id, modify) {
     const task = (this.changes.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      const row = structuredClone(this.rows.get(id)); modify(row); return this.remember(row);
+      const row = structuredClone(this.rows.get(id));
+      return modify(row) === false ? row : this.remember(row);
     });
     this.changes.set(id, task); task.finally(() => { if (this.changes.get(id) === task) this.changes.delete(id); }).catch(() => {}); return task;
+  }
+  canDismiss(row) { return row && ['committed', 'rejected', 'undone'].includes(row.phase); }
+  async dismiss(id) {
+    await this.change(id, next => {
+      if (!this.canDismiss(next) || next.dismissed === true) return false;
+      next.dismissed = true;
+    });
   }
   async undo(id) {
     const row = this.rows.get(id);
     if (!row || !this.current(row) || ['rejected', 'undone'].includes(row.phase)) return;
     if (!row.undo && !this.canUndo(row)) return;
-    await this.change(id, next => { next.undo ??= { id: crypto.randomUUID(), envelope: null, receipt: null }; });
+    await this.change(id, next => {
+      if (!this.canUndo(next)) return false;
+      next.undo = { id: crypto.randomUUID(), envelope: null, receipt: null };
+      next.dismissed = false;
+    });
     // A prior flight learns the kept Undo when its answer is processed.
     return this.drive(id);
   }
@@ -99,7 +125,13 @@ export class TopicCloseActions {
           (receipt.result?.topic_id !== row.topic.id || !Number.isSafeInteger(receipt.result.version))) throw Error('The service did not confirm this topic action.');
       return receipt;
     } catch (error) {
-      await this.change(row.id, next => { if (next.phase !== 'undo_pending') next.phase = 'uncertain'; next.error = error?.message ?? String(error); });
+      const undo = envelope.operation_id === row.undo?.id;
+      await this.change(row.id, next => {
+        if (undo ? next.phase !== 'undo_pending' || next.undo?.id !== envelope.operation_id
+          : !['pending', 'uncertain'].includes(next.phase)) return false;
+        if (!undo) next.phase = 'uncertain';
+        next.error = error?.message ?? String(error);
+      });
       return null;
     }
   }

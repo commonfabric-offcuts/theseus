@@ -1,6 +1,6 @@
 import { arrange, hasPlacement, paintMarks } from './topic-navigation.mjs';
 import { menuDoor } from './menu-door.mjs';
-import { timeNode } from './times.mjs';
+import { datedTime, timeNode } from './times.mjs';
 import { revealSelection } from './reveal.mjs';
 import { waitsOn, stateLabel } from './topic-state.mjs';
 import { defaultColor, messageColor } from './author-colors.mjs';
@@ -127,15 +127,14 @@ export class OutcomeTopicCards {
           paintMarks(title, item, presentation.reader);
           if (item.aliases_truncated && hasPlacement(item)) {
             const more = 'Also in more folders than shown';
-            card.title = more;
             title.append(this.node('span', 'sr-only', ' · ' + more));
-          } else card.removeAttribute('title');
+          }
           const meta = this.node('span', 'outcome-topic-meta');
           const n = Number.isSafeInteger(item.message_count) ? item.message_count : 0;
           card.dataset.sheets = String(n >= 10 ? 2 : n >= 2 ? 1 : 0);
           meta.append(this.node('span', '', `${n} message${n === 1 ? '' : 's'}`));
           if (Number.isSafeInteger(item.activity_ms) && item.activity_ms > 0) {
-            const time = timeNode(item.activity_ms, this.doc); time.setAttribute('aria-label', `Last activity: ${time.title}`); meta.append(time);
+            const time = timeNode(item.activity_ms, this.doc); time.setAttribute('aria-label', `Last activity: ${datedTime(item.activity_ms)}`); meta.append(time);
           }
           const line = this.node('span', 'outcome-topic-latest');
           if (latest?.opening && !latest.withheld && !latest.removed) {

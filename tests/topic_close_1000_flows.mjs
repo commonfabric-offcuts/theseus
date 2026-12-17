@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
 export async function topicCloseFlows({browser,control,facts,result,out,engine,canary=false,observe}){
  let serial=0;
- const kinds=canary?['heldUndo','readerDone']:['heldUndo','refusalArchive','refusalDone','lostReload','readerDone','readerArchive','waitingUndo','railDone','otherTopicArchive','storageFailure','laterNavigation','explicitRead','peerUndo','keyboardDone','remoteDone'];
+ const kinds=canary?['heldUndo','readerDone']:['heldUndo','refusalArchive','refusalDone','lostReload','readerDone','readerArchive','waitingUndo','railDone','otherTopicArchive','storageFailure','laterNavigation','explicitRead','peerUndo','keyboardDone','remoteDone','noticeRecovery'];
  if(process.env.AIM_1000_FLOW)assert.ok(kinds.includes(process.env.AIM_1000_FLOW),'requested flow exists');
  const topic=async()=> (await control({method:'agent_view',actor:facts.actor,name:'topic',args:{topic_id:'t1'}})).topic;
  const journal=page=>page.evaluate(()=>new Promise((resolve,reject)=>{const req=indexedDB.open('theseus-topic-close',1);req.onsuccess=()=>{const db=req.result;const tx=db.transaction('actions');const get=tx.objectStore('actions').getAll();get.onsuccess=()=>resolve(get.result);tx.oncomplete=()=>db.close();tx.onerror=()=>reject(tx.error);};req.onerror=()=>reject(req.error);}));
@@ -57,6 +57,74 @@ export async function topicCloseFlows({browser,control,facts,result,out,engine,c
     await control({method:'topic_state',operation_id:`1000-remote-done-${++serial}`,topic_id:'t1',args:{state:'done',note:'Other device done note'}});
     await page.waitForFunction(()=>document.querySelector('#topic-description')?.textContent.includes('Done Other device done note'));assert.equal(new URL(page.url()).searchParams.get('topic'),'t1','remote state never departs this person');
     await openTopicSettings(selector => press(page.locator(selector)));await press(page.locator('#topic-state-note'));await page.keyboard.press('Meta+A');await page.keyboard.insertText(`Note after remote Done ${label}`);await page.keyboard.press('Enter');await page.waitForFunction(words=>document.querySelector('#topic-description')?.textContent.includes(words),`Note after remote Done ${label}`);assert.equal((await topic()).state_note,`Note after remote Done ${label}`);cell.remoteDonePreservesReading=true;
+   }else if(kind==='noticeRecovery'){
+    const savedNotice = async predicate => {
+     const deadline = Date.now() + 12000;
+     while (Date.now() < deadline) {
+      const value = (await journal(page)).find(row => row.topic.id === 't1');
+      if (value && predicate(value)) return value;
+      await new Promise(resolve => setTimeout(resolve, 40));
+     }
+     assert.fail('The saved notice did not reach the expected state');
+    };
+    const writeLegacyNotice = value => page.evaluate(row => new Promise((resolve, reject) => {
+     const open = indexedDB.open('theseus-topic-close', 1);
+     open.onerror = () => reject(open.error);
+     open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('actions', 'readwrite', { durability: 'strict' });
+      tx.objectStore('actions').put(row);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+     };
+    }), value);
+    const notice = target => target.locator('#topic-close-notice');
+    await press(page.locator('#topic-menu'));
+    await press(page.getByRole('menuitem', { name: 'Topic settings…', exact: true }));
+    await press(page.locator('#topic-state button[data-state="done"]'));
+    await assertOutcome(page);
+    const confirmed = await savedNotice(row => row.phase === 'committed');
+    await writeLegacyNotice({ ...confirmed, error: 'Sign in with a passkey.' });
+    await page.reload();
+    await ready();
+    assert.equal(await notice(page).count(), 0, 'a legacy confirmed notice must not show a stale sign-in error');
+    cell.legacyErrorHidden = true;
+
+    await writeLegacyNotice({ ...confirmed, dismissed: true });
+    await page.reload();
+    await ready();
+    let failUndo = true;
+    await context.route('**/api/command', async route => {
+     const request = route.request().postDataJSON();
+     if (failUndo && request.kind === 'topic.update' && request.target.topic_id === 't1') await route.abort('connectionreset');
+     else await route.continue();
+    });
+    await page.keyboard.press('Meta+z');
+    const undo = await savedNotice(row => row.phase === 'undo_pending' && row.error);
+    assert.equal(undo.dismissed, false);
+    assert.equal(undo.committedAt, confirmed.committedAt);
+    await notice(page).getByText(undo.error, { exact: false }).waitFor();
+    cell.failedUndoVisible = true;
+
+    await control({ method: 'topic_state', operation_id: `1000-notice-undo-conflict-${++serial}`, topic_id: 't1', args: { state: 'active' } });
+    failUndo = false;
+    await press(notice(page).getByRole('button', { name: 'Retry', exact: true }));
+    const failed = await savedNotice(row => row.undo?.receipt?.status === 'rejected');
+    await notice(page).getByText(failed.undo.receipt.error.message, { exact: false }).waitFor();
+    peer = await context.newPage();
+    attach(peer);
+    await peer.goto(`${facts.origin}/?workspace=w1`);
+    await ready(peer);
+    await notice(peer).getByRole('button', { name: 'Dismiss', exact: true }).waitFor();
+    await press(notice(page).getByRole('button', { name: 'Dismiss', exact: true }));
+    const dismissed = await savedNotice(row => row.dismissed === true);
+    assert.deepEqual(dismissed.receipt, confirmed.receipt);
+    assert.deepEqual(dismissed.undo.receipt, failed.undo.receipt);
+    await notice(peer).waitFor({ state: 'detached' });
+    await page.reload();
+    await ready();
+    assert.equal(await notice(page).count(), 0, 'Dismiss stays in effect on reload');
+    cell.dismissedAcrossTabs = true;
    }else if(kind==='storageFailure'){
     await page.evaluate(()=>{window.original1000Transaction=IDBDatabase.prototype.transaction;IDBDatabase.prototype.transaction=function(name,mode,...rest){if(this.name==='theseus-topic-close'&&mode==='readwrite')throw new DOMException('Controlled local keep refusal','QuotaExceededError');return original1000Transaction.call(this,name,mode,...rest);};});
     await act();await page.waitForFunction(()=>document.querySelector('#topic-close-notice')?.textContent?.includes('Controlled local keep refusal'));

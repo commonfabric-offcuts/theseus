@@ -7,6 +7,7 @@ import {EditorSession} from '../web/session.mjs';
 import {EditorRegistry} from '../web/app-session.mjs';
 import {RecoveryJournal} from '../web/journal.mjs';
 import {Reader} from '../web/reader.mjs';
+import {mayEdit} from '../web/message-edit-writing.mjs';
 import * as pending from '../web/pending-sends.mjs';
 import {sendFailureReason} from '../web/send-failure.mjs';
 import {timingCall} from '../web/action-timing.mjs';
@@ -48,6 +49,7 @@ function fixture(t,{kind='message',sourceTopic='t',sourceWhisper=false,sendWhisp
  const explicitParent={id:'override',topic_id:'t',author_id:'explicit-author',body:'Explicit words',whisper:false};
  const messages=new Map([['parent',parent],['override',explicitParent]]),topic={id:'t'};
  const c=vm.createContext({desktopTopicBar:null,timingCall,sendFailureReason,knownTopicName:()=>null,document:d.doc,window:d.doc.defaultView,registry,bootstrap:{actor_kind:'human'},topic,views:{messages:new Map()},messageEntries:new Map(),listAccessEpoch:0,retired:false,topicUnavailable:false,authorityReviewPending:()=>false,roomy:null,anchorDepth:0,
+  mayEdit,editRights:()=>({actor:editor.context.actor,actorKind:'human'}),
   $:id=>({messages:d.host,'new-message-sheet':d.end})[id],feedMessages:()=>messages,displayActor:id=>id,displayRules:()=>[],drawnSubmitted:()=>false,settleWritingPlace(){},sendWindows:new WeakMap(),run:job=>job(),status:e=>errors.push(e),restoredSendViews:new WeakSet(),inline:null,cardReplies:null,cardIn:n=>n,
   stackFeed:{stackFor:id=>['parent','override'].includes(id)?{id:'stack'}:null,keepClosedReplySource:()=>false},stackState:()=>({sections:new Map([['stack',{isConnected:true,querySelector:()=>d.replies}]])}),...pending});
  for(const name of ['pendingSendCard','restorePendingSendPlace','pendingSendTarget','focusPendingSend','keepPendingReplySource','handoffReaderSend','refusalWords','paintSubmittedWriting'])vm.runInContext(actual(name),c,{filename:'actual-app:'+name});

@@ -32,7 +32,7 @@ export function writingState(editor, { active = true, writable = active, note = 
 export function paintSaveTime(status, ms) {
   const host = status.parentElement, doc = status.ownerDocument, old = host.querySelector(':scope > time.save-time');
   if (!Number.isSafeInteger(ms)) { old?.remove(); return; }
-  if (old && old.dataset.ms === String(ms)) return;
+  if (old?.dataset.ms === String(ms)) return;
   const shown = timeNode(ms, doc); shown.className = 'save-time';
   if (old) old.replaceWith(shown); else host.append(shown);
 }
@@ -89,6 +89,7 @@ export function imageChoices(uploads, active = true) {
     const needsAttention = !running && !e.remove_requested && Boolean(e.local_error || e.bytes_state === 'memory-only' ||
       (!e.ready_descriptor && e.origin !== 'retained-ref') || (e.ready_descriptor && state !== 'Ready'));
     return { id: e.selection_id, text: `${name} · ${state}`, file, needsAttention,
+      rememberPictureSize: (width, height) => uploads.rememberPictureSize?.(e, width, height),
       view: JSON.stringify([state, e.version, a?.phase, a?.retry_allowed, running, active]), actions };
   });
 }

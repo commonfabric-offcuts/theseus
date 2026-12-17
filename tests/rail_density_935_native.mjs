@@ -69,14 +69,14 @@ try {
     const compact = await page.evaluate(() => ({
       fine: matchMedia('(pointer:fine)').matches,
       width: document.getElementById('rail').getBoundingClientRect().width,
-      outcomes: [...document.querySelectorAll('.ol-name')].map(el => ({ height: el.getBoundingClientRect().height, title: el.title, whitespace: getComputedStyle(el.querySelector('.ol-title')).whiteSpace })),
-      topics: [...document.querySelectorAll('#outline a[data-topic-id]')].filter(el => el.getClientRects().length).map(el => ({ height: el.getBoundingClientRect().height, title: el.title, whitespace: getComputedStyle(el).whiteSpace })),
+      outcomes: [...document.querySelectorAll('.ol-name')].map(el => ({ height: el.getBoundingClientRect().height, title: el.getAttribute('title'), whitespace: getComputedStyle(el.querySelector('.ol-title')).whiteSpace })),
+      topics: [...document.querySelectorAll('#outline a[data-topic-id]')].filter(el => el.getClientRects().length).map(el => ({ height: el.getBoundingClientRect().height, title: el.getAttribute('title'), whitespace: getComputedStyle(el).whiteSpace })),
       counts: [...document.querySelectorAll('#outline .unread-count')].filter(el => el.getClientRects().length).map(el => el.getBoundingClientRect().right),
     }));
     results.push({ theme, compact });
     assert.equal(compact.fine, true); assert.equal(compact.width, 264);
-    for (const row of compact.outcomes) { assert.equal(row.height, 26); assert.ok(row.title); assert.equal(row.whitespace, 'nowrap'); }
-    for (const row of compact.topics) { assert.equal(row.height, 24); assert.ok(row.title); assert.equal(row.whitespace, 'nowrap'); }
+    for (const row of compact.outcomes) { assert.equal(row.height, 26); assert.equal(row.title, null); assert.equal(row.whitespace, 'nowrap'); }
+    for (const row of compact.topics) { assert.equal(row.height, 24); assert.equal(row.title, null); assert.equal(row.whitespace, 'nowrap'); }
     assert.ok(compact.counts.length >= 2); assert.ok(Math.max(...compact.counts) - Math.min(...compact.counts) < 1, 'counts align at the rail edge');
     for (const density of (compactOnly ? ['Compact'] : ['Compact', 'Roomy'])) {
       await page.getByRole('button', { name: density, exact: true }).click();

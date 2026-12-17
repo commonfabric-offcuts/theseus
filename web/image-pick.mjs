@@ -5,6 +5,7 @@ import { presentImage } from './image-window-links.mjs';
 import { shownTime } from './times.mjs';
 import { keepTop, revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
+import { pngPicture, shownSize } from './card-picture-layout.mjs';
 
 const node = (doc, tag, text, className) => {
   const el = doc.createElement(tag);
@@ -65,8 +66,9 @@ function letGo() {
   }
   if (!pictures.size) { watcher?.disconnect(); watcher = null; }
 }
-function keep(key, blob) {
-  pictures.set(key, { url: URL.createObjectURL(blob), images: new Set() });
+function keep(key, blob, png) {
+  const size = png && !png.exif ? shownSize(png.width, png.height, png.scale) : null;
+  pictures.set(key, { url: URL.createObjectURL(blob), images: new Set(), scale: png?.scale ?? 1, png: Boolean(png), size });
   const doc = globalThis.document;
   if (watcher || typeof globalThis.MutationObserver !== 'function' || !doc) return;
   watcher = new globalThis.MutationObserver(() => letGo());
@@ -82,9 +84,20 @@ export function openThumbnail(image, event) {
   return true;
 }
 
-export function setInlineImageRatio(image) {
+export const pictureSize = image => shownSize(image.naturalWidth, image.naturalHeight, Number(image.dataset.pictureScale) || 1);
+
+function setInlinePictureSize(image, { width, height }) {
+  image.dataset.inlinePictureSize = '';
+  image.style.setProperty('--inline-image-width', width + 'px');
+  image.style.setProperty('--inline-image-ratio', width / height);
+}
+
+export function setInlineImageRatio(image, initialSize) {
+  if (initialSize) setInlinePictureSize(image, initialSize);
   const setRatio = () => {
-    if (image.naturalHeight) image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
+    if (!image.naturalHeight) return;
+    if (image.dataset.inlinePng === '') setInlinePictureSize(image, pictureSize(image));
+    else image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
   };
   if (image.naturalHeight) setRatio();
   else image.addEventListener('load', setRatio, { once: true });
@@ -110,8 +123,7 @@ function inlineCardImage(row, image, name) {
     row.toggleAttribute('data-image-expanded', large);
     actions.hidden = !large;
     image.setAttribute('role', large ? 'link' : 'button');
-    image.title = large ? 'Open in a new tab' : `Expand ${name}`;
-    image.setAttribute('aria-label', large ? `Open ${name} in a new tab` : image.title);
+    image.setAttribute('aria-label', large ? `Open ${name} in a new tab` : `Expand ${name}`);
     image.alt = name;
   };
   const collapse = event => {
@@ -141,11 +153,16 @@ function inlineCardImage(row, image, name) {
   showSize(false);
 }
 
-const show = (image, picture, row, inlineName, alt) => {
-  picture.images.add(image); image.src = picture.url; image.hidden = false;
+const show = (image, picture, row, inlineName, alt, decorative) => {
+  picture.images.add(image);
+  image.dataset.pictureScale = picture.scale;
+  if (picture.png) image.dataset.inlinePng = '';
+  if (picture.size) setInlinePictureSize(image, picture.size);
+  image.src = picture.url; image.hidden = false;
+  if (decorative) return;
   image.tabIndex = 0; image.setAttribute('role', 'link');
   image.alt = alt ?? 'Open image in a new tab';
-  image.title = row.imageWindowSource ? 'Open image' : 'Open image in a new tab';
+  image.setAttribute('aria-description', row.imageWindowSource ? 'Open image' : 'Open image in a new tab');
   if (inlineName) inlineCardImage(row, image, inlineName);
 };
 // A thumbnail in the row, at its start unless place(image) puts it elsewhere:
@@ -157,7 +174,7 @@ const show = (image, picture, row, inlineName, alt) => {
 // later, behind every read that is not (readInTurn). One that brings none
 // leaves its row, so the row's next paint reads the picture again.
 export function paintThumb(row, key, load, place = image => row.prepend(image), {
-  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false, imageSource,
+  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false, imageSource, onUnavailable, decorative = false,
 } = {}) {
   letGo();
   if (imageSource?.source_ref?.kind === 'message') row.imageWindowSource = imageSource;
@@ -170,28 +187,32 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   image?.remove();
   image = node(row.ownerDocument, 'img', undefined, 'image-thumb'); image.alt = ''; image.dataset.key = key; image.hidden = true;
   if (cardControl) image.dataset.cardImageControl = '';
-  image.onclick = event => {
-    if (linkModifiers && !row.imageWindowSource && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
-    openThumbnail(image, event);
-  };
-  image.onauxclick = event => { if (event.button === 1) presentImage(event, image, row.imageWindowSource); };
-  // On macOS the browser can turn a primary Ctrl-click into a contextmenu
-  // event. A secondary press still opens the image's context menu.
-  image.oncontextmenu = event => {
-    if (event.ctrlKey && event.button === 0) presentImage(event, image, row.imageWindowSource);
-  };
-  image.onkeydown = event => {
-    if (event.key === 'Enter') openThumbnail(image, event);
-    else if (cardControl && event.key === ' ') openThumbnail(image, event);
-  };
+  if (!decorative) {
+    image.onclick = event => {
+      if (linkModifiers && !row.imageWindowSource && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
+      openThumbnail(image, event);
+    };
+    image.onauxclick = event => { if (event.button === 1) presentImage(event, image, row.imageWindowSource); };
+    // On macOS the browser can turn a primary Ctrl-click into a contextmenu
+    // event. A secondary press still opens the image's context menu.
+    image.oncontextmenu = event => {
+      if (event.ctrlKey && event.button === 0) presentImage(event, image, row.imageWindowSource);
+    };
+    image.onkeydown = event => {
+      if (event.key === 'Enter') openThumbnail(image, event);
+      else if (cardControl && event.key === ' ') openThumbnail(image, event);
+    };
+  }
   place(image);
-  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt); return; }
+  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt, decorative); return; }
   const shown = image;
-  readInTurn(() => (shown.isConnected ? load() : null), { later }).catch(() => null).then(blob => {
-    if (!blob || !shown.isConnected) { shown.remove(); return; }
+  readInTurn(() => (shown.isConnected ? load() : null), { later }).catch(() => null).then(async blob => {
+    const png = blob ? await pngPicture(blob) : null;
+    if (!shown.isConnected) { shown.remove(); return; }
+    if (!blob) { shown.remove(); onUnavailable?.(); return; }
     letGo();
-    if (!pictures.has(key)) keep(key, blob);
-    placed.add(shown); show(shown, pictures.get(key), row, inlineName, alt);
+    if (!pictures.has(key)) keep(key, blob, png);
+    placed.add(shown); show(shown, pictures.get(key), row, inlineName, alt, decorative);
   });
 }
 

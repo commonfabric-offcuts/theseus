@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 // starts as a Tell, whisper_native.mjs; these choose Tell or Ask.)
 export async function asksChecks({ check, page, until, control, view, facts, replace, shot }) {
   const row = '#topics .nav-item[data-topic-id="t1"]';
-  const mark = p => p.evaluate(`(()=>{const m=document.querySelector(${JSON.stringify(row + ' .topic-state')});return m?{text:m.getAttribute('aria-label') ?? m.textContent,title:m.title,state:m.dataset.state,mine:m.classList.contains('mine')}:null})()`);
+  const mark = p => p.evaluate(`(()=>{const m=document.querySelector(${JSON.stringify(row + ' .topic-state')});return m?{text:m.getAttribute('aria-label') ?? m.textContent,description:m.getAttribute('aria-description'),state:m.dataset.state,mine:m.classList.contains('mine')}:null})()`);
   const choice = p => p.evaluate(`Object.fromEntries([...document.querySelectorAll('#intent-row button[data-intent]')].map(c=>[c.dataset.intent,
     (c.getAttribute('aria-pressed')==='true'?'checked':'')+(c.disabled?'disabled':'')]))`);
   const asks = async () => (await view('topic', { topic_id: 't1' })).topic.asks ?? [];
@@ -31,7 +31,7 @@ export async function asksChecks({ check, page, until, control, view, facts, rep
     const shown = await until(async () => { const m = await mark(p); return m?.state === 'waiting' && m; }, 'row shows the ask');
     assert.equal(shown.mine, true, 'the reader is the one waited on');
     assert.match(shown.text, /^Waiting on you/);
-    assert.match(shown.title, /asked you, since /, 'the row title says how long the ask has waited');
+    assert.match(shown.description, /asked you, since /, 'the row description says how long the ask has waited');
     await shot(p, 'asks-row-waiting');
     assert.deepEqual(p.errors, []);
   });
@@ -89,7 +89,7 @@ export async function asksChecks({ check, page, until, control, view, facts, rep
     assert.deepEqual((await asks()).map(a => [a.actor_id, a.message_id, a.by]), [[facts.agent, id, facts.actor]]);
     const shown = await until(async () => { const m = await mark(p); return m?.state === 'waiting' && m; }, 'row waits on the agent');
     assert.equal(shown.mine, false);
-    assert.match(shown.title, /asked fixture-notebook-agent, since /);
+    assert.match(shown.description, /asked fixture-notebook-agent, since /);
     await shot(p, 'asks-row-waiting-on-agent');
     await control({ method: 'agent_message', operation_id: 'asks-agent-answers', body: 'I do.', topic_id: 't1', addressees: [] });
     assert.deepEqual(await asks(), [], 'the agent wrote in the topic, so its wait cleared');

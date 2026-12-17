@@ -123,7 +123,7 @@ try {
   const railImage = section.locator('img.image-thumb:not([hidden])');
   await railImage.waitFor();
   assert.equal(readsOf('fixture-rail-files-media-0').length, 0);
-  assert.equal(await tile.getAttribute('title'), name);
+  assert.equal(await tile.getAttribute('title'), null);
   assert.equal(await tile.locator('.file-name').textContent(), name.slice(0, -4));
   const style = await tile.evaluate(node => {
     const box = node.getBoundingClientRect();

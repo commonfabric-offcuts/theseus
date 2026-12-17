@@ -7,12 +7,19 @@ const amount = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 // A closing sheet must leave an unconfirmed write recoverable on reopening.
 const attempts = new Map();
 
+const filingKey = ({ instanceId, authority, actorId }, scope) =>
+  JSON.stringify([instanceId, actorId, authority.authority_id, authority.authority_epoch, scope]);
+const notesScope = ({ wikiId, pageId, task }) => [wikiId, pageId, Boolean(task)];
+
+export function pendingNotesFiling(binding, notes) {
+  return attempts.has(filingKey(binding, notesScope(notes)));
+}
+
 export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, current, read, send, changed, doc = document }) {
-  const { instanceId, authority, actorId } = binding;
-  const scope = notes ? [notes.wikiId, notes.pageId] : root;
-  const key = JSON.stringify([instanceId, actorId, authority.authority_id, authority.authority_epoch, scope]);
+  const { instanceId, authority } = binding;
+  const key = filingKey(binding, notes ? notesScope(notes) : root);
   const el = (tag, props) => Object.assign(doc.createElement(tag), props);
-  const caption = notes ? 'Offer records' : 'File to wiki';
+  const caption = notes ? (notes.task ? 'Tasks found in Notes' : 'Offer records') : 'File to wiki';
   const dialog = el('dialog', { className: 'wiki-filing' });
   dialog.setAttribute('aria-label', caption);
   const heading = el('h2', { textContent: caption });
@@ -24,7 +31,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
   const moreWikis = el('button', { type: 'button', textContent: 'More Wikis', hidden: true });
   const list = el('div', { className: 'wiki-filing-facts' });
   const instruction = el('p', { className: 'wiki-filing-instruction', textContent: 'Nothing is filed until you tick it.', hidden: true });
-  const more = el('button', { type: 'button', textContent: 'More facts', hidden: true });
+  const more = el('button', { type: 'button', textContent: notes?.task ? 'More tasks' : 'More facts', hidden: true });
   const record = el('button', { type: 'button', textContent: 'Record 0', hidden: true, disabled: true });
   const ask = el('button', { type: 'button', textContent: 'Ask the keeper to read it', hidden: true, disabled: true });
   const retry = el('button', { type: 'button', textContent: 'Retry', hidden: true });
@@ -48,8 +55,13 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
   const controls = () => {
     const locked = busy || attempts.has(key);
     picker.disabled = moreWikis.disabled = more.disabled = locked;
-    const label = `Record ${selected.size}` +
-      (notes ? '' : newPageSuffix(newPageCount(selected.values())));
+    let label = `Record ${selected.size}` + (notes ? '' : newPageSuffix(newPageCount(selected.values())));
+    if (notes?.task) {
+      const destinations = new Set([...selected.values()].map(fact =>
+        [fact.page_id !== notes.pageId && (fact.page_title ?? fact.new_page?.name), fact.section].filter(Boolean).join(' › ')));
+      const destination = destinations.size === 1 && [...destinations][0];
+      label = 'Add ' + amount(selected.size, 'task') + (destination ? ' to ' + destination : '');
+    }
     if (record.textContent !== label) record.textContent = label;
     record.disabled = locked || selected.size === 0;
     ask.disabled = locked || wikis.get(picker.value)?.can_ask !== true;
@@ -75,6 +87,9 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
     copy.append(el('span', { className: 'wiki-filing-destination', textContent: destination }));
     if (newPage) copy.append(el('span', { className: 'wiki-filing-page-name', textContent: newPage.name }));
     copy.append(el('span', { className: 'wiki-filing-value', textContent: fact.words }));
+    if (fact.answers?.words) {
+      copy.append(el('span', { className: 'wiki-filing-answer', textContent: 'Answers: ' + fact.answers.words }));
+    }
     row.append(checkbox, copy);
     if (notes) {
       const entry = el('div', { className: 'wiki-notes-offer' });
@@ -102,7 +117,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
   async function loadFacts(cursor = null) {
     const wiki_id = wikiId();
     if (!wiki_id) return;
-    const query = notes ? { notes_page_id: notes.pageId, task: false }
+    const query = notes ? { notes_page_id: notes.pageId, task: Boolean(notes.task), ...(notes.task ? { include_labels: true } : {}) }
       : { dossier_id: root };
     const page = await readPage('knowledge_proposed', { wiki_id, ...query, limit: RECORD_LIMIT,
       ...(cursor && { cursor }) });
@@ -111,9 +126,12 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
     const wiki = wikis.get(wiki_id);
     const keeper = wiki?.keeper_name;
     ask.textContent = keeper ? 'Ask ' + keeper + ' to read it' : 'Ask the keeper to read it';
-    const available = notes ? page.count - page.task_count : page.count;
+    const available = notes?.task ? page.task_count : notes ? page.count - page.task_count : page.count;
     if (notes) {
-      status.textContent = available ? `Archivist found ${amount(available, 'new fact')} in these notes.` : 'No records offered from these notes yet.';
+      const notesKeeper = notes.keeperName() || 'The agent';
+      const noun = notes.task ? 'task' : 'new fact';
+      status.textContent = available ? `${notesKeeper} found ${amount(available, noun)} in these notes.`
+        : notes.task ? 'No tasks offered from these notes yet.' : 'No records offered from these notes yet.';
     } else if (page.count) {
       const pageCount = page.page_count + page.new_page_count;
       const destinations = pageCount
@@ -189,6 +207,7 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
   const filed = (request, receipt) => {
     const wikiId = request.target.wiki_id;
     const count = receipt.result.facts.length;
+    const noun = notes?.task ? 'task' : 'fact';
     const undoRequest = command('knowledge.record_undo', { wiki_id: wikiId, operation_id: request.operation_id }, {});
     const undo = async () => {
       if (!current()) return;
@@ -196,15 +215,16 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
       if (!current()) return;
       if (undone?.status === 'committed') {
         changed();
-        showDossierUndo(doc, `Returned ${amount(count, 'fact')} to Proposed`);
+        showDossierUndo(doc, `Returned ${amount(count, noun)} to Proposed`, null, undefined, undefined, { tone: 'done' });
       } else if (undone?.recorded) {
-        showDossierUndo(doc, undone.error?.message || 'Filing could not be undone.');
+        showDossierUndo(doc, undone.error?.message || 'Filing could not be undone.',
+          null, undefined, undefined, { tone: 'trouble' });
       } else {
-        showDossierUndo(doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo');
+        showDossierUndo(doc, 'Undo was not confirmed.', undo, undefined, 'Retry Undo', { tone: 'trouble' });
       }
     };
     changed();
-    showDossierUndo(doc, `Filed ${amount(count, 'fact')} from ${title}`, undo, undefined, 'Undo');
+    showDossierUndo(doc, `${notes?.task ? 'Added' : 'Filed'} ${amount(count, noun)} from ${title}`, undo, undefined, 'Undo');
   };
   async function save() {
     const attempt = attempts.get(key);
@@ -235,7 +255,8 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
       if (filing) filed(request, receipt);
       else {
         changed();
-        showDossierUndo(doc, `Asked ${receipt.result?.keeper_name || 'the keeper'} to read “${title}” · its facts will wait in Proposed`);
+        showDossierUndo(doc, `Asked ${receipt.result?.keeper_name || 'the keeper'} to read “${title}” · its facts will wait in Proposed`,
+          null, undefined, undefined, { tone: 'done' });
       }
       return;
     }
@@ -279,6 +300,9 @@ export function openWikiFiling({ root, title, anchor, doneOnly, notes, binding, 
   const existing = attempts.get(key);
   if (existing?.receipt || existing?.flight) void save();
   else if (existing) offerRetry();
-  else void load(() => notes ? loadFacts() : loadWikis())();
+  else if (notes?.task && notes.direct) {
+    const { fact_id, fact_revision } = notes.direct;
+    submit('knowledge.record_proposed', { wiki_id: wikiId() }, { facts: [{ fact_id, fact_revision }] });
+  } else void load(() => notes ? loadFacts() : loadWikis())();
   return { close, get open() { return dialog.open; } };
 }
