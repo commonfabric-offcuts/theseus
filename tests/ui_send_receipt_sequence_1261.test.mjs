@@ -94,3 +94,51 @@ test('556 a local reply regroups after its page is admitted and before its cards
     assert.deepEqual(f.placement, admit ? ['admit', 'regroup', 'paint'] : ['admit']);
   }
 });
+
+test('1314 a confirmed new dossier can load its root outside the current message window', async () => {
+  const f = fixture(42, { admit: false });
+  f.item.sourceRef = { kind: 'topic', id: 't' };
+  const opens = [];
+  f.context.dossierSends.set(f.item, { openCenter: async id => {
+    opens.push(id);
+    f.context.views.messages.set(id, { id });
+    f.context.messageEntries.set(id, { isConnected: true });
+  } });
+  assert.equal(await f.place(), true);
+  assert.deepEqual(opens, ['m']);
+  assert.deepEqual(f.calls, [], 'the dossier read supersedes the ordinary page lookup');
+  assert.equal(await f.place(), true);
+  assert.deepEqual(opens, ['m'], 'a repeated receipt does not reopen the dossier');
+});
+
+test('1314 opening a new post follows the selection through input, with topic and authority fences', async () => {
+  const capture = app.slice(app.indexOf('function captureCenterPost('), app.indexOf('function captureDossierSend('));
+  const f = fixture(42), ctx = f.context;
+  let serial = 0, options;
+  const view = { enabled: true, open(id, args) { serial++; options = args; return id; } };
+  ctx.stackFeed = { singleDossierWorkflow: { topic: 't', view,
+    sameSelection() { const atSend = serial; return () => atSend === serial; } } };
+  ctx.canReadOpenDossiers = () => !ctx.retired;
+  const prepare = vm.runInContext(capture + '\ncaptureCenterPost', ctx);
+  assert.equal(prepare('another-topic'), undefined);
+  view.enabled = false;
+  assert.equal(prepare('t'), undefined);
+  view.enabled = true;
+  const post = prepare('t');
+  ctx.readingGesture = 1;
+  ctx.topic = { id: 't' };
+  assert.equal(await post('first'), 'first');
+  assert.equal(options.restore, false);
+  assert.equal(options.still(), true, 'the opening can finish after starting its own navigation');
+  ctx.listAccessEpoch++;
+  assert.equal(options.still(), false, 'an access change fences the in-flight read');
+  const switched = prepare('t');
+  serial++;
+  assert.equal(await switched('second'), false);
+  const stale = prepare('t');
+  ctx.registry.generation++;
+  assert.equal(await stale('third'), false);
+  const left = prepare('t');
+  ctx.stackFeed = null;
+  assert.equal(await left('fourth'), false);
+});

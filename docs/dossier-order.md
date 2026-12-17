@@ -95,3 +95,9 @@ sequence of the newest unread member, and the signed-in reader’s saved reply
 indicator for this topic. Those extra fields let the Dock show a pencil
 before the dossier is loaded and let the queue ignore New marks already
 cleared by putting it away.
+
+In this mode, sending a new dossier to the topic on screen opens the
+confirmed post in the center, including when the pencil’s `#` picker names
+that topic. Scrolling or pressing a key while the send completes does not
+cancel the opening. Choosing another dossier or leaving the topic takes
+precedence. A post to a different destination keeps its Open dossier link.
