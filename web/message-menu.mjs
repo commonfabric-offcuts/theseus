@@ -363,7 +363,6 @@ export class MessageMenu {
     // page's size changes, and the bar follows its card. Its ⋯ changes width
     // too ("Link copied"), and the bar keeps to its corner.
     this.sizes = new doc.defaultView.ResizeObserver(() => this.place());
-    this.sizes.observe(doc.body); this.sizes.observe(host); this.sizes.observe(this.buttons.more);
     // A reply stack's head that comes to show only its row loses its bar, and
     // gets it back once its full message shows again, as a message a dossier
     // folds and unfolds does (barless). A lit message
@@ -501,6 +500,13 @@ export class MessageMenu {
   }
   light(entry) {
     if (preparedDossierOf(entry)) entry = null;
+    // With no lit card there is nothing to place. In particular a late wakes
+    // notice can resize the page during WebKit's first rail layout in Agents.
+    if (entry && !this.lit) {
+      this.sizes.observe(this.doc.body);
+      this.sizes.observe(this.host);
+      this.sizes.observe(this.buttons.more);
+    } else if (!entry && this.lit) this.sizes.disconnect();
     if (this.lit && this.lit !== entry) {
       this.lit.classList.remove('lit'); cardIn(this.lit).classList.remove('lit');
       // "Link copied" was said of the message the light leaves.

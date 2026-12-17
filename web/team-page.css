@@ -832,7 +832,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .agent-creation-advanced, .agent-creation-footer { display: grid; gap: .45rem; min-width: 0; }
 .agent-creation-fields { border: 0; margin: 0; padding: 0; gap: .8rem; }
 .agent-creation-form { gap: .8rem; }
-.agent-creation-card [hidden] { display: none; }
+.agent-creation-card [hidden], .agent-creation-footer [hidden] { display: none; }
 .agent-creation-head, .agent-creation-chips {
   display: flex;
   align-items: center;
@@ -944,6 +944,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .agent-creation-advanced .agent-creation-section { margin-block-start: .45rem; }
 .agent-creation-role-row { display: grid; gap: .25rem; }
 .agent-creation-footer { justify-items: start; }
+.team-card[data-creation-setup] > .agent-creation-footer { margin-block: .45rem; }
+.agent-creation-actions:not(:has(button:not([hidden]))) { display: none; }
 .agent-creation-actions { display: flex; flex-wrap: wrap; gap: .45rem; max-inline-size: 100%; }
 .agent-creation-actions .choice-chip { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .agent-creation-footer:has(.agent-creation-skip-outcome:not([hidden])) .agent-creation-state {
@@ -966,7 +968,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .team-card[data-creation-arrival] { outline: 2px solid var(--focus); outline-offset: 2px; }
 .team-card .agent-creation-arrived { margin-block-start: .45rem; font-size: .8rem; }
 @media (any-pointer: coarse) {
-  .agent-creation-card :is(button, input, select, summary, a) {
+  .agent-creation-card :is(button, input, select, summary, a), .agent-creation-footer button {
     min-inline-size: 44px;
     min-block-size: 44px;
   }

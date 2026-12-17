@@ -9,6 +9,7 @@ import { TeamManagement } from './team-management.mjs';
 import { TeamAgentEditor } from './team-agent-editor.mjs';
 import { finishPaint, finishUnpainted } from './action-timing.mjs';
 import { roleChips } from './role-chips.mjs';
+import { agentCreationRecord, confirmedAgent } from './agent-creation-record.mjs';
 
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
@@ -305,6 +306,7 @@ export class TeamPage {
     this.creationFailure = el(doc, 'div');
     this.creationFailure.hidden = true;
     this.grid = el(doc, 'div', 'team-grid');
+    this.createdHere = [];
     if (topicAgents?.topicId || openAgentDay) {
       const repaintOrder = () => queueMicrotask(() => {
         if (this.current() && this.waitOrderPending && !this.holdsGridOrder()) this.paint();
@@ -392,7 +394,7 @@ export class TeamPage {
     if (!this.topicRoster) this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
       focusScope: () => this.allAgents,
-      exclude: id => this.outside && this.arrival?.agent.id === id });
+      exclude: id => this.outside && (this.arrival?.agent.id === id || this.draft?.confirmed?.agent.id === id) });
     host.append(this.sheet);
   }
 
@@ -422,10 +424,10 @@ export class TeamPage {
     this.creationFailure.replaceChildren();
   }
 
-  async openCreation() {
+  async openCreation({ resume = false } = {}) {
     if (!this.createAgent || !this.answer?.can_add_agent || !this.current()) return;
     if (this.draft) {
-      this.draft.reveal();
+      if (!resume) this.draft.reveal();
       return;
     }
     // The first press will focus the card when the module finishes loading.
@@ -451,19 +453,29 @@ export class TeamPage {
     try {
       const { AgentCreation, AgentDraft } = code;
       const creation = new AgentCreation({ ...this.createAgent, read: this.read, workspace: this.workspace,
-        topicId: this.topicRoster ? this.topicAgents.topicId : null });
+        colors: this.agentColors, topicId: this.topicRoster ? this.topicAgents.topicId : null });
+      if (resume && !confirmedAgent(creation.record)) return;
       const draft = this.draft = new AgentDraft({ doc: this.doc, workspace: this.workspace, answer: this.answer,
         outside: creation.record?.form.outside ?? outside, color: this.color, creation, read: this.read,
         current: () => this.current() && this.draft === draft, refresh: this.reload,
+        repaint: () => {
+          if (draft.confirmed && !draft.setupCard) {
+            const kind = draft.confirmed.seat ? 'hosted' : 'mac';
+            if (this.filter.id !== kind) this.filter = filters[0];
+          }
+          this.paint();
+          this.additions?.paintCards();
+        },
         dismiss: () => this.closeCreation(),
         finished: (agent, words, color, onTeam) => {
           this.arrival = { agent, words, color, onTeam };
+          this.createdHere.push(agent.id);
           this.closeCreation();
-          void this.reload();
         },
       });
       creation.current = () => this.current() && this.draft === draft;
       this.paint();
+      if (draft.confirmed) this.additions?.paintCards();
       await draft.open();
     } catch (error) {
       if (current()) {
@@ -474,17 +486,19 @@ export class TeamPage {
   }
 
   closeCreation() {
-    this.draft.card.remove();
+    const finished = Boolean(this.draft.setupCard);
+    const restoreFocus = this.draft.setupCard === this.doc.activeElement;
     this.draft = null;
     this.paint();
     this.additions?.paintCards();
-    const landed = this.host.querySelector('[data-creation-arrival]');
-    (landed ?? this.management.add).focus({ preventScroll: true });
+    if (!finished) this.management.add.focus({ preventScroll: true });
+    else if (restoreFocus) this.host.querySelector('[data-creation-arrival]')?.focus({ preventScroll: true });
   }
 
   paintCreationArrival() {
     if (!this.arrival) return;
-    const { agent, words, color } = this.arrival;
+    const { agent, words } = this.arrival;
+    const color = this.agentColors?.color(agent.id) ?? this.arrival.color;
     const card = [...this.grid.children].find(card => card.dataset.teamActor === agent.id);
     if (!card) return;
     card.dataset.creationArrival = '';
@@ -492,7 +506,7 @@ export class TeamPage {
     const badge = card.querySelector('.agent-creation-arrived') ?? el(this.doc, 'p', 'agent-creation-arrived');
     badge.textContent = words;
     for (const family of AGENT_PALETTE) card.classList.toggle(`agent-${family}`, family === color);
-    if (!badge.isConnected) card.append(badge);
+    if (!badge.isConnected) card.firstElementChild.after(badge);
   }
 
   focusAgent(member, setup = false, sourceName = null) {
@@ -537,6 +551,18 @@ export class TeamPage {
       void this.draft?.observe(answer);
       if (!this.topicAgents) this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
       this.summary.textContent = teamSummary(answer);
+      if (this.createAgent && answer.can_add_agent && !this.checkedCreation) {
+        this.checkedCreation = true;
+        let saved;
+        try {
+          saved = agentCreationRecord(this.createAgent.bootstrap, this.workspace,
+            this.topicRoster ? this.topicAgents.topicId : null, this.createAgent.storage).record;
+        } catch { /* Storage errors must not prevent Team from opening. */ }
+        if (confirmedAgent(saved) && (saved.topicId ?? null) === (this.topicRoster ? this.topicAgents.topicId : null)) {
+          await this.openCreation({ resume: true });
+          if (!this.current()) return false;
+        }
+      }
       if (this.topicRoster) this.paint();
       else {
         this.scope.hidden = false;
@@ -677,7 +703,8 @@ export class TeamPage {
     }
     const retired = selected.id === 'retired';
     const page = this.retiredPage;
-    const rows = teamOrder(teamFilterRows(retired ? page.items : all, selected.id), this.answer?.owner_id);
+    const visible = this.draft && !this.topicRoster ? all.filter(row => !this.draft.pendingMember(row.actor_id)) : all;
+    const rows = teamOrder(teamFilterRows(retired ? page.items : visible, selected.id), this.answer?.owner_id);
     if (this.topicAgents || this.openAgentDay) {
       const waits = new Map(rows.map(row => [row.actor_id, this.waitSummary(row.actor_id)]));
       const rosterRank = row => row.seat_state === 'ended' ? 2 : row.kind === 'person' ? 1 : 0;
@@ -697,8 +724,12 @@ export class TeamPage {
         this.waitOrderPending = rows.some((row, index) => row.actor_id !== desired[index]);
       }
     }
-    const arrived = rows.findIndex(row => row.actor_id === this.arrival?.agent.id);
-    if (arrived > 0) rows.unshift(...rows.splice(arrived, 1));
+    // Keep this visit's arrivals ahead of normal activity sorting, including
+    // when the user creates another agent without leaving Team.
+    for (const id of this.createdHere) {
+      const index = rows.findIndex(row => row.actor_id === id);
+      if (index > 0) rows.unshift(...rows.splice(index, 1));
+    }
     const active = this.doc.activeElement;
     const focused = this.grid.contains(active) ? active.dataset : null;
     const focusedCard = focused && active.closest('.team-agent-card');
@@ -715,13 +746,21 @@ export class TeamPage {
       if (!arrival.outsideCard) {
         const { element, button } = this.additions.card(arrival.agent);
         element.dataset.teamActor = arrival.agent.id;
+        button.before(el(this.doc, 'p', 'agent-card-kind', `Not on ${this.answer.title}’s team`));
         arrival.outsideCard = { element, button };
       }
       const { element, button } = arrival.outsideCard;
       button.hidden = this.answer?.may_add_members !== true;
       cards.unshift(element);
     }
-    if (this.draft) cards.unshift(this.draft.card);
+    if (this.draft) {
+      const id = this.draft.confirmed?.agent.id;
+      if (id) {
+        const index = cards.findIndex(card => card.dataset.teamActor === id);
+        const member = index < 0 ? undefined : cards.splice(index, 1)[0];
+        cards.unshift(this.draft.mountSetup(member));
+      } else cards.unshift(this.draft.card);
+    }
     if (this.cards) arrange(this.grid, cards, focusedCard);
     else this.grid.replaceChildren(...cards);
     this.cards?.observe(this.grid);
@@ -734,6 +773,10 @@ export class TeamPage {
     this.moreRetired.hidden = !retired || page.next === null;
     this.moreRetired.disabled = page.loading;
     if (focused && active !== this.doc.activeElement) {
+      if (this.draft?.footer.contains(active)) {
+        active.focus({ preventScroll: true });
+        return;
+      }
       if (focusedCard === active) {
         const replacement = cards.find(card => card.dataset.teamActor === focused.teamActor);
         if (replacement) {
@@ -751,8 +794,11 @@ export class TeamPage {
   }
 
   paintIdentityColors() {
+    if (this.draft?.current()) this.draft.creation.keepLatestColor();
     for (const dot of this.host.querySelectorAll('[data-team-identity], [data-team-agent]')) {
-      const color = this.color(dot.dataset.teamIdentity ?? dot.dataset.teamAgent, dot.dataset.teamIdentityKind ?? 'agent');
+      const id = dot.dataset.teamIdentity ?? dot.dataset.teamAgent;
+      const color = id === this.draft?.confirmed?.agent.id ? this.draft.setupColor :
+        this.color(id, dot.dataset.teamIdentityKind ?? 'agent');
       for (const name of AGENT_PALETTE) dot.classList.toggle(`agent-${name}`, name === color);
     }
   }
