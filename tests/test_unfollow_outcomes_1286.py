@@ -36,7 +36,7 @@ class UnfollowOutcomesCase(unittest.TestCase):
     def test_default_round_trip_metadata_and_dim_are_independent(self):
         schema = self.sql("SELECT type,name,sql FROM sqlite_schema ORDER BY type,name")
         settings = "SELECT value FROM metadata WHERE key='unfollowed_outcomes:owner'"
-        self.assertEqual(self.read(), {"instance_id": "test-instance", "outcomes": [], "unfollow_revision": 0})
+        self.assertEqual(self.read(), {"stand_ins": {}, "last_stand_in": None, "instance_id": "test-instance", "outcomes": [], "unfollow_revision": 0})
         self.assertEqual(self.committed(self.write(False)),
                          {"workspace_id": "w1", "unfollowed": False, "unfollow_revision": 0, "changed": False})
         self.assertEqual(self.sql(settings), [])
@@ -53,7 +53,7 @@ class UnfollowOutcomesCase(unittest.TestCase):
                          {"workspace_id": "w1", "unfollowed": False, "unfollow_revision": 3, "changed": True})
         self.assertEqual(self.read()["outcomes"], ["w2"])
         self.committed(self.write(False, 3, "w2"))
-        self.assertEqual(self.read(), {"instance_id": "test-instance", "outcomes": [], "unfollow_revision": 4})
+        self.assertEqual(self.read(), {"stand_ins": {}, "last_stand_in": None, "instance_id": "test-instance", "outcomes": [], "unfollow_revision": 4})
         self.assertEqual(self.store.view("owner", "rail_dimming", {"version": 2}),
                          {"instance_id": "test-instance", "value": dim, "dim_revision": 1})
         self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(SCHEMA_VERSION,)])
@@ -72,10 +72,10 @@ class UnfollowOutcomesCase(unittest.TestCase):
             self.assertEqual(error["code"], "REVISION_CONFLICT")
             self.assertEqual(error["current_versions"], {"unfollow_revision": 1})
         for actor in ("reader", "agent-a"):
-            self.assertEqual(self.read(actor), {"instance_id": "test-instance", "outcomes": [], "unfollow_revision": 0})
+            self.assertEqual(self.read(actor), {"stand_ins": {}, "last_stand_in": None, "instance_id": "test-instance", "outcomes": [], "unfollow_revision": 0})
         self.committed(self.write(False, 1))
         self.assertEqual(self.write(True, op="first"), first)
-        self.assertEqual(self.read(), {"instance_id": "test-instance", "outcomes": [], "unfollow_revision": 2})
+        self.assertEqual(self.read(), {"stand_ins": {}, "last_stand_in": None, "instance_id": "test-instance", "outcomes": [], "unfollow_revision": 2})
         self.assertEqual(self.sql("SELECT scope_kind,scope_id,resource_id,version FROM changes "
                                   "WHERE resource_kind='unfollowed_outcomes' ORDER BY seq"),
                          [("actor", "owner", "owner", 1), ("actor", "owner", "owner", 2)])
@@ -92,7 +92,7 @@ class UnfollowOutcomesCase(unittest.TestCase):
         self.assertEqual(self.read("reader")["outcomes"], ["w1", "w2"])
         removed = self.committed(self.command("workspace.member_set", {"actor_id": "reader", "present": False},
                                               {"workspace_id": "w1"}, {"workspace_revision": 1}))
-        self.assertEqual(self.read("reader"), {"instance_id": "test-instance", "outcomes": ["w2"], "unfollow_revision": 2})
+        self.assertEqual(self.read("reader"), {"stand_ins": {}, "last_stand_in": None, "instance_id": "test-instance", "outcomes": ["w2"], "unfollow_revision": 2})
         from aim_next.unfollow import unfollowed_outcomes
         with sqlite3.connect(self.path) as db:
             self.assertEqual(unfollowed_outcomes(db, "reader"), {"w2"})
@@ -102,7 +102,7 @@ class UnfollowOutcomesCase(unittest.TestCase):
         self.assertEqual(self.read("reader")["outcomes"], [])
         self.committed(self.command("workspace.member_set", {"actor_id": "reader", "present": True},
                                     {"workspace_id": "w1"}, {"workspace_revision": removed["version"]}))
-        self.assertEqual(self.read("reader"), {"instance_id": "test-instance", "outcomes": ["w1"], "unfollow_revision": 3})
+        self.assertEqual(self.read("reader"), {"stand_ins": {}, "last_stand_in": None, "instance_id": "test-instance", "outcomes": ["w1"], "unfollow_revision": 3})
         self.assertEqual(self.read()["unfollow_revision"], 0)
 
     def test_strict_shapes_and_no_other_reader_override(self):
@@ -139,4 +139,4 @@ class UnfollowHTTPCase(unittest.TestCase):
                 "args": {"unfollowed": enabled}})
             self.assertTrue(receipt["result"]["changed"])
             self.assertEqual(self.request("/api/view", view), {
-                "instance_id": "isolated-test", "outcomes": ["w-test"] if enabled else [], "unfollow_revision": revision + 1})
+                "stand_ins": {}, "last_stand_in": None, "instance_id": "isolated-test", "outcomes": ["w-test"] if enabled else [], "unfollow_revision": revision + 1})

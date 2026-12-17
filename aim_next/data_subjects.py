@@ -427,6 +427,7 @@ _ANSWER_ROWS = """,
         CROSS JOIN topics t ON t.id=place.topic_id AND NOT t.archived
         CROSS JOIN workspaces w ON w.id=t.workspace_id
         WHERE place.label IS NOT NULL
+          AND t.workspace_id NOT IN (SELECT value FROM json_each(:quiet))
           AND (q.intent='ask' OR discussion_question(""" + message_edit.words("q", plain=True) + """))
           AND (w.owner_id=:actor OR t.creator_id=:actor OR EXISTS (
                     SELECT 1 FROM workspace_members member WHERE member.workspace_id=w.id AND member.actor_id=:actor)
@@ -479,8 +480,8 @@ def answer_dismissals(args):
 
 
 def discussion_answers(db, actor, *, workspace=None, excluded_workspace=None, topic=None,
-                       dismissed=None, before=None, window=False):
-    params = dict(actor=actor, held_after=_held_after(), workspace=workspace, excluded_workspace=excluded_workspace,
+                       dismissed=None, before=None, window=False, quiet=()):
+    params = dict(actor=actor, quiet=json.dumps(sorted(quiet)), held_after=_held_after(), workspace=workspace, excluded_workspace=excluded_workspace,
                   topic=topic, dismissed=json.dumps(dismissed or {}), before=before, limit=21)
     # Most readers have no pending discussion replies.
     if not db.execute("SELECT 1 FROM delivery_groups INDEXED BY eligible_groups"

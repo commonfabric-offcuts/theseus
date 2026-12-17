@@ -53,6 +53,37 @@ Only a changed choice advances the list revision and emits an actor-scoped
 `unfollowed_outcomes` change with the reader's ID and the new revision.
 Other devices for that reader can then refresh the view.
 
+The preference view also returns `stand_ins`, a map from readable unfollowed
+outcome IDs to chosen agent IDs, and `last_stand_in` (initially null). Use
+`unfollow_preview` with `{workspace_id}` to read `instance_id`, `workspace_id`,
+`unfollow_revision`, `stand_in`, `last_stand_in`, `coordinator_id`, `agents`
+(enabled team agents with `id` and `name`) and `waiting_count`. Missing choices
+are null. The last choice survives Follow.
+
+With `unfollowed: true`, pass an optional `stand_in` agent ID to choose or
+change who gets questions. Omitting it preserves the current choice. The
+preview and handover use the same open public Asks waiting on this reader.
+The write checks again in its transaction. A new choice delivers each Ask
+once, reusing a pending delivery when the agent already has one. With more
+than 500 waiting questions the command returns `TOO_MANY_QUESTIONS` and
+changes nothing. Following removes just that outcome’s choice.
+
+After normal dossier routing, a public message naming the reader also goes
+to the chosen agent, falling back to the coordinator. Either must be an
+enabled agent on the outcome team other than the author. Whispers stay
+private. The original addressees still decide when the question is answered.
+
+Unfollow suppresses global attention, For you and Signal for that outcome.
+An open Ask stays visible to the reader until a currently eligible agent
+has a delivery of that question. An acknowledged delivery counts, but a
+canceled group or a copy dropped by a dossier move does not. If a stand-in
+leaves before reading an Ask and the coordinator never received it, the
+reader sees it again. New messages still go to the eligible coordinator.
+Each unfollowed row in `workspaces` and `workspace_counts` includes
+`uncovered_waiting`, the count of actionable dossiers with such questions.
+The rail uses it only for the waiting total. Direct reads retain
+the usual marks and waits. Follow restores the global counts immediately.
+
 ## The topic page
 
 - **The light.** The message under the pointer lights, as a passage lights in

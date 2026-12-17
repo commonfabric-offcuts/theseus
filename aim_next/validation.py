@@ -434,7 +434,7 @@ VIEWS = {
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
-    "unfollowed_outcomes": set(),
+    "unfollowed_outcomes": set(), "unfollow_preview": {"workspace_id"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
     "hosted_seat_refresh": {"workspace_id", "actor_ids"},
     "hosted_seats": {"workspace_id", "cursor", "limit"},
