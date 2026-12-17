@@ -164,12 +164,13 @@ export class EditorRegistry {
     try { return await loading; }
     finally { if (this.cardOpenings.get(id) === loading) this.cardOpenings.delete(id); }
   }
-  async hideCard(p, { current = () => true } = {}) {
+  async hideCard(p, { current = () => true, finish = null } = {}) {
     if (!p || this.cards.get(p.source.source_ref.id) !== p || this.disposed || p.closing || !current()) return false;
     p.closing = true; this.activity();
     try {
       await this.keepLocal(p);
       if (this.disposed || !current()) return false;
+      if (finish) return finish();
       p.hidden = true; return true;
     } catch (error) { throw this.closeRefusal(error); }
     finally { p.closing = false; this.activity(); }

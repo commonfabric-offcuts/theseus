@@ -35,7 +35,8 @@ export class RailMenuCommands {
   }
   async send(handles, envelope, timing = null) {
     const key = JSON.stringify([handles.bootstrap.instance_id, handles.bootstrap.actor, handles.bootstrap.authority,
-      envelope.kind, envelope.target, envelope.args, ...(envelope.kind === 'stack.tag' ? [envelope.expected.tag_revision] : [])]);
+      envelope.kind, envelope.target, envelope.args, ...(envelope.kind === 'stack.tag' ? [envelope.expected.tag_revision] : []),
+      ...(envelope.kind === 'outcome.unfollow_set' ? [envelope.expected.unfollow_revision] : [])]);
     if (this.flights.has(key)) return this.flights.get(key);
     const request = this.pending.get(key) ?? envelope; this.pending.set(key, request);
     const task = (async () => {

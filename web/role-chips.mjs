@@ -23,7 +23,7 @@ export function roleChips(doc, roles) {
     const chip = doc.createElement('span');
     chip.className = `agent-role-chip agent-${ROLE_COLORS[role]}`;
     chip.textContent = ROLE_LABELS[role];
-    if (Object.hasOwn(ROLE_DETAILS, role)) chip.title = ROLE_DETAILS[role];
+    if (Object.hasOwn(ROLE_DETAILS, role)) chip.setAttribute('aria-description', ROLE_DETAILS[role]);
     if (chips.childNodes.length) chips.append(' ');
     chips.append(chip);
   }

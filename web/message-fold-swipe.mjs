@@ -17,11 +17,15 @@ function sideways(target, surface) {
 // it on the document while leaving scrolling on other surfaces to the browser.
 const bursts = new WeakMap();
 const watching = new WeakSet();
+export function continuingWheelSwipe(doc, event) {
+  const burst = bursts.get(doc);
+  return Boolean(burst?.done && event.timeStamp - burst.last < GAP && !event.ctrlKey && !event.metaKey);
+}
 function observeConsumedWheel(event) {
   const doc = event.currentTarget, burst = bursts.get(doc);
   if (!burst?.done) return;
   if (event.timeStamp - burst.last >= GAP) bursts.delete(doc);
-  else if (!event.ctrlKey && !event.metaKey) burst.last = Math.max(burst.last, event.timeStamp);
+  else if (!event.ctrlKey && (burst.allowMeta || !event.metaKey)) burst.last = Math.max(burst.last, event.timeStamp);
 }
 
 function endDrag(state, accepted = false) {
@@ -107,7 +111,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, {
     if (burst) endDrag(burst);
     const act = release && !accepts(x) ? null : prepare(event.target, x);
     if (release && !act) { bursts.delete(doc); return; }
-    burst = { surface, x: 0, y: prevY, act, drag: act?.drag, accepts: act?.accepts ?? accepts, done: false, release, trailing: 0 };
+    burst = { surface, x: 0, y: prevY, act, drag: act?.drag, accepts: act?.accepts ?? accepts, done: false, release, allowMeta, trailing: 0 };
     bursts.set(doc, burst);
   }
   burst.last = event.timeStamp;
@@ -116,7 +120,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, {
   if (release && !draws(burst.x)) burst.x = 0;
   burst.y += y;
   if (!burst.act) return;
-  if (allowMeta) burst.drag?.modifier?.(event.metaKey);
+  if (allowMeta) burst.drag?.modifier?.(event.metaKey, event.shiftKey);
   const across = draws(burst.x) && Math.abs(burst.x) > Math.abs(burst.y);
   const ready = across && Math.abs(burst.x) >= (burst.act.threshold ?? ACROSS);
   burst.ready = ready;
@@ -197,6 +201,7 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     if ((suppressShortClick || finger.act.horizontal) && Math.abs(across) > Math.max(8, down)) finger.slid = true;
     if (!finger.drag || finger.previewStopped) return;
     const moving = accepts(across) && (!finger.act.horizontal || across > 0) && Math.abs(across) > down;
+    finger.drag.modifier?.(event.metaKey, event.shiftKey);
     finger.drag.move(moving ? across : 0, moving && Math.abs(across) >= ACROSS && (finger.act.accepts?.(across) ?? true));
   }, { passive: true });
   surface.addEventListener('touchcancel', cancel, { passive: true });
@@ -207,7 +212,10 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     const across = sidewaysMotion(began, touch);
     const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS &&
       (began.act.accepts?.(across) ?? true) && (!began.act.horizontal || (!began.previewStopped && across > 0 && event.touches?.length === 0));
-    if (accepted && began.act.horizontal) began.drag?.move(across, true);
+    if (accepted && began.act.horizontal) {
+      began.drag?.modifier?.(event.metaKey, event.shiftKey);
+      began.drag?.move(across, true);
+    }
     if (!accepted || !began.act.horizontal) endDrag(began, accepted);
     if ((suppressShortClick || began.act.horizontal) && (began.slid ||
         began.act.horizontal && began.previewStopped && began.direction === 'down' ||

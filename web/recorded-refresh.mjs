@@ -16,7 +16,7 @@ export function recordedInvalidation(windows) {
       if (['workspace', 'participation'].includes(kind)) return all();
       if (['actors', 'draft', 'submission', 'note', 'edit_session', 'yours', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'reaction', 'edit', 'message_design'].includes(kind)) continue;
       if (kind === 'memory_read') add('read', 'shown');
-      else if (kind === 'memory_star' || kind === 'outcome_order' || kind === 'outcome_color') continue; // Shell owns these projections.
+      else if (['memory_star', 'outcome_order', 'outcome_color', 'unfollowed_outcomes'].includes(kind)) continue; // Shell owns these projections.
       else if (kind === 'topic_order') add('topics');
       else if (kind === 'mark') add('marks', 'unread', 'tagRows', 'read', 'topics', 'conversation');
       else if (kind === 'delivery') add('marks', 'unread', 'tagRows', 'read', 'topics', 'conversation', 'wakes');

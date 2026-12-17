@@ -87,7 +87,7 @@ export class MovedDossiers {
         item.link.dataset.rootId = pointer.root_id;
         item.link.href = this.href(pointer.topic_id, pointer.root_id);
         const name = pointer.name || 'Unnamed dossier';
-        item.name.textContent = name; item.link.title = name;
+        item.name.textContent = name;
         const by = typeof pointer.actor_id === 'string' ? this.actorName(pointer.actor_id) : 'Mover unavailable';
         item.metadata.replaceChildren(element(this.doc, 'span', '', by));
         if (Number.isSafeInteger(pointer.at_ms) && pointer.at_ms >= 0) item.metadata.append(' · ', timeNode(pointer.at_ms, this.doc));

@@ -794,6 +794,7 @@ function dossierUndoFixture() {
   let folded = false;
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     undos: [], list: { ownerDocument: {} },
+    hold: paint => paint(),
     actsOf: () => ({ folded }), entryFor: () => null, arrange() {}, focusOn() {}, say() {},
     act: (kind, item, args) => { folded = args.folded; actions.push({ kind, target: item.id, ...args }); },
   });
