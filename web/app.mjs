@@ -2499,10 +2499,10 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   const landing = saved.dossierLanding;
   const section = landing && landing === savedDossierHold && landing.serial === landingSerial && dossierSection(landing.root);
   const afterAct = acted && actedListCard(acted.mark);
-  const foldRoom = afterAct && roomy?.folding === afterAct.mark;
-  // Keep a saved dossier's room and the current fold's room through automatic
-  // paints. Animated content can temporarily extend the scroll range.
-  if (!section && !foldRoom && roomy) { roomy(); roomy = null; }
+  // A wheel gesture ends the fold's anchor before the first scroll event.
+  // Keep unconsumed top room through passive paints on either side of it.
+  const keepRoom = afterAct ? roomy?.folding === afterAct.mark : roomy?.keepTop;
+  if (!section && !keepRoom && roomy) { roomy(); roomy = null; }
   const landed = control && last ? loadedAfter(list, present, last) : null;
   if (landed && !section) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
   if (acted && !afterAct && listActAnchor === acted.mark) listActAnchor = null;
@@ -2514,10 +2514,9 @@ function restoreListAnchor(saved, { painted = false } = {}) {
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
     const top = section ? landing.offset : interaction?.top ?? (line ? line.top : tops.get(anchor));
     const atNaturalLimit = afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
-    const previousRoom = roomy;
     const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction),
-      Boolean(section || interaction || foldRoom), { naturalLimit: atNaturalLimit });
-    if (roomy && roomy !== previousRoom && afterAct?.mark.folding) roomy.folding = afterAct.mark;
+      Boolean(section || interaction || keepRoom),
+      { naturalLimit: atNaturalLimit, folding: afterAct?.mark.folding ? afterAct.mark : null });
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
       // A whole-pixel scroll port can truncate fractional deltas. Round to
@@ -2606,7 +2605,16 @@ function clearScrolledRoom() {
     roomy.scrollY = window.scrollY;
     return;
   }
-  roomy(); roomy = null;
+  // Give back top room and the matching scroll offset together. Restoring
+  // the styles may already have clamped the page to its new end.
+  const y = window.scrollY, scroll = { y };
+  roomy = roomy(scroll) ?? null;
+  if (scroll.y !== y) {
+    const target = Number.isInteger(y) ? Math.round(scroll.y) : scroll.y;
+    const delta = target - window.scrollY;
+    if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+  }
+  if (roomy) roomy.scrollY = window.scrollY;
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
@@ -3651,7 +3659,7 @@ function watchListAnchor() {
 // list's end for a hold below it. The
 // next hold gives that room back, and keeps only what it needs.
 function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false,
-  { naturalLimit = false } = {}) {
+  { naturalLimit = false, folding = null } = {}) {
   const moved = position() - top;
   if (naturalLimit) return moved;
   let previous = retainRoom ? roomy : null;
@@ -3672,14 +3680,37 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       set(probe);
       set(probe + wantedEnd - (document.documentElement.scrollHeight - innerHeight));
     }
-    const installed = room.style.getPropertyValue(side), installedPriority = room.style.getPropertyPriority(side);
-    const release = () => {
+    // The added space includes any uncollapsed margin, but excludes padding
+    // already owned by an earlier hold. Measure while the card is still here.
+    let added = side === 'padding-top' ? position() - top - moved : 0;
+    let installed = room.style.getPropertyValue(side);
+    const installedPriority = room.style.getPropertyPriority(side);
+    const release = scroll => {
       if (roomy !== release || room.style.getPropertyValue(side) !== installed ||
           room.style.getPropertyPriority(side) !== installedPriority) return;
+      if (scroll && added > 0) {
+        if (scroll.y < added - .5) {
+          // Only shed what the reader has scrolled past. Keep the margin
+          // uncollapsed until there is room to give it back as well.
+          const padding = parseFloat(installed);
+          const consumed = Math.min(scroll.y, padding - 1);
+          if (consumed > 0) {
+            set(padding - consumed);
+            installed = room.style.getPropertyValue(side);
+            added -= consumed;
+            scroll.y -= consumed;
+          }
+          release.keepTop = true;
+          return release;
+        }
+        scroll.y = Math.max(0, scroll.y - added);
+      }
       if (before) room.style.setProperty(side, before, priority);
       else room.style.removeProperty(side);
-      if (retained) { roomy = retained; retained(); }
+      if (retained) { roomy = retained; return retained(scroll); }
     };
+    release.folding = folding;
+    release.keepTop = retained?.keepTop || Boolean(folding && added > 0);
     release.scrollY = window.scrollY;
     release.field = typingField(hold) ? hold : null;
     roomy = previous = release;
@@ -3704,7 +3735,8 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
   const home = $('new-message-sheet'), resting = home.parentElement === list && !home.open && home.contains(hold);
   if (!(short > 0) || !resting && !list.contains(hold) && !(list.compareDocumentPosition(hold) & Node.DOCUMENT_POSITION_FOLLOWING)) return moved;
   const [room, side] = resting ? [home, '--hold-room'] : [list, list.contains(hold) ? 'padding-top' : 'padding-bottom'];
-  keep(room, side, short);
+  const existing = previous && side === 'padding-top' ? parseFloat(getComputedStyle(list).getPropertyValue(side)) || 0 : 0;
+  keep(room, side, existing + short);
   return position() - top;
 }
 function inView(node) { const box = node.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }
