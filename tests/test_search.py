@@ -101,6 +101,33 @@ class SearchCase(ReaderCase):
             self.assertEqual(matches('e\u0301'), ['accent'])
             self.assertEqual(matches('pread'), ['inside'])
 
+    def test_pencil_short_prefix_only_ranks_recent_titles_when_the_top_page_is_settled(self):
+        from aim_next.invite import name_key
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topics(id, workspace_id, title, creator_id, version, activity_ms, state) "
+                           "VALUES (?, 'w1', ?, 'owner', 1, ?, 'active')",
+                           ((f"recent-{i:04}", f"Review notes {i}", i) for i in range(2000)))
+            db.execute("UPDATE topics SET title='Earlier Review', state='done' WHERE id='recent-0000'")
+
+        def matches(words, **extra):
+            answer = self.store.view('owner', 'search', {'query': words, 'post_destinations': True, **extra})
+            self.assertFalse(answer['partial'])
+            return [row['topicId'] for row in answer['destinations']]
+
+        for words in ('r', 're'):
+            with patch('aim_next.search.name_key', wraps=name_key) as normalize:
+                self.assertEqual(matches(words, current_topic_id='recent-0000', limit=3),
+                                 ['recent-0000', 'recent-1999', 'recent-1998'])
+                self.assertLess(normalize.call_count, 500, 'A full page of top-ranked matches can stop early')
+
+        # A full page containing lower-ranked matches cannot stop early. The
+        # older word starts still beat recent substrings and done topics.
+        self.sql("UPDATE topics SET title='Spreadsheet' WHERE id LIKE 'recent-%' AND activity_ms>10")
+        self.assertEqual(matches('re', limit=3), ['recent-0010', 'recent-0009', 'recent-0008'])
+        self.sql("UPDATE topics SET title='École' WHERE id='recent-0001'")
+        self.assertEqual(matches('e\u0301', limit=1), ['recent-0001'])
+        self.assertEqual(matches('absent'), [])
+
     def test_pencil_destination_eligibility_for_topics_and_conversations(self):
         def matches(actor='owner'):
             result = self.store.view(actor, 'search', {'query': 't', 'post_destinations': True})

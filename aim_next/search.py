@@ -50,7 +50,7 @@ RESULT_COLUMNS = """
 # Search titles only. Looking through the message index first can exhaust the
 # general search budget on the first letter. Build follows Pipeline._build_topics:
 # only agent-created topics with a piece in an enabled pipeline are Build topics.
-POST_DESTINATIONS = f'''
+_DESTINATION_QUERY = f'''
 WITH builds AS (
     SELECT p.topic_id FROM pipeline_pieces p JOIN pipelines l ON l.workspace_id=p.workspace_id
     WHERE l.enabled=1
@@ -58,18 +58,25 @@ WITH builds AS (
 SELECT CASE t.kind WHEN 'topic' THEN 'topic' ELSE 'outcome' END AS kind,
        t.id AS topic_id, w.id AS workspace_id, w.title AS outcome,
        CASE t.kind WHEN 'topic' THEN t.title ELSE 'Conversation' END AS topic,
-       destination_match(CASE t.kind WHEN 'topic' THEN t.title ELSE w.title END) AS title_rank
-FROM workspaces w CROSS JOIN topics t ON t.workspace_id=w.id
+       destination_match(CASE t.kind WHEN 'topic' THEN t.title ELSE w.title END) AS title_rank,
+       t.state='done' AS is_done,
+       CASE WHEN t.creator_id IN (SELECT id FROM actors WHERE kind='agent') THEN t.id IN builds ELSE 0 END AS is_build
+FROM {{source}}
 WHERE t.archived=0 AND t.replaced_by IS NULL AND title_rank>0 AND {READABLE}
   AND (t.kind='topic' OR (t.kind='conversation' AND w.coordinator_id IS NOT NULL
       AND (w.owner_id=:actor OR EXISTS (
           SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))))
   AND NOT ({ENDED}) AND NOT EXISTS (SELECT 1 FROM outcome_reached r WHERE r.workspace_id=w.id)
-ORDER BY (t.id=:current_topic_id) DESC, t.state='done',
-         CASE WHEN t.creator_id IN (SELECT id FROM actors WHERE kind='agent') THEN t.id IN builds ELSE 0 END,
-         title_rank DESC, t.activity_ms DESC, t.id
+ORDER BY (t.id=:current_topic_id) DESC, is_done, is_build, title_rank DESC, t.activity_ms DESC, t.id
 LIMIT :limit
 '''
+POST_DESTINATIONS = _DESTINATION_QUERY.format(source='workspaces w CROSS JOIN topics t ON t.workspace_id=w.id')
+# Include the current topic even if it is old. The other candidates use the
+# exact same final tie-breakers as the complete listing.
+RECENT_DESTINATIONS = _DESTINATION_QUERY.format(source='''
+    (SELECT rowid FROM topics WHERE archived=0 AND replaced_by IS NULL
+     ORDER BY (id=:current_topic_id) DESC, activity_ms DESC, id LIMIT 192) recent
+    CROSS JOIN topics t ON t.rowid=recent.rowid JOIN workspaces w ON w.id=t.workspace_id''')
 LATEST_EDIT = """
 LEFT JOIN message_revisions edited ON edited.message_id=m.id AND edited.revision=(
     SELECT r.revision FROM message_revisions r WHERE r.message_id=m.id ORDER BY r.revision DESC LIMIT 1)
@@ -822,7 +829,13 @@ class Search:
             return 2
 
         db.create_function('destination_match', 1, rank, deterministic=True)
-        rows = db.execute(POST_DESTINATIONS, {'current_topic_id': topic_id, 'actor': actor, 'limit': limit})
+        params = {'current_topic_id': topic_id, 'actor': actor, 'limit': limit}
+        # A common short prefix often fills the page with active, non-Build
+        # word starts. Only then is it impossible for an older title to win.
+        # Otherwise rank the complete set, including sparse and mid-word hits.
+        rows = db.execute(RECENT_DESTINATIONS, params).fetchall() if len(needle) <= 2 else []
+        if len(rows) < limit or rows[-1]['is_done'] or rows[-1]['is_build'] or rows[-1]['title_rank'] != 2:
+            rows = db.execute(POST_DESTINATIONS, params)
         return {'instance_id': self.instance_id, 'partial': False, 'destinations': [
             {'kind': row['kind'], 'topicId': row['topic_id'], 'workspaceId': row['workspace_id'],
              'outcome': _label(row['outcome']), 'topic': _label(row['topic'])}
