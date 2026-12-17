@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, engine = 'chromium', filter = ''] = process.argv.slice(2);
+const [output, engine = 'chromium', filter = '', check = ''] = process.argv.slice(2);
 const { [engine]: launcher } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const width = engine === 'webkit' ? 390 : 1280;
 await mkdir(output, { recursive: true });
@@ -120,8 +120,8 @@ try {
       const firstRow = rows.filter({ hasText: question });
       const previewRow = rows.filter({ hasText: previewText });
       const choice = firstRow.getByRole('button', { name: /Ridge path.*default/ });
-      assert.deepEqual(await firstRow.locator('button.ask-choice-chip').allTextContents(),
-        ['Ridge path\u00a0· default', 'River path', 'Other…']);
+      assert.deepEqual(await firstRow.locator('button[data-option], button.ask-choice-other').allTextContents(),
+        ['River path', 'Ridge path\u00a0· default', 'Other…']);
       assert.equal(await firstRow.getByRole('button', { name: 'Close as stale', exact: true }).count(), 1);
       assert.equal(await previewRow.getByRole('link', { name: 'Reply instead' }).count(), 1);
       assert.equal(await previewRow.getByRole('link', { name: previewText }).getAttribute('href'), 'https://example.test/workshop');
@@ -138,19 +138,35 @@ try {
         assert.ok(geometry.gap >= -1 && geometry.gap < 8 && geometry.baseline < 6 && geometry.height >= 44,
           JSON.stringify(geometry));
       }
-      if (width === 1280) {
-        await choice.focus();
-        await page.keyboard.press('ArrowRight');
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'River path');
-        await page.keyboard.press('ArrowRight');
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Other…');
-      }
-      await choice.blur();
+      const firstChoice = firstRow.getByRole('button', { name: 'River path', exact: true });
+      await firstChoice.focus();
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await choice.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowRight');
+      const otherChoice = firstRow.getByRole('button', { name: 'Other…', exact: true });
+      assert.equal(await otherChoice.evaluate(button => document.activeElement === button), true);
+      const stillNeeded = firstRow.getByRole('button', { name: /^(Ask if still needed|Still needed\?)$/u });
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await stillNeeded.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await firstChoice.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(await stillNeeded.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(await otherChoice.evaluate(button => document.activeElement === button), true);
+      await otherChoice.blur();
       await cover.screenshot({ path: join(output, id + '-waits.png') });
       if (width === 390) {
         await rows.filter({ hasText: written }).scrollIntoViewIfNeeded();
         await cover.screenshot({ path: join(output, id + '-waits-bottom.png') });
         await firstRow.scrollIntoViewIfNeeded();
+      }
+
+      if (check === 'choice-order') {
+        assert.deepEqual(pageErrors, []);
+        report.push({ id, choiceOrder: true, keyboardOrder: true });
+        await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));
+        continue;
       }
 
       // Hold browser reads while allowing Core to record the command. A
