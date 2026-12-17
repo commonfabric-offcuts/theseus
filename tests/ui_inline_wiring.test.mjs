@@ -244,6 +244,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
   const api = { bootstrap: async () => bootstrap, view: async (name, args) => {
     calls.push({ name, args });
+    if (name === 'unfollowed_outcomes') return { instance_id: 'fixture', outcomes: [], stand_ins: {}, unfollow_revision: 0 };
     if (name === 'topic') return { instance_id: 'fixture', topic, participants: [],
       summary: { topic_id: topic.id, latest_message_id: [...views.messages.values()].at(-1)?.id ?? null } };
     if (name === 'topic_dossiers') return { instance_id: 'fixture', topic_id: args.topic_id, items: [],
@@ -3236,6 +3237,7 @@ const lightAndLine = async (waits, listed) => {
     : { light: 'quiet', label: 'Quiet', short: { kind: 'since', ms: 1 }, unreadable: false };
   f.api.view = async (name, args) => {
     f.calls.push({ name, args });
+    if (name === 'unfollowed_outcomes') return { instance_id: 'fixture', outcomes: [], stand_ins: {}, unfollow_revision: 0 };
     if (name === 'attention') return { instance_id: 'fixture', unread: 0, addressed: 0, latest_addressed: [], waiting_on_me: 0, latest_waiting: [],
       waiting_outcomes: { count: state.waits.length, here: state.waits.includes(args?.workspace_id) } };
     if (name === 'workspaces') {
@@ -5159,7 +5161,7 @@ test('a covered dossier keeps its first sheet above every message through an edi
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
     assert.deepEqual(tools.children.map(button => button.dataset.tool ?? button.getAttribute('aria-label')),
-      ['reply', 'dossier-reply', 'Pop out dossier', 'menu', 'keep']);
+      ['reply', 'archive', 'menu', 'keep']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };

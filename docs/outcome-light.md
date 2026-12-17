@@ -144,10 +144,9 @@ It does not answer it. A wait said on a topic opens the topic. If nothing waits
 any more, the outline says so and reads itself again. The facts and the Asked
 line behind the light link to the exact message as well.
 
-A click or tap on an outcome name toggles its topics and opens its
-Conversation; this explicit choice survives that navigation (item 320). Return
-on the name opens the Conversation with its topics, as before; ⌘← folds them. The focus goes where any press in the outline
-puts it, on the heading of the page reached or stayed on.
+Click, tap or press Return on an outcome name to open its page and unfold
+its topics. On that page the same action folds or unfolds the topics and
+keeps the page open. The chevron toggles the topics in place on any page.
 Waiting on you is a separate keyboard-reachable control, not a nested link.
 
 ### Every waiting question (372)

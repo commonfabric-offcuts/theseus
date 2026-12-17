@@ -63,7 +63,7 @@ try {
           await card.and(tab.locator('.lit')).waitFor();
         }
         await tools.getByRole('button', { name: 'More for this dossier' }).tap();
-        await tab.getByRole('menuitem', { name: 'Reply to the latest message', exact: true }).tap();
+        await tab.getByRole('menuitem', { name: 'Reply', exact: true }).tap();
       }
     };
     const root = page.locator(`[id="reply-${id}-composer"]`);

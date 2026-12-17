@@ -13,7 +13,7 @@ const results = [];
 await mkdir(output, { recursive: true });
 
 async function showRail(page, phone) {
-  await page.locator('body[data-ready=true]').waitFor();
+  await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
   if (phone && await page.locator('#rail-open').getAttribute('aria-expanded') === 'false') await page.locator('#rail-open').tap();
 }
 
@@ -87,7 +87,7 @@ try {
       await balloon.and(page.locator('[aria-label$=", 2 waiting on you"]')).waitFor();
       assert.equal(await badge.textContent(), '2');
       assert.equal(await balloon.getAttribute('aria-label'), `${facts.title}, its page, 2 waiting on you`);
-      assert.equal(facts.title.length, 100);
+      assert.equal(facts.title.length, 300);
       summary.geometry = await row.evaluate(balloonGeometry);
       assert.ok(summary.geometry.afterName && summary.geometry.sameRow && summary.geometry.inside && summary.geometry.truncated,
         JSON.stringify(summary.geometry));
@@ -111,14 +111,76 @@ try {
       assert.equal(await balloon.evaluate(el => document.activeElement === el), true);
       await page.keyboard.press('ArrowLeft');
       assert.equal(await name.evaluate(el => document.activeElement === el), true);
-      await page.keyboard.press('Enter');
-      await wide.and(page.locator('[data-open]')).waitFor();
-      if (phone) assert.equal(await creation.filter({ visible: true }).count(), 2);
-      assert.equal(page.url(), topicUrl);
-      await name.focus();
-      await page.keyboard.press('Enter');
-      await wide.and(page.locator(':not([data-open])')).waitFor();
-      assert.equal(page.url(), topicUrl);
+      const disclosure = row.locator('.ol-disclosure');
+      const toggleState = async expanded => {
+        await disclosure.and(page.locator(`[aria-expanded="${expanded}"]`)).waitFor();
+        assert.equal(await wide.evaluate(el => el.hasAttribute('data-open')), expanded);
+        if (phone) {
+          assert.equal(await page.locator('#rail-open').getAttribute('aria-expanded'), 'true');
+          assert.equal(await creation.filter({ visible: true }).count(), expanded ? 2 : 0);
+        }
+      };
+      const navigated = async id => {
+        await page.waitForURL(url => url.searchParams.get('topic') === id);
+        await page.locator('body[data-ready=true]').waitFor();
+        if (phone) await page.locator('#rail-open[aria-expanded=false]').waitFor();
+        await showRail(page, phone);
+      };
+      // An unread badge still jumps to a topic. A name press even from
+      // that outcome's own ordinary topic must take us to its page.
+      await open(unread);
+      await navigated('wide-topic');
+      await open(name.locator('.ol-title'));
+      await navigated(facts.conversation);
+      await toggleState(true);
+      summary.openedFromChild = true;
+
+      // Go between outcomes in the same document. Repeated full reloads can
+      // interrupt pending rail reads in WebKit and hide state across moves.
+      const empty = outcome('empty').locator('.ol-row > .ol-conversation-control');
+      const leaveWide = async () => {
+        await open(empty);
+        await navigated(facts.empty_conversation);
+        await name.and(page.locator(':not([aria-current])')).waitFor();
+      };
+      summary.namePresses = [];
+      for (const keyboard of [false, true]) for (const expanded of [false, true]) {
+        await leaveWide();
+        const before = page.url();
+        if ((await disclosure.getAttribute('aria-expanded') === 'true') !== expanded) await open(disclosure);
+        await toggleState(expanded);
+        assert.equal(page.url(), before);
+        assert.equal(await name.getAttribute('title'), null);
+        assert.equal(await name.getAttribute('href'), await balloon.getAttribute('href'));
+        const activate = async () => {
+          if (!keyboard) return open(name.locator('.ol-title'));
+          // Move the keyboard ring onto the name. A pointer-opened drawer
+          // can have DOM focus without a keyboard selection.
+          await balloon.focus();
+          await page.keyboard.press('ArrowLeft');
+          assert.equal(await name.evaluate(el => el === document.activeElement), true);
+          await page.keyboard.press('Enter');
+        };
+        await activate();
+        await navigated(facts.conversation);
+        await name.and(page.locator('[aria-current=page]')).waitFor();
+        await toggleState(true);
+        const arrived = page.url();
+        if (!summary.namePresses.length) await page.locator('#rail').screenshot({ path: join(output, `${key}-opened.png`) });
+        for (const nowOpen of [false, true]) {
+          await activate();
+          await toggleState(nowOpen);
+          assert.equal(page.url(), arrived, 'folding stays on the same outcome page');
+        }
+        summary.namePresses.push({ keyboard, expanded });
+      }
+      await leaveWide();
+      const beforeChevron = page.url();
+      await open(disclosure);
+      await toggleState(false);
+      assert.equal(page.url(), beforeChevron);
+      await badge.waitFor();
+      assert.equal(await badge.textContent(), '2');
 
       const write = key === '1440-black-dark';
       if (write) {
@@ -133,7 +195,6 @@ try {
       await showRail(page, phone);
       await balloon.and(page.locator('[aria-current=page]')).waitFor();
 
-      const empty = outcome('empty').locator('.ol-row > .ol-conversation-control');
       assert.equal(await empty.getAttribute('aria-label'), 'Empty outcome, its page');
       assert.equal(await empty.locator('.ol-conversation-waiting').isVisible(), false);
       await open(empty);

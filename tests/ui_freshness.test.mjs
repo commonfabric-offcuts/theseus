@@ -581,6 +581,37 @@ test('message live frontier fills a burst beyond thirty without resetting older-
   v.messagesPage(messages([msg(38)], 38), { cursor: 40 }); assert.equal(v.olderCursor, 39); assert.equal(v.messages.has('m38'), false);
 });
 
+test('1282 a delayed dossier page wakes an idle live visit without waiting for another commit', async () => {
+  const { TopicViews } = await import('../web/topic-views.mjs');
+  const position = { root_id: 'root', at: { messages: 8, acts: 2 } };
+  const reads = [];
+  const { f, times } = fixture({ live: { connected: true },
+    refresh: (...args) => views.refresh(...args),
+    api: { view: async (name, args) => {
+      reads.push(name);
+      if (name === 'message_acts') return { instance_id: 'i1', topic_id: 't1', version: 2, items: [], next_cursor: null };
+      assert.equal(name, 'stack_positions');
+      return { instance_id: 'i1', topic_id: 't1', items: args.message_ids.map(message_id => ({
+        message_id, stack_position: { ...position, joined_source_id: 'remaining' },
+      })) };
+    } },
+  });
+  const views = new TopicViews({ instanceId: 'i1', topicId: 't1',
+    invalidate: (...args) => f.invalidate(...args), requestRefresh: options => f.request(options) });
+  try {
+    await f.request({ changes: false });
+    assert.equal(times.jobs.size, 0);
+    views.learnRemoval('removed', { kind: 'unsent' });
+    views.messagesPage({ instance_id: 'i1', relevant_versions: { topic: 1 }, next_cursor: null,
+      items: [{ id: 'root', seq: 1, author_id: 'agent', topic_id: 't1', body: 'Words',
+        stack_position: { ...position, joined_source_id: 'removed' } }] }, { initial: true });
+    await f.running;
+    assert.deepEqual(reads, ['message_acts', 'stack_positions']);
+    assert.equal(views.messages.get('root').stack_position.joined_source_id, 'remaining');
+    assert.equal(times.jobs.size, 0);
+  } finally { f.dispose(); }
+});
+
 test('an act refresh reaches off-page dossiers when there are no loaded cards', async () => {
   const { TopicViews } = await import('../web/topic-views.mjs');
   let refreshed = 0;
