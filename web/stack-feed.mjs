@@ -836,7 +836,7 @@ export class StackFeed {
     } else {
       // The Open dossiers placement shows the refusal in its own toast.
       if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
-        this.answered(op, notSaved(what, notTaken(error)), 'acts');
+        this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts');
       act.refused?.(error);
     }
     if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();
@@ -888,9 +888,16 @@ export class StackFeed {
   // something else has written since is left as it is.
   paintNotice() {
     const words = [...this.notices.values()].map(notice => notice.words).join(' ');
-    if (words) { if (words !== this.noticeShown || this.line()?.textContent !== words) this.status(words); this.noticeShown = words; return; }
-    if (this.noticeShown && this.line()?.textContent === this.noticeShown) this.status('');
-    this.noticeShown = '';
+    // showLine replaces the text node, then appends the page's close button.
+    // A new writer owns a new node, even if it used exactly the same words.
+    const line = this.line(), text = line?.firstChild ?? line;
+    const ours = this.noticeShown && text === this.noticeText && text?.textContent === this.noticeShown;
+    if (words ? !ours || this.noticeShown !== words : ours) {
+      this.status(words);
+      const painted = this.line();
+      this.noticeText = words ? painted?.firstChild ?? painted : null;
+    }
+    this.noticeShown = words;
   }
   // The page goes (unloaded, or a move in place ended its run): an act not
   // settled still goes again as Theseus answers, so it is made once whatever
@@ -940,12 +947,15 @@ export class StackFeed {
         this.archiveReads.set(envelope.operation_id, this.captureArchive?.(item.id, envelope.args.through, projected) ?? null);
       finishArchive = this.archiveReads.get(envelope.operation_id);
     }
-    let receipt;
-    try { receipt = await this.commandOf(envelope, timing); } catch (error) { throw new ActFailure(envelope, { error }); }
+    let receipt, failure;
+    try { receipt = await this.commandOf(envelope, timing); } catch (error) { failure = new ActFailure(envelope, { error }); }
     if (receipt?.status !== 'committed') {
       if (clearing && receipt?.recorded === true && receipt.operation_id === envelope.operation_id)
         this.archiveReads.delete(envelope.operation_id);
-      throw new ActFailure(envelope, { receipt });
+      failure ??= new ActFailure(envelope, { receipt });
+      if (kind === 'message.fold' && notTaken(failure).kind === 'conflict')
+        return this.checkSavedFold(item, current, failure);
+      throw failure;
     }
     if (kind === 'stack.tag') return receipt.result;
     if (clearing) {
@@ -985,6 +995,29 @@ export class StackFeed {
       }
     }
     return receipt.result;
+  }
+  // A reply or a second tab can have saved this very fold. Check just that
+  // message before dropping the optimistic paint or warning. Never resend it.
+  async checkSavedFold(item, current, failure) {
+    const { topic_id, seq, id } = current, { args, expected } = failure.envelope;
+    let row;
+    if (!this.gone && this.readNamed && Number.isSafeInteger(seq)) {
+      try {
+        const page = checkedView(await this.readNamed('message_acts', { topic_id, cursor: seq + 1, limit: 1 }), this.instanceId);
+        if (page.topic_id === topic_id) row = page.items?.[0];
+      } catch { /* The normal acts refresh still follows a failed check. */ }
+    }
+    if (row?.message_id !== id || row.seq !== seq || !(row.acts?.fold_revision > expected.fold_revision) ||
+        typeof row.acts.folded !== 'boolean') {
+      failure.foldNotice = 'Could not check the saved fold. Reading the card again.';
+      throw failure;
+    }
+    const latest = this.messages().get(id) ?? current;
+    for (const copy of new Set([item, current, latest])) copy.acts = laterActs(copy.acts, row.acts);
+    const { folded, fold_revision, starred } = latest.acts;
+    if (args.folded && starred) failure.foldNotice = STARRED_FOLD_REASON;
+    else if (folded === args.folded) return { message_id: id, folded, fold_revision };
+    throw failure;
   }
   // The message's entry, its stack and its card.
   entryFor(id) { return entries(this.list).find(entry => entry.dataset.id === id) ?? null; }
@@ -1808,7 +1841,7 @@ export class StackFeed {
           return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body), hide);
         })).then(Boolean, error => this.refuseFold(error.message));
       }
-      if (this.state.peeked.has(item.id)) {
+      if (this.state.peeked.has(item.id) || this.state.reading.has(item.id) || this.state.landingPeeks.has(item.id)) {
         this.captureEmptyReply?.(item.id)?.();
         return this.applySavedFold(item, focus);
       }
@@ -1816,7 +1849,8 @@ export class StackFeed {
     const reason = this.foldReason(item, on);
     if (reason) return this.refuseFold(reason, item, readerView);
     if (Boolean(acts.folded) === on) return false;
-    this.state.peeked.delete(item.id);
+    if (on) this.releaseFoldPeek(item.id);
+    else this.state.peeked.delete(item.id);
     const closeReply = on && this.captureEmptyReply?.(item.id);
     const sent = this.act('message.fold', item, { folded: on }, [], { committed: closeReply ? () => {
       if (this.actsOf(item.id, item).folded && closeReply()) this.arrange();
@@ -1852,9 +1886,14 @@ export class StackFeed {
     foldInMotion(this.list.ownerDocument, entry, change, true,
       { afterHold: !floating && this.acting });
   }
+  releaseFoldPeek(id) {
+    this.state.peeked.delete(id);
+    this.state.reading.delete(id);
+    this.state.landingPeeks.delete(id);
+  }
   applySavedFold(item, focus, hideReply = null) {
     const timing = timingCall(this, 'beginTiming', 'fold');
-    this.state.peeked.delete(item.id);
+    this.releaseFoldPeek(item.id);
     this.paintMessageFold(item.id, focus, hideReply);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
     finishPaint(timing, 'fold_dom');
