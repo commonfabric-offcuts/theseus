@@ -2969,14 +2969,14 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pin-line {
   display: flex;
-  min-height: 2rem;
-  border-top: 1px solid var(--line);
+  box-shadow: inset 0 1px var(--line);
 }
 .topic-pin-line:focus-within,
 .topic-pin-line:hover { background: var(--row-hover); }
 .topic-pin-open,
 .topic-pin-remove,
 .topic-pins-more {
+  min-height: 2rem;
   padding: .28rem .7rem;
   border: 0;
   background: transparent;
@@ -3031,7 +3031,7 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 .topic-pin-panel .topic-pin-source { display: block; margin-top: .35rem; }
 .topic-pins-more:not([hidden]) { width: 100%; border-top: 1px solid var(--line); text-align: start; }
 @media (max-width: 760px) {
-  .topic-pin-line, .topic-pin-remove, .topic-pins-more { min-height: 44px; }
+  .topic-pin-open, .topic-pin-remove, .topic-pins-more { min-height: 44px; }
   .topic-pin-remove { min-width: 44px; opacity: 1; }
   .topic-pin-kind { display: none; }
 }

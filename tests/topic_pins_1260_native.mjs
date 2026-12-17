@@ -106,9 +106,13 @@ try {
       row.emptyReads = await measure();
       row.emptySwitch = await roundTrip(0);
 
-      const menuButton = page.locator(`#messages .reply-stack[data-dossier="${roots[5]}"]`)
-        .getByRole('button', { name: 'More for this dossier', exact: true });
-      if (!phone) await menuButton.locator('..').hover();
+      const stack = page.locator(`#messages .reply-stack[data-dossier="${roots[5]}"]`);
+      const menuButton = stack.getByRole('button', { name: 'More for this dossier', exact: true });
+      if (phone) {
+        const card = stack.locator('.message-card:visible').last();
+        await card.locator('.message-author').tap();
+        await card.and(page.locator('.lit')).waitFor();
+      } else await menuButton.locator('..').hover();
       await press(menuButton);
       const menu = page.getByRole('menu', { name: 'This message' });
       const whole = menu.getByRole('menuitem', { name: 'Whole dossier', exact: true });
@@ -146,6 +150,7 @@ try {
       await page.reload();
       await wantRows(3);
       assert.equal(await rowsShowing.nth(2).locator('.topic-pin-unread').innerText(), '1 new');
+      await strip.scrollIntoViewIfNeeded();
       await page.screenshot({ path: out + '/' + label + '-three.png' });
       await press(rowsShowing.nth(1).locator('.topic-pin-open'));
       await strip.getByText('The west gate opens at nine. Bring a trail map.', { exact: true }).waitFor();
@@ -164,6 +169,7 @@ try {
       }
       assert.equal(await rowsShowing.count(), 5);
       assert.equal(await strip.locator('[title]').count(), 0);
+      await strip.scrollIntoViewIfNeeded();
       await page.screenshot({ path: out + '/' + label + '-folded.png' });
       await press(strip.getByRole('button', { name: '+2 more', exact: true }));
       await wantRows(7);
@@ -196,12 +202,17 @@ try {
       await command('dossier_order.set', {}, { enabled: true }, { order_revision: preferences.steady_dossier_order.revision });
       await page.reload();
       await page.locator('#messages[data-single-dossier-view]').waitFor();
-      const chosen = roots[5];
       await wantRows(5);
-      await press(rowsShowing.first().locator('.topic-pin-open'));
-      await page.locator(`#messages .reply-stack[data-center-dossier][data-dossier="${chosen}"]:visible`).waitFor();
+      for (const [index, chosen] of [[2, roots[0]], [0, roots[5]]]) {
+        await press(rowsShowing.nth(index).locator('.topic-pin-open'));
+        const center = page.locator(`#messages .reply-stack[data-center-dossier][data-dossier="${chosen}"]:visible`);
+        await center.waitFor();
+        const bounds = await strip.boundingBox();
+        const card = await center.boundingBox();
+        assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= card.y && card.y < 900,
+          'Both the pins and the chosen dossier opening are in view');
+      }
       await page.screenshot({ path: out + '/' + label + '-center.png' });
-      assert.equal(await strip.isVisible(), true, 'Pins stay above the centered dossier');
       row.oneDossier = true;
       assert.deepEqual(row.errors, []);
       row.passed = true;

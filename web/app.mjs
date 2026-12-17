@@ -8756,7 +8756,7 @@ function ensureSingleDossier(root, current, cached) {
     .then(loaded => loaded && current() ? selectSingleDossier(root) : null);
 }
 
-async function openSingleDossier(root, { restore = true, focus = true, still = () => true,
+async function openSingleDossier(root, { restore = true, focus = true, still = () => true, fromPins = false,
   savedPlace = null, serial = ++landingSerial } = {}) {
   const view = singleDossier, access = listAccessEpoch;
   const current = () => view?.enabled && view === singleDossier && canReadOpenDossiers() &&
@@ -8784,8 +8784,11 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   if (oldEntry && section.contains(oldEntry) && !oldEntry.getClientRects().length)
     oldEntry = reveal(oldEntry, { full: true, open: true, landing: true });
   const atCard = Boolean(oldEntry && section.contains(oldEntry) && oldEntry.getClientRects().length && Number.isFinite(place.cardTop));
-  const anchor = atCard ? oldEntry : place && !place.id ? section : title;
-  const top = atCard ? place.cardTop : anchor === section ? place.offset : feedViewportTop() + 16;
+  // Keep the pin choices in view when the strip and the dossier opening fit together.
+  const strip = fromPins && $('topic-pins');
+  const showStrip = strip && title.getBoundingClientRect().top - strip.getBoundingClientRect().top < innerHeight * .6;
+  const anchor = atCard ? oldEntry : place && !place.id ? section : showStrip ? strip : title;
+  const top = atCard ? place.cardTop : place && anchor === section ? place.offset : feedViewportTop() + 16;
   if (roomy) { roomy(); roomy = null; }
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   if (roomy) roomy.scrollY = window.scrollY;
@@ -11908,8 +11911,8 @@ async function initialize() {
         destination.title, opener),
       openMessage: (id, opener, still) => openSource({ kind: 'message', id }, opener, null, 'reply', null, { still }),
       focusFeed: () => { const feed = $('messages'); feed.tabIndex = -1; feed.focus({ preventScroll: true }); },
-      hold: paint => keepListAnchor(paint, null, { incoming: true }),
-      center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still }) : false,
+      hold: paint => keepListAnchor(paint, null, { incoming: true, holdHeader: inView($('topic-pins')) }),
+      center: (root, still) => singleDossier?.enabled ? openSingleDossier(root, { restore: false, focus: false, still, fromPins: true }) : false,
     });
     const pins = topicPins;
     stackFeed.pinItems = item => pins.menuItems(item);
