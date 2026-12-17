@@ -394,15 +394,20 @@ test('1307 a standalone Reader requests only the opening and displayed reply, an
 
 test('1307 a direct Reader shortcut loads a missing opening and refuses a changed dossier', async () => {
   const code = app.slice(app.indexOf('function withReaderMenu('), app.indexOf('function showReaderMenu('));
-  for (const actual of ['m-first', 'other', null]) {
+  for (const actual of ['m-first', 'other', null, 'mismatch', 'refused']) {
     const f = fixture(), calls = [], loaded = new Map();
+    loaded.set('m-reply', { stack_position: { root_id: 'm-first' } });
     const source = { ...f.p.source, source_ref: { kind: 'message', id: 'm-reply' }, dossier: { root_id: 'm-first' } };
     f.p.source = source;
     const env = { topic: { id: source.topic_id }, reader: f.reader, registry: f.registry, document: new EventTarget(),
       views: { dossierPaging: {} }, topicUnavailable: false, feedMessages: () => loaded, run: fn => fn(),
       loadDossierMembers: async (root, cursor, id) => {
         calls.push([root, id]);
+        if (actual === 'mismatch') return false;
+        if (actual === 'refused') throw Error('Read refused');
         if (actual) loaded.set(id, { stack_position: { root_id: actual } });
+        else loaded.delete(id);
+        return true;
       },
       readerMessageMenuItems: () => [{ key: 'trash', act: () => calls.push('trash') }] };
     const shortcut = new Function(...Object.keys(env), code + ';return readerShortcut;')(...Object.values(env));

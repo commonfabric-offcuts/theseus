@@ -8094,7 +8094,7 @@ function openReaderMenuAt(at = null, host = null) {
   const p = registry.current;
   const held = readerCopyHeld; readerCopyHeld = null;
   const selected = !host && held && held.presentation === p && held?.source === p?.source ? held.selection : null;
-  return withReaderMenu(p, () => showReaderMenu(p, at, host, selected));
+  return withReaderMenu(p, root => showReaderMenu(p, at, host, selected, root !== null));
 }
 
 function withReaderMenu(p, ready) {
@@ -8114,20 +8114,22 @@ async function loadReaderMenu(p, root, id, show) {
   for (const type of ['pointerdown', 'keydown']) {
     document.addEventListener(type, () => controller.abort(), { capture: true, signal: controller.signal });
   }
+  let confirmed = false;
   try {
-    await loadDossierMembers(root, null, id, current, { pin: id });
+    confirmed = await loadDossierMembers(root, null, id, current, { pin: id });
   } catch (error) {
     if (current()) reader.notice(error);
   } finally {
     const ready = current();
     controller.abort();
-    if (ready) show(root);
+    if (ready) show(confirmed ? root : null);
   }
 }
 
 function readerShortcut(p, key) {
   return withReaderMenu(p, observedRoot => {
     // A late read may reveal that the message moved into a different dossier.
+    if (observedRoot === null) return;
     if (observedRoot && feedMessages().get(p.source.source_ref.id)?.stack_position?.root_id !== observedRoot) return;
     const choice = readerMessageMenuItems(p).find(item => item.key === key);
     if (!choice || choice.disabled || choice.awaiting || (key === 'aside' && choice.glyph !== 'archive')) return;
@@ -8135,10 +8137,17 @@ function readerShortcut(p, key) {
   });
 }
 
-function showReaderMenu(p, at, host, selected) {
+function showReaderMenu(p, at, host, selected, confirmed) {
   const ref = p?.source?.source_ref, button = $('reader-menu');
   const cover = host?.closest('.dossier-cover') ?? null;
   const items = readerMessageMenuItems(p);
+  if (!confirmed) {
+    // Keep message actions available, but never use a cached dossier after
+    // a refused or mismatched read of its opening.
+    const scoped = new Set(['keep-dossier', 'mark-done', 'aside', 'trash', 'File to wiki…', 'Tags…',
+      'pin-dossier', 'pin-cover', 'Move dossier to a new topic', 'Move to topic…', COVER_REQUEST_KEY]);
+    for (const choice of items) if (scoped.has(choice.key)) choice.disabled = true;
+  }
   const copy = reader.copyMenuWords?.(p, { say: at ? null : button, cover, selected });
   if (ref?.kind === 'message' && copy) items.push(copy);
 
