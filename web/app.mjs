@@ -5112,7 +5112,7 @@ async function readRecordCover(view, args) {
 function feedOf() {
   const first = !stackFeed;
   stackFeed ??= new StackFeed({ list: $('messages'), messages: feedMessages, viewer: bootstrap.actor, instanceId: bootstrap.instance_id,
-    readNamed: (name, args) => api.view(name, args, { readClass: 'foreground' }),
+    readNamed: (name, args, { whileBusy } = {}) => api.view(name, args, { readClass: 'foreground', whileBusy }),
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     beginTiming,
@@ -9153,12 +9153,13 @@ function projectOpenDossierRow(row) {
   return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };
 }
 
-async function readOpenDossiers(args, current, tag) {
+async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
   const topicId = topic.id;
   const workflow = stackFeed?.singleDossierWorkflow?.view.enabled ? { one_dossier: true } : {};
   const answer = checkedView(await registry.cleanup.list(options =>
     api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
-      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) }, options)), bootstrap.instance_id);
+      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) },
+      { ...options, whileBusy })), bootstrap.instance_id);
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
   if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
@@ -10864,6 +10865,21 @@ async function initialize() {
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
+      prepareJoin: async (rows, current, titlesMatch) => {
+        const feed = stackFeed;
+        if (!feed) throw Error('The feed is still loading');
+        const join = await feed.prepareRailJoin(rows, () => feed === stackFeed && current(), titlesMatch);
+        return async () => {
+          const view = singleDossier;
+          // A positions refresh can clear the joined center before its receipt settles.
+          const follow = view?.enabled && view.root === rows[0].root_id && feed.singleDossierWorkflow.sameSelection();
+          const undo = await join();
+          if (!undo || feed !== stackFeed) return;
+          if (follow && follow() && view.enabled && (!view.root || view.root === rows[0].root_id))
+            openSingleDossier(rows[1].root_id, { focus: false }).catch(failed);
+          return undo;
+        };
+      },
       writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
