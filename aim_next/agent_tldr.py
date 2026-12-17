@@ -36,6 +36,11 @@ def _mask_abbreviation(match, *, include_ambiguous=False):
     return plain
 
 
+def has_sentence_break(text):
+    """A second sentence, allowing the same abbreviations in a headline or bold lead."""
+    return SENTENCE_BREAK.search(ABBREVIATION.sub(_mask_abbreviation, text)) is not None
+
+
 def _lead(body):
     start = leading_mention_end(body)
     if not body.startswith("**", start):
@@ -51,7 +56,7 @@ def _lead(body):
             or stop is None or (end < len(body) and not body[end].isspace())):
         return None, MISSING
     prior = lead[:stop.start()]
-    if SENTENCE_BREAK.search(ABBREVIATION.sub(_mask_abbreviation, prior)):
+    if has_sentence_break(prior):
         return None, MISSING
     # A capital after an initialism can start another sentence or continue a
     # name. Keep the bold lead available to callers and report the ambiguity.

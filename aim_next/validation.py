@@ -131,6 +131,7 @@ COMMANDS = {
     "topic.read_through": "_command_topic_read_through",
     "participation.set": "_command_participation_set",
     "topic.update": "_command_topic_update",
+    "topic.pulse": "_command_topic_pulse",
     "topic_pin.set": "_command_topic_pin_set",
     "delivery.ack": "_command_delivery_ack",
     "memory.create": "_command_memory_create", "memory.revise": "_command_memory_revise",
@@ -309,6 +310,8 @@ EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
+EXPECTED["topic.pulse"] = {"pulse_revision"}
+REQUIRED_EXPECTED["topic.pulse"] = "pulse_revision"
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
 EXPECTED["message.keep_ask"] = set()
@@ -455,6 +458,7 @@ VIEWS = {
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id", "order_scope"},
     "topic": {"topic_id"},
     "topic_pins": {"topic_id"},
+    "topic_pulse": {"topic_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
