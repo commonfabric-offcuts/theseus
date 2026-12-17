@@ -11068,7 +11068,7 @@ async function initialize() {
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
         'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
-      currentChanged: syncForYouDossier, chooseView: chooseDossierView,
+      currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
       rowsChanged: () => { syncDockNotices(); singleDossier?.notify(); },
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
