@@ -28,7 +28,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { archiveDossierKey, fileDossierKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
+import { archiveDossierKey, fileDossierKey, readerDossierKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
@@ -1099,7 +1099,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -1152,7 +1152,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     return button;
   };
   const dossier = label === 'This dossier';
-  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card,
+  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader,
     glyphFor: item => glyphs[items.indexOf(item)], showRename: Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
@@ -1194,6 +1194,16 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     .map(focusTarget).find(Boolean);
   const keys = event => {
     event.stopPropagation();
+    if (reader) {
+      const action = readerDossierKey(event) ?? (event.metaKey && event.key === 'Enter' && !event.shiftKey &&
+        !event.ctrlKey && !event.altKey && !event.isComposing ? 'reply' : null);
+      if (action) {
+        event.preventDefault();
+        const choice = buttons.find(button => button.dataset.menuKey === action);
+        if (choice && !event.repeat && (action !== 'aside' || choice.dataset.menuKeys === ARCHIVE_KEYS)) choice.click();
+        return;
+      }
+    }
     if ((dossier && archiveDossierKey(event)) || ((dossier || card) && fileDossierKey(event))) {
       const key = archiveDossierKey(event) ? ARCHIVE_KEYS : FILE_TO_WIKI_KEYS;
       const choice = buttons.find(button => button.dataset.menuKeys === key);
