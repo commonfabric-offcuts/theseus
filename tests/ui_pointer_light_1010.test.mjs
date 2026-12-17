@@ -31,11 +31,14 @@ function switches(saved = new Map(), blocked = false) {
   return {root,saved,group,button:label=>{const b=group()?.children.find(n=>n.textContent===label);assert.ok(b,`the switch has ${label}`);return b;},replaceFoot(){foot.remove();foot=new Node('footer');root.append(foot);observers.forEach(fn=>fn());return foot;}};
 }
 
-test('1010 device switch defaults on, names both choices and stays beside passage lighting strength',()=>{
+test('1010 device switch defaults on, names both choices and stays beside Quiet/Vivid',()=>{
   const f=switches();assert.ok(f.group(),'pointer-light group mounted');
   assert.equal(f.button('Light on').getAttribute('aria-pressed'),'true');
   assert.equal(f.button('Light off').getAttribute('aria-pressed'),'false');
+  // The standalone switch fixture mounts into an ungrouped footer. The
+  // full Prefs layout and focus order run in rail_prefs_1308_native.
   const groups=f.group().parentElement.children;
+  assert.equal(groups[groups.indexOf(f.group())-1].dataset.switch,'agentColors');
   assert.equal(groups[groups.indexOf(f.group())+1].dataset.switch,'lightColour');
 });
 test('1010 off survives reload and footer remount without changing another device preference',()=>{
