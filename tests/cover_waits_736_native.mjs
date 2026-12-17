@@ -120,7 +120,7 @@ try {
       const firstRow = rows.filter({ hasText: question });
       const previewRow = rows.filter({ hasText: previewText });
       const choice = firstRow.getByRole('button', { name: /Ridge path.*default/ });
-      assert.deepEqual(await firstRow.locator('button.ask-choice-chip').allTextContents(),
+      assert.deepEqual(await firstRow.locator('button[data-option], button.ask-choice-other').allTextContents(),
         ['River path', 'Ridge path\u00a0· default', 'Other…']);
       assert.equal(await firstRow.getByRole('button', { name: 'Close as stale', exact: true }).count(), 1);
       assert.equal(await previewRow.getByRole('link', { name: 'Reply instead' }).count(), 1);
@@ -145,11 +145,16 @@ try {
       await page.keyboard.press('ArrowRight');
       const otherChoice = firstRow.getByRole('button', { name: 'Other…', exact: true });
       assert.equal(await otherChoice.evaluate(button => document.activeElement === button), true);
+      const stillNeeded = firstRow.getByRole('button', { name: /^(Ask if still needed|Still needed\?)$/u });
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await stillNeeded.evaluate(button => document.activeElement === button), true);
       await page.keyboard.press('ArrowRight');
       assert.equal(await firstChoice.evaluate(button => document.activeElement === button), true);
       await page.keyboard.press('ArrowLeft');
+      assert.equal(await stillNeeded.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowLeft');
       assert.equal(await otherChoice.evaluate(button => document.activeElement === button), true);
-      await choice.blur();
+      await otherChoice.blur();
       await cover.screenshot({ path: join(output, id + '-waits.png') });
       if (width === 390) {
         await rows.filter({ hasText: written }).scrollIntoViewIfNeeded();
