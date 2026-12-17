@@ -2054,8 +2054,8 @@ dialog.wiki-filing {
 .knowledge-all-words > span { color: var(--knowledge-muted); font-size: .78125rem; overflow-wrap: anywhere; }
 .knowledge-all-facts > i { color: var(--knowledge-muted); font-style: normal; font-size: .875rem; }
 .knowledge-materials { margin-block: 1.25rem; }
-.knowledge-materials-head { display: flex; flex-wrap: wrap; gap: .25rem .55rem; align-items: baseline; margin-block-end: .45rem; }
-.knowledge-materials-head > span { color: var(--knowledge-muted); font-size: .78125rem; }
+.knowledge-materials-head { color: var(--ink); display: flex; flex-wrap: wrap; gap: .25rem .55rem; align-items: baseline; margin-block-end: .45rem; }
+.knowledge-materials-head > span { color: color-mix(in srgb, var(--ink) 30%, var(--muted)); font-size: .78125rem; }
 .knowledge-resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: .75rem; }
 .knowledge-resources .things-sec {
   margin: 0; padding: .25rem .7rem .4rem; min-inline-size: 0;

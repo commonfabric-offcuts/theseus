@@ -145,6 +145,11 @@ try {
           const edit = pages.locator('.outcome-knowledge-page-edit').first();
           assert.match(await edit.textContent(), / · edited .+/);
           assert.equal(await edit.locator('time').getAttribute('data-form'), 'editDay');
+          // Both headings sit on the Feed background, even when cards use the opposite color scheme.
+          const colors = await panel.evaluate(el => [
+            '.knowledge-eyebrow', '.knowledge-summary', '#knowledge-materials-title', '.knowledge-materials-head > span',
+          ].map(selector => getComputedStyle(el.querySelector(selector)).color));
+          assert.deepEqual(colors.slice(2), colors.slice(0, 2));
           const order = await panel.evaluate(element => [
             '.knowledge-home-search', '.topic-wikis', '.knowledge-all-facts', '.knowledge-materials-head',
             '.knowledge-resources', '#outcome-knowledge-tags',
