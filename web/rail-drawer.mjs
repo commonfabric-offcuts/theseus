@@ -52,7 +52,10 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
   };
   listen(doc, 'click', event => { if (event.target?.closest?.(OPENS)) set(!isOpen(), false, event.detail > 0); });
   listen(backdrop, 'click', () => set(false, true));
-  listen(rail, 'click', event => { if (isOpen() && event.target.closest?.(GOES)) set(false); });
+  listen(rail, 'click', event => {
+    const selecting = event.defaultPrevented && (event.metaKey || event.ctrlKey || event.shiftKey);
+    if (isOpen() && !selecting && event.target.closest?.(GOES)) set(false);
+  });
   listen(doc, 'keydown', event => {
     if (event.key === 'Escape' && isOpen() && !event.defaultPrevented) { event.preventDefault(); set(false, true); }
   });

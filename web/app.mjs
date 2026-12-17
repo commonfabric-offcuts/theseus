@@ -12275,6 +12275,7 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
+    undoTopicClose: id => topicClosing.undo(id),
     floatStarredPage, floatStarredDossier,
     notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
@@ -13171,6 +13172,7 @@ async function initializeOutcomePage(route) {
       return choice ? choice.act() !== false : false;
     } });
     await reload();
+    if (current()) shell.outline?.menus.resumeTopicBatch(shell.handles);
     if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {
       status('No Team entry is available for this person.');
     }

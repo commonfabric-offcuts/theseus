@@ -160,7 +160,7 @@ try {
   await row(beta, home).click({ modifiers: ['Shift'] });
   await right(row(alpha, home));
   await choice('Selected topics', 'Topic actions').click();
-  await menu('This topic').getByRole('menuitem', { name: 'Dim' }).waitFor();
+  await choice('Topic actions', 'Dim · 2').waitFor();
   await page.keyboard.press('Escape');
   await command('folder.create', () => page.keyboard.press(modifier + '+Shift+N'));
   await nameEntry.fill('Selection assembly');
