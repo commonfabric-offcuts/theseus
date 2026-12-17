@@ -175,3 +175,46 @@ test('1260 a reply card offers Pin and Unpin alongside Reader, with no dossier a
   }
   assert.deepEqual(calls, ['Pin to top', 'Unpin']);
 });
+
+test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds the selected Layout pair', t => {
+  const order = ['reply', 'retract-message', 'star', 'Mark unread', 'Ask for update', 'Edit', 'Copy Link', 'Copy text',
+    'floating-window', 'open-tab', 'open-window', 'keep-dossier', 'mark-done', 'aside', 'trash', 'File to wiki…', 'Tags…',
+    'pin-dossier', 'pin-cover', 'pin-message', 'Start a new dossier', 'Start a topic from this',
+    'Move dossier to a new topic', 'Move to topic…', 'Quote selection', 'Add to pipeline', 'Discarded reply drafts',
+    'Withdraw question', 'layout-wide', 'layout-stacked', 'reader-above', 'reader-below', 'reader-close', 'reader-reply'];
+  const labels = { 'pin-dossier': 'Whole dossier', 'pin-cover': 'Cover card', 'pin-message': 'This message' };
+  const keys = { 'reader-above': '↑', 'reader-below': '↓', 'reader-close': 'esc', 'reader-reply': '⌘↵' };
+  for (const action of [...Object.keys(labels), ...Object.keys(keys), 'layout-wide', 'layout-stacked']) {
+    const calls = [];
+    const items = [...order, 'Mark topic done', 'Archive topic'].reverse().map(k => item(k, labels[k] ?? k, 'link', {
+      keys: keys[k], checked: k.startsWith('layout-') ? k === 'layout-wide' : undefined, act: () => calls.push(k),
+    }));
+    const { menu } = opening(t, { items, reader: true });
+    const { root } = menu;
+    assert.ok(root.classList.contains('dossier-palette'));
+    assert.deepEqual(buttons(root).map(b => b.dataset.menuKey), order);
+    assert.deepEqual(root.querySelectorAll('.palette-pair').map(pair => pair.getAttribute('aria-label')),
+      ['Open in', 'Pin to top', 'Quote in', 'Move dossier to', 'Layout']);
+    assert.deepEqual(buttons(root.querySelector('.palette-marks')).map(b => b.dataset.menuKey), order.slice(2, 8));
+    assert.deepEqual(root.querySelectorAll('kbd').map(cap => cap.textContent), Object.values(keys));
+    const find = k => buttons(root).find(b => b.dataset.menuKey === k);
+    assert.equal(find('layout-wide').getAttribute('aria-pressed'), 'true');
+    assert.equal(find('layout-stacked').getAttribute('aria-pressed'), 'false');
+    press(find(action));
+    assert.deepEqual(calls, [action]);
+    assert.equal(root.isConnected, false);
+  }
+});
+
+test('1307 a first cover request stays distinct from the Reader message update', t => {
+  for (const label of ['Ask for a cover', 'Open the cover request']) {
+    const calls = [];
+    const { menu } = opening(t, { reader: true, items: [
+      item('Ask for update', 'Ask for update', 'refresh', { act: () => calls.push('message') }),
+      item('cover-refresh', label, 'coverplus', { act: () => calls.push('cover') }),
+    ] });
+    assert.deepEqual(names(menu.root), ['Ask for update', label]);
+    press(buttons(menu.root)[1]);
+    assert.deepEqual(calls, ['cover']);
+  }
+});

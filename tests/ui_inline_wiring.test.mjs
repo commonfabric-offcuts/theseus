@@ -240,6 +240,10 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   phoneForYou.hidden = true;
   phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
   get('reader-aside').append(readerArchive(document));
+  // The Reader menu reuses the two navigation buttons from the header.
+  get('reader-stepping').append(
+    Object.assign(get('next-message'), { 'aria-label': 'Previous message (above)', textContent: '↑' }),
+    Object.assign(get('previous-message'), { 'aria-label': 'Next message (below)', textContent: '↓' }));
   const bootstrap = { instance_id: 'fixture', actor: 'fixture-person', actor_kind: 'human', authority: { id: 'a', epoch: 'e' } };
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
   const api = { bootstrap: async () => bootstrap, view: async (name, args) => {
