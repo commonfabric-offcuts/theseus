@@ -80,10 +80,10 @@ test('folded Outputs counts a release outside the tile limit once', async () => 
   }));
   const cards = new TeamCardOutputs({ host: { ownerDocument: doc }, workspace: 'team',
     read: async () => ({ items: [{ ...actor, outputs: [...notes, release], releases: [release] }] }) });
-  cards.section({ button: () => doc.createElement('button') }, actor, 'Agent', { compact: true });
+  const section = cards.section({ button: () => doc.createElement('button') }, actor, 'Agent', { compact: true });
   const view = cards.views.get(actor.actor_id);
   view.summary = doc.createElement('p');
   await cards.load([actor.actor_id]);
   assert.equal(view.summary.textContent, '4 · Note, Release');
-  assert.match(view.releases.textContent, /Releases today: 477/);
+  assert.equal(section.querySelector('.agent-output-releases').children[0].textContent, 'Releases today: 477');
 });

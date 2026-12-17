@@ -37,6 +37,10 @@ try {
     await page.goto(origin + path);
   };
   const press = locator => phone ? locator.tap() : locator.click();
+  const openAgents = async () => {
+    const tab = page.getByRole('tab', { name: 'Agents', exact: true });
+    if (await tab.getAttribute('aria-selected') !== 'true') await press(tab);
+  };
   const card = actor => page.locator('.team-agent-card[data-team-actor="' + actor + '"]');
   const scribe = () => card('scribe');
   const watcher = () => card('watcher');
@@ -60,7 +64,7 @@ try {
 
   await visit('/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();
-  await press(page.getByRole('tab', { name: 'Agents', exact: true }));
+  await openAgents();
   await builder().locator('.agent-card-hours').waitFor();
   await section(builder(), 'latest').getByRole('link').first().waitFor();
   assert.match(await builder().locator('.agent-card-status').innerText(), /Busy/i);
@@ -98,8 +102,7 @@ try {
   await builder().screenshot({ path: join(output, 'busy-folded.png') });
   await visit('/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();
-  const agentsTab = page.getByRole('tab', { name: 'Agents', exact: true });
-  if (await agentsTab.getAttribute('aria-selected') !== 'true') await press(agentsTab);
+  await openAgents();
   await toggle(builder(), 'Latest').waitFor();
   assert.equal(await toggle(builder(), 'Latest').getAttribute('aria-expanded'), 'false');
   assert.equal(await toggle(builder(), 'Two weeks').getAttribute('aria-expanded'), 'false');
@@ -144,6 +147,24 @@ try {
     await page.waitForFunction(() => !location.hash);
     assert.equal(await page.locator('#new-message-sheet[open]').count(), 0, invalid);
   }
+
+  await visit('/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  await press(page.locator('#new-message'));
+  sheet = page.locator('#new-message-sheet[open]');
+  const unaddressed = 'These notes have no recipient.';
+  const field = sheet.locator('#inline-writing-body');
+  await field.fill(unaddressed);
+  const who = sheet.locator('#inline-who-chip');
+  const originalAddressing = await who.textContent();
+  assert.doesNotMatch(originalAddressing, /Builder|Reviewer/);
+  await sheet.locator('#inline-save-state[data-save=saved]').waitFor();
+  await press(sheet.locator('#new-message-close'));
+  await openAgents();
+  await press(builder().getByRole('button', { name: 'Ask Builder', exact: true }));
+  await sheet.getByText('Finish this draft before opening another Ask.', { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), unaddressed);
+  assert.equal(await who.textContent(), originalAddressing);
   assert.deepEqual(errors, []);
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png'), timeout: 4000 }).catch(() => {});
