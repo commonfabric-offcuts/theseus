@@ -11,6 +11,16 @@
    (outline-rail.mjs); until it does it waits out of sight. */
 [data-rails] #rail>#topic-navigation{display:none}
 body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { visibility: hidden; }
+/* A move restores the same unmounted header as a cold load. Wait for
+   TopicHeaderBar to move its controls into the phone row. Pages without
+   a feed use the original drawer and pencil. A failed start also leaves
+   the drawer available beside the reload notice. */
+@media (max-width: 760px), (pointer: coarse) {
+  body:not([data-ready]) #rail > #outcomes-home,
+  .topic-header:not([data-topic-header-layout]) :where(#rail-open, #things-open, #topic-team-link, #new-message) { visibility: hidden; }
+  .topic-header:has(#topic-people[hidden]) :where(#rail-open, #new-message),
+  .workspace-layout:has(#start-reload) #rail-open { visibility: visible; }
+}
 /* The rail keeps its scroll from page to page, so the page's notices (a start that failed, with
    Reload this page; an act not settled; why a move stayed) stay pinned at the top of it rather than
    scrolled out of sight: all of them as one group, stacked one under the other, on the page's own
