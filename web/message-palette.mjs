@@ -4,7 +4,7 @@ import { COVER_REQUEST_KEY } from './stack-menu-items.mjs';
 const keyOf=item=>item.key??item.label;
 const pressed=new Set(['Unstar','Mark read','Bring back']);
 const keyItems=new Set(['fold','fold-stack','open-stack','level','move-up','move-down','join-up','join-down','undo','reset','moves']);
-const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Tags…','Start a topic from this','Start a new dossier','Add to pipeline','Move dossier to a new topic','Move to topic…','Withdraw question','Show full message','split'];
+const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Tags…','pin-dossier','pin-cover','pin-message','Start a topic from this','Start a new dossier','Add to pipeline','Move dossier to a new topic','Move to topic…','Withdraw question','Show full message','split'];
 const families=[['fold',['fold','fold-stack','open-stack','level']],['move',['move-up','move-down']],['join',['join-up','join-down']],['',['undo','reset','moves']]];
 const short={reset:'reset place',moves:'move or join…'};
 
@@ -15,6 +15,9 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
   ['Move dossier to a new topic', 'New topic…'], ['Move to topic…', 'Another…'],
 ]) };
 
+const pin = { label: 'Pin to top', glyph: 'pin', choices: new Map([
+  ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'],
+]) };
 const open = { label: 'Open in', glyph: 'layout', choices: new Map([
   ['floating-window', '⧉'], ['open-tab', 'Tab'], ['open-window', 'Window'], ['open-reader', 'Reader'],
 ]) };
@@ -42,7 +45,7 @@ export function cardPaletteParts(items) {
     marks: pick(['star', 'Mark unread', 'Mark read', 'Ask for update', 'Edit', 'Copy Link', 'Copy text']),
     sections: [
       groupRows(pick(['open-reader']), [open]),
-      groupRows(pick(['File to wiki…', ...quote.choices.keys(), 'split']), [quote]),
+      groupRows(pick(['File to wiki…', 'pin-message', ...quote.choices.keys(), 'split']), [quote]),
       pick(['Show full message', 'Discarded reply drafts', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
     ],
     keys: [], link: null, danger: [],
@@ -59,8 +62,8 @@ function dossierPaletteParts(items, showRename) {
     sections: [
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
       pick(['keep-dossier', 'mark-done', 'aside', 'trash']),
-      groupRows(pick(['File to wiki…', 'Tags…', ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
-        ...(showRename ? ['rename'] : [])]), [quote, move]),
+      groupRows(pick(['File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+        ...(showRename ? ['rename'] : [])]), [pin, quote, move]),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
     ],
     keys: items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
@@ -89,7 +92,7 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
   rows.sort((a,b)=>rank(a)-rank(b));
   return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,
     leading:reply?[reply,...leading]:leading,
-    rows: groupRows(rows, [quote, move])};
+    rows: groupRows(rows, [pin, quote, move])};
 }
 
 export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false}) {
@@ -136,10 +139,12 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       }
       const pair=element('div','palette-pair'),words=element('span','palette-pair-words'),choices=element('span','palette-seg');
       const { group, entries } = entry;
-      pair.setAttribute('role','group');pair.setAttribute('aria-label',group.label);words.textContent=group.label;
+      const unpin = group === pin && entries.every(item => item.glyph === 'unpin');
+      const groupLabel = unpin ? 'Unpin' : group.label;
+      pair.setAttribute('role','group');pair.setAttribute('aria-label',groupLabel);words.textContent=groupLabel;
       words.append(glyph(group.glyph,doc));
       for (const item of entries) {
-        const button = buttonFor(item), label = group.choices.get(keyOf(item));
+        const button = buttonFor(item), label = group === pin && !unpin ? item.label : group.choices.get(keyOf(item));
         button.replaceChildren(label);
         button.setAttribute('aria-label', keyOf(item) === 'floating-window' ? item.label : label);
         choices.append(button);rowButtons.push(button);

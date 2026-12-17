@@ -129,7 +129,8 @@ try {
           const order = await keys();
           assert.deepEqual(order, ['reply', ...(mine ? ['retract-message'] : []), 'star',
             ...(mine ? ['Edit'] : ['Mark unread', 'Ask for update']), 'Copy Link', 'Copy text',
-            'open-reader', 'File to wiki…', 'Start a new dossier', 'Start a topic from this', ...(split ? ['split'] : [])]);
+            'open-reader', 'File to wiki…', ...(id === root ? [] : ['pin-message']),
+            'Start a new dossier', 'Start a topic from this', ...(split ? ['split'] : [])]);
           assert.equal(await menu.locator('.palette-retract svg[data-glyph=trash]').count(), Number(mine));
           assert.equal(await menu.locator('[aria-label="Open in"] button').innerText(), 'Reader');
           assert.equal(await choice('File to wiki…').getAttribute('aria-label'), mine ? 'File to wiki…' : 'File its dossier to wiki…');

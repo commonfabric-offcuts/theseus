@@ -135,3 +135,43 @@ test('1206 the menu offers Rename when the message has no visible dossier tab', 
   press(rename);
   assert.equal(renames, 1);
 });
+
+test('1260 dossier pin choices keep independent acts and have no title tooltips', t => {
+  const calls = [];
+  const choices = [
+    item('pin-dossier', 'Whole dossier', 'pin', { act: () => calls.push('dossier') }),
+    item('pin-cover', 'Unpin cover card', 'unpin', { act: () => calls.push('cover') }),
+  ];
+  for (const label of ['This message', 'This dossier']) for (const index of [0, 1]) {
+    const { menu } = opening(t, { label, items: [...offered(), ...choices] });
+    const pinGroup = menu.root.querySelectorAll('.palette-pair').find(group => group.getAttribute('aria-label') === 'Pin to top');
+    const options = buttons(pinGroup);
+    assert.deepEqual(names(pinGroup), ['Whole dossier', 'Unpin cover card']);
+    assert.equal(options[index].title, '');
+    press(options[index]);
+  }
+  assert.deepEqual(calls, ['dossier', 'cover', 'dossier', 'cover']);
+  const { menu } = opening(t, { items: [
+    item('pin-dossier', 'Unpin whole dossier', 'unpin'),
+    item('pin-cover', 'Unpin cover card', 'unpin'),
+  ] });
+  const group = menu.root.querySelector('.palette-pair');
+  assert.equal(group.getAttribute('aria-label'), 'Unpin');
+  assert.deepEqual(names(group), ['Whole dossier', 'Cover card']);
+});
+
+test('1260 a reply card offers Pin and Unpin alongside Reader, with no dossier actions', t => {
+  const calls = [];
+  for (const [label, glyph] of [['Pin to top', 'pin'], ['Unpin', 'unpin']]) {
+    const { menu } = opening(t, { card: true, items: [
+      item('open-reader', 'Open in Reader', 'full'),
+      item('pin-message', label, glyph, { act: () => calls.push(label) }),
+      item('pin-dossier', 'Whole dossier', 'pin'),
+      item('pin-cover', 'Cover card', 'pin'),
+      item('Start a new dossier', 'Start a new dossier', 'new-dossier'),
+    ] });
+    assert.deepEqual(names(menu.root), ['Reader', label, 'This topic']);
+    press(buttons(menu.root)[1]);
+  }
+  assert.deepEqual(calls, ['Pin to top', 'Unpin']);
+});

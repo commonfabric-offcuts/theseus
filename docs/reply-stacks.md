@@ -459,6 +459,32 @@ answer changes the exchange's state or label. New replies join the same block
 in send order. An exchange that settles stays open until the dossier closes
 and reopens. Fold all and Open all change the visit alone.
 
+## Personal pins in a topic
+
+A signed-in person can pin a whole dossier, its current cover, or a reply
+and its branch to the top of that topic. Each reader has a separate list.
+Changing it leaves stars, feed order and everyone else's list alone.
+
+`topic_pin.set` takes `target {topic_id, message_id}`, the current authority,
+and `args {kind, pinned}`. The kind is `dossier` or `cover` for an opening
+message and `message` for a reply. Repeating the same boolean returns
+`changed: false`. The result includes both target IDs, kind and pinned state.
+Core keeps the ordered list in metadata under `topic_pins.v1:` followed by
+the JSON pair of reader and topic IDs. Adding a 51st pin returns `PIN_LIMIT`.
+
+`topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
+`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. Local rows
+include `root_id`, `title`, `dimmed` and the feed's `unread` count.
+Message rows also give `author_id`, `author_name` and `replies`, counting
+only visible descendants for both reply counts. Moved rows have `moved`
+and a `destination` with id, workspace_id and title when readable, otherwise
+null. Trash hides a pin until restore. Inaccessible whispers disappear.
+
+The page requests one summary after the reply box is ready. Opening a row
+reads its content through `topic_messages` with read marks. In one-dossier
+view, selecting a dossier brings it to the center. Changes made on another
+device appear on the next visit.
+
 ## Personal tag switches
 
 In a topic and the outcome Conversation, the Tags panel shows the reader’s six most recently

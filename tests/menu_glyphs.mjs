@@ -114,6 +114,8 @@ export const APPROVED = Object.freeze({
   down: { d: 'M5 20h14 M12 4v12 M7 11l5 5 5-5' },
   joinup: { d: 'M7 20v-5l5-5 5 5v5 M12 10V3 M9 6l3-3 3 3' },
   joindown: { d: 'M7 4v5l5 5 5-5V4 M12 14v7 M9 18l3 3 3-3' },
+  // The pin in item 1260's feed strip uses the existing pin outline.
+  pin: { d: 'M9 4h6 M10 4v5l-3 4h10l-3-4V4 M12 13v7' },
   unpin: { d: 'M9 4h6 M10 4v5l-3 4h10l-3-4V4 M12 13v7 M4 4l16 16' },
   undo: { d: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
   move: { d: 'M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3' },
