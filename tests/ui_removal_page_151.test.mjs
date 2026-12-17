@@ -19,7 +19,7 @@ import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { questionOf, questionPill, Resolutions } from '../web/question-state.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { Freshness, checkedView, bindingOf } from '../web/freshness.mjs';
-import { COVER_REQUEST_KEY, dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../web/stack-look.css', import.meta.url), 'utf8');
@@ -387,7 +387,8 @@ function readerFixture(t, { loaded = true, command = async () => ({ status: 'rej
     mayStartFrom: () => false, textDisplayMenuItems: () => [],
     reader: { dialog: { open: true }, quotable: false, layoutChoice: null, notice: words => notices.push(words) },
     readerFeedItem: () => views.messages.get(registry.current?.source?.source_ref?.id) ?? null,
-    location: { href: 'https://fixture/' }, messageLink: (topic, id) => `?topic=${topic}&message=${id}`, COVER_REQUEST_KEY,
+    location: { href: 'https://fixture/' }, messageLink: (topic, id) => `?topic=${topic}&message=${id}`,
+    ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS,
     openMessageMenu: options => { shown = options; }, $: id => id === 'reader-stepping' ? stepping : anchor,
     attention: null, commitReload: null, status: words => notices.push(words),
   };
