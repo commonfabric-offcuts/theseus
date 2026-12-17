@@ -160,7 +160,7 @@ export function webLinks(text, { partial = false, meter } = {}) {
 const shown = (route, name) => route.message ? `Message in ${name}` : route.page ? `Notebook page in ${name}` : name;
 // Whether a link shows its topic's name: a topic's id or address, or a
 // message's, unless its author wrote its words.
-const named = link => !link.written && link.route?.kind === 'topic';
+const named = link => !link.written && link.route?.kind === 'topic' && !link.route.wiki;
 
 function anchor(doc, words, link) {
   const a = doc.createElement('a');
@@ -178,12 +178,11 @@ function anchor(doc, words, link) {
   }
   return a;
 }
-// The link shows its topic's name in place of the words it stands for, which
-// stay its title; data-words keeps their length, so a selection in the Reader
-// still counts the words the source holds.
+// The link shows the topic's name. The Reader uses data-words to retain
+// the authored link's length during selection.
 function showName(a, words, link, name) {
   if (typeof name !== 'string' || !name) return false;
-  a.textContent = shown(link.route, name); a.title = words; a.dataset.words = String(words.length);
+  a.textContent = shown(link.route, name); a.dataset.words = String(words.length);
   return true;
 }
 // A topic's id or address as a link with the topic's name. A bare id the page
@@ -231,14 +230,13 @@ export function writtenLink(target, { meter, localReference = false } = {}) {
 }
 
 // One link as a node: an anchor showing words or a topic's name, or a local
-// reference whose title keeps the author's destination and whose click copies it.
+// reference that copies the author's destination on click.
 // mark(node): told of each node that stands for the words, an anchor that
 // takes a bare id's place once its topic is named among them.
 export function linkNode(doc, words, link, mark = node => node) {
   if (link.reference !== undefined) {
     const reference = doc.createElement('span');
     reference.textContent = words; reference.className = 'words-link words-reference';
-    reference.title = link.reference;
     // Preserve native text selection while keeping the surrounding card's
     // fold, edit and modifier-selection handlers out of this press.
     for (const type of ['pointerdown', 'mousedown', 'click']) reference.addEventListener(type, event => event.stopPropagation());

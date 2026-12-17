@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import io
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -65,6 +68,37 @@ class AgentAnswerFold955Case(StackCase):
         self.committed(self.fold(parent, on=False, revision=1))
         self.committed(self.reply(parent))
         self.assertEqual(self.folded(parent), (False, 2))
+
+    def test_picture_opening_waits_for_a_manual_fold_after_either_reply(self):
+        data = (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+        publish = "publish-1206-picture"
+        target = {"media_id": "1206-picture"}
+        self.committed(self.command("media.begin", {
+            "name": "harbor.png", "content_type": "image/png", "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(), "publish_operation_id": publish,
+        }, target=target, expected={"media_revision": 0}))
+        envelope = self.envelope("media.publish", target, {}, {"media_revision": 1}, op=publish)
+        self.assertTrue(self.committed(self.store.publish_media("owner", envelope, io.BytesIO(data)))["inline"])
+        attachments = [{"id": target["media_id"]}]
+        for replier in ("agent-a", "owner"):
+            with self.subTest(replier=replier):
+                opening = self.post("", actor="owner", attachments=attachments)
+                first = self.reply(opening, actor=replier, op=f"1206-{replier}-first")
+                self.committed(first)
+                self.assertEqual(self.folded(opening), (False, 0))
+                self.assertEqual(self.reply(opening, actor=replier, op=f"1206-{replier}-first"), first)
+                self.committed(self.fold(opening))
+                self.committed(self.reply(opening, actor=replier))
+                self.assertEqual(self.folded(opening), (True, 1))
+
+        parent = self.post("Harbor crew.", actor="owner")
+        picture_reply = self.post("Harbor map.", actor="owner", reply_to=parent, attachments=attachments)
+        self.committed(self.reply(picture_reply))
+        self.assertEqual(self.folded(picture_reply), (True, 1), "A picture inside a dossier follows the ordinary reply fold.")
+        joined = self.post("", actor="owner", attachments=attachments)
+        self.committed(self.join(joined, parent))
+        self.committed(self.reply(joined))
+        self.assertEqual(self.folded(joined), (True, 1), "A joined picture follows the ordinary reply fold.")
 
     def test_retry_keeps_the_same_answer_and_exactly_one_fold(self):
         parent = self.post('One answer.', actor='owner')

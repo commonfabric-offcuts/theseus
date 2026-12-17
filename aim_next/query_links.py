@@ -29,7 +29,8 @@ _REVISION = re.compile(r"[1-9][0-9]{0,17}\Z")
 _NUMBER = re.compile(r"[1-9][0-9]{0,8}\Z")
 _TOPIC_ID = re.compile(r"t-[0-9a-f]{32}\Z")
 _CARD_ID = re.compile(r"c-[0-9a-f]{32}\Z")
-_SPELLING = "Use ?topic=TOPIC, ?topic=TOPIC&message=MESSAGE or a link printed by aim-next note link PAGE."
+_SPELLING = ("Use ?topic=TOPIC, ?topic=TOPIC&message=MESSAGE, or a link printed by "
+             "aim-next link ID or aim-next note link PAGE.")
 _ORIGINS = ContextVar("query_link_origins", default=())
 _ORIGIN_KEY = "internal_link_origins"
 
@@ -197,8 +198,7 @@ def _internal_route(address, origins=()):
             for value in params.values():
                 _identifier(value)
             route = _route_target(params)
-            _check_fragment(parts.fragment, params)
-            return route
+            return _check_fragment(parts.fragment, params) or route
     except (ValueError, Refusal):
         pass
     raise _unopenable("The destination is not a complete Theseus link.")
@@ -214,6 +214,13 @@ def _route_target(params):
         return ("topic", topic, None, None)
     if topic and params.get("message") and keys <= {"topic", "message", "land"} and params.get("land", "only") in ("only", "dossier", "waiting"):
         return ("message", params["message"], ("topic", topic), None)
+    if topic and params.get("wiki"):
+        if keys == {"topic", "wiki"}:
+            return ("wiki", params["wiki"], ("topic", topic), None)
+        if keys in ({"topic", "wiki", "page"}, {"topic", "wiki", "wiki_page"}):
+            page = params.get("page", params.get("wiki_page"))
+            if page:
+                return ("wiki_page", page, (params["wiki"], topic), None)
     if params.get("page") and bool(topic) != bool(workspace) and keys <= {"topic" if topic else "workspace", "page", "revision"}:
         revision = params.get("revision")
         if revision is None or _REVISION.fullmatch(revision):
@@ -247,6 +254,8 @@ def _check_fragment(fragment, params):
         raise _unopenable("The link has an invalid menu action.")
     action, choice = menu["act"], menu.get("choice")
     keys = set(params)
+    if keys == {"topic"} and action == "wiki-fact" and choice:
+        return ("fact", _identifier(choice, "fact_id"), ("topic", params["topic"]), None)
     if keys == {"topic"} and action in ("topic-rename", "topic-settings", "topic-write") and choice is None:
         return
     if keys == {"workspace"} and action in ("onboarding", "outcome-rename") and choice is None:
@@ -315,7 +324,8 @@ class InternalLinks:
                 raise
         return self._topic(db, reader, self._named_link_topic(db, reader, ident, workspace))
 
-    def _link_destination(self, db, reader, kind, ident, scope=None, revision=None, *, workspace=None, allow_name=False):
+    def _link_destination(self, db, reader, kind, ident, scope=None, revision=None, *,
+                          workspace=None, allow_name=False, report_retired=False):
         if kind == "topic":
             topic = self._link_topic(db, reader, ident, workspace, allow_name)
             return query_link({"topic": topic["id"]}), topic["title"]
@@ -330,6 +340,22 @@ class InternalLinks:
                     raise Refusal("FORBIDDEN", "No readable image")
             name = self._act_value(db, ident, "name", "") or {}
             return query_link({"topic": topic["id"], "message": ident}), name.get("name") or "Message in " + topic["title"]
+        if kind == "fact":
+            fact = self._knowledge_fact(db, reader, ident)
+            topic = self._topic(db, reader, fact["topic_id"])
+            if scope and scope != ("topic", topic["id"]):
+                raise _unopenable("That fact is not in the named topic.")
+            link = query_link({"topic": topic["id"]}) + "#" + urlencode({"act": "wiki-fact", "choice": fact["id"]})
+            return link, fact["subject"]
+        if kind == "wiki":
+            wiki = self._wiki(db, reader, ident)
+            topic = self._topic(db, reader, wiki["topic_id"])
+            if scope and scope[1] != topic["id"]:
+                raise Refusal("FORBIDDEN", "No permission for this Wiki")
+            return query_link({"topic": topic["id"], "wiki": ident}), wiki["name"]
+        if kind == "wiki_page":
+            wiki = self._wiki_page_link_destination(db, reader, ident, scope, report_retired=report_retired)
+            return query_link({"topic": wiki["topic_id"], "wiki": wiki["id"], "page": ident}), wiki["page_name"]
         if kind == "page":
             page = self._memory_identity(db, reader, ident)
             actual_scope = (page["scope_kind"], page["scope_id"])
@@ -369,10 +395,20 @@ class InternalLinks:
 
     def _view_internal_link(self, db, actor, args):
         kind, ident, revision = args.get("kind"), _identifier(args.get("id")), args.get("revision")
-        if kind not in ("topic", "message", "page") or ("revision" in args and (
-                kind != "page" or type(revision) is not int or not 1 <= revision < 10**18)):
-            raise Refusal("INVALID_ARGUMENT", "Name a message, topic, or Notebook page and an optional page revision")
-        link, title = self._link_destination(db, actor, kind, ident, revision=revision)
+        if kind not in ("topic", "message", "page", "wiki", "wiki_page", "fact"):
+            raise Refusal("INVALID_ARGUMENT", "Name a message, topic, Notebook page, Wiki, Wiki page, or fact")
+        if "revision" in args and (kind != "page" or type(revision) is not int or not 1 <= revision < 10**18):
+            raise Refusal("INVALID_ARGUMENT", "Only a Notebook page can take a revision")
+        location = {"topic_id", "wiki_id"} & args.keys()
+        scope = None
+        if location:
+            if kind == "wiki" and location == {"topic_id"}:
+                scope = ("topic", _identifier(args["topic_id"], "topic_id"))
+            elif kind == "wiki_page" and location == {"topic_id", "wiki_id"}:
+                scope = (_identifier(args["wiki_id"], "wiki_id"), _identifier(args["topic_id"], "topic_id"))
+            else:
+                raise Refusal("INVALID_ARGUMENT", "Give a topic for the Wiki or a topic and Wiki for the page")
+        link, title = self._link_destination(db, actor, kind, ident, scope, revision, report_retired=scope is not None)
         return {"instance_id": self.instance_id, "link": link, "title": title}
 
     def _checked_destination(self, db, writer, recipients, route, *, workspace=None, allow_name=False):
@@ -430,10 +466,12 @@ class InternalLinks:
                 rows = db.execute(
                     "SELECT d.recipient_id,r.reason,a.enabled FROM deliveries d INDEXED BY ordinary_message_delivery "
                     "JOIN actors a ON a.id=d.recipient_id "
+                    "JOIN delivery_groups g ON g.id=d.group_id "
                     "JOIN delivery_reasons r ON r.delivery_id=d.id "
                     "LEFT JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=d.recipient_id "
                     "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL AND "
-                    "(r.reason='addressed' OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
+                    "(r.reason='addressed' OR (r.reason='dossier' AND g.active=1) "
+                    "OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
                     (message["id"],),
                 ).fetchall()
                 addressed = [row for row in rows if row["reason"] == "addressed"]

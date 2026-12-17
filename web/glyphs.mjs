@@ -80,6 +80,7 @@ const DRAWN = {
   joinup: { d: 'M7 20v-5l5-5 5 5v5 M12 10V3 M9 6l3-3 3 3' },
   joindown: { d: 'M7 4v5l5 5 5-5V4 M12 14v7 M9 18l3 3 3-3' },
   // Let new replies move it: a pin, struck.
+  pin: { d: 'M9 4h6 M10 4v5l-3 4h10l-3-4V4 M12 13v7' },
   unpin: { d: 'M9 4h6 M10 4v5l-3 4h10l-3-4V4 M12 13v7 M4 4l16 16' },
   // Undo: an arrow curving back.
   undo: { d: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
@@ -87,6 +88,8 @@ const DRAWN = {
   move: { d: 'M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3' },
   // Start a topic from this: a speech bubble with a plus.
   topic: { d: 'M4 5h16v11H9l-5 4z M12 8v5 M9.5 10.5h5' },
+  conversation: { d: 'M4 5h16v11H9l-5 4z' },
+  'topics-done': { d: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18z M8 12l2.5 2.5L16 9' },
   key: { d: 'M14.5 10a5 5 0 1 0-4.5 4.5L16 20h4v-4h-2v-2h-2z M7.5 9h.01' },
   // Add to pipeline: a list with a plus.
   pipeline: { d: 'M4 6h10 M4 11h10 M4 16h6 M17 13v7 M13.5 16.5h7' },

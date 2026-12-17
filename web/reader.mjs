@@ -12,7 +12,8 @@ import { showLine } from './lines.mjs';
 import { ReaderLayout } from './layout.mjs';
 import { composerWidth } from './composer-width.mjs';
 import { imageBarrier, currentImages } from './upload-state.mjs';
-import { paintAddress, paintVisitorAddresses } from './people.mjs';
+import { paintAddress, visitingAddressTip } from './people.mjs';
+import { appendOutside, paintOutsideWriting } from './outside-agent.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
 import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
@@ -26,8 +27,9 @@ import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
 import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, canWhisper,
-  CHECKING_WHISPER_RECIPIENT, list } from './whisper-choice.mjs';
-import { addressedTo } from './at-names.mjs';
+  CHECKING_WHISPER_RECIPIENT, list, whisperDraft } from './whisper-choice.mjs';
+import { addressedTo, broadcasts, excludeMention, pickedMention, proseNames } from './at-names.mjs';
+import { broadcastChoice, broadcastWriting, wakeAudience, wakeScope } from './dossier-wake.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { ComposeBar, revealCardReply } from './compose-bar.mjs';
 import { copyText, copySelectedText, COPY_REFUSED, SELECTION_COPY_REFUSED } from './message-menu.mjs';
@@ -154,11 +156,16 @@ export class Reader {
     // Naming someone on a phone: the who panel's named chips and + Someone,
     // then the naming sheet (docs/reader.md).
     this.naming = { opener: this.$('recipient-open'), sheet: this.$('recipient-sheet'), field: this.$('recipient-input'),
-      back: [this.$('recipient-back'), this.$('recipient-done')], named: this.$('recipient-named'), add: name => this.addName(name), names: () => this.own() };
+      back: [this.$('recipient-back'), this.$('recipient-done')], named: this.$('recipient-named'), add: name => this.addName(name), names: () => this.names() };
+    this.$('recipient-everyone').onclick = () => this.addressEveryone();
     this.compose = new ComposeBar({ root: this.$('reader-composer'), field: this.field, notice: this.$('reader-notice'),
       panels: { who: this.$('who-panel'), plus: this.$('plus-panel') }, openers: { who: this.$('who-chip'), plus: this.$('plus-button') },
       // + asks the clipboard as it opens, so its first tile says Paste image when it can.
-      taller: this.$('taller-field'), editor: () => this.editor, naming: this.naming, changed: (_state, panel) => { if (panel === 'plus') this.checkClipboard(); this.paintLine(); },
+      taller: this.$('taller-field'), editor: () => this.editor, naming: this.naming, changed: (_state, panel) => {
+        if (panel === 'plus') this.checkClipboard();
+        if (panel === 'who' && this.sessions?.reply) this.paintRecipients();
+        this.paintLine();
+      },
       // The reply measuring itself as it is typed in leaves the message where it was (ComposeBar.fit).
       holds: () => { const top = this.sourceBody.scrollTop; return () => this.moveTo(top); } });
     this.$('note-chip').onclick = () => this.switchMode('reply');
@@ -270,7 +277,7 @@ export class Reader {
     for (const where of ['above', 'below']) {
       const neighbor = neighborAt(where), button = this.$(`${neighbor}-message`);
       const words = `${where === 'above' ? 'Previous' : 'Next'} message (${where})`;
-      button.textContent = STEPPING[where].glyph; button.setAttribute('aria-label', words); button.title = words;
+      button.textContent = STEPPING[where].glyph; button.setAttribute('aria-label', words);
       button.onclick = () => this.stepTo(where);
       this.$('reader-stepping').append(button);
     }
@@ -285,7 +292,13 @@ export class Reader {
     // A notice says what last happened; writing on is the next thing, so it goes.
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.writes(),
       members:()=>this.members(),mentions:()=>this.mode==='reply',
-      beforeEdit:()=>this.disarm(),changed:editor=>{if(!this.quoting)this.notice('');this.callbacks.edit(editor);this.paintStatus();this.paintChoice();this.images?.update();}});
+      broadcast:()=>broadcastChoice(this),
+      beforeEdit:()=>this.disarm(),changed: editor => {
+        if (!this.quoting) this.notice('');
+        this.callbacks.edit(editor); this.paintStatus();
+        if (this.mode === 'reply' && this.compose.panel === 'who') this.paintRecipients();
+        this.paintChoice(); this.images?.update();
+      }});
     this.field.addEventListener('paste', event => this.paste(event));
     // #img lists the topic's recent images under the writing (image-pick.mjs).
     this.images = new ImagePick({ field: this.field, host: this.field,
@@ -300,8 +313,14 @@ export class Reader {
     this.sourceBody.addEventListener('pointerdown', event => {
       // A link is only a link: pressing it lights no passage to quote.
       if (event.target.closest?.('a,button,.reader-end')) return;
+      if (!event.shiftKey && event.button === 0 && event.target.closest?.('.inline-code-click')) return;
       this.sourceBody.focus({ preventScroll: true });
       if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
+    });
+    this.sourceBody.addEventListener('code-copy', () => {
+      const here = this.pointer;
+      this.disarm();
+      this.pointer = here;
     });
     this.sourceBody.addEventListener('mousedown', event => { if (event.shiftKey && event.button === 0 && this.hover) event.preventDefault(); });
     // The message wears its focus ring only when a keyboard user Tabs onto it,
@@ -337,6 +356,7 @@ export class Reader {
       if (!this.returnQuotes()) this.disarm();
     });
     this.sourceBody.addEventListener('pointermove', event => this.point(event));
+    this.sourceBody.addEventListener('pointerleave', () => { this.pointer = null; });
     this.dialog.addEventListener('keydown', event => {
       if (this.card && event.target.closest('dialog') === this.dialog && event.key === 'Escape' && !event.isComposing) {
         // A nonmodal inline reply gets no native dialog cancel event. Let
@@ -618,9 +638,9 @@ export class Reader {
     this.compose?.fit();
   }
 
-  captureVisiblePlace() {
+  captureVisiblePlace(parts = this.sourceBody.children) {
     const top = this.sourceBody.getBoundingClientRect().top;
-    const span = [...this.sourceBody.children].find(part => part.getBoundingClientRect().bottom > top);
+    const span = [...parts].find(part => part.getBoundingClientRect().bottom > top);
     return span ? { span, offset: span.getBoundingClientRect().top - top } : null;
   }
 
@@ -673,6 +693,7 @@ export class Reader {
     drawPassages(this.sourceBody, body, document, { editablePlain, replyBasis: source?.source_ref?.kind === 'message' ? source.reply_basis : undefined, agentReply: source?.author_kind === 'agent' && Boolean(source?.reply_to), copyFences: true, struck: source?.source_ref?.kind === 'message' ? source.struck : null,
       showChanges: source?.source_ref?.kind !== 'message' || (this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true),
       notebook: source?.source_ref?.kind === 'memory',
+      broadcastWords: source?.source_ref?.kind === 'message' && !source.whisper && !source.outside,
       displayRules: source?.source_ref?.kind === 'message' ? this.callbacks.displayRules?.() ?? [] : [],
       images: page ? pageImages(source, attachment => this.callbacks.pageImage(attachment, source.source_ref),
         (figure, attachment) => this.callbacks.notebookPictureMenu?.(figure, attachment, source,
@@ -1194,7 +1215,7 @@ export class Reader {
     const toggle = this.$('toggle-note'), writing = this.mode === 'note';
     const has = !writing && Boolean(this.sessions?.note?.draft.body.trim());
     toggle.textContent = writing ? 'Back to reply' : has ? 'Show note' : 'Add note';
-    toggle.title = writing ? 'Back to your reply' : has ? 'Your private note on this message, which only you can see' : 'A private note on this message that only you can see';
+    toggle.setAttribute('aria-description', writing ? 'Back to your reply' : has ? 'Your private note on this message, which only you can see' : 'A private note on this message that only you can see');
     toggle.toggleAttribute('data-has-note', has);
   }
 
@@ -1205,15 +1226,15 @@ export class Reader {
     // writing names. Taking someone off declines any offer of them, and writes
     // only when the writing already names them: typing takes the offer without
     // redrawing these chips, so the press, not the drawing, decides which.
-    const named = recipientChoices(this.own(editor)).map(({ name }) => name);
+    const named = recipientChoices(this.names(editor)).map(({ name }) => name);
     const off = name => this.removeName(name, editor, presentation);
     const offered = this.callbacks.addressable?.() ?? [];
     const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
     paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people, named: [...new Set(named)],
-      nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
+      nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded, outsidePerson: this.callbacks.outsidePerson,
       reach: this.callbacks.reach, topicId: editor.context?.topicId, remove: off, toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
       summary: this.naming && { host: this.naming.named, opener: this.naming.opener } });
-    this.callbacks.recipientsPainted?.(this.own(editor), editor.context.topicId);
+    this.callbacks.recipientsPainted?.(named, editor.context.topicId);
     // Who is named may have changed: what Send said goes if no longer true.
     this.compose?.settle();
   }
@@ -1225,10 +1246,12 @@ export class Reader {
     if (!editor || !this.writes(editor) || editor.adopting) return false;
     if (fromMention) {
       if (!this.input.chooseMention(name)) return false;
+      const patch = pickedMention(editor.draft, name);
+      if (Object.hasOwn(patch, 'mention_exclusions')) editor.edit(patch);
     } else if (!editor.draft.addressees.includes(name) && !(editor.offeredAddressees ?? []).includes(name)) {
-      editor.edit({ addressees: [...editor.draft.addressees, name], ...naming(editor.draft, this.own(editor), this.kindOf, this.answering()) });
+      editor.edit({ addressees: [...editor.draft.addressees, name], ...naming(editor.draft, this.names(editor), this.kindOf, this.answering()) });
     } else return true;
-    this.callbacks.edit(editor); this.paintRecipients(); this.paintChoice();
+    this.callbacks.edit(editor); this.paintRecipients(); this.paintStatus();
     return true;
   }
 
@@ -1236,22 +1259,45 @@ export class Reader {
   // and writes only when the writing already names them.
   removeName(name, editor = this.sessions?.reply, presentation = this.presentation) {
     if (!editor || !this.writes(editor, presentation) || editor.adopting) return;
+    const stillNamed = this.names(editor).some(id => id !== name);
+    const mentioned = proseNames(editor.draft.body, this.members(editor)).includes(name);
     editor.declineAddressee(name);
-    if (editor.draft.addressees.includes(name)) {
+    if (mentioned || editor.draft.addressees.includes(name)) {
       const rest = editor.draft.addressees.filter(item => item !== name);
-      // A message to nobody neither asks, tells nor whispers.
-      editor.edit({ addressees: rest, ...(rest.length ? {} : unnamed) });
+      const privateDraft = whisperDraft(editor.draft, Boolean(this.source?.whisper));
+      const choice = privateDraft ? { mention_exclusions: editor.draft.mention_exclusions ?? [] } : stillNamed ? {} : unnamed;
+      editor.edit({ addressees: rest, ...choice,
+        ...(mentioned ? { mention_exclusions: excludeMention(editor.draft.mention_exclusions, name) } : {}) });
       this.callbacks.edit(editor);
     }
-    this.paintRecipients(); this.paintChoice();
+    this.paintRecipients(); this.paintStatus();
   }
 
-  // Whom the reply's chips name: the author it is offered to, then whoever it names.
+  addressEveryone() {
+    const editor = this.sessions?.reply;
+    if (!editor || !this.writes(editor) || editor.adopting) return;
+    editor.offerAddressees([]);
+    this.naming.field.value = '';
+    const excluded = excludeMention(editor.draft.mention_exclusions, ...proseNames(editor.draft.body, this.members(editor)));
+    const broadcast = wakeScope(this, editor)?.enabled ? broadcastWriting(editor.draft) : {};
+    editor.edit({ addressees: [], mention_exclusions: excluded.length ? excluded : null, ...unnamed, ...broadcast });
+    if (broadcast.body !== undefined) this.drawEditor();
+    this.callbacks.edit(editor); this.paintRecipients(); this.paintChoice();
+    this.$('who-done').focus({ preventScroll: true });
+  }
+
+  // Start with the reply's offered author and the names chosen in To.
   own(editor = this.sessions?.reply) { return editor ? [...(editor.offeredAddressees ?? []), ...editor.draft.addressees] : []; }
-  // Who the reply goes to: the members its leading @names name, else whom its
-  // chips name (at-names.mjs, the rule Core records it by).
   names(editor = this.sessions?.reply, report) {
-    if (editor && report) return addressedTo(editor.draft.body, this.members(editor), this.own(editor), report);
+    const exclusions = editor?.draft.mention_exclusions;
+    if (editor && whisperDraft(editor.draft, Boolean(this.source?.whisper))) {
+      report?.(null);
+      const names = this.own(editor);
+      return [...new Set(names)];
+    }
+    if (editor && (report || exclusions || broadcasts(editor.draft.body))) {
+      return addressedTo(editor.draft.body, this.members(editor), this.own(editor), report, undefined, exclusions ?? [], true);
+    }
     return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor)) : [];
   }
   // Who the writing's destination can be sent to by name (app.mjs whisperPeople).
@@ -1268,23 +1314,14 @@ export class Reader {
     return to && from && to !== from ? this.callbacks.place?.(to) ?? { name: 'another topic', note: '' } : null;
   }
 
-  visitorAddresses(editor) {
-    if (!this.callbacks.reach) return null;
-    const names = editor && this.mode !== 'note' && !this.field?.readOnly
-      ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees.filter(id => !editor.offered?.includes(id))) : [];
-    return paintVisitorAddresses(this.$('visitor-addresses'), this.field, names, {
-      reach: this.callbacks.reach, topicId: editor?.context?.topicId, nameOf: this.callbacks.actorLabel,
-    });
-  }
-
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above Send.
   // A reply starts as a Tell, and a reply to a whisper as a whisper; a private note has no choice.
   // Writing posted elsewhere says where under the chip, and what that means.
   paintChoice() {
     const editor = this.sessions?.reply, row = this.$('intent-row'), place = this.mode === 'note' ? null : this.place(editor), note = this.$('destination-note');
     note.textContent = place?.note ?? ''; note.hidden = !place?.note;
-    this.visitorAddresses?.(editor);
     if (!editor || this.mode === 'note') {
+      paintOutsideWriting(this.field, []);
       this.input?.paintMentionProblem(null);
       clearChoice(row, this.field, this.$('send-reply'), this.$('who-sentence'), this.$('writing-to'));
       this.paintLine();
@@ -1292,18 +1329,30 @@ export class Reader {
     }
     const names = this.names(editor, problem => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem,
       matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); })));
-    paintChoice(row, { draft: editor.draft, names, kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [],
+    const privateMessage = whisperDraft(editor.draft, Boolean(this.source?.whisper));
+    const wake = privateMessage ? null : wakeAudience(this, editor, this.source, editor.draft, names);
+    const outside = this.callbacks.outsideAudience?.(editor.context?.topicId) ?? [];
+    paintOutsideWriting(this.field, privateMessage ? outside.filter(person => names.length === 1 && names[0] === person.actor_id) : outside);
+    const everyone = this.$('recipient-everyone');
+    if (everyone) {
+      everyone.hidden = privateMessage || (wake ? Boolean(wake.broadcast) && !names.length : !names.length);
+      everyone.textContent = wake ? '@everyone' : 'Everyone here';
+      everyone.disabled = Boolean(this.field?.readOnly);
+    }
+    paintChoice(row, { draft: editor.draft, names, kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [], wake,
       nameOf: this.callbacks.actorLabel,
       send: this.$('send-reply'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: Boolean(this.field?.readOnly), ...this.answering(),
-      place: place?.name ?? null, to: this.$('writing-to'), onChoose: choice => this.choose(choice) });
+      place: place?.name ?? null, to: this.$('writing-to'),
+      recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
+      onChoose: choice => this.choose(choice) });
     this.paintLine();
   }
 
   choose(choice) {
     const editor = this.sessions?.reply;
     if (!editor || !this.writes(editor) || editor.adopting) { this.paintChoice(); return; }
-    editor.edit(chosen(choice));
-    this.callbacks.edit(editor); this.paintChoice();
+    editor.edit({ ...chosen(choice), ...(choice === 'whisper' ? { addressees: this.names(editor) } : {}) });
+    this.callbacks.edit(editor); this.paintStatus();
   }
 
   drawAttachments(host, attachments = []) {
@@ -1420,10 +1469,9 @@ export class Reader {
     const dossier = this.callbacks.dossierName?.(source), words = dossier || topic.title;
     let open = title.firstElementChild;
     if (!open?.matches('.reader-topic') || title.childNodes.length !== 1) {
-      open = node('button', words, 'reader-topic'); open.type = 'button'; open.title = 'Open this topic';
+      open = node('button', words, 'reader-topic'); open.type = 'button';
       title.replaceChildren(open);
     } else if (open.textContent !== words) open.textContent = words;
-    open.title = dossier ? 'Open this dossier' : 'Open this topic';
     open.onclick = () => this.close('parent');
   }
 
@@ -1498,8 +1546,19 @@ export class Reader {
     const author = nameOf(messageWriter(source));
     const principal = delegationLabel(source, nameOf);
     const originText = node('span', undefined, 'reader-origin-text');
-    if (author) originText.append(author);
-    if (principal) originText.append(' ', delegatePill(document, principal));
+    const outside = source.outside === true ? source : this.callbacks.outsidePerson?.(source.author_id ?? source.author);
+    if (outside) {
+      const button = node('button', principal || author, 'outside-reader-author');
+      button.type = 'button';
+      button.setAttribute('aria-haspopup', 'dialog');
+      appendOutside(button, outside);
+      button.onclick = () => this.callbacks.openOutside?.(source, button);
+      if (principal) originText.append(author, ' ');
+      originText.append(button);
+    } else {
+      if (author) originText.append(author);
+      if (principal) originText.append(' ', delegatePill(document, principal));
+    }
     if (provenance) originText.append(author ? ' · ' : '', provenance);
     originText.append(...sent, ...edited);
     paintWithdrawal(originText, source, document, true);
@@ -1529,9 +1588,12 @@ export class Reader {
   paintAskChoices(source) {
     const host = this.askChoicesHost;
     if (!host) return;
-    const rows = source && !source.withheld && !source.removal ? questionOf(source)?.choice_rows ?? [] : [];
+    const question = source && !source.withheld && !source.removal ? questionOf(source) : null;
+    const rows = question?.choice_rows ?? [], checks = question?.checks ?? [];
     paintChoiceRows(host, rows, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id,
-      answering: () => this.callbacks.answerCompletion?.(this.presentation) });
+      answering: () => this.callbacks.answerCompletion?.(this.presentation),
+      reviewReply: ask => this.reply({ kind: 'message', id: ask.id }) },
+    { ask: source && { ...source, id: source.source_ref.id }, checks });
   }
   // The page the source is read on: an agent's message wears its color, as
   // its card does under the pointer (callbacks.paneClass); anything else is
@@ -1661,10 +1723,8 @@ export class Reader {
     }
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.compose.holdSend()) return;
-    const addVisitor = this.visitorAddresses?.(editor);
-    if (addVisitor) { addVisitor.focus(); return; }
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
-    // whom the line said; Core records a leading @name's members itself (addressing.py).
+    // whom the line said; Core resolves prose @names during preparation (addressing.py).
     const presentation = this.presentation, token = this.viewToken;
     const returnToCard = Boolean(presentation?.fromCardReply && !stay);
     try {
@@ -1683,6 +1743,7 @@ export class Reader {
       const early = !stay && Boolean(this.callbacks.pending);
       const publication = this.callbacks.send(editor, {
         stay: early || returnToCard || stay,
+        ...(choice.whisper ? { whisperAddressee: names[0] } : {}),
         ...(typeof archive === 'boolean' ? { replyArchiveConfirmed: archive } : {}),
       });
       if (this.editor === editor && editor.draft !== draft) { this.drawEditor(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }

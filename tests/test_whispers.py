@@ -1054,6 +1054,14 @@ VIEW_PATHS = {
     "topic_links": "_topic checks reach. Both link copies and the paged read use VISIBLE before selecting link sources or titles.",
     "source": "_message_access applies visible(); quotes are redacted",
     "knowledge_citation": "fact outcome membership and _acted_message check current access and visibility before an indexed citation read",
+    "knowledge_page_source_facts": "page outcome membership and readable source, including exact cited Notebook revisions, before any fact is returned",
+    "knowledge_subject_counts": "topic reach and visible file carriers; counts and pending deliveries use visible thread members",
+    "knowledge_subject_messages": "topic and subject reach, then only visible current thread messages; pending belongs to the reader",
+    "knowledge_page_discussion_counts": "readable Wiki placement followed by visible thread and reader-scoped delivery counts",
+    "knowledge_wikis": "readable Wikis; unread comes from visible subject threads on readable member pages",
+    "knowledge_wiki_contents": "admitted pages in the Wiki; unread counts include only the reader's visible subject threads",
+    "knowledge_wiki_sections": "one admitted Wiki page and visible pending subject messages grouped by section",
+    "knowledge_question_answers": "Wiki membership and a readable current question on that page before returning current facts in its answer slot",
     "media": "goes through _source",
     "editor_state": "the reader's own drafts; a whisper source goes through _message_access",
     "submission": "the reader's own", "submissions": "the reader's own",
@@ -1088,6 +1096,7 @@ VIEW_PATHS = {
                      "its payload Done shows its message only to a reader who may see it",
     "dossier_cover_revisions": "the named root must pass _acted_message visibility and the current StackRoots check; only its own cover acts are read",
     "dossier_cover_revision": "uses the same root and visibility checks as the list and returns only the words of those cover acts",
+    "cover_trial": "the outcome owner or coordinator reads aggregate counts for an agent on that team; only public replies are counted and no message words or references are returned",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",
@@ -1126,6 +1135,14 @@ MESSAGE_READS = {
                                "writer-only source checks settle stored tag assignments and counts", 5),
     "aim_next/search.py": ("indexed search candidates are scoped by READABLE and VISIBLE before projection", 1),
     "aim_next/knowledge.py": ("dispute fan-out scopes keys to members who can read the cited message under READABLE and VISIBLE; the actor change page checks both scopes again and exposes only the admitted dossier ID", 2),
+    "aim_next/data_subjects.py": ("subject and file admission precede discussion reads; tags, reply and join ancestry, "
+                                "and counts apply VISIBLE, and reader participation walks only visible members. "
+                                "The addressed probe only tests whether the reader authored the exact parent. "
+                                "Unread begins with the reader's own active pending deliveries and returns counts or visible identities. "
+                                "For you checks the exact parent under VISIBLE and requires the reader to be its author. "
+                                "The rank, revision and excerpt lookups only revisit those admitted replies and parents. "
+                                "The selected reply receipt is used internally to remove its protected quote or reason", 22),
+    "aim_next/knowledge_pages.py": ("attachment metadata for a cited message already admitted by _knowledge_source and _message_access in this read; FILE_AVAILABLE filters the files and no message words are returned", 1),
     "aim_next/search_index.py": ("the derived internal index uses current message facts inside the write transaction; only the search view may return its words", 6),
     "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access", 1),
     "aim_next/current_rule.py": ("source metadata after _message_access, selecting private_to and outcome only to refuse private or cross-outcome policy sources; current public words are read through the existing source guard afterward", 1),

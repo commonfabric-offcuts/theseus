@@ -311,9 +311,11 @@ test('a row shows the work dot only while the server observes work, and says whe
   const [a, b] = ['a', 'b'].map(id => f.host.children.find(x => x.dataset.topicId === id));
   assert.deepEqual(a.children.map(node => node.className), ['topic-work', 'sr-only']);
   // A state and a time (item 86): who worked in it last and when, never that nobody is working.
-  assert.equal(a.attributes.title, 'fable · yesterday 7:41 AM');
+  assert.equal(a.children.at(-1).textContent, ' · fable · yesterday 7:41 AM');
+  assert.equal(a.attributes.title, undefined);
   assert.deepEqual(b.children.map(node => node.className), ['sr-only']);
-  assert.equal(b.attributes.title, 'Quiet since yesterday 7:41 AM');
+  assert.equal(b.children.at(-1).textContent, ' · Quiet since yesterday 7:41 AM');
+  assert.equal(b.attributes.title, undefined);
 });
 // The key under the topics, which says what the work ring means, shows only
 // while a row wears the ring.
@@ -617,7 +619,8 @@ test('a topic row and its unread count open the oldest unread message; a row wit
   f.rail.open = (...args) => opened.push(args);
   for (const id of ['a', 'b']) {
     assert.equal(count(id).dataset.lands, 'unread', `${id}'s count leads to its oldest unread message`);
-    assert.equal(count(id).title, 'Show the oldest unread message', `${id}'s count says so in its tooltip`);
+    assert.equal(count(id).title, undefined);
+    assert.ok(row(id).children.some(node => node.textContent === '. Return shows the oldest unread message'));
     row(id).onclick({ button: 0, target: count(id), preventDefault() {} });
     row(id).onclick({ button: 0, target: row(id), preventDefault() {} });
   }

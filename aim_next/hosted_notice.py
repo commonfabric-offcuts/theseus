@@ -12,6 +12,7 @@ import re
 import shlex
 
 from .agent_tldr import GUIDANCE as TLDR_GUIDANCE
+from .ask_guidance import ASK_A_PERSON
 from .cover_echo import COVER_FIRST
 from .cover_values import COVER_KIND_GUIDANCE
 
@@ -119,7 +120,8 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "Decisions: ask with options and a default; FYIs are tells.",
         "When writing to a person, give every pipeline item number a short description. "
         "Put lists of pipeline items in a table with columns for the number, what it does, and where it stands.",
-        "For an Ask to a person, give buttons with --option TEXT (up to four) and --default TEXT on post or reply.",
+        ASK_A_PERSON,
+        "Ask a person with choices: --option. Give the default with --default on post or reply.",
         "Use a message id from read (m-...), never a delivery id (d-...) with its prefix changed.",
         "    a message to someone says whether it asks or tells them; an ask makes the topic",
         "    wait on them until they write in it, or, in a conversation, until they reply to that ask,",

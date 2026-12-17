@@ -15,7 +15,8 @@ const attemptError = error => {
   if (sessionRefused(error)) found.retryable = true;
   return found;
 };
-const writingFields = ['body', 'attachments', 'quotes', 'addressees', 'intent', 'whisper', 'caret', 'reply_to', 'exchange_id', 'wiki_subject'];
+const writingFields = ['body', 'attachments', 'quotes', 'addressees', 'intent', 'whisper', 'caret', 'reply_to', 'exchange_id', 'wiki_subject', 'mention_exclusions'];
+const pencilFields = [...writingFields, 'pencil_destination'];
 const authorityPair = value => value && typeof value.authority_id === 'string' && value.authority_id &&
   typeof value.authority_epoch === 'string' && value.authority_epoch
   ? { authority_id: value.authority_id, authority_epoch: value.authority_epoch } : null;
@@ -259,7 +260,7 @@ export class EditorSession {
 
   saveEnvelope(ticket, authority = this.authority) {
     const note = this.editor.context.kind === 'note';
-    const args = this.replyWriting(ticket.draft, ticket.sourceRef, note ? ['body', 'caret'] : writingFields);
+    const args = this.replyWriting(ticket.draft, ticket.sourceRef, note ? ['body', 'caret'] : pencilFields);
     if (!note) Object.assign(args, { topic_id: this.editor.context.topicId, generation: ticket.draft.generation });
     return this.envelope(note ? 'note.save' : 'draft.save', ticket.operationId,
       note ? { note_id: ticket.draft.id } : { draft_id: ticket.draft.id },
@@ -430,6 +431,7 @@ export class EditorSession {
           remote.revision === (note ? receipt.result.note_revision : receipt.result.draft_revision) &&
           (note || remote.generation === entry.ticket.draft.generation) &&
           same(remote.source_ref, entry.ticket.sourceRef) &&
+          (note || same(remote.pencil_destination ?? null, entry.ticket.draft.pencil_destination ?? null)) &&
           (note ? ['body', 'caret'] : writingFields).every(field => same(remote[field], entry.ticket.draft[field]))) {
         // The exact committed save explains this recovery conflict. A newer
         // remote revision or different writing still requires a human choice.

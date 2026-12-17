@@ -468,6 +468,7 @@ class Media:
                 self._check_instance(db)
                 self._require_session_actor(actor)
                 kind = self._actor(db, actor)['kind']
+                self._outside_view_scope(db, actor, "media", args)
                 def projected(connection, reader, arguments):
                     record = dict(self._media_access(connection, reader, arguments))
                     if media_removal.details(connection, record["id"]) is not None:

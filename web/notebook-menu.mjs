@@ -13,9 +13,9 @@ export function openNotebookMenu(options) {
     const item=items[i],button=buttons[i],place=item.place??'row';
     button.dataset.notebookAction=item.key??item.label;
     if(item.ariaLabel)button.setAttribute('aria-label',item.ariaLabel);
-    if(item.description)button.title=item.description;
+    if(item.description)button.setAttribute('aria-description', item.description);
     if(place==='mark'||place==='swatch') {
-      button.title=[item.label,item.keys].filter(Boolean).join(' · ');button.setAttribute('aria-label',item.label);
+      button.setAttribute('aria-label',item.label);
       button.setAttribute('role','menuitem');button.removeAttribute('aria-checked');
       if(item.checked!==undefined)button.setAttribute('aria-pressed',String(item.checked));
       button.classList.add(place==='swatch'?'notebook-swatch':'notebook-mark');
@@ -27,7 +27,7 @@ export function openNotebookMenu(options) {
     }
     if(place==='danger')button.classList.add('notebook-danger');
     if(place==='key') {
-      button.title=item.label;button.setAttribute('aria-label',item.label);button.replaceChildren(item.keys??item.label);
+      button.setAttribute('aria-label',item.label);button.replaceChildren(item.keys??item.label);
     }
     const name=['mark','swatch'].includes(place)?'marks':['view','start'].includes(place)?place:place==='key'?'keys':null;
     if(name) {

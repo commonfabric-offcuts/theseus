@@ -64,7 +64,7 @@ try {
     assert.equal(state.error, undefined);
     return state;
   };
-  const saved = page => page.waitForFunction(() => document.querySelector('.rail-dim')?.title.includes('kept in Core'));
+  const saved = page => page.waitForFunction(() => document.querySelector('.rail-dim')?.getAttribute('aria-description')?.includes('kept in Core'));
   const dimmed = (page, on, id = folder) => page.locator(`#outline .ol-folder[data-folder-id="${id}"] > .ol-folder-name[data-dimmed=${on}]`).waitFor({ state: 'attached' });
   const change = async (page, gesture) => {
     const receipt = page.waitForResponse(response => response.url().endsWith('/api/command') &&
@@ -101,10 +101,10 @@ try {
     assert.equal(await visibility(), 'visible');
     const normalInk = await ink();
     await page.mouse.move(800, 100);
-    assert.equal(await visibility(), 'hidden');
+    assert.equal(await visibility(), 'visible');
     assert.notEqual(await ink(), normalInk);
     await page.screenshot({ path: `${output}/folded-folder-dimmed.png`, animations: 'disabled' });
-    report.cases.push({ gesture: 'Option on folded folder', folder: 'folded', marksHideAway: true, brightOnHover: true });
+    report.cases.push({ gesture: 'Option on folded folder', folder: 'folded', unreadBadgeVisibleWhenDimmed: true, brightOnHover: true });
 
     const other = await open(b);
     await saved(other);

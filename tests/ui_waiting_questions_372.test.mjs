@@ -89,3 +89,37 @@ test('a stale waiting badge rereads the personal wait after its Ask moves into C
     assert.deepEqual(opened.splice(0), [['topic_dossier_counts', topic.id], ['dossier', 'preview']]);
   }
 });
+
+test('1291 resolving a stale personal wait never falls through to another actor’s Conversation Ask', async () => {
+  const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const handler = app.slice(app.indexOf('async function landOnTopicWait('), app.indexOf('// The header New act'));
+  const opened = [], notices = [];
+  const topic = { id: 'home', kind: 'conversation', waiting_on: ['reader'], asks: [
+    { actor_id: 'agent', message_id: 'other' },
+  ] };
+  const context = vm.createContext({
+    topic, bootstrap: { actor: 'reader', instance_id: 'fixture' },
+    landingSerial: 0, listAccessEpoch: 1, reader: null, retired: false, topicUnavailable: false,
+    authorityReviewPending: () => false, shell: {}, $() {}, showLine() {}, views: {},
+    stayedWhy(error) { if (error.cause) throw error.cause; notices.push(error.message); },
+    firstActiveQuestionOf, topicQuestionOf: questionOf,
+    registry: { disposed: false, cleanup: { list: read => read({}) } },
+    api: { view: () => ({ waiting_by_author: {} }) },
+    checkedView: value => value, validDossierCounts: value => value,
+    landOnMessage(id) { opened.push(id); return true; },
+  });
+  vm.runInContext(handler, context);
+  assert.equal(await context.landOnTopicWait(null), false);
+  assert.deepEqual(opened, []);
+  assert.match(notices[0], /no longer available/);
+  assert.equal(await context.landOnTopicWait('other', undefined, { fromHeader: true }), true);
+  assert.deepEqual(opened.splice(0), ['other']);
+  // A named inspection still works. A new rail press picks the current oldest personal Ask.
+  assert.equal(await context.landOnTopicWait('other'), true);
+  assert.deepEqual(opened.splice(0), ['other']);
+  const mine = (message_id, since_ms) => ({ actor_id: 'reader', message_id, since_ms });
+  topic.asks.push({ ...mine('held', 1), withheld: true }, { ...mine('checked', 2), checking: true },
+    mine('later', 4), mine('first', 3));
+  assert.equal(await context.landOnTopicWait(null), true);
+  assert.deepEqual(opened, ['first']);
+});

@@ -4,10 +4,12 @@
 // it folded into one quiet line, a button that opens its card below it and
 // folds it away again.
 import { paintAuthor } from './marks.mjs';
+import { appendOutside } from './outside-agent.mjs';
 import { linkWords } from './links.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreviewParts } from './message-preview.mjs';
+import { paintFoldPicture } from './card-images.mjs';
 
 // A message that names no addressees is for everyone in the topic. Only a
 // person (kind 'human') has messages between others, as Core settles them only
@@ -59,12 +61,13 @@ export const foldedWordsRevision = entry => folds.get(entry)?.wordsRevision;
 export function paintFoldWords(entry, message) {
   const fold = folds.get(entry);
   if (fold) {
-    const item = { ...messagePreviewParts(message), addressees: message.addressees };
+    const item = { ...messagePreviewParts(message, { folded: true }), addressees: message.addressees };
     linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
     if (item.suffix) fold.words.append(fold.words.ownerDocument.createTextNode(item.suffix));
     fold.wordsRevision = revisionOf(message);
     fold.words.classList.toggle('retracted-words', message.removal?.kind === 'retracted');
     paintRemoval(fold.line, message, fold.line.ownerDocument);
+    paintFoldPicture(fold.line, message, fold.card);
   }
   paintOwnNoteFold(entry, message);
 }
@@ -81,7 +84,10 @@ export function paintOwnNoteFold(entry, item) {
 // A fold's line carries the Unread pill of a message marked unread; any other entry has no line.
 export function paintFold(entry, marked) {
   const fold = folds.get(entry);
-  if (fold) paintAuthor(fold.author, fold.name, null, marked);
+  if (fold) {
+    paintAuthor(fold.author, fold.name, null, marked);
+    if (fold.item.outside === true) appendOutside(fold.author.querySelector('.author-name'), fold.item);
+  }
 }
 
 // The entry opened to show its card, and that card, to take the focus.

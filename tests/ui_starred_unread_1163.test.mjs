@@ -7,7 +7,8 @@ test('1163 a dossier count and Return use its oldest unread through the existing
   const link = f.state.links.get('root'), badge = link.querySelector('.unread-count');
   assert.ok(badge); assert.equal(badge.textContent, '2');
   assert.equal(badge.getAttribute('aria-hidden'), 'true');
-  assert.equal(badge.title, 'Show the oldest unread message');
+  assert.equal(badge.getAttribute('title'), null);
+  assert.match(link.getAttribute('aria-label'), /Return shows the oldest unread message/);
   assert.equal(link.tabIndex, -1); assert.equal(badge.getAttribute('tabindex'), null);
   assert.match(link.getAttribute('aria-label'), /Starred dossier: Orchard plan, 2 unread/);
   assert.equal(link.href, '?topic=topic&message=root&land=dossier');
@@ -17,6 +18,7 @@ test('1163 a dossier count and Return use its oldest unread through the existing
     { kind: 'topic', id: 'topic', message: 'oldest', land: true },
     { kind: 'topic', id: 'topic', message: 'oldest', land: true },
   ]);
+  assert.deepEqual(f.calls.map(c => c.title), ['Orchard plan', 'Orchard plan', 'Orchard plan']);
 });
 
 test('1163 zero unread removes the badge and stale destination while preserving the focused row', t => {

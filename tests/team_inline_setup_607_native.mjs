@@ -96,9 +96,13 @@ try {
         assert.equal((await member).status, 'committed');
         await setup.getByText('Added to Other setup outcome. Saved.', { exact: true }).waitFor();
         const model = setup.getByRole('combobox', { name: 'Model', exact: true });
-        const [runtime] = await Promise.all([sent('workspace.hosted_seat_runtime_set'), model.selectOption('gpt-6.1-terra')]);
+        assert.equal(await model.locator('option[value="gpt-6.3-astra"]').textContent(), 'GPT-6.3 Astra');
+        const [runtime] = await Promise.all([sent('workspace.hosted_seat_runtime_set'), model.selectOption('gpt-6.3-astra')]);
         assert.equal(runtime.status, 'committed', JSON.stringify(runtime));
         await setup.getByText('Saved. Applies from the next fresh turn.', { exact: true }).waitFor();
+        if (id === '1280-light-quiet') {
+          await page.screenshot({ path: join(output, 'astra-runtime.png'), fullPage: true });
+        }
         const effort = setup.getByRole('combobox', { name: 'Reasoning effort', exact: true });
         if (id === '1280-light-quiet' && surface !== 'side') {
           const operations = [];
@@ -156,7 +160,7 @@ try {
         assert.equal((await roles).status, 'committed');
         const record = await fixture.control({ method: 'inline-setup-state', actor, seat });
         assert.equal(record.member, true);
-        assert.equal(record.seat.model, 'gpt-6.1-terra');
+        assert.equal(record.seat.model, 'gpt-6.3-astra');
         assert.equal(record.seat.reasoning_effort, 'high');
         assert.deepEqual(record.roles, ['intake']);
         assert.equal(record.prompt.body, 'Read the exact frozen comparison.');

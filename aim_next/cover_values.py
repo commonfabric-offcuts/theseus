@@ -23,7 +23,8 @@ from contextlib import closing
 from .choice_context import choice_context
 from .contract import READABLE, Refusal, _identifier
 from .health import HEALTH_ACTOR
-from .message_edit import revision, withheld
+from .message_edit import edited, revision, withheld
+from .outside_agents import PREFIX as OUTSIDE_PREFIX
 from .removal import ACTIVE
 from .whispers import VISIBLE
 
@@ -266,7 +267,9 @@ def done_of(db, owner, message_id, done_by=None):
     return min(found, key=lambda each: each[:2])[2] if found else None
 
 
-def cover_wait_open(db, wait):
+def cover_wait_open(db, wait, owner=None):
+    from .stale_asks import closure_key
+
     if wait.get("ask_id"):
         linked = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                             (wait["ask_id"], wait.get("actor_id"))).fetchone()
@@ -275,7 +278,9 @@ def cover_wait_open(db, wait):
     source = wait.get("ask_id") or wait.get("message_id")
     return not source or db.execute(
         "SELECT 1 FROM question_closures WHERE message_id=? "
-        "UNION ALL SELECT 1 FROM message_withdrawals WHERE message_id=? LIMIT 1", (source, source)
+        "UNION ALL SELECT 1 FROM message_withdrawals WHERE message_id=? "
+        "UNION ALL SELECT 1 FROM metadata WHERE key=? LIMIT 1",
+        (source, source, closure_key(source, wait.get("actor_id") or owner))
     ).fetchone() is None
 
 
@@ -283,8 +288,11 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
     """The cover as actor reads it, or None when every field is clear: its fields, who wrote it last and when, and the
     outcome's owner (whose 👍 or word gives Done). A word given in a whisper actor is outside shows as given, with no
     message to open."""
+    from .stale_asks import cover_closures, open_check
+
     birth = value.get("birth")
-    if not (birth and "reply_id" in birth) and not has_cover_words(value):
+    closed_asks = cover_closures(db, actor, root, archived)
+    if not closed_asks and not (birth and "reply_id" in birth) and not has_cover_words(value):
         return None
     payload = value["payload"]
     # done_by is what the writer named; a reader is told Done, which carries the word when they can open it.
@@ -305,7 +313,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if shipment:
             payload["shipment"] = shipment
     for index, each in enumerate(() if archived else value["waiting"]):
-        if (is_release and payload_wait(each, payload, root, owner)) or not cover_wait_open(db, each):
+        if (is_release and payload_wait(each, payload, root, owner)) or not cover_wait_open(db, each, owner):
             continue
         # A reopened wait describes the question, even if an older runtime
         # copied the link's settled choice into a saved cover.
@@ -322,19 +330,33 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if context is not None:
             payload["choice_context"] = context
     for wait in waiting:
+        outside_owner = None
         # Both recorded sources are reader-scoped. A hidden first source can
         # fall through to the visible Ask; neither identifier leaks in a link.
         for key in ("message_id", "ask_id"):
             if not wait.get(key):
                 continue
-            source = db.execute("SELECT m.seq,m.author_id,m.sent_ms FROM messages m WHERE m.id=:id AND " + VISIBLE,
-                                {"id": wait[key], "actor": actor}).fetchone()
+            source = db.execute(
+                "SELECT m.seq,m.author_id,m.sent_ms,m.go_ahead,m.private_to,a.kind AS author_kind," + edited() +
+                " AS edited_ms,json_extract(external.value,'$.owner_label') AS outside_owner"
+                " FROM messages m JOIN actors a ON a.id=m.author_id"
+                " LEFT JOIN metadata external ON external.key=:outside_prefix||m.author_id WHERE m.id=:id AND " + VISIBLE,
+                {"id": wait[key], "actor": actor, "outside_prefix": OUTSIDE_PREFIX}).fetchone()
             if source is None:
                 del wait[key]
             elif (wait.get("actor_id") or owner) == actor:
                 wait.update(source_seq=source["seq"], author_id=source["author_id"], sent_ms=source["sent_ms"])
+                outside_owner = source["outside_owner"]
                 if key == "ask_id" and wait.get("actor_id") == actor:
                     wait["ask_seq"] = source["seq"]
+            if key == "ask_id" and source is not None and source["private_to"] is None and source["author_kind"] == "agent":
+                who = wait.get("actor_id") or owner
+                check = open_check(db, wait[key], source["author_id"], who,
+                                   human and who == actor and not withheld(wait[key]))
+                if check:
+                    wait["check"] = dict(check, sent_ms=source["sent_ms"], edited_ms=source["edited_ms"])
+        if outside_owner is not None:
+            wait.update(outside=True, outside_owner=outside_owner)
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
         context = choice_context(db, actor, wait["ask_id"], ask=True)
@@ -354,6 +376,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
             wait["answer_revision"] = answer[0] if answer else 0
     cover = {"stands": value["stands"], "waiting": waiting,
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
+    if closed_asks:
+        cover["closed_asks"] = closed_asks
     chart_asks, release_by_workspace = [], {}
     for ref in () if archived else value.get("chart_asks", ()):
         if ref["actor_id"] != actor:

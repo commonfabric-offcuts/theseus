@@ -35,6 +35,7 @@ _LOCAL_TARGET = re.compile(r"/|~|file:", re.I)
 # web/topic-navigation.mjs. Local destinations also require angle brackets.
 _QUERY_FIELDS = {frozenset(fields.split()) for fields in (
     "", "topic", "topic message", "topic message land", "topic at", "topic page", "topic page revision",
+    "topic wiki page", "topic wiki wiki_page",
     "workspace", "workspace page", "workspace page revision", "workspace person",
     "conversation", "pipeline", "pipeline item", "image message", "cards", "cards view", "cards write",
     "cards write view", "cards card", "cards view card",

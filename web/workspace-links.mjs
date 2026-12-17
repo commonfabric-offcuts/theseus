@@ -54,7 +54,7 @@ export class WorkspaceLinks {
     this.rail = rail; this.doc = rail.doc; this.commands = new RailMenuCommands();
     this.records = []; this.mayWrite = false; this.serial = 0;
     const doc = this.doc, part = rail.sections.get('previews');
-    this.pencil = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add link-create', title: 'Add link', hidden: true }, glyph('add', doc));
+    this.pencil = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add link-create', hidden: true }, glyph('add', doc));
     this.pencil.setAttribute('aria-label', 'Add link'); this.pencil.setAttribute('aria-expanded', 'false');
     part.summary.append(this.pencil); this.pencil.onclick = event => {
       event.preventDefault(); event.stopPropagation();
@@ -165,9 +165,14 @@ export class WorkspaceLinks {
     this.pencil.hidden = !this.mayWrite;
     if (!this.mayWrite && !this.form.hidden) this.close(false);
     const rows = outcomeLinks(previews, this.records), handles = this.rail.handles;
+    if (this.rail.knowledgeResources) {
+      const time = row => row.ms ?? row.shared?.sent_ms ?? row.message?.sent_ms ?? 0;
+      rows.sort((a, b) => time(b) - time(a) || (b.seq ?? 0) - (a.seq ?? 0));
+    }
     if (!rows.length && !this.mayWrite) return null;
     return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags, row.shared?.whisper, row.shared?.topic_title_whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
-      if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet', textContent: 'No links yet.' });
+      if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet',
+        textContent: this.rail.knowledgeResources ? 'No links yet' : 'No links yet.' });
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
       for (const row of rows) {
         const tile = node(this.doc, 'div', { className: 'link-tile' });
@@ -180,8 +185,10 @@ export class WorkspaceLinks {
         const target = row.shared && sharedLinkTarget(row.shared);
         const anchor = linkNode(this.doc, '', target?.route ? target : { href: row.url });
         anchor.className = 'outcome-link';
-        anchor.title = `${row.title}\n${row.url}`;
         anchor.append(icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
+        if (this.rail.knowledgeResources) anchor.append(node(this.doc, 'span', {
+          className: 'knowledge-link-site', textContent: new URL(row.url).hostname,
+        }));
         anchor.setAttribute('aria-label', row.title);
         if (!privateShare) { anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; }
         if (handles?.bootstrap?.actor_kind === 'human' && row.revision > 0 && Number.isSafeInteger(row.seq)) {

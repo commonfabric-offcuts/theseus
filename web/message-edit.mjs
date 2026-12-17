@@ -75,8 +75,8 @@ export const SAY = {
 export class MessageEdit {
   // host: the element the mode is drawn in. done(state): it ended, as saved,
   // unchanged, cancelled or discarded.
-  constructor({ host, writing, words, cancel = () => writing.cancel(), beforeSave = () => {}, done = () => {}, doc = globalThis.document }) {
-    Object.assign(this, { host, writing, done, doc });
+  constructor({ host, writing, words, nameOf = id => id, cancel = () => writing.cancel(), beforeSave = () => {}, done = () => {}, doc = globalThis.document }) {
+    Object.assign(this, { host, writing, nameOf, done, doc });
     const node = (tag, className, text) => { const el = doc.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
     const control = (text, act, className = '') => { const el = node('button', className, text); el.type = 'button'; el.dataset.act = act; return el; };
     this.field = node('textarea', 'message-edit-field');
@@ -94,12 +94,18 @@ export class MessageEdit {
     this.field.addEventListener('input', () => { writing.edit(this.field.value); writing.touch(); });
     // A touch of the field renews Core's hold on the message (message-edit-writing.mjs, touch).
     for (const name of ['keydown', 'focus', 'pointerdown']) this.field.addEventListener(name, () => writing.touch());
+    this.askLine = node('div', 'message-edit-asks');
+    this.askWords = node('span');
+    this.askWords.setAttribute('role', 'status');
+    this.askChoice = control("Don't ask", 'toggle-ask');
+    this.askChoice.onclick = () => writing.toggleAsk();
+    this.askLine.append(this.askWords, this.askChoice);
     this.conflictBox = node('div', 'message-edit-conflict');
     this.conflictBox.setAttribute('role', 'group');
     this.conflictBox.setAttribute('aria-label', SAY.conflict);
     this.savedWords = node('pre', 'message-edit-saved');
     this.mine = control('Save mine', 'mine'); this.useSaved = control('Use saved', 'saved');
-    this.mine.title = 'Save your words over the newer revision'; this.useSaved.title = 'Let your words go and keep the saved message';
+
     this.mine.onclick = () => { beforeSave(this.field); return writing.resolve(true); };
     this.useSaved.onclick = () => writing.resolve(false);
     this.conflictBox.append(this.savedWords, this.mine, this.useSaved);
@@ -109,15 +115,12 @@ export class MessageEdit {
     this.retry = control('Try again', 'retry');
     this.retry.onclick = () => { beforeSave(this.field); return writing.retry(); };
     this.here = control('Edit here', 'here', 'quiet');
-    this.here.title = 'Take the edit back to this device';
     this.here.onclick = () => writing.retake();
     this.cancel = control('Esc Cancel', 'cancel');
     this.cancel.setAttribute('aria-label', 'Cancel');
-    this.cancel.title = 'Cancel the edit: the message stays as it was';
     this.cancel.onclick = cancel;
     this.save = control('⌘↵ Save', 'save');
     this.save.setAttribute('aria-label', 'Save the edit');
-    this.save.title = 'Save the edit (⌘ Return)';
     this.save.onclick = () => { beforeSave(this.field); return writing.save(); };
     const feedback = node('div', 'message-edit-feedback');
     feedback.append(this.status, this.here, this.retry);
@@ -130,7 +133,7 @@ export class MessageEdit {
       this.field.addEventListener('paste', event => pasteImages(event, files => writing.images.add(files)));
       listenForFileDrop(this.field, () => writing.images.current, files => writing.images.add(files));
     }
-    host.replaceChildren(this.field, ...(this.chips ? [this.chips] : []), this.conflictBox, this.bar);
+    host.replaceChildren(this.field, ...(this.chips ? [this.chips] : []), this.askLine, this.conflictBox, this.bar);
     this.ended = false;
     writing.changed = () => this.paint();
     this.paint();
@@ -146,6 +149,7 @@ export class MessageEdit {
       if (this.doc.activeElement === this.field) this.field.setSelectionRange?.(w.value.length, w.value.length);
     }
     this.field.readOnly = state === 'saving' || w.readOnly || Boolean(w.pending);
+    this.paintAsks();
     this.conflictBox.hidden = state !== 'conflict';
     if (state === 'conflict') {
       this.savedWords.textContent = w.conflict?.body ?? 'The saved words could not be read. Use saved shows them.';
@@ -169,10 +173,8 @@ export class MessageEdit {
         this.status.textContent = '';
         this.status.replaceChildren('Editing ', this.draftDetail);
       }
-      this.status.title = SAY.draft;
     } else {
       if (this.status.textContent !== status) this.status.textContent = status;
-      this.status.removeAttribute('title');
     }
     this.status.dataset.state = w.elsewhere && state === 'editing' ? 'elsewhere' : state;
     // Save is the one way to send: off while sending, while the words are
@@ -183,6 +185,32 @@ export class MessageEdit {
     if (this.chips && w.images.uploads) this.paintImages();
     this.cancel.disabled = state === 'saving' || w.over;
     this.host.dataset.state = this.status.dataset.state;
+  }
+
+  paintAsks() {
+    const w = this.writing, agents = w.newAgents;
+    this.askLine.hidden = !agents.length;
+    if (this.askLine.hidden) return;
+    const { whisper, private_to } = w.message;
+    this.askChoice.hidden = Boolean(whisper);
+    this.askChoice.disabled = this.field.readOnly || w.over;
+    const label = w.doNotAsk ? 'Ask' : "Don't ask";
+    if (this.askChoice.textContent !== label) this.askChoice.textContent = label;
+    const names = agents.map(({ id, name }) => name || this.nameOf(id));
+    const shown = names.length > 3 ? names.slice(0, 2) : names;
+    const recipient = whisper ? this.nameOf(private_to) : null;
+    const key = JSON.stringify([names, recipient, w.doNotAsk]);
+    if (key === this.askWords.dataset.paint) return;
+    this.askWords.dataset.paint = key;
+    const bold = name => { const el = this.doc.createElement('strong'); el.textContent = name; return el; };
+    const words = shown.flatMap((name, i) => i === 0 ? [bold(name)]
+      : [i === shown.length - 1 && names.length <= 3 ? ' and ' : ', ', bold(name)]);
+    if (names.length > 3) words.push(` and ${names.length - 2} more`);
+    if (whisper) {
+      this.askWords.replaceChildren(...words, " won't see this. A whisper stays between you and ", bold(recipient), '.');
+    } else {
+      this.askWords.replaceChildren(w.doNotAsk ? "Saving won't ask " : 'Saving also asks ', ...words, '.');
+    }
   }
 
   paintImages() {

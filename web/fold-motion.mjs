@@ -6,6 +6,29 @@
 // Where the page lays a node out, or null for one it does not draw (or a page that does not lay out: no motion there).
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
+const foldTranslations = new WeakSet();
+
+// A second fold takes over the visible position of its entry. Under the
+// scroll hold, retire earlier fold translations on the entry and its dossier.
+export function stopFoldTranslation(entry) {
+  for (let node = entry; node; node = node.parentElement) {
+    for (const animation of node.getAnimations?.() ?? []) {
+      if (foldTranslations.has(animation)) animation.cancel();
+    }
+  }
+}
+
+// The opening card is already being read. Apply the unfolding motion only
+// to the surrounding pieces as they appear, leaving the card at its anchor.
+export function revealDossierFrame(parts) {
+  const view = parts.find(part => part?.isConnected)?.ownerDocument.defaultView;
+  if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  for (const part of parts) {
+    if (!part?.isConnected || part.hidden) continue;
+    part.animate?.([{ clipPath: 'inset(0 0 100% 0 round 10px)', opacity: .25 },
+      { clipPath: 'inset(0 0 0 0 round 10px)', opacity: 1 }], { duration: UNFOLD, easing: EASE });
+  }
+}
 
 // What stands under an entry, on the screen: the entries after it in its dossier, then the dossiers after its
 // dossier, as far as the window's foot.
@@ -31,19 +54,31 @@ const under = (entry, view) => {
 };
 
 // change() redraws the page; entryOf() finds the message's entry before and after.
-export function foldInMotion(doc, entryOf, change, folding) {
+export function foldInMotion(doc, entryOf, change, folding, { afterHold = false } = {}) {
   const view = doc.defaultView, entry = entryOf(), from = box(entry);
   if (!view || !from || typeof entry.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return change();
   const below = under(entry, view);
   // Folding, a still copy of the message as it was closes up over its new row.
   const ghost = folding ? entry.cloneNode(true) : null;
   const result = change();
-  const after = entryOf(), to = box(after);
-  if (!to || typeof after.animate !== 'function') return result;
+  const animate = () => animateFold(doc, entryOf(), from, below, ghost, folding);
+  // A menu choice can be inside an existing card act. Measure after that
+  // hold restores the scroll position, before the browser paints.
+  if (afterHold) queueMicrotask(animate);
+  else animate();
+  return result;
+}
+
+function animateFold(doc, after, from, below, ghost, folding) {
+  const to = box(after);
+  if (!to || typeof after.animate !== 'function') return;
   for (const [node, top] of below) {
     const now = box(node); if (!now) continue;
     const dy = top - now.top;
-    if (Math.abs(dy) > 0.5) node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: folding ? FOLD : UNFOLD, easing: EASE });
+    if (Math.abs(dy) > 0.5) {
+      foldTranslations.add(node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
+        { duration: folding ? FOLD : UNFOLD, easing: EASE }));
+    }
   }
   const floatingHeader = after.querySelector?.('.message-window-header');
   if (folding) {
@@ -79,7 +114,6 @@ export function foldInMotion(doc, entryOf, change, folding) {
       card.animate([{ opacity: .25 }, { opacity: 1 }], { duration: UNFOLD, easing: 'ease-out' });
     }
   }
-  return result;
 }
 
 // The feed closing up where a dossier left it, or opening where one comes back (1054, Tony: "no sense of a void").
@@ -172,7 +206,7 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [],
 
 // Snapshot before the live paint moves any cards into the Record.
 export function captureRecordFolds(list, cards, candidates, roots, {
-  scroller = null, rootOf = node => node.closest('.reply-stack')?.dataset.stack, motion = true,
+  scroller = null, rootOf = node => node.closest('.reply-stack')?.dataset.stack, motion = true, preferred = null,
 } = {}) {
   const doc = list.ownerDocument, view = doc.defaultView;
   if (!view?.requestAnimationFrame || !roots.size) return null;
@@ -192,6 +226,8 @@ export function captureRecordFolds(list, cards, candidates, roots, {
     const rect = box(node);
     return inView(rect) ? [{ node, top: rect.top, seq: rect.top >= top && newest.has(node) ? Number(node.dataset.seq) : 0 }] : [];
   });
+  const preferredRect = preferred && box(preferred);
+  const preferredAnchor = inView(preferredRect) ? { node: preferred, top: preferredRect.top } : null;
   const parents = new Map(), rows = new Map();
   if (!reduced && motion) for (const node of cards) {
     if (!inDossier(node) || node.dataset.windowReference !== undefined) continue;
@@ -201,11 +237,12 @@ export function captureRecordFolds(list, cards, candidates, roots, {
     if (!parents.has(parent)) parents.set(parent, [...parent.children]);
     rows.set(node, { rect, ghost: inView(rect) ? node.cloneNode(true) : null });
   }
-  return { list, doc, view, anchors, parents, rows, reduced };
+  return { list, doc, view, anchors, parents, rows, reduced, preferred: preferredAnchor };
 }
 
-export function recordFoldAnchor({ list, anchors }, folded = new Set()) {
+export function recordFoldAnchor({ list, anchors, preferred }, folded = new Set()) {
   const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
+  if (preferred && list.contains(preferred.node) && box(preferred.node)?.height > 0) return preferred;
   return stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
 }
 

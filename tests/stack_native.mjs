@@ -919,10 +919,18 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // The topic's opening, the person's own and the oldest, is left out.
     return p.evaluate(`[...document.querySelector('#messages').children].filter(e=>(e.dataset.id||e.classList.contains('reply-stack'))&&!(e.classList.contains('own-message')&&!(${JSON.stringify(names)})[e.dataset.id])).map(e=>(${JSON.stringify(names)})[e.dataset.id??e.dataset.stack]??('?'+e.tagName+'.'+e.className))`);
   };
+  // Read-only assertions can share a fixture with a browser write.
+  const readRows = (name, args) => until(async () => {
+    const answer = await view(name, args);
+    if (answer.error?.code === 'DATABASE_BUSY') return null;
+    assert.ok(Array.isArray(answer.items), JSON.stringify(answer));
+    return answer.items;
+  }, `Core returns rows for ${name}`);
   // The acts on a message as a reader holds them in Core.
   const actsOf = async (topic, id, reader = facts.actor) => {
-    const found = reader === facts.actor ? await view('message_acts', { topic_id: topic }) : (await control({ method: 'acts_as', reader, topic_id: topic })).acts;
-    return found.items.find(item => item.message_id === id)?.acts ?? null;
+    const items = reader === facts.actor ? await readRows('message_acts', { topic_id: topic })
+      : (await control({ method: 'acts_as', reader, topic_id: topic })).acts.items;
+    return items.find(item => item.message_id === id)?.acts ?? null;
   };
   const starsOf = async reader => (reader === facts.actor ? await view('stars', {}) : (await control({ method: 'acts_as', reader, topic_id: 'none' })).stars).items.map(star => star.message_id);
   // The keys on a message, reached as a person reaches it: ↑ or ↓ until its card holds the focus. From a control in
@@ -1519,7 +1527,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await sized(width);
         await until(async () => (await button()).shown, `${device} ${width}: the archive button shows beside the star`);
         const at = await button();
-        assert.deepEqual([at.name, at.title, at.count, at.pressed, at.glyph, at.besideStar], ['Move below More: 3 messages', 'Move below More: 3 messages', '3', 'false', true, true],
+        assert.deepEqual([at.name, at.title, at.count, at.pressed, at.glyph, at.besideStar], ['Move below More: 3 messages', '', '3', 'false', true, true],
           `${device} ${width}: an archive glyph named Move below More, with the stack's 3 messages: ${JSON.stringify(at)}`);
         for (const theme of ['light', 'dark']) { await dossierTheme(p, theme); await shot(p, `stack-archive-${device}-${width}-${theme}`); }
         await dossierTheme(p, 'light');
@@ -1536,7 +1544,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await until(async () => (await button()).pressed === 'true', `${device}: the button is pressed once the dossier is below More`);
       const moved = await button();
       assert.deepEqual([moved.name, moved.title, moved.count, await readerOn(p).then(text => text?.startsWith('The newest reply'))],
-        ['Bring back above More: 3 messages', 'Bring back above More: 3 messages', '3', true], `${device}: it offers Bring back, and the Reader stays on the message: ${JSON.stringify(moved)}`);
+        ['Bring back above More: 3 messages', '', '3', true], `${device}: it offers Bring back, and the Reader stays on the message: ${JSON.stringify(moved)}`);
       // The focus stays in the Reader (on the button where a press focuses it, as Chrome's does), never on More.
       assert.equal(await p.evaluate(`Boolean(document.activeElement?.closest('#reader')) && !document.activeElement.closest('#messages')`), true, `${device}: the focus stays in the Reader`);
       for (const theme of ['light', 'dark']) { await dossierTheme(p, theme); await shot(p, `stack-archive-${device}-pressed-${theme}`); }
@@ -1562,7 +1570,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   const titleStar = (p, id) => p.evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(card(id))})?.closest('.reply-stack'),row=s?.querySelector('.stack-head'),star=row?.querySelector('.stack-star');
     if(!star||!star.getClientRects().length)return {shown:false};const r=star.getBoundingClientRect(),h=row.getBoundingClientRect();
     return {shown:true,text:star.textContent,inside:r.left>=h.left-0.5&&r.right<=h.right+0.5&&r.top>=h.top-0.5&&r.bottom<=h.bottom+0.5,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-  const positionIn = async (topic, id) => (await view('stack_positions', { topic_id: topic, message_ids: [id] })).items[0].stack_position;
+  const positionIn = async (topic, id) => (await readRows('stack_positions', { topic_id: topic, message_ids: [id] }))[0].stack_position;
   // ⋯ of a message again: on a phone a tap on the message already lit opens the Reader (openReader), so another
   // message is lit first, as a person taps elsewhere before coming back to it.
   const menuAgain = async (p, device, id, elsewhere) => {
@@ -3569,7 +3577,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // Another reader renames it: the page shows it without a reload.
     await control({ method: 'stack_act', sender: other, kind: 'stack.name', message_id: ids.root, operation_id: 'stack-rename-other', args: { name: 'Their name' } });
     await until(async () => (await name()) === 'Their name', 'another reader\'s rename shows at once');
-    assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root) + ' .stack-name')}).title`), new RegExp(`Named by ${other}`));
+    assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root) + ' .stack-name')}).getAttribute('aria-description')`), new RegExp(`Named by ${other}`));
     // Cleared, it is named by its first line again.
     await p.point(`${card(ids.root)} .stack-pen`);
     await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), 'open to rename again');
@@ -3694,19 +3702,17 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
-  const openOrderReader = async (p, input, id) => {
-    const target = card(id) + ' > .message-preview';
-    for (let attempt = 0; attempt < 2 && await readerOn(p) === null; attempt++) {
-      await centre(p, target);
-      await press(p, input, target);
-      await twoFrames(p);
-    }
-    await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens in the Reader');
+  const showBeforeReply = async (p, id) => {
+    const selector = `#messages > .reply-stack[data-stack="${id}"]`;
+    await centre(p, selector);
+    await until(() => p.evaluate(`(()=>{const box=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return box.height>0 && box.bottom>0 && box.top<innerHeight})()`), 'dossier is visible before the reply arrives');
   };
 
-  // Visible replies raise dossiers on arrival, through reload and after Archive.
+  // A reply changes the saved order. The current feed holds a visible dossier
+  // in place, and reopening reads the saved order.
   for (const device of ['laptop', 'phone', 'phone-375', 'phone-320']) for (const theme of ['light', 'dark']) {
-    for (const route of ['topic', 'conversation']) await check(`reading item 415 visible replies raise dossiers ${route} ${device} ${theme}`, async () => {
+    for (const route of ['topic', 'conversation']) await check(`reading item 415 visible dossiers hold on a reply ${route} ${device} ${theme}`, async () => {
       const key = `stay-731-${route}-${device}-${theme}`, input = device === 'laptop' ? 'laptop' : 'phone';
       let topic = key;
       if (route === 'conversation') topic = (await control({ method: 'coordinator', operation_id: key + '-coordinator', coordinator: other, team: [facts.agent] })).topic_id;
@@ -3748,9 +3754,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await dossierTheme(p, theme);
         await becomes(order, [ids.b, ids.a], 'the candidate reads the saved position on the same records');
         await away(p); await shot(p, key + '-after');
+        await showBeforeReply(p, ids.a);
         await post('a-live', 'a');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids['a-live']))}))`), 'candidate live reply is drawn');
-        await becomes(order, [ids.a, ids.b], 'a visible live reply raises A');
+        assert.deepEqual(await order(), [ids.b, ids.a], 'a visible dossier stays in place on a live reply');
         await p.close(); p = await open(key + '-reload', device, topic, ids.a, '', query);
         await dossierTheme(p, theme);
         await becomes(order, [ids.a, ids.b], 'reload keeps A above B');
@@ -3787,15 +3794,25 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         // An archive on a second device and an incoming reply return B to the top.
         await archive('archive', ids.b, await boundary());
         await until(async () => (await positionIn(topic, ids.b)).below, 'archive is recorded');
+        await until(() => p.evaluate(`!document.querySelector('#messages > .reply-stack[data-stack="${ids.b}"]')?.getClientRects().length`),
+          'the page places B below its closed archive before the returning reply');
         await post('b3', 'b');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b3))}))`), 'the returning reply is drawn');
         await becomes(order, [ids.b, ids.c, ids.a], 'reawakened B returns to the top');
+        await showBeforeReply(p, ids.a);
         await post('a2', 'a');
-        await becomes(order, [ids.a, ids.b, ids.c], 'another dossier can rise above B');
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.a2))}))`), 'the reply to A is drawn');
+        assert.deepEqual(await order(), [ids.b, ids.c, ids.a], 'A stays where it was visible');
         await post('b4', 'b');
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.b4))}))`), 'a second reply is drawn');
-        await becomes(order, [ids.b, ids.a, ids.c], 'a later reply raises the returned dossier again');
-        await openOrderReader(p, input, ids.b4);
+        await p.close(); p = await open(key + '-returned-order', device, topic, ids.b, '', query);
+        await dossierTheme(p, theme);
+        await becomes(order, [ids.b, ids.a, ids.c], 'reopening reads the saved order of both replies');
+        const url = facts.origin + '/?' + new URLSearchParams({ topic, message: ids.b4 });
+        await p.send('Page.navigate', { url });
+        await until(async () => (await readerOn(p))?.includes('Item 731 b4'), 'the latest reply opens through its Reader link');
+        await until(() => p.evaluate("document.querySelector('#reader-star').getClientRects().length > 0"),
+          'the Reader finishes loading the star control');
         await centre(p, '#reader-star'); await press(p, input, '#reader-star');
         await until(async () => (await actsOf(topic, ids.b4))?.starred === true, 'native star is recorded');
         for (const selector of ['#reader-star', '#reader-aside']) {
@@ -3816,7 +3833,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
             'the join sheet names the destination');
           await p.point(confirm);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.c, 'native join records the actual destination dossier');
-          assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a1))}).closest('.reply-stack').dataset.stack`),ids.c,'joined messages are actually under C');
+          await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.a2))})?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.c)}`),
+            'the latest joined message is drawn under C');
+          assert.equal((await positionIn(topic, ids.a1)).root_id, ids.c, 'the earlier joined reply belongs under C as well');
+          await keyTo(p, ids.a2);
           await p.key('z',4);
           await until(async () => (await positionIn(topic,ids.a)).root_id===ids.a,'native Undo splits back to A');
           await becomes(order,[ids.b,ids.a,ids.c],'split back restores the source position');
@@ -3826,7 +3846,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     });
   }
 
-  await check('reading stacks reorder by key, keep personal placement after reload, and rise on a visible reply', async () => {
+  await check('reading stacks reorder by key, keep personal placement after reload, and hold on a visible reply', async () => {
     const topic = 'stack-move';
     const separate = { sender: other, addressees: [facts.actor], divergence_reason: 'A separate dossier for the order check.' };
     const ids = await seed(topic, [['a', { ...separate, join: true, body: 'Stack A.' }],
@@ -3848,13 +3868,20 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.close();
     p = await open('stack-move-again', 'laptop', topic, ids.a);
     await becomes(order, ['c', 'a', 'b'], 'after a reload the place holds');
-    // A new reply raises A. The new dossier D then goes to the top.
+    // A reply updates Core's order while A stays visible. A later visit
+    // shows the new dossier D first, followed by A.
+    await showBeforeReply(p, ids.a);
     const late = (await control({ method: 'agent_message', operation_id: 'stack-move-late', topic_id: topic,
       source: 'topic', sender: other, reply_to: ids.a, reply_without_quote: 'This fixture answers the whole dossier.',
       addressees: [facts.actor], body: 'A late reply to A.' })).result.message_id;
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(late))}))`), 'the reply to A is drawn');
+    assert.deepEqual(await order(), ['c', 'a', 'b'], 'the visible A holds its place');
     const fresh = (await control({ method: 'agent_message', operation_id: 'stack-move-fresh', topic_id: topic, source: 'topic', ...separate, body: 'A new stack D.' })).result.message_id;
     const all = { ...ids, late, d: fresh };
-    await becomes(() => order(all), ['d', 'a', 'c', 'b'], 'the late reply raises A and the new stack D lands on top');
+    await p.close();
+    p = await open('stack-move-activity-order', 'laptop', topic, ids.a);
+    await becomes(() => order(all), ['d', 'a', 'c', 'b'], 'reopening reads the latest saved order');
+    const beforeMoves = (await positionIn(topic, ids.a)).place_revision;
     await keyTo(p, ids.a);
     await p.key('ArrowDown', 4);
     await becomes(() => order(all), ['d', 'c', 'a', 'b'], '⌘↓ moves A down');
@@ -3862,6 +3889,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(() => order(all), ['d', 'a', 'c', 'b'], '⌘Z puts it back');
     await p.key('ArrowDown', 4);
     await becomes(() => order(all), ['d', 'c', 'a', 'b'], 'A moves down once more before its position is reset');
+    await until(async () => (await positionIn(topic, ids.a)).place_revision >= beforeMoves + 3,
+      'Core has recorded both moves and the undo before the reset');
     const cleared = await control({ method: 'stack_act', sender: facts.actor, kind: 'stack.place',
       message_id: ids.a, operation_id: 'stack-move-reset', args: { key: null } });
     assert.equal(cleared.status, 'committed', JSON.stringify(cleared));
@@ -3873,7 +3902,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.close();
   });
 
-  await check('reading stacks the reader\'s own reply leaves its stack where it was, under their eyes and after a reload; anyone else\'s reply lifts it', async () => {
+  await check('reading stacks the reader\'s own reply leaves its stack where it was, under their eyes and after a reload; another reply changes its saved order', async () => {
     const topic = 'stack-own-reply';
     const separate = { sender: other, addressees: [facts.actor], read: true, divergence_reason: 'A separate dossier for the own-reply check.' };
     const ids = await seed(topic, [['a', { ...separate, join: true, body: 'Stack A.' }],
@@ -3886,7 +3915,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(order, ['c', 'b', 'a'], 'newest activity on top');
     // The reader answers B's reply as a person does: Reply on its bar, the words, Send.
     const text = 'My own reply to B.';
-    await p.point(card(ids.b1) + ' > .message-preview');
+    await centre(p, words(ids.b1));
+    await twoFrames(p);
+    await p.point(words(ids.b1));
     const composer = '[id="reply-' + ids.b1 + '-composer"]';
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(composer)}))`), 'the inline reply opens');
     await p.point(composer + ' [id$="-writing-body"]');
@@ -3901,15 +3932,21 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.close();
     p = await open('stack-own-reply-again', 'laptop', topic, ids.c);
     await becomes(order, ['c', 'b', 'a'], 'after a reload B is still where it was');
-    // A reply by anyone else lifts its stack, B's own included, the reader's reply in it notwithstanding.
-    await control({ method: 'agent_message', operation_id: topic + '-to-a', topic_id: topic, source: 'topic',
+    // Another person's reply updates the saved order of a visible stack.
+    await showBeforeReply(p, ids.a);
+    const incomingA = await control({ method: 'agent_message', operation_id: topic + '-to-a', topic_id: topic, source: 'topic',
       sender: other, reply_to: ids.a, reply_without_quote: 'This fixture answers the whole dossier.',
       addressees: [facts.actor], body: 'A reply to A.', read: true });
-    await becomes(order, ['a', 'c', 'b'], 'another\'s reply lifts A to the top');
-    await control({ method: 'agent_message', operation_id: topic + '-to-b', topic_id: topic, source: 'topic',
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(incomingA.result.message_id))}))`), 'the reply to A is drawn');
+    assert.deepEqual(await order(), ['c', 'b', 'a'], 'the visible A holds its place');
+    await showBeforeReply(p, ids.b);
+    const incomingB = await control({ method: 'agent_message', operation_id: topic + '-to-b', topic_id: topic, source: 'topic',
       sender: other, reply_to: ids.b1, reply_without_quote: 'This fixture answers the whole dossier.',
       addressees: [facts.actor], body: 'Another reply in B.', read: true });
-    await becomes(order, ['b', 'a', 'c'], 'another\'s reply in B lifts B to the top');
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(incomingB.result.message_id))}))`), 'the reply to B is drawn');
+    await p.close();
+    p = await open('stack-own-reply-activity-order', 'laptop', topic, ids.c);
+    await becomes(order, ['b', 'a', 'c'], 'a fresh visit shows the saved activity order');
     assert.deepEqual(p.errors, []);
     await p.close();
   });
@@ -7479,12 +7516,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     // is never cut, even at 320: the count gives way first), and the mark's contrast on the folder.
     const tab = (p, id) => p.evaluate(`(()=>{const c=document.querySelector('#messages .message-card[data-id="${id}"]'),row=c?.querySelector(':scope > .stack-head');
       if(!row)return null;const n=row.querySelector('.stack-name'),m=row.querySelector('.stack-named'),s=c.closest('.reply-stack'),box=e=>e.getBoundingClientRect();
-      if(!m)return {name:n.textContent,named:null,title:n.title,sideways:document.documentElement.scrollWidth>innerWidth};
+      if(!m)return {name:n.textContent,named:null,description:n.getAttribute('aria-description'),sideways:document.documentElement.scrollWidth>innerWidth};
       const r=box(row),nb=box(n),mb=box(m),sb=box(s),who=box(row.querySelector('.stack-who'));
       const pixel=color=>{const x=document.createElement('canvas').getContext('2d');x.fillStyle=color;x.fillRect(0,0,1,1);return [...x.getImageData(0,0,1,1).data].slice(0,3)},
         lum=a=>a.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((t,v,i)=>t+v*[.2126,.7152,.0722][i],0),
         contrast=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
-      return {name:n.textContent,named:m.textContent,title:n.title,markTitle:m.title,
+      return {name:n.textContent,named:m.textContent,description:n.getAttribute('aria-description'),markDescription:m.getAttribute('aria-description'),
         secondLine:mb.top>=nb.bottom-2&&Math.abs(mb.top-who.top)<2,inTab:mb.left>=r.left-.5&&mb.right<=r.right+.5&&mb.bottom<=r.bottom+.5,inDossier:r.right<=sb.right+.5,
         whole:m.scrollWidth<=m.clientWidth+.5,contrast:Math.round(contrast(pixel(getComputedStyle(m).color),pixel(getComputedStyle(row).backgroundColor))*100)/100,
         sideways:document.documentElement.scrollWidth>innerWidth}})()`);
@@ -7515,7 +7552,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
               { secondLine: true, inTab: true, inDossier: true, whole: true, sideways: false }, `${device} ${width}px ${theme} ${level}: the mark keeps to the tab's second line, inside the dossier, its words whole`);
             const seen = await tab(p, ids.root);
             assert.ok(seen.contrast >= 4.5, `${device} ${width}px ${theme}: the mark reads at 4.5 or more on the folder: ${seen.contrast}`);
-            assert.match(seen.markTitle, /^Named by .* when the first reply landed/, 'its tooltip says how it was named');
+            assert.match(seen.markDescription, /^Named by .* when the first reply landed/, 'its description says how it was named');
             observations.push({ name: 'minted name', engine, device, width, theme, level, ...seen });
             await shot(p, `stack-minted-${device}-${width}-${level}-${theme}`);
           }
@@ -7536,7 +7573,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await p.key('Enter');
         await until(async () => (await actsOf(topic, ids.root))?.name?.text === 'Cabin, July 12', `${device}: Core holds the typed name`);
         assert.equal((await actsOf(topic, ids.root)).name.minted, undefined, `${device}: a typed name is not minted`);
-        await becomes(async () => { const t = await tab(p, ids.root); return t && [t.name, t.named, /^Named by You for everyone here/.test(t.title)]; }, ['Cabin, July 12', null, true], `${device}: the typed name, no mark, and its tooltip says the person named it`);
+        await becomes(async () => { const t = await tab(p, ids.root); return t && [t.name, t.named, /^Named by You for everyone here/.test(t.description)]; }, ['Cabin, July 12', null, true], `${device}: the typed name, no mark, and its description says the person named it`);
         const late = await control({ method: 'stack_act', sender: minter, kind: 'stack.name', message_id: ids.root, operation_id: `${topic}-late`, args: { name: words, minted: true } });
         assert.equal(late.error?.code, 'ALREADY_NAMED', `${device}: a typed name is never replaced by a mint`);
         assert.equal((await tab(p, ids.root)).name, 'Cabin, July 12', `${device}: and the person's name stays`);
@@ -7665,7 +7702,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         const row = await p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(earlierButton(ids.root))}),r=b.getBoundingClientRect(),s=b.closest('.reply-stack').getBoundingClientRect();
           return {height:r.height,narrow:r.width<s.width*.75,inside:r.left>=s.left&&r.right<=s.right,title:b.title,tag:b.tagName,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
         assert.ok(row.height >= 44 && row.narrow && row.inside && row.tag === 'BUTTON', `${at}: the row is one short line, 44px to touch: ${JSON.stringify(row)}`);
-        assert.equal(row.title, 'Show all 8, for this visit', `${at}: its tooltip says what a press does`);
+        assert.equal(row.title, '');
         assert.equal(row.sideways, false, `${at}: nothing scrolls sideways`);
         for (const theme of ['light', 'dark']) { await dossierTheme(p, theme); await shot(p, `stack-earlier-closed-${device}-${width}-${theme}`); }
         await dossierTheme(p, 'light');
@@ -7912,7 +7949,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   });
 
   // Item 474: a message's images show as thumbnails in its card, on the topic page and in a dossier, the right
-  // rail's thumbnail size (4.2rem), in the order sent, each named "Image: …" with its name as a tooltip, each read
+  // rail's thumbnail size (4.2rem), in the order sent, each named "Image: …", each read
   // through the message that carries it, so only someone who may read that message gets it. The Reader keeps its
   // Open for each; a message with no image, a file that is not an image and a folded row are unchanged; an image
   // Theseus refuses shows its name and no picture.
@@ -7941,7 +7978,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           return {name:h.getAttribute('aria-label'),title:h.title,role:h.getAttribute('role'),square:Math.abs(b.width-b.height)<=${THUMB_SQUARE_PX},size:Math.abs(b.width-parseFloat(getComputedStyle(document.documentElement).fontSize)*4.2)<=${THUMB_SIZE_PX},
             picture:Boolean(i&&!i.hidden&&i.naturalWidth>0),words:[...h.querySelectorAll(':scope > .card-image-name')].filter(n=>n.getClientRects().length).map(n=>n.textContent).join(''),inCard:b.left>=cb.left-${THUMB_EDGE_PX}&&b.right<=cb.right+${THUMB_EDGE_PX}}}):null}
       return {thumbs:out,rail:Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize)*4.2*10)/10,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-    const image = (name, rail, picture = true) => ({ name: `Image: ${name}`, title: name, role: 'group', square: true, size: true, picture, words: picture ? '' : name, inCard: true });
+    const image = (name, rail, picture = true) => ({ name: `Image: ${name}`, title: '', role: 'group', square: true, size: true, picture, words: picture ? '' : name, inCard: true });
     const want = (rail, refused = false) => ({ thumbs: { root: null, two: [image('palette.png', rail), image('one.jpg', rail)], plain: null, file: null, folded: null, last: null,
       single: [image('screen.png', rail, !refused)] }, rail, sideways: false });
     for (const device of Object.keys(DEVICES)) {
@@ -8010,7 +8047,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         rail:[...document.querySelectorAll('.things-thumbs img.image-thumb')].map(i=>media(i.dataset.key))};
       for(const h of document.querySelectorAll('#messages .card-image')){const b=h.getBoundingClientRect(),i=h.querySelector(':scope > img'),k=h.dataset.key;
         out.hosts.push({media:media(k),message:h.closest('.message-card').dataset.id,drawn:h.getClientRects().length>0,top:b.top,bottom:b.bottom,
-          asked:Boolean(i),picture:Boolean(i&&!i.hidden&&i.naturalWidth>0),name:h.getAttribute('aria-label'),title:h.title,role:h.getAttribute('role')})}
+          asked:Boolean(i),picture:Boolean(i&&!i.hidden&&i.naturalWidth>0),name:h.getAttribute('aria-label'),filename:h.querySelector(':scope > .card-image-name').textContent,title:h.title,role:h.getAttribute('role')})}
       return out})()`;
     // Drawn within half a window of the window, give or take slack pixels at its edges.
     const near = (look, h, slack) => h.drawn && h.bottom > -look.H / 2 - slack && h.top < look.H * 1.5 + slack;
@@ -8039,11 +8076,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.deepEqual(look.hosts.filter(h => h.asked && !look.reads.includes(h.media)).map(h => h.message), [], `${at}: a square never read asks for no picture`);
       return got;
     };
-    // Every square in view shows its picture, named for a screen reader and by its file's name under the pointer.
+    // Every square in view shows its picture, named for a screen reader with its full filename.
     const shown = (look, at) => {
       const seen = look.hosts.filter(h => inView(look, h));
       assert.ok(seen.length > 0, `${at}: a thumbnail is in view`);
-      for (const h of seen) assert.deepEqual([h.picture, h.role, h.name, `Image: ${h.title}`], [true, 'group', `Image: ${h.title}`, h.name], `${at}: ${h.message}'s thumbnail shows, named`);
+      for (const h of seen) assert.deepEqual([h.picture, h.role, h.name, h.title], [true, 'group', `Image: ${h.filename}`, ''], `${at}: ${h.message}'s thumbnail shows, named`);
     };
     for (const device of Object.keys(DEVICES)) {
       const topic = `card-thumbs-near-${device}`, ids = await seed(topic, seeds);
@@ -9453,7 +9490,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           // In a window 760px or narrower (a phone's) the three fold into ⋯ alone, which offers Reply and Move below
           // More first: there the tab may reach 85% of the folder, and the paper past its corner holds one glyph.
           const folded = device === 'phone' || width <= 760, shownTools = folded ? { menu: TOOL_NAMES.menu } : TOOL_NAMES;
-          assert.deepEqual(f.tools.map(t => [t.tool, t.label, t.title]), Object.entries(shownTools).map(([tool, name]) => [tool, name, name]),
+          assert.deepEqual(f.tools.map(t => [t.tool, t.label, t.title]), Object.entries(shownTools).map(([tool, name]) => [tool, name, '']),
             folded ? `${device} ${width}: ⋯ alone, named with its tooltip` : `${device} ${width}: Reply, Move below More and ⋯, each named with that name as its tooltip`);
           for (const t of f.tools) {
             assert.ok(t.glyph, `${device} ${width}: ${t.tool} is a glyph, not a word`);
@@ -9784,7 +9821,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await until(() => p.evaluate(`!document.querySelector('#messages .reply-stack[data-stack="${ids.root}"]').getClientRects().length && Boolean(document.querySelector('#messages .stack-more')?.getClientRects().length)`), `${device}: the dossier is below a closed More`);
       await press(p, device, '#messages .stack-more');
       await showTools(p, device, ids.root);
-      assert.deepEqual(await p.evaluate(`(b=>[b.getAttribute('aria-label'),b.title])(document.querySelector(${JSON.stringify(toolOf(ids.root, 'aside'))}))`), ['Bring back above More', 'Bring back above More'], `${device}: below More the glyph brings it back`);
+      assert.deepEqual(await p.evaluate(`(b=>[b.getAttribute('aria-label'),b.title])(document.querySelector(${JSON.stringify(toolOf(ids.root, 'aside'))}))`), ['Bring back above More', ''], `${device}: below More the glyph brings it back`);
       await titleAct(p, device, ids.root, 'aside');
       await until(async () => !await below(), `${device}: Core holds it above More again`);
       if (device === 'laptop') {
@@ -9867,7 +9904,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const f = await barFacts(p);
       const named = act => f.find(b => b.act === act);
       assert.deepEqual(f.map(b => b.act), ['thumb', 'reply', 'update', 'keep', 'more'], `${device}: the eligible short reply shows both hover actions`);
-      assert.deepEqual([named('reply').glyph, named('reply').words, named('reply').label, named('reply').title], [true, '', 'Reply', 'Reply'], `${device}: Reply is a named glyph, not the word`);
+      assert.deepEqual([named('reply').glyph, named('reply').words, named('reply').label, named('reply').title], [true, '', 'Reply', ''], `${device}: Reply is a named glyph, not the word`);
       if (device === 'phone') for (const b of f) assert.ok(b.width >= 44 && b.height >= 44, `phone: ${b.act} is 44px to touch: ${JSON.stringify(b)}`);
       await shot(p, `message-bar-${device}-short`);
       if (device === 'phone') {
@@ -9934,7 +9971,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const hasFull = () => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(full)})?.getClientRects().length)`);
       await until(hasFull, `${device}: the clipped middle card offers Show all`);
       assert.deepEqual(await p.evaluate(`(button=>[button.getAttribute('aria-label'), button.title, Boolean(button.querySelector('svg'))])(document.querySelector(${JSON.stringify(full)}))`),
-        ['Show all', 'Show all', true]);
+        ['Show all', '', true]);
       if (device === 'laptop') {
         // Tab goes through the bar before reaching the card's Show all.
         await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.long))}).focus({preventScroll:true})`);
@@ -10702,7 +10739,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       }
       await dossierTheme(p, 'light');
       assert.equal(badge.lands, 'unread', `${device}: the count leads to the oldest unread message`);
-      assert.equal(badge.tip, 'Show the oldest unread message', `${device}: the count says where it leads`);
+      assert.equal(badge.tip, '', `${device}: the count has no native tooltip`);
       if (touch) assert.deepEqual(badge.reach, { up: true, down: true, left: true, right: true }, `${device}: the count answers a finger 44px each way`);
       // On screen, the page reports it read: Core settles the message, and the count goes.
       await until(async () => (await view('topic_unread', { topic_id: deep })).oldest_unread === null, `${device}: read on screen, Core settles it`);

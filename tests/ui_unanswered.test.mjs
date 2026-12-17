@@ -206,8 +206,8 @@ test('the line says when that message was sent, today\'s time alone, and its tit
   const line = placeNewLine(host, 30, doc, undefined, sent);
   assert.equal(line.text, 'New above · 4:40 AM');
   assert.deepEqual([line.find('new-line-label')?.text, line.find('new-line-time')?.text], ['New above', ' · 4:40 AM'], 'the label and the time are separate spans');
-  assert.equal(line.find('new-line-time').children[1].title, '4:40 AM Thu Nov 5', 'the time\'s title keeps the date');
-  assert.match(line.title, /4:40 AM Thu Nov 5/, 'and so does the line\'s');
+  assert.equal(line.find('new-line-time').children[1].title, undefined);
+  assert.equal(line.title, undefined);
   // Placed again after midnight, the same line says it was yesterday.
   const now = clock.now;
   clock.now = () => new Date(2026, 10, 6, 0, 5).getTime();

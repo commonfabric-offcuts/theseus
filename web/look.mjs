@@ -5,6 +5,7 @@
 // - System | Terminal | Editorial (data-type; look.css): reading and interface type on this device.
 // - Quiet | Vivid (data-agent-colors; agent-colors.css): how strongly agents' cards and names are tinted.
 // - Light on | Light off (data-pointer-light; pointer-light.mjs, 1010): pointer passages, independent of keyboard outlines.
+// - Fold on swipe (data-fold-on-swipe): in one dossier, opt in to folding individual messages.
 // - The middle column's colour (data-bench; look.css, 1001): Slate, the default, Graphite, or the look's own third,
 //   Midnight in Bookends and Umber in Paper (1011), each drawn for the look and theme in use. The switch names the
 //   look, then shows its three colours as swatches; a third chosen stays the third when the look changes.
@@ -35,6 +36,8 @@ const SWITCHES = [
     ['', 'Light on', 'Light passages under the pointer'], ['off', 'Light off', 'Keep pointer passage lighting off; keyboard outlines stay on']] },
   { key: 'theseus-light-colour', attr: 'lightColour', label: 'Passage lighting colour', choices: [
     ['lighter', 'lighter', 'A lighter field behind the passage'], ['', 'Middle', 'The existing passage colour'], ['darker', 'darker', 'A darker field behind the passage']] },
+  { key: 'theseus-fold-on-swipe', attr: 'foldOnSwipe', label: 'Fold on swipe', caption: 'Fold on swipe ·', choices: [
+    ['', 'Off', 'Swipe anywhere in the dossier to move it'], ['on', 'On', 'Swipe a message to fold it or the dossier name to move the dossier']] },
   { key: 'theseus-bench', attr: 'bench', label: 'Middle colour', swatches: true, choices: [
     ['', 'Slate', 'Slate: the cool grey-green the middle column has always had'], ['graphite', 'Graphite', 'Graphite: a plain neutral grey'],
     ['umber', 'Umber', 'Umber: a warm brown-grey']] },
@@ -75,14 +78,13 @@ const paint = s => {
     s.el.querySelectorAll('button').forEach((button, index) => {
       const label = labels[index];
       button.dataset.highlight = label.toLowerCase();
-      button.title = label;
       button.setAttribute('aria-label', label);
     });
   }
   if (s === bench && s.el) s.el.hidden = root.dataset.look === 'black';
   if (s.attr === 'lightColour' && s.el) s.el.hidden = root.dataset.pointerLight === 'off';
   if (s.swatches) s.el?.querySelectorAll('button').forEach((b, i) => {
-    const [value, label, tip] = s.choices[i]; b.dataset.value = value; b.title = tip; b.setAttribute('aria-label', label);
+    const [value, label, tip] = s.choices[i]; b.dataset.value = value; b.setAttribute('aria-label', label); b.setAttribute('aria-description', tip);
   });
   s.el?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.value === s.value)));
   // The middle colour's switch names the look its colours belong to.
@@ -119,6 +121,12 @@ function mount() {
     if (!s.el) {
       s.el = document.createElement('span');
       s.el.className = 'look-switch'; s.el.dataset.switch = s.attr; s.el.setAttribute('role', 'group'); s.el.setAttribute('aria-label', s.label);
+      if (s.caption) {
+        const caption = document.createElement('span');
+        caption.setAttribute('aria-hidden', 'true');
+        caption.textContent = s.caption;
+        s.el.append(caption);
+      }
       if (s.swatches) { const name = document.createElement('span'); name.className = 'look-switch-name'; name.setAttribute('aria-hidden', 'true'); s.el.append(name); }
       let buttons = s.el;
       if (s === highlight) {
@@ -132,7 +140,8 @@ function mount() {
       }
       for (const [value, label, tip] of s.choices) {
         const button = document.createElement('button');
-        button.type = 'button'; button.title = tip; button.dataset.value = value;
+        button.type = 'button'; button.dataset.value = value;
+        if (!s.swatches && s !== highlight) button.setAttribute('aria-description', tip);
         if (s === highlight) button.className = 'highlight-swatch';
         else if (s.swatches) { button.className = 'look-swatch'; button.setAttribute('aria-label', label); }
         else button.textContent = label;

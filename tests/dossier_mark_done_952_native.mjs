@@ -119,7 +119,7 @@ try {
     await page.locator('body[data-ready=true]').waitFor();
     cell.phase = 'main menu';
     if (phone) {
-      await stack(ask).locator('[data-tool="reply"][aria-label="Ask about this dossier"]').waitFor({ state: 'attached' });
+      await stack(ask).locator('[data-tool="reply"][aria-label="Reply"]').waitFor({ state: 'attached' });
     }
     await cardMenu(ask);
     await option(/^Mark done/).waitFor().catch(async error => {

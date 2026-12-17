@@ -2,12 +2,101 @@
 const copy = value => structuredClone(value);
 const realTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
 const finite = value => Number.isFinite(value) && value >= 0 ? Math.min(value, 3600000) : 0;
+const reportMs = value => Math.round(value * 1000) / 1000;
+const terminalSamples = new Set(['agents_open', 'wiki_open', 'fold']);
 const burdenKeys = ['loaded_messages', 'retained_messages', 'rendered_cards', 'window_limit'];
 const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
+const admissionPriority = 5;
+const requestPriority = 6;
+
+// Journal and queue detail can fill a trace before its final request starts.
+// Keep request milestones and paint while either limit still has room for them.
+function phasePriority(name) {
+  if (name.startsWith('journal_')) return 0;
+  switch (name) {
+    case 'api_queue': return 1;
+    case 'response_decoded': return 2;
+    case 'session_queue': return 3;
+    case 'server_admission': return admissionPriority;
+    case 'fetch_dispatch':
+    case 'response_headers':
+    case 'server_store': return requestPriority;
+    default: return endpointPhase(name) ? 7 : 4;
+  }
+}
+
+function phaseToDrop(phases, below = Infinity) {
+  let drop = -1;
+  for (const [index, phase] of phases.entries()) {
+    const priority = phasePriority(phase.name);
+    if (priority < below) {
+      drop = index;
+      below = priority;
+      if (priority === 0) break;
+    }
+  }
+  return drop;
+}
+
+function trimReportPhases(row, tooLarge, below) {
+  while (tooLarge(row)) {
+    const drop = phaseToDrop(row.phases, below);
+    if (drop < 0) return;
+    row.phases.splice(drop, 1);
+    row.dropped_phases++;
+  }
+}
+
+function compactRequestOperations(row) {
+  const operations = new Map();
+  for (const phase of row.phases) {
+    if (phase.name === 'fetch_dispatch' && phase.request && phase.operation) {
+      operations.set(phase.request, phase.operation);
+    }
+  }
+  // The dispatch still correlates the operation with every milestone sharing its request ID.
+  const phases = row.phases.map(phase =>
+    phase.name !== 'fetch_dispatch' && operations.get(phase.request) === phase.operation
+      ? { ...phase, operation: null } : phase);
+  return { ...row, phases };
+}
 
 export function timingCall(timing, method, ...args) {
   try { return timing?.[method]?.(...args); } catch { return undefined; }
+}
+
+export function finishPaint(timing, phase) {
+  if (!timing || timingCall(timing, 'hasEndpoint', phase)) return;
+  timingCall(timing, 'endpoint', phase);
+  timingCall(timing, 'finish');
+}
+
+export function finishUnpainted(timing, phase) {
+  if (timing && !timingCall(timing, 'hasEndpoint', phase)) timingCall(timing, 'finish', 'incomplete');
+}
+
+export function loadTimedModule(timing, load) {
+  const end = timingCall(timing, 'span', 'module_load');
+  const loading = load();
+  return end ? loading.finally(() => timingCall(end, 'call')) : loading;
+}
+
+// A shared view can already be dispatched when the first timed reader joins.
+// Retain its bounded phase offsets until the readers receive the answer.
+export class SharedReadTiming {
+  constructor() { this.phases = []; this.counts = new Map(); }
+
+  mark(name, fields) {
+    if (this.phases.length < 32) this.phases.push({ name, fields, at: performance.now() });
+  }
+
+  count(name) { this.counts.set(name, (this.counts.get(name) ?? 0) + 1); }
+
+  apply(trace) {
+    for (const { name, fields, at } of this.phases) timingCall(trace, 'observedMark', name, at, fields);
+    for (const [name, count] of this.counts) timingCall(trace, 'count', name, count);
+  }
 }
 
 // One pending diagnostic envelope, including its original authority, survives an
@@ -73,7 +162,8 @@ export class ActionTimings {
     if (this.reporting) return this.reporting;
     this.timers.clearTimeout(this.flushTimer); this.flushTimer = undefined; this.demand = false;
     if (!this.flight) {
-      const actions = [...this.dirty].map(key => this.records.get(key)).filter(trace => trace && trace.row.kind !== 'idle');
+      const actions = [...this.dirty].map(key => this.records.get(key)).filter(trace =>
+        trace && trace.row.kind !== 'idle' && (!terminalSamples.has(trace.row.kind) || trace.terminalAt !== undefined));
       actions.sort((a, b) => Number(this.pendingActions.has(b.row.id)) - Number(this.pendingActions.has(a.row.id)));
       const idle = this.idleTrace && !this.idleTrace.retired ? this.idleTrace : null;
       const traces = actions.slice(0, idle ? 15 : 16);
@@ -119,7 +209,8 @@ export class ActionTimings {
           for (const entry of list.getEntries()) for (const trace of this.records.values()) {
             const end = trace.row.outcome === 'running' ? this.now() : trace.start + trace.row.elapsed_ms;
             const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(trace.start, entry.startTime);
-            if (trace.retired || !(overlap > 0)) continue;
+            if (trace.retired || !(overlap > 0) ||
+                (terminalSamples.has(trace.row.kind) && trace.terminalAt !== undefined)) continue;
             trace.change(() => { trace.row.long_tasks.count++; trace.row.long_tasks.duration_ms += finite(overlap); });
           }
           const overhead = finite(this.now() - began);
@@ -166,8 +257,7 @@ class ActionTrace {
     this.change(() => {
       if (this.row.phases.length >= 32) {
         this.row.dropped_phases++;
-        if (!endpointPhase(name)) return;
-        const index = this.row.phases.findIndex(phase => !endpointPhase(phase.name));
+        const index = phaseToDrop(this.row.phases, phasePriority(name));
         if (index < 0) return;
         this.row.phases.splice(index, 1);
       }
@@ -186,7 +276,14 @@ class ActionTrace {
     });
   }
   requestId() { return this.owner.uuid(); }
-  count(name) { if (this.terminalAt !== undefined) return; this.change(() => { if (Object.hasOwn(this.row.counts, name)) this.row.counts[name]++; }); }
+  wantsResourceTag() { return !terminalSamples.has(this.row.kind); }
+  observedMark(name, at, fields) {
+    this.mark(name, { at_ms: finite(at - this.start), ...fields });
+  }
+  count(name, by = 1) {
+    if (this.terminalAt !== undefined) return;
+    this.change(() => { if (Object.hasOwn(this.row.counts, name)) this.row.counts[name] += by; });
+  }
   hasEndpoint(name) { return this.endpoints.has(name); }
   endpoint(name) {
     if (this.endpoints.has(name) || this.retired || this.terminalAt !== undefined) return;
@@ -228,10 +325,23 @@ class ActionTrace {
   }
   snapshot() {
     const row = copy(this.row); row.lost_records = this.owner.localDropped; row.report_failures = this.owner.failedReports;
-    while (new TextEncoder().encode(JSON.stringify(row)).length > 4096 && row.phases.length) {
-      const index = row.phases.findIndex(phase => !endpointPhase(phase.name));
-      row.phases.splice(index < 0 ? 0 : index, 1); row.dropped_phases++;
+    const encoder = new TextEncoder();
+    const tooLarge = record => encoder.encode(JSON.stringify(record)).length > 4096;
+    if (!tooLarge(row)) return row;
+    // Round only the oversized snapshot, keeping microsecond resolution.
+    for (const phase of row.phases) {
+      phase.at_ms = reportMs(phase.at_ms);
+      if (phase.duration_ms !== null) phase.duration_ms = reportMs(phase.duration_ms);
     }
+    if (row.kind === 'send') {
+      trimReportPhases(row, tooLarge, admissionPriority);
+      if (!tooLarge(row)) return row;
+      const compact = compactRequestOperations(row);
+      trimReportPhases(compact, tooLarge, requestPriority);
+      if (!tooLarge(compact)) return compact;
+      // If the required milestones still cannot fit, retain the original links for survivors.
+    }
+    trimReportPhases(row, tooLarge);
     return row;
   }
 }

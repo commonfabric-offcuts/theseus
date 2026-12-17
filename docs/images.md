@@ -47,10 +47,10 @@ is not read. A sent message's images in the Reader keep their Open button;
 its read does not take a turn, so it can still meet a busy refusal while
 thumbnails load.
 
-A sent message's images also show as thumbnails in its card on the topic
-page and in a dossier, read in the same turns but behind every other read,
-so a composer's thumbnails never wait for a topic's cards, and only once the
-card is drawn near the window (docs/topic-reading.md, "Images in a card").
+Pictures also show in the message's card once it comes near the window.
+Pictures from people use the available width, and agents' pictures use small
+squares. These reads queue behind the composer's. See
+[Images in a card](topic-reading.md#images-in-a-card-474) for the layout.
 
 A narrower row, on a phone, shows no thumbnail. Beside one, the row's words
 would have so little room that their lines change as Check confirmation or
@@ -61,7 +61,9 @@ finger; without one, the row lays out as it did before thumbnails.
 
 A message image opens in a floating window on a desktop with a fine pointer.
 This works from a message or its Reader, a cover, Files, and an agent’s Outputs.
-A phone or coarse pointer opens the full-screen image page. Command-click,
+A phone or coarse pointer opens the full-screen image page. **Actual size**
+appears if the picture was scaled to fit. Scroll the picture to see the rest,
+and choose **Fit** to see the whole picture again. Command-click,
 Ctrl-click, Shift-click, Option-click, and middle-click open that page in a
 new tab. The image address
 names its attachment and message, which the viewer checks before showing bytes.

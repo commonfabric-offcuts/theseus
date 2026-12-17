@@ -33,7 +33,6 @@ export function paintAnswerLinks(host, item) {
     dossier.className = 'answer-link-dossier';
     const title = doc.createElement('span');
     title.textContent = answer.dossier;
-    title.title = answer.dossier;
     dossier.append('“', title, '”');
     anchor.append(author, ' ', dossier);
     if (Number.isFinite(answer.sent_ms)) {
@@ -44,10 +43,10 @@ export function paintAnswerLinks(host, item) {
     return anchor;
   }));
 }
-export function cardWordOptions(item, { revision, showChanges = true, displayRules = [] } = {}) {
+export function cardWordOptions(item, { revision, showChanges = true, displayRules = [], copyFences = 'feed', editableCode = false } = {}) {
   return { partial: item.preview === true, replyBasis: item.reply_basis ?? null,
-    agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed',
-    revision, struck: item.struck ?? null, showChanges, displayRules };
+    agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences, editableCode,
+    revision, struck: item.struck ?? null, showChanges, displayRules, broadcastWords: !item.whisper && !item.outside };
 }
 export function paintCardWords(card, item, options = {}) {
   const doc = card.ownerDocument;

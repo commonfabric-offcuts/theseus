@@ -140,6 +140,8 @@ class Memory(MemoryTransfers):
         version = db.execute("SELECT version FROM memory_notebooks WHERE scope_kind=? AND scope_id=?",
                              (scope["kind"], scope["id"])).fetchone()[0]
         self._change(db, scope["kind"], scope["id"], "memory", item_id, revision)
+        if revision > 1:
+            self._signal_wiki_photo_notes(db, item_id, revision)
         return {"item_id": item_id, "owner_scope": scope, "revision": revision,
                 "source_ref": {"kind": "memory", "id": item_id, "revision": revision}, "notebook_version": version}, [
                     {"kind": "memory", "id": item_id, "version": revision},
@@ -498,6 +500,34 @@ class Memory(MemoryTransfers):
         offers its pencil. A draft page is listed to an agent with its title and its mark and no words (withheld)."""
         scope = self._memory_scope(db, actor, args.get("owner_scope"))
         return self._memory_item_page(db, actor, scope, args)
+
+    def _view_outcome_knowledge_pages(self, db, actor, args):
+        scope = self._memory_scope(db, actor, {"kind": "workspace", "id": args.get("workspace_id")})
+        limit = _page_size(args)
+        params = {"workspace": scope["id"], "after": args.get("cursor", 0), "limit": limit + 1}
+        current = "CROSS JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
+        entries = "FROM memory_items i INDEXED BY scoped_memory_items " + current
+        where = "WHERE i.scope_kind='workspace' AND i.scope_id=:workspace AND r.deleted=0"
+        select = (
+            "SELECT i.id,i.seq,i.current_revision AS revision,substr(r.title,1,256) AS title,"
+            "r.author_id AS author,o.recorded_ms AS edited_ms "
+        )
+        operation = "LEFT JOIN operations o ON o.actor_id=r.author_id AND o.id=r.operation_id "
+        rows = db.execute(select + entries + operation + where +
+                          " AND i.seq>:after ORDER BY i.seq LIMIT :limit", params).fetchall()
+        answer = {"instance_id": self.instance_id, "workspace_id": scope["id"],
+                  "reader_may_write": self._reader_may_write(db, actor, "workspace", scope["id"])}
+        if "recent_id" in args:
+            if "cursor" in args:
+                raise Refusal("INVALID_ARGUMENT", "Read a recently created page with the first page")
+            recent_id = _identifier(args["recent_id"], "recent_id")
+            # The primary key finds one exact page. Its scope and deletion guard match the list.
+            recent = db.execute(select + "FROM memory_items i " + current + operation + where + " AND i.id=:recent_id",
+                                dict(params, recent_id=recent_id)).fetchone()
+            answer["recent"] = dict(recent) if recent else None
+        if "cursor" not in args:
+            answer["total"] = db.execute("SELECT count(*) " + entries + where, params).fetchone()[0]
+        return _bounded_page(answer, rows, limit, dict, "seq")
 
     def _view_topic_pages_by_tag(self, db, actor, args):
         self._tag_reader(db, actor)

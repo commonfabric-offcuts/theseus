@@ -12,7 +12,6 @@ export class OutcomeTitle {
     this.notice.setAttribute('role', 'status');
     host.replaceChildren(this.input, this.notice);
     pencil.setAttribute('aria-label', 'Rename outcome');
-    pencil.title = 'Rename outcome';
     pencil.classList.add('outcome-title-pencil');
     pencil.onclick = () => this.edit();
     this.touch = doc.defaultView?.matchMedia?.('(hover:none)');

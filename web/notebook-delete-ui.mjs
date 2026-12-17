@@ -105,13 +105,16 @@ export async function notebookDeleteUI({doc,shell,api,bootstrap,open,current}) {
       if(ui.departures.has(page.item))return ui.departures.get(page.item);
       const run=(async()=>{const w=page.writing;if(!w||page.unavailable)return;
       ui.retained.add(w);
-      let departed=false;w.actionKept=async()=>{if(kind!=='memory.copy'&&!departed){departed=true;await close();}};
+      let departed=false;w.actionKept=async()=>{if(close&&kind!=='memory.copy'&&!departed){departed=true;await close();}};
       try {
         await w.action(kind,args,{title:w.value.title,scope:w.pageState.owner_scope,mode:page.mode});
         if(w.deleteUndo?.undoRequested)await w.finishDeleteUndo();ui.observe(w);
       }finally{
         w.actionKept=null;ui.retained.delete(w);
-        if(departed&&!ui.flights.has(page.item)){await w.serial.catch(()=>{});w.close();page.store.close();if(ui.pages.get(page.item)===page)ui.pages.delete(page.item);}
+        if((departed||page.detached)&&!ui.flights.has(page.item)){
+          await w.serial.catch(()=>{});w.close();await page.store.close();
+          if(ui.pages.get(page.item)===page)ui.pages.delete(page.item);
+        }
       }})();ui.departures.set(page.item,run);return run.finally(()=>{if(ui.departures.get(page.item)===run)ui.departures.delete(page.item);});
     },
     start(){ui.render();ui.resume();},

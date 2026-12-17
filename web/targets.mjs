@@ -6,7 +6,7 @@ import { freeGB } from './health.mjs';
 // word from targets-words.mjs. The panels read again on every commit; a repaint
 // leaves every node it draws again in place (repaint.mjs), so a press held across
 // a commit still clicks, and the reader's open groups, checks and words stay.
-import { datedTime, shownTime } from './times.mjs';
+import { shownTime } from './times.mjs';
 import { checkChart, problemsChart } from './charts.mjs';
 import { on, repaint } from './repaint.mjs';
 import {
@@ -32,7 +32,7 @@ function el(tag, attrs, ...kids) {
   for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) node.append(kid);
   return node;
 }
-const time = ms => (typeof ms === 'number' ? el('time', { datetime: new Date(ms).toISOString(), title: datedTime(ms), 'data-ms': String(ms), text: shownTime(ms) }) : null);
+const time = ms => (typeof ms === 'number' ? el('time', { datetime: new Date(ms).toISOString(), 'data-ms': String(ms), text: shownTime(ms) }) : null);
 const day = ms => (typeof ms === 'number' ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
 const chip = (text, kind) => el('span', { class: `tg-chip${kind ? ' ' + kind : ''}`, text });
 const statusChip = status => chip(STATUS[status] ?? status, 'status-' + status);
@@ -272,7 +272,7 @@ export class OutcomeTargets {
     if (!Array.isArray(writer.topics)) return el('span', { class: 'muted', text: 'Reading its topics…' });
     if (!writer.topics.length) return el('span', { class: 'muted', text: `No topic in this outcome yet. Start one, then ask ${view.owner} there.` });
     return writer.topics.map(topic => el('button', { type: 'button', class: 'tg-topic-chip', 'data-key': 'ask-topic:' + topic.id, 'aria-pressed': String(topic.id === writer.topic),
-      text: topic.title, title: topic.title, onclick: () => { writer.topic = topic.id; this.paint(); } }));
+      text: topic.title, onclick: () => { writer.topic = topic.id; this.paint(); } }));
   }
 
   async saveWriter() {

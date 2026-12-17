@@ -357,8 +357,8 @@ export class FolderSelection {
     this.clearButton.disabled = blocked;
     this.create.disabled = this.move.disabled = blocked || Boolean(this.picking);
     this.alias.disabled = this.move.disabled || this.folderIds.size > 0 || !this.surface && !this.outcome?.folders.rows.size;
-    if (this.folderIds.size) this.alias.title = aliasesForTopics;
-    else this.alias.removeAttribute('title');
+    if (this.folderIds.size) this.alias.setAttribute('aria-description', aliasesForTopics);
+    else this.alias.removeAttribute('aria-description');
     this.retry.hidden = !this.pending || this.busy;
   }
 
@@ -816,7 +816,7 @@ export class FolderSelection {
     const button = inlineButton?.getClientRects().length ? inlineButton : null;
     this.cancelRename?.();
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
-    form.className = 'ol-folder-rename';
+    form.className = 'ol-folder-rename rail-line';
     input.type = 'text'; input.value = folder.name;
     input.setAttribute('aria-label', 'Folder name');
     form.append(input);

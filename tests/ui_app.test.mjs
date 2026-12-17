@@ -1929,6 +1929,12 @@ test('907 Escape keeps writing; a failed local save leaves the card editable', a
   assert.equal(await f.registry.hideCard(p), true);
   assert.equal(f.registry.isCurrent(p), false);
   assert.equal((await f.journal.own(editor.key)).snapshot.draft.body, 'Kept after Escape');
+  p.hidden = false;
+  assert.equal(await f.registry.hideCard(p, { finish: () => {
+    assert.equal(p.hidden, false, 'the fold can hold the reply before activity paints it hidden');
+    p.hidden = true;
+    return true;
+  } }), true);
   p.hidden = false; editor.edit({ body: 'Do not lose this' });
   const put = f.backend.put; f.backend.put = async () => { throw Error('disk unavailable'); };
   await assert.rejects(f.registry.hideCard(p), /Not closed/);

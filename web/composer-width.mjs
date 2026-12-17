@@ -39,7 +39,7 @@ export function composerWidth(dialog, preferences = () => null) {
     edge.className = 'composer-edge'; edge.dataset.edge = side; edge.tabIndex = 0;
     edge.setAttribute('role', 'separator'); edge.setAttribute('aria-orientation', 'vertical');
     edge.setAttribute('aria-label', `Resize composer from ${side}`);
-    edge.setAttribute('aria-controls', dialog.id); edge.title = `Drag the ${side} edge to resize composer`;
+    edge.setAttribute('aria-controls', dialog.id);
     edge.addEventListener('pointerdown', event => {
       if (!active() || event.button !== 0 || event.isPrimary === false || drag) return;
       event.preventDefault(); event.stopPropagation();
