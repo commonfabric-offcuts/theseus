@@ -200,6 +200,8 @@ class TeamPreview(TeamCase):
                                  "actor_id": "owner", "text": words, "options": ["Tonight", "Wait for morning"],
                                  "default": "Tonight", "reason": None,
                              }]})
+        for index in range(8):
+            self.post(f"Earlier agent card message {index + 1}.", ms=now - 10_000 - index * 1000, actor="agent-a")
         first_words = "Could you check the first update?"
         first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
                           ask_wait={"root_id": None, "cover_revision": 0, "questions": [{

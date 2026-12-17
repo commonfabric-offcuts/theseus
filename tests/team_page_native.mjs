@@ -174,7 +174,7 @@ try {
     assert.equal(await fromTopic.getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('#messages').isVisible(), false);
     assert.equal(await card.locator('.person-pill button').textContent(), topicOnly ? 'smarter-agent' : 'Builder');
-    assert.equal(await card.locator('.agent-calendar-day').count(), 14);
+    assert.equal(await card.locator('[data-calendar-date]').count(), 14);
     const feed = page.getByRole('tab', { name: 'Feed', exact: true });
     const newAgent = page.getByRole('button', { name: 'New agent…', exact: true });
     await newAgent.waitFor();

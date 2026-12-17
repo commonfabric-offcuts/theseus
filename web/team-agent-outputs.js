@@ -1,5 +1,6 @@
 import { arrangeCardFocusRows, cardFocusRow } from './team-card-focus.js';
 import { paintFileTile } from './file-tile.mjs';
+import { cardDisclosure } from './team-agent-disclosure.js';
 import { bindImageTile } from './image-window-links.mjs';
 import { isPictureAttachment } from './api.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
@@ -129,7 +130,7 @@ export class TeamCardOutputs {
     this.cache = new Map();
   }
 
-  section(page, row, name, { compact = false, limit = compact ? 3 : previewSize } = {}) {
+  section(page, row, name, { compact = false, limit = compact ? 3 : previewSize, fold = false } = {}) {
     const { doc } = this;
     const section = node(doc, 'section', 'agent-card-outputs');
     const heading = node(doc, 'h3', 'agent-card-label', compact ? 'Outputs' : 'Recent outputs');
@@ -146,7 +147,8 @@ export class TeamCardOutputs {
     notice.hidden = true;
     section.append(heading, all, body, releases, notice);
     this.views.get(row.actor_id)?.clearThumbnails?.();
-    const view = {body, tiles, empty, releases, all, notice, compact, limit};
+    const summary = fold ? cardDisclosure(section, 'outputs', 'Outputs', heading) : null;
+    const view = {body, tiles, empty, releases, all, notice, compact, limit, summary};
     this.views.set(row.actor_id, view);
     this.paint(view, this.cache.get(row.actor_id));
     return section;
@@ -157,6 +159,16 @@ export class TeamCardOutputs {
     const { body, tiles, empty, notice, releases, all, limit = previewSize } = view;
     const outputs = data?.outputs?.slice(0, limit) ?? null;
     const releaseRows = releasesOutsideTiles(outputs ?? [], data?.releases ?? []);
+    if (view.summary) {
+      const allOutputs = data?.outputs ?? [];
+      const otherReleases = releasesOutsideTiles(allOutputs, data?.releases ?? []);
+      const kinds = new Set(allOutputs.map(outputLabel).filter(Boolean).map(label =>
+        label.length < 4 ? label : label[0] + label.slice(1).toLowerCase()));
+      if (otherReleases.length) kinds.add('Release');
+      const count = allOutputs.length + otherReleases.length;
+      view.summary.textContent = count ? `${count} · ${[...kinds].join(', ')}`
+        : data ? 'Nothing made in the last two weeks' : 'Reading outputs…';
+    }
     const releaseKey = JSON.stringify(releaseRows);
     if (view.releaseKey !== releaseKey) {
       const line = agentReleaseLine(doc, releaseRows);

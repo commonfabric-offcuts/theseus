@@ -12357,6 +12357,15 @@ async function initialize() {
   };
   if (pageAnchor && !pageAnchor.revision && !showNoteFirst) showArrivingNote();
   if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();
+  if (menuArrival?.act === 'agent-ask' && topic.kind === 'conversation' && consumeMenuRoute(menuArrival)) run(async () => {
+    const actor = menuArrival.choice;
+    if (actor === bootstrap.actor) return;
+    if (outcomeMembers === null) await refreshMembers();
+    if (retired || topicUnavailable || topic?.id !== topicId) return;
+    const member = outcomeMembers?.find(person => person.actor_id === actor);
+    if (member?.kind === 'agent' && member.enabled !== false && !actorSeatEnded(actor))
+      inline?.popAgentCardAsk(actor, $('new-message'));
+  });
   if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
   if (route.act === 'discussion-answer' && consumeMenuRoute(route)) run(async () => {
     const split = route.choice.indexOf(':');
@@ -13533,6 +13542,13 @@ function agentCardMessageActions(workspace, current, topicId = null) {
     : openDestination({ ...topicTarget(item.topic_id, item.message_id), land: 'question' }, item.topic_title, opener));
   return {
     topicId, current, reply,
+    ask: (actor, opener) => {
+      if (!current()) return;
+      if (topicId && topic?.id === topicId) {
+        if (closeTopicAgents(false)) inline?.popAgentCardAsk(actor, $('new-message'));
+      } else run(() => openDestination(
+        { kind: 'conversation', id: workspace, act: 'agent-ask', choice: actor }, 'Conversation', opener));
+    },
     openForYou: opener => run(async () => {
       const panel = await openForYouWindow({ teamWorkspace: workspace });
       if (current() && opener.isConnected) return panel?.openOutcome(opener);

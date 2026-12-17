@@ -1086,6 +1086,20 @@ export class InlineComposer {
   popAddressed(addressee, intent, returnFocus, { explicit = false } = {}) {
     return this.popWithRecipients([addressee], { returnFocus, intent, explicit });
   }
+  popAgentCardAsk(actor, returnFocus) {
+    const editor = this.editor;
+    if (!editor || !this.admits()) return;
+    const { draft } = editor;
+    if (holdsWriting(draft)) {
+      const names = this.names(editor);
+      const sameAsk = draft.intent === 'ask' && !draft.whisper && !draft.wiki_subject &&
+        !draft.pencil_destination && names.length === 1 && names[0] === actor;
+      if (this.pop('message', { returnFocus }) && !sameAsk)
+        this.notice('Finish this draft before opening another Ask.');
+      return;
+    }
+    return this.popAddressed(actor, 'ask', returnFocus, { explicit: true });
+  }
   popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false }) {
     const editor = this.editor;
     if (!this.admits() || !this.pop('message', { returnFocus, sent })) return;
