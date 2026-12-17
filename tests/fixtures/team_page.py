@@ -1092,6 +1092,18 @@ def main():
                                        reply_without_quote="This reply is to the whole message.")
                 elif request["method"] == "agent-day-refresh":
                     answer = case.post("Refresh the agent page", ms=int(time.time() * 1000), actor="agent-a")
+                elif request["method"] == "creation-seat-state":
+                    # Model a host transition, then wake Team with a single commit.
+                    seat = request["seat"]
+                    if request["state"] == "ready":
+                        case.sql("UPDATE hosted_seats SET state='ready',stage='ready',version=version+1,"
+                                 "thread_id='fixture-creation-thread' WHERE id=?", (seat,))
+                    elif request["state"] == "refused":
+                        case.sql("UPDATE hosted_seats SET state='refused',stage='profile',reason='host_not_configured',"
+                                 "version=version+1 WHERE id=?", (seat,))
+                    else:
+                        raise ValueError("Unknown seat transition")
+                    answer = case.post("Seat state changed", ms=int(time.time() * 1000))
                 elif request["method"] == "inline-setup":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     seat = case.committed(case.command("workspace.hosted_seat_add",

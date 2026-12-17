@@ -4,6 +4,7 @@ import { ROLE_LABELS } from './role-chips.mjs';
 import { seatEfforts, seatModels } from './seat-journal.mjs';
 import { seatWords } from './headless-seat.mjs';
 import { flashAttention, revealSelection } from './reveal.mjs';
+import { agentCreationRecord } from './agent-creation-record.mjs';
 
 const programs = [['hosted', 'Theseus'], ...HARNESSES];
 const isHosted = value => value === 'hosted';
@@ -54,23 +55,8 @@ export function roleWarnings(team, roles, resolvedRoles) {
 // tab or returning to the grid can resume an exact, partially applied draft.
 export class AgentCreation {
   constructor({ api, bootstrap, read, workspace, topicId = null, storage = sessionStorage, id = () => crypto.randomUUID() }) {
-    const { authority_id, authority_epoch } = bootstrap.authority;
-    this.scope = { instance: bootstrap.instance_id, actor: bootstrap.actor, authority: { authority_id, authority_epoch } };
-    Object.assign(this, { api, read, storage, id, workspace, principal: bootstrap.actor_kind });
-    const keyFor = (...place) => 'theseus-agent-creation:' + JSON.stringify([this.scope, workspace, ...place]);
-    const teamKey = keyFor();
-    this.key = topicId ? keyFor(topicId) : teamKey;
-    const stored = storage.getItem(this.key);
-    this.record = stored ? JSON.parse(stored) : null;
-    // Earlier topic views saved drafts under the outcome key alone.
-    if (topicId && !this.record) {
-      const storedTeam = storage.getItem(teamKey);
-      const legacy = storedTeam ? JSON.parse(storedTeam) : null;
-      if (legacy && (!legacy.topicId || legacy.topicId === topicId)) {
-        this.key = teamKey;
-        this.record = legacy;
-      }
-    }
+    Object.assign(this, { api, read, storage, id, workspace, principal: bootstrap.actor_kind },
+      agentCreationRecord(bootstrap, workspace, topicId, storage));
     this.topicId = this.record?.topicId ?? topicId;
   }
 
@@ -135,7 +121,7 @@ export class AgentCreation {
     return refusedOutcome;
   }
 
-  async create() {
+  async create(confirmed) {
     if (this.topicId && !this.record.topicId) this.save({ ...this.record, topicId: this.topicId });
     if (this.topicId && !this.record.form.outcomes.some(row => row.id === this.workspace)) {
       const { workspace } = await this.read('workspace', { workspace_id: this.workspace });
@@ -163,6 +149,7 @@ export class AgentCreation {
           result.seat.role === args.role : result.harness === program),
       { workspaceRetry: true, take: receipt => ({ signIn: receipt.sign_in }) });
     const agent = result.agent;
+    confirmed?.();
     const actor = { actor_id: agent.id };
     if (roles.length && !this.record.receipts.roles) {
       const at = this.record.pending?.key === 'roles' ? null : await this.read('agent_roles', actor);
@@ -183,7 +170,7 @@ export class AgentCreation {
     let seat = result.seat;
     // An outcome draft can already have a seat setup retry recorded.
     const setup = this.record.pending;
-    if (this.topicId && seat && setup?.key.startsWith('seat-retry:')) {
+    if (seat && setup?.key.startsWith('seat-retry:')) {
       const { target, args, expected } = setup.request;
       const retried = await this.step(setup.key, 'workspace.hosted_seat_retry', target, args, expected,
         value => value?.seat?.id === seat.id && value.seat?.agent_id === agent.id);
@@ -218,8 +205,8 @@ export class AgentCreation {
 }
 
 export class AgentDraft {
-  constructor({ doc, workspace, answer, outside, color, creation, read, current, dismiss, finished, refresh }) {
-    Object.assign(this, { doc, workspace, answer, outside, creation, read, current, dismiss, finished, refresh });
+  constructor({ doc, workspace, answer, outside, color, creation, read, current, dismiss, finished, refresh, repaint }) {
+    Object.assign(this, { doc, workspace, answer, outside, creation, read, current, dismiss, finished, refresh, repaint });
     const kept = creation.record?.form;
     this.program = kept?.program ?? (answer.can_add_hosted ? 'hosted' : HARNESSES[0][0]);
     this.chosen = new Set(kept?.outcomes.map(row => row.id) ?? (outside ? [] : [workspace]));
@@ -317,11 +304,11 @@ export class AgentDraft {
       this.chosen.delete(skipped.id);
       void this.submitDraft();
     }, 'choice-chip agent-creation-skip-outcome');
-    this.done = button(doc, 'Show card', () => this.finish(), 'choice-chip');
+    this.done = button(doc, 'Done', () => this.finish(), 'choice-chip');
     this.done.hidden = true;
     const actions = make('div', 'agent-creation-actions');
     actions.append(this.submit, this.skipOutcome, this.done);
-    const foot = make('footer', 'agent-creation-footer');
+    const foot = this.footer = make('footer', 'agent-creation-footer');
     foot.append(actions, this.state, this.signIn);
     this.form.append(head, this.nameNote, this.fields, foot);
     this.form.onsubmit = event => { event.preventDefault(); void this.submitDraft(); };
@@ -363,12 +350,69 @@ export class AgentDraft {
   }
 
   reveal() {
-    revealSelection(this.card);
-    this.name.focus({ preventScroll: true });
-    flashAttention(this.card, 'agent-draft', 600);
+    const card = this.setupCard ?? this.card;
+    revealSelection(card);
+    (this.setupCard ?? this.name).focus({ preventScroll: true });
+    flashAttention(card, 'agent-draft', 600);
+  }
+
+  get confirmed() { return this.creation.record?.receipts.agent?.result; }
+
+  // Team can hear about a join before the Create receipt reaches this tab.
+  // Delay only new rows until we can identify the agent without guessing by name.
+  pendingMember(id) {
+    return Boolean(this.beforeCreate && !this.confirmed && !this.beforeCreate.has(id));
+  }
+
+  // The receipt can beat the roster, or belong to another outcome entirely.
+  // Until the real card is available show only the confirmed identity and
+  // saved choices. Never synthesize Team membership or editing rights.
+  setupPlaceholder() {
+    if (!this.card.hasAttribute('data-agent-draft')) return this.card;
+    const { agent, seat } = this.confirmed;
+    const head = el(this.doc, 'header', 'agent-card-header');
+    const title = el(this.doc, 'h2', 'person-pill');
+    title.append(el(this.doc, 'span', 'pill-name', agent.name));
+    const gear = button(this.doc, '⚙', () => {
+      this.fields.hidden = !this.fields.hidden;
+      gear.setAttribute('aria-expanded', String(!this.fields.hidden));
+    }, 'agent-card-gear');
+    gear.setAttribute('aria-label', 'Setup for ' + agent.name);
+    gear.setAttribute('aria-expanded', 'false');
+    this.fields.hidden = true;
+    head.append(title, el(this.doc, 'span', 'agent-card-label', seat ? 'Setting up seat' : 'Invitation'), gear);
+    delete this.card.dataset.agentDraft;
+    this.card.dataset.teamActor = agent.id;
+    this.card.dataset.cardLook = 'agent';
+    this.card.replaceChildren(head, this.fields);
+    return this.card;
+  }
+
+  mountSetup(card = this.setupPlaceholder()) {
+    this.setupCard = card;
+    card.tabIndex = -1;
+    card.dataset.creationSetup = '';
+    for (const family of AGENT_PALETTE) card.classList.toggle('agent-' + family, family === this.color);
+    if (this.footer.parentElement !== card) {
+      this.submit.type = 'button';
+      this.submit.onclick = () => void this.submitDraft();
+      card.firstElementChild.after(this.footer);
+    }
+    return card;
   }
 
   async open() {
+    if (this.confirmed) {
+      const saved = this.creation.record;
+      if (saved.configured && !saved.pending && (!this.creation.topicId || saved.receipts.topic)) {
+        this.created = { agent: this.confirmed.agent, seat: this.confirmed.seat };
+        this.state.dataset.phase = 'working';
+        this.state.textContent = this.created.seat ? 'Preparing the seat…' : 'Waiting for it to sign in…';
+        void this.observe(this.answer);
+      } else this.state.textContent = 'Continue to check the saved creation.';
+      this.paint();
+      return;
+    }
     this.name.focus();
     this.sizePrompt();
     if (this.creation.record) {
@@ -585,7 +629,7 @@ export class AgentDraft {
     const savedPrompt = kept?.receipts.agent?.signIn?.prompt;
     this.signIn.hidden = !savedPrompt;
     if (savedPrompt && this.paste.value !== savedPrompt) this.paste.value = savedPrompt;
-    this.submit.hidden = Boolean(this.created) && !this.retrySeat;
+    this.submit.hidden = this.busy && Boolean(this.confirmed) || Boolean(this.created) && !this.retrySeat;
     this.submit.textContent = this.choicesFailed ? 'Retry reading choices' : this.retrySeat ? 'Retry setup' :
       refused ? `Try ${refused.title} again` : kept ? 'Continue creation' : hosted ? 'Create and start' : 'Create';
     this.submit.disabled = Boolean(this.busy) || !this.choicesFailed && !kept &&
@@ -616,6 +660,7 @@ export class AgentDraft {
       return;
     }
     this.busy = true;
+    if (!this.confirmed) this.beforeCreate = new Set(this.teams.get(this.workspace).items.map(row => row.actor_id));
     this.paint();
     this.state.dataset.phase = 'working';
     this.state.textContent = isHosted(this.program) ? 'Preparing the seat…' : 'Creating the invitation…';
@@ -625,7 +670,14 @@ export class AgentDraft {
         this.creation.begin({ name, prompt, outside: this.outside, primary: this.primary(), outcomes: this.selected(),
           program: this.program, color: this.color, roles: [...this.roles], template: this.template.input.value,
           model: this.model.input.value, effort: this.effort.input.value });
-        this.created = await this.creation.create();
+        this.created = await this.creation.create(() => {
+          if (!this.current()) return;
+          const folding = !this.setupCard;
+          this.paint();
+          this.repaint();
+          if (folding) this.reveal();
+        });
+        this.creation.save({ ...this.creation.record, configured: true });
       }
       if (!this.current()) return;
       this.paint();
@@ -644,8 +696,11 @@ export class AgentDraft {
       } else this.formError = this.state.textContent = error.message;
     } finally {
       this.busy = false;
+      this.beforeCreate = null;
       if (this.current()) {
+        if (!this.confirmed) this.repaint();
         this.paint();
+        if (this.settled) this.finish();
         if (this.name.hasAttribute('aria-invalid')) { this.name.focus(); this.name.select(); }
       }
     }
@@ -653,13 +708,18 @@ export class AgentDraft {
 
   async observe(answer) {
     if (answer.workspace_id === this.workspace) this.teams.set(this.workspace, answer);
-    if (!this.created || this.observing || this.settled || !this.current()) return;
+    if (!this.created || this.settled || !this.current()) return;
+    if (this.observing) {
+      this.observeAgain = true;
+      return;
+    }
     this.observing = true;
     try {
       const { agent, seat } = this.created, primary = this.creation.record.form.primary.id;
       if (seat) {
         const value = await this.read('hosted_seat', { workspace_id: primary, seat_request_id: seat.id });
         if (!this.current() || value.seat?.id !== seat.id || value.seat?.agent_id !== agent.id) return;
+        if (value.seat.version < this.created.seat.version) return;
         this.created.seat = value.seat;
         if (value.seat.state === 'ready') this.ready('Ready · first task in Conversation');
         else if (value.seat.state === 'refused') {
@@ -667,6 +727,11 @@ export class AgentDraft {
           this.state.textContent = seatWords(value.seat);
           this.retrySeat = value.seat.retryable ? value.seat : null;
           this.done.hidden = false;
+        } else {
+          this.retrySeat = null;
+          this.done.hidden = true;
+          this.state.dataset.phase = 'working';
+          this.state.textContent = seatWords(value.seat);
         }
       } else {
         const value = await this.read('agent_invitation', { workspace_id: primary, actor_id: agent.id });
@@ -680,7 +745,13 @@ export class AgentDraft {
       }
     } finally {
       this.observing = false;
-      if (this.current()) this.paint();
+      if (this.current()) {
+        this.paint();
+        if (this.observeAgain) {
+          this.observeAgain = false;
+          void this.observe(this.teams.get(this.workspace));
+        }
+      }
     }
   }
 
@@ -699,8 +770,7 @@ export class AgentDraft {
     this.settled = true;
     this.state.dataset.phase = 'ready';
     this.state.textContent = words;
-    this.done.hidden = false;
-    setTimeout(() => { if (this.current()) this.finish(); }, 1800);
+    this.finish();
   }
 
   async copy() {
@@ -724,6 +794,8 @@ export class AgentDraft {
     if (!this.created || this.busy || this.creation.record?.pending) return;
     const onTeam = this.creation.record.form.outcomes.some(row => row.id === this.workspace);
     this.creation.save(null);
+    this.footer.remove();
+    delete this.setupCard.dataset.creationSetup;
     const runtime = this.created.seat ? 'hosted' : 'mac';
     this.finished({ ...this.created.agent, runtime, seat_state: this.created.seat?.state }, this.state.textContent, this.color, onTeam);
   }
