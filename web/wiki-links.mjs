@@ -7,10 +7,11 @@ export async function readWikiLink(route, read) {
   const args = route.wikiPage
     ? { kind: 'wiki_page', id: route.wikiPage, topic_id: route.id, wiki_id: route.wiki }
     : { kind: 'wiki', id: route.wiki, topic_id: route.id };
+  const pageRoute = topicWikiTarget(route.id, route.wiki, route.wikiPage);
   try {
     const answer = await read('internal_link', args);
     if (typeof answer.link !== 'string' || !answer.link.startsWith('?') || typeof answer.title !== 'string' ||
-        routeKey(parseRoute(new URL(answer.link, 'https://wiki.invalid/'))) !== routeKey(route))
+        routeKey(parseRoute(new URL(answer.link, 'https://wiki.invalid/'))) !== routeKey(pageRoute))
       throw Error('The wiki link could not be confirmed.');
     return 'current';
   } catch (error) {
@@ -74,7 +75,6 @@ export function wikiLinkTools(frame, trigger, pageId, title) {
   };
   const link = frame.button('', copy, 'wiki-link-tool wiki-copy-link');
   link.setAttribute('aria-label', label);
-  link.title = label;
   link.append(glyph('link', doc, 18));
   tools.append(link, trigger, notice);
   const items = phone => [

@@ -479,7 +479,7 @@ class Covers:
             ask_id, message_id = wait.get("ask_id"), wait.get("message_id")
             if ask_authors is not None and not ask_id:
                 continue
-            if not cover_wait_open(db, wait) or (row["met"] and not (ask_id or wait.get("actor_id"))):
+            if not cover_wait_open(db, wait, owner) or (row["met"] and not (ask_id or wait.get("actor_id"))):
                 continue
             # A joined Ask is projected at its current dossier by the Ask loop.
             if ask_id and ancestry.root(ask_id) != root:
@@ -507,9 +507,14 @@ class Covers:
                 authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))
         return authors
 
-    def _dossier_wait_kinds(self, db, actor, topic_id):
-        return {row["message_id"]: kind
-                for row, _, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id)}
+    def _dossier_wait_kinds(self, db, actor, topic_id, question_counts=None):
+        kinds = {}
+        for row, authors, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id):
+            root = row["message_id"]
+            kinds[root] = kind
+            if question_counts is not None and kind == "questions":
+                question_counts[root] = len(set(dossier_question_ids(authors)))
+        return kinds
 
     def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
         """Project the reader's actionable waits, retaining other sources in a Checking dossier."""
@@ -536,10 +541,18 @@ class Covers:
                     remaining[author] = active
             yield row, remaining, dossier_wait_kind(remaining) if remaining else "checking"
 
-    def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None):
+    def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None,
+                            routes=None, uncovered=None):
         counts = {}
-        for row, _, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id,
+        # Reuse the rail's actionable dossiers. Checking, hidden and settled
+        # questions have already been removed, just as on the For you page.
+        quiet = routes is not None and workspace_id in routes.quiet
+        if quiet:
+            uncovered["uncovered_waiting"] = 0
+        for row, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id,
                                                           workspace_id=workspace_id, topics=topics):
+            if quiet and any(routes.entries(workspace_id, authors)):
+                uncovered["uncovered_waiting"] += 1
             total = counts.setdefault(row["topic_id"], {"questions": 0, "to_accept": 0})
             total[kind] += 1
         return counts

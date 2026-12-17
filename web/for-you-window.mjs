@@ -1,6 +1,7 @@
 import { isPictureAttachment } from './api.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
+import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -13,6 +14,7 @@ import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
+import { attachmentTitle } from './message-preview.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
@@ -26,31 +28,18 @@ const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
 const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+import { appendOutside, outsideMark } from './outside-agent.mjs';
+
 const dockMargin = 12;
 const composerGap = 8;
 const dockMinimumWidth = 280;
 const dockWidth = 344;
 const scopedMinimumHeight = 220;
-const checkFreshLimit = 4 * 60 * 60 * 1000;
-const checkDayLimit = 24 * 60 * 60 * 1000;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const answerKey = item => 'answer:' + item.message_id + ':' + item.revision;
 const isNotice = item => Boolean(item?.release || item?.wiki_deadline);
 const deadlineDate = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' });
 const deadlineTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
-
-function askSinceMs(wait) {
-  if (Number.isFinite(wait?.confirmed_ms)) return wait.confirmed_ms;
-  return Number.isFinite(wait?.edited_ms) ? wait.edited_ms : wait?.sent_ms;
-}
-
-function askCheckTier(item, now) {
-  if (item?.release || !item?.wait?.ask_id) return null;
-  const since = askSinceMs(item.wait);
-  const age = Number.isFinite(since) ? Math.max(0, now - since) : 0;
-  if (age < checkFreshLimit) return 'fresh';
-  return age < checkDayLimit ? 'outlined' : 'yellow';
-}
 
 function optionChipsOf(element) {
   return [...element.querySelectorAll('.ask-choice-group button.ask-choice-chip')]
@@ -210,11 +199,11 @@ function forYouContext(doc, wait, heading, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
     this.answers = new Map();
@@ -246,22 +235,29 @@ export class ForYouWindow {
     this.pages = 1;
     this.serial = 0;
     this.reload = reloader(async () => {
-      if (this.wantsMore) {
-        this.wantsMore = false;
-        if (this.cursor != null) await this.load(this.cursor, true);
-      }
-      if (this.refreshPending) {
-        this.refreshPending = false;
-        await this.load();
-      }
-      if (this.wantsCheckingMore) {
-        this.wantsCheckingMore = false;
-        await this.loadMoreChecking();
-      }
-      while (this.needsTopicPage() && this.refreshTimer == null) {
-        const cursor = this.cursor;
-        --this.scope.searchPages;
-        if (!await this.load(cursor) || JSON.stringify(cursor) === JSON.stringify(this.cursor)) break;
+      this.readingList = true;
+      this.cancelEmptyClose();
+      try {
+        if (this.wantsMore) {
+          this.wantsMore = false;
+          if (this.cursor != null) await this.load(this.cursor, true);
+        }
+        if (this.refreshPending) {
+          this.refreshPending = false;
+          await this.load();
+        }
+        if (this.wantsCheckingMore) {
+          this.wantsCheckingMore = false;
+          await this.loadMoreChecking();
+        }
+        while (this.needsTopicPage() && this.refreshTimer == null) {
+          const cursor = this.cursor;
+          --this.scope.searchPages;
+          if (!await this.load(cursor) || JSON.stringify(cursor) === JSON.stringify(this.cursor)) break;
+        }
+      } finally {
+        this.readingList = false;
+        this.updateEmptyClose();
       }
     });
     const options = { signal: this.listeners.signal };
@@ -327,6 +323,7 @@ export class ForYouWindow {
 
   refresh(delay = refreshDelay) {
     if (!this.available()) return;
+    this.cancelEmptyClose();
     this.win.clearTimeout(this.refreshTimer);
     this.refreshTimer = this.win.setTimeout(() => {
       this.refreshTimer = null;
@@ -449,8 +446,8 @@ export class ForYouWindow {
   }
 
   keepRowReply(row) {
-    return isNotice(row.item) || ((this.openRow(row.item) || this.poppedRow(row.item))
-      && !row.element.querySelector('.card-reply-composer:not([hidden])'))
+    // A reply for the same Ask can be hosted in the feed or a popped-out dossier.
+    return !row.element.querySelector('.card-reply-composer:not([hidden])')
       || this.keepReply(row.item);
   }
 
@@ -482,8 +479,8 @@ export class ForYouWindow {
     this.outcomeOpener = opener;
     opener.setAttribute('aria-expanded', 'true');
     this.closed = null;
-    this.win.clearTimeout(this.emptyTimer);
-    this.emptyTimer = null;
+    this.cancelEmptyClose();
+    this.emptyCloseArmed = false;
     if (this.everywhere) {
       this.everywhere = false;
       this.resetPages();
@@ -526,8 +523,8 @@ export class ForYouWindow {
     }
     this.closed = null;
     opener.setAttribute('aria-expanded', 'true');
-    this.win.clearTimeout(this.emptyTimer);
-    this.emptyTimer = null;
+    this.cancelEmptyClose();
+    this.emptyCloseArmed = false;
     if (this.phone.matches) {
       if (this.sheet?.open) this.paint();
       else this.openSheet(null, true);
@@ -563,6 +560,7 @@ export class ForYouWindow {
   showScope(everywhere) {
     if (!this.scope || this.scope.everywhere === everywhere) return;
     this.scope.everywhere = everywhere;
+    this.emptyCloseArmed = false;
     this.paint();
     this.list.parentElement.scrollTop = 0;
     if (this.answerCount || this.topic?.answers) this.refresh(0);
@@ -573,6 +571,7 @@ export class ForYouWindow {
     if (this.scope && !this.scope.everywhere) this.scope.everywhere = true;
     else this.everywhere = !this.everywhere;
     this.closed = null;
+    this.emptyCloseArmed = false;
     this.resetPages();
   }
 
@@ -604,6 +603,7 @@ export class ForYouWindow {
     }
     this.redrawAgedRows();
     if (id && [...this.rows.values()].some(row => row.superseded && waitSource(row.item) === id)) this.refresh();
+    this.updateEmptyClose();
   }
 
   async load(cursor = null, foreground = false) {
@@ -829,6 +829,9 @@ export class ForYouWindow {
       [sourceLabel, superseded ? '' : item.label],
     ];
     for (const [element, text] of fields) if (element.textContent !== text) element.textContent = text;
+    const outside = superseded ? null : item.outside === true ? item : this.outsidePerson?.(item.author_id);
+    const mark = outsideMark(this.doc, outside);
+    if (mark) meta.replaceChildren(this.nameOf(item.author_id), mark, ' · ' + item.topic_title);
   }
 
   drawAnswer(item) {
@@ -908,6 +911,7 @@ export class ForYouWindow {
       }
     } finally {
       this.answerMore.disabled = false;
+      this.updateEmptyClose();
     }
   }
 
@@ -940,7 +944,9 @@ export class ForYouWindow {
       const old = this.checkingRows.get(item.question_id);
       const row = old ?? this.drawChecking(item);
       if (!old || old.item.text !== item.text || old.item.sent_ms !== item.sent_ms) {
-        row.words.replaceChildren(...forYouWords(this.doc, item.text, { partial: true }));
+        const mark = outsideMark(this.doc, item);
+        const author = mark ? [this.nameOf(item.author_id), mark, ' · '] : [];
+        row.words.replaceChildren(...author, ...forYouWords(this.doc, item.text, { partial: true }));
         if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc));
       }
       row.item = item;
@@ -1064,7 +1070,7 @@ export class ForYouWindow {
       return { kind: 'cover-answer', answer: active.dataset.answer, item: row.item };
     const choices = optionChipsOf(row.element);
     const choiceIndex = choices.indexOf(active);
-    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, title: active.title, item: row.item };
+    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, option: active.dataset.option, item: row.item };
     for (const cls of [
       'cover-accept', 'cover-answer-retry', 'ask-choice-retry', 'ask-choice-close',
       'ask-choice-reopen', 'for-you-dismiss',
@@ -1097,9 +1103,9 @@ export class ForYouWindow {
       } else if (saved.kind === 'choice') {
         const choices = optionChipsOf(row.element);
         const exact = choices[saved.index];
-        target = exact && exact.title === saved.title
+        target = exact && exact.dataset.option === saved.option
           ? exact
-          : choices.find(chip => chip.title === saved.title) ?? null;
+          : choices.find(chip => chip.dataset.option === saved.option) ?? null;
       } else if (saved.kind === 'committing-class') {
         target = row.element.querySelector('.' + saved.cls);
       }
@@ -1506,6 +1512,7 @@ export class ForYouWindow {
     }
     const elsewhere = this.onDesktopOutcome() && !this.everywhere &&
       (this.elsewhere > 0 || this.elsewhereReleases > 0 || this.elsewhereDeadlines > 0);
+    this.keepElsewhereSummary = elsewhere && !this.scope && !this.outcomeOpener;
     const checking = this.hasChecking;
     const answerRows = this.visibleAnswers();
     const answers = answerRows.length > 0;
@@ -1537,6 +1544,7 @@ export class ForYouWindow {
     if (frame.panel.getAttribute('role') !== role) frame.panel.setAttribute('role', role);
     const wasHidden = frame.panel.hidden;
     frame.panel.hidden = false;
+    if (first || checking || answers) this.emptyCloseArmed = true;
     if (wasHidden || !this.shown) {
       this.shown = true;
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
@@ -1548,15 +1556,14 @@ export class ForYouWindow {
     if (outcomeStarting) {
       frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
     } else if (first || this.scope || elsewhere || checking || answers) {
-      this.win.clearTimeout(this.emptyTimer);
-      this.emptyTimer = null;
       const peek = isNotice(first) ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
-      if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
+      if (first?.wait?.outside === true) {
+        frame.byline.replaceChildren(' — ', this.nameOf(first.wait.author_id), outsideMark(this.doc, first.wait),
+          ': ' + withoutInlineEmphasis(first.wait.text));
+      } else if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {
-      this.win.clearTimeout(this.emptyTimer);
-      this.emptyTimer = null;
       frame.byline.textContent = '';
     } else {
       frame.byline.textContent = ' — Nothing needs you';
@@ -1567,10 +1574,7 @@ export class ForYouWindow {
     frame.footer.hidden = !checking && (!this.outcomeScopeButton || this.outcomeScopeButton.hidden);
     const tally = forYouTitle(frame.name, titleCount);
     const title = countLabel(titleCount);
-    if (frame.panel.getAttribute('aria-label') !== title) {
-      frame.panel.setAttribute('aria-label', title);
-      frame.name.title = title;
-    }
+    if (frame.panel.getAttribute('aria-label') !== title) frame.panel.setAttribute('aria-label', title);
     const scopeTopic = this.scope && !this.scope.everywhere ? this.topic.id : null;
     const total = Number.parseInt(titleCount, 10);
     if (folded) {
@@ -1589,17 +1593,53 @@ export class ForYouWindow {
         topic: scopeTopic, format: value => value + ' new', folded: true,
       });
     } else this.playTitleArrival(tally, titleCount);
-    if (!this.scope && !this.outcomeOpener && !elsewhere && !checking && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
-      this.emptyTimer = this.win.setTimeout(() => {
-        this.emptyTimer = null;
-        if (this.empty.hidden || this.hasChecking || !this.frame) return;
-        frame.state.folded = true;
-        frame.place();
-        if (this.motion.matches) this.hideWindow();
-        else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
-          .then(() => { if (!this.empty.hidden && !this.hasChecking) this.hideWindow(); }, () => {});
-      }, emptyTime);
+    this.updateEmptyClose();
+  }
+
+  canCloseEmpty() {
+    const frame = this.frame;
+    return this.emptyCloseArmed && frame?.panel.isConnected && !frame.panel.hidden &&
+      this.desktop.matches && !this.phone.matches && this.available() && !this.fenced &&
+      this.loaded && !this.readFailed && !this.readingList && this.refreshTimer == null && !this.refreshPending &&
+      !this.wantsMore && !this.wantsCheckingMore && !this.answerMore?.disabled &&
+      !this.keepElsewhereSummary && !this.hasChecking && !this.empty.hidden &&
+      !frame.body.querySelector('.card-reply-composer:not([hidden])');
+  }
+
+  cancelEmptyClose() {
+    if (this.emptyTimer != null) this.win.clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
+    this.emptyAnimation?.cancel();
+    this.emptyAnimation = null;
+  }
+
+  updateEmptyClose() {
+    if (!this.canCloseEmpty()) {
+      this.cancelEmptyClose();
+      return;
     }
+    if (this.emptyTimer != null || this.emptyAnimation) return;
+    const frame = this.frame;
+    const finish = () => {
+      if (this.frame !== frame || !this.canCloseEmpty()) return;
+      frame.state.folded = true;
+      this.finishWindow();
+    };
+    this.emptyTimer = this.win.setTimeout(() => {
+      this.emptyTimer = null;
+      if (this.frame !== frame || !this.canCloseEmpty()) return;
+      if (this.motion.matches) {
+        finish();
+        return;
+      }
+      const animation = frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180);
+      this.emptyAnimation = animation;
+      animation.finished.then(() => {
+        if (this.emptyAnimation !== animation) return;
+        this.emptyAnimation = null;
+        finish();
+      }, () => {});
+    }, emptyTime);
   }
 
   inTopic(row) {
@@ -1872,13 +1912,25 @@ export class ForYouWindow {
       : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null]);
   }
 
+  repaintPictureTitles() {
+    for (const row of this.rows.values()) {
+      if (!row.item.title_from) continue;
+      const link = row.element.querySelector('.agent-card-wait-dossier');
+      if (!link) continue;
+      link.textContent = attachmentTitle(row.item);
+    }
+  }
+
   drawRow(item, checkTier = askCheckTier(item, (this.now ?? Date.now)())) {
     if (item.wiki_deadline) return this.drawDeadline(item);
-    const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
+    const { doc, reader, nameOf } = this, { wait, release, topic_id: topic } = item;
+    const title = attachmentTitle(item) || item.title;
     const place = node(doc, 'span', 'for-you-place');
     const pill = release ? node(doc, 'span', 'for-you-agent for-you-release-badge', `Release ${release.number}`)
       : node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
-    if (!release) {
+    if (wait.outside === true) {
+      appendOutside(pill, wait);
+    } else if (!release) {
       const color = this.colorOf(wait.author_id);
       if (AGENT_PALETTE.includes(color)) pill.classList.add('agent-' + color);
     }
@@ -1896,7 +1948,7 @@ export class ForYouWindow {
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);
     element.append(card);
-    if (!release) {
+    if (!release && wait.outside !== true) {
       // Keep fourteen visible characters separate from the ellipsized tail.
       const asker = pill.textContent;
       let length = 0;
@@ -1948,7 +2000,7 @@ export class ForYouWindow {
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
     const openReply = opener => {
-      if (context.current() && !this.openRow(item) && !this.poppedRow(item)) {
+      if (context.current()) {
         this.reply(item, host, opener).catch(error => { status.textContent = error.message; });
       }
     };
@@ -1992,7 +2044,7 @@ export class ForYouWindow {
       status.textContent = '';
       let settled = false;
       try {
-        if (!await this.keepReply(item) || !context.current()) return;
+        if (!await this.keepRowReply(entry) || !context.current()) return;
         const checked = await this.checkAsk(wait.ask_id, entry.checkOperation ??= crypto.randomUUID());
         if (checked) {
           settled = true;
@@ -2026,7 +2078,6 @@ export class ForYouWindow {
       const corner = node(doc, 'button', 'for-you-check-corner');
       corner.append(glyph('still-needed', doc, 14));
       corner.setAttribute('aria-label', 'Ask if still needed');
-      corner.title = 'Still needed?';
       corner.onclick = runCheck(corner);
       card.querySelector('.agent-card-wait-meta')?.after(corner);
       entry.corner = corner;
@@ -2078,7 +2129,6 @@ export class ForYouWindow {
     }
     const footer = node(doc, 'footer', 'for-you-footer');
     const link = node(doc, 'a', 'for-you-dossier');
-    link.title = title;
     link.setAttribute('aria-label', `in ${title}`);
     const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
     cue.setAttribute('aria-hidden', 'true');
@@ -2125,7 +2175,7 @@ export class ForYouWindow {
       };
       if (this.popOut) {
         const pop = node(doc, 'button', 'for-you-pop', '⧉');
-        pop.title = 'Pop out (drag the header too)';
+        pop.setAttribute('aria-description', 'You can also drag the header');
         pop.setAttribute('aria-label', 'Pop out message');
         pop.onclick = () => {
           if (!context.current() || pop.disabled || entry.checking) return;
@@ -2166,6 +2216,8 @@ export class ForYouWindow {
     place.append(node(doc, 'span', 'for-you-agent for-you-release-badge', 'Comment deadline'),
       node(doc, 'span', 'for-you-topic', item.title));
     const card = forYouRow(doc, { kind: 'release', text: noticeHeading(item) }, null, place);
+    const words = deadline.words?.trim();
+    if (words) card.append(node(doc, 'p', 'for-you-context for-you-deadline-words', words));
     const actions = node(doc, 'div', 'agent-card-wait-actions');
     const thumb = node(doc, 'button', 'cover-answer cover-accept', '👍');
     thumb.setAttribute('aria-label', 'Acknowledge comment deadline');
@@ -2367,16 +2419,22 @@ export class ForYouWindow {
     for (const row of this.answers.values()) {
       if (this.keepAnswerReply && !await this.keepAnswerReply(row.item)) return false;
     }
+    this.finishWindow();
+    return true;
+  }
+
+  finishWindow() {
     this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
     for (const id of this.checkingRows.keys()) this.closed.add(id);
     for (const row of this.answers.values()) this.closed.add(answerKey(row.item));
     this.hideWindow();
     this.finishScope(true);
     this.finishOutcome(true);
-    return true;
   }
 
   hideWindow() {
+    this.cancelEmptyClose();
+    this.emptyCloseArmed = false;
     this.arrivals?.stop();
     this.cancelTear();
     this.menu?.close(false);
@@ -2416,7 +2474,7 @@ export class ForYouWindow {
     this.stopSourceChanges?.();
     this.win.clearTimeout(this.refreshTimer);
     this.refreshAtDeadline();
-    this.win.clearTimeout(this.emptyTimer);
+    this.cancelEmptyClose();
     this.win.clearTimeout(this.ageTimer);
     if (this.placement) this.win.cancelAnimationFrame(this.placement);
     this.sizes?.disconnect();

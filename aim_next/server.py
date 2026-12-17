@@ -32,6 +32,7 @@ from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
 from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS
+from .stale_asks import serving_clock
 from . import web_build
 from .delegation import OPERATOR_WRITER
 
@@ -360,6 +361,7 @@ class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
     people_listener = None
+    outside_listener = None
     passkey_health = None
     owns_passkey_health = False
     daemon_threads = False
@@ -368,6 +370,14 @@ class AIMHTTPServer(ThreadingHTTPServer):
     refusal_db_path = None
     last_refusal_buckets = None
     next_refusal_sample = 0
+    serving_started_ms = None
+
+    def serve_forever(self, poll_interval=0.5):
+        self.serving_started_ms = int(time.time() * 1000)
+        try:
+            return super().serve_forever(poll_interval)
+        finally:
+            self.serving_started_ms = None
 
     def service_actions(self):
         if self.refusal_db_path is None:
@@ -425,6 +435,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
             self.people_listener.server_close()
         if self.live_feed is not None:
             self.live_feed.stop()
+        if self.outside_listener is not None:
+            self.outside_listener.server_close()
         if self.owns_passkey_health:
             self.passkey_health.stop()
         super().server_close()
@@ -740,7 +752,8 @@ class Handler(BaseHTTPRequestHandler):
     def _run(self, action):
         self._action_timing = {}
         try:
-            action()
+            with serving_clock(self.server.serving_started_ms):
+                action()
         except RequestError as error:
             if self.binary_headers_started:
                 self.close_connection = True
@@ -1045,6 +1058,8 @@ class Handler(BaseHTTPRequestHandler):
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
             if isinstance(capabilities.get("outline_version"), str):
                 result["outline_version"] = capabilities["outline_version"]
+            if "steady_dossier_order" in capabilities:
+                result["steady_dossier_order"] = capabilities["steady_dossier_order"]
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:
                 result["people_admin"] = True
             if capabilities.get("operator_delegation") is True:
@@ -1337,7 +1352,7 @@ def runner_gone(store_factory, emit):
     return gone
 
 
-def health_due(store_factory, emit):
+def health_due(store_factory, emit, serving_since):
     """What the live feed calls when Core's next health moment comes with no act first (a lease that
     ended unrenewed, a stop that lasted): have Core settle what is red at once, say what Core
     answered, and return its status, or None when Core could not be told."""
@@ -1345,8 +1360,12 @@ def health_due(store_factory, emit):
     from .contract import StoreError
 
     def due(due_ms):
+        started_ms = serving_since()
+        if started_ms is None:
+            return None
         try:
-            record = store_factory().settle_health_due(due_ms)
+            with serving_clock(started_ms):
+                record = store_factory().settle_health_due(due_ms)
             status = record["status"]
         except (AuthorityError, StoreError, RunnerError) as error:
             code = getattr(error, "code", None)
@@ -1414,7 +1433,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
         # at start delays its first message and never disables it.
         try:
             server.live_feed = LiveFeed(*live, runner_gone=runner_gone(store_factory, _stderr),
-                                        health_due=health_due(store_factory, _stderr), actor=actor)
+                                        health_due=health_due(store_factory, _stderr, lambda: server.serving_started_ms),
+                                        actor=actor)
         except (WatchError, OSError):
             server.live_feed = None
     return server

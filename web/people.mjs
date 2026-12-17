@@ -1,7 +1,9 @@
 import { checkedView } from './freshness.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
+import { appendOutside, outsideName } from './outside-agent.mjs';
 import { actorChoice as distinctName, actorId, actorName, nameForId, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { glyph } from './glyphs.mjs';
+import { mountToast } from './toast-tray.mjs';
 
 // Who can be named. Two lists feed every input that names someone, as a
 // datalist the browser offers while the person types: the instance's
@@ -12,10 +14,12 @@ import { glyph } from './glyphs.mjs';
 const PAGE = 100;
 
 const folded = value => String(value ?? '').trim().toLowerCase();
-export function markSeatEnded(node, ended, title = '') {
+export function markSeatEnded(node, ended, description = '') {
   if (ended) node.setAttribute('data-seat-ended', '');
   else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');
-  if (ended || title || node.title) node.title = ended ? 'seat ended' : title;
+  const words = ended ? 'Seat ended' : description;
+  if (words) node.setAttribute('aria-description', words);
+  else node.removeAttribute('aria-description');
 }
 // Every enabled person and agent, up to pages * PAGE of them; more says the
 // directory went on past what was read.
@@ -54,7 +58,8 @@ export function fillNames(list, people, choiceName = distinctName) {
     option.value = choiceName(person, people);
     option.dataset.actorId = person.id;
     option.dataset.personName = actorName(person);
-    if (person.kind) option.label = person.kind;
+    if (person.outside === true) option.label = outsideName(actorName(person), person);
+    else if (person.kind) option.label = person.kind;
     options.push(option);
   }
   list.replaceChildren(...options);
@@ -107,7 +112,7 @@ const element = (tag, props = {}, ...children) => {
 
 function reachTip(answer, label) {
   if (answer.disabled) return `${label} is switched off, so a message to them is refused.`;
-  return `A message to ${label} is refused until they are in this topic.${answer.add ? '' : " Its creator or the outcome's owner can add them."}`;
+  return `A message to ${label} is refused until they are in this topic.`;
 }
 
 export function visitingAddressTip(name, answer, nameOf = nameForId) {
@@ -124,12 +129,9 @@ export const followTopicDescription = 'It reads every message here, which uses m
 // is reach(name), when the caller has already asked.
 export function markReach(chip, name, reach, answer = reach?.(name), nameOf = nameForId) {
   if (!answer) return;
-  if (answer.reachable) {
-    chip.title = visitingAddressTip(name, answer, nameOf);
-    return;
-  }
+  if (answer.reachable) return;
+  chip.setAttribute('aria-description', reachTip(answer, nameOf(name)));
   chip.classList.add('unreachable');
-  chip.title = reachTip(answer, nameOf(name));
   if (answer.disabled) {
     chip.append(element('span', { className: 'reach', textContent: ' · switched off' }));
     return;
@@ -213,7 +215,7 @@ function placeChips(host, chips) {
 // phone (docs/reader.md): everyone named, each with only a ×, and opener
 // (+ Someone) for the rest. It never lists anyone not named, so it is the
 // same size however big the team.
-export function paintAddress(host, field, { people, named, toggle, remove, reach, summary = null, nameOf = nameForId, seatEnded = () => false, topicId }) {
+export function paintAddress(host, field, { people, named, toggle, remove, reach, summary = null, nameOf = nameForId, seatEnded = () => false, outsidePerson = () => null, topicId }) {
   const at = document.activeElement, holder = [...host.children].find(chip => chip === at || [...chip.children ?? []].includes(at));
   const held = holder ? { name: holder.dataset.name, inner: holder !== at ? at.textContent : null } : null;
   const was = new Map([...host.children].map(chip => [chip.dataset.name, chip]));
@@ -227,6 +229,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
   const chips = offered.map(id => {
     const chip = kept(id, 'choice', () => element('button', { type: 'button', className: 'choice-chip' }));
     paintActorChoice(chip, id, nameOf(id));
+    appendOutside(chip, outsidePerson(id));
     markSeatEnded(chip, seatEnded(id));
     chip.setAttribute('aria-pressed', named.includes(id) ? 'true' : 'false');
     chip.onclick = () => toggle(id, !named.includes(id));
@@ -248,14 +251,14 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
       return fresh;
     });
     paintActorChoice(chip.nameNode, name, nameOf(name));
+    appendOutside(chip.nameNode, outsidePerson(name));
     markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out?.setAttribute('aria-label', `Remove ${nameOf(name)}`);
-    if (answer) chip.title = answer.reachable ? visitingAddressTip(name, answer, nameOf) : reachTip(answer, nameOf(name));
     if (chip.out) chip.out.onclick = () => remove(name);
     chips.push(chip);
   }
   placeChips(host, chips);
-  if (summary) paintNamed(summary, named, remove, answers, nameOf, seatEnded);
+  if (summary) paintNamed(summary, named, remove, answers, nameOf, seatEnded, outsidePerson);
   if (!held) return;
   const next = chips.find(chip => chip.dataset.name === held.name);
   // The same button on the new chip (its words say which), or the chip itself.
@@ -267,7 +270,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
 // (its offer to add them is in the naming sheet). A chip is kept while it
 // shows the same, so a press held across a repaint still clicks, and a ×
 // that held the focus as its chip went hands it to opener.
-function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded) {
+function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded, outsidePerson) {
   const held = [...host.children].some(chip => chip.contains(document.activeElement));
   const was = new Map([...host.children].map(chip => [chip.dataset.name, chip]));
   const chips = [...new Set(named)].map(name => {
@@ -280,9 +283,9 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded)
       chip.append(chip.nameNode, out); Object.assign(chip, { out, away }); chip.dataset.name = name;
     }
     paintActorChoice(chip.nameNode, name, nameOf(name));
+    appendOutside(chip.nameNode, outsidePerson(name));
     markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out.setAttribute('aria-label', `Remove ${nameOf(name)}`);
-    chip.title = away ? `${reachTip(answer, nameOf(name))} + Someone says more.` : visitingAddressTip(name, answer, nameOf);
     chip.out.onclick = () => remove(name);
     return chip;
   });
@@ -318,15 +321,15 @@ export class PeoplePanel {
       this.topicChanges = new Map();
       this.topicArrivals = new Set();
     }
-    this.busy = false; this.error = ''; this.people = []; this.manage = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
+    this.busy = false; this.error = ''; this.people = []; this.manage = false; this.mayAdd = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
     this.chips = element('div', { className: 'chips' });
     this.opener = element('button', { type: 'button', className: 'choice-chip add-chip', textContent: '+ Add' });
-    this.opener.setAttribute('aria-expanded', 'false'); this.opener.title = label;
+    this.opener.setAttribute('aria-expanded', 'false');
+    this.opener.setAttribute('aria-label', label);
     this.opener.onclick = () => this.toggle();
     if (topicAdd && placement) {
       this.opener.classList.add('topic-empty-seat');
       this.opener.setAttribute('aria-label', 'Add to this topic');
-      this.opener.title = 'Add to this topic';
       this.opener.replaceChildren(glyph('person-add', host.ownerDocument, 17));
     } else if (dismissible) {
       this.openerWord = element('span', { textContent: '+ Add' });
@@ -343,6 +346,16 @@ export class PeoplePanel {
       this.directory.onclick = () => { this.toggle(false); topicAdd.showAll(this.opener); };
       const hint = element('p', { className: 'topic-add-hint', textContent: 'Press a name to add it. Type its first letters to jump.' });
       this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.followHeading, this.choices, this.directory, hint);
+      if (topicAdd.inviteOutside) {
+        this.outsideInvite = element('button', { type: 'button', className: 'topic-add-directory',
+          textContent: 'Someone else’s agent…', hidden: true });
+        this.outsideInvite.onclick = () => {
+          if (!topicAdd.mayInviteOutside()) return;
+          this.toggle(false, false);
+          topicAdd.inviteOutside(this.opener);
+        };
+        this.row.append(this.outsideInvite);
+      }
       if (placement) {
         this.row.id = 'topic-add-people';
         this.opener.setAttribute('aria-controls', this.row.id);
@@ -421,18 +434,17 @@ export class PeoplePanel {
     if (changed && this.topicAdd && this.placement) {
       const label = open ? 'Done' : 'Add to this topic';
       this.opener.setAttribute('aria-label', label);
-      this.opener.title = label;
       this.opener.replaceChildren(glyph(open ? 'seat-done' : 'person-add', this.host.ownerDocument, 17));
     }
     if (this.openerWord) {
       this.openerWord.textContent = open ? 'Done' : '+ Add';
-      this.opener.title = open ? 'Done' : this.label;
+      this.opener.setAttribute('aria-label', open ? 'Done' : this.label);
     }
-    if (this.topicAdd && changed && this.manage) this.paint();
+    if (this.topicAdd && changed && this.mayAdd) this.paint();
     if (open) {
       this.opened();
       this.paintChoices();
-      const target = this.topicAdd ? this.choiceField() ?? this.opener : this.manage ? this.input : this.beforeChoice ?? this.input;
+      const target = this.topicAdd ? this.choiceField() ?? this.opener : this.mayAdd ? this.input : this.beforeChoice ?? this.input;
       target.focus();
     }
     else if (restoreFocus) this.opener.focus();
@@ -450,17 +462,20 @@ export class PeoplePanel {
 
   paintChoices() {
     if (this.row.hidden) return;
-    if (this.topicAdd && this.placement?.active && this.manage && !this.topicFilter) {
+    if (this.topicAdd && this.placement?.active && this.mayAdd && !this.topicFilter) {
       this.topicFilter = element('input', { type: 'text', autocomplete: 'off', placeholder: 'Find a name' });
       this.topicFilter.setAttribute('aria-label', 'Find someone to add');
       this.topicFilter.oninput = () => this.paintChoices();
       this.row.insertBefore(this.topicFilter, this.choices);
     }
     const field = this.choiceField();
-    const addable = this.manage ? this.addable() : [], typed = Boolean(field?.value.trim());
-    if (this.input) this.input.hidden = !this.manage;
-    if (this.topicFilter) this.topicFilter.hidden = field !== this.topicFilter || !this.manage;
-    if (this.heading) this.heading.textContent = `On ${this.topicAdd.title()}`;
+    const addable = this.mayAdd ? this.addable() : [], typed = Boolean(field?.value.trim());
+    if (this.input) this.input.hidden = !this.mayAdd;
+    if (this.topicFilter) this.topicFilter.hidden = field !== this.topicFilter || !this.mayAdd;
+    const hasTeam = this.topicAdd?.hasTeam?.() !== false;
+    if (this.heading) this.heading.textContent = hasTeam ? `On ${this.topicAdd.title()}` : 'People and agents';
+    if (this.directory) this.directory.hidden = !hasTeam;
+    if (this.outsideInvite) this.outsideInvite.hidden = !this.topicAdd.mayInviteOutside();
     if (this.followHeading) this.followHeading.hidden = !addable.some(person => person.kind === 'agent');
     const was = new Map([...this.choices.children].filter(chip => chip.dataset?.id !== undefined).map(chip => [chip.dataset.id, chip]));
     const at = document.activeElement, held = this.choices.contains(at) ? at.dataset?.id : undefined;
@@ -481,7 +496,7 @@ export class PeoplePanel {
             if (this.topicAdd && (this.row.hidden || document.activeElement && document.activeElement !== document.body &&
                 !this.row.contains(document.activeElement))) return;
             const next = this.topicAdd ? [...this.choices.children].find(choice => choice.dataset.id) : this.choices.children[0];
-            (next ?? this.input ?? this.directory).focus();
+            (next ?? this.input ?? (this.directory.hidden ? this.opener : this.directory)).focus();
           };
           if (this.topicAdd) return this.changeTopic(person, true, { settled });
           return this.submit(() => this.add(person.id), () => this.paintChoices(), settled);
@@ -496,9 +511,11 @@ export class PeoplePanel {
       chip.disabled = this.busy;
       return chip;
     });
-    if (this.manage && !addable.length) {
+    if (this.mayAdd && !addable.length) {
       this.none ??= element('span', { className: 'muted' });
-      this.none.textContent = this.topicAdd ? (typed ? 'No matching team members.' : 'No other team members to add.')
+      this.none.textContent = this.topicAdd && hasTeam
+        ? (typed ? 'No matching team members.' : 'No other team members to add.')
+        : this.topicAdd ? (typed ? 'No matching names.' : 'No one else to add.')
         : typed ? 'No one by that name yet. Return adds it as typed.' : 'Everyone is already here.';
       chips.push(this.none);
     }
@@ -506,19 +523,22 @@ export class PeoplePanel {
     for (const choice of this.extraChoices ?? []) chips.push(choice);
     if (this.extraChoice) chips.push(this.extraChoice);
     placeChips(this.choices, chips);
-    if (held !== undefined) (chips.find(chip => chip.dataset?.id === held) ?? field ?? this.directory).focus();
+    if (held !== undefined) (chips.find(chip => chip.dataset?.id === held) ?? field ?? (this.directory?.hidden ? this.opener : this.directory)).focus();
   }
 
-  paint(people = this.people, manage = this.manage, revision = this.revision) {
-    this.people = people; this.manage = manage; this.revision = revision;
+  // Team callers supply one permission for both actions. Topics supply Add separately.
+  paint(people = this.people, manage, revision = this.revision, mayAdd = manage) {
+    this.people = people; this.revision = revision;
+    this.manage = manage ?? this.manage;
+    this.mayAdd = mayAdd ?? this.mayAdd;
     for (const [id, change] of this.topicChanges ?? []) {
       if (revision >= change.version) this.topicChanges.delete(id);
     }
     this.paintPeople();
     // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
     if (this.placement?.active) {
-      if (!manage && !this.row.hidden) this.toggle(false, false);
-    } else if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
+      if (!this.mayAdd && !this.row.hidden) this.toggle(false, false);
+    } else if (this.mayAdd || this.beforeChoice && !this.beforeChoice.hidden) {
       if (this.opener.parentNode !== this.chips) this.chips.insertBefore(this.opener, this.trailing);
     }
     else { this.opener.remove(); this.toggle(false, false); }
@@ -580,7 +600,7 @@ export class PeoplePanel {
     });
     // "+ Add", when shown, stays after the pills, the same node.
     if (this.opener.parentNode === this.chips) pills.push(this.opener);
-    if (!this.placement?.place(this.pills, this.chips, present ?? this.presentPeople(), this.manage ? this.opener : null)) {
+    if (!this.placement?.place(this.pills, this.chips, present ?? this.presentPeople(), this.mayAdd ? this.opener : null)) {
       if (this.trailing) pills.push(this.trailing);
       placeChips(this.chips, pills);
     }
@@ -637,7 +657,8 @@ export class PeoplePanel {
   // the gap before the next topic read, and that read resumes ownership.
   async changeTopic(person, present, { settled = () => {}, undo = {}, dialog = null, refused = null } = {}) {
     const id = person && actorId(person);
-    if (!id || !this.topicAdd || !this.manage || this.busy || this.topicAdd.current?.() === false) return false;
+    if (!id || !this.topicAdd || this.busy || this.topicAdd.current?.() === false) return false;
+    if (!(present ? this.mayAdd : this.manage)) return false;
     if (this.presentPeople().some(person => person.actor_id === id) === present) return false;
     const changing = { ...person, actor_id: id };
     const revision = Math.max(this.revision ?? 0, ...Array.from(this.topicChanges.values(), change => change.version));
@@ -649,7 +670,7 @@ export class PeoplePanel {
       applied = true;
       this.topicChanges.set(id, { person: changing, present, version });
       if (present) this.topicArrivals.add(id);
-      if (undo) this.showTopicUndo(changing, present, dialog, undo);
+      if (undo && (present ? this.manage : this.mayAdd)) this.showTopicUndo(changing, present, dialog, undo);
       this.topicAdd.arrived?.(id, present);
     }, settled, refused);
     this.topicAdd.changed?.();
@@ -660,15 +681,13 @@ export class PeoplePanel {
   }
 
   clearTopicUndo() {
-    clearTimeout(this.topicUndoTimer);
     const undo = this.topicUndo;
-    undo?.notice.remove();
-    undo?.dialog?.removeEventListener('close', undo.onClose);
     this.topicUndo = null;
+    undo?.toast.dismiss();
   }
 
-  showTopicUndo(person, present, dialog, { duration = 5000, words, host = this.host } = {}) {
-    const undo = { person, present, dialog, words, host, deadline: Date.now() + duration };
+  showTopicUndo(person, present, dialog, { duration = 5000, words } = {}) {
+    const undo = { person, present, dialog, words, deadline: Date.now() + duration };
     if (this.requestedTopicUndo) this.requestedTopicUndo.next = undo;
     else this.paintTopicUndo(undo);
   }
@@ -677,7 +696,7 @@ export class PeoplePanel {
     this.clearTopicUndo();
     const remaining = undo.deadline - Date.now();
     if (remaining <= 0) return;
-    const { person, present } = undo;
+    const { person, present, dialog } = undo;
     const label = this.choiceName(person, [...this.people, ...this.candidates()]);
     const words = element('span', { textContent: undo.words ?? (present ? `Added ${label}` : `Removed ${label}`) });
     words.setAttribute('role', 'status');
@@ -685,19 +704,18 @@ export class PeoplePanel {
     button.onclick = () => {
       if (this.requestedTopicUndo || this.topicUndo !== undo) return;
       this.requestedTopicUndo = undo;
-      clearTimeout(this.topicUndoTimer);
+      undo.toast.pause();
       words.textContent = 'Undoing…';
       button.setAttribute('aria-disabled', 'true');
       return this.applyTopicUndo();
     };
-    undo.notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
+    const notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
     this.topicUndo = undo;
-    if (undo.dialog?.isConnected && undo.dialog.open) {
-      undo.onClose = () => { if (this.topicUndo === undo) undo.host.append(undo.notice); };
-      undo.dialog.addEventListener('close', undo.onClose, { once: true });
-      undo.dialog.append(undo.notice);
-    } else undo.host.append(undo.notice);
-    this.topicUndoTimer = setTimeout(() => this.clearTopicUndo(), remaining);
+    undo.toast = mountToast(this.host.ownerDocument, notice, {
+      host: dialog?.isConnected && dialog.open ? dialog : this.host.ownerDocument.body,
+      duration: remaining, undo: true,
+      expire: () => { if (this.topicUndo === undo) this.topicUndo = null; },
+    });
   }
 
   async applyTopicUndo() {

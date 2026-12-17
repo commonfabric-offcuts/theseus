@@ -94,12 +94,11 @@ export class WikiQuestionRow {
       inline ? this.openEditor() : this.openPicker());
     if (!inline && !existing) {
       answer.disabled = true;
-      answer.title = emptyField;
     }
     this.ask = this.frame.button(keeper ? 'Ask ' + keeper.name : 'Ask keeper',
       canAsk ? () => this.askKeeper(keeper) : null);
-    if (!available) this.ask.title = 'This Wiki has no available keeper';
-    else if (!canAsk) this.ask.title = 'Ask is available in the question’s own outcome';
+    if (!available) this.ask.setAttribute('aria-description', 'This Wiki has no available keeper');
+    else if (!canAsk) this.ask.setAttribute('aria-description', 'Ask is available in the question’s own outcome');
     const more = this.frame.button('⋯', () => this.openMenu(more));
     more.setAttribute('aria-label', 'Question actions');
     more.setAttribute('aria-haspopup', 'menu');
@@ -171,7 +170,8 @@ export class WikiQuestionRow {
       const date = this.dateField?.value;
       const args = { kind: 'fact', subject: basis.subject, words, sources: [],
         ...(date && { date_ms: Date.parse(date) }) };
-      this.start(this.frame.card.command('supersede', basis, args), 'Retry answer', 'retire');
+      const undo = basis.kind === 'unknown' ? null : 'retire';
+      this.start(this.frame.card.command('supersede', basis, args), 'Retry answer', undo);
     };
     input.focus();
   }
@@ -325,7 +325,7 @@ export class WikiQuestionRow {
       this.doc.defaultView.setTimeout(() => {
         if (this.pending.get(this.key) === attempt) this.pending.delete(this.key);
       }, undoDuration);
-      if (attempt.undo) this.closePanel();
+      if (!attempt.keeperName) this.closePanel();
       if (this.frame.active()) await this.confirmed(attempt);
     } catch (error) {
       if (error.recorded) this.pending.delete(this.key);
@@ -345,7 +345,7 @@ export class WikiQuestionRow {
     if (attempt.noticed) return;
     attempt.noticed = true;
     if (this.pending.get(this.key) === attempt) this.pending.delete(this.key);
-    if (!attempt.undo) {
+    if (!attempt.undo && attempt.keeperName) {
       this.status.textContent = 'Asked ' + attempt.keeperName + '.';
       this.update(this.question);
       return;
@@ -355,7 +355,7 @@ export class WikiQuestionRow {
     const remaining = attempt.expires - Date.now();
     if (remaining > 0 && result.changed && (attempt.undo === 'retire' || linkedNow)) {
       this.noticeUndo(attempt, result, remaining);
-    } else showDossierUndo(this.doc, 'Answered', null);
+    } else showDossierUndo(this.doc, 'Answered', null, undefined, undefined, { tone: 'done' });
     await this.frame.refreshQuestionChange();
   }
 
@@ -363,7 +363,7 @@ export class WikiQuestionRow {
     const kind = attempt.undo === 'retire' ? 'retire' : 'link';
     const args = kind === 'retire' ? {} : { ...attempt.request.args, linked: false };
     const operation = this.frame.card.command(kind, result, args);
-    const options = { duration: undoDuration, stack: 'card-reply-undo-tray' };
+    const options = { duration: undoDuration };
     const undo = async () => {
       try {
         await wikiReceipt(this.frame.proposals.send, operation);
@@ -371,7 +371,7 @@ export class WikiQuestionRow {
           null, undefined, undefined, options);
         await this.frame.refreshQuestionChange();
       } catch (error) {
-        showDossierUndo(this.doc, error.message, error.recorded ? null : undo, undefined, 'Retry Undo', options);
+        showDossierUndo(this.doc, error.message, error.recorded ? null : undo, undefined, 'Retry Undo', { ...options, tone: 'trouble' });
       }
     };
     showDossierUndo(this.doc, 'Answered', undo, undefined, 'Undo', { ...options, duration: remaining });

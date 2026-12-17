@@ -1,10 +1,12 @@
 import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
-import { timeNode } from './times.mjs';
+import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { glyph } from './glyphs.mjs';
+import { withoutInlineEmphasis } from './message-format.mjs';
+import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
 import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
-  answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount } from './answer-feedback.mjs';
+  answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
 const exactOperation = (receipt, request) => receipt?.instance_id === request.instance_id &&
@@ -35,6 +37,30 @@ export class AskChoices {
     Object.assign(this, { api, instanceId, authority, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
     this.states = new Map();
     this.staleStates = new Map();
+    this.reviewActs = new Map();
+  }
+  async review(key, kind, target, args, expected) {
+    if (!this.current()) return false;
+    let act = this.reviewActs.get(key);
+    if (act?.busy) return false;
+    if (!act) {
+      const { authority_id, authority_epoch } = this.authority();
+      const request = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind,
+        target, args, expected: { ...expected, authority: { authority_id, authority_epoch } } };
+      act = { request, busy: false };
+      this.reviewActs.set(key, act);
+    }
+    act.busy = true;
+    try {
+      const receipt = await this.api.command(act.request);
+      if (!exactOperation(receipt, act.request)) throw Error('Could not confirm the update. Try again.');
+      if (receipt.recorded || receipt.status === 'committed') this.reviewActs.delete(key);
+      if (receipt.status !== 'committed') throw Error(receipt.error?.message ?? 'Could not update the Ask.');
+      await this.refresh();
+      return true;
+    } finally {
+      act.busy = false;
+    }
   }
   state(row) { return this.states.get(keyOf(row)); }
   staleState(row) {
@@ -97,6 +123,9 @@ export class AskChoices {
     if (!this.current() || row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
     const followUp = this.choiceFollowUp?.(row, ordinal);
+    // For you settles on the receipt and removes the row. It won't necessarily
+    // paint the saved reply, so don't leave its navigation waiting for learn().
+    const followOnCommit = Boolean(committed && followUp);
     const complete = followUp ? async receipt => {
       const follow = await followUp(receipt);
       await answered?.(receipt, { followUp: Boolean(follow) });
@@ -227,7 +256,8 @@ export class AskChoices {
     if (reply) {
       // An unsend can reach this page before the old choice receipt does.
       if (accepted) {
-        saved = { reply, ordinal, changed, anchor, afterPaint: confirmedReply === reply ? null : afterPaint, feedback: pending.feedback };
+        saved = { reply, ordinal, changed, anchor,
+          afterPaint: confirmedReply === reply || followOnCommit ? null : afterPaint, feedback: pending.feedback };
         this.states.set(key, saved);
       } else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
@@ -259,7 +289,7 @@ export class AskChoices {
       if (this.state(row)?.refused !== undefined && pressed?.isConnected &&
           (doc.activeElement === doc.body || doc.activeElement === pressed)) pressed.focus({ preventScroll: true });
       this.refresh(row.ask_id);
-      if (accepted && (confirmedReply === reply || settledDuringHold)) return afterPaint?.();
+      if (accepted && (followOnCommit || confirmedReply === reply || settledDuringHold)) return afterPaint?.();
     }
   }
 
@@ -450,32 +480,158 @@ function text(doc, words, className = '') {
   return element;
 }
 
-export function paintChoiceRows(host, rows, context, { showQuestion = true } = {}) {
-  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit]);
+function reviewButton(doc, label, action, status, className = 'ask-choice-chip') {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = label;
+  button.onclick = async event => {
+    event.stopPropagation();
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = '';
+    try { await action(); }
+    catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  return button;
+}
+
+export function askReview(doc, review, context) {
+  const { ask, check, now, inSettled = false } = review;
+  const { nameOf = id => id, readOnly, current = () => true } = context;
+  const owner = readOnly ? null : context.choices ?? runtime?.();
+  const status = text(doc, '', 'ask-review-notice');
+  status.setAttribute('role', 'status');
+  const perform = (key, kind, target, args = {}, expected = {}) =>
+    current() && owner?.review(JSON.stringify([ask.id, check.reader_id, kind, key]), kind, target, args, expected);
+  const name = nameOf(check.author_id);
+  if (check.closed_ms != null) {
+    watchAskReviewAge(doc, check.closed_ms + checkDayLimit);
+    const line = doc.createElement('div');
+    line.className = 'ask-review-closed';
+    const heading = text(doc, 'Closed without an answer', 'ask-review-heading');
+    const label = text(doc, `${name} didn't say whether it's still needed, so this closed `, 'ask-review-line');
+    label.append(spokenNode(check.closed_ms, 'at', doc), context.viewer === check.reader_id
+      ? ". You didn't answer, and nothing was decided."
+      : `. ${nameOf(check.reader_id)} didn't answer, and nothing was decided.`);
+    line.append(heading, label);
+    if (check.can_reply && owner) {
+      const choices = doc.createElement('div');
+      choices.className = 'ask-review-actions';
+      choices.hidden = true;
+      const expand = reviewButton(doc, 'Answer anyway', () => {
+        choices.hidden = !choices.hidden;
+        expand.setAttribute('aria-expanded', String(!choices.hidden));
+        if (!choices.hidden) choices.querySelector('button')?.focus();
+      }, status);
+      expand.setAttribute('aria-expanded', 'false');
+      for (const label of check.options ?? []) {
+        choices.append(reviewButton(doc, label, async () => {
+          const sent = await perform(label, 'message.post', { topic_id: ask.topic_id },
+            { body: label, reply_to: ask.id, intent: 'tell', addressees: [check.author_id] });
+          if (sent) {
+            choices.hidden = true;
+            expand.setAttribute('aria-expanded', 'false');
+            status.textContent = 'Reply sent.';
+            expand.focus();
+          }
+        }, status));
+      }
+      choices.append(reviewButton(doc, 'Other…', () => {
+        if (current()) return context.reviewReply ? context.reviewReply(ask, choices.lastChild)
+          : owner.other({ ask_id: ask.id, text: ask.body }, choices.lastChild);
+      }, status, 'ask-choice-chip ask-choice-other'));
+      line.append(expand, choices, status);
+    }
+    if (inSettled || now - check.closed_ms < checkDayLimit) return { line };
+    const settled = doc.createElement('details');
+    settled.className = 'ask-review-settled';
+    const summary = doc.createElement('summary');
+    summary.textContent = 'Settled';
+    settled.append(summary, line);
+    return { line: settled };
+  }
+  const line = text(doc, '', 'ask-review-line');
+  if (check.confirmed_ms != null) {
+    const label = doc.createElement('strong');
+    label.textContent = 'Still needed';
+    label.className = 'ask-review-kept';
+    line.append(label, ` · ${name}, `, timeNode(check.confirmed_ms, doc));
+    if (check.reason) line.append(`: “${check.reason}”`);
+  } else if (check.checked_ms != null) {
+    line.textContent = context.viewer === check.reader_id ? `Asked ${name} if it's still needed · `
+      : `${nameOf(check.reader_id)} asked ${name} if it's still needed · `;
+    line.append(timeNode(check.checked_ms, doc));
+    if (check.can_pull_back && owner) {
+      const pull = reviewButton(doc, 'Pull back', () => perform(check.question_id, 'for_you.uncheck',
+        { ask_id: ask.id }, {}, { checking_question_id: check.question_id }), status, 'ask-choice-chip ask-review-pull');
+      line.append(' · ', pull, status);
+    }
+  }
+  const position = check.confirmed_ms != null ? 'before' : 'after';
+  if (!check.can_check || !owner) return { position, line: line.childNodes.length ? line : null };
+  const wait = { ...ask, ...check, ask_id: ask.id };
+  const since = askSinceMs(wait);
+  watchAskReviewAge(doc, since + checkFreshLimit, since + checkDayLimit);
+  const tier = askCheckTier({ wait }, now);
+  const button = reviewButton(doc, 'Still needed?', () => perform(check.question_id ?? 'check',
+    'for_you.check', { ask_id: ask.id }), status, 'ask-choice-chip ask-review-trigger for-you-still-needed');
+  if (tier === 'fresh') {
+    button.replaceChildren(glyph('still-needed', doc, 14));
+    button.setAttribute('aria-label', 'Ask if still needed');
+    button.classList.add('ask-review-fresh');
+  } else if (tier === 'yellow') button.classList.add('for-you-still-needed-aged');
+  watchAnswerFeedback(button, () => {
+    const feedback = answerFeedback(doc, ask.id, check.reader_id, ask.revision);
+    button.disabled = Boolean(feedback && feedback.phase !== 'refused');
+  });
+  return { button, position, line: line.childNodes.length ? line : null, status };
+}
+
+export function paintChoiceRows(host, rows, context, { showQuestion = true, ask = null, checks = [] } = {}) {
+  const now = clock.now();
+  const times = checks.map(check => check.closed_ms == null
+    ? askCheckTier({ wait: { ...ask, ...check, ask_id: ask.id } }, now) : now - check.closed_ms >= checkDayLimit);
+  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit, checks, times]);
   if (host.dataset.key === key) return;
   host.dataset.key = key;
   const doc = host.ownerDocument;
   const panels = [];
+  const reviews = new Map(checks.map(check => [check.reader_id, askReview(doc, { ask, check, now }, context)]));
   for (const row of rows) {
-    const group = choiceControls(doc, row, context);
+    const review = reviews.get(row.actor_id);
+    const group = choiceControls(doc, row, { ...context, review });
     if (!group) continue;
     const panel = doc.createElement('div');
     panel.className = 'ask-choice-panel';
     if (showQuestion) {
       const question = doc.createElement('p');
       question.className = 'ask-choice-question';
-      question.textContent = row.text;
+      question.textContent = withoutInlineEmphasis(row.text);
       panel.append(question);
     }
+    if (review?.line && review.position === 'before') panel.append(review.line);
     panel.append(group);
+    if (review?.line && review.position !== 'before') panel.append(review.line);
+    reviews.delete(row.actor_id);
     panels.push(panel);
+  }
+  for (const review of reviews.values()) {
+    if (review.line) panels.push(review.line);
+    if (review.button) {
+      const actions = text(doc, '', 'ask-review-actions');
+      actions.append(review.button, review.status);
+      panels.push(actions);
+    }
   }
   host.replaceChildren(...panels);
   host.hidden = panels.length === 0;
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, defaultFirst = false, otherReply, otherLabel = otherReply ? 'Reply…' : 'Other…' } = {}) {
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, review,
+  otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -489,7 +645,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
   const otherActionable = actionable || (edited && row.actor_id === viewer && !answer && Boolean(owner));
   const defaultOrdinal = row.options.indexOf(row.default), defaultWords = '\u00a0· default';
-  group.setAttribute('role', 'group'); group.setAttribute('aria-label', row.text);
+  group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text));
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [];
   let other, close, reopen;
@@ -501,14 +657,14 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     const choiceWords = done ? option.replace(/\s*·[\s\u00a0]*Mark done$/iu, '') || option : option;
     const words = selected ? '✓ ' + option : option;
     const label = text(doc, done ? choiceWords : words, 'ask-choice-label');
-    chip.title = option;
+    chip.dataset.option = option;
     if (done) {
       const check = glyph('seat-done', doc, 15);
       label.prepend(check);
       chip.dataset.marksDone = '';
       const action = choiceWords === option ? '' : ', and mark this dossier done';
-      chip.title = choiceWords + action;
-      if (actionable) chip.setAttribute('aria-label', chip.title);
+      const accessibleChoice = choiceWords + action;
+      if (actionable) chip.setAttribute('aria-label', accessibleChoice);
       else {
         if (selected) label.prepend(text(doc, 'Chosen option. ', 'sr-only'));
         if (action) label.append(text(doc, action, 'sr-only'));
@@ -544,10 +700,10 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     };
     controls.push(other); lines.append(other);
   }
-  if (defaultFirst && defaultOrdinal >= 0) {
-    const primary = buttons[defaultOrdinal].chip;
-    lines.prepend(primary);
-    if (actionable) controls.splice(0, controls.length, ...Array.from(lines.children));
+  if (review?.button) {
+    lines.append(review.button);
+    controls.push(review.button);
+    group.append(review.status);
   }
   for (const button of controls) {
     button.onkeydown = event => {
@@ -562,7 +718,6 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   if (canClose) {
     close = staleButton(doc, '×', 'ask-choice-close');
     close.setAttribute('aria-label', 'Close as stale');
-    close.title = 'Close as stale';
     close.onclick = event => {
       event.stopPropagation();
       if (current()) return owner.changeStale(row, group, () => showUpdate(doc, key));
@@ -591,7 +746,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     group.append(attribution);
   } else {
     const detail = [edited ? 'Edited after asking. Reply in words.' : '',
-      row.default == null ? 'No default promised' : defaultOrdinal < 0 ? 'Default: ' + row.default : '', row.reason].filter(Boolean);
+      row.default == null ? 'No default promised' : showLiteralDefault && defaultOrdinal < 0 ? 'Default: ' + row.default : '',
+      showReason && row.reason].filter(Boolean);
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));

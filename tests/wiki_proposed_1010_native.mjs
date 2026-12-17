@@ -79,7 +79,38 @@ try {
   await badge(2).waitFor();
   assert.equal(reads.filter(name => name === 'knowledge_proposed').length, 0);
   assert.deepEqual(modules, []);
+  const phoneSummary = rail.getByRole('button', { name: /^Contents/ });
+  const proposedCount = phoneSummary.locator('.wiki-contents-toggle-proposed');
+  for (const [width, look] of [[320, 'black'], [390, 'paper']]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(theme => { document.documentElement.dataset.look = theme; }, look);
+    await proposedCount.waitFor();
+    assert.equal(await phoneSummary.getAttribute('aria-expanded'), 'false');
+    assert.equal(await proposedCount.textContent(), '✦ 2');
+    assert.equal(await rail.getByRole('button', { name: /^Contents.*\s2 proposed$/ }).count(), 1,
+      await phoneSummary.ariaSnapshot());
+    assert.equal(await proposedCount.evaluate(mark => {
+      const box = mark.getBoundingClientRect();
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === mark.closest('button');
+    }), true);
+    assert.equal(await badge(2).isVisible(), false);
+    const controls = await Promise.all([
+      rail.getByRole('button', { name: '‹ Wikis', exact: true }),
+      phoneSummary,
+      rail.getByRole('button', { name: 'Search this wiki', exact: true }),
+      rail.getByRole('button', { name: '＋ New page', exact: true }),
+    ].map(button => button.boundingBox()));
+    assert.ok(controls.every(box => box.width >= 44 && box.height >= 44 &&
+      Math.abs(box.y - controls[0].y) < 1), JSON.stringify(controls));
+    assert.ok(await phoneSummary.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await page.screenshot({ path: join(output, `closed-contents-${look}-${width}.png`) });
+  }
+  await phoneSummary.click();
+  assert.equal(await phoneSummary.getAttribute('aria-expanded'), 'true');
   await pressThroughRefresh(badge(2), 'knowledge_wiki_contents');
+  assert.equal(await phoneSummary.getAttribute('aria-expanded'), 'false');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => { document.documentElement.dataset.look = 'black'; });
   const queue = page.locator('.wiki-proposal-queue');
   const undo = words => page.locator('.wiki-proposal-notice').filter({
     has: page.getByText(words, { exact: true }),
@@ -185,6 +216,7 @@ try {
   await queue.getByRole('button', { name: 'Record selected', exact: true }).click();
   const setAsideEntry = rail.getByRole('button', { name: 'Set-aside facts', exact: true });
   await setAsideEntry.waitFor();
+  assert.equal(await rail.locator('.wiki-contents-toggle-proposed').getAttribute('hidden'), '');
   await pageName.click();
   await queue.waitFor({ state: 'detached' });
   const releaseInitialAside = Promise.withResolvers(), releaseRefreshedAside = Promise.withResolvers();
@@ -263,12 +295,49 @@ try {
     await page.unroute(routePattern, loseFirstReceipt);
   }
 
+  await refreshWiki('knowledge_proposed', args => !args.set_aside && args.tonight === false);
   const contents = await control({ method: 'agent_view', actor, name: 'knowledge_wiki_contents', args: { wiki_id: wiki } });
-  await control({ method: 'wiki_proposed_crowd', wiki, source, keeper, page: contents.items[0].id });
+  await selectEarlier.scrollIntoViewIfNeeded();
+  const earlierBox = await selectEarlier.boundingBox();
+  const earlierNode = await selectEarlier.elementHandle();
+  const firstNewOffer = select('Recorded trip 1 in Sam’s travel log.');
+  const waitForProposalCount = count => page.waitForResponse(async response => {
+    const request = readRequest(response.request());
+    if (request?.name !== 'knowledge_proposed' || request.args.set_aside || request.args.tonight !== false) return false;
+    return (await response.json()).count === count;
+  });
+  const firstBatch = waitForProposalCount(2);
+  await page.mouse.move(earlierBox.x + earlierBox.width / 2, earlierBox.y + earlierBox.height / 2);
+  await page.mouse.down();
+  try {
+    const placement = { wiki, source, keeper, page: contents.items[0].id };
+    assert.equal((await control({ method: 'wiki_proposed_crowd', ...placement, count: 1 })).count, 1);
+    await (await firstBatch).finished();
+    const incoming = waitForProposalCount(14);
+    assert.equal((await control({ method: 'wiki_proposed_crowd', ...placement, start: 1, count: 12 })).count, 12);
+    await (await incoming).finished();
+    await painted();
+    assert.equal(await firstNewOffer.count(), 0, 'the new offers wait for the press');
+    assert.deepEqual(await selectEarlier.boundingBox(), earlierBox, 'the held checkbox stays under the pointer');
+  } finally {
+    await page.mouse.up();
+  }
   await badge(14).waitFor();
-  const proposalCheckboxes = queue.locator('input[type=checkbox]');
-  await proposalCheckboxes.nth(13).waitFor();
-  assert.equal(await proposalCheckboxes.count(), 14);
+  await page.waitForFunction(() => document.querySelectorAll('.wiki-proposal-queue input[type=checkbox]').length === 14);
+  assert.equal(await selectEarlier.isChecked(), true, 'the held press ticks the original offer');
+  assert.equal(await selectEarlier.evaluate((node, original) => node === original, earlierNode), true,
+    'an unchanged checkbox stays mounted');
+  assert.equal(await firstNewOffer.evaluate((incoming, original) =>
+    Boolean(incoming.compareDocumentPosition(original) & Node.DOCUMENT_POSITION_FOLLOWING), earlierNode), true,
+    'new offers appear above the held checkbox');
+  await selectEarlier.focus();
+  assert.equal((await control({ method: 'wiki_proposed_crowd', wiki, source, keeper, page: contents.items[0].id,
+    start: 13, count: 1 })).count, 1);
+  await select('Recorded trip 14 in Sam’s travel log.').waitFor();
+  assert.equal(await selectEarlier.evaluate(node => node === node.ownerDocument.activeElement), true);
+  assert.equal(await selectEarlier.isChecked(), true);
+  await earlierNode.dispose();
+  report.heldPressKeptSelection = true;
   await select('Recorded trip 1 in Sam’s travel log.').check();
   const buttons = queue.locator('.wiki-proposal-actions');
   const assertSticky = async height => {
@@ -301,6 +370,85 @@ try {
   await page.evaluate(() => window.scrollTo(0, document.querySelector('.wiki-proposal-queue').getBoundingClientRect().top + window.scrollY - 75));
   await assertSticky(844);
   await page.screenshot({ path: join(output, 'proposed-phone.png') });
+
+  if (await phoneSummary.getAttribute('aria-expanded') === 'false') await phoneSummary.click();
+  await selectEarlier.scrollIntoViewIfNeeded();
+  const heldOnPhone = await selectEarlier.boundingBox();
+  const refreshedContents = page.waitForResponse(async response => {
+    const request = readRequest(response.request());
+    if (request?.name !== 'knowledge_wiki_contents' || request.args.wiki_id !== wiki) return false;
+    return (await response.json()).items.some(item => item.name === 'Harbor landing');
+  });
+  const landing = rail.getByRole('link', { name: /^Harbor landing/ });
+  await page.mouse.move(heldOnPhone.x + heldOnPhone.width / 2, heldOnPhone.y + heldOnPhone.height / 2);
+  await page.mouse.down();
+  try {
+    assert.equal((await control({ method: 'wiki_proposed_add_place', wiki })).status, 'committed');
+    await refreshedContents;
+    await painted();
+    assert.equal(await landing.count(), 0, 'adding a Contents section waits while Proposed is pressed underneath');
+    assert.deepEqual(await selectEarlier.boundingBox(), heldOnPhone);
+  } finally {
+    await page.mouse.up();
+  }
+  await landing.waitFor();
+  assert.equal(await selectEarlier.isChecked(), false, 'the same checkbox unticks on release');
+  report.stackedContentsKeptPress = true;
+
+  await rail.getByRole('button', { name: 'Search this wiki' }).click();
+  await rail.getByRole('searchbox', { name: 'Search this wiki' }).fill('Harbor');
+  await rail.getByRole('link', { name: 'Harbor landing', exact: true }).waitFor();
+  const releaseSearch = Promise.withResolvers();
+  const isHarborSearch = request => {
+    const read = readRequest(request);
+    return read?.name === 'search' && read.args.query === 'Harbor' && read.args.wiki_id === wiki;
+  };
+  const holdSearch = async route => {
+    if (!isHarborSearch(route.request())) return route.fallback();
+    await releaseSearch.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route('**/api/view', holdSearch);
+  const store = rail.getByRole('link', { name: 'Harbor store', exact: true });
+  try {
+    await Promise.all([
+      page.waitForRequest(isHarborSearch),
+      control({ method: 'wiki_proposed_add_place', wiki, name: 'Harbor store' }).then(receipt => {
+        assert.equal(receipt.status, 'committed');
+      }),
+    ]);
+    await selectEarlier.scrollIntoViewIfNeeded();
+    const beforeSearch = await selectEarlier.boundingBox();
+    await page.mouse.move(beforeSearch.x + beforeSearch.width / 2, beforeSearch.y + beforeSearch.height / 2);
+    await page.mouse.down();
+    try {
+      const response = page.waitForResponse(value => isHarborSearch(value.request()));
+      releaseSearch.resolve();
+      await (await response).finished();
+      await painted();
+      assert.equal(await store.count(), 0, 'the search result waits for the press below it');
+      assert.deepEqual(await selectEarlier.boundingBox(), beforeSearch);
+    } finally {
+      await page.mouse.up();
+    }
+    await store.waitFor();
+    assert.equal(await selectEarlier.isChecked(), true);
+    report.stackedSearchKeptPress = true;
+  } finally {
+    releaseSearch.resolve();
+    await page.unroute('**/api/view', holdSearch);
+  }
+
+  const refuseContents = route => {
+    const view = readRequest(route.request());
+    if (view?.name !== 'knowledge_wiki_contents' || view.args.wiki_id !== wiki) return route.fallback();
+    return route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN', message: 'Wiki access ended.' } } });
+  };
+  await page.route('**/api/view', refuseContents);
+  await refreshWiki('knowledge_wiki_contents');
+  await rail.getByText('This wiki is no longer available.', { exact: true }).waitFor();
+  assert.equal(await proposedCount.getAttribute('hidden'), '');
+  await page.unroute('**/api/view', refuseContents);
 
   await page.getByRole('tab', { name: /^Feed/ }).click();
   await queue.waitFor({ state: 'detached' });

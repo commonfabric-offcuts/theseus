@@ -1,6 +1,13 @@
 import { routeHref } from './topic-navigation.mjs';
 
 let presenter;
+const hasModifier = event => event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
+export function imageTabGesture(event) {
+  if (event.type === 'auxclick') return event.button === 1;
+  if (event.type === 'contextmenu') return event.button === 0 && Boolean(event.ctrlKey);
+  return event.type === 'click' && event.button === 0 && Boolean(hasModifier(event));
+}
 
 export function configureImageWindows(open) { presenter = open; }
 
@@ -18,7 +25,7 @@ export function presentImage(event, opener, source) {
   if (!middle && event.button) return false;
   event.preventDefault();
   event.stopPropagation();
-  if (middle || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) openImageTab(source, opener);
+  if (middle || hasModifier(event)) openImageTab(source, opener);
   else presenter(source, opener);
   return true;
 }

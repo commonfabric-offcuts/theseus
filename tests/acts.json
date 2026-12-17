@@ -11726,7 +11726,7 @@
    "break": [
     [
      "web/rails.mjs",
-     "    shell.drawerFocus = () => rail.drawerOpened();\n",
+     "    shell.drawerFocus = pointer => rail.drawerOpened(pointer);\n",
      ""
     ]
    ],
@@ -17527,13 +17527,12 @@
    "break": [
     [
      "web/outline-rail.mjs",
-     "title: tip, tabIndex: -1 });",
-     "title: tip });"
+     "id, tabIndex: -1 });",
+     "id });"
     ]
    ],
    "check": {
-    "native": "rail",
-    "case": "rail on a laptop each pencil is quiet until the pointer"
+    "node": "tests/ui_outline_disclosure_902.test.mjs"
    }
   },
   {
@@ -17789,13 +17788,12 @@
    "break": [
     [
      "web/things-rail.mjs",
-     "      if (row.item) paintMarks(link, row.item, reader);\n",
+     "      if (row.item) paintMarks(link, row.item, reader, undefined, false);\n",
      ""
     ]
    ],
    "check": {
-    "native": "rail",
-    "case": "a Build topic shows once, in the right rail, carrying"
+    "node": "tests/ui_rails.test.mjs"
    }
   },
   {
@@ -18641,11 +18639,11 @@
   },
   {
    "item": 127,
-   "act": "Each mark is a glyph named and titled in words, and never a control",
+   "act": "Each mark is a glyph named in words and never a control",
    "break": [
     [
      "web/marks.mjs",
-     "mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', words); mark.title = words;",
+     "mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', words);",
      "mark.setAttribute('role', 'button'); mark.tabIndex = 0;"
     ]
    ],
@@ -18845,17 +18843,17 @@
   },
   {
    "item": 127,
-   "act": "Who began a stack is titled in full on its head row, so a name cut short on a phone can still be read",
+   "act": "Who began a stack stays in the head row text when visually shortened",
    "break": [
     [
      "web/reply-stacks.mjs",
-     " who.title = who.textContent;",
-     ""
+     "else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');",
+     "else detailText(who, '');"
     ]
    ],
    "check": {
     "native": "card-marks",
-    "case": "head rows at 1280px light"
+    "case": "full stack author stays in the head row text"
    }
   },
   {
@@ -19908,13 +19906,13 @@
    "break": [
     [
      "web/card-images.mjs",
-     "    host.setAttribute('aria-label', `Image: ${name}`); host.title = name;",
-     "    host.title = name;"
+     "    host.setAttribute('aria-label', `Image: ${name}`);",
+     "    host.removeAttribute('aria-label');"
     ]
    ],
    "check": {
-    "native": "reading",
-    "case": "reading thumbnails"
+    "native": "card-marks",
+    "case": "card thumbnail has its accessible filename"
    }
   },
   {
@@ -31752,12 +31750,12 @@
   },
   {
    "item": 613,
-   "act": "A topic row's unread count says in its tooltip that it shows the oldest unread message",
+   "act": "A topic row tells screen readers that Return opens its oldest unread message without showing a tooltip",
    "break": [
     [
      "web/topic-navigation.mjs",
-     "    count.dataset.lands = 'unread'; count.title = UNREAD_TIP;",
-     "    count.dataset.lands = 'unread';"
+     "    keys.textContent = '. Return shows the oldest unread message'; host.append(keys);",
+     "    keys.textContent = ''; host.append(keys);"
     ]
    ],
    "check": {

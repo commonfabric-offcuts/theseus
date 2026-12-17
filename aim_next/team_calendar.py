@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .removal import VISIBLE
+from .team_activity import ACTIVITY_ARGS, HOURLY_COUNTS, HOURS, hourly_activity
 
 
 RECORDS_BEGIN = date(2026, 11, 26)
@@ -66,6 +67,10 @@ TIMED_DAY_COUNTS = "WITH " + DAY_WINDOWS + f"""
     FROM json_each(:members) member CROSS JOIN windows day
 """
 
+# A null slot count identifies a daily post count. The second part of the
+# same statement returns hourly activity, irrespective of the selected dates.
+CARD_COUNTS = "SELECT days.*,NULL FROM (" + TIMED_DAY_COUNTS + ") days UNION ALL " + HOURLY_COUNTS
+
 TIMED_POST_BOUND = """
     SELECT o.rowid FROM operations o INDEXED BY operations_recorded
 """ + OPERATION_POST + """
@@ -102,6 +107,30 @@ LEGACY_DAY_COUNTS = "WITH " + DAY_WINDOWS + """
       ON legacy.posted_ms>=day.start_ms AND legacy.posted_ms<day.end_ms
     GROUP BY legacy.author_id,day.day_index
 """
+
+
+def hour_windows(now, zone):
+    windows = []
+    end = now + 1
+    for _ in range(HOURS):
+        # Project back to the hour using the offset at the last included
+        # second. This stays on the correct occurrence of a repeated hour.
+        last = (end - 1) // 1000
+        local = datetime.fromtimestamp(last, zone)
+        start = last - local.minute * 60 - local.second
+        offset = local.utcoffset()
+        if datetime.fromtimestamp(start, zone).utcoffset() != offset:
+            # The offset changed inside this hour. Seek the first real
+            # second at the new offset (e.g. 03:45 in Pacific/Chatham).
+            while start < last:
+                mid = (start + last) // 2
+                if datetime.fromtimestamp(mid, zone).utcoffset() == offset:
+                    last = mid
+                else:
+                    start = mid + 1
+        windows.append((start * 1000, end))
+        end = start * 1000
+    return windows[::-1]
 
 
 def day_start_ms(day, zone):
@@ -183,19 +212,28 @@ class TeamCalendar:
         counts = {identity: [0] * CALENDAR_DAYS for identity in actor_ids}
         outputs = {}
         items = []
+        hours = hour_windows(now, zone)
+        hourly = {identity: {} for identity in actor_ids}
+        if actor_ids:
+            windows = []
+            if since < until:
+                windows = [(max(left, since), min(right, until)) for left, right in zip(boundaries, boundaries[1:])]
+            scope = dict(ACTIVITY_ARGS, actor=actor, members=_json(actor_ids), days=_json(windows),
+                         hours=_json(hours))
+            for member, index, total, slots in db.execute(CARD_COUNTS, scope):
+                if slots is None:
+                    counts[member][index] = total
+                else:
+                    hourly[member][index] = (total, slots)
         if actor_ids and since < until:
             outputs = self._team_calendar_output_counts(
                 db, actor, actor_ids, boundaries, since, until, self._team_output_snapshot(now))
-            windows = _json([(max(left, since), min(right, until)) for left, right in zip(boundaries, boundaries[1:])])
-            scope = {"actor": actor, "members": _json(actor_ids), "days": windows}
-            for member, day_index, posts in db.execute(TIMED_DAY_COUNTS, scope):
-                counts[member][day_index] = posts
             legacy = legacy_post_scope(db, actor, actor_ids, since, until)
             if legacy is not None:
-                for member, day_index, posts in db.execute(LEGACY_DAY_COUNTS, dict(legacy, days=windows)):
+                for member, day_index, posts in db.execute(LEGACY_DAY_COUNTS, dict(legacy, days=scope["days"])):
                     counts[member][day_index] += posts
         for identity in actor_ids:
-            items.append({"actor_id": identity, "days": [
+            items.append({"actor_id": identity, "activity": hourly_activity(hours, hourly[identity]), "days": [
                 {"date": day.isoformat(), "post_count": posts, "output_count": output_count}
                 for day, posts, output_count in zip(days, counts[identity], outputs.get(identity, (0,) * CALENDAR_DAYS))
             ]})

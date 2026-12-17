@@ -1,6 +1,6 @@
 // Where each outcome stands, on the page (item 86, docs/outcome-light.md): the
-// light and its words on every outcome row, the peek that opens from a row on
-// a laptop, the "Where it stands" card at the top of an outcome's page, and the one quiet line naming other outcomes' questions there. The
+// light and its words on every outcome row, the "Where it stands" card at
+// the top of an outcome's page, and the line naming other outcomes' questions there. The
 // words are outcome-light-words.mjs; the server decides every value. Nothing
 // here sets a timer: the rows and the panel are read again on every commit
 // the live feed announces, and spoken times follow the day through
@@ -8,7 +8,7 @@
 import { spokenNode, spokenTime } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { presses } from './waiting-questions.mjs';
-import { ENDED, SOURCE, UNREADABLE_PEEK, alsoWords, factParts, keptToRead, lampKind, lastLine, leadWords, lightName, shortPieces } from './outcome-light-words.mjs';
+import { ENDED, SOURCE, alsoWords, factParts, keptToRead, lampKind, lastLine, leadWords, lightName, shortPieces } from './outcome-light-words.mjs';
 import { BRING_BACK, BRING_BACK_BUSY, BRING_BACK_TITLE, wordButton } from './outcome-end.mjs';
 
 const element = (tag, props = {}, ...children) => {
@@ -17,7 +17,7 @@ const element = (tag, props = {}, ...children) => {
 };
 // Parts as plain words, and as nodes whose times follow the day.
 export const partsText = parts => parts.map(part => typeof part === 'string' ? part : spokenTime(part.ms, part.form)).join('');
-const partsNodes = parts => parts.map(part => typeof part === 'string' ? part : spokenNode(part.ms, part.form, document));
+const partsNodes = (parts) => parts.map(part => typeof part === 'string' ? part : spokenNode(part.ms, part.form, document));
 
 // The light itself: lit (filled, with a halo) only when the outcome waits on
 // the reader; a hollow ring, a ✓ or a dashed ring in the quiet grey
@@ -56,7 +56,7 @@ function factItem(fact, open, hold) {
 }
 // The Last line: "Last: fable in “No header bar, and the side rail…”", the
 // title one line long and cut with an ellipsis where it does not fit. A topic
-// is a link when open is given; plain words otherwise (the peek).
+// is a link when open is given; plain words otherwise.
 function lastNode(answer, open, tag = 'p', hold = (key, node) => node) {
   const line = lastLine(answer);
   if (!line) return null;
@@ -107,7 +107,7 @@ export function paintStanding(host, answer, { open, retry, outcome = '', place =
   if (!unreadable && !keptToRead(answer)) more.push(element('p', { className: 'muted source', textContent: SOURCE }));
   const shown = host.dataset.more === 'open';
   const details = element('div', { id: 'standing-more', className: 'standing-more', hidden: !shown }, ...more);
-  const info = hold('info', element('button', { type: 'button', className: 'standing-info', textContent: 'i', title: 'What this is made of' }));
+  const info = hold('info', element('button', { type: 'button', className: 'standing-info', textContent: 'i' }));
   info.setAttribute('aria-label', 'What this is made of'); info.setAttribute('aria-controls', 'standing-more');
   info.setAttribute('aria-expanded', String(shown));
   info.onclick = () => {
@@ -163,96 +163,3 @@ export function paintAlsoWaiting(host, items, current, open) {
   host.hidden = false;
   return others.length;
 }
-
-// The peek: on a laptop, hovering an outcome row or focusing it by keyboard
-// opens the light's name and time and its Last line. It touches its row, so the pointer can
-// move onto it; it stays open while the pointer is on either, and closes on
-// leaving both, on Escape, on scrolling (unless the row is focused and still
-// in view), and when the row loses focus. It
-// reads outcome_light once when it opens, and again on each commit while it
-// is open (refresh). A phone has no peek: the row's words are always there,
-// and the outcome's page says the whole of it.
-export class LightPeek {
-  constructor({ host, read, hover = window.matchMedia('(hover: hover)') }) {
-    Object.assign(this, { host, read, hover, link: null, item: null, answer: null, serial: 0 });
-    host.addEventListener('mouseleave', event => { if (!this.link?.contains(event.relatedTarget)) this.hide(); });
-    document.addEventListener('keydown', event => { if (event.key === 'Escape') this.hide(); });
-    window.addEventListener('scroll', event => this.scrolled(event), { passive: true, capture: true });
-  }
-
-  // A scroll closes the peek, except the one that brings a row focused by
-  // keyboard into view as it takes focus: while its row has focus and is
-  // wholly inside what scrolled, the peek follows it there.
-  scrolled(event) {
-    const link = this.link;
-    if (!link || document.activeElement !== link) return this.hide();
-    const box = link.getBoundingClientRect(), frame = event.target?.getBoundingClientRect?.() ?? { top: 0, bottom: window.innerHeight };
-    if (box.top >= frame.top && box.bottom <= frame.bottom) this.place(); else this.hide();
-  }
-
-  attach(link, item) {
-    link.lightItem = item;
-    if (link.dataset.peek) return;
-    link.dataset.peek = 'true';
-    link.addEventListener('mouseenter', () => this.show(link));
-    link.addEventListener('mouseleave', event => { if (!this.host.contains(event.relatedTarget)) this.hide(); });
-    link.addEventListener('focus', () => { if (link.matches(':focus-visible')) this.show(link); });
-    link.addEventListener('blur', () => this.hide());
-    link.addEventListener('click', () => this.hide());
-  }
-
-  show(link) {
-    if (!this.hover.matches) return;
-    if (this.link === link && !this.host.hidden) return;
-    this.link = link; this.item = link.lightItem; this.answer = null;
-    this.paint(); this.refresh();
-  }
-
-  async refresh() {
-    if (!this.link || this.host.hidden) return;
-    const serial = ++this.serial, link = this.link;
-    try {
-      const answer = await this.read(link.lightItem.id);
-      if (serial !== this.serial || this.link !== link) return;
-      this.answer = answer;
-    } catch {
-      if (serial !== this.serial || this.link !== link) return;
-      this.answer = { light: null, lead: { kind: 'unreadable' }, facts: [], also: [] };
-    }
-    this.item = link.lightItem; this.paint();
-  }
-
-  // The peek says what the card says: the light with its name and time, and
-  // the Last line once its read is in.
-  paint() {
-    const answer = this.answer, light = answer ? answer.light : this.item?.light;
-    const unreadable = !light || light.light === null;
-    const children = [element('strong', {}, lightNode(light), element('span', {}, ...partsNodes(lightName(light))))];
-    const last = answer && !unreadable ? lastNode(answer, null, 'div') : null;
-    if (last) children.push(last);
-    if (unreadable) children.push(element('div', { className: 'foot', textContent: UNREADABLE_PEEK }));
-    this.host.replaceChildren(...children);
-    this.host.hidden = false;
-    this.place();
-  }
-
-  place() {
-    const box = this.link.getBoundingClientRect(), width = this.host.offsetWidth, height = this.host.offsetHeight;
-    // Against the row's right edge, overlapping it by 2 px; under it where the
-    // window is too narrow, or above it where there is no room below, so it
-    // never covers the row it is about.
-    let left = box.right - 2, top = box.top;
-    if (left + width > window.innerWidth - 8) {
-      left = Math.max(8, box.left); top = box.bottom - 2;
-      if (top + height > window.innerHeight - 8 && box.top + 2 - height >= 8) top = box.top + 2 - height;
-    }
-    if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - height);
-    this.host.style.left = `${left}px`; this.host.style.top = `${top}px`;
-  }
-
-  hide() {
-    this.serial += 1; this.link = null; this.answer = null;
-    this.host.hidden = true; this.host.replaceChildren();
-  }
-}
-

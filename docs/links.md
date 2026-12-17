@@ -228,7 +228,12 @@ shows over a lit message (docs/interaction.md), beside 👍 and Reply. It opens 
 short menu, and a right-click anywhere on a message (its card, or a folded
 message's line) opens the same menu where the pointer is; on a link or a
 selection the browser's own menu stays. On a phone a tap lights the message
-and the bar's ⋯ is one more tap. The items:
+and the bar's ⋯ is one more tap. Reply, Edit and Ask for update address that
+message. Star changes only its own star, even on a dossier's opening message.
+Open in Reader reads the message. Quote in starts a new dossier here or a
+new topic from that message. Only a joined message offers a direct Split back
+out. On a reply, File its dossier to wiki… (⌥K) names the containing dossier
+in the filing sheet before confirmation. Other message actions include
 
 - Copy Link puts the message's link on the clipboard, naming the message's
   own topic (in the Reader, a message from another topic names that one), and the ⋯ says
@@ -239,21 +244,21 @@ and the bar's ⋯ is one more tap. The items:
   someone else. Mark read places the New line afresh, as the Reader's button
   does. A card never opened may have a mark the page has not seen; a refusal
   that names its revision is answered once more at it.
-- Edit, on a message of the person's own, for people only, while the topic
-  can be read and its outcome is not reached. It opens the Reader on the
-  message in its edit mode, as Edit page hands a Notebook page to its sheet:
-  the message's words in a field, with Save (⌘ Return) and Cancel; the reply
-  beside it is left as it is. Saved, cancelled or left with Escape, the Reader
-  closes and the focus goes back to the message's card. Everyone sees the new
-  words marked "Edited" (docs/message-edit.md).
+- Edit, on a message of the person's own while the topic can be read and its
+  outcome is not reached. The message opens for editing in place. Everyone
+  sees the new words marked "Edited" (docs/message-edit.md).
 
-The Reader's header uses the same message-action list as the feed (861),
-including Star/Unstar, Archive/Bring back and Rename on a loaded dossier's
-first message. Both offer Start a topic from this, Add to pipeline and Start
-a new dossier. The latter quotes the full message and its link in the existing
+The dossier menu owns Close or Put away, Mark done, Archive, Trash, Tags,
+moves and the picker for joined sources. A floating window's header offers
+Tab and Window. Each opens the dossier link and closes just that floating
+window. The card inside still has its own message menu.
+
+The Reader's header also offers Archive/Bring back, Add to pipeline and
+Rename on a loaded dossier's first message. Start a new dossier quotes
+the full message and its link in the existing
 New message composer; in the Reader it also moves the reply text and its
-effective audience, only when both drafts can safely make that move. The feed alone adds its arrangement actions
-and Show full message; the Reader alone adds Quote selection and layout.
+effective audience, only when both drafts can safely make that move. The feed
+offers Show full message. The Reader adds Quote selection and layout.
 Edit on the person's own message turns the Reader to its edit mode in
 place, and back to the message when it ends, the focus on its ⋯.
 The Reader offers Wide layout or Stacked layout where the

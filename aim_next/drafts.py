@@ -75,7 +75,7 @@ def _source_key(ref):
 
 
 def _holds_writing(payload):
-    return bool(payload.get("body") or payload.get("attachments") or payload.get("quotes") or payload.get("addressees") or payload.get("wiki_subject") or
+    return bool(payload.get("body") or payload.get("attachments") or payload.get("quotes") or payload.get("addressees") or payload.get("wiki_subject") or payload.get("pencil_destination") or
                 any(payload.get(name) is not None for name in ("reply_to", "exchange_id", "opening", "divergence_reason")))
 
 
@@ -206,8 +206,8 @@ class Drafts:
                 raise Refusal("INVALID_ARGUMENT", "Give the excluded mention names")
         wiki_subject = args.get("wiki_subject")
         if wiki_subject is not None:
-            if not isinstance(wiki_subject, dict) or set(wiki_subject) != {"wiki_id", "page_id"}:
-                raise Refusal("INVALID_ARGUMENT", "Give the Wiki and page for this message")
+            if not isinstance(wiki_subject, dict) or set(wiki_subject) not in ({"wiki_id"}, {"wiki_id", "page_id"}):
+                raise Refusal("INVALID_ARGUMENT", "Give the Wiki, or the Wiki and page, for this message")
             result["wiki_subject"] = {key: _identifier(value, key) for key, value in wiki_subject.items()}
         if "divergence_reason" in args:
             result["divergence_reason"] = reason(args["divergence_reason"])
@@ -240,6 +240,17 @@ class Drafts:
                     not self._keeps_source(db, actor, json.loads(row["payload"]), ref)):
             raise Refusal("REVISION_CONFLICT", "The draft source or generation has changed")
         payload = self._writing(args)
+        destination = args.get("pencil_destination")
+        if destination is not None:
+            if (not topic_composition or not isinstance(destination, dict) or
+                    set(destination) != {"kind", "topicId", "workspaceId", "outcome", "topic"} or
+                    destination["kind"] not in ("topic", "outcome") or
+                    any(not isinstance(destination[name], str) or not 1 <= len(destination[name]) <= 512
+                        for name in ("outcome", "topic"))):
+                raise Refusal("INVALID_ARGUMENT", "Choose a topic or Conversation for the pencil draft")
+            _identifier(destination["topicId"], "destination topic")
+            _identifier(destination["workspaceId"], "destination outcome")
+            payload["pencil_destination"] = destination
         if "wiki_subject" in payload and not topic_composition:
             raise Refusal("INVALID_ARGUMENT", "Open the topic composer to write about a Wiki page")
         if topic_composition or ref["kind"] in DATA_DRAFT_KINDS:
@@ -312,6 +323,8 @@ class Drafts:
                 latest = self._latest_dossier_submission(db, writer, row["source_key"], row["topic_id"])
                 if latest and latest["status"] is None and not latest["aside"] and latest["visible"]:
                     raise Refusal("REPLY_ALREADY_PREPARED", "Another device is already sending this open draft")
+        if snapshot.get("pencil_destination") is not None:
+            raise Refusal("INVALID_ARGUMENT", "Send to the selected destination or clear it in the pencil. Your draft is kept.")
         source = snapshot["source_ref"]
         if source["kind"] in DATA_DRAFT_KINDS:
             self._validate_source_ref(db, writer, source, row["topic_id"])
@@ -376,6 +389,16 @@ class Drafts:
                     raise Refusal("INVALID_REPLY", "Reply context must belong to the destination topic")
             whispers.check_publish(db, actor, snapshot, parent)
             reply_passages.validate(self, db, writer, snapshot)
+        if "cover_check" in args:
+            from .cover_trial import check_values
+            check_values(args["cover_check"])
+            if (writer != actor or self._actor_kind(db, actor) != "agent" or "opening" in snapshot
+                    or snapshot.get("whisper")):
+                raise Refusal("INVALID_ARGUMENT", "A cover check belongs to an enrolled agent's public reply")
+            self._resolve_reply(db, snapshot, row["topic_id"])
+            if not snapshot.get("reply_to"):
+                raise Refusal("INVALID_ARGUMENT", "A cover check needs a public reply target")
+            snapshot["cover_check"] = args["cover_check"]
         snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True)
         if previous_reply is not None and not _distinct_reply(
                 _reply_attachment_ids(snapshot), _reply_attachment_ids(previous_reply)):
@@ -425,6 +448,22 @@ class Drafts:
                 "draft_id": row["id"], "draft_revision": row["revision"],
                 **({"draft_generation": row["generation"]} if visible else {}),
                 "next_draft": successor_identity}, affected
+
+    def _pencil_post_draft(self, db, actor, identity, destination, snapshot):
+        row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND id=?", (actor, identity["id"])).fetchone()
+        if row is None or (row["revision"], row["generation"]) != (identity["revision"], identity["generation"]):
+            raise Refusal("PENCIL_DRAFT_CHANGED", "This draft changed. Reopen the pencil to check your saved writing.")
+        saved = json.loads(row["payload"])
+        target = saved.get("pencil_destination")
+        if (not target or target["topicId"] != destination["id"] or target["workspaceId"] != destination["workspace_id"]
+                or saved.get("whisper") or saved.get("wiki_subject")
+                or saved["body"] != snapshot["body"] or saved["quotes"] != snapshot["quotes"]
+                or saved["attachments"] != self._attachment_refs(db, actor, snapshot["attachments"])):
+            raise Refusal("PENCIL_DRAFT_CHANGED", "The writing or its destination changed. Reopen the pencil to check your saved writing.")
+        latest = self._latest_dossier_submission(db, actor, row["source_key"], row["topic_id"])
+        if latest and latest["status"] is None and not latest["aside"] and latest["visible"]:
+            raise Refusal("REPLY_ALREADY_PREPARED", "Another device is already sending this open draft")
+        return row, saved["source_ref"]
 
     def _clear_draft(self, db, actor, row, ref):
         generation, revision = "g-" + uuid.uuid4().hex, row["revision"] + 1
@@ -546,6 +585,8 @@ class Drafts:
                 row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND id=?", (actor, draft_id)).fetchone()
         else:
             prior = self._as_shown(db, actor, topic_id, json.loads(row["payload"]))
+            if prior.get("pencil_destination") is not None:
+                raise Refusal("PENCIL_DRAFT_CHANGED", "This draft has a selected destination. Reopen the pencil to check your saved writing.")
             if _distinct_reply(prior, snapshot):
                 discarded = prior
         if discarded is None and prior_attempt:

@@ -26,7 +26,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','knowledge','wiki','wikiPage'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
 export function followPlainLink(event, open) {
@@ -34,23 +34,29 @@ export function followPlainLink(event, open) {
   event.preventDefault();
   return open();
 }
-export const topicWikiTarget = (id, wiki = null, page = null) => ({
+export const topicWikiTarget = (id, wiki = null, page = null, section = null) => ({
   kind: 'topic', id, ...(wiki === null ? { knowledge: '1' } : { wiki, ...(page === null ? {} : { wikiPage: page }) }),
+  ...(section === null ? {} : { wikiSection: section }),
 });
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
   const validField = key => {
     if (key === 'land') return [true, 'dossier', 'waiting', 'question'].includes(route[key]);
+    if (key === 'wikiSection') {
+      const section = route[key];
+      return typeof section === 'string' && section.trim().length > 0 && [...section].length <= 500;
+    }
     if (key === 'choice' && route.act === 'discussion-answer')
       return validId(route.choice.slice(route.choice.indexOf(':') + 1));
     return validId(route[key]);
   };
   if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(validField)) badRoute();
   if ('wikiPage' in route && (!route.wiki || !/^kp-.+$/u.test(route.wikiPage))) badRoute();
+  if ('wikiSection' in route && !route.wikiPage) badRoute();
   if ('wiki' in route && !/^wiki-.+$/u.test(route.wiki)) badRoute();
   if ('knowledge' in route && (route.knowledge !== '1' || route.wiki)) badRoute();
-  if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage'].includes(key))) badRoute();
+  if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage', 'wikiSection'].includes(key))) badRoute();
   // Landing links name a message. A waiting landing may need its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
@@ -72,10 +78,11 @@ export function routeHref(route) {
   if (route.kind === 'people') return route.person ? '?people&' + new URLSearchParams({person: route.person}) : '?people';
   if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}), ...(route.newAgent ? { new: 'agent' } : {}) });
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
-    ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) });
+    ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) }) + menuRouteHash(route);
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
   if (isKnowledgeRoute(route)) return '?' + new URLSearchParams({
-    topic: route.id, ...(route.wiki ? { wiki: route.wiki, ...(route.wikiPage ? { page: route.wikiPage } : {}) } : { view: 'knowledge' }),
+    topic: route.id, ...(route.wiki ? { wiki: route.wiki, ...(route.wikiPage ? { page: route.wikiPage } : {}),
+      ...(route.wikiSection ? { section: route.wikiSection } : {}) } : { view: 'knowledge' }),
   });
   const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} :
     route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
@@ -109,9 +116,9 @@ export function parseRoute(url) {
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
   else if (keys.length===2 && p.has('topic') && p.get('view')==='knowledge') route=topicWikiTarget(p.get('topic'));
-  else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page'].includes(key))) {
+  else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page','section'].includes(key))) {
     if (p.has('page') && p.has('wiki_page')) badRoute();
-    route=topicWikiTarget(p.get('topic'), p.get('wiki'), p.get('page') ?? p.get('wiki_page'));
+    route=topicWikiTarget(p.get('topic'), p.get('wiki'), p.get('page') ?? p.get('wiki_page'), p.get('section'));
   }
   // A Notebook page's link: its topic's or its outcome's, the page, and perhaps its revision.
   else if ([2,3].includes(keys.length) && (p.has('topic') || p.has('workspace')) && p.has('page') && (keys.length===2 || p.has('revision')) && !(p.has('topic') && p.has('workspace'))) {
@@ -672,11 +679,8 @@ export class TopicRail {
         }
       } else link.textContent = item.title;
       paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
-      // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
-      const seen = link.title;
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
-      link.title = [alias ?? item.title, seen, aliasesTruncated ? 'Also in more folders than the rail lists.' : ''].filter(Boolean).join(' · ');
     }
     if (this.selectTopic) link.draggable = hasPlacement(item);
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
@@ -1025,7 +1029,7 @@ export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 
 export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   const count = paintUnread(host, item);
   if (count) {
-    count.dataset.lands = 'unread'; count.title = UNREAD_TIP;
+    count.dataset.lands = 'unread';
     const keys = document.createElement('span'); keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message'; host.append(keys);
   }
@@ -1054,7 +1058,7 @@ export function paintChanged(host, item) {
   if (since) paintCount(host, since, 'unread-count changed', `, changed since you read it, ${since} new revision${since === 1 ? '' : 's'}`);
   if (item.draft === true) {
     const mark = document.createElement('span');
-    mark.className = 'draft-mark'; mark.textContent = 'draft'; mark.title = DRAFT_TIP;
+    mark.className = 'draft-mark'; mark.textContent = 'draft';
     host.append(mark);
   }
 }

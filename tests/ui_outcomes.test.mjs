@@ -290,7 +290,7 @@ test('Archived (N) sits above Reached (N), hidden at 0, and reads ended outcomes
   assert.equal(rows[1].children.length,1,'no Bring back on an outcome someone else owns');
   const button=rows[0].children[1];
   assert.deepEqual([button.textContent,button.getAttribute('aria-label'),button.getAttribute('title')],
-    ['Bring back','Bring back Garden shed','Bring back this outcome: it returns to your outcomes with the topics archiving took']);
+    ['Bring back','Bring back Garden shed',null]);
   // A press on the row opens what a home row opens: its page, or its Conversation on the home.
   let prevented=0;rows[1].children[0].onclick({button:0,preventDefault(){prevented++;}});
   assert.deepEqual(f.opened,[[{kind:'workspace',id:'e2'},'Quiet field']]);

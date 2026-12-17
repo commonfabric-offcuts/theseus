@@ -48,7 +48,7 @@ export function coverAnswers(doc, wait, context) {
     const button = doc.createElement(context.readOnly ? 'span' : 'button'); button.className = 'cover-answer';
     const label = doc.createElement('span');
     label.className = 'go-ahead-answer-label'; label.textContent = ANSWER_WORDS[answer];
-    button.append(label); button.title = `${ANSWER_WORDS[answer]}: ${wait.text}`;
+    button.append(label);
     if (context.readOnly) { host.append(button); continue; }
     button.type = 'button'; button.dataset.answer = answer;
     button.onclick = async event => {

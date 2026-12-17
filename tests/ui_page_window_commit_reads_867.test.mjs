@@ -683,7 +683,7 @@ test('867 cross-tab or batch memory_star change updates only the affected page m
   assert.equal(starMenuLabel(w1), 'Star');
   assert.equal(starMenuLabel(w2), 'Star');
   assert.equal(starMenuLabel(sp), 'Star');
-  assert.equal(sheet.starButton.title, 'Star');
+  assert.equal(sheet.starButton.getAttribute('aria-label'), 'Star');
 
   // Unrelated commit: RecordedActionChanges reads its 3 scopes; windows.refresh() reads ONLY 2 memory_items probes (0 memory_status)
   env.reads.length = 0;
@@ -728,7 +728,7 @@ test('867 cross-tab or batch memory_star change updates only the affected page m
   await sheet.followed(sp);
   assert.equal(starMenuLabel(w1), 'Unstar');
   assert.equal(starMenuLabel(sp), 'Unstar');
-  assert.equal(sheet.starButton.title, 'Unstar');
+  assert.equal(sheet.starButton.getAttribute('aria-label'), 'Unstar');
 
   env.externalStar('p1', false);
   env.externalStar('s1', false);
@@ -740,7 +740,7 @@ test('867 cross-tab or batch memory_star change updates only the affected page m
   assert.deepEqual(env.reads.filter(r => r.name === 'memory_status').map(r => r.args.item_id).sort(), ['p1', 's1']);
   assert.equal(starMenuLabel(w1), 'Star', 'open window menu updates back to Star after external unstar');
   assert.equal(starMenuLabel(sp), 'Star', 'sheet menu updates back to Star after external unstar');
-  assert.equal(sheet.starButton.title, 'Star');
+  assert.equal(sheet.starButton.getAttribute('aria-label'), 'Star');
 
   // Also verify SidebarChanges and OutcomeChanges forward memory_star identically
   const seenSidebar = [], seenOutcome = [];
@@ -830,7 +830,7 @@ test('867 standalone NotebookWindows and NotebookSheet (without shell actor chan
 
   await sheet.open('s1');
   assert.equal(starMenuLabel(sp), 'Star', 'reopened standalone NotebookSheet catches up external unstar');
-  assert.equal(sheet.starButton.title, 'Star');
+  assert.equal(sheet.starButton.getAttribute('aria-label'), 'Star');
 
   // Rail menu on a folded window syncs monotonic source.star_revision (0 extra reads),
   // and adopting a closed sheet page into a floating window catches up deferred star state!

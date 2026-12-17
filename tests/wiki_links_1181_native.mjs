@@ -83,21 +83,53 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(12000);
       const sample = look + '-' + width;
-      const reads = [], resources = [], pageErrors = [], cancelledReads = [];
+      const reads = [], resources = [], pageErrors = [], cancelledReads = [], cancelledTimingCommands = [];
+      const departingCommand = 'wiki-links-departing-command';
+      const commandFetchFailure = 'wiki-links-command-fetch-failure';
+      const commandAddress = origin + '/api/command';
       const trackErrors = target => {
         let leaving = false;
-        target.on('request', request => {
-          if (request.isNavigationRequest() && request.frame() === target.mainFrame()) leaving = true;
+        const departureCommands = [], pendingOtherCommands = new Map();
+        target.on('console', message => {
+          const words = message.text();
+          if (words.startsWith(commandFetchFailure + ' ')) {
+            pageErrors.push(words.slice(commandFetchFailure.length + 1));
+          } else if (leaving && words.startsWith(departingCommand + ' ')) {
+            departureCommands.push(words.slice(departingCommand.length + 1));
+          }
         });
+        target.on('request', request => {
+          if (request.isNavigationRequest() && request.frame() === target.mainFrame()) {
+            leaving = true;
+            departureCommands.length = 0;
+          }
+          if (engine === 'webkit' && request.method() === 'POST' &&
+              request.url().split('?')[0] === commandAddress) {
+            let kind;
+            try { kind = request.postDataJSON()?.kind; } catch { /* Keep unfamiliar failures visible. */ }
+            if (kind !== 'performance.record') pendingOtherCommands.set(request, kind ?? 'unknown command');
+          }
+        });
+        target.on('requestfinished', request => pendingOtherCommands.delete(request));
         target.on('framenavigated', frame => { if (frame === target.mainFrame()) leaving = false; });
         target.on('requestfailed', request => {
           if (request.isNavigationRequest() && request.frame() === target.mainFrame()) leaving = false;
+          if (pendingOtherCommands.has(request)) {
+            pageErrors.push(`${pendingOtherCommands.get(request)}: ${request.failure()?.errorText}`);
+            pendingOtherCommands.delete(request);
+          }
         });
         target.on('pageerror', error => {
           const detail = error.stack?.split('\n')[0] ?? error.message;
           // WebKit reports a cancelled fetch as a page error when its owning document navigates away.
           if (engine === 'webkit' && leaving && detail === `Fetch API cannot load ${origin}/api/view due to access control checks.`) {
             cancelledReads.push(detail);
+          } else if (engine === 'webkit' && leaving &&
+              detail === `Fetch API cannot load ${commandAddress} due to access control checks.` &&
+              !pendingOtherCommands.size && departureCommands.length &&
+              departureCommands.every(kind => kind === 'performance.record')) {
+            departureCommands.shift();
+            cancelledTimingCommands.push(detail);
           } else pageErrors.push(detail);
         });
       };
@@ -107,13 +139,43 @@ try {
         if (path === '/api/view') reads.push(request.postDataJSON().name);
         if (/wiki-links|wiki-page-frame|topic-knowledge/.test(path)) resources.push(path);
       });
-      await context.addInitScript(({ look, phone }) => {
+      await context.addInitScript(({ look, phone, departingCommand, commandFetchFailure }) => {
         localStorage.setItem('theseus-look', look);
+        // WebKit can refuse a pagehide fetch before Playwright sees a request.
+        if (departingCommand) {
+          let leaving = false;
+          let pendingOtherCommands = 0;
+          window.addEventListener('pagehide', event => {
+            if (!event.isTrusted) return;
+            leaving = true;
+            // A command already on its way can fail after the timing upload starts.
+            if (pendingOtherCommands) console.debug(departingCommand, 'unfinished command');
+          }, { capture: true });
+          const fetchFromPage = window.fetch;
+          window.fetch = (input, options) => {
+            if (typeof input !== 'string' || options?.method !== 'POST' ||
+                new URL(input, location.href).href !== location.origin + '/api/command') {
+              return fetchFromPage(input, options);
+            }
+            let kind;
+            try { kind = JSON.parse(options.body)?.kind; } catch { /* Keep unfamiliar failures visible. */ }
+            if (leaving) console.debug(departingCommand, kind ?? 'unknown command');
+            const result = fetchFromPage(input, options);
+            if (kind !== 'performance.record') {
+              pendingOtherCommands++;
+              void result.then(() => { pendingOtherCommands--; }, error => {
+                pendingOtherCommands--;
+                console.debug(commandFetchFailure, kind ?? 'unknown command', String(error));
+              });
+            }
+            return result;
+          };
+        }
         Object.defineProperty(navigator, 'clipboard', { value: {
           writeText: async words => { window.copiedWikiAddress = words; },
         } });
         if (phone) Object.defineProperty(navigator, 'share', { value: async data => { window.sharedWikiAddress = data; } });
-      }, { look, phone });
+      }, { look, phone, departingCommand: engine === 'webkit' ? departingCommand : null, commandFetchFailure });
       const address = path => origin + path;
       const location = path => page.waitForURL(address(path));
       const visit = async (target, path) => {
@@ -132,7 +194,13 @@ try {
       const deleted = topic.getByRole('heading', { name: 'This page was deleted' });
       const linkStatus = topic.locator('.wiki-copy-notice');
       const press = control => phone ? control.tap() : control.click();
+      const openContents = async () => {
+        if (!phone) return;
+        const toggle = contents.getByRole('button', { name: /^Contents/ });
+        if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.tap();
+      };
       const select = async (link, path, heading) => {
+        if (link === pier || link === beacon) await openContents();
         assert.equal(await link.getAttribute('href'), path.slice(1));
         await press(link);
         await location(path);
@@ -161,7 +229,13 @@ try {
       await location(homeUrl);
       await home.waitFor();
       assert.equal(await knowledge.getAttribute('href'), homeUrl.slice(1));
+      await openContents();
       const ratios = { knowledge: await minimum(knowledge, 'Knowledge tab'), contents: await minimum(pier, 'Contents link') };
+      if (phone) {
+        const box = await pier.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+        await contents.getByRole('button', { name: /^Contents/ }).tap();
+      }
       await screenshot('home');
 
       if (!phone) {
@@ -204,10 +278,8 @@ try {
       ratios.more = await minimum(more, 'Page actions');
       if (phone) {
         assert.equal(await copy.isVisible(), false);
-        for (const button of [more, pier]) {
-          const box = await button.boundingBox();
-          assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
-        }
+        const box = await more.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
         await press(more);
         const share = page.getByRole('menuitem', { name: 'Share…' });
         await share.waitFor();
@@ -423,7 +495,8 @@ try {
       }
 
       assert.deepEqual(pageErrors, []);
-      report.push({ engine, look, width, ratios, copied, cancelledReads: cancelledReads.length });
+      report.push({ engine, look, width, ratios, copied, cancelledReads: cancelledReads.length,
+        cancelledTimingCommands: cancelledTimingCommands.length });
       await context.close();
     }
   }

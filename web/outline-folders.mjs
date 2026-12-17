@@ -126,7 +126,6 @@ export class OutlineFolders {
       row.box.toggleAttribute('data-folder-fresh', Boolean(facts?.unread));
       row.box.toggleAttribute('data-folder-waiting', waiting > 0);
       row.name.textContent = row.folder.name;
-      row.button.title = row.folder.name;
       if (row.button.firstElementChild?.matches('.glyph')) row.button.firstElementChild.remove();
       row.button.prepend(glyph(open ? 'dossier-open' : 'dossier-closed', this.host.ownerDocument, 15));
       row.marks.replaceChildren();

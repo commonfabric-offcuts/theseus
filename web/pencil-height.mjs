@@ -30,7 +30,6 @@ export class PencilHeight {
     edge.setAttribute('aria-orientation', 'horizontal');
     edge.setAttribute('aria-label', 'Sheet height');
     edge.setAttribute('aria-controls', composer.id);
-    edge.title = 'Drag to resize. Double-click to reset.';
     sheet.append(edge);
     edge.addEventListener('focus', () => { if (this.active()) this.sync(this.measure().minimum); });
     edge.addEventListener('pointerdown', event => this.begin(event));

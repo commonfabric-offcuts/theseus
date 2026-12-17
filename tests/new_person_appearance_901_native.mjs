@@ -32,7 +32,7 @@ try {
     assert.ok(!result.error, JSON.stringify(result.error));
     return { selected: result.value.selected, revision: result.dim_revision };
   };
-  const savedDim = page => page.locator('.rail-dim[title="Dim views are kept in Core on your devices"]').waitFor();
+  const savedDim = page => page.locator('.rail-dim[aria-description="Dim views are kept in Core on your devices"]').waitFor();
   const paragraphKey = JSON.stringify(['aim-next', instanceId, actor, 'text-display', 'break-out-paragraphs']);
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field notes' }] });
   const posting = await control({

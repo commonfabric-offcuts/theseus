@@ -34,17 +34,18 @@ function density() {
   if (!foot) return;
   const group = foot.querySelector('.rail-density') ?? document.createElement('span');
   group.className = 'rail-density'; group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Rail spacing');
+  group.setAttribute('aria-describedby', 'pref-density');
   const buttons = choices.map(([value, label, tip]) => {
     const existing = [...group.children].find(child => child.textContent === label);
     const button = existing ?? document.createElement('button');
-    button.type = 'button'; button.textContent = label; button.title = tip;
+    button.type = 'button'; button.dataset.value = value; button.textContent = label; button.setAttribute('aria-description', tip);
     button.onclick = () => { spacing = value; set(SPACING, spacing); applyDensity(); paint(); resizer(); };
     if (!existing) group.append(button);
     return [value, button];
   });
   const paint = () => { for (const [value, button] of buttons) button.setAttribute('aria-pressed', String(value === spacing)); };
   paint();
-  if (!group.isConnected) foot.append(group);
+  if (!group.isConnected) (foot.querySelector('[data-pref=density]') ?? foot).append(group);
 }
 
 function resizer() {
@@ -53,7 +54,8 @@ function resizer() {
   const handle = layout.querySelector(':scope > .rail-resize') ?? document.createElement('div');
   handle.className = 'rail-resize'; handle.tabIndex = 0;
   handle.setAttribute('role', 'separator'); handle.setAttribute('aria-orientation', 'vertical');
-  handle.setAttribute('aria-label', 'Rail width'); handle.title = 'Drag to change the rail’s width; double-click to reset';
+  handle.setAttribute('aria-label', 'Rail width');
+  handle.setAttribute('aria-description', 'Drag to change the rail’s width. Double-click to reset.');
   const say = () => { handle.setAttribute('aria-valuenow', String(Math.round(rail.getBoundingClientRect().width))); handle.setAttribute('aria-valuemin', String(MIN)); handle.setAttribute('aria-valuemax', String(MAX)); };
   const to = px => { width = Math.max(MIN, Math.min(MAX, Math.round(px))); applyWidth(); say(); };
   handle.onpointerdown = event => {

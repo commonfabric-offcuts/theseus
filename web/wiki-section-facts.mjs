@@ -121,7 +121,8 @@ function attachReadDiscussion(frame, fact, words, thread) {
   delete thread.dataset.focus;
 }
 
-export function appendWikiSentences(frame, prose, facts, { readPage = false, inlineDiscussions = readPage } = {}) {
+export function appendWikiSentences(frame, prose, facts,
+  { readPage = false, inlineDiscussions = readPage, openQuestionsLast = false } = {}) {
   let held = prose.querySelector(':scope > [data-held]');
   if (held?.matches(':empty')) {
     held.remove();
@@ -134,6 +135,7 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
     let words;
     if (inlineDiscussions && (fact.answer || fact.answer_options)) {
       const question = frame.node('div', 'wiki-section-fact wiki-prose-fact');
+      question.toggleAttribute('data-wiki-open-question', openQuestionsLast && !fact.answer);
       question.dataset.wikiPictureRow = fact.subject;
       words = frame.factWords(fact, 'wiki-question-words');
       question.append(words);
@@ -163,6 +165,17 @@ export function appendWikiSentences(frame, prose, facts, { readPage = false, inl
     }
     attachReadDiscussion(frame, fact, words, thread);
   }
+  if (openQuestionsLast) {
+    const firstQuestion = prose.querySelector(':scope > [data-wiki-open-question]');
+    let keepThread = Boolean(firstQuestion);
+    for (let row = firstQuestion?.nextElementSibling; row;) {
+      const next = row.nextElementSibling;
+      const question = row.hasAttribute('data-wiki-open-question');
+      if (!question && !(keepThread && row.matches(proseThread))) prose.insertBefore(row, firstQuestion);
+      keepThread = question;
+      row = next;
+    }
+  }
 }
 
 function mountQuestion(frame, fact, parent, mode) {
@@ -175,7 +188,8 @@ function mountQuestion(frame, fact, parent, mode) {
     parent.append(host);
   }
   const action = frame.questionAction(fact);
-  if (action && frame.fieldMode === (mode === 'fields') && !host.contains(action)) host.append(action);
+  if (action && frame.fieldQuestionId !== fact.fact_id && frame.fieldMode === (mode === 'fields') &&
+      !host.contains(action)) host.append(action);
 }
 
 function fieldRow(frame, fact) {
@@ -192,6 +206,149 @@ function fieldRow(frame, fact) {
   return row;
 }
 
+function markFieldMatch(frame, node, filter, confirmed) {
+  if (!filter) return;
+  const matcher = new RegExp(escapePattern(filter), 'giu');
+  const walker = frame.doc.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  let highlighted = false;
+  for (const text of texts) {
+    const matches = [...text.data.matchAll(matcher)];
+    if (!matches.length) continue;
+    highlighted = true;
+    const marked = frame.doc.createDocumentFragment();
+    let start = 0;
+    for (const match of matches) {
+      marked.append(text.data.slice(start, match.index), frame.node('mark', '', match[0]));
+      start = match.index + match[0].length;
+    }
+    marked.append(text.data.slice(start));
+    text.replaceWith(marked);
+  }
+  // Core applies full Unicode case folding. Keep the matching visible words
+  // marked if folding expanded a character or crossed an inline control.
+  if (confirmed && !highlighted) {
+    for (const text of texts) {
+      if (text.data.trim()) text.replaceWith(frame.node('mark', '', text.data));
+    }
+  }
+}
+
+function fieldTableRow(frame, fact, filter, key) {
+  const row = frame.node('div', 'wiki-section-fact wiki-field-row wiki-fields-row');
+  row.dataset.factRow = fact.fact_id;
+  row.dataset.wikiPictureRow = fact.subject;
+  row.dataset.fieldName = fact.field ?? fact.subject;
+  row.dataset.fieldGroup = fact.field_group ?? row.dataset.fieldName.toLowerCase();
+  row.dataset.fieldMany = String(Boolean(fact.field_many));
+  row.dataset.factKey = key;
+  row.setAttribute('role', 'row');
+  const heading = frame.node('div', 'wiki-fields-label knowledge-small-caps', row.dataset.fieldName);
+  const notKnown = fact.field_unknown;
+  const status = fact.validation_status === 'disputed' ? 'Disputed' : notKnown ? 'Not known'
+    : fact.validation_status === 'validated' ? 'Validated' : 'Not checked';
+  // The dedicated status cell gives the validation words once.
+  const value = frame.factWords({ ...fact, words: notKnown ? 'Not known yet' : fact.value ?? fact.words,
+    names: notKnown ? [] : fact.names, validation_status: null }, 'wiki-value-words');
+  // The text box needs to be separate from the native button for WebKit to clamp it.
+  if (value.tagName === 'BUTTON') {
+    const lines = frame.node('span', 'wiki-fields-lines');
+    lines.append(...value.childNodes);
+    value.append(lines);
+  } else value.classList.add('wiki-fields-lines');
+  const main = frame.node('div', 'wiki-fields-value');
+  main.toggleAttribute('data-unknown', notKnown);
+  main.append(heading, value);
+  const source = frame.node('div', 'wiki-fields-source');
+  const matchingSource = fact.matching_source;
+  const primary = matchingSource?.ref === fact.source?.ref ? matchingSource : fact.source;
+  for (const citation of [primary, matchingSource === primary ? null : matchingSource]) {
+    if (!citation) continue;
+    const label = citation.label?.trim() || sourceNames[citation.kind] || citation.ref;
+    const control = frame.card.sourceControl(citation, label, 'wiki-control wiki-fields-citation');
+    markFieldMatch(frame, control, filter, fact.field_match?.source && citation === (matchingSource ?? primary));
+    source.append(control);
+  }
+  if (!primary) source.setAttribute('data-no-source', '');
+  const validation = frame.node('div', 'wiki-fields-validation');
+  const chip = frame.node('span', 'wiki-fields-chip', status);
+  chip.dataset.status = status.toLowerCase().replace(' ', '-');
+  validation.append(chip);
+  const date = frame.node('time', 'wiki-fields-updated');
+  const updated = fact.updated_ms ?? fact.created_ms;
+  if (Number.isFinite(updated)) {
+    date.dateTime = new Date(updated).toISOString();
+    date.textContent = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(updated);
+  }
+  for (const cell of [main, source, validation, date]) cell.setAttribute('role', 'cell');
+  row.append(main, source, validation, date);
+  // Attach to the entire row, then put the opener beside its value. The thread
+  // that it opens remains a full-width grid child at both widths.
+  const discuss = frame.attachFactDiscussion(row, fact);
+  if (discuss) main.append(discuss);
+  mountQuestion(frame, fact, row, 'fields');
+  markFieldMatch(frame, heading, filter, fact.field_match?.label);
+  markFieldMatch(frame, value, filter, fact.field_match?.value);
+  return row;
+}
+
+export function updateWikiFieldRows(frame, table, facts, { append, prepend, cursor, countedAt }) {
+  const { rows, query } = table;
+  const previous = new Map([...rows.children].map(row => [row.dataset.factRow, row]));
+  const focused = rows.contains(frame.doc.activeElement) ? frame.doc.activeElement : null;
+  const activeRow = frame.discussions?.active?.button.closest('.wiki-fields-row');
+  const existing = new Set(facts.map(fact => fact.fact_id));
+  if (!append && !prepend) {
+    for (const [id, row] of previous) {
+      if (existing.has(id)) continue;
+      if (frame.discussions?.closeIn(row) === false) continue;
+      frame.closeNameIn(row);
+      row.remove();
+      previous.delete(id);
+    }
+  }
+  let next = append ? null : rows.firstElementChild;
+  let first;
+  for (const fact of facts) {
+    let row = previous.get(fact.fact_id);
+    const key = JSON.stringify([query.filter, Boolean(fact.answer), factKey(fact)]);
+    if (!row || (row !== activeRow && row.dataset.factKey !== key)) {
+      const replacement = fieldTableRow(frame, fact, query.filter, key);
+      if (row) {
+        frame.closeNameIn(row);
+        row.replaceWith(replacement);
+      }
+      if (next === row) next = replacement;
+      row = replacement;
+    } else {
+      mountQuestion(frame, fact, row, 'fields');
+      frame.updateFactDiscussion(fact, countedAt);
+    }
+    first ??= row;
+    if ((!append || !row.parentElement) && row !== next) rows.insertBefore(row, next);
+    if (!append) next = row.nextElementSibling;
+  }
+  if (!prepend) table.nextPage = cursor;
+  const grouped = query.sort === 'field';
+  for (const row of rows.children) {
+    const field = row.dataset.fieldGroup;
+    row.toggleAttribute('data-continuation', grouped && !query.filter && row.previousElementSibling?.dataset.fieldGroup === field);
+    const nextRow = row.nextElementSibling;
+    const lastOfField = nextRow ? nextRow.dataset.fieldGroup !== field : !table.nextPage;
+    const canAdd = table.canAdd() && grouped && !query.filter && lastOfField && row.dataset.fieldMany === 'true';
+    const add = row.querySelector(':scope > .wiki-fields-more-value');
+    if (canAdd && !add) {
+      const fact = { field: row.dataset.fieldName, subject: row.dataset.wikiPictureRow };
+      const label = '＋ Add another ' + row.dataset.fieldName.toLocaleLowerCase();
+      const button = frame.button(label, () => table.openEditor(button, fact), 'wiki-control wiki-fields-more-value');
+      row.append(button);
+    } else if (!canAdd) add?.remove();
+  }
+  if (focused?.isConnected && frame.doc.activeElement !== focused) focused.focus({ preventScroll: true });
+  return first;
+}
+
 function figureButton(frame, fact, label, words) {
   const shown = { ...fact, words };
   const marked = factNameParts(frame, shown);
@@ -205,7 +362,6 @@ function figureButton(frame, fact, label, words) {
   const from = frame.node('span', 'wiki-figure-source', review || sourceName || 'No source shown');
   from.id = 'wiki-figure-source-' + fact.fact_id;
   from.toggleAttribute('data-review', Boolean(review));
-  from.title = from.textContent;
   button.setAttribute('aria-label', label + ' ' + words);
   button.setAttribute('aria-describedby', from.id);
   // The row uses display: contents. Picture pins land on the visible fact control.
@@ -277,15 +433,16 @@ function sectionReading(frame, list, section) {
     reading.append(panel, prose);
     list.append(reading, frame.node('dl', 'wiki-section-fields'));
   }
+  frame.firstTabPreviews?.mount(reading, section);
   return reading;
 }
 
 export function appendWikiSectionFacts(frame, list, section, facts, countedAt, retained) {
   const reading = sectionReading(frame, list, section);
   const prose = reading.querySelector('.wiki-section-prose');
-  const descriptionId = frame.page?.description?.fact_id;
+  const descriptionId = section === 'About' && frame.aboutLineOnly ? null : frame.page?.description?.fact_id;
   appendWikiSentences(frame, prose, descriptionId ? facts.filter(fact => fact.fact_id !== descriptionId) : facts,
-    { readPage: true });
+    { readPage: true, openQuestionsLast: Boolean(frame.firstTabPreviews?.isFirstTab(section)) });
   const fields = list.querySelector(':scope > .wiki-section-fields');
   const present = new Set([...fields.children].map(row => row.dataset.factRow));
   let before = retained ?? null;
@@ -331,6 +488,8 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
     list.replaceChildren();
     return null;
   }
+  // Add a new preview while the sentences being read are still here to hold their place.
+  frame.firstTabPreviews?.mount(reading, section);
   const prose = reading.querySelector('.wiki-section-prose');
   const offers = prose.querySelector('.wiki-inline-offers');
   const focused = frame.doc.activeElement;
@@ -358,7 +517,7 @@ export function resetWikiSectionFacts(frame, list, section, facts, nextCursor) {
   return keep ? row : null;
 }
 
-export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor = null) {
+export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor = null, timing) {
   const panel = sectionReading(frame, list, args.section).querySelector('.wiki-pinned-facts');
   const request = {};
   pinReads.set(panel, request);
@@ -376,7 +535,7 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
   try {
     const readPage = async at => {
       const page = await (read ? read('knowledge_page', { ...input, ...(at && { cursor: at }) })
-        : frame.view('knowledge_page', { ...input, ...(at && { cursor: at }) }, signal, current));
+        : frame.view('knowledge_page', { ...input, ...(at && { cursor: at }) }, signal, current, undefined, timing));
       if (current() && (page.page.id !== args.page_id || (at && JSON.stringify(page.next_cursor) === JSON.stringify(at)))) {
         throw Error('Couldn’t read the requested pinned facts.');
       }
@@ -457,11 +616,13 @@ export async function loadWikiPinnedFacts(frame, list, args, read = null, cursor
     }
     frame.recoverQuestionActions(list);
     panel.hidden = !values.childElementCount && answer.next_cursor === null;
-    if (read && previous?.isConnected && !previous.disabled && JSON.stringify(panel.nextPage) === JSON.stringify(answer.next_cursor)) return;
+    if (read && previous?.isConnected && !previous.disabled &&
+        JSON.stringify(panel.nextPage) === JSON.stringify(answer.next_cursor)) return true;
     previous?.remove();
     panel.nextPage = answer.next_cursor;
     if (answer.next_cursor !== null) panel.append(frame.button('More pinned facts',
       () => loadWikiPinnedFacts(frame, list, args, null, answer.next_cursor), 'knowledge-link'));
+    return true;
   } catch (error) {
     if (!current()) return;
     if (error.details?.error?.code === 'FORBIDDEN') {

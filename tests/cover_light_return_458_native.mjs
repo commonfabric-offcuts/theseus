@@ -159,8 +159,11 @@ try {
       await verifyQuote('strip', sectionOf(feed, 'how').locator('.cover-slot-detail').first(), strip, 'How',
         { heading: disclosureOf(feed, 'How'), shape: 'strip' });
       await openField(feed, 'Log');
-      await sectionOf(feed, 'log').locator('.cover-bar-button').first().click();
+      const barButton = sectionOf(feed, 'log').locator('.cover-bar-button').first();
       const bars = sectionOf(feed, 'log').locator('.cover-bar-readout').first();
+      await barButton.hover();
+      assert.equal(await bars.isVisible(), false, 'hover keeps the bar readout closed');
+      await barButton.click();
       await verifyQuote('bar', bars.getByText('Morning', { exact: true }), bar, 'Log', { shape: 'bars', heading: sectionOf(feed, 'log').locator('.cover-bar-button').first() });
       await openField(feed, 'Settled');
       await verifyQuote('settled', sectionOf(feed, 'settled').getByText('The station agreed.', { exact: true }), settled, 'Settled');

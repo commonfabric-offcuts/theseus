@@ -360,7 +360,8 @@ never on a timer of its own, and never again while nothing changes.
   live feed sees the runner process end), each operator write, and the
   server's settling at Core's kept moment (below). It compares what is told
   now with what was last told (metadata `health_announced`, always what the
-  rule gave at the last settling) and posts only the difference; then it
+  rule gave at the last settling, with each open notice's ID by outcome) and
+  posts only the difference; then it
   advances the commit and keeps what is red, read after those notices, since
   a notice can be work that lights a red (below, "Who is told").
 - **What it says.** What is told now and was not, then what was told and is
@@ -404,10 +405,17 @@ never on a timer of its own, and never again while nothing changes.
   every change that concerns it, says what went red and why in plain words
   with no clock time in it, and points to the Health page and `aim-next
   health`. It is nobody's request, so it is not an item of the conversation.
+  If every condition clearing in an outcome has the same available outage
+  notice, the recovery goes in that dossier. A notice covering a new outage
+  or several different old outages, or one with no available outage notice,
+  starts a new dossier.
 - **Who is told.** The outcome's coordinator gets it as work, unless the
   notice is about the coordinator; whoever a notice is about gets it settled
   (it would only be more work that cannot reach them), and so do the people
-  in the conversation, who see the link light.
+  in the conversation, who see the link light. An active agent coordinator
+  gets work when the runner recovers, or when it stops and the coordinator
+  has no runner route. A simultaneous agent-specific notice about that
+  coordinator still settles their copy.
 
 ## The views
 
@@ -547,6 +555,23 @@ starred-status text/hidden/screen-reader state. Existing read/reconnect,
 outline visibility/access and starred retry owners keep their decisions.
 This removes redundant setters at the measured scheduling sites; actual
 CPU/style relief is measured separately with the same fixed input after ship.
+
+## Action phase observations
+
+The browser reports `agents_open`, `wiki_open` and `fold` through its existing
+private `performance.record` batch. Agents includes the first Topic or Outcome
+grid. Wiki includes the first Contents or page content, plus any required
+module load. Fold covers a card or dossier's saved fold and the resulting
+paint. The report includes the real existing request's browser phases and the
+server's admission and store durations when supplied. Missing timings remain
+absent. These actions use the ordinary request URLs and keep request
+identifiers in the sample. The same bounded action schema and own-tab
+Health view apply.
+
+These observations join the existing view reads and neither refresh the page
+nor clear an in-flight view. One terminal observation is queued per action.
+Sending the batch does not hold the user action. A retry uses the same batch
+identity and words.
 
 ## Topic opening observations
 

@@ -28,11 +28,11 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
+import { archiveDossierKey, fileDossierKey, readerDossierKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
-import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, answerOf, ANSWER_WORDS } from './reactions.mjs';
-import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
+import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
+import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow, preparedDossierOf } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -43,6 +43,7 @@ import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
 import { glyph } from './glyphs.mjs';
 import {renderMessagePalette} from './message-palette.mjs';
+import { ARCHIVE_KEYS, CLOSE_IN_DOCK, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
@@ -51,20 +52,6 @@ const BAR_MARGIN = 8;
 const BAR_COMPACT_WIDTH = 360;
 const BAR_OPTIONAL_ACTIONS = ['update', 'keep'];
 const WINDOW_BAR_INSET = 12;
-
-export function barMoreMenuItems(choices, { fromBar = false, overflow = [], keepShown = false } = {}) {
-  const activeOverflow = fromBar ? overflow : [];
-  const overflowKeys = activeOverflow.map(name => name === 'update' ? 'Ask for update' : 'keep-dossier');
-  const hideKeep = fromBar && keepShown && !activeOverflow.includes('keep');
-  const leading = overflowKeys.flatMap(key => {
-    const choice = choices.find(each => each.key === key);
-    return choice ? [{ ...choice, toolbarOverflow: true }] : [];
-  });
-  return [...leading, ...choices.filter(choice =>
-    choice.key !== 'Ask for update' &&
-    (!hideKeep || choice.key !== 'keep-dossier') &&
-    !overflowKeys.includes(choice.key))];
-}
 
 // How the page's last press was made, kept for the whole page past its moves
 // (in-place-navigation.mjs): the light a move makes afresh knows that a
@@ -212,8 +199,7 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
-      if (event.target.closest?.('.message-changes-toggle, .designed-card-toggle') ||
-          event.target.closest?.('.message-edit-history-button')?.closest('.message-card[data-designed]')) return;
+      if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
       if (this.touch && !event.target.closest?.('.stack-head, .fold-line, .stack-earlier')) this.acted(entry.dataset.id);
@@ -233,6 +219,7 @@ export class MessageMenu {
       // touch so the bar appears when the row opens, even without a focusin.
       if (this.touch && entry !== this.lit && cardIn(entry).dataset.folded === 'true' && this.barless(entry)) this.light(entry);
       if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
+          && !event.target.closest?.('.inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
@@ -397,7 +384,7 @@ export class MessageMenu {
     bar.className = 'message-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'This message'); bar.hidden = true;
     const make = (name, label, title) => {
       const button = doc.createElement('button');
-      button.type = 'button'; button.dataset.act = name; button.textContent = label; button.title = title;
+      button.type = 'button'; button.dataset.act = name; button.textContent = label;
       button.setAttribute('aria-label', title);
       // The bar never takes the focus from the page on a press, so Return still
       // replies. On mousedown, not pointerdown: WebKit drops a tap's click when
@@ -415,7 +402,7 @@ export class MessageMenu {
       reply: make('reply', '', 'Reply'),
       update: make('update', '', 'Ask for update'),
       more: make('more', '⋯', 'More for this message'),
-      keep: make('keep', '', 'Close dossier · it stays in the Dock'),
+      keep: make('keep', '', CLOSE_IN_DOCK),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
     showGlyph(this.buttons.keep, 'close', doc);
@@ -442,20 +429,29 @@ export class MessageMenu {
     return navigationStops(this.host);
   }
   // Whether the bar's ⋯ menu is open.
-  menuOpen() { return this.buttons.more.getAttribute('aria-expanded') === 'true'; }
-  // The ⋯ that shows the entry's menu and says "Link copied": the bar's, while
-  // the entry is lit; else none.
-  moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null; }
-  tagTarget(event) {
-    if (event.code !== 'KeyT' || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+  menuOpen() { return this.moreFor(this.lit)?.getAttribute('aria-expanded') === 'true'; }
+  // The lit entry's menu and "Link copied" anchor live on its byline or bar.
+  moreFor(entry) {
+    if (!entry || entry !== this.lit) return null;
+    return this.bylineTools(entry)?.querySelector('[data-tool=menu]') ??
+      (!this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null);
+  }
+  bylineTools(entry) {
+    const section = entry?.parentElement;
+    return section?.dataset?.unframed === 'true' ? section.querySelector(':scope > .stack-tools') : null;
+  }
+  dossierControlTarget(event, code) {
+    if (event.code !== code || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.repeat || open) return null;
     const at = this.doc.activeElement;
     if (writing(at) || writing(event.target) || at?.isContentEditable ||
         this.doc.querySelector('dialog[open]:not([data-card-reply])') || this.host.closest('[inert]')) return null;
     if (!pageItself(at, this.doc) && !this.host.contains(at) && !this.ownsControls(at)) return null;
-    const selected = visibleFeedSelection(this.doc, this.host, shownSelected);
-    if (!selected) return null;
-    const { entry } = selected;
+    const dossier = at?.closest('.stack-frame-head, .stack-toggle, .stack-tools, .dossier-cover')?.closest('.reply-stack');
+    const entry = dossier && !dossier.closest('[inert]') && dossier.getClientRects().length
+      ? dossier.querySelector(':scope > [data-id]')
+      : visibleFeedSelection(this.doc, this.host, shownSelected)?.entry;
+    if (!entry) return null;
     const foldLine = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : null;
     const trigger = this.moreFor(entry);
     const card = cardIn(entry);
@@ -496,6 +492,7 @@ export class MessageMenu {
     this.claim(event.target);
   }
   light(entry) {
+    if (preparedDossierOf(entry)) entry = null;
     if (this.lit && this.lit !== entry) {
       this.lit.classList.remove('lit'); cardIn(this.lit).classList.remove('lit');
       // "Link copied" was said of the message the light leaves.
@@ -509,6 +506,7 @@ export class MessageMenu {
     this.paintBar();
   }
   paintBar() {
+    if (preparedDossierOf(this.lit)) { this.light(null); return; }
     const item = this.lit && this.item(this.lit.dataset.id);
     if (!item || this.barless()) {
       this.bar.hidden = true;
@@ -531,14 +529,28 @@ export class MessageMenu {
     }
     if (item.preview && !card.hidden) this.expand(card, item);
     this.paintCardTools(card, this.cardToolState(card, item));
-    // The shared menu owns whether Edit exists. Borrow its pencil only when
-    // offered; the bar and activation do not maintain a second permissions rule.
+    // The shared menu owns whether Edit exists. Recheck it before deciding
+    // where the controls can appear, including on a pressed stale action.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
+    if (this.lit?.parentElement?.dataset.unframed === 'true') {
+      this.bar.hidden = true;
+      if (open?.anchor === this.buttons.more) {
+        const focused = open.root.contains(this.doc.activeElement);
+        open.close(false);
+        if (focused) this.claim(this.lit);
+      }
+      return;
+    }
     this.buttons.reply.hidden = !this.buttons.edit.hidden;
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no, update } = this.buttons;
     const choice = this.updateChoice?.(item, card);
-    const keep = Boolean(this.keepChoice && this.host.contains(card) && this.keepChoice(item));
+    const keepChoice = this.keepChoice && this.host.contains(card) && this.keepChoice(item);
+    const keep = Boolean(keepChoice);
+    if (keepChoice) {
+      this.buttons.keep.setAttribute('aria-label', keepChoice.putAway ? PUT_AWAY : CLOSE_IN_DOCK);
+      this.buttons.keep.removeAttribute('title');
+    }
     const canUpdate = Boolean(choice);
     if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep) {
       this.barActions = { update: canUpdate, keep };
@@ -557,26 +569,16 @@ export class MessageMenu {
         if (this.updateUntil) this.updateTimer = view.setTimeout(() => this.paintBar(), this.updateUntil - Date.now() + 1);
       }
       if (windowState?.waiting) {
-        if (!update.firstElementChild?.classList.contains('item-waiting') || update.title !== windowState.label) {
+        if (!update.firstElementChild?.classList.contains('item-waiting') || update.getAttribute('aria-label') !== windowState.label) {
           const dots = waitingDots(this.doc, windowState.label);
           dots.setAttribute('aria-hidden', 'true');
           update.replaceChildren(dots);
         }
       } else showGlyph(update, choice.glyph, this.doc);
-      update.title = windowState?.label ?? (state.busy ? 'Requesting update' : state.pending ? 'Update requested' : choice.label);
       update.setAttribute('aria-label', windowState?.label ?? choice.label);
       update.setAttribute('aria-disabled', String(state.pending || state.busy || Boolean(windowState?.until)));
     }
-    thumb.hidden = !mayThumb(item, this.viewer);
-    const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
-    const label = count ? `👍 ${count}` : '👍';
-    if (thumb.textContent !== label) thumb.textContent = label;
-    thumb.setAttribute('aria-pressed', String(ownThumb));
-    const pending = this.pending?.(item.id) ?? null;
-    thumb.disabled = pending !== null;
-    thumb.title = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
-    thumb.setAttribute('aria-label', count ? `${thumb.title}, ${count} total` : thumb.title);
-    paintThumbPending(thumb, pending);
+    this.paintThumbAction(thumb, item);
     const answerable = mayAnswer(item, this.viewer, this.kind), mine = answerOf(item, this.viewer);
     yes.hidden = no.hidden = !answerable;
     yes.setAttribute('aria-pressed', String(mine === 'yes')); no.setAttribute('aria-pressed', String(mine === 'no'));
@@ -605,6 +607,7 @@ export class MessageMenu {
   // (gone from the page, or folded away in its stack) has no box to sit
   // over: its light goes, so no bar is left over the stack's fold line.
   place() {
+    if (preparedDossierOf(this.lit)) { this.light(null); return; }
     if (this.lit && !this.lit.getClientRects().length) { this.light(null); return; }
     if (this.bar.hidden || !this.lit) return;
     const body = this.lit.closest('.message-window-body');
@@ -708,6 +711,21 @@ export class MessageMenu {
   }
   paintCardReactions(card, item) {
     paintReactions(card, item, this.viewer, this.kind, this.doc, this.pending?.(item.id) ?? null, { nameOf: this.nameOf });
+    const byline = card.closest('.reply-stack[data-unframed=true]')?.querySelector(':scope > .stack-tools');
+    if (byline) {
+      let thumb = byline.querySelector('[data-tool=thumb]');
+      if (mayThumb(item, this.viewer)) {
+        if (!thumb) {
+          thumb = this.doc.createElement('button');
+          thumb.type = 'button';
+          thumb.className = 'stack-tool';
+          thumb.dataset.tool = 'thumb';
+          thumb.onclick = () => this.act('thumb', this.entryOf(card));
+          byline.prepend(thumb);
+        }
+        this.paintThumbAction(thumb, item);
+      } else thumb?.remove();
+    }
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
     const line = card.querySelector(':scope > .message-reactions');
     if (!line) return;
@@ -720,8 +738,27 @@ export class MessageMenu {
       reply.append(glyph('reply', this.doc, 18));
     }
     const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
-    if (reply.title !== label) { reply.title = label; reply.setAttribute('aria-label', label); }
+    if (reply.getAttribute('aria-label') !== label) reply.setAttribute('aria-label', label);
     if (reply !== line.lastElementChild) line.append(reply);
+  }
+  paintThumbAction(button, item) {
+    button.hidden = !mayThumb(item, this.viewer);
+    const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
+    const label = count ? `👍 ${count}` : '👍';
+    if (button.textContent !== label) {
+      if (button.dataset.tool === 'thumb') {
+        const mark = ungivenThumb(this.doc);
+        if (count) mark.append(' ' + count);
+        button.replaceChildren(mark);
+      } else button.textContent = label;
+    }
+    button.setAttribute('aria-pressed', String(ownThumb));
+    const pending = this.pending?.(item.id) ?? null;
+    button.disabled = pending !== null;
+    const action = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
+    button.setAttribute('aria-label', count ? `${action}, ${count} total` : action);
+    paintThumbPending(button, pending);
+    button.removeAttribute('title');
   }
   cardToolState(card, item) {
     const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
@@ -748,7 +785,6 @@ export class MessageMenu {
         const control = this.doc.createElement('button');
         control.type = 'button';
         control.dataset.cardTool = act;
-        control.title = label;
         control.setAttribute('aria-label', label);
         return control;
       };
@@ -756,7 +792,6 @@ export class MessageMenu {
       show.append(glyph('full', this.doc, 14), 'Show all');
       const open = button('pop', 'Pop out message');
       open.className = 'message-pop-out';
-      open.title = 'Pop out (drag the header too)';
       open.textContent = '⧉';
       tools = this.doc.createElement('span');
       tools.className = 'message-card-tools';
@@ -780,10 +815,11 @@ export class MessageMenu {
     if (this.lit?.dataset.id === id) this.paintBar();
   }
   act(name, entry = this.lit) {
+    if (preparedDossierOf(entry)) return;
     const item = entry && this.item(entry.dataset.id);
     if (!item) return;
     const card = cardIn(entry);
-    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.();
+    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.act();
     if (name === 'edit') {
       const choice = this.editChoice?.(item, card);
       if (!choice) { this.paintBar(); return; }
@@ -808,6 +844,8 @@ export class MessageMenu {
       this.light(null);
       return;
     }
+    const bylineMenu = name === 'more' ? this.bylineTools(entry)?.querySelector('[data-tool=menu]') : null;
+    if (bylineMenu) return bylineMenu.click();
     if (name === 'more') return this.more(item, this.buttons.more);
     if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => {
       this.paintCardTools(card, this.cardToolState(card, item));
@@ -960,6 +998,7 @@ export class MessageMenu {
   // leave the key alone. Whether it took the key.
   copies(event) {
     if (event.defaultPrevented || event.isComposing || !copyKey(event, this.mac) || !this.lit?.isConnected) return false;
+    if (preparedDossierOf(this.lit)) return false;
     if (this.doc.querySelector('dialog[open]:not([data-card-reply])') || this.host.closest('[inert]') || writing(this.doc.activeElement)) return false;
     if (this.doc.getSelection?.()?.isCollapsed === false) return false;
     const item = this.item(this.lit.dataset.id);
@@ -985,11 +1024,15 @@ export class MessageMenu {
   // (StackFeed.paintStar), the bar through ⋯, and the message's inline
   // controls, including the reaction row. Shift-Tab comes back the same way.
   tab(event) {
-    if (!this.lit?.isConnected || this.bar.style.visibility === 'hidden') return;
+    if (!this.lit?.isConnected || preparedDossierOf(this.lit)) return;
+    const byline = this.bylineTools(this.lit);
+    if (!byline && this.bar.style.visibility === 'hidden') return;
     const card = cardIn(this.lit), at = this.doc.activeElement;
     const star = card.querySelector(':scope > .message-author > .card-star, :scope > .message-author > .message-header-tail > .card-star');
     const folded = card.querySelector(':scope > .message-folded > .folded-thumb');
-    const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))].filter(each => each && !each.hidden && each.getClientRects().length);
+    const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))];
+    if (byline) order.splice(2, order.length - 2, ...byline.querySelectorAll('button'));
+    order.splice(0, order.length, ...order.filter(each => each && !each.hidden && each.getClientRects().length));
     if (!order.length) return;
     const inline = inlineStops(card);
     const index = order.indexOf(at), position = inline.indexOf(at);
@@ -1056,7 +1099,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, reader = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -1088,7 +1131,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     if (item.key) button.dataset.menuKey = item.key;
     button.disabled = Boolean(item.disabled);
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
-    if (item.tooltip) button.title = item.tooltip;
+    if (item.tooltip) button.setAttribute('aria-description', item.tooltip);
     button.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
     if (item.submenu) button.setAttribute('aria-haspopup', 'menu');
     if (item.checked !== undefined) button.setAttribute('aria-checked', String(item.checked));
@@ -1108,7 +1151,9 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     bindAction(button, item);
     return button;
   };
-  const palette=label==='This message'?renderMessagePalette({doc,root,items,makeButton,glyphFor:item=>glyphs[items.indexOf(item)]}):null;
+  const dossier = label === 'This dossier';
+  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card, reader,
+    glyphFor: item => glyphs[items.indexOf(item)], showRename: Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
     if (!item.swatches) return makeButton(item, index);
@@ -1129,6 +1174,10 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   if (foot) {
     foot.setAttribute('role', 'status');
     root.append(foot);
+  }
+  // A provisional choice can be muted even in a menu without a status line.
+  const checking = foot || items.some(item => item.awaiting);
+  if (checking) {
     root.addEventListener('pointerdown', event => {
       const button = event.target.closest?.('button');
       blockedPress = button?.getAttribute('aria-disabled') === 'true' ? button : null;
@@ -1145,7 +1194,26 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     .map(focusTarget).find(Boolean);
   const keys = event => {
     event.stopPropagation();
-    if (foot && (event.key === ' ' || event.key === 'Enter')) {
+    if (reader) {
+      const action = readerDossierKey(event) ?? (event.metaKey && event.key === 'Enter' && !event.shiftKey &&
+        !event.ctrlKey && !event.altKey && !event.isComposing ? 'reply' : null);
+      if (action) {
+        event.preventDefault();
+        const choice = buttons.find(button => button.dataset.menuKey === action);
+        if (choice && !event.repeat && (action !== 'aside' || choice.dataset.menuKeys === ARCHIVE_KEYS)) choice.click();
+        return;
+      }
+    }
+    if ((dossier && archiveDossierKey(event)) || ((dossier || card) && fileDossierKey(event))) {
+      const key = archiveDossierKey(event) ? ARCHIVE_KEYS : FILE_TO_WIKI_KEYS;
+      const choice = buttons.find(button => button.dataset.menuKeys === key);
+      if (choice) {
+        event.preventDefault();
+        if (!event.repeat) choice.click();
+      }
+      return;
+    }
+    if (checking && (event.key === ' ' || event.key === 'Enter')) {
       // Native button activation can span confirmation. Keep the key held
       // while muted from activating on repeat or on release.
       const button = event.target?.closest?.('button');
@@ -1192,7 +1260,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   root.addEventListener('keydown', keys);
   root.addEventListener('click', event => event.stopPropagation());
   doc.addEventListener('scroll', scrolled, true);
-  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons[items.indexOf(select)], settle(confirmed, words = '') {
+  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons.find(button => button.dataset.menuKey === select.key), settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));

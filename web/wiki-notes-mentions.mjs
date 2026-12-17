@@ -5,18 +5,20 @@ import { NotebookPage } from './notebook-page.mjs';
 import { readMembers } from './people.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref } from './topic-navigation.mjs';
+import { wikiReceipt } from './wiki-receipt.mjs';
 
 // Notes uses the Notebook's normal editing and undo path for a picked name.
 export class WikiNotesEditor extends NotebookPage {
   constructor(options) {
     super(options);
-    this.mentionMembers = options.mentionMembers;
+    this.wikiPageId = options.wikiPageId;
+    this.wikiEnvelope = options.wikiEnvelope;
     this.textMentions = this.pickMentions(this.text, this.textInput);
   }
 
   pickMentions(field, input) {
     const picker = new MentionPick({
-      field, members: this.mentionMembers, allowOpaqueId: true,
+      field, members: () => this.mentionMembers?.() ?? [], allowOpaqueId: true,
       admits: () => !this.detached && !this.readOnly && !input.readOnly(),
       insert: text => input.insertText(text),
     });
@@ -56,10 +58,39 @@ export class WikiNotesEditor extends NotebookPage {
     this.cardMentions?.update();
   }
 
+  writingChanged() {
+    super.writingChanged();
+    const source = this.writing?.base?.source;
+    const revision = source?.source_ref.revision;
+    if (revision && revision !== this.wikiRevision) {
+      if (this.wikiRevision && this.wikiBody !== source.body && this.writing.base.own &&
+          !source.draft && this.bootstrap.actor_kind === 'human') this.pauseWikiNotes(revision);
+      this.wikiRevision = revision;
+      this.wikiBody = source.body;
+    }
+    this.noteChanged?.();
+  }
+
+  pauseWikiNotes(revision) {
+    const win = this.doc.defaultView;
+    win.clearTimeout(this.wikiPause);
+    this.wikiPause = win.setTimeout(async () => {
+      const note = this.writing;
+      if (note.closed || note.dirty || note.pending || note.base.revision !== revision) return;
+      const request = this.wikiEnvelope({
+        operation_id: win.crypto.randomUUID(), kind: 'knowledge.page_notes_pause',
+        target: { page_id: this.wikiPageId }, expected: { item_revision: revision }, args: {},
+      });
+      const result = await wikiReceipt(command => this.api.command(command), request).catch(() => null);
+      if (!note.closed && note.base.revision === revision) this.notePaused?.(result);
+    }, 1200);
+  }
+
   close() {
+    this.doc.defaultView.clearTimeout(this.wikiPause);
     this.textMentions.dispose();
     this.cardMentions?.dispose();
-    super.close();
+    return super.close();
   }
 }
 
@@ -288,7 +319,7 @@ export class WikiNoteMentions {
     if (row.answer) {
       card.open = this.expanded.get(row.message_id) ?? true;
       const words = this.node('div', 'wiki-notes-mention-answer');
-      formatWords(words, row.answer.body);
+      formatWords(words, row.answer.body, { copyFences: true });
       const text = this.doc.createTreeWalker(words, 4);
       for (let node = text.nextNode(); node; node = text.nextNode()) markSourceDecoration(node);
       card.append(words);

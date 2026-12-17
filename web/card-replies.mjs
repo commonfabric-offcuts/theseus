@@ -82,6 +82,7 @@ export class CardReplies {
   retire(id) {
     this.loads.delete(id); this.queue.delete(id);
     const row = this.rows.get(id); if (!row) return;
+    row.stopRecipients?.();
     row.observer?.disconnect(); row.ui.dispose(); row.ui.root.remove(); this.rows.delete(id);
   }
   dispose() { this.disposed = true; for (const id of this.rows.keys()) this.retire(id); this.queue.clear(); }
@@ -105,7 +106,7 @@ export class CardReplies {
     }
   }
   async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false, opener = null,
-    destination = null, recipientScope = null } = {}) {
+    destination = null, recipientScope = null, keepOpen = false } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
     let row = this.rows.get(id);
     if (!row) {
@@ -129,25 +130,25 @@ export class CardReplies {
               return null;
             },
             pending: (p, editor, item) => {
-              if (this.callbacks.pending?.(p, editor, item) !== true) return false;
               const current = this.rows.get(id);
+              if (current?.keepOpen || this.callbacks.pending?.(p, editor, item) !== true) return false;
               if (current?.p === p && !holdsWriting(editor.draft)) this.holdSend(() => this.hide(id, current, { focus: false }));
               return true;
             }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });
           const preview = card.querySelector(':scope > .message-preview');
           const sourceHeight = preview?.clientHeight ? Math.max(24, Math.min(preview.clientHeight, card.clientHeight - (card.scrollHeight - preview.clientHeight))) : 240;
-          row = { ui, card, p, sourceHeight, composing: false, coverOnly, inlineHost };
+          row = { ui, card, p, sourceHeight, composing: false, coverOnly, inlineHost, keepOpen };
           ui.field.addEventListener('compositionstart', () => { row.composing = true; });
           ui.field.addEventListener('compositionend', () => { row.composing = false; });
           this.rows.set(id, row);
           root.addEventListener('click', event => event.stopPropagation());
           root.addEventListener('keydown', event => {
-            if (root.hidden || event.key !== 'Escape' || event.defaultPrevented ||
+            if (row.keepOpen || root.hidden || event.key !== 'Escape' || event.defaultPrevented ||
                 event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
             event.preventDefault(); event.stopPropagation(); this.close(id).catch(error => ui.notice(error));
           });
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
-          close.textContent = '×'; close.title = 'Close and clear the reply'; close.setAttribute('aria-label', close.title);
+          close.textContent = '×'; close.setAttribute('aria-label', 'Close and clear the reply');
           close.onclick = () => this.clear(id).catch(error => ui.notice(error)); root.append(close);
           ui.$('taller-field').classList.add('reply-height');
           ui.bar.setTall(false);
@@ -175,8 +176,16 @@ export class CardReplies {
       const waited = timingCall(timing, 'span', 'session_queue');
       try { row = await load; } finally { waited?.(); }
     }
-    if (!row || this.disposed || this.registry.disposed) return null;
+    // A shared load can finish after this particular caller's host left.
+    if (!row || !card.isConnected || this.disposed || this.registry.disposed) return null;
     if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
+    if (row.keepOpen && !keepOpen) {
+      if (focus && row.ui.field.getClientRects().length && !this.registry.current) {
+        row.ui.field.focus({ preventScroll: true });
+        if (row.ui.field.ownerDocument.activeElement === row.ui.field) timingCall(timing, 'endpoint', 'reply_focused');
+      }
+      return row.p;
+    }
     if (recipientScope) Object.assign(row.ui.callbacks, recipientScope);
     if (row.card !== card && (inlineHost || (row.inlineHost && focus))) {
       row.card.removeAttribute('data-card-reply');
@@ -184,7 +193,10 @@ export class CardReplies {
       row.inlineHost = inlineHost;
       this.place(id, row);
     }
-    if (focus || coverOnly) {
+    row.keepOpen = keepOpen;
+    const close = row.ui.root.querySelector('.card-reply-close');
+    if (close) close.hidden = keepOpen;
+    if (focus || coverOnly || keepOpen) {
       row.ui.opening = Symbol();
       row.clickOpened = true;
       this.closed.delete(id);
@@ -193,12 +205,19 @@ export class CardReplies {
       row.opener = opener;
       for (const [otherId, other] of this.rows) {
         const editor = other.p.editors.reply;
-        if (other !== row && other.clickOpened && !other.p.hidden && !keepsReply(editor)) await this.close(otherId, { focus: false });
+        if (other !== row && other.clickOpened && !other.keepOpen && !other.p.hidden && !keepsReply(editor))
+          await this.close(otherId, { focus: false });
       }
       row.coverOnly = false;
     } else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
     this.mount(() => { row.p.hidden = false; this.paint(); });
+    if (recipientScope) {
+      row.stopRecipients?.();
+      row.stopRecipients = recipientScope.followRecipients?.(row.ui);
+    }
+    // The center's box is always ready to write in, so it never rests on one clipped line.
+    if (keepOpen) row.ui.bar.expand();
     this.changed(id);
     if (focus && !this.registry.current) {
       row.ui.bar.expand(); row.ui.field.focus({ preventScroll: true }); revealCardReply(row.ui.field);
@@ -206,13 +225,20 @@ export class CardReplies {
     }
     return row.p;
   }
-  async close(id, { focus = true } = {}) {
+  async close(id, { focus = true, releaseHost = false, finish = null } = {}) {
     const row = this.rows.get(id);
     if (!row) return false;
     const opening = row.ui.opening;
     const current = () => this.rows.get(id) === row && row.ui.opening === opening && !this.disposed;
+    const hide = () => {
+      if (releaseHost) row.keepOpen = false;
+      return this.hide(id, row, { focus });
+    };
+    // The registry's activity repaint observes the hidden presentation. Fold
+    // the card with the reply still in layout before that repaint can run.
+    if (finish) return this.registry.hideCard(row.p, { current, finish: () => finish(hide) });
     if (!await this.registry.hideCard(row.p, { current }) || !current()) return false;
-    return this.hide(id, row, { focus });
+    return hide();
   }
   async clear(id) {
     const row = this.rows.get(id);
@@ -236,10 +262,11 @@ export class CardReplies {
         if (!this.registry.current && !this.registry.pendingOpen) await this.open(id, row.card, { opener: row.opener });
       } catch (error) { report(error); }
       finally { await undo.expire().catch(report); }
-    }, undefined, 'Undo', { duration: 6000, stack: 'card-reply-undo-tray', expired: () => undo.expire().catch(report) });
+    }, undefined, 'Undo', { duration: 6000, expired: () => undo.expire().catch(report) });
     return true;
   }
   hide(id, row, { focus = true } = {}) {
+    row.stopRecipients?.(); row.stopRecipients = null;
     row.p.hidden = true;
     this.closed.add(id); row.ui.bar.close(); row.ui.root.hidden = true; row.card.removeAttribute('data-card-reply');
     row.ui.bar.setTall(false);
@@ -256,7 +283,7 @@ export class CardReplies {
     const row = this.rows.get(id);
     if (!row) return null;
     const { card, p, ui } = row, editor = p.editors.reply;
-    const safe = () => this.rows.get(id) === row && row.card === card && this.shown(id) &&
+    const safe = () => this.rows.get(id) === row && !row.keepOpen && row.card === card && this.shown(id) &&
       this.registry.isCurrent(p, editor) && !row.composing && ui.field.value === '' &&
       !holdsWriting(editor.draft) && !uploadWork(editor) &&
       !editor.submissions.some(item => item.status !== 'confirmed' || item.detached) &&
@@ -274,7 +301,8 @@ export class CardReplies {
     // Registry.close has already kept this Reader's registered writing. Only
     // its empty click-opened card changes visibility; writing stays visible.
     const id = p?.source?.source_ref?.id, row = this.rows.get(id);
-    if (p?.fromCardReply && row?.clickOpened && row.p.editors.reply === p.editors.reply && !keepsReply(p.editors.reply)) this.hide(id, row, { focus: false });
+    if (p?.fromCardReply && row?.clickOpened && !row.keepOpen &&
+        row.p.editors.reply === p.editors.reply && !keepsReply(p.editors.reply)) this.hide(id, row, { focus: false });
   }
   trackReaderHandoff(p, editor, item) {
     const id = p?.source?.source_ref?.id, row = this.rows.get(id);
@@ -315,7 +343,7 @@ export class CardReplies {
   }
   sent(id, p, result, returnedFocus = null) {
     const row = this.rows.get(id);
-    if (!row || row.p !== p || holdsWriting(p.editors.reply.draft)) return;
+    if (!row || row.p !== p || row.keepOpen || holdsWriting(p.editors.reply.draft)) return;
     // The session has already persisted publication and its empty successor.
     // Hide synchronously: no close/save await may swallow a later opening.
     const doc = row.ui.root.ownerDocument, focused = row.ui.root.contains(doc.activeElement) || Boolean(returnedFocus && doc.activeElement === returnedFocus), opening = row.ui.opening;
@@ -331,7 +359,8 @@ export class CardReplies {
     // Draw even a focused old field before hiding; later input was fenced out.
     row.ui.drawEditor();
     const imageWork = editor.visibleReply ? imageBarrier(editor) : uploadWork(editor);
-    if (!holdsWriting(editor.draft) && !imageWork && !this.registry.doubt(editor).label) this.hide(id, row, { focus: false });
+    if (!row.keepOpen && !holdsWriting(editor.draft) && !imageWork && !this.registry.doubt(editor).label)
+      this.hide(id, row, { focus: false });
   }
   from(id) {
     const row = this.rows.get(id);

@@ -1,3 +1,4 @@
+import { preparedDossierOf } from '../web/reply-stacks.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -31,15 +32,17 @@ function nearBottom(withWindow = false) {
     const values = new Map();
     return { getPropertyValue: key => values.get(key) ?? '', setProperty: (key, value) => values.set(key, value) };
   };
-  const main = { append() {}, hasAttribute: () => false, style: style() };
+  const main = { append() {}, hasAttribute: () => false, querySelector: () => null, style: style() };
   const context = vm.createContext({
+    preparedDossierOf,
     window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledgeHost: null, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
-    activeWritingPlace: () => null,
+    activeWritingPlace: () => null, actedListCard: () => null, listActAnchor: null, savedDossierHold: null,
+    feedViewportTop: () => 0, cardIn: entry => entry,
     readingFeedTop: () => 0, cardRead: () => false, revisionOf: item => item?.revision ?? 1, newAbove: new Set(), newAboveButton: null, getComputedStyle: () => ({ fontSize: '16px' }),
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
-    stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null,
+    stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null, holdVisibleReplyPlaces() {},
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
     $: name => ({ messages: list, main,
       'inline-composer': { getBoundingClientRect: () => ({ top: 1100 }) } })[name],
@@ -168,4 +171,14 @@ test('716 a counted revision clears only after one sustained second of qualified
   context.sightNewArrivals(visible);
   assert.equal(retained('arrival'), false);
   assert.ok(retained('another'), 'the unobserved identity stays counted');
+});
+
+test('1210 a near-bottom arrival cannot follow past a partly visible topic header', () => {
+  const page = nearBottom();
+  const { context } = page;
+  const element = context.$;
+  context.$ = id => id === 'main'
+    ? { querySelector: () => ({ getBoundingClientRect: () => ({ top: -20, bottom: 40, height: 60 }) }) }
+    : element(id);
+  assert.equal(vm.runInContext('canFollowRecord()', context), false);
 });

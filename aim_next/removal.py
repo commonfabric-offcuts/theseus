@@ -169,9 +169,17 @@ class Removal:
         from .delivery import _now_ms
         now = _now_ms()
         readers = self._message_readers(db, message, actor)
+        former_root = None
         if kind == 'unsent':
+            from . import dossier_wakes
             affected_waits = self._cover_wait_roots(db, [message['id']])
+            if message['private_to'] is None:
+                workspace_id = db.execute('SELECT workspace_id FROM topics WHERE id=?', (message['topic_id'],)).fetchone()[0]
+                if dossier_wakes.enabled(db, workspace_id):
+                    former_root = dossier_wakes.public_root(db, message['id'])
         db.execute('INSERT INTO message_removals VALUES (?,?,?,?,?)', (message['id'], kind, actor, now, operation_id))
+        if former_root is not None:
+            dossier_wakes.refresh_public_dossiers(db, workspace_id, former_root, None, message['id'])
         from .health_watchers import edit_watch_removed
         for source_id in edit_watch_removed(db, message["id"]):
             author = db.execute("SELECT author_id FROM messages WHERE id=?", (source_id,)).fetchone()[0]
@@ -270,6 +278,7 @@ class Removal:
         from .outcome_asks import record_ask
         from .questions import QUESTION_BACK, exact_reply_start
         from .reactions import answered_yes
+        from .stale_asks import silence_closed
         from .standing_conversation import is_conversation
         message = db.execute('SELECT id,author_id,intent,addressees,reply_to,seq,private_to FROM messages WHERE id=?', (message_id,)).fetchone()
         affected = []
@@ -295,6 +304,8 @@ class Removal:
                           (topic['id'], actor, message['seq'], QUESTION_BACK + message_id)
                           + ((message['reply_to'],) if exact else ())).fetchall()
         for ask in asks:
+            if silence_closed(db, ask['id'], actor):
+                continue
             linked = db.execute("SELECT json_array_length(value, '$.options')>0 OR json_extract(value,'$.choice.kind')='stale' "
                                 "FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                                 (ask['id'], actor)).fetchone()

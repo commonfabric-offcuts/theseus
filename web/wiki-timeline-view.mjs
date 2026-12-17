@@ -26,7 +26,7 @@ function timeOf(doc, item) {
   return time;
 }
 
-export function renderView({ host, view, items, hasMore, today, openFact, addSources, questionControls }) {
+export function renderView({ host, view, items, hasMore, today, openFact, addSources, questionControls, preview = false }) {
   const doc = host.ownerDocument;
   const canFindNext = view.order === 'date' || !hasMore ||
     items.some(item => item.date_ms != null && item.date_ms < today);
@@ -65,6 +65,9 @@ export function renderView({ host, view, items, hasMore, today, openFact, addSou
     fact.dataset.factId = item.fact_id;
     fact.textContent = item.value ?? item.words;
     fact.onclick = () => openFact(item.fact_id, fact);
+    if (preview) row.onclick = event => {
+      if (!event.target.closest('button, a') && doc.getSelection()?.isCollapsed) fact.click();
+    };
     event.append(fact);
     if (question) {
       const controls = questionControls?.(item);

@@ -32,10 +32,11 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-list{list-style:none;margin:0;padding:0}
 .ol-outcome{margin:0 0 .15rem}
 .ol-outcome[hidden]{display:none}
-/* Disclosure, navigation and creation each have their own targets. */
-.ol-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:start}
-.ol-row>.ol-disclosure{grid-column:1;grid-row:1}.ol-row>.ol-name{grid-column:2}
-.ol-row>.ol-new-folder{grid-column:3;grid-row:1}.ol-row>.ol-new-topic{grid-column:4;grid-row:1}.ol-row>.ol-waiting{grid-column:2/-1}
+/* Keep the balloon beside short titles and give long titles the remaining room. */
+.ol-row{display:grid;grid-template-columns:auto minmax(0,max-content) auto minmax(0,1fr) auto auto;align-items:start}
+.ol-row>.ol-disclosure{grid-column:1;grid-row:1}.ol-row>.ol-name{grid-column:2;grid-row:1}
+.ol-row>.ol-conversation-control{grid-column:3;grid-row:1}
+.ol-row>.ol-new-folder{grid-column:5;grid-row:1}.ol-row>.ol-new-topic{grid-column:6;grid-row:1}.ol-row>.ol-waiting{grid-column:2/-1}
 .ol-disclosure{display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:.5rem;background:transparent;color:var(--muted)}
 .ol-disclosure:hover{color:var(--ink);background:var(--soft)}
 .ol-disclosure[aria-expanded=true] svg{transform:rotate(90deg)}
@@ -43,7 +44,27 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-name:not([aria-current=page]):hover{background:var(--rail-hover,var(--row-hover))}
 .ol-name[aria-current=page]{background:var(--row-current);border-color:var(--line);color:var(--ink)}
 .ol-name[aria-current=page]>.standing{color:var(--ink)}
-.ol-name-line{display:block;font-weight:600}
+.ol-name-line{display:flex;align-items:center;min-width:0;font-weight:600}
+.ol-name-line>.outcome-light{flex:none}
+.ol-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ol-outcome>.ol-row>.ol-name:has(>.ol-unfollowed:not([hidden])){display:block;padding-block:.2rem}
+.ol-unfollowed:not([hidden]){display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:.74rem;font-weight:500}
+dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;max-height:calc(100dvh - 2rem);margin:auto;border:1px solid var(--line);border-radius:1rem;padding:1.15rem;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.question-handover h2{font-size:1.1rem;margin:0 0 1rem}
+.question-handover p{margin:0 0 .5rem;line-height:1.45}
+.question-handover details{background:var(--paper);border:1px solid var(--line);border-radius:.55rem}
+.question-handover summary,.question-handover [role=group] button{display:flex;align-items:center;min-height:2.75rem;white-space:normal;text-align:start;padding:.55rem .75rem;cursor:pointer;overflow-wrap:anywhere}
+.question-handover summary::-webkit-details-marker{display:none}
+.question-handover summary::after{content:"▾";margin-inline-start:auto;padding-inline-start:.5rem}
+.question-handover summary:focus-visible{outline:2px solid var(--focus);border-radius:.5rem}
+.question-handover [role=group]{max-height:38dvh;overflow:auto;padding:.25rem;border-top:1px solid var(--line)}
+.question-handover [role=group] button{width:100%;border:none;background:transparent}
+.question-handover [role=group] button:is([aria-pressed=true],:hover){background:var(--row-current)}
+.question-handover [role=status]{margin-top:.8rem;color:var(--muted);font-size:.9rem}
+.question-handover .handover-fallback{color:var(--muted);font-size:.84rem;margin-top:.65rem}
+.question-handover :is([role=status],.handover-fallback):empty{display:none}
+.question-handover footer{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1.15rem}
+.ol-outcome-unread{flex:none;margin-inline-start:.25rem}
 .ol-name-line .topic-state{font-weight:500}
 .ol-outcome[data-fresh]:not([data-open])>.ol-row .ol-title,.ol-name:has(.unread-count) .ol-title{font-weight:700}
 .ol-row small.standing{display:block;margin-top:.15rem;font-size:.74rem;color:var(--muted)}
@@ -74,29 +95,69 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 @media(pointer:fine) and (hover:hover) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder{--folder-header-height:1.5rem;--folder-action-width:1.45rem}:root:not([data-rail-roomy]) .ol-folder-name{padding-block:0}}
 .ol-folder-body{margin-inline-start:.95rem;padding-inline-start:.35rem;border-inline-start:1px solid var(--line)}
 .ol-folder-body[hidden]{display:none}
-.ol-footer-glyphs{display:flex;align-items:center;gap:.15rem;
-  --ol-footer-rest:color-mix(in srgb,var(--muted) 75%,var(--paper));--ol-footer-wait:#f0cf8e}
-:root[data-look=black] .ol-footer-glyphs{--ol-footer-rest:color-mix(in srgb,var(--muted) 85%,var(--paper))}
+.ol-footer-glyphs{display:flex;align-items:center;gap:.15rem}
+:is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--muted) 75%,var(--paper))}
+:root[data-look=black] :is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--muted) 85%,var(--paper))}
 @media(prefers-color-scheme:light){
-  :root[data-look=paper] .ol-footer-glyphs{--ol-footer-rest:color-mix(in srgb,var(--ink) 68%,var(--paper));--ol-footer-wait:#805b19}
+  :root[data-look=paper] :is(.ol-footer-glyphs,.ol-conversation-control){--ol-glyph-rest:color-mix(in srgb,var(--ink) 68%,var(--paper))}
 }
 .ol-topics .ol-footer-control{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:.15rem;
   min-width:30px;min-height:30px;padding:0 .3rem;border:0;border-radius:.4rem;background:transparent;
-  color:var(--ol-footer-rest);text-decoration:none;font:inherit}
+  color:var(--ol-glyph-rest);text-decoration:none;font:inherit}
 .ol-topics .ol-footer-control[hidden],.ol-footer-count[hidden]{display:none}
 .ol-footer-control>.glyph{width:17px;height:17px;flex:none}
-.ol-topics .ol-footer-control:is(:hover,:focus,[aria-expanded=true],[aria-current=page],[data-fresh]){color:var(--ink)}
-.ol-topics .ol-footer-control:hover{background:var(--rail-hover,var(--row-hover))}
-.ol-topics .ol-footer-control[aria-current=page]{background:var(--row-current)}
+.ol-topics .ol-footer-control:is(:focus-visible:not([data-pointer-focus]),[aria-expanded=true]){color:var(--ink)}
+.ol-topics .ol-footer-control[data-pointer-focus]:focus{outline:none}
+@media(hover:hover){.ol-topics .ol-footer-control:hover{color:var(--ink)}}
+.ol-topics .ol-footer-control[aria-expanded=true]{background:var(--row-current)}
 .ol-footer-count{font-size:.75rem;line-height:1}
 .ol-topic-foot>.topic-group:not([open]){display:none}
-.ol-conversation-control>.ol-footer-count{font-weight:700}
-.ol-conversation-control[data-waiting]::after{content:'';position:absolute;inset:.22rem .15rem auto auto;
-  width:5px;height:5px;border-radius:50%;background:var(--ol-footer-wait)}
+.ol-conversation-control{display:inline-flex;align-items:center;justify-content:center;min-width:30px;min-height:2.75rem;
+  padding:0 .2rem;border-radius:.4rem;color:var(--ol-glyph-rest);text-decoration:none}
+.ol-conversation-control[hidden],.ol-conversation-waiting[hidden]{display:none}
+.ol-conversation-control>.glyph{width:17px;height:17px;flex:none}
+.ol-conversation-control:is(:hover,:focus,[aria-current=page]){color:var(--ink)}
+.ol-conversation-control:hover{background:var(--rail-hover,var(--row-hover))}
+.ol-conversation-control[aria-current=page]{background:var(--row-current)}
+.ol-conversation-waiting{align-self:flex-start;margin:.1rem 0 0 -.18rem;min-width:.9rem;padding:0 .17rem;border-radius:1rem;
+  background:#e2b45f;color:#1b1404;font-size:.63rem;font-weight:700;line-height:.9rem;text-align:center;font-variant-numeric:tabular-nums}
 .outline[data-only=new] .ol-footer-control:not([data-fresh]){display:none}
 @media(max-width:760px),(pointer:coarse){
   .ol-topics .ol-footer-control{min-width:44px;min-height:44px}
   .ol-footer-control>.glyph{width:20px;height:20px}
+  .ol-conversation-control{min-width:44px;min-height:44px}
+  .ol-conversation-control>.glyph{width:20px;height:20px}
+}
+/* On a phone the name comes first: New folder and New topic show on the outcome that is open. */
+@media(max-width:760px){
+  .ol-outcome:not([data-open])>.ol-row>.ol-pencil:not([aria-expanded=true]){display:none}
+  /* The status stays inside its link, but sizes and paints in the second row. */
+  .ol-outcome[data-open]>.ol-row{
+    --ol-phone-action-size:max(44px,2.75rem);
+    position:relative;
+    grid-template-columns:auto minmax(0,max-content) auto minmax(0,1fr);
+    grid-template-rows:minmax(44px,auto) minmax(var(--ol-phone-action-size),auto);
+  }
+  .ol-outcome[data-open]>.ol-row>.ol-name{
+    display:flex;align-items:center;padding-block:0
+  }
+  .ol-outcome[data-open]>.ol-row .standing{
+    margin-top:0;overflow-wrap:anywhere;line-height:1.2
+  }
+  .ol-outcome[data-open]>.ol-row>.ol-name>.standing{
+    position:absolute;grid-area:2 / 2 / 3 / -1;
+    inset-block:0;inset-inline:.6rem calc(2 * var(--ol-phone-action-size) + .25rem);
+    align-content:center;
+  }
+  .ol-outcome[data-open]>.ol-row .standing :is(.what,.when){white-space:normal}
+  .ol-outcome[data-open]>.ol-row>.ol-waiting{
+    grid-row:2;align-self:center;margin:0 calc(2 * var(--ol-phone-action-size)) 0 .55rem
+  }
+  .ol-outcome[data-open]>.ol-row>:is(.ol-new-folder,.ol-new-topic){
+    grid-area:2 / 2 / 3 / -1;place-self:center end;
+    min-inline-size:var(--ol-phone-action-size);min-block-size:var(--ol-phone-action-size)
+  }
+  .ol-outcome[data-open]>.ol-row>.ol-new-folder{margin-inline-end:var(--ol-phone-action-size)}
 }
 .ol-topics .nav-item[data-folder-alias] .topic-rail-title{color:var(--muted);font-style:italic}
 .ol-alias-arrow{color:var(--accent);font-size:.85em;font-style:normal}
@@ -104,7 +165,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]:not([aria-selected=true]){opacity:.55}
 @media(max-width:760px),(pointer:coarse){.ol-folder-name{min-height:44px}}
 @media(max-width:760px){.ol-topics .topic-list .ol-folder-name{width:100%;max-width:none}}
-/* Creation icons are quiet until their row has the pointer or keys. Touch always shows both. */
+/* Where drawn, creation icons show with the pointer, keys or touch. */
 .ol-pencil{display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:.5rem;background:transparent;color:var(--muted);opacity:0}
 .ol-pencil svg{width:1.1rem;height:1.1rem}
 /* A finger's press leaves no lit square behind: only a pointer's hover tints a pencil. */
@@ -284,15 +345,18 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 /* Wide: three columns, each rail scrolling on its own. */
 @media(min-width:1181px){
   [data-rails] .workspace-layout{grid-template-columns:18rem minmax(0,1fr) 18rem}
-  /* Outcome homes retain the outline but give the hidden right rail's
-     column to their topic grid (879). Topic pages keep three columns. */
+  /* Outcome homes and Knowledge keep the outline and use the right rail's
+     column for the main page. */
   [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:18rem minmax(0,1fr)}
+  [data-rails] body[data-topic-knowledge] .workspace-layout{grid-template-columns:18rem minmax(0,1fr)}
   [data-rails] .things{position:sticky;top:0;align-self:start;max-height:100dvh;overflow-y:auto;border-left:1px solid var(--line)}
   .things-close{display:none}
 }
 /* The outcome grid fills the space returned by its absent right rail. */
 [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards) #main{max-width:none}
 [data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards){max-width:none}
+[data-rails] body[data-topic-knowledge] #main{max-width:none}
+[data-rails] body[data-topic-knowledge] :is(#things,#things-open,#things-backdrop){display:none}
 /* Middle widths and phones: the things open from the header's "Pipeline & pages". */
 @media(max-width:1180px){
   /* The outcome's name takes what room is left, down to none; where even then "☰ Outcomes", one gap and "Pipeline &
@@ -405,12 +469,10 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossiers-list .open-dossier-row{touch-action:pan-y pinch-zoom}
 .kept-dossier-toast span{overflow-wrap:anywhere}
-.release-toast.dock-move-notice{top:max(1rem,env(safe-area-inset-top));bottom:auto;pointer-events:none}
 .message-menu-list button:disabled:is([data-menu-key=move-up],[data-menu-key=move-down]),
 :root .message-menu-list.menu-sheet button:disabled:is([data-menu-key=move-up],[data-menu-key=move-down]){
   opacity:1;color:var(--muted);background:transparent
 }
-#open-dossiers-popup>.dossier-done-notice{position:sticky;inset:auto 0 0;max-width:100%;margin-top:.25rem}
 .dossier-notice-line{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dossier-notice-with-title{display:flex;white-space:pre}
 .dossier-notice-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -430,6 +492,11 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossier-row[aria-current=true]{background:var(--row-current)}
 .open-dossier-row:active{background:color-mix(in srgb,var(--accent) 20%,var(--panel))}
 .open-dossier-row:focus-visible,.open-dossier-row[data-kept][aria-current=true]:focus{outline:2px solid var(--focus);outline-offset:-2px}
+/* A second confirmation must sit above the previous Join's Undo. */
+html body .message-menu-list.dock-join-menu{z-index:96}
+.open-dossier-row[data-join-target]{outline:2px solid var(--focus);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 20%,var(--panel));cursor:copy}
+/* Drag the folder by touch. The title stays available for scrolling and swipes. */
+.open-dossier-row[data-open-dossier] .open-dossier-folder{touch-action:none;align-self:stretch;align-items:center;padding-inline:.4rem;margin-inline:-.4rem}
 .open-dossier-caption{display:flex;align-items:baseline;gap:.28rem;min-width:0}
 .open-dossier-title,.open-dossier-detail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .open-dossier-row[data-kept]:not([data-in-window]) .open-dossier-title{color:var(--muted)}
@@ -501,14 +568,14 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
   .things-quiet,.things-empty{margin:.1rem;font-size:.76rem;color:var(--things-quiet)}
   .things-more{min-height:0;height:1.8rem;font-size:.76rem}
   /* Notebook pages: each a small page, its title and its own first words in the book face. */
-  .things-sec[data-key=notebook] .things-list{display:grid;gap:.45rem}
-  .things-sec[data-key=notebook] .things-list li{margin:0}
-  .things-sec[data-key=notebook] .things-list a.row{display:block;padding:.55rem .65rem .6rem;border:1px solid var(--things-hair);border-radius:.55rem;
+  #things .things-sec[data-key=notebook] .things-list{display:grid;gap:.45rem}
+  #things .things-sec[data-key=notebook] .things-list li{margin:0}
+  #things .things-sec[data-key=notebook] .things-list a.row{display:block;padding:.55rem .65rem .6rem;border:1px solid var(--things-hair);border-radius:.55rem;
     background:var(--things-tile);font-size:.82rem;font-weight:650;line-height:1.3;color:var(--ink)}
-  .things-sec[data-key=notebook] .things-list a.row:not([aria-current]):hover{border-color:var(--tile-hover-ring,var(--muted));background:var(--row-hover)}
-  .things-sec[data-key=notebook] .things-list a.row[aria-current=page]{background:var(--things-tile);border-color:var(--focus);box-shadow:0 0 0 1px var(--focus);color:var(--ink)}
-  .things-sec[data-key=notebook] .things-list a.row[aria-current=page]:focus-visible{outline:none}
-  .things-opening{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin-top:.3rem;
+  #things .things-sec[data-key=notebook] .things-list a.row:not([aria-current]):hover{border-color:var(--tile-hover-ring,var(--muted));background:var(--row-hover)}
+  #things .things-sec[data-key=notebook] .things-list a.row[aria-current=page]{background:var(--things-tile);border-color:var(--focus);box-shadow:0 0 0 1px var(--focus);color:var(--ink)}
+  #things .things-sec[data-key=notebook] .things-list a.row[aria-current=page]:focus-visible{outline:none}
+  #things .things-opening{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin-top:.3rem;
     font-family:"Iowan Old Style","Charter","Palatino Linotype",Georgia,serif;font-size:.74rem;font-weight:400;line-height:1.42;color:var(--things-quiet)}
   /* Images: three to a row. */
   .things-thumbs{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -529,10 +596,10 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 }
 /* Paper: the Notebook's pages are paper on the rail's dark floor, as in the outcome page's Notebook column. */
 @media all{
-  :root[data-look=paper] .things-sec[data-key=notebook] .things-body:not(:empty){padding:.55rem;border-radius:.7rem;background:#f2eee5}
-  :root[data-look=paper] .things-sec[data-key=notebook]{--things-tile:#fbf8f1;--things-hair:#ddd5c5;--things-quiet:#6f685c;--ink:#27241f;--accent:#3d7a62}
+  :root[data-look=paper] #things .things-sec[data-key=notebook] .things-body:not(:empty){padding:.55rem;border-radius:.7rem;background:#f2eee5}
+  :root[data-look=paper] #things .things-sec[data-key=notebook]{--things-tile:#fbf8f1;--things-hair:#ddd5c5;--things-quiet:#6f685c;--ink:#27241f;--accent:#3d7a62}
   /* The title field uses this Notebook section's paper as well as its ink. */
-  :root[data-look=paper] .things-sec[data-key=notebook] .rail-line input{background:var(--things-tile);border-color:var(--things-hair);--muted:var(--things-quiet)}
+  :root[data-look=paper] #things .things-sec[data-key=notebook] .rail-line input{background:var(--things-tile);border-color:var(--things-hair);--muted:var(--things-quiet)}
 }
 
 /* 973: words quieten without changing a row's layout or its rail line. */
@@ -544,25 +611,12 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]){color:var(--dim-ink)}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work){visibility:hidden}
 #outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true]) :is(.ol-folder-title,.glyph){color:var(--dim-ink)}
-#outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true])>.ol-folder-marks{visibility:hidden}
 .rail-dim{display:inline-flex;align-items:center;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
-.rail-dim>span{padding:0 .35rem;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button{min-height:2.75rem;min-width:2.75rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button:hover{color:var(--ink);background:transparent}
 .rail-foot .rail-dim button[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:600}
 @media(pointer:fine) and (min-width:761px){.rail-foot .rail-dim button{min-height:0;min-width:0;height:1.25rem;padding:0 .45rem}}
-@media(pointer:fine) and (min-width:761px){
-  .rail-dim{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));box-sizing:border-box;width:var(--rail-dim-width,auto)}
-  .rail-foot .rail-dim button{padding-inline:0}
-}
 
-/* Keep footer controls inside the rail, with a full grid row for each group on a phone. */
-.rail .rail-foot :is(.look-switch,.look-light-row,.rail-dim){max-inline-size:100%;flex-wrap:wrap}
-.rail .rail-foot .look-light-row{min-inline-size:0}
-@media(max-width:760px){
-  .rail .rail-foot>:is(.look-switch,.look-light-row,.rail-dim){grid-column:1/-1;justify-self:start}
-  .rail .rail-foot .look-light-row{left:auto;transform:none;justify-content:flex-start;width:auto}
-}
 
 /* 1020: a send notice uses the same visible phone/desktop rail host. */
 .mention-notice { overflow-wrap: anywhere; }
@@ -609,11 +663,6 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
   font-size:.7rem;font-weight:700;pointer-events:none
 }
 
-#things .dossier-set-notice{
-  display:flex;align-items:center;gap:.5rem;justify-content:space-between;
-  padding:.4rem .6rem;color:var(--ink);background:var(--soft);border-radius:.45rem;font-size:.8rem;
-}
-#things .dossier-set-notice button{flex:none;min-height:2rem;padding:.15rem .5rem;font-size:inherit}
 .person-account { position: relative; width: 100%; }
 .person-account summary { display: flex; align-items: center; gap: .55rem; min-height: 2.75rem; padding: .25rem .45rem; border-radius: .6rem; cursor: pointer; list-style: none; }
 .person-account summary::-webkit-details-marker { display: none; }
@@ -784,3 +833,47 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   text-overflow:ellipsis;
   white-space:nowrap;
 }
+
+.dock-view-switch{display:inline-flex;align-items:center;gap:.125rem;margin-inline-start:auto}
+.dock-view-switch[hidden],.dock-popup-count[hidden]{display:none}
+.dock-view-button,.pinned-dock-button{position:relative;display:inline-grid;place-items:center;flex:none;
+  min-inline-size:44px;min-block-size:44px;padding:0;border:0;border-radius:.45rem;background:transparent;color:var(--ink)}
+.dock-view-button[aria-pressed=true]{background:var(--row-current)}
+.dock-view-button[aria-disabled=true]{cursor:wait}
+.dock-view-button:focus-visible,.pinned-dock-button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.dock-view-icon{inline-size:14px;block-size:14px}
+.dock-view-button[data-view=one] .dock-view-icon{border:1.5px solid currentColor;border-radius:2px}
+/* Three stacked cards. Three plain lines is the phone's menu button. */
+.dock-view-button[data-view=feed] .dock-view-icon{position:relative;block-size:4px}
+.dock-view-button[data-view=feed] .dock-view-icon,
+.dock-view-button[data-view=feed] .dock-view-icon::before,
+.dock-view-button[data-view=feed] .dock-view-icon::after{box-sizing:border-box;border:1.25px solid currentColor;border-radius:1.5px}
+.dock-view-button[data-view=feed] .dock-view-icon::before,
+.dock-view-button[data-view=feed] .dock-view-icon::after{content:"";position:absolute;inset-inline:-1.25px;block-size:4px}
+.dock-view-button[data-view=feed] .dock-view-icon::before{inset-block-start:-6.25px}
+.dock-view-button[data-view=feed] .dock-view-icon::after{inset-block-start:3.75px}
+/* Beside the page the switch fits the Dock's heading. A touch screen keeps 44 px. */
+@media(pointer:fine) and (min-width:761px){
+  .dock-view-switch{gap:0;border:1px solid var(--line);border-radius:.4rem;overflow:hidden}
+  .dock-view-button{min-inline-size:1.6rem;min-block-size:1.1rem;border-radius:0;color:var(--muted)}
+  .dock-view-button+.dock-view-button{border-inline-start:1px solid var(--line)}
+  .dock-view-button:is(:hover,[aria-pressed=true]){color:var(--ink)}
+  .dock-view-icon{inline-size:12px;block-size:12px}
+}
+.dock-popup-count{color:var(--muted);font-size:.82rem;padding-inline-end:.45rem}
+[data-single-dossier-dock] .open-dossiers-list{max-height:none;overflow:visible;mask-image:none}
+[data-single-dossier-dock] .open-dossiers-below,[data-single-dossier-dock] .open-dossiers-hide{display:none}
+.open-dossiers-popup[data-single-dossier-dock]{overflow:auto;overscroll-behavior:contain}
+.pinned-dock-button{margin-inline-start:auto}
+.pinned-dock-button[data-new]::before{content:"";position:absolute;inset-block-start:11px;inset-inline-end:9px;
+  inline-size:7px;block-size:7px;border-radius:50%;background:var(--highlight)}
+.pinned-dock-button[hidden],
+body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pinned-dock-button{display:none}
+@media(min-width:1181px){
+  body:has(#things:not([hidden]) [data-key=dossiers]:not([hidden])) .pinned-dock-button{display:none}
+}
+@media(max-width:1180px){
+  body:not([data-topic-agents],[data-topic-knowledge]):has(#messages:not([hidden])):has(.topic-header-bar:not([hidden]) .pinned-dock-button:not([hidden]))
+    .open-dossiers-count{display:none}
+}
+.open-notices-row { border-top: 1px solid var(--line); margin-top: .35rem; padding-top: .35rem; }

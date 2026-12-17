@@ -1,6 +1,7 @@
 import { waitWords } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 import { dossierKind } from './dossier-kind.mjs';
+import { appendOutside, outsideName } from './outside-agent.mjs';
 
 function element(doc, tag, className) {
   const node = doc.createElement(tag);
@@ -26,7 +27,7 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
   return { button, mark, title, done, detail, unread, folder };
 }
 
-export function paintDossierListRow(controls, row, current = false, { starInTitle = false, inWindow = false } = {}) {
+export function paintDossierListRow(controls, row, current = false, { starInTitle = false, inWindow = false, singleDossier = false } = {}) {
   const { button, mark, title, done, detail, unread, folder } = controls;
   const kind = row.stage?.startsWith('Live · Release ') ? null : dossierKind(row.kind);
   const closed = row.kept === true;
@@ -35,8 +36,9 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   const words = folder
     ? [(inWindow || closed) && feedState, coverWords].filter(Boolean).join(' · ')
     : [coverWords, closed && 'not in the feed'].filter(Boolean).join(' · ');
-  const label = [row.title, row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
-    row.starred && 'starred', folder ? coverWords : words, waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
+  const provenance = row.outside === true && row.author_name;
+  const label = [row.title, provenance && outsideName(provenance, row), row.done && 'Done', row.waits && 'waits on you', row.unread && `${row.unread} new`,
+    row.starred && 'starred', row.reply_draft && 'unsent reply', folder ? coverWords : words, waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
   if (current) {
     if (button.getAttribute('aria-current') !== 'true') button.setAttribute('aria-current', 'true');
@@ -44,17 +46,37 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   if (starInTitle) button.toggleAttribute('data-title-star', Boolean(row.starred));
   if (done) done.hidden = row.done !== true;
   if (title.textContent !== row.title) title.textContent = row.title;
-  if (detail.textContent !== words) detail.textContent = words;
-  const hideDetail = !words;
+  if (row.reply_draft && !controls.replyDraft) {
+    const pencil = controls.replyDraft = element(button.ownerDocument, 'span', 'open-dossier-reply-draft');
+    pencil.textContent = '✎';
+    pencil.setAttribute('aria-hidden', 'true');
+    title.after(pencil);
+  } else if (!row.reply_draft && controls.replyDraft) {
+    controls.replyDraft.remove();
+    delete controls.replyDraft;
+  }
+  const description = JSON.stringify([provenance, row.outside_owner, words]);
+  if (detail.description !== description) {
+    detail.description = description;
+    detail.textContent = provenance || words;
+    if (provenance) {
+      appendOutside(detail, row);
+      if (words) detail.append(' · ', words);
+    }
+  }
+  const hideDetail = !provenance && !words;
   if (detail.hidden !== hideDetail) detail.hidden = hideDetail;
-  const count = row.unread ? String(row.unread) : '';
+  const waiting = (row.wait_counts?.questions ?? 0) + (row.wait_counts?.to_accept ?? 0);
+  const badge = singleDossier && row.waits ? Math.max(1, waiting) : row.unread;
+  const count = badge ? String(badge) : '';
   const signal = !count ? '' : row.waits ? 'waiting' : 'new';
   if (unread.dataset.signal !== signal) unread.dataset.signal = signal;
   const visibleCount = signal === 'waiting' ? count : '';
   if (unread.textContent !== visibleCount) unread.textContent = visibleCount;
   if (folder) {
     button.toggleAttribute('data-in-window', inWindow);
-    const icon = closed && !inWindow ? 'dossier-closed' : 'dossier-open';
+    const folderOpen = singleDossier ? current : !closed || inWindow;
+    const icon = folderOpen ? 'dossier-open' : 'dossier-closed';
     if (mark.firstElementChild?.dataset.glyph !== icon) mark.replaceChildren(glyph(icon, mark.ownerDocument, 14));
     const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
     if (mark.dataset.state !== state) mark.dataset.state = state;

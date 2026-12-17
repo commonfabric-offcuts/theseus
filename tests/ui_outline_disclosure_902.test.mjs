@@ -77,7 +77,7 @@ const memory = () => {
   const values = new Map(), writes = [];
   return { values, writes, getItem: key => values.get(key) ?? null, setItem(key, value) { values.set(key, value); writes.push([key, value]); } };
 };
-const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, ...extra });
+const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, conversation_id: null, ...extra });
 const contexts = new WeakSet();
 
 async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
@@ -247,6 +247,14 @@ test('902 disclosure opens and folds two actual topic lists without navigation o
   assert.ok(f.reads.some(([name, args]) => name === 'workspace_topics' && args.workspace_id === 'w2'));
 });
 
+test('a folded outcome keeps its creation buttons out of the Tab order', async t => {
+  const f = await fixture(t);
+  const outcome = f.outcome('w2');
+  assert.equal(outcome.disclosure.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual([outcome.newFolder.tabIndex, outcome.newTopic.tabIndex], [-1, -1]);
+  assert.equal(outcome.newTopic.getAttribute('aria-label'), 'New topic in Outcome w2');
+});
+
 test('902 disclosure is a separate ordinary Tab button before the name with current expanded and controlled-list attributes', async t => {
   const f = await fixture(t), outcome = f.outcome('w2'), button = outcome.disclosure;
   assert.ok(button, 'disclosure exists');
@@ -329,7 +337,8 @@ test('902 actual tree arrows and Command arrows keep their expansion and child-f
   const f = await fixture(t), second = f.outcome('w2');
   second.name.focus(); f.key(second.name, 'ArrowRight'); await f.flush();
   assert.equal(second.topics.hidden, false);
-  f.key(second.name, 'ArrowRight'); assert.equal(f.doc.activeElement === second.newTopic, true);
+  f.key(second.name, 'ArrowRight'); assert.equal(f.doc.activeElement === second.balloon, true);
+  f.key(second.balloon, 'ArrowRight'); assert.equal(f.doc.activeElement === second.newTopic, true);
   f.key(second.newTopic, 'ArrowLeft'); assert.equal(f.doc.activeElement === second.name, true);
   f.key(second.name, 'ArrowLeft'); await f.flush(); assert.equal(second.topics.hidden, true);
   f.key(second.name, 'ArrowRight', { metaKey: true }); await f.flush(); assert.equal(second.topics.hidden, false);
@@ -446,39 +455,44 @@ test('921 failed local saves remain on the page and merge other-tab choices when
   assert.deepEqual(['w1', 'w2', 'w3', 'w4'].map(id => rebuilt.isOpen(id)), [false, true, false, true]);
 });
 
-test('902 plain name navigation keeps disclosure;1041 Option name clicks dim without navigation or reads', async t => {
-  const f = await fixture(t), second = f.outcome('w2');
+test('902 plain name presses toggle disclosure and 1041 Option presses dim in place', async t => {
+  const f = await fixture(t, { here: 'w2' }), second = f.outcome('w2');
   f.outline.setOpen(second, true); await f.flush();
-  f.click(second.name); assert.equal(second.topics.hidden, false);
+  f.click(second.name); assert.equal(second.topics.hidden, true);
   f.click(second.name, { detail: 0 });
-  assert.deepEqual(f.moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2'], [{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
+  await f.flush(); assert.equal(second.topics.hidden, false);
+  assert.deepEqual(f.moves, []);
   const reads = f.reads.length;
   const beforeCommand = JSON.stringify(f.outline.dimming.choices.value);
   assert.equal(f.click(second.name, { metaKey: true }).defaultPrevented, false, 'Command belongs to the browser');
   assert.equal(JSON.stringify(f.outline.dimming.choices.value), beforeCommand);
-  assert.equal(f.moves.length, 2);
+  assert.equal(f.moves.length, 0);
   const modified = f.click(second.name, { altKey: true });
-  assert.equal(modified.defaultPrevented, true); assert.equal(f.moves.length, 2);
+  assert.equal(modified.defaultPrevented, true); assert.equal(f.moves.length, 0);
   assert.equal(second.li.dataset.dimmed, 'true'); assert.equal(second.topics.hidden, false);
   f.click(second.name, { altKey: true }); assert.equal(second.li.dataset.dimmed, 'false');
   f.click(second.name, { altKey: true, shiftKey: true });
   assert.equal(second.li.dataset.dimmed, 'false'); assert.equal(f.outcome('w3').li.dataset.dimmed, 'true');
-  assert.equal(f.moves.length, 2); assert.equal(f.reads.length, reads);
+  assert.equal(f.moves.length, 0); assert.equal(f.reads.length, reads);
 });
 
-test('902 phone first name tap expands without navigation or drawer bubbling; next tap navigates', async t => {
-  const f = await fixture(t, { phone: true }), second = f.outcome('w2');
+test('902 phone name taps expand and fold while the balloon opens the outcome', async t => {
+  const f = await fixture(t, { phone: true, here: 'w2' }), second = f.outcome('w2');
+  f.click(second.disclosure); await f.flush();
   let drawerLinks = 0; f.outline.host.addEventListener('click', event => { if (event.target.closest('a[href]')) drawerLinks++; });
   const first = f.click(second.name); await f.flush();
   assert.equal(first.stopped, true); assert.equal(second.topics.hidden, false);
   assert.deepEqual(f.moves, []); assert.equal(drawerLinks, 0);
-  f.click(second.name); assert.equal(f.moves.length, 1); assert.equal(drawerLinks, 1);
-  assert.ok(second.disclosure); f.click(second.disclosure); await f.flush();
+  f.click(second.name); await f.flush();
+  assert.equal(second.topics.hidden, true);
+  assert.equal(f.moves.length, 0); assert.equal(drawerLinks, 0);
+  f.click(second.balloon);
+  assert.deepEqual(f.moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
   assert.equal(second.topics.hidden, true); assert.equal(f.moves.length, 1); assert.equal(drawerLinks, 1);
 });
 
-test('902 disclosure arrows and Command arrows act in place while Return on a phone name navigates', async t => {
-  const f = await fixture(t, { phone: true }), second = f.outcome('w2');
+test('902 disclosure arrows, Command arrows and Return on a phone name act in place', async t => {
+  const f = await fixture(t, { phone: true, here: 'w2' }), second = f.outcome('w2');
   assert.ok(second.disclosure);
   for (const metaKey of [false, true]) {
     const right = f.key(second.disclosure, 'ArrowRight', { metaKey }); await f.flush();
@@ -486,7 +500,102 @@ test('902 disclosure arrows and Command arrows act in place while Return on a ph
     f.key(second.disclosure, 'ArrowLeft', { metaKey }); await f.flush(); assert.equal(second.topics.hidden, true);
   }
   assert.deepEqual(f.moves, []);
-  f.click(second.name, { detail: 0 }); assert.equal(f.moves.length, 1);
+  f.click(second.name, { detail: 0 }); await f.flush();
+  assert.equal(second.topics.hidden, false); assert.deepEqual(f.moves, []);
+});
+
+test('1284 name opens a different outcome and leaves its topics open for both click and Return', async t => {
+  const f = await fixture(t, { phone: true, outcomes: [item('w1'), item('w2', { conversation_id: 'c2' })] });
+  const other = f.outcome('w2');
+  assert.equal(other.name.href, '?topic=c2');
+  assert.equal(other.name.href, other.balloon.href);
+  assert.equal(other.name.hasAttribute('title'), false);
+  assert.equal(other.topics.hidden, true);
+  for (const detail of [1, 0]) {
+    const event = f.click(other.name, { detail }); await f.flush();
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(event.stopped, false, 'a navigation reaches the phone drawer');
+    assert.equal(other.topics.hidden, false);
+    assert.deepEqual(f.moves.pop(), [{ kind: 'topic', id: 'c2' }, 'Outcome w2']);
+  }
+  assert.equal(f.outcome('w1').topics.hidden, false);
+  assert.deepEqual(f.moves, []);
+});
+
+test('1284 an ordinary topic in the same outcome still opens its page, where the name only folds', async t => {
+  const f = await fixture(t, { outcomes: [item('w1', { conversation_id: 'home' })] });
+  await f.arrive('w1', 'topic');
+  const row = f.outcome('w1');
+  assert.equal(row.name.hasAttribute('aria-current'), false);
+  f.click(row.name); await f.flush();
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'home' }, 'Outcome w1']]);
+  assert.equal(row.topics.hidden, false);
+  f.outline.handles.route = { kind: 'topic', id: 'home' };
+  f.outline.handles.topic = { ...f.outline.handles.topic, id: 'home', kind: 'conversation' };
+  f.outline.paint();
+  assert.equal(row.name.getAttribute('aria-current'), 'page');
+  for (const detail of [1, 0]) {
+    assert.equal(f.click(row.name, { detail }).stopped, true);
+    assert.equal(row.topics.hidden, detail === 1);
+  }
+  await f.arrive('w1', 'conversation');
+  assert.equal(f.click(row.name).stopped, true);
+  assert.equal(f.moves.length, 1);
+});
+
+test('1284 name follows the balloon as the destination changes and modified presses leave disclosure alone', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  assert.equal(row.name.href, '?workspace=w2');
+  for (const options of [{ metaKey: true }, { ctrlKey: true }, { button: 1 }]) {
+    assert.equal(f.click(row.name, options).defaultPrevented, false);
+  }
+  assert.equal(row.topics.hidden, true);
+  assert.deepEqual(f.moves, []);
+  f.click(row.name);
+  assert.deepEqual(f.moves.pop(), [{ kind: 'workspace', id: 'w2' }, 'Outcome w2']);
+  await f.flush();
+  row.rail.pages.conversation = { id: 'new-home', unread: 2, kind: 'conversation' };
+  f.outline.paintConversation(row);
+  assert.equal(row.name.href, '?topic=new-home&at=unread');
+  assert.equal(row.name.href, row.balloon.href);
+  f.click(row.name);
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'new-home', at: 'unread' }, 'Outcome w2']]);
+});
+
+test('1291 the outcome name and balloon skip other people’s Conversation questions', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  f.click(row.disclosure); await f.flush();
+  const other = { actor_id: 'agent', message_id: 'other', since_ms: 1 };
+  row.rail.pages.conversation = { id: 'home', kind: 'conversation', unread: 0, asks: [other],
+    waiting_on: ['agent'], wait_counts: { questions: 0, to_accept: 0 } };
+  f.outline.paintConversation(row);
+  assert.deepEqual(f.outline.conversationTarget(row), { kind: 'topic', id: 'home' });
+  for (const link of [row.balloon, row.name]) {
+    assert.equal(link.href, '?topic=home');
+    f.click(link);
+    assert.deepEqual(f.moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w2']);
+  }
+});
+
+test('1291 Conversation gives unread priority and resolves personal waits on arrival', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  f.click(row.disclosure); await f.flush();
+  const mine = (message_id, since_ms) => ({ actor_id: 'reader', message_id, since_ms });
+  const topic = row.rail.pages.conversation = { id: 'home', kind: 'conversation', unread: 1,
+    asks: [{ actor_id: 'agent', message_id: 'other' }, { ...mine('held', 1), withheld: true },
+      { ...mine('checked', 2), checking: true }, mine('later', 4), mine('first', 3)] };
+  const target = () => f.outline.conversationTarget(row);
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'unread' });
+  topic.unread = 0;
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'waiting' });
+  f.outline.paintConversation(row);
+  for (const link of [row.name, row.balloon]) assert.equal(link.href, '?topic=home&at=waiting');
+  topic.asks = topic.asks.slice(0, 1);
+  topic.wait_counts = { questions: 0, to_accept: 1 };
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'waiting' });
 });
 
 test('46 an outcome badge follows the first unread topic in the loaded rail order', async t => {
@@ -501,15 +610,9 @@ test('46 an outcome badge follows the first unread topic in the loaded rail orde
   assert.deepEqual(outcome.parts.host.children.map(link => link.dataset.topicId), ['read', 'unread-b', 'unread-a']);
   f.click(outcome.disclosure); await f.flush();
   const beforeReads = f.reads.length, beforeWrites = f.storage.writes.length;
-  const badge = outcome.title.querySelector('.unread-count');
+  const badge = outcome.unreadMark.querySelector('.unread-count');
   f.click(badge);
-  f.click(outcome.name, { detail: 0 });
-  f.click(outcome.title);
-  assert.deepEqual(f.moves, [
-    [{ kind: 'topic', id: 'unread-b', at: 'unread' }, 'Unread B'],
-    [{ kind: 'topic', id: 'unread-b', at: 'unread' }, 'Unread B'],
-    [{ kind: 'workspace', id: 'w2' }, 'Outcome w2'],
-  ]);
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'unread-b', at: 'unread' }, 'Unread B']]);
   assert.equal(f.reads.length, beforeReads);
   assert.equal(f.storage.writes.length, beforeWrites);
 });
@@ -528,9 +631,8 @@ test('83 a cold outcome badge waits for topics and opens the first unread in rai
   book.learn(scopeOf('w2'), { ids: ['read', 'unread-b', 'unread-a'], revision: 1 });
   assert.equal(outcome.rail, null);
   const beforeWrites = f.storage.writes.length;
-  const badge = outcome.title.querySelector('.unread-count');
+  const badge = outcome.unreadMark.querySelector('.unread-count');
   f.click(badge);
-  f.click(outcome.name, { detail: 0 });
   assert.deepEqual(f.moves, [], 'the home does not open while the first read is pending');
   releaseTopics();
   await outcome.rail.loading;
@@ -546,7 +648,7 @@ test('83 a cold phone outcome badge opens its home after a confirmed empty rail'
     beforeTopics: ({workspace_id}) => workspace_id === 'w2' ? response : undefined,
   }), outcome = f.outcome('w2');
   const beforeWrites = f.storage.writes.length;
-  const press = f.click(outcome.title.querySelector('.unread-count'));
+  const press = f.click(outcome.unreadMark.querySelector('.unread-count'));
   assert.equal(press.stopped, true, 'keep the phone drawer open while topics are pending');
   assert.deepEqual(f.moves, []);
   releaseTopics();
@@ -567,7 +669,7 @@ for (const hasUnread of [true, false]) {
       if (args.workspace_id === 'w2' && args.cursor) return nextPage;
     } });
     const outcome = f.outcome('w2');
-    f.click(outcome.title.querySelector('.unread-count'));
+    f.click(outcome.unreadMark.querySelector('.unread-count'));
     await outcome.rail.loading;
     assert.deepEqual(f.moves, [], 'a full read page with a continuation cannot establish emptiness');
     assert.ok(outcome.rail.loading, 'the next page is being read');
@@ -584,7 +686,7 @@ test('83 a failed cold read leaves the current page and allows retry from the ba
   const f = await fixture(t, { topicRows: { w2: [] }, beforeTopics({workspace_id}) {
     if (workspace_id === 'w2' && fail) throw Error('Topics unavailable');
   } });
-  const outcome = f.outcome('w2'), badge = outcome.title.querySelector('.unread-count');
+  const outcome = f.outcome('w2'), badge = outcome.unreadMark.querySelector('.unread-count');
   f.click(badge);
   await outcome.rail.loading;
   assert.deepEqual(f.moves, []);
@@ -601,8 +703,8 @@ test('83 a new navigation while a cold badge awaits its read wins', async t => {
     beforeTopics: ({workspace_id}) => workspace_id === 'w2' ? response : undefined,
   });
   const outcome = f.outcome('w2');
-  f.click(outcome.title.querySelector('.unread-count'));
-  f.click(f.outcome('w3').title);
+  f.click(outcome.unreadMark.querySelector('.unread-count'));
+  f.click(f.outcome('w3').balloon);
   releaseTopics();
   await outcome.rail.loading;
   assert.deepEqual(f.moves, [[{ kind: 'workspace', id: 'w3' }, 'Outcome w3']]);
@@ -620,7 +722,7 @@ test('83 local navigation supersedes a cold badge even without a shell departure
     },
   });
   const outcome = f.outcome('w2');
-  f.click(outcome.title.querySelector('.unread-count'));
+  f.click(outcome.unreadMark.querySelector('.unread-count'));
   landingSerial++;
   releaseTopics();
   await outcome.rail.loading;
@@ -636,17 +738,17 @@ test('902 a refused topic read keeps the disclosed outcome and exposes the exist
 });
 
 
-test('944 desktop name navigation, topic arrival and reconstruction preserve manual disclosure without writing it', async t => {
+test('944 desktop balloon navigation, topic arrival and reconstruction preserve manual disclosure', async t => {
   const storage = memory(), f = await fixture(t, { storage });
   assert.deepEqual(['w1','w2','w3'].map(id=>f.outcome(id).topics.hidden), [true,true,true], 'desktop outcomes without a choice start folded');
   assert.equal(storage.writes.length, 0, 'initial arrival writes no disclosure');
   f.click(f.outcome('w2').disclosure); await f.flush();
   const before = storage.writes.length;
-  f.click(f.outcome('w3').name); await f.arrive('w3');
+  f.click(f.outcome('w3').balloon); await f.arrive('w3');
   assert.deepEqual(f.moves.at(-1)[0], {kind:'workspace',id:'w3'});
   assert.deepEqual(['w1','w2','w3'].map(id=>f.outcome(id).topics.hidden), [true,false,true]);
   await f.arrive('w3','topic');
-  assert.equal(storage.writes.length, before, 'name/home/topic arrival never writes an open mark');
+  assert.equal(storage.writes.length, before, 'balloon and topic arrival never write an open mark');
   const restored = await fixture(t, {storage,here:'w3'});
   assert.deepEqual(['w1','w2','w3'].map(id=>restored.outcome(id).topics.hidden), [true,false,true]);
   restored.click(restored.outcome('w2').disclosure); await restored.flush();

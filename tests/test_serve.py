@@ -94,7 +94,8 @@ class InstanceLauncherTests(unittest.TestCase):
     def test_cli_forwards_tailnet_origin_and_reports_both_addresses(self):
         origin = 'https://fixture.example.ts.net:5192'
         people = Mock(origin=origin, server_port=5193)
-        server = Mock(origin='http://127.0.0.1:5192', people_listener=people,
+        outside = Mock(server_port=5295)
+        server = Mock(origin='http://127.0.0.1:5192', people_listener=people, outside_listener=outside,
                       instance_id='launcher-test', actor='test-human')
         output = io.StringIO()
 
@@ -106,10 +107,10 @@ class InstanceLauncherTests(unittest.TestCase):
                 patch('aim_next.serve.serve_pair', side_effect=pair), patch('aim_next.serve.signal.signal'), patch('sys.stdout', output):
             self.assertEqual(main(['--profile', str(self.profile_path), '--port', '5192',
                                    '--people-port', '5193', '--tailnet-origin', origin]), 0)
-        launch.assert_called_once_with(str(self.profile_path), 5192, tailnet_origin=origin, people_port=5193)
+        launch.assert_called_once_with(str(self.profile_path), 5192, tailnet_origin=origin, people_port=5193, agents_port=5295)
         self.assertEqual(json.loads(output.getvalue()), {
             'status': 'ready', 'url': 'http://127.0.0.1:5192', 'tailnet_url': origin,
-            'instance_id': 'launcher-test', 'actor': 'test-human', 'people_port': 5193})
+            'instance_id': 'launcher-test', 'actor': 'test-human', 'people_port': 5193, 'agents_port': 5295})
         server.server_close.assert_called_once()
 
     def test_stale_authority_profile_refuses_before_creating_a_listener(self):

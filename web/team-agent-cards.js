@@ -5,7 +5,9 @@ import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
 import { ROLE_LABELS, roleChips } from './role-chips.mjs';
-import { timeNode } from './times.mjs';
+import { timeNode, shownTime } from './times.mjs';
+import { cardDisclosure } from './team-agent-disclosure.js';
+import { glyph } from './glyphs.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
@@ -63,8 +65,14 @@ function initials(name) {
 function topicLink(doc, { topic_id, title }, className, at = null) {
   const link = element(doc, 'a', className, title);
   link.href = routeHref(topicTarget(topic_id, null, at));
-  link.title = title;
   return link;
+}
+
+function topicsSummary(value, count = value?.topics?.length) {
+  const newest = value?.topics?.[0];
+  if (!newest) return value ? 'No recent topics' : 'Reading topics…';
+  const time = newest.post?.sent_ms;
+  return `${count} · newest ${newest.title}${Number.isFinite(time) ? ', ' + shownTime(time) : ''}`;
 }
 
 function topicRow(doc, item, viewer, openPost = false) {
@@ -72,7 +80,6 @@ function topicRow(doc, item, viewer, openPost = false) {
   const link = topicLink(doc, item, 'agent-card-topic-link', openPost ? null : 'latest');
   if (openPost && item.post?.id) link.href = routeHref(topicTarget(item.topic_id, item.post.id));
   const words = element(doc, 'span', 'agent-card-topic-title', item.title);
-  words.title = item.title;
   link.replaceChildren(words);
   paintWork(link, item, viewer);
   const { post } = item;
@@ -81,7 +88,6 @@ function topicRow(doc, item, viewer, openPost = false) {
     if (post.opening) {
       const words = post.opening.replace(/\b([0-9a-f]{8})[0-9a-f]{32}\b/gi, '$1');
       const opening = element(doc, 'span', 'agent-card-opening', words);
-      opening.title = post.opening;
       preview.append(opening);
     }
     if (Number.isFinite(post.sent_ms)) preview.append(timeNode(post.sent_ms, doc));
@@ -251,10 +257,18 @@ export class TeamCardViews {
         return openAgent ? openAgent(row, { opener: event.currentTarget }) : page.menu(row);
       }, 'pill-name'));
       const waiting = page.waitSummary?.(row.actor_id);
-      header.append(title);
+      header.append(title, status);
       if (!page.topicAgents?.topicId && waiting?.count && waiting.first?.root_id)
         header.append(page.button(row, 'for-you', mixedWaitWords(waiting.wait_counts) || `${waiting.count} for you`,
           event => openAgent?.(row, { waiting: waiting.first.root_id, opener: event.currentTarget }), 'agent-card-for-you'));
+      if (this.messages?.options.ask && row.actor_id !== this.reader && row.enabled !== false &&
+          !Object.hasOwn(seatStates, row.seat_state)) {
+        const ask = page.button(row, 'ask', 'Ask',
+          event => this.messages.options.ask(row.actor_id, event.currentTarget), 'agent-card-ask-chip');
+        ask.prepend(glyph('pencil', doc, 14));
+        ask.setAttribute('aria-label', `Ask ${name}`);
+        header.append(ask);
+      }
     } else header.append(avatar, identity, status);
     card.append(header);
     if (page.topicAgents?.topicId) {
@@ -328,10 +342,11 @@ export class TeamCardViews {
       card.append(where);
       if (entry.waitHost) card.append(entry.waitHost);
       card.append(section);
-      view = { card, row, where, topics, all, gallery };
+      const summary = gallery ? cardDisclosure(section, 'topics', 'Topics', heading) : null;
+      view = { card, row, where, topics, all, gallery, summary };
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
-      card.append(this.outputs.section(page, row, name, { compact: gallery }));
+      card.append(this.outputs.section(page, row, name, { compact: gallery, fold: gallery }));
     }
     const waiting = gallery ? element(doc, 'section', 'agent-card-queue')
       : element(doc, 'section', 'agent-card-waiting');
@@ -374,10 +389,18 @@ export class TeamCardViews {
     if (!actions.childElementCount) actions.append(element(doc, gallery ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
     waiting.append(actions);
     if (gallery) {
+      const summary = cardDisclosure(waiting, 'queue', 'Its queue', waiting.firstElementChild);
+      const { deliveries, asks, pieces } = row.holds ?? {};
+      const firstItem = pieces?.targets?.[0]?.item_number ?? pieces?.preview?.[0];
+      summary.textContent = [
+        deliveries?.count ? `${deliveries.count} ${deliveries.count === 1 ? 'message' : 'messages'}` : '',
+        asks?.count ? `${asks.count} ${asks.count === 1 ? 'ask' : 'asks'}` : '',
+        firstItem ? `item ${firstItem}` : '',
+      ].filter(Boolean).join(' · ') || 'Nothing waiting';
       (entry.waitHost ?? view.where).after(waiting);
       if (this.messages && !row.retired) view.where.after(this.messages.mount(page, row));
     } else card.append(waiting);
-    if (view) this.calendar.mount(card, row, { bars: gallery });
+    if (view) this.calendar.mount(card, row, { bars: gallery, activityAfter: gallery ? view.where : null });
     const teams = row.holds?.teams;
     if (gallery && teams?.preview?.length) {
       const extra = teams.count - teams.preview.length;
@@ -453,6 +476,7 @@ export class TeamCardViews {
       }
       if (hadFocus) (view.locationLink ?? all).focus({ preventScroll: true });
     }
+    if (view.summary) view.summary.textContent = topicsSummary(value, this.topicCounts.get(row.actor_id));
     topics.setAttribute('aria-busy', value ? 'false' : 'true');
     all.disabled = !value;
     let rows;
@@ -660,24 +684,23 @@ export class TeamCardViews {
       const row = element(doc, 'li', 'agent-card-topic agent-setup-topic');
       row.dataset.topicId = item.topic_id;
       const link = topicLink(doc, item, 'agent-card-topic-link');
-      link.title = item.title;
       link.setAttribute('aria-label', item.title);
-      link.replaceChildren(element(doc, 'span', 'agent-card-topic-title', item.title));
+      const title = element(doc, 'span', 'agent-card-topic-title', item.title);
+      link.replaceChildren(title);
       if (item.title_truncated) {
         let reading = false;
         const readTitle = async () => {
-          if (reading || link.title !== item.title || !current()) return;
+          if (reading || title.textContent !== item.title || !current()) return;
           reading = true;
           try {
             const { topic } = await membership.read('reply_destination', { topic_id: item.topic_id });
             if (current() && link.isConnected && topic?.id === item.topic_id) {
-              link.title = topic.title;
+              title.textContent = topic.title;
               link.setAttribute('aria-label', topic.title);
             }
-          } catch { /* Keep the bounded title until the next hover or focus. */ }
+          } catch { /* Keep the bounded title until the next focus. */ }
           finally { reading = false; }
         };
-        link.addEventListener('pointerenter', readTitle);
         link.addEventListener('focus', readTitle);
       }
       if (Number.isFinite(item.activity_ms)) link.append(timeNode(item.activity_ms, doc));
@@ -743,8 +766,11 @@ export class TeamCardViews {
         if (!membership && Number.isInteger(result.topic_count)) {
           title.textContent = `Topics (${result.topic_count}) · ${name}`;
           this.topicCounts.set(actor, result.topic_count);
-          const cardButton = this.nodes.get(actor)?.all;
-          if (cardButton) cardButton.textContent = `All ${result.topic_count} ›`;
+          const card = this.nodes.get(actor);
+          if (card) {
+            card.all.textContent = `All ${result.topic_count} ›`;
+            if (card.summary) card.summary.textContent = topicsSummary(this.cache.get(actor)?.value, result.topic_count);
+          }
         }
         status.textContent = '';
         if (membership && cursor === null && !list.childElementCount) {
@@ -856,8 +882,9 @@ export class AgentCardWaits {
     const count = summary?.count ?? 0;
     const header = element(doc, 'div', 'agent-card-waits-head');
     const heading = element(doc, 'h3', 'agent-card-label agent-card-waits-title', count ? `For you · ${count}` : 'For you');
-    heading.title = waitWords(summary?.wait_counts);
     heading.tabIndex = -1;
+    const details = waitWords(summary?.wait_counts);
+    if (details) heading.setAttribute('aria-description', details);
     header.append(heading);
     const linkWords = total => total > 1 ? `All ${total} ›` : 'Agent view ›';
     const link = first ? element(doc, 'button', 'agent-card-wait-link agent-card-all', linkWords(count)) : null;
@@ -876,10 +903,9 @@ export class AgentCardWaits {
       const projected = (settled || toAccept) && counts?.questions > 0
         ? { questions: counts.questions - 1, to_accept: counts.to_accept + Number(toAccept) }
         : counts;
-      const detail = waitWords(projected);
+      heading.setAttribute('aria-description', waitWords(projected));
       const label = remaining ? `For you · ${remaining}` : 'For you';
       if (heading.textContent !== label) heading.textContent = label;
-      if (heading.title !== detail) heading.title = detail;
       const words = linkWords(remaining);
       if (link && link.textContent !== words) link.textContent = words;
     });

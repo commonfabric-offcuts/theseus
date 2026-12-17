@@ -65,6 +65,16 @@ test('Wiki links and unread-answer landings keep separate addresses', () => {
   assert.deepEqual(parseRoute(address(routeHref(wiki))), wiki);
 });
 
+test('A Wiki section link preserves a long section label and confirms the containing page', async () => {
+  const address = href => new URL(href, 'https://wiki.invalid/');
+  const label = 'Harbor works '.repeat(24).trim() + ' · Repairs & records';
+  const page = topicWikiTarget('t-harbor', 'wiki-harbor', 'kp-pier');
+  const section = { ...page, wikiSection: label };
+  assert.deepEqual(parseRoute(address(routeHref(section))), section);
+  assert.equal(await readWikiLink(section, async () => ({ link: routeHref(page), title: 'Pier' })), 'current');
+  assert.throws(() => parseRoute(address('?topic=t-harbor&wiki=wiki-harbor&section=Repairs')), /incomplete|ambiguous/);
+});
+
 test('Wiki link reads confirm the exact scope before using a title or retirement result', async () => {
   const home = topicWikiTarget('t-harbor', 'wiki-harbor');
   const page = topicWikiTarget('t-harbor', 'wiki-harbor', 'kp-pier');
@@ -500,7 +510,7 @@ test('a draft page is marked in a listing and a page not marked is not', async (
     const marked = new Node(), plain = new Node();
     paintChanged(marked, { revision: 2, read_revision: 2, draft: true });
     paintChanged(plain, { revision: 2, read_revision: 2, draft: false });
-    assert.deepEqual(marked.children.map(n => [n.className, n.textContent, n.title]), [['draft-mark', 'draft', DRAFT_TIP]]);
+    assert.deepEqual(marked.children.map(n => [n.className, n.textContent, n.title]), [['draft-mark', 'draft', undefined]]);
     assert.match(DRAFT_TIP, /agents do not read this page until the mark is cleared/);
     assert.deepEqual(plain.children, []);
   } finally { globalThis.document = previous; }

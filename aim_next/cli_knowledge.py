@@ -8,6 +8,7 @@ from shlex import quote
 
 from .contract import StoreError, _json
 from .wiki_authoring import GUIDE, iso_day, shown_day
+from .wiki_quality import FINDINGS, page_quality_counts
 
 
 def register(verb):
@@ -84,7 +85,9 @@ def register(verb):
 
     wiki = verb("wiki").add_subparsers(dest="wiki_action", required=True)
     wiki.add_parser("show").add_argument("wiki_id")
-    wiki.add_parser("check", help="Check the Research Home opening answer").add_argument("wiki_id")
+    check = wiki.add_parser("check", help="Check Wiki page quality or the first Research opening answer")
+    check.add_argument("wiki_id", metavar="PAGE|WIKI")
+    check.add_argument("--wiki", dest="check_wiki_id", metavar="WIKI")
     wiki.add_parser("guide")
     create = wiki.add_parser("create")
     create.add_argument("topic_id")
@@ -151,7 +154,9 @@ def register(verb):
     view = pages.add_parser("view")
     view.add_argument("page_id")
     view.add_argument("--section", required=True)
-    view.add_argument("--kind", choices=("timeline", "table", "checklist"))
+    view.add_argument("--kind", choices=("timeline", "table", "checklist", "chart"))
+    view.add_argument("--field", dest="chart_field")
+    view.add_argument("--expected-unit")
     view.add_argument("--expected", type=int, default=0)
     view.add_argument("--rows", choices=("pages", "records"))
     view.add_argument("--column", action="append", dest="columns")
@@ -233,6 +238,10 @@ class KnowledgeVerbs:
                 self.out.plain(wiki["keeps"])
             return
         if self.options.wiki_action == "check":
+            if options.wiki_id.startswith("kp-"):
+                return self._check_wiki_page(options.wiki_id, options.check_wiki_id)
+            if options.check_wiki_id is not None:
+                self.refuse("INVALID_ARGUMENT", "Use --wiki when checking a page")
             return self._check_wiki(target)
         if self.options.wiki_action == "tell":
             args = {"finish_setup": True} if self.options.finish_setup else {}
@@ -261,6 +270,56 @@ class KnowledgeVerbs:
             self.out.plain(f"Opening answer {opening['fact_id']} · first line {length} characters · limit {limit}")
             if not opening["fits"]:
                 self.out.plain("Put the one-sentence answer on the first line, details below.")
+
+    def _check_wiki_page(self, page_id, wiki_id):
+        target = {"page_id": page_id}
+        if wiki_id is not None:
+            target["wiki_id"] = wiki_id
+        header = self.view("knowledge_page", dict(target, limit=1), emit=False)
+        page = header["page"]
+        wiki = (self.view("knowledge_wiki_contents", {"wiki_id": wiki_id, "limit": 1}, emit=False)["wiki"]
+                if wiki_id is not None else self._wiki_for_check(page))
+        if wiki is None:
+            self.refuse("INVALID_ARGUMENT", "Choose a page that belongs to a Wiki, or give --wiki WIKI for a linked page.")
+        target["wiki_id"] = wiki["id"]
+        facts = self.pages("knowledge_page", target, emit=False)
+        questions = (self._wiki_opening_questions(wiki["id"])
+                     if wiki["purpose"] == "learns" and wiki["home_page_id"] == page_id else None)
+        counts = page_quality_counts(facts, wiki, questions)
+        self.out.raw({"instance_id": header["instance_id"], "page_id": page_id,
+                      "wiki_id": wiki["id"], "counts": counts})
+        self.out.plain(f"{page['name']} · {page_id}")
+        for key, count in counts.items():
+            self.out.plain(f"{FINDINGS[key]} · {count}")
+
+    def _wiki_for_check(self, page):
+        matches = []
+        for wiki in self.pages("knowledge_wikis", {"topic_id": page["topic_id"]}, emit=False):
+            args = {"wiki_id": wiki["id"]}
+            while True:
+                contents = self.view("knowledge_wiki_contents", args, emit=False)
+                if any(item["id"] == page["id"] for item in contents["items"]):
+                    matches.append(contents["wiki"])
+                    break
+                if contents["next_cursor"] is None:
+                    break
+                args["cursor"] = contents["next_cursor"]
+        if len(matches) > 1:
+            self.refuse("INVALID_ARGUMENT", "This page belongs to several Wikis. Choose one with --wiki WIKI.")
+        return matches[0] if matches else None
+
+    def _wiki_opening_questions(self, wiki_id):
+        section = "open_questions"
+        args = {"wiki_id": wiki_id, "section": section}
+        while True:
+            research = self.view("knowledge_research", args, emit=False)
+            yield from research[section]
+            cursor = research["next_cursor"][section]
+            if cursor is None:
+                return
+            if cursor == args.get("cursor"):
+                self.refuse("VIEW_TOO_LARGE", "An opening question could not fit in a page of results.")
+            args["cursor"] = cursor
 
     def _wiki_more(self, cursor, section=None):
         if cursor is not None:
@@ -586,6 +645,8 @@ class KnowledgeVerbs:
         options = self.options
         target = {"page_id": options.page_id}
         read = dict(target, section=options.section, settings_only=True)
+        if options.kind != "chart" and (options.chart_field is not None or options.expected_unit is not None):
+            self.refuse("INVALID_ARGUMENT", "Use --field and --expected-unit with --kind chart")
         if options.kind is None:
             if any(getattr(options, key) is not None for key in ("rows", "columns")):
                 self.refuse("INVALID_ARGUMENT", "Use --kind when setting view options")
@@ -602,6 +663,10 @@ class KnowledgeVerbs:
             if any(getattr(options, key) is not None for key in ("wiki_id", "cursor", "limit")):
                 self.refuse("INVALID_ARGUMENT", "Use --wiki, --cursor and --limit when reading view rows")
             args = {"section": options.section, "kind": options.kind}
+            if options.kind == "chart":
+                if options.chart_field is None or options.expected_unit is None:
+                    self.refuse("INVALID_ARGUMENT", "Give --field and --expected-unit for a Chart")
+                args.update(filter={"field": options.chart_field}, expected_unit=options.expected_unit)
             if options.rows is not None or options.columns is not None:
                 if options.kind != "table":
                     self.refuse("INVALID_ARGUMENT", "Use --rows and --column with --kind table")
@@ -623,6 +688,9 @@ class KnowledgeVerbs:
             self.out.plain(f"{answer['section']} · No saved view · revision 0")
         else:
             self.out.plain(f"{answer['section']} · {setting['kind']} · revision {setting['view_revision']}")
+            if setting["kind"] == "chart":
+                unit = setting["expected_unit"] or "unitless"
+                self.out.plain(f"Field {setting['filter']['field']} · Unit {unit}")
         for fact in answer["items"]:
             self.out.plain(_json(fact))
         self._wiki_more(answer["next_cursor"])

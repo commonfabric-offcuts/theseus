@@ -3,7 +3,7 @@ import { notebookStore } from './notebook-writing.mjs';
 
 const notices = new WeakMap();
 
-const options = { duration: 6000, stack: 'wiki-undo-tray' };
+const options = { duration: 6000 };
 
 // Hold the latest discard for each sheet for the same six-second window as
 // the toast. The regular journal stays clear until the reader presses Undo.
@@ -44,6 +44,7 @@ export function offerWikiDraftUndo(doc, binding, draft, reopen, navigation, word
     } catch {
       if (draft !== snapshot) return;
       status.textContent = 'Couldn’t restore the draft. Try Undo again.';
+      status.parentElement.dataset.tone = 'trouble';
       button.disabled = false;
       return;
     }
@@ -54,12 +55,13 @@ export function offerWikiDraftUndo(doc, binding, draft, reopen, navigation, word
     clear();
     if (newerDraft) {
       showDossierUndo(doc, 'Couldn’t restore the draft. This sheet already has a newer draft.',
-        null, undefined, undefined, options);
+        null, undefined, undefined, { ...options, tone: 'trouble' });
       return;
     }
     const reopened = await Promise.resolve(navigation).then(open).catch(() => false);
     if (!reopened) {
-      showDossierUndo(doc, 'Draft restored. Reopen the sheet to continue.', null, undefined, undefined, options);
+      showDossierUndo(doc, 'Draft restored. Reopen the sheet to continue.',
+        null, undefined, undefined, { ...options, tone: 'done' });
     }
   }, undefined, 'Undo', {
     ...options, expired: forget, afterNavigation: navigation, dismissOnUndo: false,

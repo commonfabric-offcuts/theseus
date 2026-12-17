@@ -65,7 +65,7 @@ test('859 a long Notebook title retains its tooltip, accessible full name and ad
  const refs=new OutcomeReferences({scope:'w',host:f.node(),list,more:f.node(),message:Object.assign(f.node(),{hidden:true}),viewPreference:{get:()=> 'cards',listen(){}},
  read:async()=>({items:[{id:'p',seq:1,title,revision:3,read_revision:1,owner_scope:{kind:'workspace',id:'w'},source_ref:{kind:'memory',id:'p',revision:3}}],next_cursor:null}),open(){},denied:()=>false});
  await refs.load();const row=list.children[0],label=row.querySelector('.notebook-document-title');
- assert.equal(label.title,title);assert.equal(label.textContent,title);assert.equal(row.getAttribute('aria-label'),title+', Cards, 2 new revisions');
+ assert.equal(label.getAttribute('title'),null);assert.equal(label.textContent,title);assert.equal(row.getAttribute('aria-label'),title+', Cards, 2 new revisions');
  assert.equal(label.parent.children[1].textContent,'2');
  const css=source('aim.css');assert.match(css,/\.notebook-document-title\{[^}]*-webkit-line-clamp:2/);
  assert.match(css,/\.notebook-document-title\{[^}]*min-width:0/);
@@ -83,7 +83,7 @@ test('859 outcome Team shares topic header markup and rules without outcome layo
 });
 test('859 outcome id is hidden only there and Topics pencil follows the heading',()=>{
  const css=source('aim.css'),app=source('app.mjs');assert.match(app,/\$\('workspace-name'\)\.hidden=true/);
- assert.match(app,/\$\('workspace-name'\)\.textContent = workspace.title/,'topic eyebrow remains');
+ assert.match(app,/const eyebrow = \$\('workspace-name'\);\s+eyebrow\.hidden = here\.conversation;\s+eyebrow\.textContent = workspace\?\.title \?\? here\.title/,'ordinary topics keep the outcome eyebrow');
  assert.match(css,/\.selection-page #topic-navigation>\.rail-heading\{[^}]*justify-content:flex-start/);
  assert.match(css,/\.selection-page #topic-navigation>\.rail-heading h2\{[^}]*flex:none/);
 });

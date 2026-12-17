@@ -140,17 +140,59 @@ test('opening Proposed preserves a discussion whose draft cannot be saved', asyn
   await WikiPageFrame.prototype.openProposed.call(frame);
 });
 
+test('refreshing a waiting phone page does not replace a newer Wiki choice', async () => {
+  const doc = miniDocument();
+  const sections = Promise.withResolvers();
+  const enteredRefresh = Promise.withResolvers();
+  const refreshedSections = Promise.withResolvers();
+  let serial = 0;
+  const frame = Object.assign(Object.create(WikiPageFrame.prototype), {
+    doc, pageBody: doc.byId('page'), contents: new Map(), wiki: { id: 'wiki-1' },
+    search: { cancelOpen() {} },
+    active: () => true, closePage() {}, closePhoneContents() {}, paintContents() {},
+    loadContents: async () => {},
+    view: () => sections.promise,
+    beginWikiChoice() {
+      const choice = ++serial;
+      return () => choice === serial;
+    },
+  });
+  const earlier = frame.openPage('earlier', true);
+  frame.search.cancelOpen = () => assert.fail('Refreshing must keep a search that is opening another Wiki');
+  frame.closePhoneContents = () => assert.fail('Refreshing must keep Contents open if the reader reopened it');
+  const currentRefresh = frame.refresh(() => {
+    enteredRefresh.resolve();
+    return refreshedSections.promise;
+  });
+  await Promise.race([
+    enteredRefresh.promise,
+    currentRefresh.then(() => assert.fail('The current choice must retry its section read')),
+  ]);
+  assert.equal(serial, 1, 'a retry keeps the current choice');
+
+  const newer = frame.beginWikiChoice();
+  const staleRefresh = frame.refresh(() => assert.fail('A superseded page must not read its sections again'));
+
+  sections.resolve({});
+  refreshedSections.resolve({});
+  assert.equal(await earlier, false);
+  assert.equal(await currentRefresh, false);
+  assert.equal(await staleRefresh, false);
+  assert.equal(newer(), true);
+});
+
 test('a refresh keeps the selected discussion section beyond the loaded section page', async () => {
   const page = { id: 'page-1' };
   const frame = {
     page, pageId: page.id, wiki: { id: 'wiki-1' },
     pageAbort: new AbortController(), section: 'Later notes', sectionPages: 1,
     sections: ['About', 'Later notes'], sectionCursor: 'next',
-    active: () => true, loadContents: async () => {},
+    active: () => true, loadContents: async () => {}, refreshPage: WikiPageFrame.prototype.refreshPage,
     canPaintWikiList: () => assert.fail('An unchanged section list does not need to repaint'),
     paintTabs: () => assert.fail('An incomplete page did not remove the selected section'),
     paintDiscussionMarksAfterPress: () => {},
     footer: { read: async () => {} },
+    pagePhotos: { available: false, read: async () => {} },
     refreshOffer: async () => {},
     loadSection: async () => {},
   };
@@ -159,6 +201,35 @@ test('a refresh keeps the selected discussion section beyond the loaded section 
   }));
   assert.equal(frame.section, 'Later notes');
   assert.deepEqual(frame.sections, ['About', 'Later notes']);
+});
+
+test('a refresh keeps Photos selected if it became available while the page picture was updating', async () => {
+  const page = { id: 'page-1' };
+  const pictureRead = Promise.withResolvers();
+  const pictureReady = Promise.withResolvers();
+  const frame = {
+    page, pageId: page.id, wiki: { id: 'wiki-1' },
+    pageAbort: new AbortController(), section: 'About', sectionPages: 1, sections: ['About'],
+    active: () => true,
+    pagePhotos: { available: false, read: async () => {} },
+    pagePicture: { update: () => { pictureRead.resolve(); return pictureReady.promise; } },
+    paintDiscussionMarksAfterPress: () => {},
+    footer: { read: async () => {} },
+    refreshOffer: async () => {},
+    defaultSection: () => 'About',
+    closeFact: () => {},
+    loadSection: async () => {},
+  };
+  const refresh = WikiPageFrame.prototype.refreshPage.call(frame, async () => ({
+    page, items: [{ name: 'About' }], next_cursor: null,
+  }));
+  await pictureRead.promise;
+  frame.pagePhotos.available = true;
+  frame.section = 'Photos';
+  pictureReady.resolve();
+  await refresh;
+  assert.equal(frame.section, 'Photos');
+  assert.deepEqual(frame.sections, ['About']);
 });
 
 test('a discussion reports unread messages only when their cards intersect the visible document', async () => {

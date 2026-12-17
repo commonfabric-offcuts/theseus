@@ -92,7 +92,7 @@ try {
   const disclosure = outline.locator('.ol-outcome[data-workspace-id=w1] .ol-disclosure');
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
   await row(clipped).waitFor();
-  assert.match(await row(clipped).getAttribute('title'), /Also in more folders than the rail lists\./);
+  assert.equal(await row(clipped).getAttribute('title'), null);
   await row(clipped).and(page.getByRole('treeitem', { name: /Clipped topic Also in more folders than the rail lists/ })).waitFor();
   assert.equal(await row(clipped).locator('.topic-rail-title > .sr-only').textContent(), ' Also in more folders than the rail lists.');
   assert.equal(await row(unknown).count(), 0, 'a row missing placement facts is absent from the scoped root');
@@ -160,7 +160,7 @@ try {
   await row(beta, home).click({ modifiers: ['Shift'] });
   await right(row(alpha, home));
   await choice('Selected topics', 'Topic actions').click();
-  await menu('This topic').getByRole('menuitem', { name: 'Dim' }).waitFor();
+  await choice('Topic actions', 'Dim · 2').waitFor();
   await page.keyboard.press('Escape');
   await command('folder.create', () => page.keyboard.press(modifier + '+Shift+N'));
   await nameEntry.fill('Selection assembly');

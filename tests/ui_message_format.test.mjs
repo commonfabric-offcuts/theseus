@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LightTableRows, rowAnchor, tableRowAt } from '../web/light-table-rows.mjs';
 import * as format from '../web/message-format.mjs';
+import { feedCopyBounds } from '../web/feed-fence-copy.mjs';
 import { nameTopicsWith, openLinksWith, wordNodes } from '../web/links.mjs';
 import { routeHref } from '../web/topic-navigation.mjs';
 import { CardScroll } from '../web/card-scroll.mjs';
@@ -952,6 +953,60 @@ test('fence copy is opt-in, preserves payload and quote mapping, and excludes in
   assert.equal(byClass(render(BOX_TABLE, { copyFences: true }), 'fence-copy').length, 0);
 });
 
+test('a Copy button inside inline code leaves both backticks in the quoted range', () => {
+  const body = 'Before `exact words` after.';
+  const host = doc.createElement('article');
+  host.querySelectorAll = selector => byClass(host, selector.slice(1));
+  format.drawPassages(host, body, doc, { copyFences: true });
+  const code = byClass(host, 'md-code')[0], words = code.childNodes[0];
+  assert.equal(byClass(code, 'inline-code-copy').length, 1);
+  const start = format.sourcePosition(words, 0);
+  const end = format.sourcePosition(words, words.data.length, true);
+  assert.equal(body.slice(start, end), '`exact words`');
+});
+
+test('linked code has Copy outside its link and keeps one atomic source range', () => {
+  const href = 'https://example.test/task';
+  const label = '[Run `npm test` and `npm lint`](' + href + ')';
+  const body = 'Before ' + label + ' after.';
+  for (const editableCode of [false, true]) {
+    const host = render(body, { copyFences: true, editableCode });
+    const [link] = byTag(host, 'a'), codes = byClass(link, 'md-code');
+    assert.equal(link.href, href);
+    assert.deepEqual(texts(codes), ['npm test', 'npm lint']);
+    assert.ok(codes.every(code => code.classList.contains('inline-code-linked') && !code.handlers.click));
+    assert.equal(byTag(link, 'button').length, 0);
+    const buttons = byClass(host, 'inline-code-copy');
+    assert.equal(buttons.length, 2);
+    assert.ok(buttons.every(button => button.attributes['aria-label'] === 'Copy' &&
+      button.dataset.linkedCode === '' && button.parentNode === link.nextSibling));
+    for (const code of codes) {
+      const words = code.childNodes[0];
+      assert.equal(body.slice(format.sourcePosition(words, 1), format.sourcePosition(words, 2, true)), label);
+    }
+    assert.equal(format.sourcePosition(link.nextSibling, 0), body.indexOf(label) + label.length);
+  }
+});
+
+test('a linked Copy overlay fits inside the preview without covering its code when a side is free', () => {
+  const clip = { top: 30, bottom: 100, left: 0, right: 160 };
+  const button = { dataset: { linkedCode: '' } };
+  const style = { width: '20px', height: '20px', direction: 'ltr', overflowY: 'hidden' };
+  const edge = { getBoundingClientRect: () => clip };
+  let words = { top: 31, bottom: 47, left: 100, right: 135, width: 35, height: 16 };
+  const code = {
+    classList: { contains: name => name === 'md-code' },
+    ownerDocument: { defaultView: { getComputedStyle: () => style } },
+    closest: () => edge,
+    getClientRects: () => [words],
+  };
+  assert.deepEqual(feedCopyBounds(code, button), { left: 135, right: 155, top: 30, bottom: 50 });
+  words = { ...words, left: 125, right: 160 };
+  assert.deepEqual(feedCopyBounds(code, button), { left: 140, right: 160, top: 47, bottom: 67 });
+  words = { ...words, top: 60, bottom: 76 };
+  assert.deepEqual(feedCopyBounds(code, button), { left: 140, right: 160, top: 40, bottom: 60 });
+});
+
 test('only a terminated closing line proves a fence complete in an excerpt, including quoted fences', () => {
   for (const marker of ['```', '~~~~']) {
     for (const quote of ['', '> ']) {
@@ -1065,7 +1120,7 @@ test('struck words sit where they stood, spaced from the words beside them, and 
     for (const [k, del] of byClass(card, 'struck-words').entries()) {
       const at = [...cuts].sort((a, b) => b.at - a.at).reverse()[k].at;
       assert.equal(format.sourcePosition(del.childNodes[0], 1), at, 'the struck words are at their one place');
-      assert.equal(del.title, 'Words you read before the author changed them');
+      assert.equal(del.attributes['aria-description'], 'Words you read before the author changed them');
     }
     // The Reader's passages cover the same spans with or without the strike.
     const reader = passages(body, { struck: cuts }), before = passages(body);
@@ -1162,7 +1217,7 @@ for(const historical of [false,true])test(`1025 ${historical?'historical':'new'}
   const host=new Element('span'),options={replyBasis:{reason},agentReply:true};
   if(reader)format.drawPassages(host,body,doc,options);else format.formatWords(host,body,options);
   const marks=byClass(host,'reply-basis-mark');assert.equal(marks.length,1);
-  assert.equal(marks[0].attributes.role,'img');assert.equal(marks[0].attributes['aria-label'],'Reply without a quote: '+reason);assert.equal(marks[0].title,'Reply without a quote: '+reason);
+  assert.equal(marks[0].attributes.role,'img');assert.equal(marks[0].attributes['aria-label'],'Reply without a quote: '+reason);assert.equal(marks[0].title,'');
   assert.equal(byClass(host,'md-quote')[0].textContent,reason);assert.doesNotMatch(host.textContent,/Reply without a quote:/);assert.equal(format.drawnText(host),body);
   const text=walk(host).find(n=>n.nodeType===3&&n.data.includes('These are'));
   const start=format.sourcePosition(text,0),end=format.sourcePosition(text,'These are '.length,true);assert.equal(body.slice(start,end),'These are ');
@@ -1180,7 +1235,7 @@ test('1025 ordinary prose, Notebook examples and quoted replies retain their wor
 test('1025 historical fallback retains reason and full-source selection boundary without current basis metadata',()=>{
  const body='Reply without a quote:\n\n> Historical reason.\n\nOwn words.';
  for(const reader of [false,true]){const host=new Element('span');if(reader)format.drawPassages(host,body,doc,{replyBasis:null,agentReply:true});else format.formatWords(host,body,{replyBasis:null,agentReply:true});
- const marker=byClass(host,'reply-basis-mark')[0];assert.ok(marker);assert.equal(marker.title,'Reply without a quote: Historical reason.');assert.equal(format.sourcePosition(host,0),0);assert.equal(format.sourcePosition(marker,0),0);assert.equal(format.drawnText(host),body);}
+ const marker=byClass(host,'reply-basis-mark')[0];assert.ok(marker);assert.equal(marker.attributes['aria-label'],'Reply without a quote: Historical reason.');assert.equal(format.sourcePosition(host,0),0);assert.equal(format.sourcePosition(marker,0),0);assert.equal(format.drawnText(host),body);}
 });
 
 test('1025 reading on, showing full and preference redraw retain the source reason and exact raw words', async()=>{
@@ -1190,7 +1245,7 @@ test('1025 reading on, showing full and preference redraw retain the source reas
   Object.assign(card,{scrollTop:0,scrollHeight:300,clientHeight:150,getBoundingClientRect:()=>({top:0,height:150}),querySelector:selector=>({':scope > .message-preview':preview,':scope > .message-preview-cue':cue})[selector]??null});preview.getBoundingClientRect=()=>({top:10,height:100});
   const scroll=new CardScroll({read:async()=>({source_ref:{kind:'message',id:'m'},body,revision:2,reply_basis:basis})});
   assert.equal(await scroll[mode](card,{id:'m',preview:true,body:'Cut excerpt',author_kind:'agent',reply_to:'parent',reply_basis:{reason:'Stale excerpt reason.'}}),true);
-  assert.equal(byClass(preview,'reply-basis-mark')[0].title,'Reply without a quote: Exact source reason.');assert.equal(format.drawnText(preview),body);
+  assert.equal(byClass(preview,'reply-basis-mark')[0].attributes['aria-label'],'Reply without a quote: Exact source reason.');assert.equal(format.drawnText(preview),body);
   format.redrawMessageWords(preview,[]);assert.equal(byClass(preview,'reply-basis-mark').length,1);assert.doesNotMatch(preview.textContent,/Reply without a quote:/);assert.equal(format.drawnText(preview),body);
   scroll.forget('m');assert.equal(scroll.bases.has('m'),false);
  }

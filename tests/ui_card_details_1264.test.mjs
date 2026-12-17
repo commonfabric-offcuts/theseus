@@ -240,7 +240,7 @@ function appMenuOwner(f,env) {
  return (...args)=>new Function(...Object.keys(ports),code+';return messageContextMenu;')(...Object.values(ports))(...args);
 }
 test('1264 actual app right-click menu keeps current target and refuses retired/access-changed choices',t=>{
- const f=titleFixture(t),opened=[],row=f.row(),star=row.querySelector('.stack-star'),open=appMenuOwner(f,{messageMenuItems:item=>[{key:'act',label:item.body}],openMessageMenu:menu=>opened.push(menu)});
+ const f=titleFixture(t),opened=[],row=f.row(),star=row.querySelector('.stack-star'),open=appMenuOwner(f,{openTopicDossierMenu:(item,anchor)=>opened.push({items:[{key:'act',label:item.body}],anchor})});
  const current={...f.messages.get('root'),body:'Changed source'};f.messages.set('root',current);f.draw();open(event(star,{clientX:12,clientY:20}));assert.equal(opened.length,1);assert.equal(opened[0].items[0].label,current.body);assert.equal(opened[0].anchor,cardIn(f.entry('root')));
  const code=slice('function runDossierMenuChoice(', 'function openDossierMenuRoute('),env={retired:false,topicUnavailable:false,views:{messages:f.messages},topic:{id:current.topic_id},messageMenuItems:()=>choices};let acted=0,choices=[{key:'act',label:'Act',act:()=>acted++}];
  const choose=()=>new Function(...Object.keys(env),code+';return runDossierMenuChoice;')(...Object.values(env))('root','act','Act',star);

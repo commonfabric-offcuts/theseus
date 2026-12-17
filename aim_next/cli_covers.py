@@ -31,6 +31,12 @@ def _at(ms):
 
 
 def register(verb):
+    trial = verb("cover-trial")
+    trial.add_argument("outcome")
+    trial.add_argument("agent")
+    trial.add_argument("state", nargs="?", choices=("on", "off"))
+    trial.add_argument("--operation")
+
     birth = verb("birth")
     birth.add_argument("reply")
     birth.add_argument("--root")
@@ -143,6 +149,23 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
 
 
 class CoverVerbs:
+    def do_cover_trial(self):
+        options = self.options
+        target = {"workspace_id": options.outcome, "actor_id": options.agent}
+        if options.state is None:
+            current = self.view("cover_trial", target)
+        else:
+            self.command("cover_trial.set", target, {"enabled": options.state == "on"},
+                         operation=self.operation_of())
+            current = self.read_back("cover_trial", target, {
+                "what": "the agent's cover trial setting was recorded", "kind": "cover_trial.set",
+                "it": "the setting"}, "use `cover-trial OUTCOME AGENT`")
+        enabled = "on" if current["enabled"] else "off"
+        counts = current["counts"]
+        self.out.plain(f"Cover check for {current['actor_id']} is {enabled}.")
+        self.out.plain(f"{counts['stopped']} stopped, {counts['updated']} updated, "
+                       f"{counts['ok']} confirmed, {counts['given_up']} still without a checked reply.")
+
     def post_cover_hint(self, message_id, body, sending_at):
         if self.out.as_json:
             return

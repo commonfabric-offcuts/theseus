@@ -50,7 +50,7 @@ try {
   const checkDiscussion = async () => {
     await press(modes.getByRole('button', { name: 'Fields', exact: true }));
     const field = frame.locator(`.wiki-field-row[data-fact-row="${ids.single}"]`);
-    await field.getByRole('button', { name: /^Discuss / }).and(field.locator('[title="1 message"]')).waitFor();
+    await field.getByRole('button', { name: /^Discuss / }).filter({ hasText: '1' }).waitFor();
     await field.getByRole('button', { name: /^Answered · The east gate is open/ }).waitFor();
     await press(modes.getByRole('button', { name: 'Read', exact: true }));
     await answer.waitFor();

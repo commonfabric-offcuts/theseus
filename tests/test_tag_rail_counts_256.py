@@ -89,7 +89,7 @@ class TagRailCountsCase(ReaderCase):
         self.committed(self.command("workspace.link_batch_undo", target={"workspace_id": "w1", "operation_id": "remove-link"}))
         self.parity(expected=3)
 
-    def test_conversation_counts_only_archived_dossiers_and_outcome_links(self):
+    def test_conversation_counts_open_and_archived_dossiers_and_outcome_links(self):
         topic = self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
         opened = self.post("Conversation item", topic=topic)
         archived = self.post("Archived Conversation item", topic=topic)
@@ -97,14 +97,14 @@ class TagRailCountsCase(ReaderCase):
             self.tag({"message_id": root})
         self.tag({"message_id": opened}, "Conversation only")
         self.aside(archived)
-        self.parity(topic, expected=1)
-        self.parity(topic, name="Conversation only", expected=0)
+        self.parity(topic, expected=2)
+        self.parity(topic, name="Conversation only", expected=1)
         topic_panel = self.store.view("owner", "dossier_topic_tags", {"topic_id": topic})
-        self.assertEqual(topic_panel["total"], 1)
+        self.assertEqual(topic_panel["total"], 2)
         link = self.committed(self.command("workspace.link_set", {"url": "https://example.test/", "title": "Saved", "removed": False},
                               {"workspace_id": "w1"}, {"link_revision": 0}))["link"]["seq"]
         self.tag({"link_seq": link, "workspace_id": "w1"})
-        self.parity(topic, expected=2)
+        self.parity(topic, expected=3)
         self.parity(expected=1)
         self.assertEqual(self.store.view("agent-b", "dossier_archive_by_tag", {"topic_id": topic, "name": "Keep"})["error"]["code"],
                          "FORBIDDEN")
@@ -112,7 +112,7 @@ class TagRailCountsCase(ReaderCase):
         self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
                                     {"workspace_id": "w1"}, {"workspace_revision": workspace["version"]}))
         self.post("Another reader reopens the dossier", topic=topic, actor="other-reader", reply_to=archived)
-        self.parity(topic, expected=1)
+        self.parity(topic, expected=3)
 
     def test_first_panel_and_bar_count_files_past_the_first_page_and_off_panel_tags(self):
         media_ids = [f"file-{index}" for index in range(25)]

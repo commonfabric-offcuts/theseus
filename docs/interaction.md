@@ -16,7 +16,9 @@ selects1. The rail menu uses the same choice writer.
 
 Option-click and Option-Shift-click a folder to dim or undim its row.
 The folder keeps its open or folded state, and its children keep their own
-choices. Hover over a dimmed folder to show its usual ink and marks.
+choices. Hover over a dimmed folder to show its usual ink. A closed dimmed
+folder keeps its unread count visible. It brightens when something inside
+waits on you, then returns to its saved dim choice when the last wait clears.
 
 Each person's two saved Dim presets are available on their devices.
 Updated rails read `rail_dimming` with `version: 2`. Version 2 adds
@@ -31,6 +33,57 @@ An open tab can keep an unchanged saved choice while editing another row,
 even if that folder has since disappeared. Reads omit unavailable folders
 and Core refuses new or changed choices for them.
 
+## Following an outcome
+
+Each reader follows every outcome by default. Unfollowing is a personal
+choice, independent of Dim and team membership. The `unfollowed_outcomes`
+view takes `{}` and returns `instance_id`, `outcomes` (the sorted IDs of
+unfollowed outcomes the reader can still read) and `unfollow_revision`.
+The list starts empty at revision 0.
+
+Send `outcome.unfollow_set` with target `{workspace_id}`, args
+`{unfollowed: true}` to unfollow or `{unfollowed: false}` to follow,
+and `expected.unfollow_revision` from the view. The outcome must be
+readable. The result gives `workspace_id`, `unfollowed`, `unfollow_revision`
+and `changed`. A stale revision returns `REVISION_CONFLICT` with the
+current revision in `error.current_versions.unfollow_revision`. Read the
+list again before making a new choice.
+
+Only a changed choice advances the list revision and emits an actor-scoped
+`unfollowed_outcomes` change with the reader's ID and the new revision.
+Other devices for that reader can then refresh the view.
+
+The preference view also returns `stand_ins`, a map from readable unfollowed
+outcome IDs to chosen agent IDs, and `last_stand_in` (initially null). Use
+`unfollow_preview` with `{workspace_id}` to read `instance_id`, `workspace_id`,
+`unfollow_revision`, `stand_in`, `last_stand_in`, `coordinator_id`, `agents`
+(enabled team agents with `id` and `name`) and `waiting_count`. Missing choices
+are null. The last choice survives Follow.
+
+With `unfollowed: true`, pass an optional `stand_in` agent ID to choose or
+change who gets questions. Omitting it preserves the current choice. The
+preview and handover use the same open public Asks waiting on this reader.
+The write checks again in its transaction. A new choice delivers each Ask
+once, reusing a pending delivery when the agent already has one. With more
+than 500 waiting questions the command returns `TOO_MANY_QUESTIONS` and
+changes nothing. Following removes just that outcome’s choice.
+
+After normal dossier routing, a public message naming the reader also goes
+to the chosen agent, falling back to the coordinator. Either must be an
+enabled agent on the outcome team other than the author. Whispers stay
+private. The original addressees still decide when the question is answered.
+
+Unfollow suppresses global attention, For you and Signal for that outcome.
+An open Ask stays visible to the reader until a currently eligible agent
+has a delivery of that question. An acknowledged delivery counts, but a
+canceled group or a copy dropped by a dossier move does not. If a stand-in
+leaves before reading an Ask and the coordinator never received it, the
+reader sees it again. New messages still go to the eligible coordinator.
+Each unfollowed row in `workspaces` and `workspace_counts` includes
+`uncovered_waiting`, the count of actionable dossiers with such questions.
+The rail uses it only for the waiting total. Direct reads retain
+the usual marks and waits. Follow restores the global counts immediately.
+
 ## The topic page
 
 - **The light.** The message under the pointer lights, as a passage lights in
@@ -40,8 +93,8 @@ and Core refuses new or changed choices for them.
   pipeline, as a sheet from the bottom on a phone), which a right-click on the
   message also opens. The bar is only as wide as its buttons (one taking more
   than half its card, as on a phone, sits flush with the card's end), and never
-  wider than the window less 8px each side. The ⋯ menu also offers Fold and
-  Show full message where available. The bar keeps clear of
+  wider than the window less 8px each side. The ⋯ menu offers Open in Reader
+  and Show full message where available. The bar keeps clear of
   the reply arrow beside the card's time (docs/topic-reading.md): where it
   would, it sits above that line, or below it at the window's top. ↑ and ↓
   move the light; Tab onto a message lights it, and Tab again goes through
@@ -226,8 +279,10 @@ and Core refuses new or changed choices for them.
   pill's action menu. Ask and Tell address the pencil sheet and update its
   saved recipient and intent while keeping the writing. An agent's menu
   can jump to its oldest waiting question, open its page or card, or show it
-  in Agents. The dashed visitor pill offers Add to topic to managers. A
-  manager can remove another participant and has six seconds to Undo. Escape
+  in Agents. Any signed-in reader of an ordinary topic can add a person or
+  agent. The dashed visitor pill offers to have that agent follow the topic.
+  The topic creator, outcome owner or coordinator can remove another
+  participant and has six seconds to Undo. Escape
   or an outside press dismisses the menu and returns focus to its pill.
 - **A Notebook page** opens in that sheet, over the feed, from wherever it is
   listed or linked as it stands; ✕, Escape (a second one while a card is
@@ -341,18 +396,14 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   open, and More; past an open outcome's last row comes the next outcome,
   since the outline lists no Notebook (its pages are the right rail's). Home
   and End go to the first and last; ↑ from the first outcome lands on the
-  heading's pencil. Return on a row showing its focus ring opens it in place: a topic, or an outcome's
-  home with its topics, without folding other outcomes; on a pencil it
-  opens its title line (docs/rails.md, "The outline"). A click or a tap on a
-  row opens it too, and leaves the keys on it with their ring, so ↑ ↓ and →
-  go on from there. On a phone, a tap on a collapsed outcome first opens its
-  topics in the rail, leaving the drawer and the current page as they were;
-  a tap on an open outcome goes to its home (item 654). A topic tap
-  still opens that topic. Laptop name clicks navigate; the separate chevron
-  opens or folds topics in place. ⌘→ opens the focused
+  heading's pencil. Return opens a topic, opens an outcome's Conversation
+  from its balloon, or opens a pencil's title line. Return on an outcome
+  name opens its page and unfolds its topics, as does a click or tap. On
+  that page, the same action folds or unfolds the topics in place. The phone
+  drawer closes when navigating and stays open for a fold. ⌘→ opens the focused
   outcome (or a focused topic's outcome) and ⌘← folds it, with the keys on its
-  row; → opens a folded outcome and shows its topics, the next → lands on its
-  pencil, and the next goes on into the messages; on Done (N) or Archived (N)
+  row. → opens a folded outcome and shows its topics. The next → lands on its
+  balloon, then its topic and folder pencils. On Done (N) or Archived (N)
   → opens the group or goes to its first row; ← goes to the row it is under or
   folds an open one. ⇧⌘→ opens every outcome and ⇧⌘← folds every
   one, including outcomes loaded later, from anywhere in the outline. An
@@ -503,8 +554,9 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   on its feed title to select that row and the next.
 - **Swipe a dossier.** On a laptop, swipe right with two fingers on its title
   in the feed, at least 80 pixels across. On a phone, swipe the title at least
-  80 pixels to the right and lift. A starred dossier closes into the Dock.
-  Other dossiers archive. Swiping right on a starred message also closes
+  80 pixels to the right and lift. The dossier closes into the Dock.
+  Hold ⌘ while swiping to archive it or ⇧⌘ to move it to Trash.
+  Swiping right on a starred message also closes
   its dossier. Swiping right on a closed Dock row flashes that row.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   ✕ Close is the last control in the dossier tools and on the message hover

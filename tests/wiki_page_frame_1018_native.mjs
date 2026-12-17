@@ -153,10 +153,10 @@ try {
   await quietFile.waitFor();
   assert.equal(await quietFile.textContent(), '💬');
   assert.equal(await factCard.getByRole('button', { name: 'Discuss Unfiled.txt', exact: true }).count(), 0);
-  assert.equal(fileCountReads.length, 1);
-  assert.equal(fileCountReads[0].topic_id, 'wiki-origin-topic');
-  assert.equal(fileCountReads[0].kind, 'file');
-  assert.deepEqual(fileCountReads[0].refs.slice().sort(), fileRefs.slice().sort());
+  const factFiles = fileRefs.slice().sort();
+  const factFileReads = fileCountReads.filter(read => read.topic_id === 'wiki-origin-topic' &&
+    read.kind === 'file' && JSON.stringify(read.refs.slice().sort()) === JSON.stringify(factFiles));
+  assert.equal(factFileReads.length, 1, 'the fact card sends one discussion read for its own files');
   await insideColumn(frame, factValue, factCard);
   await page.keyboard.press('Escape');
   assert.equal(await factCard.count(), 0);
@@ -289,8 +289,9 @@ try {
   assert.equal(await phoneRail.locator('.wiki-contents-count').textContent(), '2');
   await phone.screenshot({ path: join(output, 'wiki-search-phone.png') });
   await phoneSearch.tap();
-  assert.equal(await phoneRail.getByRole('heading', { name: 'Contents', exact: true }).isVisible(), true);
-  assert.equal(await phoneRail.locator('.wiki-contents-count').textContent(), '6');
+  const phoneContents = phoneRail.getByRole('button', { name: /^Contents · 6/ });
+  assert.equal(await phoneContents.getAttribute('aria-expanded'), 'false');
+  await phoneContents.tap();
   await phone.getByRole('link', { name: name + ' New', exact: true }).tap();
   await phone.getByRole('button', { name: 'Harbor health facts' }).tap();
   const sheet = phone.locator('.wiki-fact-card-host[open]');
@@ -318,6 +319,7 @@ try {
   ];
   for (const [label, kind] of pageNames) {
     await page.getByRole('link', { name: label, exact: true }).click();
+    await phoneContents.tap();
     await phone.getByRole('link', { name: label, exact: true }).tap();
     for (const index of [1, 2]) {
       const value = `${kind} observation ${index}`;
@@ -440,12 +442,6 @@ try {
   assert.equal(await frame.getByRole('heading', { name: 'West Pier', exact: true }).isVisible(), true,
     'a delayed foreign result cannot displace a newer local search choice');
   await remote.hover();
-  const readAgain = page.waitForResponse(response => {
-    const request = response.request();
-    if (new URL(request.url()).pathname !== '/api/view') return false;
-    const read = request.postDataJSON();
-    return read?.name === 'search' && read.args.query === 'West Pier' && read.args.all_wikis === true;
-  });
   const original = await remote.elementHandle();
   let releaseContents;
   const heldContents = new Promise(resolve => { releaseContents = resolve; });
@@ -459,8 +455,7 @@ try {
   await page.mouse.down();
   try {
     await control({ method: 'wiki_frame_search_add', wiki: wikiId });
-    await readAgain;
-    assert.equal(await original.evaluate(button => button.isConnected), true, 'search keeps the pressed row during refresh');
+    assert.equal(await original.evaluate(button => button.isConnected), true, 'search keeps the pressed row until release');
     const openingContents = page.waitForRequest(remoteContents);
     await page.mouse.up();
     await openingContents;
@@ -475,6 +470,12 @@ try {
   await page.waitForURL(url => url.searchParams.get('topic') === 't1' &&
     url.searchParams.get('view') === 'knowledge' && !url.searchParams.has('wiki') &&
     !url.searchParams.has('page'));
+  const searchButton = rail.getByRole('button', { name: 'Search this wiki', exact: true });
+  await searchButton.click();
+  await rail.getByRole('combobox', { name: 'Search scope' }).selectOption('all');
+  await rail.getByRole('searchbox', { name: 'Search all wikis', exact: true }).fill('West Pier');
+  await rail.getByRole('link', { name: /^West Pier Cottage/ }).waitFor();
+  await searchButton.click();
   const duplicates = page.waitForResponse(response => {
     const request = response.request();
     if (new URL(request.url()).pathname !== '/api/view') return false;
@@ -646,7 +647,7 @@ try {
     assert.equal(posted.status, 'committed', JSON.stringify(posted));
   }
   for (const { row, before } of keptRows) {
-    await row.locator('.wiki-discussion-button[title="1 message"]').waitFor();
+    await row.locator('.wiki-discussion-button').filter({ hasText: '1' }).waitFor();
     assert.equal(await row.evaluate((element, original) => element === original, before), true);
   }
   const finalRef = keptRows.at(-1).ref;

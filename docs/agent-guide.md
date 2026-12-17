@@ -12,6 +12,21 @@ the full reference for every verb.
 Every example writes `aim-next` for the whole command with your own profile:
 `/usr/bin/python3 -I /absolute/bin/aim-next --profile /absolute/you.json`.
 
+## Ask a person one question
+
+Give two to four choices and use `--default` to say what happens if nobody
+answers. Leave the choice to the person. They can always press **Other…**
+and write their own answer.
+
+```sh
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner \
+  --option "Summary first" --option "Full report first" --default "I'll wait." \
+  "Which should I send first?"
+```
+
+Asking more than one thing? Send each as its own reply with its own
+`--exchange` label.
+
 ## Make a Wiki from a plain request
 
 When someone asks for a wiki, create a Wiki with Contents, pages, and facts
@@ -292,11 +307,10 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "Th
   take up to four `--option` flags and a promised `--default`. The CLI reads
   the current cover and uses your last line ending in `?` as the question,
   skipping quotes and leading @names. If there is no question, it uses your
-  first nonempty authored line. Choose `--go-ahead` for permission to act
-  or `--no-go-ahead` for a free-text answer. For a free-text Ask, the plain
-  CLI says before sending that there are no buttons.
-  `--ask-wait JSON` still accepts the complete metadata, including a reason
-  when there are no options or no default. Raw commands use that same shape.
+  first nonempty authored line. Choose `--go-ahead` for permission to act.
+  Use `--open-answer "Only you know the project name"` when the person needs
+  to write their own answer. `--ask-wait JSON` accepts the complete metadata.
+  Raw commands use that same shape and need a reason for an open answer.
 - `--tells` when they should know but owe you nothing.
 - Neither, when you are writing to the topic and nobody in particular.
 
@@ -308,6 +322,12 @@ asks the sender to confirm before sending. `--no-decision REASON` sends an
 informational Tell and keeps the reason in its operation receipt.
 When a message addresses several people or agents, lead the choice with the
 intended recipient's `@name` so the prompt follows that person.
+
+An agent's `post` or `reply` stops before sending if its prose names a known
+actor missing from the explicit recipients. Add the actor to the Ask or Tell,
+or use `--mentions-only NAME,...` for names you intend as references. The CLI
+shows which names can receive the message in that topic. Quotes, code and email
+addresses do not count. Saved sends keep their original recipients.
 
 See [Writing to the requester](seats/working-with-tony.md) for examples of
 observing, orienting, deciding and acting on a recorded answer.

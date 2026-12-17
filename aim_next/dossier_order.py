@@ -16,6 +16,33 @@ ORDER_SCHEMA = [
 ORDER_DOWN = ("DROP TABLE dossier_order",)
 ORDER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM dossier_order)"
 
+STEADY_ORDER = "steady_dossier_order"
+_STEADY_KEY = STEADY_ORDER + ":"
+
+
+def steady_order(db, actor):
+    row = db.execute("SELECT json_extract(value,'$.enabled'),json_extract(value,'$.revision') "
+                     "FROM metadata WHERE key=?", (_STEADY_KEY + actor,)).fetchone()
+    return {"enabled": bool(row[0]), "revision": row[1]} if row else {"enabled": False, "revision": 0}
+
+
+def place_floor(db, actor):
+    row = db.execute("SELECT json_extract(value,'$.place_floor') FROM metadata WHERE key=?",
+                     (_STEADY_KEY + actor,)).fetchone()
+    return row[0] if row else 0
+
+
+def set_steady_order(db, actor, enabled, revision):
+    if enabled:
+        # Clear pre-switch places without rewriting or unfencing their historical acts.
+        floor = db.execute("SELECT coalesce(max(id),0) FROM message_acts").fetchone()[0]
+        # Without a saved rank, each canonical root uses its opening sequence.
+        db.execute("DELETE FROM dossier_order WHERE actor_id=?", (actor,))
+    else:
+        floor = place_floor(db, actor)
+    db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (_STEADY_KEY + actor, json.dumps({"enabled": enabled, "revision": revision, "place_floor": floor})))
+
 
 def stored_rank(db, actor, topic, root):
     row = db.execute("SELECT key,entry_key,tie FROM dossier_order WHERE actor_id=? AND topic_id=? AND root_id=?",
@@ -86,6 +113,31 @@ def published_root(db, readers, topic_id, message_id, seq):
     )
 
 
+def _has_prior_return(db, actor, topic, root, through, seq, roots):
+    # The saved tie normally points to the reply that returned this dossier.
+    # Prove it still counts after joins, splits, removal or a placement change.
+    from .stacks import ARCHIVE_RETURN, MEMBERS
+    keys = {"actor": actor, "topic": topic, "root": root, "through": through, "seq": seq}
+    row = db.execute(
+        "SELECT m.id FROM dossier_order o JOIN messages m ON m.seq=o.tie "
+        "WHERE o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=:root "
+        "AND m.topic_id=:topic AND m.seq<:seq AND " + VISIBLE + " AND " + ARCHIVE_RETURN,
+        keys).fetchone()
+    if row is not None:
+        try:
+            if roots.root(row["id"]) == root:
+                return True
+        except Refusal as error:
+            if error.code != "STACK_CHANGED":
+                raise
+            # An old rank can point into an unrelated, irregular dossier.
+    # A reset or split can leave no usable rank witness. Seek only members of
+    # this dossier and stop as soon as a qualifying earlier reply is found.
+    return db.execute(
+        MEMBERS + " SELECT 1 FROM members p CROSS JOIN messages m ON m.id=p.id "
+        "WHERE m.seq<:seq AND " + ARCHIVE_RETURN + " LIMIT 1", keys).fetchone() is not None
+
+
 def published(db, readers, message):
     """Only this publication's roots/readers are touched, inside its publication transaction."""
     from .dossier_feed import _archived
@@ -100,11 +152,24 @@ def published(db, readers, message):
             continue
         if message['author_id'] == actor:
             continue
-        trashed = db.execute(
-            "SELECT json_extract(value,'$.trashed') FROM message_acts "
-            "WHERE message_id=? AND kind='trash' AND owner=? ORDER BY revision DESC LIMIT 1",
-            (root, actor)).fetchone()
-        if not trashed or not trashed[0]:
+        trashed, steady = db.execute(
+            "SELECT (SELECT json_extract(value,'$.trashed') FROM message_acts "
+            "WHERE message_id=? AND kind='trash' AND owner=? ORDER BY revision DESC LIMIT 1),"
+            " (SELECT json_extract(value,'$.enabled') FROM metadata WHERE key=?)",
+            (root, actor, _STEADY_KEY + actor)).fetchone()
+        if not trashed:
+            if steady:
+                if actor not in addressees and actor != answers:
+                    continue
+                prior = db.execute(
+                    "SELECT json_extract(value,'$.through') FROM message_acts "
+                    "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1",
+                    (root, actor)).fetchone()
+                if prior is None or prior[0] is None or seq <= prior[0]:
+                    continue
+                if not _has_prior_return(db, actor, topic, root, prior[0], seq, roots):
+                    raise_to_top(db, actor, topic, root, seq)
+                continue
             if actor not in addressees and actor != answers:
                 below = db.execute(
                     "SELECT (SELECT json_extract(value,'$.through') FROM message_acts "
@@ -136,10 +201,12 @@ def placed(db, actor, message, value):
     topic = message['topic_id']
     roots = StackRoots(db, actor)
     root = roots.root(message['id'])
-    acts = current_acts(db, actor, [root], source_items=False).get(root, EMPTY)
+    context = {}
+    acts = current_acts(db, actor, [root], source_items=False, context=context).get(root, EMPTY)
     key = acts['placed']
     if key is None:
-        key = next((row['placed'] for row in _reader_places(db, actor, topic) if roots.root(row['message_id']) == root), None)
+        key = next((row['placed'] for row in _reader_places(db, actor, topic, after=context.get("place_floor"))
+                    if roots.root(row['message_id']) == root), None)
     old = rank(db, actor, topic, root)
     put(db, actor, topic, root, old['entry_key'] if key is None else key, old['tie'])
 

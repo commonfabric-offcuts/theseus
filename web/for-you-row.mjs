@@ -1,6 +1,7 @@
 import { linkNode } from './links.mjs';
 import { inlineLinkNodes, inlineNodes } from './message-format.mjs';
 import { timeNode } from './times.mjs';
+import { attachmentTitle } from './message-preview.mjs';
 
 export const waitExcerptCharacters = 280;
 
@@ -23,7 +24,6 @@ function pillLink(doc, label, link, mark) {
   pill.href = link.href;
   pill.target = '_blank';
   pill.rel = 'noopener noreferrer';
-  pill.title = link.href;
   pill.addEventListener('click', event => event.stopPropagation());
   return mark(pill);
 }
@@ -64,16 +64,15 @@ export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
     // The agent card wraps its words in one button.
     for (const link of words.querySelectorAll('a')) link.replaceWith(...link.childNodes);
   }
-  words.title = words.textContent;
   const meta = element(doc, 'span', 'agent-card-wait-meta');
   if (place) meta.append(place);
   else {
     const kind = wait.kind === 'preview' ? 'To accept' : wait.kind === 'message' ? 'Message' : 'Question';
     meta.append(element(doc, 'span', 'agent-card-wait-kind', kind));
   }
-  if (wait.dossier_title) meta.append(' · ', dossierLink ?? element(doc, 'span', 'agent-card-wait-dossier', wait.dossier_title));
+  const title = attachmentTitle(wait) || wait.dossier_title;
+  if (title) meta.append(' · ', dossierLink ?? element(doc, 'span', 'agent-card-wait-dossier', title));
   if (Number.isFinite(wait.sent_ms)) meta.append(' · ', timeNode(wait.sent_ms, doc));
-  meta.title = meta.textContent;
   if (place) row.append(meta, words);
   else {
     const button = element(doc, 'button', 'agent-card-wait-open');

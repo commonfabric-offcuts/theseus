@@ -6,9 +6,10 @@ from . import message_edit, reply_passages, whispers
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .removal import ACTIVE
+from .outside_agents import records_for as outside_records
 from .reply_intent import reply_intent
 from .stacks import _LATEST_STACK_JOIN, dossier_members
-from .topic_reading import ADDRESSED, SUBSCRIBED
+from .topic_reading import ADDRESSED, LISTENING
 
 
 DATA_KINDS = ("fact", "page", "file", "wiki")
@@ -188,7 +189,7 @@ WITH RECURSIVE
     groups(topic_id,group_id) AS (
         SELECT scope.id,g.id FROM topic_scope scope
         CROSS JOIN delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
-        WHERE g.topic_id=scope.id AND g.pending_count>0 AND """ + SUBSCRIBED.replace("?", ":actor") + """
+        WHERE g.topic_id=scope.id AND g.pending_count>0 AND """ + LISTENING.replace("?", ":actor") + """
         UNION ALL
         SELECT scope.id,g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
         CROSS JOIN topic_scope scope
@@ -283,7 +284,7 @@ _PENDING_TOPICS = """
     SELECT t.id FROM delivery_groups g INDEXED BY eligible_groups
     CROSS JOIN topics t ON t.id=g.topic_id
     WHERE EXISTS (SELECT 1 FROM workspace_scope)
-      AND g.recipient_id=:actor AND g.active=1 AND g.pending_count>0 AND g.kind='subscription'
+      AND g.pending_count>0 AND """ + LISTENING.replace("?", ":actor") + """
       AND t.workspace_id IN (SELECT id FROM workspace_scope)
     UNION
     SELECT t.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
@@ -378,7 +379,7 @@ _ANSWER_WORKSPACE = (
 _ANSWER_TOPICS = """
     SELECT t.id FROM delivery_groups g INDEXED BY eligible_groups
     CROSS JOIN topics t ON t.id=g.topic_id AND NOT t.archived
-    WHERE """ + SUBSCRIBED.replace("?", ":actor") + " AND g.pending_count>0" + _ANSWER_WORKSPACE + """
+    WHERE """ + LISTENING.replace("?", ":actor") + " AND g.pending_count>0" + _ANSWER_WORKSPACE + """
     UNION
     SELECT t.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1
     CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending'
@@ -426,6 +427,7 @@ _ANSWER_ROWS = """,
         CROSS JOIN topics t ON t.id=place.topic_id AND NOT t.archived
         CROSS JOIN workspaces w ON w.id=t.workspace_id
         WHERE place.label IS NOT NULL
+          AND t.workspace_id NOT IN (SELECT value FROM json_each(:quiet))
           AND (q.intent='ask' OR discussion_question(""" + message_edit.words("q", plain=True) + """))
           AND (w.owner_id=:actor OR t.creator_id=:actor OR EXISTS (
                     SELECT 1 FROM workspace_members member WHERE member.workspace_id=w.id AND member.actor_id=:actor)
@@ -478,8 +480,8 @@ def answer_dismissals(args):
 
 
 def discussion_answers(db, actor, *, workspace=None, excluded_workspace=None, topic=None,
-                       dismissed=None, before=None, window=False):
-    params = dict(actor=actor, held_after=_held_after(), workspace=workspace, excluded_workspace=excluded_workspace,
+                       dismissed=None, before=None, window=False, quiet=()):
+    params = dict(actor=actor, quiet=json.dumps(sorted(quiet)), held_after=_held_after(), workspace=workspace, excluded_workspace=excluded_workspace,
                   topic=topic, dismissed=json.dumps(dismissed or {}), before=before, limit=21)
     # Most readers have no pending discussion replies.
     if not db.execute("SELECT 1 FROM delivery_groups INDEXED BY eligible_groups"
@@ -489,15 +491,18 @@ def discussion_answers(db, actor, *, workspace=None, excluded_workspace=None, to
     if not window:
         return {"answer_count": db.execute(query + _ANSWER_COUNT, params).fetchone()[0]}
     rows = db.execute(query + _ANSWER_PAGE, params).fetchall()
+    rows_with_answers = rows if rows[0]["message_id"] is not None else []
+    outside_authors = outside_records(db, (row["author_id"] for row in rows_with_answers))
 
     def shape(row):
         item = {key: row[key] for key in ("message_id", "revision", "seq", "author_id", "topic_id",
                                           "workspace_id", "question_id", "kind", "ref", "label", "topic_title")}
         item["question"] = row["question"]
         item["excerpt"] = message_edit.mark(row["message_id"], row["revision"], row["excerpt"])
+        outside = outside_authors.get(row["author_id"])
+        if outside is not None:
+            item.update(outside=True, outside_owner=outside["owner_label"])
         return item
-
-    rows_with_answers = rows if rows[0]["message_id"] is not None else []
     page = _bounded_page({}, rows_with_answers, params["limit"] - 1, shape, "seq",
                          byte_limit=LIMITS["summary_utf8_bytes"] // 3)
     result = {"answer_count": rows[0]["answer_count"], "answers": page["items"], "next_answer_cursor": page["next_cursor"]}

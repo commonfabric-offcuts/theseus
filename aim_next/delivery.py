@@ -8,7 +8,7 @@ from collections import Counter
 
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_size, _prefix
 from .marks import MARKED
-from .topic_reading import ADDRESSED, SUBSCRIBED, sent_to_person, unjoined_grandparent, unread_delivery, unread_groups
+from .topic_reading import ADDRESSED, LISTENING, SUBSCRIBED, sent_to_person, unjoined_grandparent, unread_delivery, unread_groups
 from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
 from .removal import ACTIVE
 
@@ -333,11 +333,15 @@ class Delivery:
 
         A correction (reason `correction`, docs/message-edit.md) delivers the message again at a later revision,
         in the recipient's one correction group, which nothing counts as unread or addressed."""
-        direct = any(reason != "subscription" for reason in reasons)
-        kind = "retraction" if retraction_id is not None else "answer" if answer_id is not None else "request" if request_id is not None else "correction" if "correction" in reasons else "direct" if direct else "subscription"
-        key = (recipient, kind, "" if direct else topic_id, 0 if direct else reasons["subscription"])
-        db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,?,?,?) ON CONFLICT DO NOTHING", key)
-        group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind=? AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
+        if "dossier" in reasons:
+            kind = "dossier"
+            group = self._dossier_delivery_group(db, recipient, topic_id)
+        else:
+            direct = any(reason != "subscription" for reason in reasons)
+            kind = "retraction" if retraction_id is not None else "answer" if answer_id is not None else "request" if request_id is not None else "correction" if "correction" in reasons else "direct" if direct else "subscription"
+            key = (recipient, kind, "" if direct else topic_id, 0 if direct else reasons["subscription"])
+            db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,?,?,?) ON CONFLICT DO NOTHING", key)
+            group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind=? AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
         delivery_id = "d-" + uuid.uuid4().hex
         # A message its author has open in Edit is holding (docs/message-edit.md): an agent's unsettled delivery of it
         # waits in the state 'held', counted nowhere, and its release counts it as an arrival. The one session row's
@@ -367,6 +371,27 @@ class Delivery:
         db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=COALESCE(first_pending_seq,?) WHERE id=?", (seq, group))
         self._ensure_recipient_schedule(db, recipient)
         self._eligibility_changed(db, recipient, 1, seq)
+        return delivery_id
+
+    def _renew_agent_delivery(self, db, message, agent, row, group, reason, now):
+        # Keep the delivery row and its order. A new identity prevents a late ack
+        # of the subscription or retirement copy from settling this new ask.
+        delivery_id = "d-" + uuid.uuid4().hex
+        if row["state"] == "pending" and row["active"]:
+            self._acknowledge(db, agent, row)
+        held = holding(db, message["id"])
+        db.execute("DELETE FROM delivery_reasons WHERE delivery_id=?", (row["id"],))
+        db.execute("UPDATE deliveries SET id=?,group_id=?,state=?,retirement_id=NULL WHERE id=?",
+                   (delivery_id, group, "held" if held else "pending", row["id"]))
+        if row["state"] == "pending" and not row["active"]:
+            self._acknowledged_group(db, row["group_id"], 1)
+        db.execute("INSERT INTO delivery_reasons VALUES (?,?,?,NULL)", (delivery_id, reason, message["topic_id"]))
+        self._ensure_recipient_schedule(db, agent)
+        if not held:
+            db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=min(coalesce(first_pending_seq,?),?) WHERE id=?",
+                       (row["seq"], row["seq"], group))
+            self._eligibility_changed(db, agent, 1, row["seq"])
+            self._rearm_released_deliveries(db, agent, row["seq"], now)
         return delivery_id
 
     def _cancel_subscription(self, db, actor, topic_id, epoch):
@@ -429,7 +454,7 @@ class Delivery:
             '(SELECT 1 FROM workspace_members WHERE workspace_id=w.id AND actor_id=?))',
             (row['message_id'], row['recipient_id'], row['recipient_id'])).fetchone() is not None
 
-    def _cancel_retirement_copy(self, db, row):
+    def _cancel_delivery_copy(self, db, row):
         if row['state'] == 'pending' and row['active']:
             self._acknowledge(db, row['recipient_id'], row)
         db.execute("UPDATE deliveries SET state='cancelled' WHERE id=?", (row['id'],))
@@ -458,7 +483,7 @@ class Delivery:
             self._change(db, "actor", actor, "delivery", row["id"], 2)
         return [row["id"] for row in rows]
 
-    def _unread(self, db, actor, topics=None, workspaces=None):
+    def _unread(self, db, actor, topics=None, workspaces=None, *, quiet=(), exceptions=()):
         """{topic_id: [unread, addressed, workspace_id]} for this actor's pending deliveries and marks.
 
         Unread is what has not been acknowledged, which for a person means not
@@ -495,12 +520,24 @@ class Delivery:
         if topics is None:
             scope, direct_scope = scope + " AND t.archived=0", direct_scope + " AND " + NAMED_OUTSIDE_LISTS
             mark_scope += " AND t.archived=0"
+        listener_values = values
+        if quiet:
+            # Only the global attention read filters these. Exceptions are
+            # direct Asks, so a subscription never supplies one.
+            allowed = "t.workspace_id NOT IN (SELECT value FROM json_each(?))"
+            scope += " AND " + allowed
+            direct_scope += " AND (" + allowed + " OR m.id IN (SELECT value FROM json_each(?)))"
+            mark_scope += " AND (" + allowed + " OR k.message_id IN (SELECT value FROM json_each(?)))"
+            listener_values += (_json(sorted(quiet)),)
+            values = listener_values + (_json(sorted(exceptions)),)
         index = "sqlite_autoindex_delivery_groups_1" if topics is not None else "eligible_groups"
+        person = self._actor_kind(db, actor) == "human"
+        listening = SUBSCRIBED if person else LISTENING
         listeners = (
             "FROM delivery_groups g INDEXED BY " + index + " CROSS JOIN topics t ON t.id=g.topic_id "
-            "WHERE " + SUBSCRIBED + " AND g.pending_count>0" + scope
+            "WHERE " + listening + " AND g.pending_count>0" + scope
         )
-        if self._actor_kind(db, actor) == "human":
+        if person:
             from .stacks import StackRoots, dossiers_started_by
 
             unjoined = "NOT g.has_joins"
@@ -533,7 +570,7 @@ class Delivery:
                 "          ELSE (SELECT count(*) FROM directed_deliveries dd INDEXED BY pending_directed_group_deliveries"
                 "                WHERE dd.group_id=g.id AND dd.state='pending' AND dd.unjoined_for_reader=1) END),'[]' "
                 "FROM listeners g WHERE g.creator_id=g.recipient_id OR NOT (g.has_joins OR g.needs_live_ancestry) "
-                "GROUP BY g.topic_id", (actor,) + values).fetchall()
+                "GROUP BY g.topic_id", (actor,) + listener_values).fetchall()
             parsed = [(row, json.loads(row["unresolved"])) for row in exact]
             all_unresolved = [mid for _, ids in parsed for mid in ids]
             owned = dossiers_started_by(db, actor, all_unresolved, StackRoots(db, actor)) if all_unresolved else set()
@@ -545,7 +582,7 @@ class Delivery:
         else:
             subscriptions = db.execute(
                 "SELECT g.topic_id,t.workspace_id,SUM(g.pending_count) AS pending " + listeners +
-                " GROUP BY g.topic_id", (actor,) + values)
+                " GROUP BY g.topic_id", (actor,) + listener_values)
         for row in subscriptions:
             entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
             entry[0] += row["pending"]
@@ -581,9 +618,8 @@ class Delivery:
 
         Deliveries are queued in the transaction that writes their message, so
         delivery order is message order. The actor's pending deliveries that
-        count are in two groups at most: the topic's active subscription group,
-        which is their current participation's, and the actor's one direct
-        group. Each is found by its key, and its first eligible pending row
+        count are in the topic's active subscription and dossier groups and
+        the actor's one direct group. Each is found by its key, and its first eligible pending row
         in the topic, in the (group, topic, delivery) index, is its oldest; rows a
         cancelled subscription left pending are in other groups and never read.
         The marks are read through the actor's marked index in sequence order,
@@ -664,15 +700,32 @@ class Delivery:
         here_id = args.get("workspace_id")
         if here_id is not None:
             _identifier(here_id, "workspace_id")
-        counts = self._unread(db, actor)
-        waiting, waiting_topics, waiting_outcomes = self._waiting_on_reader(db, actor, here_id)
+        from .dossier_feed import VisibleWaitDossiers
+        from .unfollow import Routes
+
+        routes = Routes(db, actor)
+        exceptions, uncovered = set(), {}
+        if routes.quiet:
+            visibility = VisibleWaitDossiers(db, actor)
+            for workspace, ask in self._unfollow_questions(db, actor, routes.quiet, uncovered=routes):
+                if visibility.includes(ask["topic_id"], ask["id"]):
+                    exceptions.add(ask["id"])
+                    uncovered.setdefault(ask["topic_id"], ask)
+        counts = self._unread(db, actor, quiet=routes.quiet, exceptions=exceptions)
+        waiting, waiting_topics, waiting_outcomes = self._waiting_on_reader(
+            db, actor, here_id, quiet=routes.quiet, uncovered=uncovered)
         group = self._addressed_group(db, actor)
         # Newest first in index order, passing over messages in archived topics the
         # outcome's list holds for the reader, as the totals do.
+        scope, params = "", ()
+        if routes.quiet:
+            scope = (" AND (t.workspace_id NOT IN (SELECT value FROM json_each(?)) "
+                     "OR m.id IN (SELECT value FROM json_each(?)))")
+            params = (_json(sorted(routes.quiet)), _json(sorted(exceptions)))
         rows = [] if group is None else db.execute(
             "SELECT d.* FROM deliveries d INDEXED BY pending_group_deliveries CROSS JOIN messages m ON m.id=d.message_id "
-            "CROSS JOIN topics t ON t.id=m.topic_id WHERE d.group_id=? AND d.state='pending' AND " + NAMED_OUTSIDE_LISTS + " ORDER BY d.seq DESC LIMIT 5",
-            (group["id"],)).fetchall()
+            "CROSS JOIN topics t ON t.id=m.topic_id WHERE d.group_id=? AND d.state='pending' AND " + NAMED_OUTSIDE_LISTS
+            + scope + " ORDER BY d.seq DESC LIMIT 5", (group["id"],) + params).fetchall()
         items = []
         for row in rows:
             item = self._delivery_item(db, row)
@@ -726,6 +779,10 @@ class Delivery:
             (body, message["edited_ms"]), message["revision"] = words_at(db, row["message_id"], row["revision"], plain=True), row["revision"]
         message["body"], message["preview"], message["whisper"] = (mark(row["message_id"], message["revision"], body[:256]), len(body) > 256,
                                                                    bool(message["whisper"]))
+        from .outside_agents import record_for
+        outside = record_for(db, message["author_id"])
+        if outside is not None:
+            message.update(outside=True, outside_owner=outside["owner_label"])
         message["withdrawal"] = self._withdrawal_value(db, row["message_id"])
         self._removal_fields(db, row["recipient_id"], [message])
         message["question"] = self._read_question(db, row["recipient_id"], row["message_id"]) if message["intent"] == "ask" else None
@@ -792,7 +849,11 @@ class Delivery:
     def _view_deliveries(self, db, actor, args):
         limit = _page_size(args)
         start_group, start_seq = _position(args.get("cursor"))
+        outside_topic = self._outside_request_topic(db, actor) if self._outside_access is not None else None
         groups = db.execute("SELECT id FROM delivery_groups INDEXED BY eligible_groups WHERE recipient_id=? AND active=1 AND pending_count>0 AND id>=? ORDER BY id LIMIT 100", (actor, start_group)).fetchall()
+        dossier_groups = set() if not groups or outside_topic is not None else {row[0] for row in db.execute(
+            "SELECT wanted.value FROM json_each(?) wanted CROSS JOIN delivery_groups g ON g.id=wanted.value "
+            "WHERE g.kind='dossier'", (_json([group["id"] for group in groups]),))}
         answer = {"instance_id": self.instance_id, "items": [], "next_cursor": None}
         last = (start_group, start_seq)
         for group in groups:
@@ -806,13 +867,22 @@ class Delivery:
                     if len(answer["items"]) == limit:
                         answer["next_cursor"] = _cursor(*last)
                         return answer
-                    if ((row["retraction_id"] is not None and not self._retraction_readable(db, actor, row))
+                    if ((outside_topic is not None and row["topic_id"] != outside_topic)
+                            or (row["retraction_id"] is not None and not self._retraction_readable(db, actor, row))
                             or (row["request_id"] is not None and not self._request_readable(db, actor, row))
                             or not self._correction_readable(db, actor, row)
                             or not self._retirement_copy_readable(db, row)):
                         # A correction of a message the actor can no longer read is never shown, even in a preview.
                         last = (group_id, row["seq"])
                         continue
+                    if group_id in dossier_groups:
+                        try:
+                            self._topic(db, actor, row["topic_id"])
+                        except Refusal as error:
+                            if error.code != "FORBIDDEN":
+                                raise
+                            last = (group_id, row["seq"])
+                            continue
                     item = self._delivery_item(db, row)
                     candidate = dict(answer, items=answer["items"] + [item], next_cursor=_cursor(group_id, row["seq"]))
                     if len(_json(plain(candidate)).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:

@@ -43,7 +43,6 @@ export class PurposeLine {
     this.action.classList.toggle('purpose-pencil', this.wide && Boolean(purpose));
     this.action.textContent = purpose ? 'Edit purpose' : 'Add a purpose';
     this.action.setAttribute('aria-label', purpose ? 'Edit purpose' : 'Add a purpose');
-    this.action.title = purpose ? 'Edit purpose' : 'Add a purpose';
     if (this.wide) {
       this.host.insertBefore(this.description, this.box);
       if (purpose && owner) {

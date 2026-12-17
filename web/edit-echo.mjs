@@ -3,6 +3,8 @@
 import { timeNode } from './times.mjs';
 
 const parts = new WeakMap();
+const dossierHistory = new WeakMap();
+const histories = new WeakMap();
 const unavailable = 'Changes for this revision are unavailable.';
 
 function element(doc, tag, name, text) {
@@ -23,6 +25,63 @@ export function makeEditEcho(doc, id, jump) {
   row.append(controls, panel);
   parts.set(row, { toggle, panel, key: null, request: 0 });
   return row;
+}
+
+function historyControl(doc, id) {
+  const control = element(doc, 'span', 'message-edit-history-button', 'Changes');
+  control.tabIndex = 0;
+  control.setAttribute('role', 'button');
+  control.setAttribute('aria-controls', id);
+  control.setAttribute('aria-expanded', 'false');
+  return control;
+}
+
+export function makeDossierEditEcho(doc, id) {
+  const panel = element(doc, 'div', 'edit-echo-diff dossier-edit-echo');
+  panel.id = id;
+  panel.hidden = true;
+  panel.setAttribute('role', 'status');
+  const toggle = historyControl(doc, id);
+  toggle.onkeydown = event => {
+    if (event.isComposing || event.repeat || event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggle.click();
+  };
+  parts.set(panel, { toggle, panel, key: null, request: 0 });
+  return panel;
+}
+
+export function placeDossierEditEcho(author, section, panel, item, read, changed) {
+  const old = dossierHistory.get(author);
+  clearCardEditHistory(author);
+  if (!panel) {
+    old?.toggle?.remove();
+    dossierHistory.set(author, { section });
+    return;
+  }
+  const state = parts.get(panel);
+  if (old !== state) old?.toggle?.remove();
+  state.section = section;
+  dossierHistory.set(author, state);
+  mountHistoryControl(author, state.toggle);
+  activateEditEcho(panel, item, { revision: item.revision }, true, read, { exactRevision: true, earlier: true, changed });
+}
+
+function clearCardEditHistory(author) {
+  const old = histories.get(author);
+  if (!old) return;
+  old.control.remove();
+  old.panel.remove();
+  histories.delete(author);
+}
+
+function mountHistoryControl(author, control) {
+  const before = [...author.children].find(node => node.classList.contains('message-update') ||
+    node.classList.contains('cover-window-new-label') ||
+    node.classList.contains('message-window-controls')) ?? null;
+  if (control.parentElement !== author || before && control.nextElementSibling !== before)
+    author.insertBefore(control, before);
 }
 
 function close(state) {
@@ -61,16 +120,18 @@ function paintDiff(panel, source, echo, item, latest, exactRevision) {
   if (!panel.firstChild) panel.textContent = unavailable;
 }
 
-export function activateEditEcho(row, item, echo, latest, read, { exactRevision = false } = {}) {
+export function activateEditEcho(row, item, echo, latest, read, { exactRevision = false, earlier = false, changed } = {}) {
   const state = parts.get(row), { panel, toggle } = state;
   const key = JSON.stringify([item.topic_id, item.revision, echo.revision, latest]);
   if (key !== state.key) { state.key = key; close(state); }
   toggle.setAttribute('aria-label', `Show changes to message #${item.seq}, revision ${echo.revision}`);
-  toggle.onclick = async () => {
-    if (!panel.hidden) { close(state); return; }
+  toggle.onclick = async event => {
+    if (changed) { event?.preventDefault(); event?.stopPropagation(); }
+    if (!panel.hidden) { close(state); changed?.(); return; }
     const request = ++state.request;
     toggle.setAttribute('aria-expanded', 'true');
     panel.textContent = 'Loading changes…'; panel.hidden = false;
+    changed?.();
     const current = () => row.isConnected && !panel.hidden && state.request === request;
     const ref = { kind: 'message', id: item.id };
     if (exactRevision) ref.edit_history_revision = echo.revision;
@@ -81,13 +142,19 @@ export function activateEditEcho(row, item, echo, latest, read, { exactRevision 
     } catch {
       if (current()) panel.textContent = unavailable;
     }
+    if (earlier && echo.revision > 2 && current()) {
+      const more = element(panel.ownerDocument, 'button', 'edit-echo-earlier', 'Earlier revisions');
+      more.type = 'button';
+      more.onclick = () => appendHistoryPage({ control: toggle, panel, more, request: 0 }, item, read, echo.revision);
+      panel.append(more);
+    }
   };
 }
 
-const histories = new WeakMap();
-
 export function cardRevisionTime(item) {
-  return item && (item.edit_placement || item.stack_position?.root_id === item.id) ? item.edit_echo?.edited_ms : null;
+  if (!(item?.revision > 1) || item.withheld || item.removal || item.withdrawal) return null;
+  const timestamp = item.edited_ms ?? item.edit_echo?.edited_ms;
+  return Number.isSafeInteger(timestamp) ? timestamp : null;
 }
 
 async function appendHistoryPage(state, item, read, before) {
@@ -96,13 +163,12 @@ async function appendHistoryPage(state, item, read, before) {
   more.disabled = true;
   more.textContent = 'Loading changes…';
   const source = await read({ kind: 'message', id: item.id, edit_history_before: before }).catch(() => null);
-  if (request !== state.request || !panel.isConnected || panel.hidden) return;
+  if (request !== state.request || !more.isConnected || panel.hidden) return;
   const page = source?.edit_history;
   if (source?.source_ref?.id !== item.id || source.topic_id !== item.topic_id ||
       source.revision !== item.revision || !page?.items?.length) {
     more.disabled = false;
     more.textContent = 'Try again';
-    more.title = unavailable;
     return;
   }
   for (const [revision, edited_ms] of page.items) {
@@ -119,32 +185,37 @@ async function appendHistoryPage(state, item, read, before) {
   } else {
     more.disabled = false;
     more.textContent = 'Earlier revisions';
-    more.title = '';
     more.onclick = () => appendHistoryPage(state, item, read, page.before);
   }
 }
 
 export function paintCardEditHistory(author, item, read) {
-  let history = histories.get(author);
-  if (!Number.isSafeInteger(cardRevisionTime(item)) || item.withheld || item.removal || item.withdrawal) {
-    history?.control.remove(); history?.panel.remove();
-    histories.delete(author);
+  const placed = dossierHistory.get(author);
+  if (!Number.isSafeInteger(cardRevisionTime(item))) {
+    placed?.toggle?.remove();
+    dossierHistory.delete(author);
+    clearCardEditHistory(author);
     return;
+  }
+  if (placed && (!author.isConnected || placed.section === author.closest('.reply-stack'))) {
+    if (placed.toggle) mountHistoryControl(author, placed.toggle);
+    return;
+  }
+  if (placed) {
+    placed.toggle?.remove();
+    dossierHistory.delete(author);
   }
   const doc = author.ownerDocument;
 
+  let history = histories.get(author);
   if (!history) {
-    const control = element(doc, 'span', 'message-edit-history-button', 'Changes');
-    control.tabIndex = 0;
-    control.setAttribute('role', 'button');
+    const control = historyControl(doc, `edit-history-${item.id}`);
     const panel = element(doc, 'div', 'message-edit-history');
     const more = element(doc, 'button', 'reply-echo');
     more.type = 'button';
     panel.id = `edit-history-${item.id}`;
     panel.hidden = true;
     panel.onclick = event => event.stopPropagation();
-    control.setAttribute('aria-controls', panel.id);
-    control.setAttribute('aria-expanded', 'false');
     histories.set(author, history = { control, panel, more, revision: null, request: 0 });
   }
   const { control, panel, more } = history;
@@ -155,7 +226,7 @@ export function paintCardEditHistory(author, item, read) {
     panel.hidden = true;
     panel.replaceChildren();
   }
-  if (control.parentElement !== author) author.append(control);
+  mountHistoryControl(author, control);
   if (panel.previousElementSibling !== author) author.after(panel);
   const toggle = event => {
     event.preventDefault(); event.stopPropagation();

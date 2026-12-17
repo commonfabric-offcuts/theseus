@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import unittest
 from unittest.mock import patch
 
 from aim_next import route_pins
+from aim_next import store as storage
 import test_pipeline_steering as pipeline_fixture
 import test_store as fixture
 
@@ -265,10 +267,10 @@ class TeamCase(unittest.TestCase):
         self.assertEqual((ended["kind"], ended["seat_state"], ended["now"]), ("hosted", "ended", None))
         self.assertNotIn(THREAD, json.dumps(self.team()))
 
-    def hand(self, identity, topics, finished=None, captured=0, steered=None):
+    def hand(self, identity, topics, finished=None, captured=0, steered=None, handed_seq=None):
         self.sql("INSERT INTO wake_attempts(id,claim_token,runner_token,recipient_id,wake_generation,"
-                 "captured_seq,started_ms,lease_until_ms) VALUES (?,?,?,'agent-a',1,?,40,70)",
-                 (identity, identity, "runner", captured))
+                 "captured_seq,handed_seq,started_ms,lease_until_ms) VALUES (?,?,?,'agent-a',1,?,?,40,70)",
+                 (identity, identity, "runner", captured, handed_seq))
         self.sql("INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,"
                  "announced_seq,handed_ms,final_status,finished_ms) VALUES (?,'agent-a',?,?,?,?,0,50,?,?)",
                  (identity, THREAD, steered or identity, "steer" if steered else "start", identity,
@@ -305,6 +307,66 @@ class TeamCase(unittest.TestCase):
         seq, = self.sql("SELECT seq FROM deliveries WHERE recipient_id='agent-a' AND request_id IS NOT NULL")[0]
         self.hand("mixed-turn", ["t1"], captured=seq)
         self.assertEqual(self.team()["agent-a"]["now"], {"state": "idle", "since_ms": 60})
+
+    def hidden_delivery(self):
+        message = self.committed(self.timed_command(120, "message.post", {
+            "body": "Private fixture delivery", "whisper": True, "addressees": ["agent-a"],
+        }, "t1", actor="owner"))
+        return self.sql("SELECT seq FROM deliveries WHERE message_id=? AND recipient_id='agent-a'",
+                        (message["message_id"],))[0][0]
+
+    def test_turn_delivery_range_keeps_its_existing_visibility_boundary(self):
+        self.create_topic()
+        self.set_pin("agent-a")
+        self.hand("no-hidden-delivery", ["t1"], finished=60)
+        self.assertEqual(self.team()["agent-a"]["now"], {"state": "idle", "since_ms": 60})
+
+        hidden = self.hidden_delivery()
+        for end, captured in ((70, hidden - 1), (80, hidden), (90, hidden + 1)):
+            with self.subTest(captured=captured):
+                self.hand(f"turn-ending-{end}", ["t1"], finished=end, captured=captured)
+                self.assertEqual(self.team()["agent-a"]["now"], {"state": "idle", "since_ms": 70})
+        self.hand("open-after-hidden-delivery", ["t1"], captured=hidden + 1, handed_seq=hidden)
+        self.assertEqual(self.team()["agent-a"]["now"], {"state": "working", "since_ms": 50})
+
+    def seed_legacy_turn_history(self):
+        self.create_topic()
+        self.set_pin("agent-a")
+        self.hand("last-visible", ["t1"], finished=60)
+        with sqlite3.connect(str(self.path)) as db:
+            group, = db.execute("SELECT id FROM delivery_groups WHERE recipient_id='agent-a' "
+                                "AND kind='subscription' AND topic_id='t1' AND active=1").fetchone()
+            messages = [f"turn-history-{index}" for index in range(2500)]
+            db.executemany("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id) "
+                           "VALUES (?,'t1','owner','Earlier visible message','[]','[]','[]',?)",
+                           ((message, f"op-{message}") for message in messages))
+            db.executemany("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state) "
+                           "VALUES (?,?,'agent-a',?,'t1','acknowledged')",
+                           ((f"d-{message}", message, group) for message in messages))
+        hidden = self.hidden_delivery()
+        for index in range(500):
+            self.hand(f"legacy-{index}", ["t1"], finished=70 + index, captured=hidden)
+
+    def test_last_visible_turn_does_not_rescan_deliveries_for_each_legacy_turn(self):
+        self.seed_legacy_turn_history()
+        connect = storage._connect
+        ticks = 0
+
+        def tick():
+            nonlocal ticks
+            ticks += 1
+            return 0
+
+        def measured_connect(*args, **kwargs):
+            db, runtime = connect(*args, **kwargs)
+            db.set_progress_handler(tick, 100)
+            return db, runtime
+
+        with patch.object(storage, "_connect", side_effect=measured_connect):
+            now = self.team()["agent-a"]["now"]
+        self.assertEqual(now, {"state": "idle", "since_ms": 60})
+        self.assertGreater(ticks, 0)
+        self.assertLess(ticks * 100, 600_000)
 
     def test_shared_cover_write_counts_but_unchanged_write_does_not(self):
         root = self.create_topic()

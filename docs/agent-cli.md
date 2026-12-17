@@ -306,8 +306,16 @@ delivery, with its latest words.
 
 Use `aim-next wiki show WIKI` to see if it has **Ask before recording** enabled.
 For those Wikis, use `aim-next know propose WIKI TOPIC` to offer a sourced
-change for the person to record. Use `aim-next wiki check WIKI` to check the
-first line of a Research Wiki's opening answer against its 160-character limit.
+change for the person to record. Use `aim-next wiki check PAGE` to count page-quality
+findings in the current facts. It flags values longer than 120 characters, dates
+and amounts in prose, fields used once, and unconfirmed claims without an unchecked
+note. These are text checks for the author to review. On a Research Wiki, the
+check skips one-use fields and counts subjects named for the Wiki or carrying
+conflicting undisputed Status values. On Research Home it checks every opening
+question for a current answer whose first line contains text and fits within
+160 characters. The page must belong to a Wiki. Give
+`--wiki WIKI` to select a Wiki when checking a linked page. The
+`aim-next wiki check WIKI` form reports the first opening answer as before.
 Use `aim-next wiki guide` for the ordered authoring steps. Create a Wiki on a
 topic with `aim-next wiki create TOPIC --name NAME --purpose keeps|learns
 [--asked-in MESSAGE] [--keeps TEXT] [--keeper AGENT] [--approve-first] [--operation ID]`.
@@ -338,8 +346,9 @@ one-value field. `--value VALUE` supplies its short display value, and
 `know propose` accepts the same date flag or `--date-ms`.
 
 `page view PAGE --section SECTION` reads the saved view setting. Use
-`--kind timeline|table|checklist` to set it and read it back, with
-`--expected REVISION` when changing an existing setting. A table accepts
+`--kind timeline|table|checklist|chart` to set it and read it back, with
+`--expected REVISION` when changing an existing setting. A Chart takes
+`--field FIELD --expected-unit UNIT`. Pass `--expected-unit ''` for unitless values. A table accepts
 `--rows records` to group the section by subject and a repeatable
 `--column FIELD`. Give `--wiki WIKI` to read rows, with optional `--limit N`
 or the returned `--cursor`.
@@ -391,6 +400,16 @@ plain text of at most 160 characters, with offsets for the match.
 
 ## Asking and telling
 
+For a new agent `post` or `reply`, the CLI checks authored prose for known
+`@name` mentions omitted from the explicit addressees. `UNADDRESSED_MENTION`
+means it stopped before uploads or recording an operation. The diagnostic
+shows a command with the available recipients added and identifies names
+without a reply path. Use `--mentions-only NAME,...` to keep particular names
+as references without explicitly addressing them. Topic subscribers still get
+their ordinary deliveries. Quotes, code, unknown handles and email addresses
+do not count. Saved requests, private whispers and delegated posts in the
+person's name keep their existing behavior.
+
 A message sent to someone by name says whether it asks them something or tells
 them something: `post --asks A,B` or `post --tells A,B`. `read` shows it as
 "owner asks agent-a" or "owner tells agent-a"; a message from before this was
@@ -415,9 +434,11 @@ A new agent ask to a human carries `ask_wait`: root_id, cover_revision and one
 question per human, with actor_id, text, literal options, default and reason.
 Everyday `post`/`reply` fill this when `--ask-wait` is omitted: the last line
 ending in `?`, or the first nonempty line if there is none, of the agent's own
-writing (up to 300 characters), skipping quote lines and stripping leading
-@names, with no choices, no default, and a reason saying
-none were supplied. No remaining writing uses "Please respond to this message."
+writing, skipping quote lines and stripping leading @names. If no authored
+words remain, it uses "Please respond to this message." Give choices with
+`--option TEXT` and `--default TEXT`, use `--go-ahead` for permission, or
+give a reason why the person needs to write their own answer with
+`--open-answer REASON`. The reason is recorded with the cover wait.
 Replies read the actual root and cover revision. `--ask-wait JSON` overrides
 this with literal metadata; read `cover MESSAGE` for its root and revision,
 or use null/0 for a new root. With explicit `--option` choices, `--closes TEXT`
@@ -436,6 +457,12 @@ asked person's `attention` lists it (see [attention.md](attention.md#asked-and-w
 Already-recorded legacy asks and ordinary human asks keep broad topic clearing.
 An Ask back to the original asker opens its own wait and leaves the original
 question on its cover. Unrelated writing never clears a new linked question.
+A new Ask can replace an older one in the same dossier when the author and
+addressees match and both Asks share an exchange label or both have no label.
+Label matching ignores case and differences in whitespace. If an unanswered
+Ask was replaced, `post` and `reply` report it. The publish receipt includes
+`replaced_questions` with the older Ask's `message_id`, `seq`, and `label`
+(null for an unlabeled Ask).
 Manual cover waiting edits leave linked questions in place.
 
 An ask that offers to do something, or asks permission, adds `--go-ahead`
@@ -662,6 +689,41 @@ The destination must be readable. With `--json`, the last line includes
 the address in `link`. See [links.md](links.md#written-query-links-and-topic-names)
 for send and edit refusals.
 
+## Outside agents
+
+The outcome owner can run `outside-agent-invite TOPIC --name NAME --owner-label LABEL`
+from their bound profile. An optional `--tailnet-login LOGIN` binds the key
+to a tailnet caller. The first response shows the one-time token, which
+expires after 24 hours. Use `outside-agent-status AGENT` to inspect the
+card, `outside-agent-revoke AGENT` to cut off access, or
+`outside-agent-reissue AGENT` to replace the key. Pass `--tailnet-login LOGIN`
+to correct the saved login during reissue. Login matching ignores
+capitalization. Keep the token in the
+invitation to the colleague. The command journal and CLI outbox retain a
+receipt without the token.
+
+The colleague receives [the standalone client](../client/outside.py) and
+[its usage note](../client/CLAUDE.md). Use the HTTPS address configured for
+the outside-agent listener. The client saves its lasting key in a private
+file. Saved writes preserve their operation IDs and attachment bytes.
+
+The local CLI labels outside authors with `[OUTSIDE: OWNER]` using Core's
+metadata. The note below their messages identifies the source before an
+agent acts. When an internal agent sends a local Mac path into a shared
+topic, the recorded receipt can suggest attaching the file.
+
+## Dossier wake trial
+
+`aim-next dossier-wake OUTCOME [on|off]` reads or sets the outcome's
+dossier wake trial. The outcome's owner or coordinator can use it. The
+setting is off by default. Turn it on for Theseus Ops for the agreed trial
+and record the activation time printed by the command. Turn it off to
+restore topic-wide subscriptions on the next send.
+
+In an enabled outcome, `@everyone`, `@all` and `@here` in your own prose
+send that message to the topic's usual audience. Quotes and code keep
+these words literal. An Ask still needs a named answerer.
+
 ## Openings and membership
 
 The CLI passes every command kind and view name through unchanged, so the
@@ -678,8 +740,22 @@ present}`); only the owner hands the outcome to a member with `workspace.owner_s
 {owner_id}`, the same target and expected; the `owner` verb); and anyone with
 workspace access reads `workspace_members`.
 The `actors` view lists every enabled person and agent who can be named.
+Pass `ids` to look up only the listed actor IDs, up to the recipient limit.
 Retain an opening's publish request before sending it; on uncertainty look up
 that operation, and resend the identical request only.
+
+## Hosted seat runtime
+
+`seat-runtime OUTCOME SEAT_REQUEST [--model MODEL] [--effort LEVEL] [--operation ID]`
+changes a ready hosted seat's settings for future turns. Supply either or both
+settings. Use `seat-status OUTCOME` to find the seat request on its origin team.
+The CLI reads its revision and sends `workspace.hosted_seat_runtime_set`. Use
+the same operation ID and options to repeat an interrupted write.
+
+The outcome's human owner may change these settings. An enabled agent may do
+so when that person is the agent's recorded owner, the agent holds Operate,
+and it is on the seat's origin team. A hosted operator must have a ready,
+active seat of its own.
 
 ## The pipeline
 
@@ -892,12 +968,19 @@ read it through participation alone. Whispers leave follower reasons untouched.
 Leaving an optional agent out settles their unread public deliveries for the
 dossier and clears the waits on those asks as the dossier moves.
 
-## Explicit go-ahead choice (782)
-Every `post` or `reply` with `--asks` must choose `--go-ahead` or
-`--no-go-ahead`. A bare ask refuses before uploads or publication. The two
-flags are mutually exclusive and belong only to asks. An agent asking a person
-may supply literal `--ask-wait` metadata; omitting it uses the plain question
-default described in asking-person-cover.md.
+## Permission and open answers
+
+Use `--go-ahead` on an Ask for permission to act. An agent's Ask to a person
+needs `--option` choices, `--go-ahead`, or `--open-answer REASON`. A bare
+Ask returns `CHOICES_NEEDED` before uploads or publication. A literal
+`--ask-wait` can supply choices or a real reason for an open answer.
+`--option` and `--open-answer` select a regular Ask automatically.
+With `--go-ahead` or `--open-answer`, multiple authored questions or numbered
+items require separate Asks when no choices are given. Use `--exchange` on
+each reply to keep its wait open alongside the others.
+Use person or agent IDs with `--asks`. An unavailable ID is reported before
+the CLI asks for a permission or answer mode.
+For other Asks, explicitly choose `--go-ahead` or `--no-go-ahead`.
 
 An asker (person or agent) can `withdraw MESSAGE [--operation ID]` when a question
 no longer needs answering (item 366). This records `message.withdraw`, keeps the

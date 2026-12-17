@@ -11,14 +11,14 @@ import json
 import shutil
 from pathlib import Path
 import sys
-from threading import Thread
+from threading import Thread, get_ident
 import time
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
-from aim_next import delegation, media_removal, reply_passages
+from aim_next import delegation, media_removal, reply_passages, stale_asks
 from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
@@ -200,6 +200,8 @@ class TeamPreview(TeamCase):
                                  "actor_id": "owner", "text": words, "options": ["Tonight", "Wait for morning"],
                                  "default": "Tonight", "reason": None,
                              }]})
+        for index in range(8):
+            self.post(f"Earlier agent card message {index + 1}.", ms=now - 10_000 - index * 1000, actor="agent-a")
         first_words = "Could you check the first update?"
         first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
                           ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
@@ -315,7 +317,10 @@ def main():
                                         workspace, {"workspace_revision": version}))
         if "--topic-add-reader" in sys.argv:
             reader = "visitor-person"
-            case.committed(case.command("participation.set", {"actor_id": reader, "present": True}, {"topic_id": "t1"}))
+            workspace = {"workspace_id": "w1"}
+            version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+            case.committed(case.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                        workspace, {"workspace_revision": version}))
         if "--topic-pill-menu-reader" in sys.argv:
             reader = "visitor-person"
         write_profile(profile, case.path, case.store.instance_id, reader, binding=case.binding)
@@ -324,11 +329,22 @@ def main():
             server.operator_actor = "owner"
         listener = Thread(target=server.serve_forever)
         listener.start()
+        observer = None
+        if "--ask-review-1217" in sys.argv:
+            case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                        {"topic_id": "t1"}))
+            profile = case.path.parent / "ask-review-observer.json"
+            write_profile(profile, case.path, case.store.instance_id, "visitor-person", binding=case.binding)
+            observer = server_for_profile(profile, 0, ROOT / "web")
+            observer_listener = Thread(target=observer.serve_forever)
+            observer_listener.start()
         try:
             for line in sys.stdin:
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                    if observer is not None:
+                        answer["observer"] = observer.origin
                 elif request["method"] == "topic-pill-settings-seat" and "--topic-pill-settings" in sys.argv:
                     workspace = {"workspace_id": "w1"}
                     version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
@@ -423,17 +439,27 @@ def main():
                             for actor in helpers[:count - 2]:
                                 case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
                                                             {"topic_id": topic}))
-                    answer = {"cynthia": cynthia}
+                    workspace = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+                    answer = {"cynthia": cynthia, "conversation": workspace["conversation_id"]}
+                elif request["method"] == "topic-add-reader-leaves-team":
+                    workspace, target = {"workspace_id": "w1"}, {"topic_id": "t1"}
+                    version = case.store.view("owner", "topic", target)["topic"]["version"]
+                    case.committed(case.command("participation.set", {"actor_id": reader, "present": True},
+                                                target, {"topic_revision": version}))
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    answer = case.committed(case.command("workspace.member_set", {"actor_id": reader, "present": False},
+                                                         workspace, {"workspace_revision": version}))
                 elif request["method"] == "desktop-header-crossed-waits":
                     answer = case.crossed_header_waits()
                 elif request["method"] == "desktop-header-ask":
                     actor = request["actor"]
                     words = request["words"]
+                    recipient = request.get("recipient", "owner")
                     answer = case.post(words, ms=int(time.time() * 1000), actor=actor, intent="ask",
                                        topic=request.get("topic", "t1"),
-                                       addressees=["owner"], divergence_reason="A separate desktop header fixture question.",
+                                       addressees=[recipient], divergence_reason="A separate desktop header fixture question.",
                                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
-                                           "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                           "actor_id": recipient, "text": words, "options": ["Yes", "Later"],
                                            "default": "Later", "reason": None,
                                        }]})
                 elif request["method"] == "desktop-header-unread":
@@ -559,6 +585,20 @@ def main():
                 elif request["method"] == "agent-day-messages":
                     answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
                         "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
+                elif request["method"] == "for-you-auto-close-note":
+                    answer = case.post("A note that does not ask for anything.", ms=int(time.time() * 1000))
+                elif request["method"] == "for-you-auto-close-ask":
+                    words = f"Check the plan for {request['label']}?"
+                    topic = "t1"
+                    if request.get("other"):
+                        topic = "t-for-you-auto-close-other"
+                        case.topic(topic, "Other work for the desktop floater")
+                    answer = case.post(words, ms=int(time.time() * 1000), actor="agent-a", topic=topic,
+                                       addressees=["owner"], intent="ask", divergence_reason="A separate fixture question.",
+                                       ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                           "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                           "default": "Later", "reason": None,
+                                       }]})
                 elif request["method"] == "outcome-team-waits":
                     now = int(time.time() * 1000)
                     conversation = case.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
@@ -679,6 +719,9 @@ def main():
                 elif request["method"] == "for-you-topic-header":
                     elsewhere = "t-for-you-elsewhere"
                     case.topic(elsewhere, "Other work")
+                    if request.get("single_dossier"):
+                        case.committed(case.command("dossier_order.set", {"enabled": True},
+                                                    {}, {"order_revision": 0}, actor="owner"))
                     asker_name = request.get("asker_name")
                     if asker_name:
                         case.sql("UPDATE actors SET name=? WHERE id='agent-a'", (asker_name,))
@@ -693,12 +736,14 @@ def main():
                         if long_labels and topic == "t1":
                             words = ((words + " in a long dossier ") * 12)[:300]
                         sent = now + index + (10 if request.get("recent") and index < 2 else 0)
+                        no_default = request.get("mixed_defaults") and index == 0
                         roots.append(case.post(words, ms=sent, actor="agent-a", topic=topic,
                                                addressees=["owner"], intent="ask",
                                                divergence_reason="A separate fixture question.", ask_wait={
                                                    "root_id": None, "cover_revision": 0, "questions": [{
                                                        "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
-                                                       "default": "Later", "reason": None,
+                                                       "default": None if no_default else "Later",
+                                                       "reason": "No default was supplied." if no_default else None,
                                                    }]}))
                     answer = {"here": roots[:2], "elsewhere": roots[2:]}
                 elif request["method"] == "for-you-move-wait":
@@ -1186,6 +1231,32 @@ def main():
                     six_hour = aged_ask("agent-b", "Ship the lighter border on cards?", now - 6 * hour, ["Ship", "Hold"])
                     fresh = aged_ask("agent-a", "Ready to run the smoke check?", now - 15 * 60 * 1000, ["Run", "Wait"])
                     answer = {"fresh": fresh, "six_hour": six_hour, "two_day": two_day, "preview": day_preview}
+                elif request["method"] == "ask-review-1217":
+                    now = int(time.time() * 1000)
+                    words = "Can the crew start on Monday?"
+                    ask = case.post(words + "\n\nThe paint needs two dry days first.", ms=now - 3 * stale_asks.DAY_MS,
+                                    actor="agent-a", intent="ask", addressees=["owner"],
+                                    ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                        "actor_id": "owner", "text": words, "options": ["Yes, Monday", "Wait a week"],
+                                        "default": "They wait for you.", "reason": None,
+                                    }]})
+                    answer = {"ask": ask}
+                elif request["method"] == "ask-review-1217-expire":
+                    view = case.store.view("owner", "for_you", {"window": True})
+                    check = next(row for row in view["checking"] if row["ask_id"] == request["ask"])
+                    due = check["checked_ms"] + stale_asks.HOUR_MS
+                    # Keep the real clock on the HTTP threads while this fixture advances Core.
+                    fixture_thread, wall_time = get_ident(), time.time
+                    due_time = (due + 0.25) / 1000
+                    with patch("time.time", new=lambda: due_time if get_ident() == fixture_thread else wall_time()), \
+                            stale_asks.serving_clock(0):
+                        result = case.store.settle_health_due(due)
+                    assert result["status"] == "settled", result
+                    answer = {"closed_ms": due}
+                elif request["method"] == "ask-review-1217-reply":
+                    (body, intent, addressees), = case.sql(
+                        "SELECT body,intent,addressees FROM messages WHERE reply_to=? AND body='Wait a week'", (request["ask"],))
+                    answer = {"body": body, "intent": intent, "addressees": json.loads(addressees)}
                 elif request["method"] == "for-you-checking-783":
                     case.topic("t-checking-empty", "Topic with no active Ask")
                     now = int(time.time() * 1000)
@@ -1254,6 +1325,10 @@ def main():
                     raise ValueError(request)
                 print(json.dumps({"id": request["id"], "answer": answer}), flush=True)
         finally:
+            if observer is not None:
+                observer.shutdown()
+                observer.server_close()
+                observer_listener.join()
             server.shutdown()
             server.server_close()
             listener.join()

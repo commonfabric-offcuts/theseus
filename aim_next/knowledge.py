@@ -7,7 +7,7 @@ import sqlite3
 import time
 import uuid
 
-from .contract import LIMITS, READABLE, Refusal, _identifier, _json, _page_size, _prefix, _revision
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
 from .message_edit import withheld
@@ -326,6 +326,40 @@ def _linked_knowledge_page(db, scope, after, limit):
 
 def _knowledge_position(item):
     return f"{item['state']}:{item['created_ms']}:{item['fact_id']}"
+
+
+OUTCOME_FACTS = f"""
+FROM knowledge_facts f INDEXED BY knowledge_workspace_recent
+CROSS JOIN topics t ON t.id=f.topic_id AND t.workspace_id=f.workspace_id
+CROSS JOIN workspaces w ON w.id=t.workspace_id
+WHERE f.workspace_id=:workspace AND f.state=:state AND {READABLE}
+"""
+IN_READABLE_WIKI = f"""
+SELECT 1 FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_pages_page
+CROSS JOIN knowledge_pages page ON page.id=member.page_id AND page.state='current'
+CROSS JOIN knowledge_wikis wiki ON wiki.id=member.wiki_id AND wiki.state='current'
+CROSS JOIN workspaces w ON w.id=wiki.workspace_id
+WHERE member.page_id=f.about AND {RECALL_READABLE}
+"""
+
+
+def _outcome_fact_page(db, scope, after, limit):
+    select = "SELECT " + _fact_read_columns("f") + OUTCOME_FACTS
+    order = " ORDER BY f.created_ms DESC,f.id LIMIT :limit"
+    candidates = []
+    for state in _KNOWLEDGE_LIST_STATES:
+        params = dict(scope, state=state, limit=limit)
+        if after is None:
+            candidates.extend(db.execute(select + order, params))
+            continue
+        _, timestamp, fact_id = after
+        params.update(time=timestamp, fact=fact_id)
+        ties = db.execute(select + " AND f.created_ms=:time AND f.id>:fact" + order, params).fetchall()
+        candidates.extend(ties)
+        if len(ties) < limit:
+            candidates.extend(db.execute(select + " AND f.created_ms<:time" + order,
+                                         dict(params, limit=limit - len(ties))))
+    return sorted(candidates, key=lambda row: (-row["created_ms"], row["id"]))[:limit]
 
 
 def _knowledge_groups(answer, rows, counts, limit, project):
@@ -1169,13 +1203,21 @@ class Knowledge:
         rows = sorted(home + linked,
                       key=lambda row: (row["state"] != "current", -row["created_ms"], row["id"]))[:limit + 1]
         subjects = sorted({row["subject"] for row in rows})
-        counts = dict(db.execute(
-            "WITH visible(subject) AS (SELECT subject FROM knowledge_facts WHERE topic_id=:topic AND state='current' "
-            "UNION ALL SELECT f.subject " + LINKED_FACTS + ") "
+        count_rows = db.execute(
+            "WITH visible(subject,about) AS ("
+            "SELECT subject,about FROM knowledge_facts WHERE topic_id=:topic AND state='current' "
+            "UNION ALL SELECT f.subject,f.about " + LINKED_FACTS + ") "
             "SELECT CASE WHEN subject IN (SELECT value FROM json_each(:subjects)) THEN subject END AS shown_subject,"
-            "count(*) FROM visible GROUP BY shown_subject", dict(scope, topic=topic_id, subjects=_json(subjects))))
+            "count(*),sum(CASE WHEN :first_page AND NOT EXISTS ("
+            + IN_READABLE_WIKI + ") THEN 1 ELSE 0 END) "
+            "FROM visible f GROUP BY shown_subject",
+            dict(scope, topic=topic_id, subjects=_json(subjects), first_page=after is None),
+        ).fetchall()
+        counts = {subject: amount for subject, amount, _ in count_rows}
         answer = {"instance_id": self.instance_id, "topic_id": topic_id, "outcome": self._knowledge_outcome(db, actor, workspace),
                   "current_count": sum(counts.values()), "in_context_count": len(context)}
+        if after is None:
+            answer["unplaced_count"] = sum(unplaced for _, _, unplaced in count_rows)
 
         outcomes = {}
 
@@ -1191,6 +1233,23 @@ class Knowledge:
             return result
 
         return _knowledge_groups(answer, rows, counts, limit, project)
+
+    def _view_outcome_knowledge_facts(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        actor_kind = self._actor(db, actor)["kind"]
+        scope = {"workspace": workspace["id"], "actor": actor}
+        after = _knowledge_cursor(args.get("cursor"))
+        limit = _page_size({"limit": 20, **args})
+        rows = _outcome_fact_page(db, scope, after, limit + 1)
+        answer = {"instance_id": self.instance_id, "outcome": self._knowledge_outcome(db, actor, workspace)}
+        if after is None:
+            counts = db.execute(f"SELECT count(*),count(*) FILTER (WHERE NOT EXISTS ({IN_READABLE_WIKI}))"
+                                + OUTCOME_FACTS, dict(scope, state="current")).fetchone()
+            answer.update(current_count=counts[0], unplaced_count=counts[1])
+        return _bounded_page(
+            answer, rows, limit, lambda fact: self._knowledge_list_fact(db, actor, actor_kind, fact, ()),
+            _knowledge_position,
+        )
 
     def _knowledge_actor_display(self, db, actor):
         if actor is None:

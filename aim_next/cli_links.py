@@ -27,10 +27,10 @@ class LinkVerbs:
     def do_link(self):
         target = self.options.target
         prefix, separator, _ = target.partition("-")
-        kinds = {"m": "message", "t": "topic", "n": "page", "wiki": "wiki", "kp": "wiki_page"}
+        kinds = {"m": "message", "t": "topic", "n": "page", "wiki": "wiki", "kp": "wiki_page", "k": "fact"}
         kind = kinds.get(prefix) if separator else None
         if kind is None:
-            self.refuse("INVALID_ARGUMENT", "Give a message, topic, Notebook page, Wiki, or Wiki page ID")
+            self.refuse("INVALID_ARGUMENT", "Give a message, topic, Notebook page, Wiki, Wiki page, or fact ID")
         self.print_internal_link(kind, target)
 
     def print_internal_link(self, kind, ident, *, revision=None, origin=None):

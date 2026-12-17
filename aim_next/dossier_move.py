@@ -11,6 +11,7 @@ from .message_edit import edit_ask_rows
 from .stacks import MEMBERS, StackRoots
 from .operation_records import committed_result
 from .reactions import answered_yes
+from .stale_asks import silence_closed
 from .whispers import VISIBLE, visible
 from .removal import VISIBLE as NOT_UNSENT
 
@@ -335,6 +336,21 @@ class DossierMove:
             _, affected = self._place_opened_topic(db, source["workspace_id"], topic_id, home["folder_id"], operation)
         return self._topic(db, actor, topic_id), people - set(chosen), affected
 
+    def _settle_moved_copy(self, db, row):
+        if row["state"] != "held" and not (row["state"] == "pending" and row["active"]):
+            return
+        # Dropping a public Ask before an agent receives it is not an
+        # acknowledgment, even if the dossier later returns to this topic.
+        if row["kind"] in ("subscription", "dossier", "direct") and db.execute(
+                "SELECT 1 FROM messages m JOIN actors a ON a.id=? WHERE m.id=? "
+                "AND a.kind='agent' AND m.intent='ask' AND m.private_to IS NULL",
+                (row["recipient_id"], row["message_id"])).fetchone():
+            self._cancel_delivery_copy(db, row)
+        elif row["state"] == "pending":
+            self._acknowledge(db, row["recipient_id"], row)
+        else:
+            db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
+
     def _move_deliveries(self, db, ids, destination, omitted, public_ids):
         marks = ",".join("?" * len(ids))
         rows = db.execute("SELECT d.*,g.kind,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
@@ -342,21 +358,34 @@ class DossierMove:
         for row in rows:
             group = row["group_id"]
             lost_copy = row['state'] in ('pending', 'held') and not self._retirement_copy_readable(db, row)
-            if lost_copy:
-                self._cancel_retirement_copy(db, row)
             removed_follower = row["recipient_id"] in omitted and row["message_id"] in public_ids
-            if removed_follower:
-                if not lost_copy and row["state"] == "pending" and row["active"]:
-                    self._acknowledge(db, row["recipient_id"], row)
-                elif not lost_copy and row["state"] == "held":
-                    db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
-            elif row["kind"] == "subscription":
-                participant = db.execute("SELECT epoch FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=1",
-                                         (destination["id"], row["recipient_id"])).fetchone()
-                if participant and row["active"]:
-                    key = (row["recipient_id"], destination["id"], participant[0])
-                    db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'subscription',?,?) ON CONFLICT DO NOTHING", key)
-                    group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
+            if lost_copy:
+                self._cancel_delivery_copy(db, row)
+            elif removed_follower:
+                self._settle_moved_copy(db, row)
+            elif row["kind"] in ("subscription", "dossier"):
+                recipient = row["recipient_id"]
+                participant = None
+                if row["kind"] == "subscription":
+                    participant = db.execute("SELECT epoch FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=1",
+                                             (destination["id"], recipient)).fetchone()
+                elif row["state"] in ("pending", "held"):
+                    try:
+                        self._topic(db, recipient, destination["id"])
+                    except Refusal as error:
+                        if error.code != "FORBIDDEN":
+                            raise
+                    else:
+                        removed = db.execute("SELECT 1 FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=0",
+                                             (destination["id"], recipient)).fetchone()
+                        if row["active"] and not removed:
+                            group = self._dossier_delivery_group(db, recipient, destination["id"])
+                if row["active"] and (participant or group != row["group_id"]):
+                    if participant:
+                        key = (recipient, destination["id"], participant[0])
+                        db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'subscription',?,?) ON CONFLICT DO NOTHING", key)
+                        group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
+                        db.execute("UPDATE delivery_reasons SET participant_epoch=? WHERE delivery_id=? AND reason='subscription'", (participant[0], row["id"]))
                     if row["state"] == "pending" and group != row["group_id"]:
                         db.execute("UPDATE deliveries SET group_id=? WHERE id=?", (group, row["id"]))
                         # One pending delivery crossed between these groups.
@@ -365,11 +394,8 @@ class DossierMove:
                                    "first_pending_seq=(SELECT seq FROM deliveries INDEXED BY pending_group_deliveries "
                                    "WHERE group_id=delivery_groups.id AND state='pending' ORDER BY seq LIMIT 1) WHERE id IN (?,?)",
                                    (row["group_id"], row["group_id"], group))
-                    db.execute("UPDATE delivery_reasons SET participant_epoch=? WHERE delivery_id=? AND reason='subscription'", (participant[0], row["id"]))
-                elif row["state"] == "pending" and row["active"]:
-                    self._acknowledge(db, row["recipient_id"], row)
-                elif row["state"] == "held":
-                    db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
+                else:
+                    self._settle_moved_copy(db, row)
             if (not removed_follower and row["kind"] in ("correction", "answer") and row["state"] == "pending"
                     and row["active"] and not self._correction_readable(db, row["recipient_id"], row)):
                 self._acknowledge(db, row["recipient_id"], row)
@@ -388,11 +414,12 @@ class DossierMove:
             member = row["actor_id"]
             candidates = [item for item in open_questions if item["seq"] >= row["ask_seq"]
                           and member != item["author_id"] and member in json.loads(item["addressees"])
+                          and not silence_closed(db, item["id"], member)
                           and not self._answered_since(db, source, member, item)
                           and not answered_yes(self._reaction_row(db, member, item["id"], "thumb"))]
             # The original open wait is authoritative even for a held/go-ahead ask.
             original = next((item for item in open_questions if item['id'] == row['ask_message_id']), None)
-            if original is not None:
+            if original is not None and not silence_closed(db, original["id"], member):
                 if not any(item["id"] == original["id"] for item in candidates): candidates.append(original)
             # Omitting a follower settles their public deliveries and their carried waits.
             carry_wait = bool(candidates) and member not in omitted

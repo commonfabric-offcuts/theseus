@@ -33,6 +33,38 @@ Archive Undo carries the former key as the optional `stack.aside` argument
 before restoring the key. A reply that raised the dossier in the meantime
 keeps the newer position.
 
+## One dossier at a time (1228)
+
+The signed-in person's `capabilities` view and HTTP bootstrap include
+`steady_dossier_order`, with `enabled` (boolean) and `revision` (integer).
+The default is disabled at revision zero. A client sends
+`dossier_order.set` with an empty target, `args.enabled`, and
+`expected.order_revision` from that read. Core sends a private actor change
+of kind `steady_dossier_order`, with the actor's ID and the new revision,
+so other devices can read the preference and refresh their dossier pages.
+The setting follows the person across topics. Each command sets a value,
+so a redundant set or an exact operation retry leaves the order alone.
+
+Enabling clears that reader's saved ranks in the same transaction as changing
+the preference. Each visible canonical root then uses its original sequence as
+its initial position. Earlier placement acts retain their revisions for
+retry and conflict detection, and no longer supply a position. Later hand
+moves stay in place when an open dossier
+receives a reply. New dossiers still open at the top. The first qualifying
+reply after an archive returns its dossier at the top, using the existing
+visibility and archive rules. Turning the setting off preserves the saved
+positions from which ordinary reply lifts resume. This uses existing storage.
+
+When the switch is enabled, a person can send `stack.clear_new` with
+`target.message_id` naming the current dossier root and
+`args.through_message_id` naming the last observed message in that dossier.
+Core checks both messages in the same snapshot. It clears the person's New
+deliveries and marks through that message, including folded or unloaded
+replies, and returns their counts in `cleared_new`. The operation leaves
+placement and open asks alone. New in other dossiers or after the boundary
+is preserved. The transaction publishes the ordinary private delivery and
+mark changes.
+
 The exact unmodified LIVE94 public Build is frozen in
 `tests/fixtures/item_731_original_web.{json,tar.gz}`. Native comparisons run it
 on the isolated candidate Core records, then restore every candidate public
@@ -43,3 +75,23 @@ Native cases named `item 415` measure actual dossier identities and order.
 They exercise personal moves, Archive, and starring, and capture
 unmodified before/after pages at 320, 375, 390 and laptop widths in both themes
 and engines. Desktop WebKit is engine evidence, not a real phone.
+
+### Single-dossier workflow (1230)
+
+The center and Dock view provide the active root, the newest message displayed
+there, and the full ordered Dock. The workflow registers on the view before
+the initial feed is admitted. The setting control becomes available when
+the view and the workflow are both present.
+
+A swipe right, ⌘→ from the center, or the dossier’s close button puts it away
+through the newest displayed message. Hold ⌘ during a desktop swipe for the
+existing Archive action. The page remembers passed-over questions across
+topic switches until reload. It looks for the next open question first and
+then New, across the full Dock. The caught-up page offers newly arrived
+dossiers for the reader to open. Reply uses the active dossier’s saved reply
+editor, and Dossier uses the regular topic draft. The one-dossier Dock reads
+each page with `one_dossier: true` to get the number of open questions, the
+sequence of the newest unread member, and the signed-in reader’s saved reply
+indicator for this topic. Those extra fields let the Dock show a pencil
+before the dossier is loaded and let the queue ignore New marks already
+cleared by putting it away.

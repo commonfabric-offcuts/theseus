@@ -13,7 +13,7 @@
    .reply-stack              a stack; data-stack (its head's id), data-seq,
                              data-dossier (its canonical root), data-empty,
                              data-fold = head | folded | open,
-                             data-head-open, data-placed, data-single,
+                             data-head-open, data-placed, data-single, data-unframed,
                              data-renaming = true | false,
                              data-color = agent (with its agent-* class) | ''
      > [data-id]             its head's entry (a card, or a fold's card), the
@@ -166,7 +166,8 @@
   display:flex;align-items:baseline;column-gap:.5rem;margin:0;padding:var(--stack-tab-pad);
   border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;background:var(--stack-folder);color:var(--stack-folder-ink);
   font-size:.78rem;font-weight:400;line-height:var(--stack-meta-lh);text-align:left;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.reply-stack:not(.only-new *) .stack-head-card:not(.stack-frame-head)>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
+.reply-stack:not(.only-new *) .stack-head-card:not(.stack-frame-head)>.stack-head,
+.reply-stack:is([data-center-dossier],[data-prepared-dossier]):has(>.stack-toggle)>.stack-frame-head>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
 .stack-frame-head .stack-name:focus-visible,
 .stack-frame-head .stack-name[data-dossier-focus=keyboard]:focus{outline:2px solid var(--focus);outline-offset:1px}
 .reply-stack :is(.stack-toggle,.stack-name)[data-dossier-focus=pointer]:focus-visible{outline:none}
@@ -194,13 +195,12 @@
    whether a press finds them (clip-path, below), and their room, --stack-tools-room, which the tab's cap and an
    agent-only dossier's quiet row leave them. The tab's cap leaves its curved corner and that room: in a wide window
    the tab's own reach (--stack-tab-max, 70%) leaves more, so nothing moves; on a phone the tab, at 85% of the folder
-   at rest, gives the room back once Reply and ⋯ show, so they stand on the folder,
+   at rest, gives the room back when the controls show, so they stand on the folder,
    inside its right edge, never past it in the page's margin. A dossier being renamed has no glyphs (reply-stacks.mjs
    takes them out), so neither number is 1 there. */
-.reply-stack{--stack-cover-tools:0;--stack-base-tools:3;--stack-tool-gap:.25rem;
-  --stack-tools-w:calc((var(--stack-base-tools) + var(--stack-cover-tools)) * var(--stack-tool-size) + (var(--stack-base-tools) + var(--stack-cover-tools) - 1) * var(--stack-tool-gap) + .1rem);
+.reply-stack{--stack-tool-gap:.25rem;
+  --stack-tools-w:calc(4 * var(--stack-tool-size) + 3 * var(--stack-tool-gap) + .1rem);
   --stack-tools-shown:0;--stack-tools-held:var(--stack-tools-shown);--stack-tools-room:calc(var(--stack-tools-held) * var(--stack-tools-w))}
-.reply-stack[data-ask-cover=true]{--stack-cover-tools:1}
 .reply-stack:has(>.stack-tools):is(:focus-within,:has(.lit),:has(>.stack-tools [aria-expanded=true])){--stack-tools-shown:1}
 @media(hover:hover){
   .reply-stack:has(>.stack-tools){--stack-tools-held:1}
@@ -213,8 +213,8 @@
    are clipped to nothing, which by one property both hides them and leaves a press nothing to find there; held, the
    clip reaches past them by .5rem, so a focus ring round a glyph is drawn whole. */
 .reply-stack>.stack-tools{position:absolute;z-index:1;right:0;top:calc(-1 * var(--stack-tab-h));height:var(--stack-tab-h);
-  display:flex;align-items:center;justify-content:flex-end;gap:var(--stack-tool-gap);padding-right:.1rem}
-.reply-stack>.stack-tools>*{opacity:var(--stack-tools-shown);clip-path:inset(calc(50% - var(--stack-tools-held) * (50% + .5rem)))}
+  display:flex;align-items:center;justify-content:flex-end;gap:var(--stack-tool-gap);padding-right:.1rem;pointer-events:none}
+.reply-stack>.stack-tools>*{pointer-events:auto;opacity:var(--stack-tools-shown);clip-path:inset(calc(50% - var(--stack-tools-held) * (50% + .5rem)))}
 .stack-tool{display:grid;place-items:center;flex:none;width:var(--stack-tool-size);height:var(--stack-tool-size);min-height:0;padding:0;
   border:0;border-radius:.4rem;background:transparent;color:var(--stack-meta-ink);font-size:1.05rem;font-weight:700;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .stack-tool[hidden]{display:none}
@@ -222,22 +222,68 @@
 .stack-tool[aria-expanded=true]{background:var(--row-current);color:var(--ink)}
 .stack-tool:focus-visible{outline:2px solid var(--stack-ring);outline-offset:1px}
 .stack-tool .glyph{width:1.1rem;height:1.1rem}
-.stack-cover-request{position:relative;flex:none;width:var(--stack-tool-size);height:var(--stack-tool-size)}
-.stack-cover-request>.cover-refresh-glyph{width:var(--stack-tool-size);min-width:var(--stack-tool-size);height:var(--stack-tool-size);min-height:var(--stack-tool-size);padding:0;color:var(--stack-meta-ink)}
-.stack-cover-request>.cover-refresh-status:not(:empty){position:absolute;right:0;top:100%;width:max-content;max-width:min(18rem,80vw);padding:.25rem;background:var(--stack-sheet);border:1px solid var(--line)}
-.reply-stack:has(>.stack-tools .cover-refresh-status:not(:empty)){--stack-tools-shown:1;--stack-tools-held:1}
-.stack-cover-request:has(.cover-refresh-status:not(:empty)){clip-path:none}
-/* Pending activity stays visible independently; sibling tools retain their rest rule. */
-.reply-stack:has(>.stack-tools .cover-refresh-glyph[data-pending=true]){--stack-tools-room:var(--stack-tools-w)}
-.stack-cover-request:has(.cover-refresh-glyph[data-pending=true]){opacity:1;clip-path:none}
 /* By touch each glyph is 44px square. */
 @media(pointer:coarse){:root{--stack-tool-size:2.75rem}.reply-stack{--stack-tool-gap:0rem}}
-.reply-stack>.stack-tools>.stack-tool[data-tool=dossier-reply]{display:none}
-/* The narrow title bar keeps two independent hit areas. Close stays in ⋯. */
-@media(max-width:760px){
-  .reply-stack{--stack-base-tools:2}
-  .reply-stack>.stack-tools>.stack-tool:is([data-tool=reply],[data-tool=keep]){display:none}
-  .reply-stack>.stack-tools>.stack-tool[data-tool=dossier-reply]:not([hidden]){display:grid}
+
+/* A person's original message has its face and byline tools before the
+   dossier acquires a reply, name or cover. Keep the words at the same inset. */
+.reply-stack[data-unframed=true] {
+  margin:0 0 1.25rem;
+  padding:0;
+  border:0;
+  background:none;
+  box-shadow:none;
+}
+.reply-stack[data-unframed=true]::before,
+.reply-stack[data-unframed=true]::after,
+#messages .reply-stack[data-unframed=true] > .stack-frame-head { display:none; }
+.reply-stack[data-unframed=true] > .message-card,
+.reply-stack[data-unframed=true] > .message-fold > .message-card {
+  border-radius:.95rem;
+  padding-inline:calc(1.15rem + var(--stack-pad));
+}
+.reply-stack[data-unframed=true] {
+  --byline-tools:2;
+  --byline-tool-width:calc(var(--stack-tool-size) + .15rem);
+  --byline-thumb:0;
+}
+.reply-stack[data-unframed=true] .message-card > .message-author {
+  padding-inline-end:calc((var(--byline-tools) + var(--byline-thumb)) * var(--byline-tool-width) + .35rem);
+}
+@media (min-width:761px) and (pointer:fine) {
+  .reply-stack[data-unframed=true]:is(:hover,:focus-within,:has(>.lit),:has(>.stack-tools [aria-expanded=true])) {
+    --byline-tools:4;
+  }
+  .reply-stack[data-unframed=true]:has(> .stack-tools > [data-tool=thumb]) { --byline-thumb:1; }
+}
+.reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools > [data-card-tool=pop] { display:none; }
+.reply-stack[data-unframed=true] .message-card > .message-reactions > [data-react=thumb][data-thumb-chip] { display:none; }
+#main[data-hide-unwatched] :is(#messages, #message-windows > .message-window:not([data-cross-topic-window]))
+  .reply-wait[data-unwatched=true] { display:none; }
+.reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-tools:has(>[data-card-tool=pop]):not(:has(>button:not([hidden],[data-card-tool=pop]))) { display:none; }
+.reply-stack[data-unframed=true] > .stack-tools {
+  --stack-tools-shown:1;
+  --stack-tools-held:1;
+  inset-block-start:.55rem;
+  inset-inline-end:.6rem;
+  height:2.25rem;
+  gap:.15rem;
+}
+.reply-stack[data-unframed=true]:not(:hover,:focus-within,:has(>.lit)) > .stack-tools > :not([data-tool=reply],[data-tool=menu]) { display:none; }
+.reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb] .reaction-ungiven-emoji { filter:grayscale(1) brightness(.65); }
+.reply-stack[data-unframed=true] > .stack-tools > [data-tool=thumb][aria-pressed=true] .reaction-ungiven-emoji { filter:none; }
+.reply-stack[data-unframed=true] > .stack-rename {
+  position:relative;
+  inset:0;
+  order:-1;
+  margin-bottom:.4rem;
+}
+@media (max-width:760px), (pointer:coarse) {
+  .reply-stack[data-unframed=true] { --stack-tool-size:2.75rem; }
+  .reply-stack[data-unframed=true] > .stack-tools { inset-block-start:.2rem; height:2.75rem; }
+  .reply-stack[data-unframed=true] > .stack-tools > .stack-tool[data-tool=reply]:not([hidden]) { display:grid; }
+  .reply-stack[data-unframed=true] > .stack-tools > .stack-tool:not([data-tool=reply],[data-tool=menu]) { display:none; }
+  .reply-stack[data-unframed=true] .message-card > .message-reactions > .reaction-count[data-react=thumb][data-thumb-chip] { display:inline-flex; }
 }
 
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,
@@ -278,16 +324,9 @@
      selectable and the row below available to its own controls. */
   .stack-pen::after{content:"";position:absolute;inset-block-end:0;inset-inline-start:-4px;inline-size:44px;block-size:44px}
 }
-/* The second line, one quiet run joined by "·": who started it, the marks of what the first message carries (item 127),
-   a minted name's Named by (item 479), New, the star, then the count, who replied and what is new. It never wraps to a
-   third: New, the star and the count keep their width, and the parts that can give way start from no width, so the line holds them all, and take
-   the room left in turn, by their weights: who began it first, then the marks, then who replied and what is new. On a
-   narrow tab who replied and what is new give way first, then the marks, whole glyphs dropped from the end (a mark
-   that does not fit wraps below the first line and is clipped; the empty first item holds that line at the run's
-   height and lets even the first mark go), then who began it, cut short, its whole name its tooltip (reply-stacks.mjs);
-   the count always shows, as it did before the marks. What room the marks do not fill sits before them, a space before
-   the glyphs. The count, who replied and what is new are parts of the line themselves: .stack-meta, which holds them
-   as one run of words, lays out as its children (below). */
+/* New and the star keep their width. As the tab narrows, repliers give way
+   first, then the marks (whole glyphs clip off the end), then the author.
+   Let the reply count shorten too so “replies shown” cannot push New over Reply. */
 .stack-who{flex:10000 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink)}
 .stack-tab-details>.card-carries{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;align-self:center;flex:100 1 0;min-width:0;max-width:max-content;
   height:var(--stack-meta-lh);overflow:hidden}
@@ -302,7 +341,7 @@
 .stack-tab-details .refresh-request-line{flex:0 1 auto}
 /* A minted name (item 479) says who named it, after the marks of the first message. It keeps its own width ahead of
    the parts that give way, so short of room who began it, the marks and who replied give way first; only a name too
-   long for the tab is shortened by its ellipsis. The count, New and the star keep theirs. */
+   long for the tab is shortened by its ellipsis. New and the star keep theirs. */
 .stack-named{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink);font-style:italic}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
@@ -323,12 +362,12 @@
 .stack-star[data-starred=true]{color:var(--stack-star)}
 .stack-star:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .stack-meta{flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink)}
-/* On the full tab (a compact row keeps .stack-meta whole), the count keeps its width and who replied and what is
-   new give way, each a part of the line. */
+/* A full tab lays out the parts of .stack-meta separately. */
 .reply-stack:not([data-compact=true]) .stack-head>.stack-meta{display:contents}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta::before{content:none}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>*{margin-left:calc(.3em - .5rem)}
-.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count{flex:none}
+.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count{
+  flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>:is(.stack-repliers,.stack-fresh){flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis}
 .stack-fresh{color:var(--highlight-text);font-weight:700}
@@ -390,7 +429,7 @@
   .message-edit-in-card .reply-echo-marker{min-height:2.75rem}
   /* The composer caps the reading height. Leave room outside that cap for the
      overhang so a short preview neither clips the target nor scrolls. */
-  [data-card-reply]:not(.show-full,[data-dossier-end])>.message-preview:has(.reply-echo-marker){
+  [data-card-reply]:not(.show-full)>.message-preview:has(.reply-echo-marker){
     box-sizing:content-box;padding-block:.6rem .75rem
   }
 }
@@ -505,6 +544,9 @@
 .message-card[data-folded=true]>.message-folded>.folded-author{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]>.message-folded:not(.stack-record-row)>.folded-author{flex-shrink:0;max-inline-size:60%}
 .folded-words{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+:is(.message-folded,.message-earlier,.stack-record-preview):has(>.fold-picture)>.folded-words{flex:none}
+.fold-picture{display:inline-block;flex:none;vertical-align:middle;width:1.4rem;height:1.4rem;margin-inline:.35rem}
+.fold-picture>.image-thumb{width:100%;height:100%;object-fit:contain;border-radius:.2rem;pointer-events:none}
 .folded-edit-wait{display:flex;flex:0 1 auto;align-items:baseline;gap:.35rem;min-width:0}
 .folded-edit-wait>.stack-pending-recipients{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .folded-thumb{flex:none;align-self:center;padding:0 .4rem;border-radius:1rem;line-height:1.5rem;color:var(--muted);cursor:pointer}
@@ -738,6 +780,28 @@
   :root{--stack-folded-height:56px}
   .reply-stack:not(.only-new *) .folded-thumb{margin:0}
 }
+/* Keep the badge's 44px hit area below the title controls. The details can
+   use the space under the chevron when four tools leave a narrow tab. */
+@media (pointer:coarse){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+    --stack-tab-h:calc(var(--stack-name-lh) + .7rem + 44px);--stack-tab-pad:.4rem .4rem 0}
+  .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){
+    flex-basis:44px;align-items:center;margin-top:.3rem}
+  .reply-stack:not([data-compact=true]):has(>.stack-toggle) .stack-tab-details:has(.stack-new-action){
+    margin-left:calc(.4rem - var(--stack-toggle-size) - 2 * var(--stack-toggle-inset))}
+  .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
+    box-sizing:border-box;min-width:44px;min-height:44px;text-align:center;background-clip:content-box;
+    padding-block:calc((44px - var(--stack-meta-lh)) / 2)}
+}
+/* In the narrowest tabs the star and a multi-digit badge alone can exceed
+   the available width. Give New its own row inside the tab. */
+@media (max-width:23rem) and (pointer:coarse){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+    --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-meta-lh) + 44px)}
+  .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-meta-lh)}
+  .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
+    position:absolute;bottom:0;inset-inline:.25rem;margin:0;overflow:hidden;text-overflow:ellipsis}
+}
 /* A touch screen: quiet line buttons keep full tap targets. */
 @media(pointer:coarse){:is(.stack-split,.stack-unplace){min-height:2.75rem;margin-block:-.5rem}}
 
@@ -763,7 +827,7 @@
 .reply-stack[data-compact=true]:not(.only-new *)>.stack-tools{top:0;right:0;height:2.75rem}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head-card>.stack-head{padding-right:max(.7rem,var(--stack-tools-room))}
 .reply-stack[data-compact=true]:not(.only-new *)>.stack-placed-line{display:none}
-#messages[data-show-coordination=false]>[data-coordination=agents]:not([data-coordination-revealed=true]){display:none}
+#messages[data-show-coordination=false]>[data-coordination=agents]:not([data-coordination-revealed=true],[data-center-dossier]){display:none}
 
 /* A dossier's cover (item 624, web/dossier-cover.mjs): first in the folder, under its tab and above the head's
    message, open or closed. It wears the folder's own colour, with a subtle inset shadow. Its pills are one language:
@@ -848,6 +912,7 @@
 .cover-words{min-width:0;overflow-wrap:anywhere}
 .cover-label{color:var(--muted);font-size:.78rem;font-weight:600;letter-spacing:.02em}
 .cover-note{display:block;color:var(--muted);font-size:.8rem}
+.cover-open-answer-reason{min-inline-size:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .cover-src{color:var(--muted);font-size:.74rem;font-variant-numeric:tabular-nums;opacity:.85;white-space:nowrap}
 .cover-words>.words-link{overflow-wrap:anywhere}
 .cover-wait-lead,.cover-wait-question{display:block}
@@ -1366,9 +1431,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   font-size: .75rem;
   overflow-wrap: anywhere;
 }
-.cover-bars-chart:not(:has(.cover-bar-column:is(:hover, :focus-within))) .cover-bar-button[aria-expanded=true] + .cover-bar-readout,
-.cover-bars-chart:not(:has(.cover-bar-column:hover)) .cover-bar-column:focus-within .cover-bar-readout,
-.cover-bar-column:hover .cover-bar-readout { display: block; }
+.cover-bar-button[aria-expanded=true] + .cover-bar-readout { display: block; }
 @media (max-width:520px) {
   .cover-slot-strip { grid-auto-flow: row; }
   .cover-slot-box + .cover-slot-box {
@@ -1399,6 +1462,8 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 .ask-choice-lines > :is(.ask-choice-other, .cover-answers) {
   margin-inline-end:var(--ask-close-space);
 }
+.ask-choice-lines:has(> .ask-review-trigger) > .ask-choice-other{margin-inline-end:0}
+.ask-choice-lines > .ask-review-trigger{margin-inline-end:var(--ask-close-space)}
 .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]:nth-last-child(1 of .ask-choice-chip)) {
   padding-block-end:var(--ask-close-space);
 }
@@ -1592,15 +1657,26 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 
 @media(prefers-color-scheme:dark){.reply-stack:not(.only-new *) .message-card:not(.own-message,.agent-card,.person-card):hover{--message-card-surface:#353f41}}
 
-/* Edit echoes sit below the messages and use the reply echo's face. */
+/* Dossier changes follow their message. Record keeps a jump to that message. */
 .edit-echo{min-width:0;margin-top:var(--stack-sheet-gap)}
 .edit-echo-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem}
 .edit-echo-controls>.reply-echo{margin:0}
-.edit-echo .reply-echo-heading::before{content:'↻'}
 .edit-echo-toggle{--echo-hover:var(--row-hover);padding-inline:.7rem;-webkit-tap-highlight-color:transparent}
 .edit-echo-toggle[aria-expanded=true]{--echo-fill:var(--row-current);--echo-hover:var(--row-current);color:var(--ink)}
+.edit-echo-earlier,.stack-record-edit{
+  display:inline-block;min-height:2rem;padding:.25rem .2rem;border:0;border-radius:.25rem;background:transparent;
+  color:var(--ink);font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.edit-echo-earlier{text-decoration:underline;text-underline-offset:.14em}
+.edit-echo-earlier:hover,.stack-record-edit:hover{background:var(--row-hover)}
+.edit-echo-earlier:focus-visible,.stack-record-edit:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.stack-record-edits{display:grid;gap:0;margin:0 .8rem var(--stack-sheet-gap)}
+.stack-record-edit{padding-inline:.5rem;color:var(--muted);font-size:.78rem;text-align:start;overflow-wrap:anywhere}
+@media(pointer:coarse){
+  .edit-echo-earlier,.stack-record-edit{min-height:2.75rem}
+}
 .edit-echo-diff{margin:.25rem 0 0;padding:.55rem .8rem;border-radius:var(--stack-r-sheet);
   background:var(--stack-read-sheet);color:var(--ink);font-size:.82rem;overflow-wrap:anywhere}
+.dossier-edit-echo{margin-inline:.8rem;margin-bottom:var(--stack-sheet-gap)}
 .edit-echo-change{display:grid;grid-template-columns:3.3rem minmax(0,1fr);gap:.45rem;margin:.15rem 0;white-space:pre-wrap}
 .edit-echo-change strong{color:var(--muted);font-size:.76rem}
 .message-edit-history-button{display:inline-block;margin-inline-start:.45rem;font-size:.78rem;
@@ -1637,13 +1713,12 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 /* The tab follows the finger over a well sized to the tab at rest. */
 @property --feed-swipe-x{syntax:"<length>";inherits:true;initial-value:0px}
 #messages>.reply-stack .stack-head{touch-action:pan-y pinch-zoom}
+#messages>.reply-stack[data-unframed=true] > .message-card > .message-author{touch-action:pan-y pinch-zoom}
 #messages:has(>[data-feed-dossier-swipe]){overflow-x:clip;overflow-clip-margin:4px}
-.reply-stack[data-feed-dossier-swipe] :is(.stack-head-card>.stack-head,.stack-toggle){translate:var(--feed-swipe-x) 0}
+.reply-stack[data-feed-dossier-swipe] :is(.stack-head-card>.stack-head,.stack-toggle,.stack-tools){translate:var(--feed-swipe-x) 0}
+.reply-stack[data-unframed=true][data-feed-dossier-swipe] > :is([data-id],.dossier-edit-echo){translate:var(--feed-swipe-x) 0}
 .reply-stack[data-feed-dossier-swipe] .stack-head-card>.stack-head{background:var(--stack-folder)}
-.dossier-swipe-band.feed-dossier-swipe-band{inset:auto;overflow:hidden;border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;
-  box-shadow:inset 0 1px 4px color-mix(in srgb,var(--ink) 20%,transparent);box-sizing:border-box;align-items:flex-start;
-  padding:.55rem 0 .55rem 3px;gap:2px;font-size:.75rem;white-space:nowrap}
-.feed-dossier-swipe-band>svg{width:13px;flex:none}
+.one-dossier-swipe-band.feed-dossier-swipe-band{position:absolute;text-align:center;line-height:1.2}
 .feed-dossier-swipe-release{position:fixed;inset:0;pointer-events:none;overflow:clip;z-index:25}
 .feed-dossier-swipe-flight>.reply-stack{position:absolute;margin:0;box-sizing:border-box}
 
@@ -1674,10 +1749,16 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   --cover-wait-tag:var(--soft);--cover-wait-tag-ink:var(--ink);--cover-wait-tag-note:var(--muted)
 }
 .cover-reader-waits .cover-wait-tagged{
-  --cover-wait-tag:var(--agent-tag);--cover-wait-tag-ink:#26312e;--cover-wait-tag-note:#465550
+  --cover-wait-tag:var(--agent-tag);--cover-wait-tag-ink:#f3f8f6;--cover-wait-tag-note:#d9e0de
 }
-@media(prefers-color-scheme:dark){
-  .cover-reader-waits .cover-wait-tagged{--cover-wait-tag-ink:#f3f8f6;--cover-wait-tag-note:#d9e0de}
+:root[data-agent-colors=vivid] .cover-reader-waits .cover-wait-tagged{
+  --cover-wait-tag-hover-mix:black
+}
+/* Black keeps dark agent tags even when the system appearance is Light. */
+@media(prefers-color-scheme:light){
+  :root:not([data-look=black]) .cover-reader-waits .cover-wait-tagged{
+    --cover-wait-tag-ink:#26312e;--cover-wait-tag-note:#465550;--cover-wait-tag-hover-mix:initial
+  }
 }
 .cover-reader-waits .cover-payload{grid-template-columns:minmax(0,1fr)}
 .cover-reader-waits .cover-payload > *{grid-area:auto;justify-self:start;max-width:100%;min-width:0}
@@ -1712,6 +1793,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   border-color:var(--line);background:var(--cover-wait-tag);color:var(--cover-wait-tag-ink)
 }
 .cover-reader-wait button.ask-choice-chip .ask-choice-suffix{color:var(--cover-wait-tag-note)}
+:root[data-agent-colors=vivid] .cover-reader-wait.cover-wait-tagged button.ask-choice-chip .ask-choice-suffix,
+.cover-reader-wait.cover-wait-tagged button.ask-choice-chip:not(:disabled):hover .ask-choice-suffix{color:inherit}
 :root[data-look=black] .cover-wait-tagged .ask-choice-group:has(button[data-marks-done]) button.ask-choice-chip{
   --cover-wait-tag-ink:var(--ink);--cover-wait-tag-hover-mix:black
 }
@@ -1735,16 +1818,12 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-window-tools{display:none}
 @media(min-width:761px) and (hover:hover) and (pointer:fine){
   :is(.message-author,[data-cover-window-handle]){cursor:grab}
-  html:not([data-touch-card-tools]) .reply-stack:has(>.stack-tools>.message-pop-out){--stack-base-tools:4}
   .cover-window-tools{display:flex;gap:.25rem;opacity:0;pointer-events:none}
   .cover-window-tools .stack-tool{color:inherit}
   .cover-window-tools .stack-tool:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
   .dossier-cover:is(:hover,:focus-within) .cover-window-tools{opacity:1;pointer-events:auto}
 }
-@media(max-width:760px),(hover:none),(pointer:coarse){
-  .stack-tools>.message-pop-out{display:none}
-}
-[data-touch-card-tools] :is(.stack-tools>.message-pop-out,.cover-window-tools>.cover-pop-out){display:none}
+[data-touch-card-tools] .cover-window-tools>.cover-pop-out{display:none}
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
 /* Contain at the surface edge. Clipped text inside a window must pass the
    wheel up to its scrollable body. The inline Reader belongs to the feed. */
@@ -2024,6 +2103,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions>.message-card-reply{display:inline-grid;--window-action-size:44px}
   .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>.message-card-reply)>.reaction-first{display:inline-flex}
 }
+.reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-reply { display:none; }
 .message-window-resize{
   position:absolute;inset:auto 0 0 auto;width:16px;height:16px;cursor:nwse-resize;
   touch-action:none;background:linear-gradient(135deg,transparent 60%,#869398 61%,#869398 66%,transparent 67%,transparent 79%,#869398 80%,#869398 85%,transparent 86%)
@@ -2096,7 +2176,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   font-size:.8rem;color:#c2cdce}
 .cover-window-writer{display:flex;gap:.18rem;align-items:baseline;min-inline-size:0;max-inline-size:100%;white-space:nowrap}
 .cover-window-author,.cover-window-excerpt{min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cover-window-author{max-inline-size:16ch}
+.cover-window-author{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-inline-size:16ch;white-space:normal;overflow-wrap:anywhere}
 .cover-window-time{flex:none;max-inline-size:100%;overflow-wrap:anywhere}
 /* The preview uses any spare space without affecting when the footer wraps. */
 .cover-window-excerpt{flex:1 1 0;contain:inline-size}
@@ -2486,6 +2566,8 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   color:var(--muted);margin:0;white-space:pre-line}
+.for-you-deadline-words{-webkit-line-clamp:2;color:color-mix(in srgb,var(--muted) 80%,var(--ink));
+  font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;white-space:normal}
 :is(.agent-card-wait-source,.for-you-context):has(.for-you-link){display:block}
 .for-you-link{
   display:inline-grid;grid-template-columns:minmax(0,1fr);align-items:center;max-inline-size:100%;
@@ -2541,7 +2623,7 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 :is(.for-you-window,.for-you-sheet) a.agent-card-wait-dossier{color:inherit;text-underline-offset:.15em}
 .for-you-open-now{display:none;color:var(--muted);font-size:.78rem}
 .for-you-list-row[data-open-now] .for-you-open-now{display:inline}
-.for-you-list-row:is([data-open-now],[data-popped-out]) :is(.agent-card-wait-actions,.for-you-reply,.for-you-check-corner,.for-you-pop,.for-you-dismiss){display:none}
+.for-you-list-row:is([data-open-now],[data-popped-out]) .for-you-pop{display:none}
 .for-you-list-row:is([data-open-now],[data-popped-out]) .agent-card-wait-row,
 .for-you-window .for-you-list-row:is([data-open-now],[data-popped-out]):not([data-release-item]) .agent-card-wait-meta{cursor:pointer;touch-action:auto;user-select:auto;-webkit-user-select:auto}
 .for-you-popped-out{flex:none;border:0;background:transparent;color:var(--muted);font-size:.78rem;padding:.2rem 0}
@@ -2579,6 +2661,36 @@ button.ask-choice-chip.for-you-still-needed-aged:not(:disabled):hover{
 }
 button.ask-choice-chip.for-you-still-needed-aged[data-result=other]{
   background:transparent;border-color:transparent;color:var(--muted);font-weight:400
+}
+.ask-review-line,.ask-review-closed,.ask-review-settled,.ask-review-notice{
+  color:var(--muted);font-size:.82rem;line-height:1.45
+}
+.ask-review-line,.ask-review-heading{display:block}
+.ask-review-heading{font-weight:600}
+.ask-review-heading::before{content:"";display:inline-block;width:.42rem;height:.42rem;margin-inline-end:.42rem;
+  border-radius:50%;background:currentColor;vertical-align:.1em}
+.ask-review-closed,.ask-review-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem}
+.ask-review-closed > :is(.ask-review-line,.ask-review-heading),.ask-review-actions{flex-basis:100%}
+.cover-closed-asks{display:grid;gap:.45rem}
+.cover-closed-asks .ask-review-closed,.cover-closed-settled .ask-review-closed{
+  padding:.55rem .7rem;border-inline-start:2px solid var(--line);background:var(--panel)
+}
+.ask-review-closed :is(.cover-wait-byline,.cover-wait-question){flex-basis:100%;margin:0}
+.ask-review-actions[hidden]{display:none}
+.ask-review-notice:empty{display:none}
+.ask-review-kept{color:var(--ink);font-weight:700}
+button.ask-review-pull{
+  display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
+  border:0;background:transparent;color:var(--ink);padding:0 .25rem;min-block-size:1.5rem;
+  text-decoration-line:underline;text-decoration-style:dotted;text-underline-offset:.2em
+}
+button.ask-review-trigger{border-style:dashed}
+button.ask-review-trigger:is(.ask-review-fresh,.for-you-still-needed-aged){border-style:solid}
+button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;padding:.2rem .38rem;color:var(--muted)}
+@media(max-width:760px),(pointer:coarse){
+  :is(.ask-review-actions,.ask-review-closed,.ask-review-line,.ask-choice-lines) button.ask-choice-chip{
+    min-inline-size:44px;min-block-size:44px
+  }
 }
 .for-you-list-row{display:grid;grid-template-rows:1fr;transition:grid-template-rows 220ms ease,opacity 220ms ease}
 .for-you-list-row.for-you-tearing{opacity:.4}
@@ -2776,3 +2888,161 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 .for-you-answer .for-you-result:empty, .for-you-answer .for-you-reply:empty { display: none; }
 
 .for-you-answer [hidden] { display: none; }
+
+#messages[data-single-dossier-view] > :is(.reply-stack:not([data-center-dossier]),.topic-window-gaps,.topic-dossier-gap,.stack-controls,.moved-dossiers),
+#messages[data-single-dossier-view] > .reply-stack > .stack-placed-line{display:none}
+#messages[data-single-dossier-view] .reply-stack[data-center-dossier] > .stack-frame-head{display:block}
+#messages[data-notices-page] > :is(.topic-window-gaps, .topic-dossier-gap, .stack-controls, .moved-dossiers, .one-dossier-caught-up),
+main:has(#messages[data-notices-page]) .new-above,
+#messages[data-notices-page] > .reply-stack[data-notice-card] > :is(.stack-frame-head, .dossier-cover, .stack-placed-line),
+#messages[data-notices-page] > .reply-stack[data-notice-card]::after { display: none; }
+#messages[data-notices-page] > .reply-stack[data-notice-card] {
+  display: block;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--paper);
+  box-shadow: none;
+  padding: .2rem var(--stack-pad);
+}
+#messages[data-notices-page] > .reply-stack[data-notice-card] > .stack-tools {
+  inset-block-start: .25rem;
+  inset-inline-end: var(--stack-pad);
+  height: var(--stack-tool-size);
+}
+#messages[data-notices-page] > .reply-stack[data-notice-card] .message-author {
+  padding-inline-end: var(--stack-tools-room);
+}
+#messages[data-notices-page] > .reply-stack[data-notice-card]:not(:has(~ [data-notice-card])) {
+  border-radius: 0 0 var(--stack-r) var(--stack-r);
+  margin-bottom: 1.5rem;
+  padding-bottom: var(--stack-pad);
+}
+.notices-page-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: 1rem 0; }
+.notices-page-label {
+  margin-inline-end: auto;
+  padding: .5rem .8rem;
+  border-start-start-radius: var(--stack-r-tab);
+  border-start-end-radius: var(--stack-r-tab);
+  background: var(--paper);
+}
+.notices-page-label h2 { font-size: 1em; margin: 0; }
+.notices-page-detail { color: var(--muted); }
+.notices-page-heading button { min-block-size: 44px; }
+
+.for-you-place:has(.outside-provenance) {
+  max-width: 100%;
+  min-width: 0;
+  overflow: visible;
+}
+.for-you-agent:has(.outside-provenance) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  background: transparent;
+  padding-inline: 0;
+}
+:is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-meta:has(.outside-provenance) {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.open-dossier-detail:has(.outside-provenance) {
+  white-space: normal;
+}
+.outside-reader-author {
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: start;
+}
+
+.topic-pins {
+  margin-block: 1.5rem 2.75rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--panel);
+}
+.topic-pins[hidden],
+body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins {
+  display: none;
+}
+.topic-pins-heading {
+  margin: 0;
+  padding: .4rem .75rem;
+  color: var(--muted);
+  font-size: .68rem;
+  font-weight: 650;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.topic-pin-line {
+  display: flex;
+  box-shadow: inset 0 1px var(--line);
+}
+.topic-pin-line:focus-within,
+.topic-pin-line:hover { background: var(--row-hover); }
+.topic-pin-open,
+.topic-pin-remove,
+.topic-pins-more {
+  min-height: 2rem;
+  padding: .28rem .7rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.topic-pin-open {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+}
+.topic-pin-open > .glyph,
+.topic-pin-remove > .glyph {
+  width: .9rem;
+  height: .9rem;
+  flex: none;
+  color: var(--muted);
+}
+.topic-pin-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topic-pin[data-dimmed] .topic-pin-title,
+.topic-pin-kind,
+.topic-pins-more { color: var(--muted); }
+.topic-pin-unread:not([hidden]) {
+  flex: none;
+  padding: .08rem .45rem;
+  border-radius: 1rem;
+  background: var(--line);
+  font-size: .72rem;
+}
+.topic-pin-kind {
+  flex: none;
+  font-size: .66rem;
+  letter-spacing: .055em;
+  text-transform: uppercase;
+}
+.topic-pin-remove { opacity: 0; }
+.topic-pin-line:hover .topic-pin-remove,
+.topic-pin-line:focus-within .topic-pin-remove { opacity: 1; }
+.topic-pin-panel {
+  padding: .55rem;
+  border-top: 1px solid var(--line);
+}
+.topic-pin-panel > .message-card + .message-card { margin-top: .35rem; }
+.topic-pin-panel > .topic-pin-cover { padding: 0; }
+.topic-pin-cover > .dossier-cover { padding: .7rem .9rem .75rem; border-radius: inherit; }
+.topic-pin-panel .topic-pin-source { display: block; margin-top: .35rem; }
+.topic-pins-more:not([hidden]) { width: 100%; border-top: 1px solid var(--line); text-align: start; }
+@media (max-width: 760px) {
+  .topic-pin-open, .topic-pin-remove, .topic-pins-more { min-height: 44px; }
+  .topic-pin-remove { min-width: 44px; opacity: 1; }
+  .topic-pin-kind { display: none; }
+}

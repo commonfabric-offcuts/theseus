@@ -18,7 +18,7 @@ let browser;
 
 const sample = page => page.evaluate(() => {
   const root = document.querySelector('#outline');
-  const outcomes = [...root.querySelectorAll('.ol-name')].map(row => [row.dataset.workspaceId, row.title]);
+  const outcomes = [...root.querySelectorAll('.ol-name')].map(row => [row.dataset.workspaceId, row.querySelector('.ol-title').textContent]);
   const topics = [...root.querySelectorAll('a[data-topic-id]')].map(row => row.dataset.topicId);
   const stars = [...root.querySelectorAll('a[data-dossier-id]')].map(row => row.dataset.dossierId);
   const saved = JSON.parse(sessionStorage.getItem('aim-next.outline-snapshot.v1') ?? 'null');
@@ -60,7 +60,7 @@ try {
           const legacyHeadings = [...document.querySelectorAll('#rail > :is(#outcome-navigation,#topic-navigation) h2')]
             .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible').map(el => el.textContent);
           return {
-            visible, outcomes: [...root?.querySelectorAll('.ol-name') ?? []].map(row => row.title),
+            visible, outcomes: [...root?.querySelectorAll('.ol-name') ?? []].map(row => row.querySelector('.ol-title').textContent),
             topics: root?.querySelectorAll('a[data-topic-id]').length ?? 0,
             stars: root?.querySelectorAll('a[data-dossier-id]').length ?? 0, legacyHeadings,
           };

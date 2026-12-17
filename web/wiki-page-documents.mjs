@@ -53,7 +53,7 @@ export class WikiPageDocuments {
 
   visible() {
     const { frame } = this;
-    return this.current() && frame.section === (frame.sections.find(name => name !== 'Notes') ?? 'Notes');
+    return this.current() && frame.section === (frame.firstContentSection() ?? 'Notes');
   }
 
   async read(read = null) {
@@ -174,7 +174,6 @@ export class WikiPageDocuments {
     const notebook = source.kind === 'page';
     putText(entry.tile, notebook ? '✎' : count > 1 ? String(count) : fileTile(file));
     putText(entry.name, source.document_name);
-    entry.open.title = source.document_name;
     if (count > 1) entry.open.setAttribute('aria-expanded', String(!entry.files.hidden));
     else entry.open.removeAttribute('aria-expanded');
     putText(entry.size, notebook ? 'Notebook page' : count > 1 ? count.toLocaleString() + ' files' : fileSize(file.size_bytes));

@@ -118,7 +118,7 @@ export function sending(draft, names, kindOf, options = {}) {
 // place: where the writing is posted when that is not the topic being read
 // ("the conversation"), or null; its readers are that place's, so this
 // topic's people are not named as them.
-export function audienceWords({ choice, switched, waitingForRecipient }, names, everyone, { answeringWhisper = false, place = null } = {}) {
+export function audienceWords({ choice, switched, waitingForRecipient }, names, everyone, { answeringWhisper = false, place = null, wake = null } = {}) {
   if (choice === 'whisper') {
     if (waitingForRecipient) {
       if (!names.length) return ['Whisper', ' ' + WHISPER_NEEDS_ONE, ''];
@@ -134,6 +134,22 @@ export function audienceWords({ choice, switched, waitingForRecipient }, names, 
       ` Adding ${names.at(-1)} made this a Tell. To reach ${list(names)} privately, send each a whisper.`];
   }
   if (answeringWhisper && choice === 'tell') return [readers, ' will see this. The whisper itself stays private.', all];
+  if (wake) {
+    const silent = wake.broadcast ? wake.broadcast_readers : wake.other_readers;
+    const others = silent > 0
+      ? silent === 1 ? ' One other person or agent here can read it.' : ` The other ${silent} here can read it.` : '';
+    if (wake.broadcast) {
+      const waits = choice === 'ask' && names.length ? ` It waits on ${list(names)}.` : '';
+      return ['Everyone here', ` gets this message.${waits}`, others];
+    }
+    const notified = [...names, ...(wake.agents ?? []), ...(wake.coordinator ? [wake.coordinator] : [])];
+    if (!notified.length) {
+      return wake.agents ? ['To no agent', ' · name someone to wake them.', others] : ['Dossier agents', ' · checking who gets it.', ''];
+    }
+    const waits = choice === 'ask' && names.length ? ` It waits on ${list(names)}.` : '';
+    const why = wake.coordinator ? ', because no one is named' : '';
+    return [list(notified), ` ${notified.length === 1 ? 'gets' : 'get'} this${why}.${waits}`, others];
+  }
   if (!names.length) return [readers, ' will see this.', `${all} It goes to no one by name.`];
   if (choice === 'ask') {
     return [readers, ` will see this, and it waits on ${list(names)} until ${names.length > 1 ? 'each replies' : 'they reply'}.`, all];
@@ -148,6 +164,14 @@ export function audienceWords({ choice, switched, waitingForRecipient }, names, 
 // posted elsewhere (place), "Tell fable · in the conversation", or
 // "Everyone in the conversation".
 function chipParts(state, names, everyone, options) {
+  if (options.wake && state.choice !== 'whisper' && !state.switched) {
+    const wake = options.wake;
+    if (wake.broadcast && (!names.length || state.choice !== 'ask')) return ['Tell everyone here', '', ''];
+    if (names.length) return [state.choice === 'ask' ? 'Ask ' : 'Tell ', list(names), ''];
+    if (wake.agents?.length > 1) return [`To the ${wake.agents.length} in this dossier`, '', ''];
+    const agent = wake.agents?.[0] ?? wake.coordinator;
+    return [agent ? `To ${agent}` : wake.agents ? 'To no agent' : 'Dossier agents', '', ''];
+  }
   const [who] = audienceWords(state, names, everyone, options);
   const elsewhere = who.replace(/^Everyone in /, '');
   const short = who.startsWith('Only you and ') ? 'only you two' : who === 'Everyone in this topic' ? 'everyone here' : `in ${elsewhere}`;
@@ -171,6 +195,16 @@ export function toWords(names, place = null) {
   return names.length ? `To ${list(names)}` : place ? `To everyone in ${place}` : 'To everyone here';
 }
 
+function wakeDetail(wake, names) {
+  if (wake.broadcast) return wake.everyone === null || wake.everyone === undefined ? '' : `all ${wake.everyone}, this once`;
+  if (wake.coordinator) return 'who answers here';
+  const count = wake.agents?.length;
+  if (names.length) return count ? `and ${count === 1 ? 'one agent' : `the ${count}`} in this dossier` : '';
+  if (count === 1) return 'in this dossier';
+  if (count > 1) return list(wake.agents);
+  return wake.agents ? 'name someone to wake them' : '';
+}
+
 // The word on Send: what pressing it does. A message to nobody by name is
 // sent to the topic, so it says Send.
 export function sendWord(state, names) {
@@ -188,7 +222,7 @@ export function sendWord(state, names) {
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
-  answeringAsk = null, place = null, to = null, recipientTip, onChoose, nameOf = nameForId }) {
+  answeringAsk = null, place = null, to = null, onChoose, nameOf = nameForId, wake = null }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -227,11 +261,13 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     // Why a choice is greyed out is part of its name, as words a screen reader says after it.
     const label = value === 'ask' && asker ? `Ask ${asker} back (keeps the question open)` : WORDS[value];
     if (value === 'ask' && chip.textContent !== label) chip.textContent = label;
-    chip.title = why;
     if (why) chip.setAttribute('aria-label', `${label}, ${why}`); else chip.removeAttribute('aria-label');
   }
   const shownNames = names.map(nameOf), shownEveryone = everyone.map(nameOf);
-  const [who, words, more] = audienceWords(state, shownNames, shownEveryone, { answeringWhisper, place });
+  const projection = wake && state.choice !== 'whisper' ? { ...wake,
+    agents: wake.agents?.map(nameOf), coordinator: wake.coordinator ? nameOf(wake.coordinator) : null } : null;
+  const audience = { answeringWhisper, place, wake: projection };
+  const [who, words, more] = audienceWords(state, shownNames, shownEveryone, audience);
   const line = (lineHost ?? row).querySelector('.audience-line');
   line.classList.toggle('switched', state.switched);
   line.replaceChildren(node('strong', who), state.switched ? node('span', words, 'switch-words') : words, node('span', more, 'audience-more'));
@@ -239,30 +275,37 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   if (send && state.waitingForRecipient) send.disabled = true;
   const word = send?.querySelector('.send-word');
   if (word) word.textContent = sendWord(state, names);
-  const tip = recipientTip ? names.map(recipientTip).filter(Boolean).join(' ') : '';
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
   if (to) { const words = toWords(shownNames, place);
-    const label = asker && state.choice === 'tell' ? `Answering ${asker}'s question`
+    const label = projection ? wakeDetail(projection, shownNames) : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
       : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words;
     if (to.firstElementChild?.className !== 'to-note-words' || to.textContent !== label) {
       to.replaceChildren(node('span', label, 'to-note-words'));
     }
-    if (to.title !== tip) to.title = tip;
-    to.hidden = false;
+    if (projection) to.dataset.dossierWake = '';
+    else if (to.dataset?.dossierWake !== undefined) delete to.dataset.dossierWake;
+    to.hidden = Boolean(projection) && !label;
   }
   if (chip) {
     const label = chip.firstElementChild;
     if (label?.classList.contains('who-chip-label')) {
-      const parts = chipParts(state, shownNames, shownEveryone, { answeringWhisper, place });
+      const parts = chipParts(state, shownNames, shownEveryone, audience);
       parts.forEach((part, index) => {
         const word = label.children[index];
         if (word.textContent !== part) word.textContent = part;
       });
     } else {
-      chip.textContent = chipWords(state, shownNames, shownEveryone, { answeringWhisper, place });
+      chip.textContent = chipWords(state, shownNames, shownEveryone, audience);
     }
-    const title = tip || (replyDefault ? 'Who sees this reply' : 'Who sees this message');
-    if (chip.title !== title) chip.title = title;
+    if (projection) {
+      chip.dataset.dossierWake = '';
+      const spoken = [chipWords(state, shownNames, shownEveryone, audience), wakeDetail(projection, shownNames)].filter(Boolean).join(' · ');
+      if (chip.getAttribute('aria-label') !== spoken) chip.setAttribute('aria-label', spoken);
+    } else {
+      delete chip.dataset.dossierWake;
+      if (chip.textContent?.trim()) chip.removeAttribute('aria-label');
+      else chip.setAttribute('aria-label', replyDefault ? 'Who sees this reply' : 'Who sees this message');
+    }
     chip.classList.toggle('whispering', state.choice === 'whisper');
   }
   return state;

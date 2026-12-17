@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import json
 import math
 from unittest.mock import patch
 
@@ -84,6 +85,34 @@ class WikiViewsCase(ReaderCase):
         self.rejected(self.store.view("outsider", "knowledge_task_history", history), "FORBIDDEN")
         self.rejected(self.complete(task, True, 3, actor="outsider"), "FORBIDDEN")
 
+    def test_field_add_places_the_fact_with_its_source_and_replays_once(self):
+        args = {"field": "Contact", "section": "Crew", "subject": "Field log", "words": "Ana at the desk",
+                "sources": [{"kind": "message", "ref": self.opening["id"], "label": "Work log"}]}
+        target = {"page_id": self.page}
+        self.rejected(self.command("knowledge.field_add", args, target, actor="outsider"), "FORBIDDEN")
+        first = self.command("knowledge.field_add", args, target, op="add-contact")
+        fact = self.committed(first)["fact_id"]
+        self.assertEqual(self.command("knowledge.field_add", args, target, op="add-contact"), first)
+        self.committed(self.command("knowledge.field_add", dict(args, words="Ben at the gate"), target))
+        read = self.store.view("owner", "knowledge_page", {"wiki_id": self.wiki, "page_id": self.page,
+                                                          "section": "Crew", "fields": {}, "sources": True})
+        self.assertEqual([(row["words"], row["field_many"]) for row in read["items"]],
+                         [("Ana at the desk", True), ("Ben at the gate", True)])
+        self.assertEqual(read["items"][0]["fact_id"], fact)
+        self.assertEqual(read["items"][0]["source"]["label"], "Work log")
+        self.assertEqual(self.sql("SELECT count(*) FROM knowledge_facts"), [(2,)])
+
+    def test_field_add_refuses_an_occupied_one_value_slot_without_leaving_a_fact(self):
+        fact = self.fact(self.page, "Field log", "About", "Phone", cardinality="one")
+        args = {"field": "Phone", "section": "About", "subject": "Field log", "words": "0423 555", "sources": []}
+        before = self.sql("SELECT id,state,revision FROM knowledge_facts")
+        refusal = self.command("knowledge.field_add", args, {"page_id": self.page})
+        self.rejected(refusal, "FIELD_OCCUPIED")
+        self.assertEqual(refusal["error"]["details"], {"fact_id": fact})
+        self.assertEqual(self.sql("SELECT id,state,revision FROM knowledge_facts"), before)
+        read = self.store.view("owner", "knowledge_page", {"page_id": self.page, "fields": {}})
+        self.assertEqual([(row["fact_id"], row["field_many"]) for row in read["items"]], [(fact, False)])
+
     def test_timeline_includes_dated_facts_and_tasks_in_keyset_order(self):
         task = self.task("Check the reading", 300)
         early = self.fact(self.page, "First record", "Tasks", "Reading", date=100)
@@ -139,6 +168,10 @@ class WikiViewsCase(ReaderCase):
         saved_again = self.committed(self.setting("chart", "Prices", expected=1, **options))
         self.assertFalse(saved_again["changed"])
         first = self.read_view("Prices", wiki_id=self.wiki, limit=1)
+        preview = self.read_view("Prices", wiki_id=self.wiki, limit=1, preview=True)
+        self.assertEqual(preview["items"], first["items"])
+        self.assertEqual(preview["total"], 2)
+        self.assertIsNone(preview["next_cursor"])
         second = self.read_view("Prices", wiki_id=self.wiki, cursor=first["next_cursor"], limit=1)
         points = first["items"] + second["items"]
         self.assertEqual([(p["fact_id"], p["date_ms"], p["amount"], p["unit"], p["proposed"]) for p in points],
@@ -705,6 +738,29 @@ class WikiViewsCase(ReaderCase):
         self.assertEqual([x["fact_id"] for x in self.read_view("Tasks")["items"]], [future, undated, done])
         self.committed(self.setting("checklist", "Tasks", expected=1, filter={"done": False, "owner_id": "agent-a"}))
         self.assertEqual([x["fact_id"] for x in self.read_view("Tasks")["items"]], [future, undated])
+
+    def test_checklist_due_cursor_round_trips_through_browser_json(self):
+        due = self.task("Due first", 400)
+        far_due = self.task("Due beyond the JSON safe integer range", 2**53 + 1)
+        undated = sorted([self.task("Undated one"), self.task("Undated two")])
+        done = self.task("Completed", 100)
+        self.committed(self.complete(done, True, 1))
+        self.committed(self.setting("checklist", "Tasks"))
+
+        page = self.read_view("Tasks", limit=1)
+        for fact_id in [due, far_due, *undated, done]:
+            self.assertNotIn("error", page)
+            self.assertEqual([item["fact_id"] for item in page["items"]], [fact_id])
+            if fact_id == done:
+                self.assertIsNone(page["next_cursor"])
+                break
+            cursor = page["next_cursor"]
+            # JSON.parse rounds numeric values to a browser Number before JSON.stringify sends them back.
+            browser_cursor = json.loads(json.dumps(cursor), parse_int=lambda number: int(float(number)))
+            page = self.read_view("Tasks", limit=1, cursor=browser_cursor)
+            if isinstance(cursor[2], str):
+                legacy_cursor = [*cursor[:2], int(cursor[2]), cursor[3]]
+                self.assertEqual(self.read_view("Tasks", limit=1, cursor=legacy_cursor), page)
 
     def test_dated_fact_proposal_keeps_date_in_proposed_record_and_undo(self):
         args = {

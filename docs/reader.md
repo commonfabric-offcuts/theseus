@@ -110,15 +110,22 @@ the pane's gap under the header in each of its states, and the message keeps
 its own room after its end, under ↑ Previous · ↓ Next. A laptop's header, and
 a phone's of one row, keep their room as before.
 
-The message's own acts in the Reader's ⋯ come from the feed's shared list
-(861), with the1091 palette: mark icons, ordinary rows, separate Topic and
-Dossier starts, the offered destructive action, and grouped actionable keys.
-The Fold choice on a starred message explains why it stays open and offers Unstar.
-Rename uses the dossier's pencil. Joined | Broken out lives at the rail foot
-and keeps the same device preference and Reader redraw; close a modal Reader
-to reach the rail, then reopen the source with its reply kept. The Reader
-alone adds Quote selection (only while words are selected or a passage is
-lit) and Wide/Stacked where the window can choose.
+The Reader's ⋯ uses the dossier palette (1307). Reply, the message icons
+and Open in refer to the displayed message. Close (⌘→), Mark done (⇧⌘→),
+Archive (⌃⌘→), Move to Trash (⌘⌫), File to wiki (⌥K), Tags (⌥T) and Move
+dossier to belong to its dossier. These shortcuts leave text fields alone.
+Pin to top offers the whole dossier or cover card. A reply can also be pinned
+on its own with This message. Topic completion and archive stay in the topic
+header after the Reader closes. A Notebook page keeps its page menu.
+
+The footer follows the header arrows, close and reply. Fold on a starred
+message explains why it stays open and offers Unstar. Joined | Broken out
+lives under Prefs → Reading at the rail foot and keeps the same device
+preference and Reader redraw. Close a modal Reader to reach the rail, then
+reopen the source with its reply kept.
+The Reader adds Quote selection while words are selected or a passage is lit.
+On a computer, Layout shows Wide and Stacked with the current one selected.
+On a phone the Reader is always stacked, so its sheet omits Layout.
 Start a new dossier quotes the full message and its link in New message,
 then moves any reply text and its effective audience; an occupied destination,
 image or unsettled writing refuses the move.
@@ -284,8 +291,10 @@ the message.
 
 The pencil's New message sheet instead floats at the bottom, over a clear,
 unblurred page (items 673, 670, 671). Its field starts at one line and grows
-with the text up to twelve lines or 40% of the window, then scrolls. The
-open sheet keeps the tallest height it has reached across Dossier, Note,
+with the text, then scrolls. With a desktop pointer, the Message and
+Conversation fields grow up to 80% of the visible window, with room for
+Send and Close (item 1248). Note and phone fields keep the twelve-line or
+40% limit. The open sheet keeps the tallest height it has reached across Dossier, Note,
 Search and Conversation. The current field, results or thread uses the
 held room. The bottom stays anchored as the top moves up over 120 ms, or
 instantly under reduced motion. Closing resets the held height. The sheet
@@ -297,6 +306,28 @@ only its content height on a phone (item 672); touch targets remain 44px.
 The Reader's own who panel and the separate phone naming sheet keep their
 existing layout. A Notebook page sharing the dialog keeps its full-height
 reading surface and backdrop.
+
+In the pencil, `#` followed by letters searches topics and outcomes where
+you can start a dossier. Return picks the first or highlighted result. You
+can use the arrow keys, click or tap a result, or press Escape to dismiss the
+list. Image searches, message numbers and Markdown headings keep their
+usual meaning. The chosen words leave the text, and the destination appears
+beside Send. Drafts keep that destination, including when a destination is
+unavailable and the post is refused.
+
+The `search` view accepts `{query, post_destinations: true, current_topic_id?, limit?}`.
+It returns `destinations` with `{kind, topicId, workspaceId, outcome, topic}` and
+a `partial` flag. The picker matches titles from the first letter, without
+searching message bodies. The current topic leads. Active topics and
+Conversations come before Build and done topics. Within each group a word
+start beats a match inside a word, then recent activity wins. An outcome
+match names its Conversation. The pencil keeps the chosen reference in its
+topic draft as `pencil_destination`.
+
+In the one-dossier pencil, choosing a destination from Reply moves the text
+to Dossier, removes the # word and leaves the caret there. Escape dismisses
+the list. If Dossier already holds a draft, or the reply is private or has
+a quote or attachment, the pencil explains why both drafts stay in place.
 
 Shorter still, as on a 320-point phone with the keyboard up and an image
 whose Send was refused (its notice, the image's choices to Attach as
@@ -402,6 +433,13 @@ The composer can help resolve an unmatched or ambiguous leading @word.
 
 With someone named, the composer offers Ask by default. A reply keeps its
 usual way of choosing Ask, Tell or Whisper (docs/whispers.md).
+
+During the dossier wake trial, a public message with nobody selected names
+the agents who will be notified in this dossier, or its coordinator when
+the dossier is empty of other eligible agents. People can still read the
+message in the topic. **Everyone here** puts `@everyone` into this draft's
+words. Removing it returns this send to dossier routing. Typing `@all` or
+`@here` has the same effect. A name is still required to ask a question.
 
 The message box on an agent's page keeps that agent as the first recipient.
 Prose @names can add recipients there. The preview and the prepared send
@@ -622,3 +660,15 @@ interrupted preparation staying open. An unavailable composer keeps its
 reason and Retry on separate rows; Retry replaces the failed presentation,
 and the pencil then opens the restored composer. They run on a topic and Conversation,
 at 320, 375, 390 and laptop, light and dark, in Chromium and WebKit.
+
+## Prefs in the left rail
+
+Open Prefs below Health in the rail or the phone drawer. Its summary shows
+the look, density and typeface. This device remembers whether it is open.
+Layout includes the current Dim view. Colors includes the middle tint
+except in Black. Reading holds the typeface, paragraph display and passage
+lighting. Gestures controls Fold on swipe.
+
+Reset to defaults applies the new-person choices, including Paper, Regular,
+Editorial, Vivid and Broken out. It selects Dim 0 without erasing either
+saved view. Undo restores the previous choices. The panel stays open.

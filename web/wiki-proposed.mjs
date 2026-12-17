@@ -4,11 +4,13 @@ import { routeHref } from './topic-navigation.mjs';
 import { readPlacedProposals } from './wiki-inline-offers.mjs';
 import { newPageCount, newPageSuffix } from './wiki-proposal-count.mjs';
 import { WikiSuggestions } from './wiki-suggestions.mjs';
+import { attachmentTitle } from './message-preview.mjs';
 
 const LIMIT = 25;
+const focusedGroupKey = Symbol();
 const amount = (count, word) => count.toLocaleString() + ' ' + word + (count === 1 ? '' : 's');
 const selection = fact => ({ fact_id: fact.fact_id, fact_revision: fact.fact_revision });
-const queueState = () => ({ groups: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1,
+const queueState = () => ({ groups: new Map(), drawn: new Map(), count: null, cursor: null, loadedPages: 0, requestedPages: 1,
   loadingMore: false });
 
 export function proposalWords(fact, value = fact.words) {
@@ -23,6 +25,18 @@ export function proposalWords(fact, value = fact.words) {
 export function proposalNotebookHref({ source, topic_id: topicId }) {
   if (source?.kind !== 'page' || !source.revision) return null;
   return routeHref({ kind: 'topic', id: topicId, page: source.ref, revision: String(source.revision) });
+}
+
+function orderChildren(host, rows) {
+  const kept = new Set(rows);
+  for (const row of [...host.children]) {
+    if (!kept.has(row)) row.remove();
+  }
+  let next = host.firstElementChild;
+  for (const row of rows) {
+    if (row === next) next = next.nextElementSibling;
+    else host.insertBefore(row, next);
+  }
 }
 
 export class WikiProposed {
@@ -155,11 +169,20 @@ export class WikiProposed {
     return answer;
   }
 
+  pressing() { return this.pressHold?.within(this.pressRegion ?? this.host); }
+
+  paintAfterPress(current, paint, duringPress) {
+    if (!current()) return;
+    // Keep held controls in place while later freshness reads continue.
+    if (this.pressing() && !duringPress?.()) {
+      void this.pressHold.over().then(() => this.paintAfterPress(current, paint, duringPress));
+    } else paint();
+  }
+
   async load(queue, setAside = false, more = false) {
     queue.controller?.abort();
     const controller = queue.controller = new AbortController();
     const current = () => this.current() && !controller.signal.aborted;
-    const press = (this.table || this.focus) && this.pressHold;
     const requested = more ? queue.cursor : null;
     // A held More press can reach us during a refresh. Keep its requested depth
     // and replay from the first page so a replaced proposal cannot leave a gap.
@@ -169,94 +192,97 @@ export class WikiProposed {
     queue.loading = true;
     if (this.table) queue.loadingMore ||= more;
     queue.error = null;
-    if (!press?.within(this.host)) this.updateControls();
+    if (!this.pressing()) this.updateControls();
+    let answer, failure, focusedGroup;
+    const groups = [];
     try {
-      let answer = await this.readPage(cursor, setAside, controller.signal, current);
+      answer = await this.readPage(cursor, setAside, controller.signal, current);
       if (!current()) return;
-      const groups = [...answer.groups];
+      groups.push(...answer.groups);
       if (!setAside && !cursor && this.focus) {
         const { placement, factId } = this.focus;
-        this.focusedGroup = null;
         if (!groups.some(group => group.facts.some(fact => fact.fact_id === factId))) {
           const exact = await readPlacedProposals((name, args) => this.read(name, args, controller.signal, current),
             this.wikiId, placement, { fact_id: factId, include_labels: true, limit: 1 });
           if (!current()) return;
-          this.focusedGroup = exact.groups[0];
+          focusedGroup = exact.groups[0];
         }
       }
-      if (this.table && !cursor) {
-        // Retain any More press that a refresh interrupted before its read finished.
-        while (pages < queue.requestedPages && answer.next_cursor) {
-          answer = await this.readPage(answer.next_cursor, setAside, controller.signal, current);
-          if (!current()) return;
-          groups.push(...answer.groups);
-          pages += 1;
-        }
-      }
-      while (current() && press?.within(this.host)) await press.over();
-      if (!current()) return;
-      queue.loadedPages = pages;
-      if (!cursor) queue.groups.clear();
-      for (const group of groups) {
-        const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
-        const previous = queue.groups.get(key)?.facts ?? [];
-        const facts = new Map(previous.map(fact => [fact.fact_id, fact]));
-        for (const fact of group.facts) facts.set(fact.fact_id, fact);
-        queue.groups.set(key, { ...group, facts: [...facts.values()] });
-      }
-      queue.count = answer.count;
-      queue.newPageCount = answer.new_page_count;
-      queue.cursor = answer.next_cursor;
-      if (setAside && queue.count === 0) this.asideOpen = false;
-      if (!setAside) {
-        const visible = new Map([...queue.groups.values()].flatMap(group => group.facts.map(fact => [fact.fact_id, fact])));
-        if (this.focusedGroup) {
-          const fact = this.focusedGroup.facts[0];
-          if (visible.has(fact.fact_id)) this.focusedGroup = null;
-          else visible.set(fact.fact_id, fact);
-        }
-        for (const [id, kept] of this.selected) {
-          if (visible.get(id)?.fact_revision !== kept.fact_revision || visible.get(id)?.available === false) this.selected.delete(id);
-        }
-        if (!this.tonight) this.countChanged(queue.count);
-      }
-      // The person asked for these, so each row starts ticked. A row they untick stays that way.
-      if (this.offerPage) for (const group of queue.groups.values()) for (const fact of group.facts) {
-        if (this.offered.has(fact.fact_id) || fact.available === false || this.selected.size >= LIMIT) continue;
-        this.offered.add(fact.fact_id);
-        this.selected.set(fact.fact_id, selection(fact));
-      }
-      this.paint(setAside);
-      if (!setAside && this.focusPending) {
-        this.focusPending = false;
-        const target = this.list.querySelector(`[data-proposal-id="${CSS.escape(this.focus.factId)}"]`);
-        if (target) target.focus();
-        else this.feedback = 'That fact is no longer proposed.';
+      // A refresh preserves the portion of Table offers already requested.
+      while (this.table && !cursor && pages < queue.requestedPages && answer.next_cursor) {
+        answer = await this.readPage(answer.next_cursor, setAside, controller.signal, current);
+        if (!current()) return;
+        groups.push(...answer.groups);
+        pages += 1;
       }
     } catch (error) {
-      const forbidden = error.details?.error?.code === 'FORBIDDEN';
-      // A transient error can shift the button under a press when its text wraps.
-      while (!forbidden && current() && press?.within(this.host)) await press.over();
-      if (!current()) return;
-      queue.error = error.message || 'Couldn’t read the Wiki proposals.';
-      if (forbidden) {
-        queue.groups.clear();
-        queue.loadedPages = 0;
-        queue.requestedPages = 1;
-        queue.cursor = null;
-        if (!setAside) {
-          this.selected.clear();
-          this.focusedGroup = null;
-        }
-        this.paint(setAside);
-      }
-    } finally {
-      if (current()) {
-        queue.loading = false;
-        queue.loadingMore = false;
-        this.updateControls();
-      }
+      failure = error;
     }
+    if (!current()) return;
+
+    this.paintAfterPress(current, () => {
+      if (failure) {
+        queue.error = failure.message || 'Couldn’t read the Wiki proposals.';
+        if (failure.details?.error?.code === 'FORBIDDEN') {
+          queue.groups.clear();
+          queue.loadedPages = 0;
+          queue.requestedPages = 1;
+          queue.cursor = null;
+          if (!setAside) {
+            this.selected.clear();
+            this.focusedGroup = null;
+          }
+          this.paint(setAside);
+        }
+      } else {
+        queue.loadedPages = pages;
+        if (!setAside && !cursor) this.focusedGroup = focusedGroup;
+        this.applyRead(queue, setAside, cursor, { ...answer, groups });
+        if (!setAside && this.focusPending) {
+          this.focusPending = false;
+          const target = this.list.querySelector(`[data-proposal-id="${CSS.escape(this.focus.factId)}"]`);
+          if (target) target.focus();
+          else this.feedback = 'That fact is no longer proposed.';
+        }
+      }
+      queue.loading = false;
+      queue.loadingMore = false;
+      this.updateControls();
+    }, () => failure?.details?.error?.code === 'FORBIDDEN');
+  }
+
+  applyRead(queue, setAside, cursor, answer) {
+    if (!cursor) queue.groups.clear();
+    for (const group of answer.groups) {
+      const key = group.notebook ? JSON.stringify([group.notebook.ref, group.notebook.revision]) : group.dossier_id;
+      const previous = queue.groups.get(key)?.facts ?? [];
+      const facts = new Map(previous.map(fact => [fact.fact_id, fact]));
+      for (const fact of group.facts) facts.set(fact.fact_id, fact);
+      queue.groups.set(key, { ...group, facts: [...facts.values()] });
+    }
+    queue.count = answer.count;
+    queue.newPageCount = answer.new_page_count;
+    queue.cursor = answer.next_cursor;
+    if (setAside && queue.count === 0) this.asideOpen = false;
+    if (!setAside) {
+      const visible = new Map([...queue.groups.values()].flatMap(group => group.facts.map(fact => [fact.fact_id, fact])));
+      if (this.focusedGroup) {
+        const fact = this.focusedGroup.facts[0];
+        if (visible.has(fact.fact_id)) this.focusedGroup = null;
+        else visible.set(fact.fact_id, fact);
+      }
+      for (const [id, kept] of this.selected) {
+        if (visible.get(id)?.fact_revision !== kept.fact_revision || visible.get(id)?.available === false) this.selected.delete(id);
+      }
+      if (!this.tonight) this.countChanged(queue.count);
+    }
+    // Previously unticked page offers stay unticked during refresh.
+    if (this.offerPage) for (const group of queue.groups.values()) for (const fact of group.facts) {
+      if (this.offered.has(fact.fact_id) || fact.available === false || this.selected.size >= LIMIT) continue;
+      this.offered.add(fact.fact_id);
+      this.selected.set(fact.fact_id, selection(fact));
+    }
+    this.paint(setAside);
   }
 
   paint(setAside) {
@@ -272,27 +298,41 @@ export class WikiProposed {
       return;
     }
     const focusKey = list.contains(this.doc.activeElement) && this.doc.activeElement.dataset.proposalFocus;
-    const groups = shown.flatMap(group => {
-      const section = this.node('section', 'wiki-proposal-group');
-      const header = this.node('header', 'wiki-proposal-group-head');
-      const label = group.dossier_title || group.notebook?.title;
+    const drawn = new Map();
+    const entries = [...queue.groups];
+    if (!setAside && this.focusedGroup) entries.unshift([focusedGroupKey, this.focusedGroup]);
+    const groups = entries.flatMap(([key, group]) => {
+      const previous = queue.drawn.get(key);
+      const section = previous?.section ?? this.node('section', 'wiki-proposal-group');
+      let header = this.node('header', 'wiki-proposal-group-head');
+      const label = attachmentTitle(group) || group.dossier_title || group.notebook?.title;
       const title = label ? 'From ' + label : 'Proposals';
       const counts = ' · ' + group.facts.length.toLocaleString() + newPageSuffix(newPageCount(group.facts));
       const heading = this.node('h3', this.offerPage ? 'wiki-offer-source' : 'knowledge-small-caps',
         this.offerPage ? title : title + counts);
-      if (this.offerPage) heading.title = title;
       header.append(heading);
       if (group.dossier_id && group.topic_id) {
         const link = this.node('a', 'knowledge-link', 'open dossier ↗');
         link.href = routeHref({ kind: 'topic', id: group.topic_id, message: group.dossier_id });
         header.append(link);
       }
-      section.append(...group.facts.map(fact => this.factRow(fact, setAside)));
+      if (previous && header.isEqualNode(previous.header)) header = previous.header;
+      const facts = new Map();
+      for (const fact of group.facts) {
+        const key = JSON.stringify(fact);
+        const row = previous?.facts.get(key) ?? this.factRow(fact, setAside);
+        facts.set(key, row);
+      }
+      orderChildren(section, [...facts.values()]);
+      drawn.set(key, { header, section, facts });
       return [header, section];
     });
-    list.replaceChildren(...groups);
-    if (focusKey) [...list.querySelectorAll('[data-proposal-focus]')]
-      .find(element => element.dataset.proposalFocus === focusKey)?.focus({ preventScroll: true });
+    orderChildren(list, groups);
+    queue.drawn = drawn;
+    if (focusKey && this.doc.activeElement?.dataset.proposalFocus !== focusKey) {
+      [...list.querySelectorAll('[data-proposal-focus]')]
+        .find(element => element.dataset.proposalFocus === focusKey)?.focus({ preventScroll: true });
+    }
   }
 
   factRow(fact, setAside) {
@@ -479,7 +519,7 @@ export class WikiProposed {
         this.feedback = this.table && error?.code === 'FIELD_OCCUPIED'
           ? 'Two values were offered for one field. Choose one in Proposed.'
           : error?.message || 'Theseus refused the change.';
-        if (!this.current() && this.wikiCurrent()) this.notice(this.feedback);
+        if (!this.current() && this.wikiCurrent()) this.notice(this.feedback, null, undefined, undefined, 'trouble');
       }
       if (attempt.completed && this.wikiCurrent()) {
         if (attempt.kind === 'record') {
@@ -496,7 +536,7 @@ export class WikiProposed {
       }
       if (this.wikiCurrent()) await this.changed();
     }
-    if (this.current()) this.updateControls();
+    this.paintAfterPress(() => this.current(), () => this.updateControls());
   }
 
   undoNotice(verb, count, requests, title) {
@@ -505,25 +545,24 @@ export class WikiProposed {
       const receipt = await this.run(attempt);
       if (this.wikiCurrent()) await this.changed();
       if (receipt?.status === 'committed') {
-        this.notice('Returned ' + amount(count, 'fact') + ' to Proposed');
+        this.notice('Returned ' + amount(count, 'fact') + ' to Proposed', null, undefined, undefined, 'done');
       } else {
         const progress = requests.length > 1 && attempt.completed
           ? 'Returned ' + amount(attempt.completed, 'fact') + ' to Proposed. ' : '';
         if (receipt) {
-          this.notice(progress + (receipt.error?.message || 'Could not undo that change.'));
+          this.notice(progress + (receipt.error?.message || 'Could not undo that change.'), null, undefined, undefined, 'trouble');
         } else {
-          this.notice(progress + 'Undo was not confirmed.', undo, 'Retry Undo');
+          this.notice(progress + 'Undo was not confirmed.', undo, 'Retry Undo', undefined, 'trouble');
         }
       }
     };
     this.notice(verb + ' ' + amount(count, 'fact') + (title ? ' for “' + title + '”' : ''), undo, 'Undo', title);
   }
 
-  notice(words, undo, label = 'Undo', title) {
+  notice(words, undo, label = 'Undo', title, tone) {
     showDossierUndo(this.doc, words, undo, title, label, {
       ...(this.offerPage || this.table ? { duration: 6000 } : {}),
-      ...(this.table ? { stack: 'card-reply-undo-tray' } : {}),
-      onNotice: notice => notice.classList.add('wiki-proposal-notice'),
+      tone, onNotice: notice => notice.classList.add('wiki-proposal-notice'),
     });
   }
 }

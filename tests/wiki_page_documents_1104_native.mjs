@@ -64,8 +64,8 @@ try {
     const sample = card(docs, 'Signed quote.pdf');
     const tile = await sample.locator('.wiki-document-kind').boundingBox();
     assert.deepEqual([tile.width, tile.height], [38, 44]);
-    const longName = docs.locator('.wiki-document-open[title^="City permit"]');
-    const title = await longName.getAttribute('title');
+    const longName = docs.locator('.wiki-document-open').filter({ hasText: 'City permit' });
+    const title = await longName.locator('.wiki-document-name').textContent();
     const clipped = await longName.locator('.wiki-document-name').evaluate(node => {
       const style = getComputedStyle(node);
       return { words: node.textContent, height: node.getBoundingClientRect().height,
