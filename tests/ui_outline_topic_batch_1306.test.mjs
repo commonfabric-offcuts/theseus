@@ -66,3 +66,91 @@ test('1306 Archive reports a partial batch, refreshes once and closes the open t
   assert.equal(selection.folderIds.size, 0);
   assert.equal(menus.topicBatch, false);
 });
+
+function batchFixture({ refuse = false, open = false } = {}) {
+  const outcome = { id: 'w', folders: { rows: new Map() } };
+  const entries = ['a', 'b', 'c'].map(id => entry(id));
+  const selection = {
+    outcome, ids: new Set(entries.map(({ topic }) => topic.id)), folderIds: new Set(), marked: new Set(),
+    get size() { return this.ids.size + this.folderIds.size; },
+    clear() { this.ids.clear(); this.outcome = null; },
+    ready() { return true; },
+    paint() {},
+  };
+  const receipt = id => ({ status: refuse && id === 'b' ? 'rejected' : 'committed', result: { topic_id: id, state: 'done' } });
+  const handles = {
+    bootstrap: { instance_id: 'i', actor: 'me', authority: { authority_id: 'a', authority_epoch: 1 } },
+    route: { kind: 'topic', id: open ? 'c' : 'other' },
+    view: async (_, { topic_id }) => ({ instance_id: 'i', topic: entries.find(({ topic }) => topic.id === topic_id).topic }),
+    closeTopic: async ({ id }) => receipt(id),
+  };
+  const choices = new Map();
+  const menus = Object.assign(Object.create(OutlineMenus.prototype), {
+    outline: { handles, run: 1, folderSelection: selection, doc: {}, outcomes: new Map([['w', outcome]]), reload() {} },
+    commands: {
+      retained() { return null; },
+      async send(_, { target }) { return receipt(target.topic_id); },
+    },
+    aliasAction() {},
+    showFolderMenu(_, __, items, label) { choices.set(label, items); this.menu = { close() {} }; },
+  });
+  return { menus, handles, selection, outcome, choices };
+}
+
+for (const receiptFirst of [true, false]) {
+  test(`1306 preserves the refused topic and counts when ${receiptFirst ? 'the receipt' : 'the destination'} arrives first`, async () => {
+    const { menus, handles, selection, outcome, choices } = batchFixture({ refuse: true, open: true });
+    const results = [];
+    const showResult = menus.showTopicBatchResult.bind(menus);
+    menus.showTopicBatchResult = (now, result, departed) => {
+      results.push([result.saved, ...result.failed]);
+      showResult(now, result, departed);
+    };
+    const arrive = () => {
+      selection.clear();
+      ++menus.outline.run;
+      menus.outline.handles = { ...handles, route: { kind: 'workspace', id: outcome.id } };
+      menus.resumeTopicBatch(menus.outline.handles);
+    };
+    const closeTopic = handles.closeTopic;
+    handles.closeTopic = async topic => {
+      if (!receiptFirst) arrive();
+      return closeTopic(topic);
+    };
+    menus.selectionMenu({}, null, outcome, () => true);
+    await choices.get('Selected topics').find(choice => choice.key === 'topic-actions').act();
+    await choices.get('Topic actions').find(choice => choice.key === 'done').act();
+    if (receiptFirst) arrive();
+    assert.deepEqual(results, receiptFirst ? [[2, 'b'], [2, 'b']] : [[2, 'b']]);
+    assert.deepEqual([...selection.ids], ['b']);
+  });
+}
+
+for (const { refuse, changeSelection, expected } of [
+  { refuse: false, changeSelection: false, expected: [] },
+  { refuse: true, changeSelection: false, expected: ['b'] },
+  { refuse: true, changeSelection: true, expected: ['a'] },
+]) {
+  test(`1306 a reopened menu ${changeSelection ? 'keeps a new selection' : refuse ? 'keeps only the refusal' : 'clears the completed selection'}`, async () => {
+    const { menus, selection, outcome, choices } = batchFixture({ refuse });
+    let release, started;
+    const firstWrite = new Promise(resolve => { started = resolve; });
+    const pending = new Promise(resolve => { release = resolve; });
+    const send = menus.commands.send;
+    menus.commands.send = async (owner, request) => {
+      if (request.target.topic_id === 'a') { started(); await pending; }
+      return send(owner, request);
+    };
+    let originalMenu = true;
+    menus.selectionMenu({}, null, outcome, () => originalMenu);
+    await choices.get('Selected topics').find(choice => choice.key === 'topic-actions').act();
+    const batch = choices.get('Topic actions').find(choice => choice.key === 'done').act();
+    await firstWrite;
+    originalMenu = false;
+    menus.selectionMenu({}, null, outcome, () => true);
+    if (changeSelection) selection.ids = new Set(['a']);
+    release();
+    await batch;
+    assert.deepEqual([...selection.ids], expected);
+  });
+}

@@ -95,8 +95,9 @@ export class OutlineMenus {
   }
   selectionMenu(row, at, outcome, current, focusKey) {
     const selection = this.outline.folderSelection, ids = [...selection.ids], folderIds = [...selection.folderIds];
-    const sameSelection = () => current() && selection.outcome === outcome && selection.size === ids.length + folderIds.length &&
+    const matchesSelection = () => selection.outcome?.id === outcome.id && selection.size === ids.length + folderIds.length &&
       ids.every(id => selection.ids.has(id)) && folderIds.every(id => selection.folderIds.has(id));
+    const sameSelection = () => current() && matchesSelection();
     const disabled = !selection.ready(this.outline.handles);
     const choices = (mode, label, key) => {
       if (!sameSelection()) return;
@@ -127,11 +128,11 @@ export class OutlineMenus {
       act: () => {
         if (!sameSelection()) return;
         if (ids.length + folderIds.length === 1) return this.open(row, at, { topicOnly: true });
-        return this.openTopicBatch(row, at, outcome, ids, sameSelection);
+        return this.openTopicBatch(row, at, outcome, ids, sameSelection, matchesSelection);
       } });
     this.showFolderMenu(row, at, items, folderIds.length ? 'Selected folders and topics' : 'Selected topics', { focusKey });
   }
-  async openTopicBatch(row, at, outcome, ids, sameSelection) {
+  async openTopicBatch(row, at, outcome, ids, sameSelection, matchesSelection) {
     const { handles, folderSelection: selection } = this.outline;
     const heading = `${ids.length} ${ids.length === 1 ? 'topic' : 'topics'} selected`;
     const onBack = () => sameSelection() && this.open(row, at, { focusKey: 'topic-actions' });
@@ -164,13 +165,13 @@ export class OutlineMenus {
     const items = topicBatchItems(entries, handles.bootstrap.actor).map(choice => ({
       ...choice, label: `${choice.label} · ${choice.entries.length}`,
       disabled: Boolean(this.topicBatch),
-      act: () => sameSelection() && this.runTopicBatch(handles, selection, outcome, choice, sameSelection),
+      act: () => sameSelection() && this.runTopicBatch(handles, selection, outcome, choice, matchesSelection),
     }));
     menu?.close(false);
     this.showFolderMenu(row, at, [...items, back], 'Topic actions', { heading, onBack, requirePress: true,
       status: unavailable ? `Couldn't check ${unavailable} ${unavailable === 1 ? 'topic' : 'topics'}.` : null });
   }
-  async runTopicBatch(handles, selection, outcome, choice, sameSelection) {
+  async runTopicBatch(handles, selection, outcome, choice, matchesSelection) {
     if (this.topicBatch) return;
     this.topicBatch = true;
     const fromRun = this.outline.run;
@@ -220,7 +221,7 @@ export class OutlineMenus {
       const destination = next => this.outline.run === fromRun + 1 &&
         next?.route?.kind === 'workspace' && next.route.id === outcome.id;
       const arrived = next => closedOpen && destination(next) && sameReader(next);
-      const result = { selection, outcome, choice, sameSelection, failed, unconfirmed, saved, archiveUndo, sameReader };
+      const result = { selection, outcome, choice, matchesSelection, failed, unconfirmed, saved, archiveUndo, sameReader };
       const now = this.outline.handles;
       if (arrived(now)) {
         this.showTopicBatchResult(now, result, true);
@@ -238,13 +239,13 @@ export class OutlineMenus {
     }
   }
   showTopicBatchResult(now, result, departed = false) {
-    const { selection, outcome, choice, sameSelection, failed, unconfirmed, saved, archiveUndo, sameReader } = result;
-    const keptSelection = sameSelection() || departed && !selection.size;
+    const { selection, outcome, choice, matchesSelection, failed, unconfirmed, saved, archiveUndo, sameReader } = result;
+    const keptSelection = matchesSelection() || departed && !selection.size;
     if (keptSelection) {
       selection.clear();
       if (failed.size) {
         selection.outcome = this.outline.outcomes.get(outcome.id) ?? outcome;
-        selection.ids = failed;
+        selection.ids = new Set(failed);
         selection.paint();
       }
     }
