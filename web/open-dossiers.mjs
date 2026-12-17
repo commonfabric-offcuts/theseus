@@ -234,6 +234,7 @@ export class OpenDossiers {
 
   hideQuietButton() {
     const button = element(this.doc, 'button', 'open-dossiers-hide');
+    button.hidden = true;
     const answer = element(this.doc, 'span', 'open-dossiers-hide-answer');
     button.type = 'button';
     button.setAttribute('aria-label', 'Hide quiet');
@@ -582,8 +583,11 @@ export class OpenDossiers {
 
   setSingleDossierMode({ available, enabled }) {
     this.viewSwitchAvailable = available;
-    if (Boolean(this.singleDossier) !== enabled) {
-      this.singleDossier = enabled;
+    const changed = Boolean(this.singleDossier) !== enabled;
+    // Even the first Feed paint needs an explicit false. Passing undefined
+    // to toggleAttribute would invert the Dock marker on each repaint.
+    this.singleDossier = enabled;
+    if (changed) {
       this.unfiltered = dossierPage();
       if (this.narrowed) this.narrowed = dossierPage(this.narrowed.tag);
       for (const fold of this.archiveFolds.values()) fold.page = fold.rail ? this.railPage : this.unfiltered;
@@ -617,6 +621,10 @@ export class OpenDossiers {
   }
 
   paintViewMode() {
+    // A switchable Dock waits for the reader's preference. A Feed-only
+    // Dock has no switch and never receives a mode change.
+    const feed = !this.singleDossier && (!this.chooseView || this.viewSwitchAvailable);
+    for (const button of [this.popupHide, this.rail?.hideQuiet]) if (button) button.hidden = !feed;
     if (!this.viewSwitchAvailable && !this.popViewSwitch) return;
     this.popup.toggleAttribute('data-single-dossier-dock', this.singleDossier);
     this.rail?.part.details.toggleAttribute('data-single-dossier-dock', this.singleDossier);
@@ -642,7 +650,6 @@ export class OpenDossiers {
       const count = this.displayCount(this.count) ?? '';
       if (this.popCount.textContent !== String(count)) this.popCount.textContent = count;
     }
-    for (const button of [this.popupHide, this.rail?.hideQuiet]) if (button) button.hidden = Boolean(this.singleDossier);
     this.paintPinnedButton();
   }
 
