@@ -4940,7 +4940,8 @@ function registerOneDossierWorkflow(view) {
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         field.placeholder = `Reply in ${title}…`;
         field.setAttribute('aria-label', field.placeholder);
-        if (opening.focus === document.activeElement && !host.hidden) field.focus({ preventScroll: true });
+        if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
+          field.focus({ preventScroll: true });
       } catch (error) {
         if (current()) status(error);
       } finally {
@@ -4950,6 +4951,7 @@ function registerOneDossierWorkflow(view) {
     }
     composer.setDossierReply(root && {
       root, show,
+      fit() { replies.surface(owner.cards.get(root))?.bar.fit(); },
       focusWhenReady() { opening.focus = document.activeElement; },
     }, { afterFirstPaint });
   }
@@ -4973,6 +4975,7 @@ function registerOneDossierWorkflow(view) {
       return () => target() && dossierIntent === gesture && landingSerial === serial;
     },
     archive: root => target() && feed.archiveSingleDossier(root),
+    trashedRoots: () => feed.state.trashedRoots,
     undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
     }, { kind: 'put-dossier-away', ready }),
@@ -5024,7 +5027,7 @@ function registerOneDossierWorkflow(view) {
         caught = null;
         return;
       }
-      const count = view.rows().length;
+      const count = workflow.rows().length;
       const summary = row => [row.root_id, row.title, row.wait_counts?.questions];
       const title = topicDisplayTitle(topic);
       const key = JSON.stringify([title, count, choices.next && summary(choices.next), choices.passed.map(summary)]);
@@ -10770,6 +10773,8 @@ async function initialize() {
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
       writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
+      openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
+        'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: syncForYouDossier, chooseView: chooseDossierView,
       openNotices: openDockNotices,
@@ -10792,6 +10797,7 @@ async function initialize() {
           const section = dossierSection(singleDossier.root);
           return section?.hasAttribute('data-center-dossier') ? section : null;
         },
+        dossierRecord: root => views.messages.get(root),
         preload: (root, still = () => true) => {
           const view = singleDossier, access = listAccessEpoch;
           const current = () => canReadOpenDossiers() && view.enabled && access === listAccessEpoch && still();
@@ -11058,6 +11064,7 @@ async function initialize() {
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id, headerNote,
+    oneDossierMode: () => singleDossier?.enabled === true,
     designAuthor: bootstrap.actor_kind === 'human' && topic.kind === 'topic' ? displayActor(bootstrap.actor) : null,
     designMentionPeople,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
@@ -12117,6 +12124,7 @@ const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+    followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
@@ -12890,7 +12898,8 @@ async function initializeOutcomePage(route) {
     $('outcomes-status').hidden = true; $('retry-workspaces').hidden = true;
     // Where it stands, read with the page and again on every commit.
     const outcomeChoices = workspace => outcomeMenuItems(workspace, {
-      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedOutcome(workspace?.id), act: key => {
+      following: panes.outline?.following,
+      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedOutcome(workspace?.id), act: (key, revision) => {
       if (key === 'rename') {
         if (shell.drawer?.isOpen()) shell.drawer.close();
         return outcomeTitle.edit();
@@ -12901,6 +12910,8 @@ async function initializeOutcomePage(route) {
         return panes.outline?.createFolder(workspace.id);
       }
       if (key === 'dim') return panes.outline?.dimming?.toggleOutcome(workspace.id);
+      if (key === 'follow') return run(() => panes.outline.setUnfollowed(workspace.id, false, revision));
+      if (key === 'unfollow' || key === 'stand-in') return run(() => panes.outline.chooseStandIn(workspace, key === 'stand-in'));
       if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
       if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
       if (key === 'onboarding') return onboarding.open();

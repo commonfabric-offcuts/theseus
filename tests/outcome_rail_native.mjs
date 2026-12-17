@@ -168,13 +168,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // Item 654: native taps in sequence, with the page and drawer observed through
   // every animation frame, so an intermediate navigation or close cannot hide.
   for (const size of ['w320', 'w375', 'phone', 'laptop']) for (const theme of ['light', 'dark']) {
-    await check(`rail item 654 ${size} ${theme}: the name expands in place and the balloon opens the Conversation`, async () => {
+    await check(`rail item 654 ${size} ${theme}: the chevron expands in place and the balloon opens the Conversation`, async () => {
       const oid = `rail-654-${size}-${theme}`, tid = oid + '-topic';
       await control({ method: 'light_outcome', outcome: oid, title: 'Tap outcome', topic: { id: tid, title: 'Tap topic' } });
       const { conversation } = await control({ method: 'agent_view', actor: facts.actor, name: 'conversation',
         args: { workspace_id: oid } });
       const p = await open(oid, '/?topic=t1', size, theme), phone = SIZES[size].mobile;
-      const name = `#outline .ol-outcome[data-workspace-id="${oid}"] .ol-name`;
+      const chevron = `#outline .ol-outcome[data-workspace-id="${oid}"] .ol-disclosure`;
       const balloon = `#outline .ol-outcome[data-workspace-id="${oid}"] .ol-conversation-control`;
       const topic = `#outline a[data-topic-id="${tid}"]`;
       const press = async selector => {
@@ -189,9 +189,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       };
       await show();
       await until(() => p.evaluate(`!document.documentElement.hasAttribute('data-rails-reading') &&
-        Boolean(document.querySelector(${JSON.stringify(name)})?.getClientRects().length)`), 'the outcome row is ready to press');
+        Boolean(document.querySelector(${JSON.stringify(chevron)})?.getClientRects().length)`), 'the outcome row is ready to press');
       const origin = await loaded(p);
-      await p.evaluate(`document.querySelector(${JSON.stringify(name)}).scrollIntoView({block:'center'})`);
+      await p.evaluate(`document.querySelector(${JSON.stringify(chevron)}).scrollIntoView({block:'center'})`);
       assert.equal((await outline(p)).outcomes[oid].open, false, 'the other outcome starts collapsed');
       await shot(p, `item-654-${size}-${theme}-collapsed`);
       await p.evaluate(`(()=>{
@@ -202,7 +202,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         const frame=()=>{if(!window.item654Watching)return;window.item654Frames.push({url:location.href,open:rail.classList.contains('open'),same:document.getElementById('main')===main,scroll:scrollY});requestAnimationFrame(frame)};
         requestAnimationFrame(frame);
       })()`);
-      await press(name);
+      await press(chevron);
       await until(() => p.evaluate('window.item654Clicks>=1'), 'the native press dispatched its click');
       await until(() => p.evaluate(`document.body.dataset.ready==='true' && Boolean(document.querySelector(${JSON.stringify(topic)}))`), 'the expansion has drawn');
       await shot(p, `item-654-${size}-${theme}-first`);
@@ -216,15 +216,22 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         assert.equal((await outline(p)).outcomes.w1.open, true, 'the outcome being read stays expanded too');
       } else {
         await p.evaluate('window.item654Watching=false');
-        assert.equal(await p.evaluate('location.search'), '?topic=t1', 'the desktop name also expands in place');
+        assert.equal(await p.evaluate('location.search'), '?topic=t1', 'the desktop chevron also expands in place');
       }
-      assert.equal((await outline(p)).outcomes[oid].open, true, 'the name expands the outcome');
+      assert.equal((await outline(p)).outcomes[oid].open, true, 'the chevron expands the outcome');
       assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-disclosure`)}).getAttribute('aria-expanded')`), 'true', 'the disclosure announces its actual state');
       await press(balloon);
       await until(() => p.evaluate(`document.body.dataset.ready==='true' && new URLSearchParams(location.search).get('topic')===${JSON.stringify(conversation.topic_id)}`), 'the balloon opens the outcome Conversation');
       if (phone) assert.equal((await drawer(p)).open, false, 'navigation closes the phone drawer');
       await show();
       await until(async () => (await outline(p)).outcomes[oid].open, 'balloon navigation keeps the topics open');
+      const name = `#outline .ol-outcome[data-workspace-id="${oid}"] .ol-name`;
+      for (const expanded of [false, true]) {
+        await press(name);
+        await until(async () => (await outline(p)).outcomes[oid].open === expanded, 'the current name toggles topics');
+        if (phone) assert.equal((await drawer(p)).open, true, 'a name toggle keeps the drawer open');
+        assert.equal(await p.evaluate("new URLSearchParams(location.search).get('topic')"), conversation.topic_id);
+      }
       await shot(p, `item-654-${size}-${theme}-conversation`);
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(topic)})?.getClientRects().length)`), 'the topic is visible');
       await press(topic);
@@ -2130,16 +2137,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail a press on an outline row opens its place in place with the keys kept on the row at 390', async () => {
     const outcome = 'rail-ring-phone-o', topic = 'rail-ring-phone-t';
     await control({ method: 'light_outcome', outcome, title: 'Phone ring outcome', topic: { id: topic, title: 'Phone ring topic' } });
-    const name = `.ol-outcome[data-workspace-id="${outcome}"] .ol-name`;
+    const chevron = `.ol-outcome[data-workspace-id="${outcome}"] .ol-disclosure`;
     const topicRow = `#outline a[data-topic-id="${topic}"]`;
     const phone = await open('rail-ring-phone', '/?topic=t1', 'phone');
     await until(() => phone.evaluate("document.body?.dataset.ready==='true'"), 'the topic is up at 390');
     await until(async () => (await outline(phone)).outcomes[outcome], 'the drawer lists the other outcome');
     await tap(phone, '#rail-open');
     await until(async () => (await drawer(phone)).open, '"☰ Outcomes" opens the drawer');
-    await phone.evaluate(`document.querySelector('${name}').scrollIntoView({block:'center'})`);
-    await tap(phone, name);
-    await until(async () => (await outline(phone)).outcomes[outcome].open, 'item 654: the first tap expands');
+    await phone.evaluate(`document.querySelector('${chevron}').scrollIntoView({block:'center'})`);
+    await tap(phone, chevron);
+    await until(async () => (await outline(phone)).outcomes[outcome].open, 'the chevron expands the outcome');
     assert.equal((await drawer(phone)).open, true, 'item 654: expansion keeps the drawer open');
     assert.equal(await phone.evaluate('location.search'), '?topic=t1', 'item 654: expansion keeps the current page');
     await until(() => phone.evaluate(`Boolean(document.querySelector('${topicRow}')?.getClientRects().length)`), 'the topic row is drawn');
@@ -2763,24 +2770,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         try{await until(async()=>await onControl()==='control','nothing covers "☰ Outcomes"');}catch(error){throw Error(`${error.message}: ${await onControl()} does`);}
         await tap(p,'#rail-open');};
       await showRail();
-      await until(async()=>(await outline(p)).outcomes[oid]?.open,'outcome starts expanded');
       await p.evaluate(`document.querySelector(${JSON.stringify(name)}).scrollIntoView({block:'center'})`);
       await press(name);
-      await until(async()=>(await outline(p)).outcomes[oid]?.current==='page'&&(await outline(p)).outcomes[oid]?.open===(size==='phone'),'Conversation opens; a phone keeps topics open, a laptop folds');
+      await until(async()=>(await outline(p)).outcomes[oid]?.current==='page' && (await outline(p)).outcomes[oid]?.open,
+        'the name opens the Conversation and unfolds its topics');
       await showRail();
-      if(size==='phone') {
-        // Folding remains the keys' act on a phone; a tap on an open outcome navigates.
-        await p.key('ArrowLeft',4);
-        await until(async()=>!(await outline(p)).outcomes[oid]?.open,'the keys fold topics on the phone');
-      } else {
+      for (const open of [false, true, false]) {
         await press(name);
-        await until(async()=>(await outline(p)).outcomes[oid]?.open,'second click expands topics');
-        await press(name);
-        await until(async()=>!(await outline(p)).outcomes[oid]?.open,'third click folds topics');
+        await until(async()=>(await outline(p)).outcomes[oid]?.open === open, 'the current name toggles topics');
+        assert.equal((await outline(p)).outcomes[oid].current, 'page');
+        if (size === 'phone') assert.equal((await drawer(p)).open, true);
       }
-      // The keys are on the outcome's row, as after any press in the outline (item 462); at 390 the drawer, opened again, is on it.
-      await showRail();
-      await pressedRow(p,'name:'+oid,size+': the third click');
+      await pressedRow(p,'name:'+oid,size+': the current outcome name');
       await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(waiting)})?.getClientRects().length)`),'waiting control is visible even with topics folded');
       await press(waiting);
       await until(()=>p.evaluate('document.querySelector("#reader").open'),'the exact question opens in the Reader');

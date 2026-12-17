@@ -100,3 +100,26 @@ test('1010 page retirement disconnects the preference observer and clears its ol
  const f=passages();f.p.light(f.entry,{words:f.words,span:{start:0,end:15}});assert.equal(typeof f.viewHandlers.pagehide,'function','scoped pagehide owns observer retirement');f.viewHandlers.pagehide({persisted:false});assert.equal(f.p.lightSetting.connected,false);assert.equal(f.p.lit,null);
  const cached=passages();cached.p.light(cached.entry,{words:cached.words,span:{start:0,end:15}});cached.viewHandlers.pagehide({persisted:true});assert.equal(cached.p.lightSetting.connected,true,'BFCache may return this same page');assert.equal(cached.p.lit,null);
 });
+
+test('1281 Fold on swipe is opt-in on this device, survives a rail swap and tolerates unavailable storage', () => {
+  const key = 'theseus-fold-on-swipe';
+  const saved = new Map([[key, 'unknown']]);
+  const group = f => f.root.querySelector('.look-switch[data-switch="foldOnSwipe"]');
+  const choice = (f, name) => group(f).querySelectorAll('button').find(button => button.textContent === name);
+  const f = switches(saved);
+  assert.equal(group(f).getAttribute('aria-label'), 'Fold on swipe');
+  assert.equal(choice(f, 'Off').getAttribute('aria-pressed'), 'true');
+  assert.equal(f.root.dataset.foldOnSwipe, undefined);
+  choice(f, 'On').click();
+  assert.equal(saved.get(key), 'on');
+  const restored = switches(saved);
+  restored.replaceFoot();
+  assert.equal(restored.root.dataset.foldOnSwipe, 'on');
+  assert.equal(choice(restored, 'On').getAttribute('aria-pressed'), 'true');
+  choice(restored, 'Off').click();
+  assert.equal(saved.has(key), false);
+  const local = switches(saved, true);
+  choice(local, 'On').click();
+  assert.equal(local.root.dataset.foldOnSwipe, 'on');
+  assert.equal(switches(saved).root.dataset.foldOnSwipe, undefined);
+});
