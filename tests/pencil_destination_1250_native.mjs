@@ -360,14 +360,18 @@ async function verifyReplyPicker(page, facts, run) {
       const { top, bottom, height, left, right } = element.getBoundingClientRect();
       return { top, bottom, height, left, right };
     };
+    const composer = menu.closest('.card-reply-composer');
     return { list: rect(menu), extra: menu.scrollWidth - menu.clientWidth,
-      add: rect(menu.closest('.card-reply-composer').querySelector(':scope > .plus-button')),
+      who: rect(composer.querySelector(':scope > .compose-head .who-chip')),
+      status: rect(composer.querySelector(':scope > .compose-head .save-status')),
+      add: rect(composer.querySelector(':scope > .plus-button')),
       rows: [...menu.children].map(row => ({
         ...rect(row), title: rect(row.firstChild), outcome: rect(row.lastChild),
         name: row.getAttribute('aria-label'), overflow: getComputedStyle(row.firstChild).textOverflow,
       })) };
   });
-  const { rows, add, list: bounds, extra } = run.geometry;
+  const { rows, add, list: bounds, extra, who, status } = run.geometry;
+  assert.ok(who.right <= status.left, JSON.stringify({ who, status }));
   assert.ok(extra <= 1 && bounds.height > 80 && bounds.bottom <= add.top + 1, JSON.stringify(run.geometry));
   for (const [i, row] of rows.entries()) {
     assert.ok(!i || rows[i - 1].bottom <= row.top);
