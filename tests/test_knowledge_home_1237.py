@@ -75,6 +75,94 @@ class KnowledgeHomeCase(ReaderCase):
             self.rejected(self.store.view('agent-b', 'search', {'query': 'copper', 'kinds': ['knowledge_page'], **scope}),
                           'INVALID_ARGUMENT')
 
+    def test_outcome_knowledge_wikis_and_search_keep_their_read_scope(self):
+        one, two = self.seed()
+        self.participation('outsider', True)
+        self.sql("UPDATE knowledge_facts SET about='p-both' WHERE id=?", (self.fact,))
+        self.committed(self.memory('outcome-notes', scope={'kind': 'workspace', 'id': 'w1'},
+                                   title='Copper notes'))
+        self.committed(self.memory('private-notes', actor='owner', scope={'kind': 'workspace', 'id': 'w2'},
+                                   title='Copper private notes'))
+        options = {'workspace_id': 'w1'}
+        received, cursor = [], None
+        while True:
+            answer = self.store.view('agent-b', 'outcome_knowledge_wikis',
+                                     dict(options, limit=1, **({'cursor': cursor} if cursor else {})))
+            self.assertNotIn('error', answer, answer)
+            if cursor is None:
+                self.assertEqual(answer['wiki_count'], 3)
+                self.assertFalse(answer['can_create'])
+            received.extend(answer['items'])
+            cursor = answer['next_cursor']
+            if cursor is None:
+                break
+        self.assertEqual([wiki['topic_id'] for wiki in received], ['t1', 't1', 't3'])
+        self.assertEqual({wiki['id']: wiki['fact_count'] for wiki in received if wiki['topic_id'] == 't1'},
+                         {one: 1, two: 1})
+        with patch('aim_next.search.BUDGET_SECONDS', 2):
+            result = self.store.view('agent-b', 'search',
+                                     dict(options, outcome_knowledge=True, query='copper'))
+        self.assertFalse(result['partial'], result)
+        groups = {group['kind']: group['results'] for group in result['groups']}
+        self.assertEqual({page['id'] for page in groups['knowledge_page']},
+                         {'p-exact', 'p-both', 'p-two', 'p-other', 'p-shared'})
+        self.assertEqual({page['id'] for page in groups['page']}, {'outcome-notes'})
+        self.assertEqual({fact['id'] for fact in groups['knowledge']}, {self.fact})
+        self.assertEqual(next(page for page in groups['knowledge_page'] if page['id'] == 'p-other')
+                         ['match']['wiki_topic_id'], 't3')
+        for view in ('outcome_knowledge_facts', 'outcome_knowledge_wikis', 'outcome_knowledge_pages'):
+            self.rejected(self.store.view('outsider', view, options), 'FORBIDDEN')
+        self.rejected(self.store.view('outsider', 'search', dict(options, outcome_knowledge=True, query='copper')),
+                      'FORBIDDEN')
+        for query in ('tag:', 'tag:follow-up', 'tag:Archived', 'tag:Trash'):
+            self.rejected(self.store.view('owner', 'search', dict(options, outcome_knowledge=True, query=query)),
+                          'INVALID_ARGUMENT')
+        self.rejected(self.store.view('owner', 'search',
+                                     dict(options, outcome_knowledge=True, query='copper', kinds=['archived'])),
+                      'INVALID_ARGUMENT')
+
+    def test_outcome_knowledge_facts_use_one_newest_first_order_and_count_once(self):
+        self.seed()
+        self.sql("UPDATE knowledge_facts SET pinned=1,created_ms=10,about='p-exact' WHERE id=?", (self.fact,))
+        for key, topic, workspace, state, timestamp in (
+            ('fact-a', 't3', 'w1', 'current', 30),
+            ('fact-b', 't1', 'w1', 'wrong', 30),
+            ('fact-c', 't3', 'w1', 'current', 20),
+            ('secret-fact', 't2', 'w2', 'current', 40),
+        ):
+            self.sql("INSERT INTO knowledge_facts(id,topic_id,workspace_id,subject,words,state,created_ms,author_id) "
+                     "VALUES (?,?,?,'Pier','Copper',?,?,'owner')", (key, topic, workspace, state, timestamp))
+        options = {'workspace_id': 'w1', 'limit': 1}
+        answer = self.store.view('agent-b', 'outcome_knowledge_facts', options)
+        self.assertEqual((answer['current_count'], answer['unplaced_count']), (3, 2))
+        seen = [answer['items'][0]['fact_id']]
+        while answer['next_cursor']:
+            answer = self.store.view('agent-b', 'outcome_knowledge_facts', dict(options, cursor=answer['next_cursor']))
+            self.assertNotIn('unplaced_count', answer)
+            seen.append(answer['items'][0]['fact_id'])
+        self.assertEqual(seen, ['fact-a', 'fact-b', 'fact-c', self.fact])
+
+    def test_outcome_notebook_pages_count_and_page_metadata(self):
+        scope = {'kind': 'workspace', 'id': 'w1'}
+        for index in range(9):
+            self.committed(self.memory(f'page-{index}', scope=scope, title=f'Page {index}'))
+        self.committed(self.memory('page-0', actor='agent-b', revision=1, title='Revised title'))
+        self.committed(self.memory('topic-page'))
+        options = {'workspace_id': 'w1', 'limit': 7}
+        first = self.store.view('agent-b', 'outcome_knowledge_pages', options)
+        self.assertEqual((first['total'], len(first['items']), first['reader_may_write']), (9, 7, True))
+        page = first['items'][0]
+        self.assertEqual((page['id'], page['revision'], page['title'], page['author']),
+                         ('page-0', 2, 'Revised title', 'agent-b'))
+        self.assertIsInstance(page['edited_ms'], int)
+        later = self.store.view('agent-b', 'outcome_knowledge_pages', dict(options, cursor=first['next_cursor']))
+        self.assertEqual([row['id'] for row in later['items']], ['page-7', 'page-8'])
+        self.assertNotIn('total', later)
+        spotlight = self.store.view('agent-b', 'outcome_knowledge_pages', dict(options, recent_id='page-8'))
+        self.assertEqual(spotlight['recent'], later['items'][-1])
+        foreign = self.store.view('agent-b', 'outcome_knowledge_pages', dict(options, recent_id='topic-page'))
+        self.assertIsNone(foreign['recent'])
+
     def test_linked_fact_is_listed_but_is_it_found(self):
         self.seed()
         far = self.committed(self.command('knowledge.add', {'subject': 'Far', 'words': 'Copper from afar',

@@ -15,6 +15,7 @@ const results = [];
 const longName = 'a'.repeat(60) + '.txt';
 
 async function showTopic(page, origin, topic) {
+  if (page.url() !== 'about:blank') await page.waitForLoadState('networkidle');
   await page.goto(origin + '/?topic=' + topic);
   await page.locator('body[data-ready=true]').waitFor();
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
@@ -24,13 +25,23 @@ async function showTopic(page, origin, topic) {
 
 const shelfHeight = shelf => shelf.evaluate(el => el.getBoundingClientRect().height);
 
+async function createTopic(id, attachments = []) {
+  const receipt = attachments.length
+    ? await control({ method: 'item_757', action: 'knowledge_topic_with_files', topic: id, attachments })
+    : (await control({ method: 'navigation_topics', topics: [{ id, title: id }] }))[0];
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+  return id;
+}
+
 async function checkSparseRefresh(page, origin) {
-  const { conversation_id: topic } = await control({ method: 'item_757',
-    action: 'knowledge_paged_files_topic', fixture_name: 'knowledge-files-boundary' });
+  const files = (first, count) => Array.from({ length: count }, (_, index) => ({
+    name: 'Boundary-' + (first + index) + '.txt', text: 'File contents',
+  }));
+  // The first file must be in the opening message at the exact 2,000-message boundary.
+  const topic = await createTopic('knowledge-files-boundary', files(1, 7));
   const postFiles = (first, count) => control({ method: 'agent_message', sender: 'person', source: 'topic',
-    operation_id: 'boundary-files-' + first, topic_id: topic, body: 'Boundary files',
-    attachments: Array.from({ length: count }, (_, index) => ({ name: 'Boundary-' + (first + index) + '.txt', text: 'File contents' })) });
-  for (const first of [1, 8, 15]) await postFiles(first, 7);
+    operation_id: 'boundary-files-' + first, topic_id: topic, body: 'Boundary files', attachments: files(first, count) });
+  for (const first of [8, 15]) await postFiles(first, 7);
   await control({ method: 'item_757', action: 'knowledge_paged_files_gap', topic, count: 1996 });
   await postFiles(22, 4);
 
@@ -59,14 +70,11 @@ async function checkSparseRefresh(page, origin) {
 }
 
 async function checkAllDuringPagesRefresh(page, origin) {
-  const { conversation_id: topic } = await control({ method: 'item_757',
-    action: 'knowledge_paged_files_topic', fixture_name: 'knowledge-files-open-all' });
-  const postFiles = (key, names) => control({ method: 'agent_message', sender: 'person', source: 'topic',
-    operation_id: 'open-all-' + key, topic_id: topic, body: 'Files near the window boundary',
-    attachments: names.map(name => ({ name, text: 'File contents' })) });
-  await postFiles('oldest', ['Oldest.txt']);
+  const topic = await createTopic('knowledge-files-open-all', [{ name: 'Oldest.txt', text: 'File contents' }]);
   await control({ method: 'item_757', action: 'knowledge_paged_files_gap', topic, count: 998 });
-  await postFiles('newest', ['Newest A.txt', 'Newest B.txt', 'Newest C.txt']);
+  await control({ method: 'agent_message', sender: 'person', source: 'topic',
+    operation_id: 'open-all-newest', topic_id: topic, body: 'Files near the window boundary',
+    attachments: ['Newest A.txt', 'Newest B.txt', 'Newest C.txt'].map(name => ({ name, text: 'File contents' })) });
   await control({ method: 'item_757', action: 'knowledge_resource_pages', topic, count: 101 });
 
   const shelf = (await showTopic(page, origin, topic)).locator('[data-key=images]');
@@ -126,16 +134,19 @@ async function checkAllDuringPagesRefresh(page, origin) {
 
 try {
   const { origin } = await control({ method: 'ready' });
-  const seed = await control({ method: 'item_757', action: 'knowledge_home_setup' });
+  await control({ method: 'item_757', action: 'knowledge_home_setup' });
+  // Conversation pages have outcome-wide Knowledge. These shelves belong to ordinary topics.
+  const singleTopic = await createTopic('resource-single-page');
+  const emptyTopic = await createTopic('resource-empty');
+  const pagedTopic = await createTopic('knowledge-paged-files');
   await control({ method: 'item_757', action: 'knowledge_resource_pages', topic: 't1', count: 49 });
-  await control({ method: 'item_757', action: 'knowledge_resource_pages', topic: seed.blank_topic, count: 1 });
+  await control({ method: 'item_757', action: 'knowledge_resource_pages', topic: singleTopic, count: 1 });
   for (const [index, name] of ['Older.txt', 'Old.txt', 'Newer.txt', longName].entries()) {
     await control({ method: 'agent_message', sender: 'person', source: 'topic',
       operation_id: 'knowledge-resource-file-' + index, topic_id: 't1',
       body: '[Resource link ' + index + '](https://example.invalid/preview/resource-' + index + ')',
       attachments: [{ name, text: 'The resource contents for ' + name }] });
   }
-  const { conversation_id: pagedTopic } = await control({ method: 'item_757', action: 'knowledge_paged_files_topic' });
   for (let batch = 0; batch < 4; batch++) {
     const names = Array.from({ length: 7 }, (_, index) => 'Archive-' + (batch * 7 + index + 1) + '.txt');
     await control({ method: 'agent_message', sender: 'person', source: 'topic',
@@ -288,13 +299,13 @@ try {
               return box.height > 0 && box.top >= 0 && box.bottom <= window.innerHeight;
             }), 'the page row stays visible at the restored scroll offset');
 
-            const singlePage = await showTopic(page, origin, seed.blank_topic);
+            const singlePage = await showTopic(page, origin, singleTopic);
             const singleRow = singlePage.locator('[data-key=notebook] a.row').filter({ hasText: 'Resource page 01' });
             await singleRow.waitFor();
             assert.equal(await singlePage.locator('[data-key=notebook] a.row:visible').count(), 1);
             assert.ok(await singleRow.getAttribute('href'));
             await singlePage.getByText('No files yet', { exact: true }).waitFor();
-            const empty = await showTopic(page, origin, seed.shared_topic);
+            const empty = await showTopic(page, origin, emptyTopic);
             await empty.getByText('No pages yet', { exact: true }).waitFor();
 
             const pagedShelf = await showTopic(page, origin, pagedTopic);
@@ -351,6 +362,7 @@ try {
             }
             // Leave this write until the final case so the seeded page totals stay exact.
             if (engine === 'webkit' && phone && look === 'paper') {
+              await page.waitForLoadState('networkidle');
               await page.goto(origin + '/?topic=t1');
               await page.locator('body[data-ready=true]').waitFor();
               await page.locator('#phone-note').tap();
