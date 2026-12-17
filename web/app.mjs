@@ -7950,14 +7950,8 @@ async function copyPageLink(source, revision, say) {
   const link = pageLink(source.owner_scope, source.source_ref.id, revision);
   if (await copyLinkOnPage(link) && say?.getClientRects().length) sayOn(say, 'Link copied');
 }
-// The Reader's ⋯ (docs/reader.md): Copy Link, the mark, Quote selection while
-// there is something to quote, Start a topic from this, Add to pipeline, and
-// Wide or Stacked; for a Notebook page, Copy Link, Copy Link to Revision N and,
-// for someone who may write it, Edit page (docs/notebook-writing.md).
-// The message's own acts live here, not in a row under it; on a phone the
-// menu opens as a sheet from the bottom.
-// The Reader's message descriptors also own Edit from a click on the words:
-// ending that edit keeps the Reader open and returns focus to its own More.
+// Reader message actions share the feed's descriptors. The Reader supplies
+// its own destinations, selection and layout. Notebook pages keep their menu.
 function readerMessageMenuItems(p) {
   const ref = p?.source?.source_ref, button = $('reader-menu');
   if (!p || p.sourceUnavailable || ref?.kind !== 'message' || !topic) return [];
@@ -7991,7 +7985,7 @@ function readerMessageMenuItems(p) {
       if (root !== ref.id) {
         const opening = feedMessages().get(root);
         if (opening?.topic_id === topic.id && opening.stack_position?.root_id === root && !opening.acts?.trashed) {
-          items.push(...stackFeed.pinItems(opening));
+          if (stackFeed?.pinItems) items.push(...stackFeed.pinItems(opening));
           if (!outcomeReached && bootstrap.actor_kind === 'human') {
             items.push({ key: 'Tags…', label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(opening, { anchor: button }) });
             const filing = !topic.archived && wikiFilingChoice(opening, button);
@@ -8004,40 +7998,64 @@ function readerMessageMenuItems(p) {
       }
     }
     if (messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools')) {
+      const windows = messageWindows;
       items.push({ key: 'floating-window', label: 'Floating window', glyph: 'openpage',
-        disabled: !messageWindows.canPop(shown), act: () => run(async () => {
-          if (!registry.isSourceCurrent(p)) return;
-          const rect = reader.dialog.getBoundingClientRect(), feed = stackFeed;
-          await reader.close();
-          if (!reader.dialog.open && !registry.current && feed === stackFeed && !topicUnavailable)
-            messageWindows.open(ref.id, { rect });
-        }) });
+        disabled: !windows.canPop(shown) || (!feedMessages().has(ref.id) && !root),
+        act: () => run(() => floatReaderMessage(p, windows, root, ref.id)) });
     }
     items.push(...dossierDestinations(new URL(messageLink(shown.topic_id, ref.id), location.href)));
   }
   for (const choice of items) {
-    if (choice.key === 'keep-dossier') choice.label = 'Close · stays in the Dock';
+    if (choice.key === 'keep-dossier') {
+      choice.label = 'Close · stays in the Dock';
+      if (singleDossier?.enabled && singleDossier.root === root) choice.act = () => stackFeed.putDossierAway(root);
+    }
     if (choice.key === 'aside' && choice.glyph === 'archive') choice.keys = ARCHIVE_KEYS;
     if (choice.key === 'trash') choice.keys = '⌘⌫';
     if (choice.key === 'File to wiki…') Object.assign(choice, { glyph: 'knowledge', keys: FILE_TO_WIKI_KEYS });
     if (choice.key === 'Tags…') choice.keys = '⌥T';
     if (choice.key === 'pin-message') choice.label = choice.glyph === 'unpin' ? 'Unpin this message' : 'This message';
     if (choice.label === 'Retract' || choice.label === 'Unsend') Object.assign(choice, { key: 'retract-message', glyph: 'trash' });
-    if (choice.key === 'Ask for update' && choice.state) {
+    if ((choice.key === 'Ask for update' || choice.key === COVER_REQUEST_KEY) && choice.state) {
       const { pending, busy } = choice.state();
       choice.awaiting = pending || busy;
     }
     if (choice.key === 'keep-dossier' || choice.key === 'trash') {
       const act = choice.act, feed = stackFeed;
+      const sameDossier = () => feed === stackFeed && !topicUnavailable && feed.stackFor(ref.id)?.dossier === root;
       choice.act = () => run(async () => {
-        if (!registry.isSourceCurrent(p)) return;
-        await reader.close();
-        if (!reader.dialog.open && !registry.current && feed === stackFeed && !topicUnavailable &&
-            feed.stackFor(ref.id)?.dossier === root) return act();
+        if (await closeReaderForMenu(p, sameDossier)) return act();
       });
     }
   }
   return items;
+}
+
+// An explicit close takes one generation to start and one to commit.
+// A newer close can also leave an empty Reader, but does not own this act.
+async function closeReaderForMenu(p, current) {
+  if (!registry.isCurrent(p) || !registry.isSourceCurrent(p) || !current()) return false;
+  const generation = registry.generation;
+  await reader.close('close', { current });
+  return registry.generation === generation + 2 && !reader.dialog.open && !registry.current && current();
+}
+
+// A link may have opened a message outside the loaded feed. Read its
+// exact card before closing, so a missing card never costs someone the Reader.
+async function floatReaderMessage(p, windows, root, id) {
+  const generation = registry.generation;
+  const sameWindow = () => windows === messageWindows && windows.current();
+  const current = () => registry.generation === generation && registry.isCurrent(p) && registry.isSourceCurrent(p) && sameWindow();
+  if (!current() || (!windows.isPoppedOut(id) && !windows.canOpen())) return;
+  if (!feedMessages().has(id) && root) {
+    await loadDossierMembers(root, null, root === id ? null : id, current, { pin: id });
+    if (!current()) return;
+  }
+  const item = feedMessages().get(id);
+  if (!item || !messageEntries.get(id)?.isConnected || !windows.canPop(item))
+    return reader.notice('This message is no longer available in the feed.');
+  const rect = reader.dialog.getBoundingClientRect();
+  if (await closeReaderForMenu(p, sameWindow)) windows.open(id, { rect, save: true });
 }
 
 function readerPaletteControls(items) {
@@ -8073,10 +8091,39 @@ function openReaderMenu() {
 }
 let readerCopyHeld = null;
 function openReaderMenuAt(at = null, host = null) {
-  const p = registry.current, ref = p?.source?.source_ref, button = $('reader-menu');
-  const cover = host?.closest('.dossier-cover') ?? null;
+  const p = registry.current, ref = p?.source?.source_ref;
   const held = readerCopyHeld; readerCopyHeld = null;
   const selected = !host && held && held.presentation === p && held?.source === p?.source ? held.selection : null;
+  const show = () => showReaderMenu(p, at, host, selected);
+  // A source opened alone may not have its opening in the feed. Reuse the
+  // scoped window read, only on demand and only for the two named messages.
+  const root = p?.dossierPosition?.root_id ?? p?.source?.dossier?.root_id;
+  if (ref?.kind !== 'message' || !root || p.sourceUnavailable || p.source.topic_id !== topic?.id ||
+      topicUnavailable || !views?.dossierPaging || (feedMessages().has(ref.id) && feedMessages().has(root))) return show();
+  return run(() => loadReaderMenu(p, root, ref.id, show));
+}
+
+async function loadReaderMenu(p, root, id, show) {
+  const generation = registry.generation, controller = new AbortController();
+  const current = () => !controller.signal.aborted && registry.generation === generation &&
+    registry.isCurrent(p) && registry.isSourceCurrent(p) && !topicUnavailable;
+  for (const type of ['pointerdown', 'keydown']) {
+    document.addEventListener(type, () => controller.abort(), { capture: true, signal: controller.signal });
+  }
+  try {
+    await loadDossierMembers(root, null, id, current, { pin: id });
+  } catch (error) {
+    if (current()) reader.notice(error);
+  } finally {
+    const ready = current();
+    controller.abort();
+    if (ready) show();
+  }
+}
+
+function showReaderMenu(p, at, host, selected) {
+  const ref = p?.source?.source_ref, button = $('reader-menu');
+  const cover = host?.closest('.dossier-cover') ?? null;
   const items = readerMessageMenuItems(p);
   const copy = reader.copyMenuWords?.(p, { say: at ? null : button, cover, selected });
   if (ref?.kind === 'message' && copy) items.push(copy);

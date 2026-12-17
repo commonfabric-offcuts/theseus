@@ -205,3 +205,16 @@ test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds
     assert.equal(root.isConnected, false);
   }
 });
+
+test('1307 a first cover request stays distinct from the Reader message update', t => {
+  for (const label of ['Ask for a cover', 'Open the cover request']) {
+    const calls = [];
+    const { menu } = opening(t, { reader: true, items: [
+      item('Ask for update', 'Ask for update', 'refresh', { act: () => calls.push('message') }),
+      item('cover-refresh', label, 'coverplus', { act: () => calls.push('cover') }),
+    ] });
+    assert.deepEqual(names(menu.root), ['Ask for update', label]);
+    press(buttons(menu.root)[1]);
+    assert.deepEqual(calls, ['cover']);
+  }
+});

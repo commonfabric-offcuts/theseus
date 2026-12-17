@@ -74,7 +74,7 @@ function dossierPaletteParts(items, showRename, reader) {
       groupRows(pick(['File to wiki…', 'Tags…', ...pins.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
         ...(showRename ? ['rename'] : [])]), [pins, quote, move]),
       ...(reader ? [
-        pick(['Quote selection', 'Add to pipeline', 'Discarded reply drafts', 'Withdraw question']),
+        pick([COVER_REQUEST_KEY, 'Quote selection', 'Add to pipeline', 'Discarded reply drafts', 'Withdraw question']),
         groupRows(pick([...layout.choices.keys()]), [layout]),
       ] : []),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],

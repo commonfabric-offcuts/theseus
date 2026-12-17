@@ -8,7 +8,7 @@ import { configureCoverRefresh, firstCoverMenuItem } from '../web/cover-refresh.
 import { openLinksWith } from '../web/links.mjs';
 import { withdrawalItem } from '../web/question-withdrawal.mjs';
 import { removalItem } from '../web/message-removal.mjs';
-import { ARCHIVE_KEYS, dossierReplyMenuItem, stackMenuItems } from '../web/stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, dossierReplyMenuItem, stackMenuItems } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const menuCode = app.slice(app.indexOf('function messageMenuItems(item,'), app.indexOf('function moveDossier(id,'));
@@ -39,7 +39,7 @@ function fixture({ phone = false, below = false, starred = false, folded = false
     quote: () => calls.push(['quote']), toggleLayout: () => calls.push(['layout']), names: () => ['fixture-agent'], notice: error => calls.push(['notice', error.message]) };
   let menu;
   const steps = ['↑', '↓'].map(textContent => Object.assign(doc.createElement('button'), { textContent }));
-  const env = { ARCHIVE_KEYS, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
+  const env = { ARCHIVE_KEYS, COVER_REQUEST_KEY, views: null, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
     window: { matchMedia: () => ({ matches: phone }) }, document: doc, stackFeed: feed, stackMenuItems, dossierReplyMenuItem, topicUnavailable: false, outcomeReached: false,
     topic: { id: 't-fixture' }, topicState:null, retired: false, registry, reader, messageEdit: null, pipelineRow: { on: true }, pipelineAddFor: null,
     bootstrap: { actor: 'fixture-human' }, messageEntries: new Map(), cardScroll: { clipped: () => true, showFull: () => calls.push(['full']) },
@@ -322,4 +322,72 @@ test('1307 Reader shortcuts are exact and leave writing, composition and already
   }
   assert.equal(readerDossierKey({ key: 'ArrowRight' }), null);
   assert.equal(readerDossierKey({ key: 'Backspace', altKey: true }), null);
+});
+
+test('1307 a Conversation reply still opens the Reader palette without a topic pin provider', () => {
+  const f = fixture();
+  const reply = f.messages.get('m-reply');
+  f.p.source = { ...f.p.source, ...reply, source_ref: { kind: 'message', id: reply.id } };
+  const methods = f.make({ readerFeedItem: () => reply, feedMessages: () => f.messages,
+    topic: { id: reply.topic_id, kind: 'conversation' } });
+  methods.openReaderMenu();
+  const keys = f.menu().items.map(i => i.key);
+  assert.ok(keys.includes('reply') && keys.includes('trash'));
+  assert.ok(!keys.some(key => key?.startsWith('pin-')));
+});
+
+test('1307 a dossier already below the feed still has Close in the single-dossier Reader', () => {
+  const f = fixture({ below: true });
+  f.feed.singleDossierRoot = f.item.id;
+  f.feed.dockShortcuts = true;
+  const first = f.feed.menuItems(f.messages.get('m-reply'), { reader: true }).first;
+  assert.equal(first.find(i => i.key === 'keep-dossier').keys, '⌘→');
+  assert.equal(first.find(i => i.key === 'aside').label, 'Bring back');
+});
+
+test('1307 an obsolete load or superseded Reader close cannot open a floating window', async () => {
+  const source = app.slice(app.indexOf('async function closeReaderForMenu('), app.indexOf('function readerPaletteControls('));
+  for (const scenario of ['superseded load', 'superseded close', 'refused close', 'window limit', 'success']) {
+    const f = fixture(), { p, registry, reader, item } = f;
+    const loaded = new Map(), calls = [];
+    const windows = { current: () => true, isPoppedOut: () => false, canOpen: () => scenario !== 'window limit',
+      canPop: row => row === item, open: id => calls.push(id) };
+    reader.dialog = { open: true, getBoundingClientRect() {} };
+    reader.close = async () => {
+      calls.push('close');
+      if (scenario === 'refused close') return;
+      registry.current = null;
+      registry.generation += scenario === 'superseded close' ? 3 : 2;
+      reader.dialog.open = false;
+    };
+    const env = { reader, registry, messageWindows: windows, feedMessages: () => loaded,
+      messageEntries: new Map([[item.id, { isConnected: true }]]),
+      loadDossierMembers: async () => {
+        loaded.set(item.id, item);
+        if (scenario === 'superseded load') ++registry.generation;
+      } };
+    const float = new Function(...Object.keys(env), source + ';return floatReaderMessage;')(...Object.values(env));
+    await float(p, windows, item.id, item.id);
+    assert.deepEqual(calls, scenario === 'success' ? ['close', item.id] :
+      ['superseded load', 'window limit'].includes(scenario) ? [] : ['close'], scenario);
+  }
+});
+
+test('1307 a standalone Reader requests only the opening and displayed reply, and cancels a late menu', async () => {
+  const source = app.slice(app.indexOf('async function loadReaderMenu('), app.indexOf('function showReaderMenu('));
+  for (const action of ['open', 'Escape', 'outside', 'new source', 'refused']) {
+    const { p, registry, reader } = fixture(), document = new EventTarget(), calls = [];
+    const env = { document, registry, reader, topicUnavailable: false,
+      loadDossierMembers: async (root, cursor, id, current, options) => {
+        assert.deepEqual([root, cursor, id, options], ['m-first', null, 'm-reply', { pin: 'm-reply' }]);
+        if (action === 'new source') ++registry.generation;
+        if (action === 'Escape') document.dispatchEvent(new Event('keydown'));
+        if (action === 'outside') document.dispatchEvent(new Event('pointerdown'));
+        if (action === 'refused') throw Error('Read unavailable');
+        assert.equal(current(), action === 'open');
+      } };
+    const load = new Function(...Object.keys(env), source + ';return loadReaderMenu;')(...Object.values(env));
+    await load(p, 'm-first', 'm-reply', () => calls.push('shown'));
+    assert.equal(calls.length, Number(['open', 'refused'].includes(action)));
+  }
 });

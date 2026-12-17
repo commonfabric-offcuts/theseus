@@ -86,6 +86,10 @@ try {
           'File to wiki…', 'Tags…', 'pin-dossier', 'pin-cover', 'pin-message', 'Start a new dossier', 'Start a topic from this',
           'Move dossier to a new topic', 'Move to topic…', ...(phone ? [] : ['layout-wide', 'layout-stacked']),
           'reader-above', 'reader-below', 'reader-close', 'reader-reply'];
+        if (name === 'opening') {
+          expected.splice(expected.indexOf('Move to topic…') + 1, 0, 'cover-refresh');
+          assert.equal(await choice('cover-refresh').getAttribute('data-menu-label'), 'Ask for a cover');
+        }
         assert.deepEqual(state.keys, [...expected, 'fold']);
         for (const [action, shortcut] of [['keep-dossier', '⌘→'], ['mark-done', '⇧⌘→'], ['aside', '⌃⌘→'],
           ['trash', '⌘⌫'], ['File to wiki…', '⌥K'], ['Tags…', '⌥T']]) {
@@ -156,6 +160,26 @@ try {
           await page.locator('#reader .dossier-tag-picker').waitFor();
           await page.keyboard.press('Escape');
           result.checks.push('File and Tags shortcuts');
+          await read(other);
+          await press(choice('floating-window'));
+          const floating = page.locator('#message-windows [data-floating-entry][data-id="' + other + '"]');
+          await floating.waitFor();
+          assert.equal(await page.locator('#reader[open]').count(), 0);
+          await press(page.locator('.message-window-close:visible').first());
+          result.checks.push('floating reply');
+          await read(own);
+          await page.keyboard.press('Escape');
+          const writing = page.locator('#writing-body');
+          await writing.focus();
+          await page.keyboard.press('Meta+ArrowRight');
+          assert.equal(await page.locator('#reader[open]').count(), 1);
+          // WebKit selects a word on right-click over text. With a selection
+          // the browser owns that gesture, so use the blank message surface.
+          await page.locator('#source-body').click({ button: 'right', position: { x: 8, y: 4 } });
+          await menu.waitFor();
+          await press(choice('Edit'));
+          await page.locator('#message-edit-field').waitFor();
+          result.checks.push('writing guard and context menu Edit');
         }
         for (const [action, shortcut] of [['keep-dossier', 'Meta+ArrowRight'], ['mark-done', 'Shift+Meta+ArrowRight'],
           ['aside', 'Control+Meta+ArrowRight'], ['trash', 'Meta+Backspace']]) {
