@@ -9,7 +9,7 @@ const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const build = pencilBuild(['pencil-destination.mjs', 'pencil-conversation.mjs', 'inline-composer.mjs',
-  'pencil-keys.mjs', 'aim.css', 'sheet-dense.css']);
+  'pencil-keys.mjs', 'aim.css', 'sheet-dense.css', 'one-dossier-workflow.css']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
 const { control, exit, errors } = fixtureControl(fixture);
 const long = 'A'.repeat(60);
@@ -51,7 +51,7 @@ async function seed() {
   const opened = await control({ method: 'navigation_topics', topics });
   for (const answer of opened) assert.equal(answer.status, 'committed', JSON.stringify(answer.error));
   await archive('old-1250', true);
-  return { ...facts, api, archive, conversation: workspace.conversation_id };
+  return { ...facts, api, archive, commit, conversation: workspace.conversation_id };
 }
 
 async function verify(page, facts, width, run) {
@@ -287,6 +287,180 @@ async function verify(page, facts, width, run) {
   assert.deepEqual(run.errors, []);
 }
 
+const report = 'Review the updated delivery schedule for the December launch';
+assert.equal(report.length, 60);
+
+async function seedReplyPicker(facts) {
+  await facts.commit('dossier_order.set', '1294-order', {}, { enabled: true }, { order_revision: 0 });
+  for (const id of ['source-1250', 'other-1250']) await facts.archive(id, true);
+  const workspace_id = 'build-1294';
+  const workspaces = await control({ method: 'navigation_workspaces',
+    workspaces: [{ id: workspace_id, title: 'Theseus Build', team: [facts.agent], purpose: '' },
+      { id: 'field-1294', title: 'Station notes', team: [facts.agent], purpose: '' }] });
+  for (const workspace of workspaces) assert.equal(workspace.status, 'committed', JSON.stringify(workspace.error));
+  const pipeline = async (kind, args) => {
+    const answer = await control({ method: 'pipeline', kind, operation_id: crypto.randomUUID(),
+      workspace_id, target: { workspace_id }, args });
+    assert.equal(answer.status, 'committed', JSON.stringify(answer.error));
+    return answer.result;
+  };
+  await pipeline('pipeline.configure', { enabled: true });
+  await pipeline('pipeline.stages_set', { stages: [{ stage_id: 'build', name: 'Build' }] });
+  const titles = ['Review field notes', 'Record a new observation for every station in the valley',
+    'Reopen a saved note without changing its place in the list', 'Read the full account of a late delivery',
+    'Restore position after switching between long conversations', report];
+  for (const [i, title] of titles.entries()) {
+    const topic_id = 'report-' + i;
+    const [created] = await control({ method: 'navigation_topics',
+      topics: [{ id: topic_id, title, workspace_id, sender: facts.agent, participants: [facts.actor] }] });
+    assert.equal(created.status, 'committed', JSON.stringify(created.error));
+    const { number } = await pipeline('pipeline.item_add', { title, section: 'now', size: 'small', sources: [{ note: title }] });
+    await pipeline('pipeline.piece_start', { numbers: [number], topic_id, stage_id: 'build' });
+  }
+}
+
+async function verifyReplyPicker(page, facts, run) {
+  const { width, look } = run, phone = width === 390, label = width + '-' + look;
+  const topic_id = 'field-' + label, title = 'Field notes';
+  const [created] = await control({ method: 'navigation_topics',
+    topics: [{ id: topic_id, title, workspace_id: 'field-1294', sender: facts.agent, participants: [facts.actor] }] });
+  assert.equal(created.status, 'committed', JSON.stringify(created.error));
+  const root = created.result.message_id;
+  const arrival = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
+    topic_id, body: 'The field report is ready.', sender: facts.agent, whole_topic: true,
+    post_args: { intent: 'tell', addressees: [facts.actor], reply_to: root, reply_without_quote: 'Fixture update.' } });
+  assert.equal(arrival.status, 'committed', JSON.stringify(arrival.error));
+  page.on('pageerror', error => run.errors.push(error.message));
+  await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+  await page.goto(facts.origin + '/?topic=' + topic_id);
+  await page.locator(`[data-single-dossier-view] [data-center-dossier][data-dossier="${root}"]`).waitFor();
+  const sheet = page.locator('#new-message-sheet[open]');
+  const tab = name => sheet.getByRole('tab', { name, exact: true });
+  const reply = sheet.locator('#inline-center-dossier-reply .card-reply-composer');
+  const field = reply.locator('textarea[id$="-writing-body"]');
+  const main = sheet.locator('#inline-writing-body');
+  const list = reply.getByRole('listbox', { name: 'Topics and outcomes' });
+  const options = list.getByRole('option');
+  const shot = name => page.screenshot({ path: `${out}/${name}-${label}.png`, animations: 'disabled' });
+  await page.locator('#new-message').click();
+  await field.waitFor();
+  for (const text of ['#31533', '# Heading', '#img']) {
+    await field.fill(text);
+    if (text === '#img') await reply.getByRole('listbox', { name: 'Images to add' }).waitFor();
+    assert.equal(await list.isVisible(), false);
+    assert.equal(await field.inputValue(), text);
+  }
+  await field.fill('Please check #r');
+  await options.nth(5).waitFor();
+  const longOption = list.getByRole('option', { name: report + ' in Theseus Build', exact: true });
+  await longOption.waitFor();
+  assert.equal(await list.locator('[title]').count(), 0);
+  run.geometry = await list.evaluate(menu => {
+    const rect = element => {
+      const { top, bottom, height, left, right } = element.getBoundingClientRect();
+      return { top, bottom, height, left, right };
+    };
+    const composer = menu.closest('.card-reply-composer');
+    return { list: rect(menu), extra: menu.scrollWidth - menu.clientWidth,
+      who: rect(composer.querySelector(':scope > .compose-head .who-chip')),
+      status: rect(composer.querySelector(':scope > .compose-head .save-status')),
+      add: rect(composer.querySelector(':scope > .plus-button')),
+      rows: [...menu.children].map(row => ({
+        ...rect(row), title: rect(row.firstChild), outcome: rect(row.lastChild),
+        name: row.getAttribute('aria-label'), overflow: getComputedStyle(row.firstChild).textOverflow,
+      })) };
+  });
+  const { rows, add, list: bounds, extra, who, status } = run.geometry;
+  assert.ok(who.right <= status.left, JSON.stringify({ who, status }));
+  assert.ok(extra <= 1 && bounds.height > 80 && bounds.bottom <= add.top + 1, JSON.stringify(run.geometry));
+  for (const [i, row] of rows.entries()) {
+    assert.ok(!i || rows[i - 1].bottom <= row.top);
+    assert.ok(row.title.top >= row.top && row.outcome.bottom <= row.bottom);
+    assert.ok(phone ? row.height >= 44 && row.title.bottom <= row.outcome.top :
+      row.title.right <= row.outcome.left && row.overflow === 'ellipsis');
+  }
+  await longOption.scrollIntoViewIfNeeded();
+  await shot('letter');
+  await field.press('Escape');
+  assert.equal(await tab('Reply').getAttribute('aria-selected'), 'true');
+  assert.equal(await list.isVisible(), false);
+  assert.equal(await field.inputValue(), 'Please check #r');
+
+  // The outer Dossier field and the hosted Reply field use different grids.
+  await tab('Dossier').click();
+  await main.fill('Review #r');
+  const mainList = sheet.locator('#inline-writing-body-destinations');
+  await mainList.getByRole('option').nth(5).waitFor();
+  const docked = await mainList.evaluate(menu => {
+    const box = menu.getBoundingClientRect(), field = document.getElementById('inline-writing-body').getBoundingClientRect();
+    const add = document.getElementById('inline-plus-button').getBoundingClientRect();
+    return { gap: box.top - field.top, height: box.height, clear: box.left >= add.right || box.bottom <= add.top + 1 };
+  });
+  assert.ok(docked.height > 80 && docked.gap >= 0 && docked.gap < 60 && docked.clear, JSON.stringify(docked));
+  await shot('dossier');
+  await main.press('Escape');
+  await main.fill('');
+  await tab('Reply').click();
+  assert.equal(await field.inputValue(), 'Please check #r');
+  await field.fill('Notes from the station\n'.repeat(24) + '#r');
+  await field.press('End');
+  await options.nth(5).waitFor();
+  await reply.locator('.pencil-post-options[data-above]').waitFor();
+  await shot('above');
+  await field.press('Escape');
+
+  await field.fill('Please check  before lunch.');
+  await field.evaluate(node => node.setSelectionRange(13, 13));
+  await page.keyboard.type('#r');
+  await options.nth(5).waitFor();
+  // A real saved draft must be cleared, even after changing tabs or devices.
+  await page.waitForFunction(() => document.querySelector(
+    '#inline-center-dossier-reply .card-reply-composer [id$="-save-state"]').textContent === 'Saved to Theseus');
+  const replyRef = { topic_id, source_ref: { kind: 'message', id: root } };
+  assert.equal((await facts.api.view('editor_state', replyRef)).draft?.body, 'Please check #r before lunch.');
+  const chosen = rows.findIndex(row => row.name === report + ' in Theseus Build');
+  if (phone) await longOption.tap();
+  else if (look === 'paper') await longOption.click();
+  else {
+    for (let i = 0; i < chosen; i++) await field.press('ArrowDown');
+    await field.press('Enter');
+  }
+  await main.waitFor();
+  assert.equal(await tab('Dossier').getAttribute('aria-selected'), 'true');
+  assert.equal(await main.inputValue(), 'Please check  before lunch.');
+  assert.deepEqual(await main.evaluate(node => [node === document.activeElement, node.selectionStart, node.selectionEnd]),
+    [true, 13, 13]);
+  assert.ok((await sheet.locator('#inline-post-destination').textContent()).includes('Theseus Build › ' + report));
+  await main.pressSequentially('the numbers');
+  await page.waitForFunction(() => document.querySelector('#inline-save-state').textContent === 'Saved to Theseus');
+  await shot('moved');
+  await tab('Reply').click();
+  assert.equal(await field.inputValue(), '');
+  const replyState = await facts.api.view('editor_state', replyRef);
+  assert.equal(replyState.error, undefined);
+  assert.equal(replyState.draft?.body ?? '', '');
+  await field.fill('Separate reply #r');
+  await options.nth(5).waitFor();
+  await field.press('Enter');
+  await reply.getByText('Dossier already has a draft. Open it ⌥D', { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), 'Separate reply #r');
+  assert.deepEqual(await field.evaluate(node => [node === document.activeElement, node.selectionStart]),
+    [true, 'Separate reply #r'.length]);
+  await tab('Dossier').click();
+  assert.equal(await main.inputValue(), 'Please check the numbers before lunch.');
+  await main.press('Meta+Enter');
+  const link = sheet.getByRole('link', { name: 'Open dossier', exact: true });
+  await link.waitFor();
+  const posted = new URL(await link.getAttribute('href'), facts.origin).searchParams;
+  assert.equal(posted.get('topic'), 'report-5');
+  const messages = await facts.api.view('topic_messages', { topic_id: 'report-5', limit: 30 });
+  const item = messages.items.find(row => row.id === posted.get('message'));
+  assert.equal(item.body, 'Please check the numbers before lunch.');
+  assert.deepEqual(item.addressees, [], 'the original reply author is not a recipient by default');
+  assert.equal(item.reply_to ?? null, null);
+  assert.deepEqual(run.errors, []);
+}
+
 try {
   const facts = await seed();
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -301,6 +475,22 @@ try {
     catch (error) {
       run.failure = error.stack;
       await page.screenshot({ path: `${out}/failure-${width}.png` }).catch(() => {});
+      throw error;
+    } finally { await context.close(); }
+  }
+  await seedReplyPicker(facts);
+  for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+    const phone = width === 390;
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 },
+      hasTouch: phone, isMobile: phone, reducedMotion: 'reduce', colorScheme: look === 'paper' ? 'light' : 'dark' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    const run = { width, look, errors: [] };
+    runs.push(run);
+    try { await verifyReplyPicker(page, facts, run); run.passed = true; }
+    catch (error) {
+      run.failure = error.stack;
+      await page.screenshot({ path: `${out}/failure-${width}-${look}.png` }).catch(() => {});
       throw error;
     } finally { await context.close(); }
   }

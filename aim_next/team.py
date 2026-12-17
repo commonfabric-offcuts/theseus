@@ -115,9 +115,11 @@ CARD_POSTS = (
     " WHERE m.seq IN (SELECT value FROM json_each(?))")
 
 
-# Each topic/agent pair seeks at most two eligible sequences. Merge those
-# candidates before fetching any bodies, even for an outcome with long topics.
-CARD_MESSAGE_LIMIT = 2
+# Seek at most the requested number of sequences per topic and agent.
+# Merge those candidates before fetching any bodies, even for long topics.
+CARD_MESSAGE_LIMIT = 5
+CARD_MESSAGE_MAX = 10
+CARD_ASK_LIMIT = 2
 _CARD_MESSAGE_DETAIL = (
     "SELECT newest.rank,m.id,m.topic_id,m.author_id,m.sent_ms,substr(CAST(t.title AS BLOB),1,1025) AS title,"
     + revision("m") + " AS revision," + words("m", plain=True) + " AS body "
@@ -270,12 +272,8 @@ WRITE_SOURCES = {
                     "workspace"),
 }
 
-WRITE_CANDIDATES = """
-    SELECT kind,recorded_ms,json_extract(outcome,'$.result') AS result
-    FROM operations INDEXED BY operations_actor_recorded
-    WHERE actor_id=:member AND recorded_ms IS NOT NULL
-      AND kind IN (SELECT value FROM json_each(:kinds))
-      AND json_extract(outcome,'$.status')='committed' AND json_type(outcome,'$.result')='object'
+CHANGED_WRITE = """
+      json_extract(outcome,'$.status')='committed' AND json_type(outcome,'$.result')='object'
       AND json_extract(outcome,'$.result.changed') IS NOT 0
       AND (kind!='check.report' OR json_extract(outcome,'$.result.recorded')=1
           OR json_extract(outcome,'$.result.base_recorded')=1)
@@ -288,6 +286,14 @@ WRITE_CANDIDATES = """
           WHERE m.id=json_extract(operations.outcome,'$.result.message_id') AND m.private_to IS NULL
           AND """ + READABLE + " AND " + VISIBLE + """
       ))
+"""
+
+WRITE_CANDIDATES = """
+    SELECT kind,recorded_ms,json_extract(outcome,'$.result') AS result
+    FROM operations INDEXED BY operations_actor_recorded
+    WHERE actor_id=:member AND recorded_ms IS NOT NULL
+      AND kind IN (SELECT value FROM json_each(:kinds))
+      AND """ + CHANGED_WRITE + """
     ORDER BY recorded_ms DESC,rowid DESC
 """
 
@@ -1144,6 +1150,9 @@ class Team(TeamOutputs):
     def _view_workspace_team_card_messages(self, db, actor, args):
         workspace = _identifier(args.get("workspace_id"), "workspace_id")
         actor_ids, allow_missing = self._team_batch_ids(args, LIMITS["team_card_message_agents"])
+        limit = args.get("limit", CARD_MESSAGE_LIMIT)
+        if type(limit) is not int or not 1 <= limit <= CARD_MESSAGE_MAX:
+            raise Refusal("INVALID_ARGUMENT", f"Choose between 1 and {CARD_MESSAGE_MAX} latest messages")
         include_overflow = args.get("include_overflow", False)
         if type(include_overflow) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Use a boolean for include_overflow")
@@ -1162,7 +1171,7 @@ class Team(TeamOutputs):
             query = CARD_MESSAGES_BY_OUTCOME if topic is None else CARD_MESSAGES_BY_TOPIC
             latest = {identity: [] for identity in cards}
             for row in db.execute(query, {"workspace": workspace, "topic": topic,
-                                          "agents": _json(list(cards)), "actor": actor, "count": CARD_MESSAGE_LIMIT}):
+                                          "agents": _json(list(cards)), "actor": actor, "count": limit}):
                 text, _ = card_first_line(row["body"], source_limit=1024)
                 entry = {"message_id": row["id"], "topic_id": row["topic_id"], "topic_title": _prefix(row["title"])[0],
                          "sent_ms": row["sent_ms"], "excerpt": mark(row["id"], row["revision"], text)}
@@ -1205,7 +1214,7 @@ class Team(TeamOutputs):
         for author, rows in asks.items():
             summary = cards[author]["asks_you"]
             summary["count"] = len(rows)
-            for dossier, source, prompt in nlargest(CARD_MESSAGE_LIMIT, rows, key=lambda row: row[1]["seq"]):
+            for dossier, source, prompt in nlargest(CARD_ASK_LIMIT, rows, key=lambda row: row[1]["seq"]):
                 topic_id = dossier["topic_id"]
                 if topic_id not in titles:
                     title = db.execute("SELECT substr(CAST(title AS BLOB),1,1025) FROM topics WHERE id=?",

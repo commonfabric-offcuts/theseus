@@ -1,13 +1,13 @@
 import { finishPaint, finishUnpainted, timingCall } from './action-timing.mjs';
 import { busyCode } from './api.mjs';
-import { readFailure } from './freshness.mjs';
+import { bindingOf, readFailure } from './freshness.mjs';
 import { openMessageMenu, copyText, copyLinkWithNotice } from './message-menu.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { hasPlacement, routeHref } from './topic-navigation.mjs';
 import { dossierMenuRoute } from './menu-route.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
-import { topicMenuItems } from './topic-menu-items.mjs';
+import { topicBatchItems, topicMenuItems } from './topic-menu-items.mjs';
 import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { reportScriptFault } from './page-notices.mjs';
@@ -35,6 +35,7 @@ export class OutlineMenus {
   }
   dispose() {
     this.reset();
+    this.topicBatchAfterClose = null;
     const { doc } = this.outline;
     doc.removeEventListener?.('pointerdown', this.dismissPointer, true);
     doc.removeEventListener?.('keydown', this.dismissKey, true);
@@ -48,6 +49,11 @@ export class OutlineMenus {
     ++this.serial; this.pending = null; this.cancelDoor(); this.menu?.close(false); this.menu = null;
     this.dismissUndo?.();
     this.dismissUndo = null;
+  }
+  resumeTopicBatch(handles) {
+    const finish = this.topicBatchAfterClose;
+    this.topicBatchAfterClose = null;
+    finish?.(handles);
   }
   notice(words, anchor) {
     if (anchor && noteAt(anchor, words)) return;
@@ -89,8 +95,9 @@ export class OutlineMenus {
   }
   selectionMenu(row, at, outcome, current, focusKey) {
     const selection = this.outline.folderSelection, ids = [...selection.ids], folderIds = [...selection.folderIds];
-    const sameSelection = () => current() && selection.outcome === outcome && selection.size === ids.length + folderIds.length &&
+    const matchesSelection = () => selection.outcome?.id === outcome.id && selection.size === ids.length + folderIds.length &&
       ids.every(id => selection.ids.has(id)) && folderIds.every(id => selection.folderIds.has(id));
+    const sameSelection = () => current() && matchesSelection();
     const disabled = !selection.ready(this.outline.handles);
     const choices = (mode, label, key) => {
       if (!sameSelection()) return;
@@ -118,8 +125,161 @@ export class OutlineMenus {
     const alias = this.aliasAction(row, outcome, sameSelection);
     if (alias) items.push(alias);
     items.push({ key: 'topic-actions', label: 'Topic actions', glyph: 'settings', separator: true,
-      act: () => current() && this.open(row, at, { topicOnly: true }) });
+      act: () => {
+        if (!sameSelection()) return;
+        if (ids.length + folderIds.length === 1) return this.open(row, at, { topicOnly: true });
+        return this.openTopicBatch(row, at, outcome, ids, sameSelection, matchesSelection);
+      } });
     this.showFolderMenu(row, at, items, folderIds.length ? 'Selected folders and topics' : 'Selected topics', { focusKey });
+  }
+  async openTopicBatch(row, at, outcome, ids, sameSelection, matchesSelection) {
+    const { handles, folderSelection: selection } = this.outline;
+    const heading = `${ids.length} ${ids.length === 1 ? 'topic' : 'topics'} selected`;
+    const onBack = () => sameSelection() && this.open(row, at, { focusKey: 'topic-actions' });
+    const back = { key: 'back', label: 'Back', glyph: 'undo', separator: true, act: onBack };
+    this.showFolderMenu(row, at, [back], 'Topic actions', { heading, onBack, status: 'Checking…' });
+    const menu = this.menu;
+    const rows = new Map([...selection.marked].map(link => [link.dataset.topicId, link]));
+    const entries = [];
+    let unavailable = 0;
+    const currentMenu = () => sameSelection() && this.menu === menu && menu?.root?.isConnected !== false;
+    for (let start = 0; start < ids.length && currentMenu(); start += 4) {
+      const batch = await Promise.allSettled(ids.slice(start, start + 4).map(async id => {
+        const answer = await handles.view('topic', { topic_id: id }, 'foreground');
+        const topic = answer.topic;
+        if (answer.instance_id !== handles.bootstrap.instance_id || topic?.id !== id || topic.workspace_id !== outcome.id) {
+          throw Error('The topic could not be confirmed.');
+        }
+        const link = rows.get(id);
+        return { topic, dimmed: this.outline.dimming?.topicDimmed(outcome.id, id),
+          unread: link && this.outline.loadedTopic?.(link)?.unread,
+          pending: this.commands.retained(handles, 'topic.update', { topic_id: id }),
+          reading: this.commands.retained(handles, 'topic.read_through', { topic_id: id }) };
+      }));
+      for (const result of batch) {
+        if (result.status === 'fulfilled') entries.push(result.value);
+        else ++unavailable;
+      }
+    }
+    if (!currentMenu()) return;
+    const items = topicBatchItems(entries, handles.bootstrap.actor).map(choice => ({
+      ...choice, label: `${choice.label} · ${choice.entries.length}`,
+      disabled: Boolean(this.topicBatch),
+      act: () => sameSelection() && this.runTopicBatch(handles, selection, outcome, choice, matchesSelection),
+    }));
+    menu?.close(false);
+    this.showFolderMenu(row, at, [...items, back], 'Topic actions', { heading, onBack, requirePress: true,
+      status: unavailable ? `Couldn't check ${unavailable} ${unavailable === 1 ? 'topic' : 'topics'}.` : null });
+  }
+  async runTopicBatch(handles, selection, outcome, choice, matchesSelection) {
+    if (this.topicBatch) return;
+    this.topicBatch = true;
+    const fromRun = this.outline.run;
+    this.topicBatchAfterClose = null;
+    const { field, value, entries } = choice;
+    const active = () => this.outline.handles === handles && handles.readable?.() !== false;
+    const closes = field === 'archived' && value || field === 'state' && value === 'done';
+    const openId = closes && handles.route?.kind === 'topic' ? handles.route.id : null;
+    const failed = new Set(), archiveUndo = [];
+    let saved = 0, unconfirmed = 0, closedOpen = false;
+    const open = entries.find(entry => entry.topic.id === openId);
+    const ordered = open ? [...entries.filter(entry => entry !== open), open] : entries;
+    try {
+      for (const { topic } of ordered) {
+        if (!active()) break;
+        try {
+          if (field === 'read') {
+            if (!await this.commands.readTopic(handles, topic.id, active)) continue;
+          } else if (field === 'dimmed') {
+            const dimming = this.outline.dimming;
+            const before = dimming?.topicDimmed(outcome.id, topic.id);
+            if (before === value) continue;
+            if (typeof before !== 'boolean' || !dimming.setTopicDimmed(outcome.id, topic.id, value)) {
+              failed.add(topic.id); continue;
+            }
+          } else {
+            const args = field === 'state' ? { state: value, keep_note: true } : { archived: value };
+            const envelope = topicUpdateEnvelope(handles.bootstrap, topic, args, topicFieldFences(topic, field));
+            const useClose = topic.id === openId && handles.closeTopic;
+            if (useClose) closedOpen = true;
+            const receipt = useClose ? await handles.closeTopic(topic, envelope) : await this.commands.send(handles, envelope);
+            if (receipt?.status !== 'committed' || receipt.result?.topic_id !== topic.id || receipt.result[field] !== value) {
+              if (receipt?.status !== 'rejected') ++unconfirmed;
+              failed.add(topic.id); continue;
+            }
+            if (field === 'archived' && value) archiveUndo.push({ topic, receipt, useClose: Boolean(useClose) });
+          }
+          ++saved;
+        } catch (error) {
+          if (error.receipt?.status !== 'rejected') ++unconfirmed;
+          failed.add(topic.id);
+        }
+      }
+      const binding = bindingOf(handles.bootstrap);
+      const sameReader = next => next && next.readable?.() !== false &&
+        JSON.stringify(bindingOf(next.bootstrap)) === JSON.stringify(binding);
+      const destination = next => this.outline.run === fromRun + 1 &&
+        next?.route?.kind === 'workspace' && next.route.id === outcome.id;
+      const arrived = next => closedOpen && destination(next) && sameReader(next);
+      const result = { selection, outcome, choice, matchesSelection, failed, unconfirmed, saved, archiveUndo, sameReader };
+      const now = this.outline.handles;
+      if (arrived(now)) {
+        this.showTopicBatchResult(now, result, true);
+      } else if (active() || closedOpen && this.outline.run === fromRun + 1 && (!now || destination(now))) {
+        if (closedOpen) {
+          // Closing the open topic can retire its page before the last receipt arrives.
+          this.topicBatchAfterClose = next => {
+            if (arrived(next)) this.showTopicBatchResult(next, result, true);
+          };
+        }
+        if (active()) this.showTopicBatchResult(now, result);
+      }
+    } finally {
+      this.topicBatch = false;
+    }
+  }
+  showTopicBatchResult(now, result, departed = false) {
+    const { selection, outcome, choice, matchesSelection, failed, unconfirmed, saved, archiveUndo, sameReader } = result;
+    const keptSelection = matchesSelection() || departed && !selection.size;
+    if (keptSelection) {
+      selection.clear();
+      if (failed.size) {
+        selection.outcome = this.outline.outcomes.get(outcome.id) ?? outcome;
+        selection.ids = new Set(failed);
+        selection.paint();
+      }
+    }
+    if (choice.field === 'dimmed') this.outline.dimming?.paint();
+    else if (saved && !departed) { this.outline.reload(); now.menuChanged?.(); }
+    const { past } = choice;
+    const failures = failed.size - unconfirmed;
+    const words = [saved || failed.size ? `${past} ${saved} of ${saved + failed.size}.` : 'Nothing needed to change.'];
+    const retained = count => keptSelection ? ` and ${count === 1 ? 'is' : 'are'} still selected` : '';
+    if (failures) words.push(`${failures} couldn't be ${past.toLowerCase()}${retained(failures)}.`);
+    if (unconfirmed) words.push(`${unconfirmed} ${unconfirmed === 1 ? 'is' : 'are'} unconfirmed${keptSelection ? ' and still selected' : ''}.`);
+    this.dismissUndo?.();
+    const undo = archiveUndo.length ? async () => {
+      const owner = this.outline.handles;
+      if (!sameReader(owner)) return;
+      let restored = 0;
+      for (const { topic, receipt, useClose } of archiveUndo) {
+        if (this.outline.handles !== owner || owner.readable?.() === false) break;
+        try {
+          if (useClose) {
+            if (await owner.undoTopicClose?.(receipt.operation_id)) ++restored;
+          } else {
+            const envelope = topicUpdateEnvelope(owner.bootstrap, topic, { archived: false }, { archived: true });
+            await this.commands.send(owner, envelope); ++restored;
+          }
+        } catch { /* Leave any topic the service did not restore as it stands. */ }
+      }
+      if (this.outline.handles === owner) {
+        if (restored) { this.outline.reload(); owner.menuChanged?.(); }
+        this.dismissUndo = showDossierUndo(this.outline.doc, `Brought back ${restored} of ${archiveUndo.length}.`);
+      }
+    } : null;
+    this.dismissUndo = showDossierUndo(this.outline.doc, words.join(' '), undo, undefined, 'Undo',
+      { tone: failed.size ? 'trouble' : undefined });
   }
   async open(row, at = null, { topicOnly = false, focusKey = null } = {}) {
     const outline = this.outline, handles = outline.handles, serial = ++this.serial;

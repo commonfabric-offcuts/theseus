@@ -481,7 +481,7 @@ VIEWS = {
     "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id", "workspace_waits"},
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
-    "workspace_team_card_messages": {"workspace_id", "actor_ids", "topic_id", "allow_missing", "include_overflow"},
+    "workspace_team_card_messages": {"workspace_id", "actor_ids", "topic_id", "allow_missing", "include_overflow", "limit"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
     "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only",
                 "answer_topic_id", "dismissed_answers", "answer_cursor", "wiki_deadlines", "deadline_time_zone"},

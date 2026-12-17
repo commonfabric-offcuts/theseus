@@ -70,6 +70,14 @@ export class RailDimming {
     this.paint();
     return changed;
   }
+  topicDimmed(workspace, topic) {
+    return this.enabled() && this.choices.key && valid(workspace) && valid(topic)
+      ? this.choices.dimmed(workspace, topic) : null;
+  }
+  setTopicDimmed(workspace, topic, value) {
+    const before = this.topicDimmed(workspace, topic);
+    return before !== null && (before === value || this.choices.toggle(workspace, topic));
+  }
   paintRows() {
     if (!this.enabled() || !this.choices.key) return;
     const waiting = this.host.dataset.only === 'waiting';

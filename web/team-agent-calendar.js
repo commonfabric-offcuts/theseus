@@ -1,3 +1,6 @@
+import { duration } from './pipeline-words.mjs';
+import { cardDisclosure } from './team-agent-disclosure.js';
+
 const DAY = 86_400_000;
 const MINUTE = 60_000;
 const DAYS = 14;
@@ -58,11 +61,15 @@ export class TeamCardCalendar {
     this.renderOutputs = renderOutputs;
     this.zone = new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     this.today = todayIn(this.zone);
+    this.hour = new Intl.DateTimeFormat('en-US', { timeZone: this.zone, hour: 'numeric' });
+    this.hourAndMinute = new Intl.DateTimeFormat('en-US', {
+      timeZone: this.zone, hour: 'numeric', minute: '2-digit',
+    });
     this.recordsBegin = RECORDS_BEGIN;
     this.cards = new Map();
   }
 
-  mount(card, row, { bars = false } = {}) {
+  mount(card, row, { bars = false, activityAfter = null } = {}) {
     const state = this.cards.get(row.actor_id) ?? { start: calendarStart(this.today, bars), ranges: new Map(), bars };
     const { doc } = this;
     const section = element(doc, 'section', 'agent-calendar');
@@ -88,10 +95,58 @@ export class TeamCardCalendar {
     const status = element(doc, 'p', 'agent-card-empty agent-calendar-status');
     section.append(header, grid, status);
     card.append(section);
+    state.summary = activityAfter ? cardDisclosure(section, 'calendar', 'Two weeks', label, header) : null;
+    state.activityView = activityAfter ? this.mountActivity(activityAfter) : null;
     Object.assign(state, { actor: row.actor_id, name: row.name || row.actor_id, card, section, range, back, today, forward, grid,
       status, buttons: new Map() });
     this.cards.set(row.actor_id, state);
     this.paint(state);
+    this.paintActivity(state);
+  }
+
+  mountActivity(after) {
+    const { doc } = this;
+    const section = element(doc, 'section', 'agent-calendar agent-calendar-bars agent-card-hours');
+    const heading = element(doc, 'header', 'agent-calendar-header');
+    const range = element(doc, 'span', 'agent-calendar-range');
+    const grid = element(doc, 'ul', 'agent-calendar-days');
+    grid.setAttribute('role', 'list');
+    const label = element(doc, 'h3', 'agent-card-label', '12 hours');
+    heading.append(label, range);
+    section.hidden = true;
+    section.append(heading, grid);
+    after.after(section);
+    const summary = cardDisclosure(section, 'activity', '12 hours', label, heading);
+    return { section, range, grid, summary };
+  }
+
+  paintActivity(state) {
+    const { activity, activityView } = state;
+    if (!activityView || !activity?.hours?.length) return;
+    const { doc } = this;
+    const { section, range, grid, summary } = activityView;
+    const peak = Math.max(1, ...activity.hours.map(hour => hour.act_count));
+    range.textContent = activity.act_count
+      ? `${activity.act_count} ${activity.act_count === 1 ? 'act' : 'acts'} · active ${duration(activity.work_ms)}`
+      : 'nothing in 12 h';
+    summary.textContent = range.textContent;
+    grid.replaceChildren(...activity.hours.map(({ start_ms, act_count }, index) => {
+      const currentHour = index === activity.hours.length - 1;
+      const hour = element(doc, 'li', 'agent-calendar-day');
+      const label = currentHour ? 'now' : this.hour.formatToParts(start_ms).find(part => part.type === 'hour').value;
+      hour.setAttribute('aria-label',
+        `${currentHour ? 'Now, ' : ''}${this.hourAndMinute.format(start_ms)}, ${act_count} ${act_count === 1 ? 'act' : 'acts'}`);
+      hour.toggleAttribute('data-today', currentHour);
+      hour.toggleAttribute('data-posts', act_count > 0);
+      hour.style.setProperty('--post-share', String(act_count / peak));
+      const bar = element(doc, 'span', 'agent-calendar-bar');
+      const words = element(doc, 'span', 'agent-calendar-day-label', label);
+      bar.setAttribute('aria-hidden', 'true');
+      words.setAttribute('aria-hidden', 'true');
+      hour.append(bar, words);
+      return hour;
+    }));
+    section.hidden = false;
   }
 
   retain(grid) {
@@ -161,6 +216,17 @@ export class TeamCardCalendar {
       const sameDay = state.buttons.get(focusedDay);
       (sameDay && !sameDay.disabled ? sameDay : state.today).focus({ preventScroll: true });
     }
+    if (state.summary) {
+      let total = 0;
+      let busiest = null;
+      for (const day of value ?? []) {
+        total += day.post_count;
+        if (day.post_count > (busiest?.post_count ?? 0)) busiest = day;
+      }
+      const when = busiest?.date === this.today ? 'today' : busiest && shortDate.format(Date.parse(busiest.date));
+      state.summary.textContent = busiest ? `${total} ${total === 1 ? 'act' : 'acts'} · busiest ${when}`
+        : value ? 'No posts in these two weeks' : 'Reading Two weeks…';
+    }
     state.status.textContent = value && !value.some(row => row.post_count || row.output_count)
       ? 'No posts or outputs in these two weeks'
       : '';
@@ -199,6 +265,8 @@ export class TeamCardCalendar {
         const state = this.cards.get(item.actor_id);
         if (!state || !actor_ids.includes(item.actor_id) || !state.ranges.has(start)) continue;
         state.ranges.get(start).days = item.days;
+        state.activity = item.activity;
+        this.paintActivity(state);
         if (state.start === start) this.paint(state);
       }
     } catch {

@@ -81,6 +81,20 @@ try {
   assert.equal(reads.length, 1, 'the Agents visit batches its visible cards');
   assert.equal(reads[0].topic_id, 't1');
   assert.equal(reads[0].include_overflow, true);
+  assert.equal(reads[0].limit, 10);
+  assert.equal(await latest.getByRole('link').count(), 5);
+  assert.match(await latest.locator('.agent-card-latest-time').first().textContent(), /now|ago/);
+  const activity = card.locator('.agent-card-hours');
+  await activity.getByRole('heading', { name: '12 hours' }).waitFor();
+  assert.equal(await activity.getByRole('listitem').count(), 12);
+  assert.match(await activity.locator('.agent-calendar-range').textContent(), /acts? · active/);
+  assert.equal(await activity.locator('[data-today]').textContent(), 'now');
+  const beforeMore = attempts.length;
+  await press(latest.getByRole('button', { name: 'More ›', exact: true }));
+  assert.equal(await latest.getByRole('link').count(), 10);
+  await press(latest.getByRole('button', { name: 'Less ‹', exact: true }));
+  assert.equal(await latest.getByRole('link').count(), 5);
+  assert.equal(attempts.length, beforeMore, 'More and Less reuse the original read');
   assert.ok(reads[0].actor_ids.includes('agent-a'));
   assert.ok(!reads[0].actor_ids.includes('visitor'), 'a nonmember card supplies no previews');
   assert.ok(await card.evaluate(node => {
@@ -136,7 +150,12 @@ try {
   await listed(ids.oldest_ask).waitFor();
   assert.equal(await listed(ids.newest_ask).count(), 0, 'the same answer clears For you');
   await press(panel.getByRole('button', { name: 'Close For you', exact: true }));
-  assert.equal(await latest.getByRole('link').count(), 2);
+  const latestIds = region => region.getByRole('link').evaluateAll(links =>
+    links.map(link => new URL(link.href).searchParams.get('message')));
+  const leadingLatest = [ids.latest, ids.newest_ask, ids.preview, ids.first_ask];
+  const recent = await latestIds(latest);
+  assert.equal(recent.length, 5);
+  assert.deepEqual(recent.slice(0, leadingLatest.length), leadingLatest);
   await page.evaluate(() => { window.agentCardVisit = true; });
   await press(latest.getByRole('link').filter({ hasText: inTopic }));
   await page.waitForFunction(id => window.agentCardVisit && document.activeElement?.dataset.id === id, ids.latest);
@@ -160,6 +179,8 @@ try {
   const teamCard = team.locator('.team-agent-card[data-team-actor="agent-a"]');
   const teamLatest = teamCard.getByRole('region', { name: 'Latest' });
   await teamLatest.getByText(outsideTopic, { exact: true }).waitFor();
+  assert.deepEqual(await latestIds(teamLatest),
+    [ids.other_latest, ids.latest, ids.newest_ask, ids.other_ask, ids.oldest_ask]);
   assert.deepEqual(teamAttempts.slice(0, 2), [teamReads[0], teamReads[0]], 'the same batch retried after a busy reply');
   assert.ok(teamReads.length > 0 && teamReads.every(read => read.topic_id === undefined), JSON.stringify(teamReads));
   const teamActors = teamReads.flatMap(read => read.actor_ids);

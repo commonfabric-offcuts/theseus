@@ -3,6 +3,8 @@ export const UI_MENU_KEYS = new Set(['reply', 'Move to topic…', 'Move dossier 
 export const dossierMenuRoute = key => key === 'rename' ? { act: 'rename' } : { act: UI_MENU_KEYS.has(key) ? 'ui' : 'menu', choice: key };
 export function menuRouteValid(route) {
   if (!route.act) return !route.choice;
+  if (route.act === 'agent-ask') return route.kind === 'conversation' &&
+    !route.member && !route.wait && Boolean(route.choice);
   if (['topic-rename', 'topic-settings', 'topic-write'].includes(route.act)) return route.kind === 'topic' && !route.message && !route.page && !route.at && !route.land && !route.choice;
   if (['wiki-tonight', 'wiki-page', 'wiki-deadline-fact', 'wiki-fact'].includes(route.act)) return route.kind === 'topic' &&
     !route.message && !route.page && !route.at && !route.land &&
