@@ -120,7 +120,7 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-conversation-control:hover{background:var(--rail-hover,var(--row-hover))}
 .ol-conversation-control[aria-current=page]{background:var(--row-current)}
 .ol-conversation-waiting{align-self:flex-start;margin:.1rem 0 0 -.18rem;min-width:.9rem;padding:0 .17rem;border-radius:1rem;
-  background:#e2b45f;color:#1b1404;font-size:.63rem;font-weight:700;line-height:.9rem;text-align:center;font-variant-numeric:tabular-nums}
+  background:var(--highlight);color:var(--highlight-ink);font-size:.63rem;font-weight:700;line-height:.9rem;text-align:center;font-variant-numeric:tabular-nums}
 .outline[data-only=new] .ol-footer-control:not([data-fresh]){display:none}
 @media(max-width:760px),(pointer:coarse){
   .ol-topics .ol-footer-control{min-width:44px;min-height:44px}
@@ -408,6 +408,13 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
    warning-text token is readable on both theme papers; the star is a mark, not a button. */
 .ol-dossiers{margin:0 0 .15rem .9rem;min-width:0}
 .ol-dossier{display:block;min-height:44px;padding:.55rem .5rem;color:var(--warn);font-size:.85rem;text-decoration:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:.4rem}
+#outline .ol-dossier[data-dossier-id]{
+  display:flex;align-items:baseline;gap:.25rem;padding-inline-end:.35rem
+}
+#outline .ol-dossier[data-dossier-id] .ol-dossier-words{
+  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis
+}
+#outline .ol-dossier[data-dossier-id]>.unread-count{order:1;flex:none;margin:0}
 .ol-dossier:hover{background:var(--soft)}
 .ol-dossiers>button{display:block;min-height:44px;padding:.35rem .5rem;color:var(--accent);background:transparent;border:0;text-align:left;font-size:.8rem;max-width:100%}
 .ol-dossiers>[role=status]{display:block;font-size:.8rem;overflow-wrap:anywhere}

@@ -502,13 +502,13 @@ export class OutlineDossiers {
       let words = link.querySelector('.ol-dossier-words');
       if (!words) {
         words = doc.createElement('span'); words.className = 'ol-dossier-words';
-        link.replaceChildren('★ ', words);
       }
       words.replaceChildren(title);
+      link.replaceChildren('★ ', words);
       link.unreadTarget = null;
       let counted = '';
       if (!this.pageStars) {
-        const badge = paintUnread(words, item);
+        const badge = paintUnread(link, item);
         if (badge) {
           counted = `, ${item.unread} unread`;
           if (item.oldest_unread?.id) {
