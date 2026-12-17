@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import json
+from pathlib import Path
 import sqlite3
 from unittest.mock import patch
 
@@ -562,6 +565,150 @@ class LandingPathCase(PipelineCase):
         self.store.record_release(record)
         self.assertEqual(self.release_plan_options(actor="agent-a", store=fresh)["selected"]["status"], "shipped")
         self.assertEqual(self.sql("SELECT count(*) FROM releases WHERE number=252"), [(1,)])
+
+    def test_stopped_checks_group_recovers_only_the_original_dropped_reservation(self):
+        from tools.landing import release_group as group
+
+        root = Path(self.temp.name).resolve()
+        plan = self.group_plan()
+        target, expected = {"workspace_id": "w1"}, {"release_plan_revision": 2}
+        base, head, tree, merge = plan["base_commit"], plan["candidate_commit"], "1" * 40, "e" * 40
+        items = [row["number"] for row in plan["sources"]]
+        spec = dict(kind="ordinary", items=items, source_piece_ids=plan["piece_ids"], base=base, source=head,
+                    tree=tree, pr=12, release=252, topic="stopped-group")
+        folder = group.group_folder(root, spec)
+        attempt = folder / "attempts" / "attempt-1"
+        attempt.mkdir(parents=True)
+        (folder / "deploy").mkdir()
+        (attempt / "node-suite.exit").write_text("0\n")
+        (attempt / "land.exit").write_text("1\n")
+        archive = "refs/heads/archive"
+        pr = dict(number=12, baseRefName="release", headRefOid=head, state="MERGED", mergeCommit={"oid": merge})
+        comparison = dict(status="passed", base_commit=base, candidate_commit=head, tree=tree, sources=plan["sources"])
+        plan["comparison_sha256"] = hashlib.sha256(group._json_bytes(comparison)).hexdigest()
+        self.committed(self.command("pipeline.release_group_record", plan, target, {"release_plan_revision": 0}))
+        self.committed(self.command("pipeline.release_plan_choose", {
+            "option": "group", "token": self.release_plan_options()["group"]["token"]}, target, {"release_plan_revision": 1}))
+        argv = ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py", str(folder)]
+        self.committed(self.command("pipeline.release_group_offer", {"topic_id": "landing-piece", "argv": argv},
+                                    target, expected, actor="agent-a"))
+        offer = dict(self.release_plan_options()["selected_offer"], comparison_sha256=plan["comparison_sha256"])
+        recorder = object.__new__(group.Recorder)
+        recorder.settings = dict(work=root, clone=root, live=root, remote="origin", repo="test/repo",
+                                 release_branch="release", workspace="w1", seat="agent-a")
+        recorder.work = root / "readings"
+        recorder.binding = dict(self.binding, actor_id="agent-a", instance_id=self.store.instance_id)
+        recorder.view = lambda name, args: self.store.view("agent-a", name, args)
+
+        def send(path, operation):
+            command = json.loads(path.read_bytes())["command"]
+            self.assertEqual(command["operation_id"], operation)
+            return self.store.command("agent-a", command)
+
+        recorder._send = send
+        kind = "pipeline.release_group_merge_gate"
+        gate = recorder.group(kind, {"action": "admit", "message_id": offer["message_id"]}, 2,
+                              identity=f"{attempt}:merge:1")["merge_gate"]
+        self.build_topic(spec["topic"])
+        proof = dict(offer_message_id=offer["message_id"], parents=[base, head], merge_commit=merge, plan_revision=2)
+        release = self.committed(self.command("pipeline.combine", dict(release_number=252, piece_ids=plan["piece_ids"],
+            topic_id=spec["topic"], commit_sha=merge, ordinary_group=proof), target, actor="agent-a"))["piece_id"]
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"},
+                                    {"piece_id": release}, actor="agent-a"))
+        saved = {"MERGED": pr, "GROUP-PREMERGE": dict(offer=offer, comparison=comparison), "ORDINARY-GROUP": proof,
+                 "ITEM-STAGE-PREDEPLOY": dict(item=self.item(items[0], actor="agent-a")),
+                 "CHECKS-STAGE": {"piece_id": release, "stage_id": "checks"},
+                 "DEPLOY-START": dict(attempt=str(attempt), release=252, merge=merge, source=head, base=base, tree=tree),
+                 "STOP": dict(phase="deploy", error="the release speed check could not compare the candidate: timeout; nothing was stopped"),
+                 "deploy/02-checkout": dict(head=base, target=merge, tracked_changes="", fast_forward=True),
+                 "deploy/02-speed": dict(live=base, candidate=merge, refused="timeout")}
+
+        def save(name, value):
+            (folder / (name + ".json")).write_text(json.dumps(value))
+
+        for name, data in saved.items():
+            save(name, data)
+
+        def git(repo, *args):
+            return {"check-ref-format": "", "-c": "", "show": base + " " + head, "rev-parse": tree,
+                    "ls-remote": f"{merge} {archive}\n{base} refs/heads/release"}[args[0]]
+
+        def recover():
+            return group.clear_restored_gate(folder, spec, recorder, archive, after_checks=True)
+
+        with patch.object(group.github_commands, "read_command", return_value=json.dumps(pr)), \
+                patch.object(group, "git", side_effect=git), patch.object(group, "_head", return_value=base):
+            with self.assertRaisesRegex(group.Refused, "Combine or deploy"):
+                group.clear_restored_gate(folder, spec, recorder, archive)
+            drops = [self.committed(self.move(n, section="dropped", underway_confirmed=True))["event"] for n in items]
+            for n, event in zip(items, drops):
+                with self.assertRaises(group.Refused):
+                    recover()
+                self.committed(self.move(n, undo_of=event))
+            self.assertEqual(self.release_plan_options()["merge_gate"], gate)
+            for name, changes in (("DEPLOY-START", {"merge": head}), ("STOP", {"phase": "combine"}),
+                                  ("deploy/02-speed", {"candidate": head}), ("deploy/02-speed", {"held": ["slow"]}),
+                                  ("deploy/02-checkout", {"head": head}), ("ORDINARY-GROUP", {"plan_revision": 1})):
+                with self.subTest(name=name, changes=changes):
+                    save(name, dict(saved[name], **changes))
+                    with self.assertRaises(group.Refused):
+                        recover()
+                    save(name, saved[name])
+            for name in ("DEPLOY-END", "deploy/02-run", "deploy/03-stopped", "deploy/05-fast-forward"):
+                save(name, {})
+                with self.assertRaises(group.Refused):
+                    recover()
+                (folder / (name + ".json")).unlink()
+            (attempt / "land.exit").write_text("0\n")
+            with self.assertRaises(group.Refused):
+                recover()
+            (attempt / "land.exit").write_text("1\n")
+            with patch.dict(recorder.settings, seat="other"), self.assertRaises(group.Refused):
+                recover()
+            view = recorder.view
+            with patch.object(recorder, "view", side_effect=lambda name, args: (
+                    {"workspace_id": "w1", "checks": [{"readings": [{"commit": merge}]}]}
+                    if name == "check_readings" else view(name, args))), self.assertRaises(group.Refused):
+                recover()
+            self.assertEqual(self.release_plan_options()["merge_gate"], gate)
+            self.assertFalse(list(folder.glob("GROUP-RESTORED-*")))
+
+            self.build_topic("independent")
+            self.number = self.add("Ready to land independently", section="now", size="small")
+            self.piece = self.committed(self.command("pipeline.piece_start", {
+                "numbers": [self.number], "topic_id": "independent", "stage_id": "build"}, target))["piece_id"]
+            self.approve(head="8" * 40)
+            independent = dict(piece_ids=[self.piece], release_number=252, topic_id="independent", commit_sha="8" * 40)
+            self.rejected(self.command("pipeline.combine", independent, target), "RELEASE_OPEN")
+            pending = next(recorder.work.glob("*/lock")).parent / "pending.json"
+            unrelated = recorder._request(kind, {"action": "admit", "message_id": offer["message_id"]},
+                                          target, expected, "unrelated")
+            pending.write_text(json.dumps(unrelated))
+            with patch.object(recorder, "_send") as send_other, self.assertRaisesRegex(group.Refused, "other pending"):
+                recover()
+            send_other.assert_not_called()
+            self.assertEqual(json.loads(pending.read_bytes()), unrelated)
+            pending.unlink()
+
+            def lose_reply(path, operation):
+                self.committed(send(path, operation))
+                raise group.Refused("lost clear reply")
+
+            with patch.object(recorder, "_send", side_effect=lose_reply) as sent:
+                with self.assertRaisesRegex(group.Refused, "lost clear reply"):
+                    recover()
+                self.assertFalse(self.release_plan_options().get("merge_gate"))
+                self.assertEqual(recover(), {"merge": merge, "changed": False})
+                self.assertFalse(recover()["changed"])
+                sent.assert_called_once()
+            receipt = json.loads((folder / f"GROUP-RESTORED-{merge}.receipt.json").read_bytes())
+            self.assertEqual(receipt["operation_id"], sent.call_args.args[1])
+            self.assertEqual(self.committed(receipt), {"changed": True, "merge_gate": None})
+            self.assertEqual(json.loads((folder / f"GROUP-RESTORED-{merge}.json").read_bytes())["gate"], gate)
+            for number in items:
+                self.assertIsNone(self.item(number)["piece"])
+                self.assertEqual(self.item(number)["section"], "now")
+            self.committed(self.command("pipeline.combine", independent, target))
 
     def test_expired_unmerged_group_releases_the_single_fallback_after_recovery(self):
         group = self.group_plan(cutoff_at_companion_expiry=True)

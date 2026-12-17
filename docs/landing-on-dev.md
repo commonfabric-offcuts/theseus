@@ -165,6 +165,35 @@ The original merge stays on the archive branch and both pieces stay in Wait.
 If the response is interrupted, rerun the same command to settle its saved
 operation.
 
+### A group stopped in Checks before a speed reading
+
+Keep the failed attempt and its evidence. Confirm that the worker exited,
+the speed comparison stopped before recording a reading, and cutover never
+started. Preserve the exact merge on a remote archive branch and restore
+the release branch to verified Live with a lease on the failed tip.
+
+With the required placement authority, the coordinator confirms Drop for
+each group member (`move … --to dropped --underway`). Keep the event numbers.
+Check that the empty release closed as dropped in Checks, then undo each
+Drop with `move … --undo EVENT`. Each item must be back in Now without an
+active piece. These moves remain in the history and leave the reservation
+in place. Stop if a placement differs or any permission is missing.
+
+The admitting worker then runs this from the landing checkout.
+
+```sh
+/usr/bin/python3 -I tools/landing/release_group.py recover-restored FOLDER --archive-ref refs/heads/ARCHIVE --after-checks
+```
+
+Under the landing lock this repeats the merge, archive and Live checks,
+matches the stopped attempt to the dropped release and each Drop and Undo,
+and checks for a candidate reading. It clears only the matching reservation.
+Keep `GROUP-RESTORED-MERGE.json` and `GROUP-RESTORED-MERGE.receipt.json`
+beside the original evidence, where `MERGE` is the full merge commit.
+If interrupted, repeat the same command before moving the items again.
+The command never moves items or Git refs. Independent releases can then
+combine. The returned items need fresh approval before landing.
+
 ## Released work copies
 
 Ordinary publication runs a read-only verification after the release dossier
