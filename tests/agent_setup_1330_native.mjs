@@ -204,6 +204,7 @@ test('retry after reload uses the same seat and keeps the card in place on a pho
     assert.equal(requests.filter(r => r.kind === 'workspace.hosted_seat_retry').length, 1);
     await transition('ready');
     await card.getByText('Ready · first task in Conversation', { exact: true }).waitFor();
+    assert.equal(await card.getByText('Setting up seat', { exact: true }).count(), 0);
     assert.equal(await card.evaluate(el => el === el.parentElement.firstElementChild && el.scrollWidth <= el.clientWidth), true);
     await capture('phone-ready');
   }, true);
@@ -230,14 +231,16 @@ test('creating under a different filter and losing the retry response keeps an a
           status: 'rejected', error: { code: 'SEAT_LIMIT', message: 'Seat limit reached.' } } });
       }
       committed = await (await route.fetch()).json();
-      await route.abort();
+      // A network abort can transparently replay at the connection gate.
+      // A gateway error loses the receipt even for the command caller.
+      await route.fulfill({ status: 502, json: { error: { message: 'Confirmation unavailable.' } } });
     });
     await retry.click();
     await card.getByText('Seat limit reached.').waitFor();
     const done = card.getByRole('button', { name: 'Done', exact: true });
     await done.waitFor();
     await retry.click();
-    await card.locator('[data-phase=error]').waitFor();
+    await card.getByText('Confirmation unavailable.').waitFor();
     assert.equal(committed.status, 'committed');
     assert.ok(await done.isHidden(), 'an unknown retry needs its original request confirmed');
     await transition('ready');

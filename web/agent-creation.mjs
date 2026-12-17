@@ -744,8 +744,14 @@ export class AgentDraft {
         if (!this.current() || this.creation.record.pending || value.seat?.id !== seat.id || value.seat?.agent_id !== agent.id) return;
         if (value.seat.version < this.created.seat.version) return;
         this.created.seat = value.seat;
-        if (value.seat.state === 'ready') this.ready('Ready · first task in Conversation');
-        else if (value.seat.state === 'refused') {
+        if (value.seat.state === 'ready') {
+          // The seat read may already see Ready while the roster that
+          // triggered it still says "Setting up seat". Catch the header up
+          // before replacing progress with the final receipt.
+          const member = this.teams.get(this.workspace).items?.find(row => row.actor_id === agent.id);
+          if (member && ['pending', 'preparing', 'refused'].includes(member.seat_state)) await this.refresh();
+          if (this.current() && !this.creation.record.pending) this.ready('Ready · first task in Conversation');
+        } else if (value.seat.state === 'refused') {
           this.state.dataset.phase = 'error';
           this.state.textContent = seatWords(value.seat);
           this.retrySeat = value.seat.retryable ? value.seat : null;
