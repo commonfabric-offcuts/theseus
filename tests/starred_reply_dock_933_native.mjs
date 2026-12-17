@@ -89,8 +89,11 @@ try {
       await feedback.waitFor();
       await press(page.getByRole('toolbar', { name: 'This message', exact: true })
         .getByRole('button', { name: 'More for this message' }));
-      await press(page.getByRole('menu', { name: 'This message', exact: true }).locator('[data-menu-key=fold]'));
-      await feedback.waitFor();
+      // The current message palette leaves Fold to the keyboard and swipe.
+      const menu = page.getByRole('menu', { name: 'This message', exact: true });
+      await menu.waitFor();
+      assert.equal(await menu.locator('[data-menu-key=fold]').count(), 0);
+      await page.keyboard.press('Escape');
       await press(section.locator('.stack-who').first());
       await feedback.waitFor({ state: 'hidden' });
 
@@ -105,12 +108,12 @@ try {
       const closeSaved = receipt('stack.aside', root);
       const band = section.locator('.feed-dossier-swipe-band');
       await Promise.all([closeSaved, swipe(card(starred).locator('.message-preview'), async () => {
-        if (!reduced) {
-          await band.waitFor({ timeout: 230 });
-          assert.equal(await band.textContent(), 'Dock');
-        }
+        await band.waitFor({ timeout: 230 });
+        assert.equal(await band.textContent(), 'Dock');
       })]);
-      assert.equal((await (await closeSaved).json()).status, 'committed');
+      const closed = await (await closeSaved).json();
+      assert.equal(closed.status, 'committed');
+      assert.equal(closed.result.keep, true);
       await section.waitFor({ state: 'hidden' });
       assert.equal(await page.locator('.starred-fold-feedback').count(), 0);
       await page.locator('.shelf-ghost, .feed-dossier-swipe-release, .shelf-landing').first().waitFor({ state: 'detached' });
@@ -139,7 +142,7 @@ try {
       assert.equal((await (await plainSaved).json()).result.folded, true);
       await section.waitFor();
       assert.deepEqual(faults, []);
-      console.log(`PASS ${mode}: starred reply closes with the Dock gesture, directed reply returns it, ordinary swipe folds, keyboard and menu folds refuse`);
+      console.log(`PASS ${mode}: starred reply closes with the Dock gesture, directed reply returns it, ordinary swipe folds, keyboard folding refused and no Fold in menu`);
     } catch (error) {
       await context.pages()[0]?.screenshot({ path: join(output, mode + '-failure.png') }).catch(() => {});
       throw error;

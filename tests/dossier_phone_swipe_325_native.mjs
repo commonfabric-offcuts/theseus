@@ -17,7 +17,7 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of widths) {
     const topic_id = `phone-swipe-${width}`, colorScheme = width === 390 ? 'dark' : 'light';
-    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Walking notes' }] });
+    const [opening] = await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Walking notes' }] });
     let serial = 0;
     const commit = async request => {
       const receipt = await control({ ...request, topic_id, operation_id: `${topic_id}-${++serial}` });
@@ -26,6 +26,10 @@ try {
     };
     const post = (body, extra = {}) => commit({ method: 'agent_message', sender: 'person', source: 'topic',
       body, read: true, divergence_reason: 'An independent swipe fixture.', ...extra });
+    // The focus checks below need a title next to Weather log. A lone,
+    // unnamed opening now puts focus on its message instead.
+    await commit({ method: 'stack_act', sender: actor, kind: 'stack.name',
+      message_id: opening.result.message_id, args: { name: 'Route map' } });
     const unstarred = await post('Weather log');
     const archiveName = 'Survey notes for the creek crossing and the western ridge with its shelter';
     await commit({ method: 'stack_act', sender: actor, kind: 'stack.name',
@@ -199,7 +203,7 @@ try {
     assert.equal(await archiveWords.textContent(), `Archived “${archiveName.slice(0, 39).trimEnd()}…”`);
     assert.equal(await archiveWords.evaluate(node => getComputedStyle(node).whiteSpace), 'pre');
     assert.equal(await archiveWords.locator('.dossier-notice-title').evaluate(node => getComputedStyle(node).textOverflow), 'ellipsis');
-    assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).isVisible(), true);
+    assert.equal(await toast.getByRole('button', { name: 'Undo', exact: true }).getAttribute('aria-keyshortcuts'), 'Meta+Z');
     await page.screenshot({ path: join(out, `414-${engine}-${width}-${colorScheme}-archive.png`) });
     await flight.waitFor({ state: 'detached' });
     if (width === 390) {
@@ -210,7 +214,7 @@ try {
       await page.screenshot({ path: join(out, `460-${engine}-${width}-touch.png`) });
     }
     const undo = outcome('stack.aside', unstarred.message_id);
-    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    await toast.getByRole('button', { name: 'Undo', exact: true }).click();
     assert.equal((await undo).result.through, null);
     await title(plain).waitFor();
 
@@ -233,7 +237,7 @@ try {
     const otherTab = await context.newPage();
     await otherTab.goto(origin + '/?topic=' + topic_id + '&message=' + kept.message_id);
     const otherStar = otherTab.locator('#reader[open] #reader-star');
-    assert.equal(await otherStar.getAttribute('aria-pressed'), 'true');
+    await otherStar.and(otherTab.locator('[aria-pressed="true"]')).waitFor();
     await page.bringToFront();
     const unstarBeforeAside = async route => {
       const data = route.request().postDataJSON();
@@ -259,9 +263,10 @@ try {
     await otherTab.close();
     await toast.getByRole('status', { name: 'Closed “Creek crossing”', exact: true }).waitFor();
     const racedRestore = outcome('stack.aside', kept.message_id);
-    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    await toast.getByRole('button', { name: 'Undo', exact: true }).click();
     assert.equal((await racedRestore).result.through, null);
     await title(starred).waitFor();
+    await page.locator('.shelf-ghost, .feed-dossier-swipe-release').first().waitFor({ state: 'detached' });
 
     // An intervening archive revision refuses the original gesture. The
     // folder comes back and the refused gesture leaves no success or Undo.
@@ -318,7 +323,7 @@ try {
     assert.deepEqual(errors, []);
     await cdp?.detach();
     await context.close();
-    console.log(`PASS ${engine} ${width}: threshold, return, vertical start, cancellation, Archive, Keep and Undo`);
+    console.log(`PASS ${engine} ${width}: threshold, return, vertical start, cancellation, Archive, Dock and Undo`);
   }
 } finally {
   await browser?.close();

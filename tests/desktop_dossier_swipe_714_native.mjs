@@ -47,9 +47,9 @@ try {
       const notebook = page.locator('#notebook-sheet-dialog[open]');
       await notebook.waitFor();
       if (!await notebook.evaluate(node => node.classList.contains('notebook-docked'))) {
-        await notebook.locator('.notebook-menu').click();
-        await page.getByRole('menuitemcheckbox', { name: 'Side by side', exact: true }).click();
+        await notebook.getByRole('button', { name: 'Side by side', exact: true }).click();
       }
+      await page.getByRole('tab', { name: 'Feed', exact: true }).click();
       await rail.waitFor({ state: 'hidden' });
     }
     const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
@@ -190,7 +190,7 @@ try {
   }
 } catch (error) {
   await page?.screenshot({ path: dir + '/failure.png' }).catch(() => {});
-  await writeFile(dir + '/failure.json', JSON.stringify(await page?.evaluate(() => window.dossierMotion).catch(() => null), null, 2));
+  await writeFile(dir + '/failure.json', JSON.stringify(await page?.evaluate(() => window.dossierMotion).catch(() => null) ?? null, null, 2));
   throw error;
 } finally {
   await browser?.close();
