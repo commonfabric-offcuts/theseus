@@ -32,9 +32,12 @@ function rail(){
  const row={li:node(),topics,disclosure:node(),own:node(),name:node(),title:node(),standing:node(),fold:{dispose(){},soon(){}}};
  const controls={handles:{route:{kind:'topic'}},doc,list:r.list,outcomes:new Map([[item.id,row]]),pages:{items:[item],started:true,next:null},filter:null,shownItems:()=>[item],outcome:()=>row,isOpen:()=>flags.open,phoneQuestionControl(){},nameTarget:()=>({kind:'workspace',id:item.id}),newCount:node(),waitingCount:node(),onlyNew:node(),onlyWaiting:node(),host:node(),empty:node(),message:node(),retry:node(),more:node(),paintHeader(){},paintWaitingCount(){},dossiers:{sync(){}},notebookStars:{sync(){}},publishTopics(){},dimming:{paintRows(){}},scheduleSnapshot:OutlineRail.prototype.scheduleSnapshot};
  controls.restoreSnapshotScroll=OutlineRail.prototype.restoreSnapshotScroll;
+ row.unfollowedMark=node();
+ controls.paintStandIn=OutlineRail.prototype.paintStandIn;
+ controls.followedItems=OutlineRail.prototype.followedItems;
  const ports={validWaitCounts,waitTotal,waitWords,arrangeItems:x=>x,book:{ids:()=>[]},scopeOf:()=>null,shownUnder:()=>true,outcomeColors:{forDisplay:()=>null},count:n=>n??0,waitingIn:()=>0,rowCount:()=>0,routeHref:()=>'',arrange(){},totals:()=>({fresh:0,waiting:0})};
  const paint=new Function(...Object.keys(ports),outlineCode+';return paint;')(...Object.values(ports));
- const run=()=>{row.said=JSON.stringify([item.title,item.title_truncated,0,item.light,flags.open]);return paint.call(controls);};return {row,topics,flags,controls,run};
+ const run=()=>{row.said=JSON.stringify([item.title,item.title_truncated,0,item.light,flags.open,true]);return paint.call(controls);};return {row,topics,flags,controls,run};
 }
 test('1253 actual outline owner preserves topics hidden without repeated identical assignments',()=>{
  const f=rail();f.run();f.topics.reset();for(let i=0;i<100;i++)f.run();assert.deepEqual(f.topics.writes,[]);f.flags.open=false;f.run();assert.equal(f.topics.hidden,true);assert.deepEqual(f.topics.writes,[['hidden',true]]);f.topics.reset();for(let i=0;i<50;i++)f.run();assert.deepEqual(f.topics.writes,[]);
