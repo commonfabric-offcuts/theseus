@@ -79,13 +79,16 @@ test('1272 choices, default and authored reason retain their exact words', () =>
     assert.equal(coverSheet(miniDocument(), cover([value]), context(viewer)).querySelector('.cover-note').text, expected);
     const doc = miniDocument(), create = doc.createElement;
     doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
-    for (const fallback of ['Friday', 'Next week']) {
+    for (const fallback of ['Friday', 'Saturday', 'Next week']) {
       const sheet = coverSheet(doc, cover([{ ...value, can_choose: true, default: fallback }]), context(viewer));
       const note = sheet.querySelector('.cover-note');
-      const marked = sheet.querySelectorAll('.ask-choice-chip').find(chip => chip.text.includes('· default'));
+      const chips = sheet.querySelectorAll('.ask-choice-chip').filter(chip => chip.dataset.option);
+      assert.deepEqual(chips.map(chip => chip.dataset.option), value.options);
+      const marked = chips.find(chip => chip.text.includes('· default'));
       if (value.options.includes(fallback)) {
         assert.equal(note, null);
-        assert.match(marked?.text ?? '', /^Friday\s*· default$/u);
+        assert.equal(marked?.dataset.option, fallback);
+        assert.match(marked.text, /\s· default$/u);
       } else {
         assert.equal(note.text, `${label}: ${fallback}.`);
         assert.equal(marked, undefined);

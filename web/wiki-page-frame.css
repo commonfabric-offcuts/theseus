@@ -1525,6 +1525,18 @@ body:has(.wiki-proposal-queue, .wiki-page-offer) .wiki-proposal-notice { bottom:
 }
 
 .wiki-tell-action { display: grid; gap: .2rem; justify-items: end; min-width: 0; }
+.wiki-tell-action > .words-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 28px;
+  color: var(--knowledge-accent);
+  font: 500 .8125rem/1.35 var(--look-ui, system-ui, sans-serif);
+  text-align: end;
+  text-wrap: balance;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .wiki-tell-action > .words-link { min-block-size: 44px; }
+}
 .wiki-keeper-hint {
   contain: inline-size;
   justify-self: stretch;

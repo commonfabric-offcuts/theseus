@@ -509,6 +509,12 @@ earlier reply cursor. A substantive edit also gives people a topic-scoped
 placement notice in their actor changes. A page showing that topic can read
 the edited reply by identity and admit it to a dossier it already holds.
 
+An edited message in the dossier shows its latest revision time and Changes
+in the byline. Changes reads the exact revision diff beneath the card.
+Earlier revisions are read in pages when requested. A cover's open Record
+includes one jump per loaded revised message, including the opening message.
+The jump uses the same exact-message landing as a reply link.
+
 Opening Edit takes the message's edit session in Core
 (`web/message-edit-writing.mjs`): the page names this device by a holder, an
 identifier it keeps on the device (in IndexedDB, under a Web Lock, so one tab

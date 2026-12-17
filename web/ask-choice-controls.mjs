@@ -626,7 +626,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, defaultFirst = false, otherReply, review,
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, review,
   otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
@@ -695,11 +695,6 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       }
     };
     controls.push(other); lines.append(other);
-  }
-  if (defaultFirst && defaultOrdinal >= 0) {
-    const primary = buttons[defaultOrdinal].chip;
-    lines.prepend(primary);
-    if (actionable) controls.splice(0, controls.length, ...Array.from(lines.children));
   }
   if (review?.button) {
     lines.append(review.button);

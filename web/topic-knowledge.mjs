@@ -7,6 +7,7 @@ import { openMessageMenu } from './message-menu.mjs';
 import { replaceChanged } from './replace-changed.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
+import { OutcomeKnowledgeSections } from './outcome-knowledge.mjs';
 
 const count = value => value.toLocaleString();
 const pluralFacts = value => count(value) + (value === 1 ? ' fact' : ' facts');
@@ -65,7 +66,9 @@ class KnowledgeSearch {
     }
     try {
       const { groups, partial } = await owner.view('search', {
-        query, topic_id: owner.topic.id, kinds: ['knowledge_page', 'knowledge'],
+        query,
+        ...(owner.outcome ? { workspace_id: owner.topic.workspace_id, outcome_knowledge: true }
+          : { topic_id: owner.topic.id, kinds: ['knowledge_page', 'knowledge'] }),
       });
       if (!owner.active() || this.request !== request) return;
       const row = (words, kind, open) => {
@@ -75,9 +78,12 @@ class KnowledgeSearch {
       };
       const rows = groups.flatMap(({ kind, results }) => results.map(result => {
         if (kind === 'knowledge_page') {
-          const wiki = { id: result.match.wiki_id, name: result.match.wiki_name, topic_id: owner.topic.id };
+          const wiki = { id: result.match.wiki_id, name: result.match.wiki_name,
+            topic_id: result.match.wiki_topic_id ?? owner.topic.id };
           return row(result.title, result.match.wiki_name, () => owner.openWiki(wiki, result.id));
         }
+        if (kind === 'page') return row(result.title, 'Notebook page',
+          opener => owner.outcomeSections.openPage(result.id, opener));
         const button = row(result.words ?? result.title, 'Fact', button => owner.showCard(result.id, button));
         if (result.linked_from) button.dataset.linkedFact = result.id;
         return button;
@@ -93,11 +99,12 @@ class KnowledgeSearch {
 }
 
 export class TopicKnowledge {
-  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki }) {
+  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki, outcome }) {
     Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
+    this.outcome = Boolean(outcome);
     this.groups = new Map();
     this.cursors = new Set();
     this.abort = new AbortController();
@@ -138,6 +145,7 @@ export class TopicKnowledge {
     section.append(head, this.status, this.columns, this.more);
     const eyebrow = this.node('p', 'knowledge-small-caps knowledge-eyebrow', 'Knowledge');
     this.home = this.node('div', 'topic-knowledge-home');
+    if (this.outcome) this.home.dataset.outcomeKnowledge = '';
     this.wikis = this.node('nav', 'topic-wikis');
     this.wikis.setAttribute('aria-label', 'Wikis');
     this.wikis.hidden = true;
@@ -164,17 +172,22 @@ export class TopicKnowledge {
     this.allCount = this.node('span');
     allWords.append(this.node('b', '', 'All facts'), this.allCount);
     this.allFacts.append(allGlyph, allWords, this.node('i', '', '›'));
-    const materials = this.node('section', 'knowledge-materials');
-    const materialsHead = this.node('div', 'knowledge-materials-head');
-    const materialsTitle = this.node('h2', 'knowledge-small-caps', 'Notes, files and links');
-    materialsTitle.id = 'knowledge-materials-title';
-    materials.setAttribute('aria-labelledby', materialsTitle.id);
-    materialsHead.append(materialsTitle,
-      this.node('span', '', 'what the wikis are built from'));
-    this.resources = this.node('div', 'knowledge-resources');
-    this.resourceStatus = this.node('div', 'knowledge-resource-status');
-    materials.append(materialsHead, this.resources, this.resourceStatus);
-    this.home.append(homeHead, this.homeSearch.root, this.wikis, this.allFacts, materials, section);
+    this.home.append(homeHead, this.homeSearch.root, this.wikis);
+    if (outcome) this.outcomeSections = new OutcomeKnowledgeSections(this, outcome);
+    this.home.append(this.allFacts);
+    if (!outcome) {
+      const materials = this.node('section', 'knowledge-materials');
+      const materialsHead = this.node('div', 'knowledge-materials-head');
+      const materialsTitle = this.node('h2', 'knowledge-small-caps', 'Notes, files and links');
+      materialsTitle.id = 'knowledge-materials-title';
+      materials.setAttribute('aria-labelledby', materialsTitle.id);
+      materialsHead.append(materialsTitle, this.node('span', '', 'what the wikis are built from'));
+      this.resources = this.node('div', 'knowledge-resources');
+      this.resourceStatus = this.node('div', 'knowledge-resource-status');
+      materials.append(materialsHead, this.resources, this.resourceStatus);
+      this.home.append(materials);
+    }
+    this.home.append(section);
     // Wait for the wikis before choosing cards or facts, so the page doesn't show one and then the other.
     this.home.dataset.view = 'opening';
     this.factsBack.hidden = true;
@@ -203,6 +216,10 @@ export class TopicKnowledge {
     return this.read(name, args, this.abort.signal, () => this.active());
   }
 
+  scope() {
+    return this.outcome ? { workspace_id: this.topic.workspace_id } : { topic_id: this.topic.id };
+  }
+
   load({ reset = false, read = null } = {}) {
     if (this.detail) return this.detail.refresh();
     if (this.loading) {
@@ -222,14 +239,16 @@ export class TopicKnowledge {
     this.more.disabled = true;
     if (!read) this.status.textContent = 'Loading facts…';
     try {
-      const args = { topic_id: this.topic.id, ...(cursor ? { cursor } : {}) };
-      const answer = await (read ? read('knowledge', args) : this.view('knowledge', args));
+      const args = { ...this.scope(), ...(cursor ? { cursor } : {}) };
+      const name = this.outcome ? 'outcome_knowledge_facts' : 'knowledge';
+      const answer = await (read ? read(name, args) : this.view(name, args));
       if (!this.active()) return;
-      if (answer.topic_id !== this.topic.id || answer.outcome.id !== this.topic.workspace_id)
+      if ((!this.outcome && answer.topic_id !== this.topic.id) || answer.outcome.id !== this.topic.workspace_id)
         throw Error('The facts belong to a different topic.');
+      const empty = this.outcome ? 'No facts in this outcome yet.' : 'No facts in this topic yet.';
       const firstPage = cursor ? null : JSON.stringify(answer);
       if (firstPage && firstPage === this.firstPage && this.cursors.size === 1 && !this.retryReset) {
-        this.status.textContent = this.groups.size ? '' : 'No facts in this topic yet.';
+        this.status.textContent = this.groups.size ? '' : empty;
         return;
       }
       const menuAnchor = !cursor && this.factMenu?.root.contains(this.doc.activeElement) ? this.factMenu.anchor : null;
@@ -240,20 +259,21 @@ export class TopicKnowledge {
         this.cursors.clear();
         this.list.replaceChildren();
       }
-      for (const group of answer.groups) this.appendGroup(group);
-      this.topicTitle = this.topic.title ?? answer.outcome.title;
-      this.factCount = answer.current_count;
+      if (this.outcome) this.appendNewestFacts(answer.items);
+      else for (const group of answer.groups) this.appendGroup(group);
+      this.topicTitle = this.outcome ? answer.outcome.title : this.topic.title ?? answer.outcome.title;
+      this.factCount = answer.current_count ?? this.factCount;
       if (!cursor) this.unplaced = answer.unplaced_count;
       this.paintSummary();
-      this.sectionCount.textContent = count(answer.current_count) + ' · by subject';
-      this.updateCount(answer.current_count);
-      this.add.hidden = false;
+      this.sectionCount.textContent = this.outcome ? 'Newest first' : count(this.factCount) + ' · by subject';
+      this.updateCount(this.factCount);
+      this.add.hidden = this.outcome;
       this.cursor = this.cursors.has(answer.next_cursor) ? null : answer.next_cursor;
       this.cursors.add(this.cursor);
       this.retryReset = false;
       this.more.textContent = 'More facts';
       this.more.hidden = !this.cursor;
-      this.status.textContent = this.groups.size ? '' : 'No facts in this topic yet.';
+      this.status.textContent = this.groups.size ? '' : empty;
       this.restoreCardFocus();
       if (menuAnchor) this.replacementButton(menuAnchor).focus({ preventScroll: true });
     } catch (error) {
@@ -283,6 +303,7 @@ export class TopicKnowledge {
 
   // A topic with a wiki opens on its cards. All facts is one press away, and any link to a fact opens it.
   showFacts(open, focus = true) {
+    if (open) this.outcomeSections?.showAll(false);
     this.factsOpen = open;
     this.paintHomeView();
     if (focus) (open ? this.factsBack : this.allFacts).focus({ preventScroll: true });
@@ -290,7 +311,7 @@ export class TopicKnowledge {
   }
 
   paintHomeView() {
-    const hasWikis = this.wikiRows.childElementCount > 0;
+    const hasWikis = this.outcome || this.wikiRows.childElementCount > 0;
     this.home.dataset.hasWikis = String(hasWikis);
     this.home.dataset.view = this.factsOpen || !hasWikis ? 'facts' : 'cards';
     this.factsBack.hidden = !hasWikis;
@@ -331,21 +352,24 @@ export class TopicKnowledge {
     this.wikiMore.disabled = true;
     const work = async () => {
       try {
-        const args = { topic_id: this.topic.id, ...(cursor ? { cursor } : {}) };
-        const answer = await (read ? read('knowledge_wikis', args) : this.view('knowledge_wikis', args));
+        const args = { ...this.scope(), ...(cursor ? { cursor } : {}) };
+        const name = this.outcome ? 'outcome_knowledge_wikis' : 'knowledge_wikis';
+        const answer = await (read ? read(name, args) : this.view(name, args));
         if (!this.active()) return;
-        if (answer.topic_id !== this.topic.id) throw Error('These wikis belong to a different topic.');
+        if (this.outcome ? answer.workspace_id !== this.topic.workspace_id : answer.topic_id !== this.topic.id)
+          throw Error('These wikis belong to a different place.');
         while (this.active() && this.pressHold?.within(this.wikiRows)) await this.pressHold.over();
         if (!this.active()) return;
         const focused = this.wikiRows.contains(this.doc.activeElement)
           ? this.doc.activeElement.dataset.wikiId : undefined;
         const refs = answer.items.map(wiki => wiki.id);
-        this.wikiUnread = receiveDiscussionMarks(this.wikiUnread, answer, refs);
+        if (!this.outcome) this.wikiUnread = receiveDiscussionMarks(this.wikiUnread, answer, refs);
         const rows = answer.items.map(wiki => {
-          const open = this.button('', () => this.openWiki({ ...wiki, topic_id: answer.topic_id }), 'topic-wiki-choice');
+          const open = this.button('', () => this.openWiki({ ...wiki, topic_id: wiki.topic_id ?? answer.topic_id }),
+            'topic-wiki-choice');
           open.dataset.wikiId = wiki.id;
           const mark = discussionMark(this.doc);
-          paintDiscussionMark(mark, this.wikiUnread.counts[wiki.id]);
+          paintDiscussionMark(mark, this.wikiUnread?.counts[wiki.id]);
           this.wikiCard(open, wiki, mark);
           return open;
         });
@@ -356,10 +380,10 @@ export class TopicKnowledge {
         this.wikiCursor = answer.next_cursor;
         this.wikiMore.hidden = !this.wikiCursor;
         this.wikiMore.textContent = 'More wikis';
-        this.newWikiButton.hidden = answer.can_create !== true || !this.wikiWriting?.bootstrap;
+        if (!cursor || !this.outcome) this.newWikiButton.hidden = answer.can_create !== true || !this.wikiWriting?.bootstrap;
         this.wikis.hidden = this.newWikiButton.hidden && !this.wikiRows.childElementCount;
-        this.wikiCount = answer.wiki_count ?? this.wikiRows.childElementCount;
-        this.paintTell(answer);
+        this.wikiCount = answer.wiki_count ?? (this.outcome ? this.wikiCount : this.wikiRows.childElementCount);
+        if (!this.outcome) this.paintTell(answer);
         this.paintSummary();
         this.paintHomeView();
       } catch (error) {
@@ -392,9 +416,11 @@ export class TopicKnowledge {
 
   paintSummary() {
     if (this.factCount == null) return;
-    this.summary.textContent = [this.topicTitle, pluralFacts(this.factCount),
-      this.wikiCount ? count(this.wikiCount) + (this.wikiCount === 1 ? ' wiki' : ' wikis') : null].filter(Boolean).join(' · ');
-    this.allCount.textContent = pluralFacts(this.factCount) + ' as sentences, by subject' +
+    const pages = this.outcomeSections?.total;
+    this.summary.textContent = [this.outcome ? null : this.topicTitle, pluralFacts(this.factCount),
+      this.wikiCount ? count(this.wikiCount) + (this.wikiCount === 1 ? ' wiki' : ' wikis') : null,
+      pages ? count(pages) + (pages === 1 ? ' page' : ' pages') : null].filter(Boolean).join(' · ');
+    this.allCount.textContent = pluralFacts(this.factCount) + (this.outcome ? ' · newest first' : ' as sentences, by subject') +
       (this.unplaced ? ' · ' + count(this.unplaced) + ' not in a wiki yet' : '');
   }
 
@@ -668,6 +694,7 @@ export class TopicKnowledge {
     if (!this.active()) return;
     try {
       const wikiRows = async () => {
+        if (this.outcome) return;
         const topicId = this.topic.id;
         const refs = [...this.wikiRows.children].map(row => row.dataset.wikiId);
         for await (const marks of readDiscussionMarks(read, 'knowledge_wikis', { topic_id: topicId }, refs)) {
@@ -734,6 +761,21 @@ export class TopicKnowledge {
     }
     group.heading.replaceChildren(this.node('span', '', subject),
       this.node('span', 'knowledge-group-count', count(currentCount)));
+    this.appendFactRows(group, facts);
+  }
+
+  appendNewestFacts(facts) {
+    if (!facts.length) return;
+    let group = this.groups.get(null);
+    if (!group) {
+      group = { list: this.node('ul', 'knowledge-rows'), seen: new Set() };
+      this.groups.set(null, group);
+      this.list.append(group.list);
+    }
+    this.appendFactRows(group, facts);
+  }
+
+  appendFactRows(group, facts) {
     for (const fact of facts) {
       if (group.seen.has(fact.fact_id)) continue;
       group.seen.add(fact.fact_id);
@@ -978,7 +1020,9 @@ export class TopicKnowledge {
       this.cardField(content, 'Who reads', fact.who_reads);
       if (fact.unchecked) this.cardField(content, 'Unchecked', fact.unchecked);
       const isLinkedRow = this.cardOpener?.dataset.linkedFact === fact.fact_id;
-      if ((this.detail || fact.topic_id === this.topic?.id || isLinkedRow) && ['current', 'wrong'].includes(fact.state)) {
+      const isOutcomeFact = this.outcome && fact.workspace_id === this.topic.workspace_id;
+      const allowsActions = this.detail || fact.topic_id === this.topic?.id || isLinkedRow || isOutcomeFact;
+      if (allowsActions && ['current', 'wrong'].includes(fact.state)) {
         const bar = this.node('div', 'knowledge-card-actions');
         for (const { key, label } of this.factActions(fact)) {
           const button = key === 'correct' ? this.button(label, () => this.edit(fact), 'knowledge-outline')
@@ -1093,7 +1137,7 @@ export class TopicKnowledge {
       if (this.homeSearch?.root.contains(opener)) this.showFacts(false, false);
       if (opener?.isConnected) opener.focus();
       else if (this.detail) this.detail.focus();
-      else this.add.focus();
+      else (this.outcome ? this.factsBack : this.add).focus();
     }
     this.cardOpener = null;
   }
@@ -1114,7 +1158,7 @@ export class TopicKnowledge {
     const key = actionFactId ? 'actionFactId' : 'factId';
     const attribute = actionFactId ? 'data-action-fact-id' : 'data-fact-id';
     return Array.from(this.list.querySelectorAll(`[${attribute}]`)).find(button =>
-      button.dataset[key] === (actionFactId ?? factId)) ?? this.add;
+      button.dataset[key] === (actionFactId ?? factId)) ?? (this.outcome ? this.factsBack : this.add);
   }
 
   actionButton(fact, kind, text, status) {
@@ -1505,6 +1549,7 @@ export class TopicKnowledge {
   }
 
   dispose() {
+    this.outcomeSections?.dispose();
     this.fileDiscussions?.dispose();
     this.newWikiSheet?.dispose();
     this.closeWiki(false, true);

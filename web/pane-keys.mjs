@@ -77,7 +77,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('.cover-evidence-toggle, .dossier-source-status a[href], .dossier-source-status button') && host.contains(at)) return null;
   if (at?.matches?.('.stack-record-toggle, .stack-cover-changes, .stack-cover-history-control, .stack-cover-revision-summary, .stack-pending-elsewhere') && host.contains(at)) return null;
   if (at?.matches?.('.stack-pending-question, .stack-pending-question > button') && host.contains(at)) return null;
-  if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker, .stack-edit-marker, .message-edit-history-button, .message-edit-history button') && host.contains(at)) return null;
+  if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker, .stack-edit-marker, .stack-record-edit, .edit-echo-earlier, .message-edit-history-button, .message-edit-history button') && host.contains(at)) return null;
   if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
   if (at?.matches?.('.tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;

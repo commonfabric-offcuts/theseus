@@ -156,7 +156,8 @@ for (const [device, width, scheme] of [
         await page.screenshot({ path: join(out, `${device}-pending.png`) });
       }
 
-      // Agent edits the message -> check "· revised 5:19 PM ✓ ☆ Changes" space & updated line alignment.
+      // The date, accept control, Star and Changes retain their byline alignment.
+      // A press on Changes opens its diff below the message.
       const body = revision === 1
         ? 'The workshop opening is confirmed for Friday morning.'
         : 'Deliver the signed workshop schedule on Thursday afternoon.';
@@ -207,7 +208,7 @@ for (const [device, width, scheme] of [
           revisedToTimeGapPx: Number((timeRect.left - wordRect.right).toFixed(2)),
           hasToggle: Boolean(toggle),
           hasStar: Boolean(star),
-          hasChanges: historyBtn?.textContent.trim() === 'Changes',
+          bylineShowsChanges: Boolean(historyBtn?.getClientRects().length),
           authorLeft: authorRect.left,
           lineLeft: lineRect.left,
           lineTop: lineRect.top,
@@ -221,8 +222,11 @@ for (const [device, width, scheme] of [
         `${device}: rendered pixel space between "revised" and time is >= 2px (got ${updatedMetrics.revisedToTimeGapPx}px)`);
       assert.equal(updatedMetrics.hasToggle, true);
       assert.equal(updatedMetrics.hasStar, true);
-      assert.equal(updatedMetrics.hasChanges, true);
+      assert.equal(updatedMetrics.bylineShowsChanges, true);
       assert.match(updatedMetrics.tailWords, /^· revised .+ ✓ ☆ Changes$/);
+      const control = agentCard.getByRole('button', { name: /Show changes to message/ });
+      await control.waitFor();
+      assert.equal(await control.getAttribute('aria-controls'), `dossier-changes-${agent}`);
       assert.ok(Math.abs(updatedMetrics.lineLeft - updatedMetrics.authorLeft) <= 2,
         `${device}: updated line starts at card left content edge (${updatedMetrics.lineLeft} vs ${updatedMetrics.authorLeft})`);
       assert.ok(updatedMetrics.lineTop >= updatedMetrics.firstRowBottom - 1,

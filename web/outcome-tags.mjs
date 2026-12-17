@@ -2,7 +2,7 @@ import { readFailure } from './freshness.mjs';
 import { arrange } from './topic-navigation.mjs';
 
 export class OutcomeTags {
-  constructor({ host, anchor, read, open, current }) {
+  constructor({ host, anchor, id = 'outcome-tags', read, open, current }) {
     Object.assign(this, { read, open, current });
     this.doc = host.ownerDocument;
     this.rows = new Map();
@@ -14,12 +14,13 @@ export class OutcomeTags {
     this.morePending = false;
     this.refreshFailed = false;
     const section = this.section = this.doc.createElement('section');
-    section.id = 'outcome-tags';
-    section.setAttribute('aria-labelledby', 'outcome-tags-heading');
+    section.id = id;
+    section.className = 'outcome-tags';
+    section.setAttribute('aria-labelledby', id + '-heading');
     const header = this.doc.createElement('div');
     header.className = 'rail-heading';
     const heading = this.doc.createElement('h2');
-    heading.id = 'outcome-tags-heading';
+    heading.id = id + '-heading';
     heading.textContent = 'Tags';
     header.append(heading);
     this.list = this.doc.createElement('ul');

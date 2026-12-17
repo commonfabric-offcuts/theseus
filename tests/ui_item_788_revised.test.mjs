@@ -155,6 +155,7 @@ test('788 revised a stale rail read cannot repaint the next topic', async t => {
 });
 
 
+// Keep the legacy case name for paired reports. Outcome Knowledge now owns the Notebook control.
 test('788 real Shell resolves the legacy Conversation address before ready and supplies only its topic rail and New page control', async t => {
   const f = fixture(t, { ready: false, pages: [] });
   const win = { location: new URL('http://aim.test/?conversation=w788#kept'), history: { state: { aimPlace: 3 },
@@ -175,15 +176,13 @@ test('788 real Shell resolves the legacy Conversation address before ready and s
   assert.deepEqual(f.calls, [
     ['conversation', { workspace_id: 'w788' }],
     ['pipeline', { workspace_id: 'w788', section: 'now', limit: 100 }],
-    ['topic_tools', { topic_id: 'c788' }], ['memory_items', { owner_scope: { kind: 'topic', id: 'c788' }, limit: 20 }],
+    ['topic_tools', { topic_id: 'c788' }],
     ['topic_messages', { topic_id: 'c788', direction: 'before', limit: 50 }], ['topic_images', { topic_id: 'c788', limit: 24, include_files: true }],
   ]);
   assert.equal(f.host.querySelector('.things-scope') === null, true);
   assert.equal(f.host.querySelector('.things-name') === null, true);
-  assert.deepEqual(visible(f.r), ['notebook']);
-  assert.deepEqual([...f.r.creators.keys()], ['topic'], 'only the current-topic New page control exists');
-  const creator = f.r.creators.get('topic'); assert.equal(creator.button.hidden, false);
-  creator.button.onclick(click(creator.button));
-  assert.deepEqual(f.drafts, [{ scope: { kind: 'topic', id: 'c788' }, opener: creator.button }]);
+  assert.deepEqual(visible(f.r), []);
+  assert.equal(f.r.creators.size, 0);
+  assert.deepEqual(f.drafts, []);
   assert.deepEqual(f.commands, []);
 });
