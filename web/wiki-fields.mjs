@@ -212,6 +212,11 @@ export class WikiFields {
     const actions = frame.node('div', 'knowledge-editor-actions');
     actions.append(cancel, submit);
     form.append(title, field.wrap, subject.wrap, words.wrap, sources.host, status, actions);
+    const missingFields = 'Enter a field, a subject and a value.';
+    form.addEventListener('input', () => {
+      if (status.textContent === missingFields && [field.control, subject.control, words.control].every(input => input.value.trim()))
+        status.textContent = '';
+    });
     dialog.append(form);
     frame.host.append(dialog);
     edit(Boolean(attempt));
@@ -227,10 +232,10 @@ export class WikiFields {
       if (!this.active() || attempt?.sending) return;
       if (!attempt) {
         const selected = sources.value();
-        if (!selected) { status.textContent = sources.error(); return; }
+        if (!selected) return;
         const args = { field: field.control.value.trim(), subject: subject.control.value.trim(),
           words: words.control.value.trim(), section, sources: selected };
-        if (!(args.field && args.subject && args.words)) { status.textContent = 'Enter a field, a subject and a value.'; return; }
+        if (!(args.field && args.subject && args.words)) { status.textContent = missingFields; return; }
         const command = envelope({ operation_id: crypto.randomUUID(), kind: 'knowledge.field_add',
           target: { page_id: page.id }, args, expected: {} });
         attempt = { command };
