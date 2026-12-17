@@ -5161,7 +5161,7 @@ test('a covered dossier keeps its first sheet above every message through an edi
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
     assert.deepEqual(tools.children.map(button => button.dataset.tool ?? button.getAttribute('aria-label')),
-      ['reply', 'dossier-reply', 'Pop out dossier', 'menu', 'keep']);
+      ['reply', 'archive', 'menu', 'keep']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };

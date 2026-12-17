@@ -30,7 +30,7 @@ test('854 the last dossier title tool closes the whole dossier into the Dock', (
     assert.equal(button.dataset.tool, 'keep');
     assert.equal(button.hidden, below);
     assert.equal(button.getAttribute('aria-label'), 'Close · it stays in the Dock');
-    assert.equal(button.getAttribute('aria-label'), 'Close · it stays in the Dock');
+    assert.equal(button.getAttribute('title'), null);
     assert.equal(drawing(button.firstElementChild), approved('close'));
     assert.equal(button.firstElementChild.getAttribute('aria-hidden'), 'true');
     if (!below) {
@@ -58,11 +58,11 @@ test('601 desktop and phone menus name Archive or Bring back and retain their ac
       action.act();
     }
     assert.deepEqual(calls, [['a', !below], ['a', !below]]);
-    const reply = f.tools.children[0]; reply.getClientRects = () => [];
-    let titleMenu; f.state.on = { menu: (_stack, _anchor, first) => titleMenu = first };
-    f.tools.querySelector('[data-tool=menu]').onclick();
-    assert.deepEqual(titleMenu.map(({ label }) => label), ['Reply to the latest message'],
-      'the title menu takes Archive and Bring back from the shared message actions');
+    let titleMenu;
+    f.state.on = { menu: (stack, anchor) => titleMenu = { root: stack.id, anchor } };
+    const more = f.tools.querySelector('[data-tool=menu]');
+    more.onclick();
+    assert.deepEqual(titleMenu, { root: 'a', anchor: more });
   }
 });
 

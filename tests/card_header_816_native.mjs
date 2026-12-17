@@ -48,7 +48,7 @@ for (const [device, width, scheme] of [
     const bar = page.locator('.message-bar');
     const agentCard = page.locator(`#messages .message-card[data-id="${agent}"]`);
     const updateBtn = bar.getByRole('button', { name: 'Ask for update' });
-    const keepBtn = bar.getByRole('button', { name: 'Close dossier · it stays in the Dock' });
+    const keepBtn = bar.getByRole('button', { name: 'Close · it stays in the Dock' });
     const moreBtn = bar.getByRole('button', { name: 'More for this message' });
 
     const lightAgent = async () => {

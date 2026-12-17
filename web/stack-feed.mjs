@@ -10,7 +10,6 @@ import { unstarDossier } from './dossier-unstar.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { openSplitSources } from './dossier-splits.mjs';
 import { openDossierJoin } from './dossier-join.mjs';
-import { dismissMenuIn } from './message-menu.mjs';
 // What a person does to reply stacks on a topic page or a Conversation
 // (docs/reply-stacks.md), and the keys and menu items that do it: star a
 // message, fold a message to one line and unfold it, rename a stack, move it,
@@ -29,7 +28,7 @@ import { dismissMenuIn } from './message-menu.mjs';
 import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
-import { keyAction, pageItself, writing } from './pane-keys.mjs';
+import { archiveDossierKey, keyAction, pageItself, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
 import { dossierPreview } from './message-preview.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -202,7 +201,7 @@ export class StackFeed {
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
     focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
-    openCover = null, canOpenLoadedDossier = null, openLoadedDossier = null, popUnframed = null, coverSlot = null, floatingEntry = null,
+    openCover = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
@@ -225,9 +224,6 @@ export class StackFeed {
     this.continueExchange = continueExchange;
     this.exchangeEntry = exchangeEntry;
     this.openCover = openCover;
-    this.canOpenLoadedDossier = canOpenLoadedDossier;
-    this.openLoadedDossier = openLoadedDossier;
-    this.popUnframed = popUnframed;
     this.coverSlot = coverSlot;
     this.writingSource = writingSource;
     this.heldReply = heldReply;
@@ -486,8 +482,7 @@ export class StackFeed {
       exchangeHref: this.exchangeHref, continueExchange: this.continueExchange,
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
       floatingEntry: this.floatingEntry,
-      openCover: this.openCover, canOpenLoadedDossier: this.canOpenLoadedDossier,
-      openLoadedDossier: this.openLoadedDossier, popUnframed: this.popUnframed, coverSlot: this.coverSlot,
+      openCover: this.openCover, coverSlot: this.coverSlot,
       earlierReplies: this.earlierReplies,
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
@@ -503,10 +498,11 @@ export class StackFeed {
         const entry = this.entryFor(latest.id);
         if (entry) this.reply(latest.id, cardIn(Object.hasOwn(entry.dataset, 'exchangePlaceholder') ? reveal(entry) : entry));
       },
-      replyToDossier: this.replyToDossier && this.canReplyToDossier() ? (stack, anchor) => this.replyToDossier(stack.head, anchor) : null,
+      canReplyToDossier: this.canReplyToDossier?.() !== false,
+      replyToDossier: this.replyToDossier && this.canReplyToDossier?.() !== false ? (stack, anchor) => this.replyToDossier(stack.head, anchor) : null,
       aside: (stack, below) => {
         const entry = this.entryFor(stack.id);
-        return this.setAside(stack, below, { at: lineOf(entry && cardIn(entry)) });
+        return this.placeDossierAside(stack, below, { at: lineOf(entry && cardIn(entry)) });
       },
       canKeepDossier: stack => this.canKeepDossier(stack),
       keepDossier: stack => this.keepDossier(stack),
@@ -530,7 +526,6 @@ export class StackFeed {
         this.moreChanged();
       },
       menu: (stack, anchor, first) => { const item = this.messages().get(stack.id); if (item) this.menu(item, anchor, first); },
-      dismissMenu: dismissMenuIn,
       landedBelow: (id, mark) => this.landedBelow(id, mark),
     } });
     if (keepAnchor) this.hold(paint, null, { openingActs: true });
@@ -2516,9 +2511,14 @@ export class StackFeed {
       if (action === 'undo' && this.undos.length) {
         event.preventDefault();
         this.undo();
-      } else if (action === 'open' && workflow.view.root) {
+      } else if ((action === 'open' || archiveDossierKey(event)) && workflow.view.root) {
+        const root = workflow.view.root, archived = archiveDossierKey(event);
+        if (archived) {
+          const stack = this.stackFor(root), position = stack && positionOf(stack);
+          if (!position || position.below || position.trashed) return;
+        }
         event.preventDefault();
-        if (!event.repeat) this.putDossierAway(workflow.view.root);
+        if (!event.repeat) this.putDossierAway(root, { archived });
       }
     };
     doc.addEventListener('keydown', this.dossierKeysFromPage);
@@ -2563,12 +2563,20 @@ export class StackFeed {
     section.inert = false;
   }
 
-  putDossierAway(root) {
+  putDossierAway(root, { archived = false } = {}) {
     const workflow = this.singleDossierWorkflow;
     if (workflow?.view.enabled && workflow.view.root === root) {
       const section = workflow.view.section();
-      void workflow.putAway({ departure: section && this.departSingleDossier(section) });
+      return workflow.putAway({ archived, departure: section && this.departSingleDossier(section) });
     }
+  }
+
+  placeDossierAside(stack, below, options) {
+    if (below && !positionOf(stack)?.below) {
+      const advancing = this.putDossierAway(stack.dossier, { archived: true });
+      if (advancing) return advancing;
+    }
+    return this.setAside(stack, below, options);
   }
 
   singleDossierSwipe(target, desktop = false) {
@@ -2701,6 +2709,7 @@ export class StackFeed {
       !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
     const extend = event.key === 'ArrowDown' && event.shiftKey && !event.metaKey && !event.altKey &&
       !event.ctrlKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
+    const archive = archiveDossierKey(event);
     const action = keyAction(event);
     if (this.noticePage && action === 'open' && at?.closest('.notices-page-heading, [data-notice-card]') &&
         !this.doc.querySelector('dialog[open]')) {
@@ -2709,7 +2718,7 @@ export class StackFeed {
       return;
     }
     const done = action === 'open-all';
-    if ((!trash && !extend && !done && !FEED_ACTIONS.includes(action)) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
+    if ((!trash && !archive && !extend && !done && !FEED_ACTIONS.includes(action)) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     if (!at || !this.list.contains(at)) return;
     const workflow = this.singleDossierWorkflow;
     if (workflow?.view.enabled) {
@@ -2739,10 +2748,20 @@ export class StackFeed {
       event.preventDefault();
       this.undo(); return;
     }
-    const cover = done && at.matches?.('.dossier-cover, .stack-frame-head .stack-name');
-    const title = cover || at.classList?.contains('stack-toggle') || at.matches?.('.stack-frame-head .stack-name');
+    const cover = (done || archive) && at.matches?.('.dossier-cover, .stack-frame-head .stack-name');
+    const title = cover || (archive && at.classList?.contains('stack-head')) ||
+      at.classList?.contains('stack-toggle') || at.matches?.('.stack-frame-head .stack-name');
     const entry = title ? this.entryFor(at.closest('.reply-stack')?.dataset.stack) : entryOf(this.list, at);
     if (!entry || !(title || at === cardIn(entry) || at.classList?.contains('fold-line'))) return;
+    if (archive) {
+      if (event.target !== at || !at.getClientRects().length || at.closest('[inert]')) return;
+      const found = stackOf(this.list, entry);
+      const position = found && positionOf(found.stack);
+      if (!position || position.below || position.trashed) return;
+      event.preventDefault();
+      if (!event.repeat) return this.placeDossierAside(found.stack, true, { keyboard: true });
+      return;
+    }
     if (done) {
       if (event.target !== at || !at.getClientRects().length || at.closest('[inert]') || !(cover || at === cardIn(entry))) return;
       event.preventDefault();
@@ -2807,7 +2826,7 @@ export class StackFeed {
   // same and each item's glyph (glyphs.mjs, items 602 and 601); on a phone,
   // the stack's moves and joins sit behind "Move or join…".
   // first: what the message offers; last: its stack's moves and joins.
-  menuItems(item, { phone = false, more = () => {}, reader = false, readerView = null, at = null, sourceAnchor = null, rename = act => act() } = {}) {
+  menuItems(item, { phone = false, single = false, more = () => {}, reader = false, readerView = null, at = null, sourceAnchor = null, rename = act => act() } = {}) {
     const entry = this.entryFor(item.id), found = entry && stackOf(this.list, entry);
     const stack = found?.stack, level = stack && levelOf(this.state, stack.id), position = stack && positionOf(stack);
     const line = () => at ?? lineOf(this.entryFor(item.id) && cardIn(this.entryFor(item.id)));
@@ -2822,7 +2841,7 @@ export class StackFeed {
       head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
       asideDone: position?.aside_done, trashed: position?.trashed,
       hasRecord: Boolean(stack && hasDossierRecord(this.state, stack)),
-      found: Boolean(found), reader, phone, open: level === 'open', joined: stack?.joins.has(item.id), placed: stack?.placed != null,
+      found: Boolean(found), reader, phone, single, open: level === 'open', joined: stack?.joins.has(item.id), placed: stack?.placed != null,
       splitSources: Boolean(found && this.readNamed),
       undo: this.undos.length > 0, foldable: stack && foldStep({ level }, 'fold'), openable: stack && foldStep({ level }, 'open'),
       cover: found?.head && firstCoverMenuItem(this.list.ownerDocument, stack) }, (key, value) => {
