@@ -10,6 +10,38 @@ const remainingPage = rows.slice(40);
 const oldCursor = 'old cursor';
 const freshCursor = 'fresh cursor';
 
+test('Hide quiet starts hidden and only a confirmed Feed reveals it in both Docks', () => {
+  const doc = miniDocument(), details = doc.createElement('details');
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, chooseView() {}, popup: doc.createElement('dialog'), popupHead: doc.createElement('div'),
+    rail: { part: { details, sum: { before() {} } } }, invalidate() {}, paint() {},
+  });
+  dock.popupHide = dock.hideQuietButton();
+  dock.rail.hideQuiet = dock.hideQuietButton();
+  const check = hidden => {
+    assert.equal(dock.popupHide.hidden, hidden);
+    assert.equal(dock.rail.hideQuiet.hidden, hidden);
+  };
+  check(true);
+  dock.paintViewMode();
+  check(true);
+  dock.setSingleDossierMode({ available: false, enabled: false });
+  check(true);
+  dock.setSingleDossierMode({ available: true, enabled: false });
+  for (let i = 0; i < 3; i++) {
+    check(false);
+    for (const host of [dock.popup, details]) assert.equal(host.getAttribute('data-single-dossier-dock'), null);
+    dock.paintViewMode();
+  }
+});
+
+test('a Feed-only reader can hide quiet dossiers without a view preference', () => {
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), { doc: miniDocument(), chooseView: null });
+  dock.popupHide = dock.hideQuietButton();
+  dock.paintViewMode();
+  assert.equal(dock.popupHide.hidden, false);
+});
+
 test('a refused kept swipe restores the last current row that was not refused', () => {
   const rail = Object.assign(Object.create(OpenDossiers.prototype), {
     current: 'original',
