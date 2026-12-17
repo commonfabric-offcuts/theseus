@@ -15,7 +15,7 @@ PULSE_UP = [
     "CREATE TABLE topic_pulses (topic_id TEXT NOT NULL REFERENCES topics(id), "
     "revision INTEGER NOT NULL CHECK(revision>0), headline TEXT NOT NULL, moves TEXT NOT NULL, "
     "writer_id TEXT NOT NULL REFERENCES actors(id), written_ms INTEGER NOT NULL, operation_id TEXT NOT NULL, "
-    "PRIMARY KEY(topic_id,revision), UNIQUE(writer_id,operation_id))",
+    "PRIMARY KEY(topic_id,revision), UNIQUE(writer_id,operation_id)) WITHOUT ROWID",
     "CREATE TRIGGER immutable_topic_pulse_update BEFORE UPDATE ON topic_pulses "
     "BEGIN SELECT RAISE(ABORT,'immutable topic pulse'); END",
     "CREATE TRIGGER immutable_topic_pulse_delete BEFORE DELETE ON topic_pulses "
@@ -30,9 +30,12 @@ PULSE_DOWN = ["DROP TABLE topic_pulses"]
 PULSE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM topic_pulses)"
 
 
+LATEST = ("SELECT revision,headline,moves,writer_id,written_ms FROM topic_pulses "
+          "WHERE topic_id=? ORDER BY revision DESC LIMIT 1")
+
+
 def _latest(db, topic_id):
-    return db.execute("SELECT revision,headline,moves,writer_id,written_ms FROM topic_pulses "
-                      "WHERE topic_id=? ORDER BY revision DESC LIMIT 1", (topic_id,)).fetchone()
+    return db.execute(LATEST, (topic_id,)).fetchone()
 
 
 def _line(value, name, limit):

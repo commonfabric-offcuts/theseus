@@ -130,11 +130,36 @@ class TopicPulseCase(ReaderCase):
         self.rejected(self.pulse(moves=[move(root)], revision=1), "FORBIDDEN")
         self.assertEqual(self.read()["revision"], 1)
 
+    def test_join_and_unsend_remove_old_links_from_the_read_without_changing_history(self):
+        first, second = self.post(), self.post()
+        moves = [move(first), move(second)]
+        self.committed(self.pulse(moves=moves))
+        self.committed(self.command("stack.join", {"into": self.opening["id"]}, {"message_id": first}, {"join_revision": 0}))
+        self.assertEqual(self.read()["moves"], [move(second)])
+        self.committed(self.command("message.unsend", target={"message_id": second}))
+        self.assertEqual(self.read()["moves"], [])
+        self.assertEqual(json.loads(self.sql("SELECT moves FROM topic_pulses")[0][0]), moves)
+
+    def test_latest_is_an_indexed_topic_lookup_and_only_changes_signal(self):
+        from aim_next.topic_pulse import LATEST
+
+        plan = self.sql("EXPLAIN QUERY PLAN " + LATEST, ("t1",))
+        self.assertTrue(any("SEARCH topic_pulses" in row[3] and "topic_id=?" in row[3] for row in plan), plan)
+        self.assertFalse(any("TEMP B-TREE" in row[3] for row in plan), plan)
+        self.committed(self.pulse(op="one"))
+        self.committed(self.pulse(op="one"))
+        self.committed(self.pulse(revision=1))
+        self.committed(self.pulse("Updated.", revision=1))
+        self.assertEqual(self.sql("SELECT scope_kind,scope_id,version FROM changes WHERE resource_kind='topic_pulse' ORDER BY seq"),
+                         [("topic", "t1", 1), ("topic", "t1", 2)])
+
     def test_additive_migration_and_occupied_rollback(self):
         from aim_next.topic_pulse import PULSE_UP
         before, after = next(step[:2] for step in STEPS if step[2] is PULSE_UP)
+
         def switch(version):
             return migrate(self.path, "test-instance", self.binding, version)
+        switch(after)
         fresh = schema(self.path)
         switch(before)
         old_schema, old_data = schema(self.path), everything(self.path)
@@ -145,9 +170,13 @@ class TopicPulseCase(ReaderCase):
         switch(before)
         self.assertEqual((schema(self.path), everything(self.path)), (old_schema, old_data))
         switch(after)
+        migrate(self.path, "test-instance", self.binding)
         self.committed(self.pulse())
         for statement in ("UPDATE topic_pulses SET headline='Changed'", "DELETE FROM topic_pulses",
-                          "INSERT OR REPLACE INTO topic_pulses SELECT * FROM topic_pulses"):
+                          "INSERT OR REPLACE INTO topic_pulses SELECT topic_id,revision,headline,moves,writer_id,"
+                          "written_ms,'replacement' FROM topic_pulses",
+                          "INSERT OR REPLACE INTO topic_pulses SELECT topic_id,revision+1,headline,moves,writer_id,"
+                          "written_ms,operation_id FROM topic_pulses"):
             with self.assertRaises(sqlite3.IntegrityError):
                 self.sql(statement)
         kept = self.path.read_bytes()
