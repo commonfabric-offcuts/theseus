@@ -749,7 +749,9 @@ export class AgentDraft {
           // triggered it still says "Setting up seat". Catch the header up
           // before replacing progress with the final receipt.
           const member = this.teams.get(this.workspace).items?.find(row => row.actor_id === agent.id);
-          if (member && ['pending', 'preparing', 'refused'].includes(member.seat_state)) await this.refresh();
+          if (member && ['pending', 'preparing', 'refused'].includes(member.seat_state)) {
+            if (await this.refresh() === false) return; // Hidden or failed. Keep the saved setup for the next Team read.
+          }
           if (this.current() && !this.creation.record.pending) this.ready('Ready · first task in Conversation');
         } else if (value.seat.state === 'refused') {
           this.state.dataset.phase = 'error';

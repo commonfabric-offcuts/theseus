@@ -31,6 +31,26 @@ for (const hosted of [true, false]) {
   });
 }
 
+test('a canceled roster catch-up keeps setup until Team catches up with the Ready seat', async () => {
+  const seat = { id: 'seat', agent_id: 'arrival', version: 1, state: 'pending' };
+  const team = state => ({ workspace_id: 'work', items: [{ actor_id: seat.agent_id, seat_state: state }] });
+  let refreshes = 0, finishes = 0;
+  const draft = Object.assign(Object.create(AgentDraft.prototype), {
+    workspace: 'work', teams: new Map(), current: () => true,
+    creation: { record: { form: { primary: { id: 'work' } } } },
+    created: { agent: { id: seat.agent_id }, seat }, state: { dataset: {} }, done: {},
+    paint() {}, finish() { finishes++; },
+    read: async () => ({ seat: { ...seat, state: 'ready', version: 2 } }),
+    refresh: async () => { refreshes++; return false; },
+  });
+  await draft.observe(team('pending'));
+  assert.equal(refreshes, 1);
+  assert.equal(finishes, 0);
+  await draft.observe(team('ready'));
+  assert.equal(refreshes, 1);
+  assert.equal(finishes, 1);
+});
+
 test('hosted creation writes the kickoff prompt with the seat and keeps the Core baseline', async () => {
   const requests = [];
   const values = new Map();
