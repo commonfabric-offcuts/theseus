@@ -136,7 +136,9 @@ try {
   await listed(ids.oldest_ask).waitFor();
   assert.equal(await listed(ids.newest_ask).count(), 0, 'the same answer clears For you');
   await press(panel.getByRole('button', { name: 'Close For you', exact: true }));
-  assert.equal(await latest.getByRole('link').count(), 2);
+  const latestIds = region => region.getByRole('link').evaluateAll(links =>
+    links.map(link => new URL(link.href).searchParams.get('message')));
+  assert.deepEqual(await latestIds(latest), [ids.latest, ids.newest_ask, ids.preview, ids.first_ask]);
   await page.evaluate(() => { window.agentCardVisit = true; });
   await press(latest.getByRole('link').filter({ hasText: inTopic }));
   await page.waitForFunction(id => window.agentCardVisit && document.activeElement?.dataset.id === id, ids.latest);
@@ -160,6 +162,8 @@ try {
   const teamCard = team.locator('.team-agent-card[data-team-actor="agent-a"]');
   const teamLatest = teamCard.getByRole('region', { name: 'Latest' });
   await teamLatest.getByText(outsideTopic, { exact: true }).waitFor();
+  assert.deepEqual(await latestIds(teamLatest),
+    [ids.other_latest, ids.latest, ids.newest_ask, ids.other_ask, ids.oldest_ask]);
   assert.deepEqual(teamAttempts.slice(0, 2), [teamReads[0], teamReads[0]], 'the same batch retried after a busy reply');
   assert.ok(teamReads.length > 0 && teamReads.every(read => read.topic_id === undefined), JSON.stringify(teamReads));
   const teamActors = teamReads.flatMap(read => read.actor_ids);

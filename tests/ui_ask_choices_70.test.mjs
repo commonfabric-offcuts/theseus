@@ -167,6 +167,20 @@ for (const order of ['before the response is lost', 'after the first operation r
   });
 }
 
+test('For you runs a Wiki follow-up once even if the answered row disappears before repaint', async () => {
+  const events = [];
+  const choices = new AskChoices({
+    instanceId: 'fixture', authority: () => ({ authority_id: 'fixture-authority', authority_epoch: 2 }),
+    api: { command: async request => receipt(request) },
+    choiceFollowUp: () => () => () => events.push('open'),
+  });
+  await choices.choose(row, 0, () => {}, null, null, () => events.push('settle'));
+  assert.deepEqual(events, ['settle', 'open']);
+  choices.learn({ ...row, answer: { reply_id: 'answer', ordinal: 0, kind: 'choice' } });
+  await Promise.resolve();
+  assert.deepEqual(events, ['settle', 'open']);
+});
+
 for (const learnedFirst of [true, false]) {
   test(`a confirmed choice runs its follow-up once after a lost response (learned first: ${learnedFirst})`, async () => {
     const updated = { ...row, answer: { reply_id: 'answer', ordinal: 0, kind: 'choice' } };
