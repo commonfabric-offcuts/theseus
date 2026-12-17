@@ -140,6 +140,8 @@ export class OneDossierWorkflow {
     return !this.disposed && this.view.enabled && this.view.root === root;
   }
 
+  get pending() { return Boolean(this.pendingRoot); }
+
   get pendingDeparture() {
     return this.pending || Boolean(this.advancing && this.centered(this.advancing.root) && this.advancing.still());
   }
@@ -205,13 +207,15 @@ export class OneDossierWorkflow {
     const root = view.root, through = observedMessage ?? view.lastMessage();
     if (!root || !through || !this.centered(root)) return false;
     if (this.pending) {
-      // The newly visible dossier can take one deliberate follow-up action.
-      if (root === this.pendingPreview)
+      // A post or Dock selection can replace the center during a save.
+      // Queue only a Dock at its captured read boundary for such a selection.
+      // Keep the existing modifier actions limited to the automatic preview.
+      if (root === this.pendingPreview || (root !== this.pendingRoot && !archived && !trash))
         this.followUp = { root, archived, trash, departure, observedMessage: through, still: this.sameInteraction() };
       return false;
     }
     const removed = archived || Boolean(trash);
-    this.pending = true;
+    this.pendingRoot = root;
     let preview, previewing, stillPreviewing, pendingUndo, restoreQueue;
     let confirmed = false, undoRequested = false;
     const restoreDossier = () => {
@@ -283,7 +287,7 @@ export class OneDossierWorkflow {
       return false;
     } finally {
       const followUp = this.followUp;
-      this.pending = false;
+      this.pendingRoot = null;
       this.followUp = this.pendingPreview = null;
       if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {
         void this.putAway(followUp);
