@@ -23,7 +23,7 @@ ABBREVIATION = re.compile(
     r"|(?P<initialism>(?:[A-Za-z]\.){2,}|etc\.))"
 )
 SENTENCE_PRONOUN = re.compile(r"(?:I|It|He|She|We|They|You|This|These|Those)\b")
-HEADLINE_QUOTES = re.compile(r"""(?<=[.!?…。？！])["'’”»›)\]}）】」』》〉]+|(?<=\s)["'‘“«‹(\[{（【「『《〈]+""")
+HEADLINE_QUOTES = re.compile(r"""(?<=[.!?…。？！])["'’”»›)\]}）】」』》〉]+|(?<=\s)["'‘“«‹「『《〈]+""")
 TIME_CONTINUATION = re.compile(
     r"(?<=\b[AaPp]\.[Mm]\.)\s+(?:UTC|GMT|PT|PST|PDT|ET|EST|EDT|"
     r"Pacific|Eastern|Central|Mountain|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"

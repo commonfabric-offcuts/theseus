@@ -91,6 +91,8 @@ class TopicPulseCase(ReaderCase):
         self.committed(self.pulse("The build ended at 5 p.m. and resumed at 6 p.m."))
         self.committed(self.pulse("Dr. Smith shipped v1.2 at 8 a.m. Friday.", revision=1))
         self.committed(self.pulse("Checks resumed at 5 p.m. UTC.", revision=2))
+        self.committed(self.pulse("Release shipped at 5 p.m. (Web).", revision=3))
+        self.committed(self.pulse("Frozen at 5 p.m. [SCHEMA].", revision=4))
 
     def test_closing_quotes_are_not_a_second_sentence(self):
         for headline in ("“完成了！”继续。", "「完成了。」 次です。", "“Done!” Next step."):
