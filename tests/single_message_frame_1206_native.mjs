@@ -112,7 +112,8 @@ try {
           const floatingBadge = window.locator(`.message-card[data-id="${named}"] .no-agent-notified`);
           const popOut = async () => {
             await stack(named).locator(frame).hover();
-            await stack(named).getByRole('button', { name: 'Pop out dossier', exact: true }).click();
+            await stack(named).getByRole('button', { name: 'More for this dossier', exact: true }).click();
+            await page.getByRole('menuitem', { name: 'Floating window', exact: true }).click();
             await window.waitFor();
             await floatingBadge.waitFor({ state: 'attached' });
           };
@@ -176,20 +177,20 @@ try {
           const rect = await button.boundingBox();
           assert.ok(rect && (!phone || rect.width >= 44 && rect.height >= 44), JSON.stringify(rect));
         }
-        assert.equal(await stack(opening).locator(':scope > .stack-tools > [data-tool=dossier-reply]').isVisible(), false);
+        assert.equal(await stack(opening).locator(':scope > .stack-tools > [data-tool=reply]').count(), 1);
         const checkPhoneMenu = async (id, capture = false) => {
           const more = stack(id).locator(':scope > .stack-tools > [data-tool=menu]');
           await press(more);
-          const menu = page.getByRole('menu', { name: 'This message' });
+          const menu = page.getByRole('menu', { name: 'This dossier' });
           await menu.getByRole('menuitemcheckbox', { name: 'Star for me', exact: true }).waitFor();
-          for (const label of ['Rename', 'Pop out dossier', 'Ask for a cover', 'Close']) {
+          for (const label of ['Rename', 'Tab', 'Ask for a cover', 'Close · stays in the Dock']) {
             await menu.getByRole('menuitem', { name: label, exact: true }).waitFor();
           }
           if (capture) {
             await menu.evaluate(node => { node.scrollTop = 0; });
             await page.screenshot({ path: join(output, `${label}-menu.png`) });
           }
-          const [popout] = await Promise.all([context.waitForEvent('page'), press(menu.getByRole('menuitem', { name: 'Pop out dossier' }))]);
+          const [popout] = await Promise.all([context.waitForEvent('page'), press(menu.getByRole('menuitem', { name: 'Tab' }))]);
           await popout.waitForLoadState();
           assert.equal(new URL(popout.url()).searchParams.get('message'), id);
           await popout.close();

@@ -118,6 +118,12 @@ export function visibleFeedSelection(doc, host, shown) {
 // Plain Return uses the visible outline, or this page's pencil when none is
 // drawn. Writing and a control showing its focus ring keep their own Return. ⌘ is the Command key, on a Mac and on an
 // iPad's keyboard alike; Control and Option with an arrow mean nothing here.
+export const archiveDossierKey = event => event.key === 'ArrowRight' && event.metaKey && event.ctrlKey &&
+  !event.altKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
+
+export const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
+  !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
+
 export function keyAction(event) {
   if (!event || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || writing(event.target)) return null;
   const command = Boolean(event.metaKey);
@@ -129,7 +135,7 @@ export function keyAction(event) {
 // The keys, in plain words, as the outline's legend and the guide list them.
 export const KEY_WORDS = [
   ['↑ ↓', 'move through the outcomes and topics; Home and End go to the first and last'],
-  ['Return', 'replies to the visibly outlined message or dossier; with nothing outlined, opens New message here. Rail hover is not selection. Writing and a button or link showing its focus ring keep their own Return. On an outline row showing its focus ring, Return opens the topic at its oldest unread message when it has an unread count, or the outcome home with its topics, without folding other outcomes; on a pencil, a new topic\'s or outcome\'s title line'],
+  ['Return', 'replies to the visibly outlined message or dossier; with nothing outlined, opens New message here. Rail hover is not selection. Writing and a button or link showing its focus ring keep their own Return. On an outline row showing its focus ring, Return opens the topic at its oldest unread message when it has an unread count, or the outcome page with its topics, without folding other outcomes. On the current outcome page, Return on its name folds or unfolds its topics. On a pencil, Return opens a new topic\'s or outcome\'s title line'],
   ['⌘→ ⌘←', 'open and fold an outcome'],
   ['⇧⌘→ ⇧⌘←', 'open every outcome, or fold every one'],
   ['→ ←', 'open or fold, then move between the outline, the messages and the right rail'],
@@ -146,6 +152,7 @@ export const MESSAGE_KEY_WORDS = [
   ['⌘↓', 'move the message\'s stack down; your order is yours, kept wherever you sign in'],
   ['⌘→', 'close a dossier into the Dock from its chevron or one of its messages'],
   ['⇧⌘→', 'mark the dossier done from a focused card or cover'],
+  ['⌃⌘→', 'archive the dossier from a focused card, cover or title'],
   ['⌘⌫', 'move a dossier to Trash from its chevron or one of its messages'],
   ['⇧↓', 'after clicking or tapping a row in the right rail’s Dock, press this on its feed title to select that row and the next'],
   ['→', 'shows every message in a stack, then goes to the visible right rail'],

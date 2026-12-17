@@ -358,7 +358,8 @@ try {
         let port, passage;
         if (floating) {
           await stack.locator('.stack-head').first().hover();
-          await stack.getByRole('button', { name: 'Pop out dossier', exact: true }).click();
+          await stack.getByRole('button', { name: 'More for this dossier', exact: true }).click();
+          await reading.getByRole('menuitem', { name: 'Floating window', exact: true }).click();
           const pane = reading.locator(`.message-window[data-window-dossier="${delayed}"]`);
           await pane.waitFor();
           port = pane.locator('.message-window-body');

@@ -46,9 +46,11 @@ the earlier setting keeps Roomy until a choice is saved under
 spacings. Phone and coarse-pointer layouts keep their existing dimensions.
 
 Each outcome has a disclosure chevron, its light and name, and a speech balloon
-beside the name. Pressing the chevron or name folds or unfolds that outcome's
-topics in place. The balloon opens its Conversation, or its existing page for a
-legacy outcome without a Conversation. It carries the number of items waiting
+beside the name. Pressing the name opens the same page as the balloon and unfolds
+the topics. On that page, pressing the name folds or unfolds the topics in place.
+On a phone, navigation closes the rail and folding leaves it open. The chevron
+always toggles the topics in place. The balloon opens the Conversation, or the
+existing page for a legacy outcome. It carries the number of items waiting
 on you in that outcome when the number is positive. On a phone it has a 44 px
 target and stays beside the shortened name.
 
@@ -58,11 +60,8 @@ outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
 The outcome and folder menus list New topic first and New folder second.
-A topic tap goes straight to the topic. On a laptop a click still goes to the
-outcome's home; Return does the same. The separate chevron only changes
-expansion, on a phone as on a laptop. Under an open outcome are its
-topics. They look as they do today:
-unread counts, the work ring, Waiting on you and Ready for review, bold titles
+A topic tap goes straight to the topic. Under an open outcome, topic rows
+show unread counts, the work ring, Waiting on you and Ready for review, bold titles
 while something in them is unread, and Done (N) and Archived (N) below. A
 press on a topic's unread count opens it at its oldest unread message, here
 and on the right rail's Build rows alike (item 613; docs/attention.md, "In the
@@ -160,7 +159,18 @@ right rail's Now. Pages that keep the side rail they had (the
 outcome's own page, its pipeline) list every topic, since they have no right
 rail.
 
-- **Counts.** A folded outcome counts everything new inside it, and what was
+- **Unfollow.** In the outcome’s page or rail menu, choose Unfollow… and
+  pick an agent to take your questions, including any already waiting.
+  The picker starts with the last agent you chose if they’re on this team,
+  then tries the coordinator. The rail shows Unfollowed and the agent’s name
+  in place of activity badges. Change who gets questions… lets you switch
+  agents. If your chosen agent asks you a question, the coordinator takes
+  it if eligible. Questions nobody can take still reach you, even on a
+  team without agents. The outcome leaves New. Open it to see its topics’
+  unread messages and waits.
+  Follow restores the global counts. These choices sync across your devices
+  and leave Dim alone.
+- **Counts.** A folded, followed outcome counts everything new inside it, and what was
   sent to the reader by name. An expanded outcome has no outcome-level unread
   badge, visually or in its accessible name (1164). Each topic under it shows
   its own count; Build topics keep theirs in the right rail. Folding restores
@@ -169,9 +179,10 @@ rail.
   opens the first unread topic. On a phone and at middle widths "Pipeline & pages" still carries the
   Build-topic count to the right rail (`workspaces.build`,
   docs/workspaces-query.md).
-- **Chips.** "N new" and "N waiting on you" at the top add up every outcome
-  listed. Pressing one shows only the outcomes, and in them only the topics,
-  that hold what it counts. An outcome with only Build-topic unread remains
+- **Chips.** “N new” totals followed outcomes. “N waiting on you” also
+  includes questions nobody can take in unfollowed outcomes.
+  New shows only followed outcomes with new messages. Waiting dims rows
+  without a wait. A followed outcome with only Build-topic unread remains
   included, with its Build counts in the right rail. Pressing it again shows
   everything.
 - **Waiting favicon.** The main page uses the outline's waiting count, including
@@ -205,7 +216,8 @@ rail.
 - **Keys.** The outline's rows keep one roving Tab stop, with a separate Tab
   stop for each disclosure: ↑ and ↓ move through
   its rows, with the balloon just after the name. Return on an outcome name
-  toggles its topics. Return on a balloon opens the outcome's Conversation or
+  opens its page and topics, or toggles its topics on that page.
+  Return on a balloon opens the outcome's Conversation or
   its older page. Right on a folded outcome opens its topics, and Right from
   the open outcome name reaches the balloon. Return on its pencil opens
   the New topic line. Up from the first outcome lands on
@@ -797,9 +809,6 @@ loads once and reads no build.
 - Other routes still read some old hidden sections that supply their page
   context. Outcome homes share the outline's outcomes and Conversation answers.
 - Waits in outcomes the reader cannot list are not in the outline's totals.
-- On a laptop, ⌘→ opens another outcome's topics only from the keys; there
-  is no pointer's way to look without going there. A phone's first tap can
-  look in the drawer (item 654).
 - A browser never unloads a module it has loaded, so each run's `app.mjs`,
   with what it held at the top level, stays in memory until the page loads
   again.

@@ -456,7 +456,7 @@ test('921 failed local saves remain on the page and merge other-tab choices when
 });
 
 test('902 plain name presses toggle disclosure and 1041 Option presses dim in place', async t => {
-  const f = await fixture(t), second = f.outcome('w2');
+  const f = await fixture(t, { here: 'w2' }), second = f.outcome('w2');
   f.outline.setOpen(second, true); await f.flush();
   f.click(second.name); assert.equal(second.topics.hidden, true);
   f.click(second.name, { detail: 0 });
@@ -477,7 +477,8 @@ test('902 plain name presses toggle disclosure and 1041 Option presses dim in pl
 });
 
 test('902 phone name taps expand and fold while the balloon opens the outcome', async t => {
-  const f = await fixture(t, { phone: true }), second = f.outcome('w2');
+  const f = await fixture(t, { phone: true, here: 'w2' }), second = f.outcome('w2');
+  f.click(second.disclosure); await f.flush();
   let drawerLinks = 0; f.outline.host.addEventListener('click', event => { if (event.target.closest('a[href]')) drawerLinks++; });
   const first = f.click(second.name); await f.flush();
   assert.equal(first.stopped, true); assert.equal(second.topics.hidden, false);
@@ -491,7 +492,7 @@ test('902 phone name taps expand and fold while the balloon opens the outcome', 
 });
 
 test('902 disclosure arrows, Command arrows and Return on a phone name act in place', async t => {
-  const f = await fixture(t, { phone: true }), second = f.outcome('w2');
+  const f = await fixture(t, { phone: true, here: 'w2' }), second = f.outcome('w2');
   assert.ok(second.disclosure);
   for (const metaKey of [false, true]) {
     const right = f.key(second.disclosure, 'ArrowRight', { metaKey }); await f.flush();
@@ -501,6 +502,65 @@ test('902 disclosure arrows, Command arrows and Return on a phone name act in pl
   assert.deepEqual(f.moves, []);
   f.click(second.name, { detail: 0 }); await f.flush();
   assert.equal(second.topics.hidden, false); assert.deepEqual(f.moves, []);
+});
+
+test('1284 name opens a different outcome and leaves its topics open for both click and Return', async t => {
+  const f = await fixture(t, { phone: true, outcomes: [item('w1'), item('w2', { conversation_id: 'c2' })] });
+  const other = f.outcome('w2');
+  assert.equal(other.name.href, '?topic=c2');
+  assert.equal(other.name.href, other.balloon.href);
+  assert.equal(other.name.hasAttribute('title'), false);
+  assert.equal(other.topics.hidden, true);
+  for (const detail of [1, 0]) {
+    const event = f.click(other.name, { detail }); await f.flush();
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(event.stopped, false, 'a navigation reaches the phone drawer');
+    assert.equal(other.topics.hidden, false);
+    assert.deepEqual(f.moves.pop(), [{ kind: 'topic', id: 'c2' }, 'Outcome w2']);
+  }
+  assert.equal(f.outcome('w1').topics.hidden, false);
+  assert.deepEqual(f.moves, []);
+});
+
+test('1284 an ordinary topic in the same outcome still opens its page, where the name only folds', async t => {
+  const f = await fixture(t, { outcomes: [item('w1', { conversation_id: 'home' })] });
+  await f.arrive('w1', 'topic');
+  const row = f.outcome('w1');
+  assert.equal(row.name.hasAttribute('aria-current'), false);
+  f.click(row.name); await f.flush();
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'home' }, 'Outcome w1']]);
+  assert.equal(row.topics.hidden, false);
+  f.outline.handles.route = { kind: 'topic', id: 'home' };
+  f.outline.handles.topic = { ...f.outline.handles.topic, id: 'home', kind: 'conversation' };
+  f.outline.paint();
+  assert.equal(row.name.getAttribute('aria-current'), 'page');
+  for (const detail of [1, 0]) {
+    assert.equal(f.click(row.name, { detail }).stopped, true);
+    assert.equal(row.topics.hidden, detail === 1);
+  }
+  await f.arrive('w1', 'conversation');
+  assert.equal(f.click(row.name).stopped, true);
+  assert.equal(f.moves.length, 1);
+});
+
+test('1284 name follows the balloon as the destination changes and modified presses leave disclosure alone', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  assert.equal(row.name.href, '?workspace=w2');
+  for (const options of [{ metaKey: true }, { ctrlKey: true }, { button: 1 }]) {
+    assert.equal(f.click(row.name, options).defaultPrevented, false);
+  }
+  assert.equal(row.topics.hidden, true);
+  assert.deepEqual(f.moves, []);
+  f.click(row.name);
+  assert.deepEqual(f.moves.pop(), [{ kind: 'workspace', id: 'w2' }, 'Outcome w2']);
+  await f.flush();
+  row.rail.pages.conversation = { id: 'new-home', unread: 2, kind: 'conversation' };
+  f.outline.paintConversation(row);
+  assert.equal(row.name.href, '?topic=new-home&at=unread');
+  assert.equal(row.name.href, row.balloon.href);
+  f.click(row.name);
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'new-home', at: 'unread' }, 'Outcome w2']]);
 });
 
 test('46 an outcome badge follows the first unread topic in the loaded rail order', async t => {
