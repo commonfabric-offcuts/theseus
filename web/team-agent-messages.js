@@ -5,15 +5,34 @@ import { linkNode } from './links.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { topicTarget } from './topic-navigation.mjs';
 import { shownTime } from './times.mjs';
+import { cardDisclosure } from './team-agent-disclosure.js';
 
 const MAX_BATCH = 32;
 const MAX_AGE = 60_000;
+const VISIBLE_LATEST = 5;
+const MAX_LATEST = 10;
+
+function latestAge(sent, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - sent) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
+  const days = Math.floor(minutes / 1440);
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+}
 
 function element(doc, tag, classes, words = '') {
   const node = doc.createElement(tag);
   node.className = classes;
   node.textContent = words;
   return node;
+}
+
+function latestTime(doc, sent, classes = '') {
+  const time = element(doc, 'time', classes, latestAge(sent));
+  time.dateTime = new Date(sent).toISOString();
+  time.dataset.agentCardLatestTime = String(sent);
+  return time;
 }
 
 function button(doc, classes, words, act) {
@@ -41,7 +60,7 @@ export class TeamCardMessages {
   mount(page, row) {
     const host = element(this.doc, 'div', 'agent-card-messages');
     host.hidden = true;
-    const entry = { page, row, host };
+    const entry = { page, row, host, moreLatest: this.entries.get(row.actor_id)?.moreLatest ?? false };
     this.entries.set(row.actor_id, entry);
     this.paint(entry, this.cache.get(row.actor_id)?.value);
     return host;
@@ -76,6 +95,10 @@ export class TeamCardMessages {
   async load() {
     if (!this.current() || this.doc.visibilityState !== 'visible' || !this.host.getClientRects().length) return;
     const now = Date.now();
+    for (const { host } of this.entries.values()) {
+      for (const time of host.querySelectorAll('[data-agent-card-latest-time]'))
+        time.textContent = latestAge(Number(time.dataset.agentCardLatestTime), now);
+    }
     const ids = [...this.visible].filter(id => this.entries.get(id)?.host.isConnected &&
       now - (this.cache.get(id)?.started ?? -Infinity) >= MAX_AGE).slice(0, MAX_BATCH);
     if (!ids.length) return;
@@ -88,7 +111,7 @@ export class TeamCardMessages {
     this.reading = true;
     try {
       const { items } = await this.read('workspace_team_card_messages', {
-        workspace_id: this.workspace, actor_ids: ids, allow_missing: true, include_overflow: true,
+        workspace_id: this.workspace, actor_ids: ids, allow_missing: true, include_overflow: true, limit: MAX_LATEST,
         ...(this.options.topicId && { topic_id: this.options.topicId }),
       });
       if (!this.current()) return;
@@ -177,6 +200,9 @@ export class TeamCardMessages {
         link.dataset.agentCardFocus = 'asks-more';
         asks.append(link);
       }
+      const summary = cardDisclosure(asks, 'asks', 'Asks you', heading);
+      const newest = value.asks_you.items[0];
+      summary.textContent = newest ? `newest ${shownTime(newest.sent_ms)}` : 'No recent asks';
       sections.push(asks);
 
       // For you can answer the same Ask while this card stays open. Request
@@ -192,18 +218,42 @@ export class TeamCardMessages {
       });
     } else if (host.dataset.answerFeedback === '') delete host.dataset.answerFeedback;
 
-    if (value?.latest?.length) {
+    if (value?.latest) {
       const latest = element(doc, 'section', 'agent-card-message-section');
       latest.setAttribute('aria-label', 'Latest');
       const heading = element(doc, 'h3', 'agent-card-label', 'Latest');
       heading.tabIndex = -1;
       latest.append(heading);
-      for (const item of value.latest) {
+      const extra = [];
+      for (const [index, item] of value.latest.slice(0, MAX_LATEST).entries()) {
         const link = messageLink(doc, item, 'agent-card-latest-message');
         link.dataset.agentCardFocus = 'latest:' + item.message_id;
-        link.append(element(doc, 'span', 'agent-card-message-meta', `${shownTime(item.sent_ms)} · ${item.topic_title}`),
-          element(doc, 'span', 'agent-card-latest-words', item.excerpt));
+        const meta = element(doc, 'span', 'agent-card-message-meta');
+        meta.append(latestTime(doc, item.sent_ms, 'agent-card-latest-time'), ' · ', item.topic_title);
+        link.append(meta, element(doc, 'span', 'agent-card-latest-words', item.excerpt));
+        if (index >= VISIBLE_LATEST) extra.push(link);
         latest.append(link);
+      }
+      if (extra.length) {
+        const paintMore = () => {
+          more.textContent = entry.moreLatest ? 'Less ‹' : 'More ›';
+          more.setAttribute('aria-expanded', String(entry.moreLatest));
+          for (const link of extra) link.hidden = !entry.moreLatest;
+        };
+        const more = button(doc, 'agent-card-message-more', '', () => {
+          entry.moreLatest = !entry.moreLatest;
+          paintMore();
+        });
+        more.dataset.agentCardFocus = 'latest-more';
+        latest.append(more);
+        paintMore();
+      }
+      const summary = cardDisclosure(latest, 'latest', 'Latest', heading);
+      const newest = value.latest[0];
+      if (newest) summary.append('newest ', latestTime(doc, newest.sent_ms));
+      else {
+        summary.textContent = 'No recent messages';
+        latest.append(element(doc, 'p', 'agent-card-empty', 'No recent messages'));
       }
       sections.push(latest);
     }

@@ -146,19 +146,20 @@ dialog.agent-calendar-dialog {
   font-size: .68rem;
   font-weight: 750;
 }
-.team-agent-card[data-busy] .agent-card-avatar::after {
+.team-agent-card[data-busy] :is(.agent-card-avatar, .agent-card-header .person-pill)::after {
   content: '';
   position: absolute;
   inset: -4px;
   border: 1px solid var(--accent);
-  border-radius: 50%;
+  border-radius: inherit;
+  pointer-events: none;
   animation: agent-card-breath 3.4s ease-in-out infinite;
 }
 @keyframes agent-card-breath {
   50% { opacity: .4; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .team-agent-card[data-busy] .agent-card-avatar::after { animation: none; }
+  .team-agent-card[data-busy] :is(.agent-card-avatar, .agent-card-header .person-pill)::after { animation: none; }
 }
 .agent-card-identity {
   flex: 1;
@@ -598,7 +599,8 @@ dialog.agent-calendar-dialog {
   align-items: center;
 }
 [data-card-look="agent"] .agent-card-header .person-pill {
-  flex: none;
+  position: relative;
+  flex: 0 1 auto;
   max-width: 100%;
   margin: 0;
   min-width: 0;
@@ -614,6 +616,14 @@ dialog.agent-calendar-dialog {
 @media (any-pointer: coarse) {
   [data-card-look="agent"] .person-pill .pill-name { min-height: 44px; min-width: 44px; }
 }
+[data-card-look="agent"] .agent-card-status {
+  display: flex;
+  align-items: baseline;
+  gap: .25rem;
+  max-width: none;
+  white-space: nowrap;
+}
+[data-card-look="agent"][data-busy] .agent-card-status .agent-card-label { color: var(--accent); }
 [data-card-look="agent"] .agent-card-gear { margin-inline-start: auto; flex: none; }
 /* Match the name tag's size and border with a fill between the card and the tag. */
 [data-card-look="agent"] .agent-card-for-you {
@@ -746,6 +756,15 @@ dialog.agent-calendar-dialog {
 [data-card-look="agent"] .agent-calendar-day[data-today] { color: var(--accent); font-weight: 700; }
 [data-card-look="agent"] .agent-calendar-day[data-today][data-posts] .agent-calendar-bar { background: var(--accent); }
 [data-card-look="agent"] .agent-calendar-day-label { font-size: .63rem; }
+[data-card-look="agent"] .agent-card-hours .agent-calendar-days {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+[data-card-look="agent"] .agent-card-hours .agent-calendar-day { grid-template-rows: 1.5rem auto; }
+.agent-card-hours[hidden], .agent-card-latest-message[hidden] { display: none; }
+.agent-card-latest-time { font-weight: 700; }
 
 .team-agent-card[data-inline-agent-setup] > :not(.team-inline-setup) { display: none; }
 .team-inline-setup { display: grid; gap: .7rem; min-inline-size: 0; }
@@ -926,4 +945,45 @@ dialog.agent-calendar-dialog {
     min-height: 44px;
     min-width: 44px;
   }
+}
+
+.agent-card-fold-heading {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  min-inline-size: 0;
+}
+.agent-card-fold-heading > .agent-card-disclosure {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  min-height: 0;
+}
+.agent-card-fold-summary {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-agent-card-section]:not([data-agent-card-folded]) > .agent-card-fold-summary,
+[data-agent-card-folded] > :not(.agent-card-fold-header, .agent-card-fold-summary),
+[data-agent-card-folded] > .agent-calendar-header > :not(.agent-card-fold-heading) { display: none; }
+.agent-card-header .agent-card-ask-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: 28px;
+  margin-inline-start: auto;
+  padding: .2rem .55rem;
+  border: 1px solid var(--agent-tag, var(--line));
+  border-radius: .45rem;
+  background: color-mix(in srgb, var(--agent-tag, var(--soft)) 45%, var(--agent-card, var(--panel)));
+  color: var(--ink);
+  font: 600 .75rem / 1.2 system-ui, sans-serif;
+}
+[data-card-look="agent"] .agent-card-ask-chip + .agent-card-gear { margin-inline-start: 0; }
+@media (max-width: 600px), (any-pointer: coarse) {
+  .agent-card-fold-heading > .agent-card-disclosure,
+  .agent-card-header .agent-card-ask-chip { min-width: 44px; min-height: 44px; }
 }
