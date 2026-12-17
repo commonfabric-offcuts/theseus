@@ -19,7 +19,7 @@ import { PencilHeight } from './pencil-height.mjs';
 import { ReaderLayout } from './layout.mjs';
 import { reach } from './arrow-reach.mjs';
 import { departing, landingIn, land, rowAppears, settle } from './paper-flight.mjs';
-import { pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
+import { bindPencilReplyTab, pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
 import { PencilSearch } from './pencil-search.mjs';
 import { PencilConversation } from './pencil-conversation.mjs';
 import { destinationName, PencilDestination } from './pencil-destination.mjs';
@@ -135,8 +135,7 @@ export class InlineComposer {
         const result = this.conversation.result;
         if (result?.target) {
           if (this.conversation.pending) return;
-          this.conversation.result = null;
-          this.conversation.words = '';
+          this.clearPostedDestination();
           this.paintStatus();
           if (this.mode === 'conversation' && !this.selectedPost()) this.conversation.load();
         } else this.conversation.newQuestion();
@@ -273,6 +272,8 @@ export class InlineComposer {
       }
     });
     if (!cardReply) {
+      const host = this.$('center-dossier-reply');
+      if (host) bindPencilReplyTab(host, this);
       this.pencilKey = event => pencilKey(event, this);
       this.root.ownerDocument.addEventListener('keydown', this.pencilKey, true);
     }
@@ -427,6 +428,10 @@ export class InlineComposer {
     if (conversation?.pending) return conversation.pending.target ?? null;
     return conversation?.result?.target ?? this.editor?.draft.pencil_destination;
   }
+  clearPostedDestination() {
+    this.conversation.result = null;
+    this.conversation.words = '';
+  }
   async clearPostDestination() {
     const p = this.presentation, editor = this.editor;
     if (this.state().readOnly || this.conversation.pending || this.conversation.result) return;
@@ -524,6 +529,11 @@ export class InlineComposer {
   }
   // Only the single-dossier center supplies a Reply destination.
   defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
+  // A late post can change the center while the next draft is being written.
+  get writingDossier() {
+    return (this.mode ?? this.kind) === 'message' && (this.sheet?.open ||
+      this.root.ownerDocument.activeElement === this.field && holdsWriting(this.editor?.draft));
+  }
   setDossierReply(target, { afterFirstPaint = false } = {}) {
     if (this.dossierReply?.root === target?.root) return;
     this.pencilReplyFocus = null;
@@ -556,7 +566,7 @@ export class InlineComposer {
       host.hidden = true;
     }
     const mode = this.mode ?? this.kind;
-    if (target && (mode === 'message' || mode === 'dossier-reply')) {
+    if (target && (mode === 'dossier-reply' || mode === 'message' && !this.writingDossier)) {
       this.mode = 'dossier-reply';
       this.kind = 'message';
     } else if (!target && mode === 'dossier-reply') {
@@ -1685,6 +1695,7 @@ export class InlineComposer {
   }
   async sendToConversation(p, editor, options, checkedAnswer) {
     if (options?.target && this.postingSelected) return;
+    const openCenter = options?.target && !checkedAnswer && this.callbacks.captureCenterPost?.(options.target.topicId);
     const doc = this.root.ownerDocument, opening = this.opening, focus = doc.activeElement;
     const cycle = editor.clientCycleId, version = editor.localVersion;
     const uploadVersion = editor.uploadState?.revision ?? 0;
@@ -1748,12 +1759,24 @@ export class InlineComposer {
       }
     } catch (error) { this.notice(error, p, editor); }
     finally {
+      if (confirmedPost && this.admits(p, editor) && this.conversation.pending === confirmedPending) {
+        try {
+          this.conversation.published(confirmedPost, confirmedPending, { keepForRecovery });
+          const result = this.conversation.result;
+          // A successful local landing replaces the Open dossier link.
+          // Keep the link if the dossier could not open or the draft still needs recovery.
+          if (openCenter && await openCenter(confirmedPost.message_id) && !keepForRecovery &&
+              this.admits(p, editor) && this.conversation.result === result) {
+            this.clearPostedDestination();
+            if (this.sheet?.open && this.opening === opening) {
+              this.bar.fold();
+              this.sheet.close();
+            }
+          }
+        } catch (error) { this.notice(error, p, editor); }
+      }
       if (options?.target) this.postingSelected = null;
       if (this.admits(p, editor)) {
-        if (confirmedPost && this.conversation.pending === confirmedPending) {
-          try { this.conversation.published(confirmedPost, confirmedPending, { keepForRecovery }); }
-          catch (error) { this.notice(error, p, editor); }
-        }
         this.paintStatus();
         if (confirmedPost && sameFocus()) this.$('post-destination-open').focus({ preventScroll: true });
       }

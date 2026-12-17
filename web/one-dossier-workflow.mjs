@@ -194,8 +194,20 @@ export class OneDossierWorkflow {
     };
   }
 
+  // A swipe that started before Send can still be waiting for clear_new.
+  // Its automatic advance belongs to the old choice, unlike a later Dock click.
+  capturePostSelection() {
+    const post = { current: this.sameSelection() };
+    if (this.pending) this.postDuringDeparture = post;
+    return post;
+  }
+
   async advance(root, next, departure, removed) {
-    if (await this.view.open(next, { focus: false }) === false) return false;
+    const post = this.postDuringDeparture;
+    const follow = post?.current();
+    const opening = this.view.open(next, { focus: false });
+    if (follow) post.current = this.sameSelection();
+    if (await opening === false) return false;
     if (!this.centered(next)) return true;
     this.arrived(departure);
     if (!removed) this.leaving(root, departure);
@@ -286,6 +298,7 @@ export class OneDossierWorkflow {
       if (!this.disposed && view.enabled) this.failed(error);
       return false;
     } finally {
+      this.postDuringDeparture = null;
       const followUp = this.followUp;
       this.pendingRoot = null;
       this.followUp = this.pendingPreview = null;
