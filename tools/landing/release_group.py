@@ -519,22 +519,43 @@ def clear_unmerged_gate(folder, spec, recorder, pr, branch, read_remote, *, iden
                    options["revision"], identity=identity)
 
 
+def _recovery_receipt(path, *fields, first=False):
+    """A worker still writing its evidence must leave recovery closed."""
+    if not path.is_file():
+        raise Refused(f"Missing recovery evidence at {path}")
+    try:
+        text = path.read_text()
+        value = json.JSONDecoder().raw_decode(text)[0] if first else json.loads(text)
+    except (OSError, ValueError) as error:
+        raise Refused(f"Cannot read recovery evidence at {path}") from error
+    if path.suffix == ".exit":
+        if type(value) is not int or not 0 <= value <= 255:
+            raise Refused(f"Invalid worker exit at {path}")
+    elif not isinstance(value, dict) or any(key not in value for key in fields):
+        raise Refused(f"Incomplete recovery evidence at {path}")
+    return value
+
+
 def _stopped_checks(folder, spec, recorder, merge, offer):
     """Identify the failed deployment and the exact release that entered it."""
-    start = json.loads((folder / "DEPLOY-START.json").read_bytes())
+    start = _recovery_receipt(folder / "DEPLOY-START.json", "attempt")
+    if not isinstance(start["attempt"], str):
+        raise Refused("Missing deployment attempt")
     attempt = Path(start["attempt"]).resolve()
     if (attempt.parent != folder / "attempts" or str(attempt) != start["attempt"]
             or any(start.get(k) != spec[k] for k in ("release", "base", "source", "tree"))
-            or start.get("merge") != merge or (attempt / "node-suite.exit").read_text().strip() != "0"
-            or int((attempt / "land.exit").read_text()) <= 0):
+            or start.get("merge") != merge or _recovery_receipt(attempt / "node-suite.exit") != 0
+            or _recovery_receipt(attempt / "land.exit") == 0):
         raise Refused("The failed worker did not exit on this group's deployment")
     deploy = folder / "deploy"
+    before_reading = {"00-train.json", "00-release-check.json", "00-admission.json", "00-plan.json",
+                      "01-live.json", "02-checkout.json", "02-admission.json", "02-speed.json", "release-speed"}
     if (not (folder / "MERGED.json").is_file() or (folder / "DEPLOY-END.json").exists()
-            or any(re.match(r"(?:02-(?:checks|worse|run|release)|(?:0[3-9]|[1-9]\d+)-)", p.name) for p in deploy.iterdir())):
+            or not deploy.is_dir() or any(p.name not in before_reading for p in deploy.iterdir())):
         raise Refused("The saved evidence does not stop before readings and cutover")
-    checkout = json.loads((deploy / "02-checkout.json").read_bytes())
-    speed = json.loads((deploy / "02-speed.json").read_bytes())
-    stop = json.loads((folder / "STOP.json").read_bytes())
+    checkout = _recovery_receipt(deploy / "02-checkout.json", "head", "target", "tracked_changes", "fast_forward")
+    speed = _recovery_receipt(deploy / "02-speed.json", "live", "candidate")
+    stop = _recovery_receipt(folder / "STOP.json", "phase", "error")
     reason = speed.get("refused")
     if ((checkout["head"], checkout["target"], checkout["tracked_changes"]) != (spec["base"], merge, "")
             or checkout["fast_forward"] is not True or (speed["live"], speed["candidate"]) != (spec["base"], merge)
@@ -542,8 +563,8 @@ def _stopped_checks(folder, spec, recorder, merge, offer):
             or stop["phase"] != "deploy"
             or stop["error"] != f"the release speed check could not compare the candidate: {reason}; nothing was stopped"[:4000]):
         raise Refused("Expected a speed comparison failure before cutover on this merge")
-    observed = json.JSONDecoder().raw_decode((folder / "ITEM-STAGE-PREDEPLOY.json").read_text())[0]["item"]
-    proof = json.loads((folder / "ORDINARY-GROUP.json").read_bytes())
+    observed = _recovery_receipt(folder / "ITEM-STAGE-PREDEPLOY.json", "item", first=True)["item"]
+    proof = _recovery_receipt(folder / "ORDINARY-GROUP.json")
     if (proof != dict(offer_message_id=offer["message_id"], parents=[spec["base"], spec["source"]],
                       merge_commit=merge, plan_revision=offer["plan_revision"])
             or decisions.ordinary_group_transfer_refusal(observed, spec, merge, offer)
@@ -582,7 +603,7 @@ def _restored_placement(item, number, spec, merge, stopped):
     if ((placed["from_section"], placed["section"], placed["undo_of"], placed["event"])
             != ("dropped", "now", drop["seq"], undo["seq"]) or undo["payload"].get("undo_of") != drop["seq"]
             or (drop["payload"]["before"]["section"], drop["payload"]["after"]["section"]) != ("now", "dropped")
-            or not stopped["checks_ms"] <= drop["ms"] <= last["left_ms"] <= undo["ms"]):
+            or not stopped["checks_ms"] <= drop["ms"] <= last["left_ms"] or undo["ms"] < drop["ms"]):
         raise Refused(f"Item {number} must still be at the Undo of its release Drop")
     return {"item": number, "drop": drop["seq"], "undo": undo["seq"]}
 
@@ -617,7 +638,7 @@ def clear_restored_gate(folder, spec, recorder, archive_ref, *, after_checks=Fal
         raise Refused(str(error)) from error
     recorded = folder / "MERGED.json"
     if recorded.exists():
-        saved = json.loads(recorded.read_text())
+        saved = _recovery_receipt(recorded)
         if any(saved.get(key) != pr[key] for key in pr):
             raise Refused("The saved merge receipt disagrees with GitHub")
     offer, comparison = premerge_packet(folder, spec)
@@ -653,7 +674,7 @@ def clear_restored_gate(folder, spec, recorder, archive_ref, *, after_checks=Fal
         if stopped:
             raise Refused("No open reservation or saved proof of this recovery")
         return {"merge": merge, "changed": False}
-    saved = json.loads(proof.read_text()) if not gate else None
+    saved = _recovery_receipt(proof, "gate", "plan_revision") if not gate else None
     if saved is not None and (("stopped_checks" in saved) != after_checks
                               or any(saved.get(key) != value for key, value in seen.items())):
         raise Refused("The saved restored merge proof differs from the current evidence")

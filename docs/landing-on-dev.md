@@ -176,8 +176,10 @@ With the required placement authority, the coordinator confirms Drop for
 each group member (`move … --to dropped --underway`). Keep the event numbers.
 Check that the empty release closed as dropped in Checks, then undo each
 Drop with `move … --undo EVENT`. Each item must be back in Now without an
-active piece. These moves remain in the history and leave the reservation
-in place. Stop if a placement differs or any permission is missing.
+active piece. If you already undid one Drop before dropping the next item,
+keep that Undo. Recovery checks each item against its own Drop. These moves
+remain in the history and leave the reservation in place. Stop if a placement
+differs or any permission is missing.
 
 The admitting worker then runs this from the landing checkout.
 

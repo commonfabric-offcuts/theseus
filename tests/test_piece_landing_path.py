@@ -567,6 +567,12 @@ class LandingPathCase(PipelineCase):
         self.assertEqual(self.sql("SELECT count(*) FROM releases WHERE number=252"), [(1,)])
 
     def test_stopped_checks_group_recovers_only_the_original_dropped_reservation(self):
+        self.check_stopped_group(interleaved=False)
+
+    def test_stopped_checks_group_recovers_after_each_drop_was_undone_immediately(self):
+        self.check_stopped_group(interleaved=True)
+
+    def check_stopped_group(self, *, interleaved):
         from tools.landing import release_group as group
 
         root = Path(self.temp.name).resolve()
@@ -640,6 +646,17 @@ class LandingPathCase(PipelineCase):
                 patch.object(group, "git", side_effect=git), patch.object(group, "_head", return_value=base):
             with self.assertRaisesRegex(group.Refused, "Combine or deploy"):
                 group.clear_restored_gate(folder, spec, recorder, archive)
+            if interleaved:
+                # The first Undo can precede the last Drop, which closes the release.
+                now = saved["ITEM-STAGE-PREDEPLOY"]["item"]["stage"]["entered_ms"]
+                for i, number in enumerate(items):
+                    with patch("aim_next.pipeline._now_ms", return_value=now + 10 * i + 1):
+                        event = self.committed(self.move(number, section="dropped", underway_confirmed=True))["event"]
+                    with patch("aim_next.pipeline._now_ms", return_value=now + 10 * i + 2):
+                        self.committed(self.move(number, undo_of=event))
+                self.assertEqual(recover(), {"merge": merge, "changed": True})
+                self.assertEqual(recover(), {"merge": merge, "changed": False})
+                return
             drops = [self.committed(self.move(n, section="dropped", underway_confirmed=True))["event"] for n in items]
             for n, event in zip(items, drops):
                 with self.assertRaises(group.Refused):
@@ -654,11 +671,24 @@ class LandingPathCase(PipelineCase):
                     with self.assertRaises(group.Refused):
                         recover()
                     save(name, saved[name])
-            for name in ("DEPLOY-END", "deploy/02-run", "deploy/03-stopped", "deploy/05-fast-forward"):
-                save(name, {})
-                with self.assertRaises(group.Refused):
-                    recover()
-                (folder / (name + ".json")).unlink()
+            for name in ("DEPLOY-END", "deploy/02-run", "deploy/02-passkey-helper", "deploy/02-future",
+                         "deploy/03-stopped", "deploy/05-fast-forward"):
+                with self.subTest(later=name):
+                    save(name, {})
+                    with self.assertRaises(group.Refused):
+                        recover()
+                    (folder / (name + ".json")).unlink()
+            for path in (attempt / "land.exit", folder / "STOP.json", folder / "DEPLOY-START.json",
+                         folder / "deploy/02-speed.json"):
+                with self.subTest(incomplete=path.name):
+                    original = path.read_bytes()
+                    path.unlink()
+                    with self.assertRaises(group.Refused):
+                        recover()
+                    path.write_text("incomplete")
+                    with self.assertRaises(group.Refused):
+                        recover()
+                    path.write_bytes(original)
             (attempt / "land.exit").write_text("0\n")
             with self.assertRaises(group.Refused):
                 recover()
