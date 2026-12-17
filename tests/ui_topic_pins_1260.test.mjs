@@ -88,6 +88,7 @@ test('an expanded pin reloads its content with explicit unread marks', async t =
   f.pins.read = async (name, args, options) => {
     if (name !== 'topic_messages') return read(name, args, options);
     assert.equal(args.read_marks, true);
+    assert.equal(args.window_snapshot, true, 'Core only includes the topic ID for a window snapshot');
     return { instance_id: instance, topic_id: topic, next_cursor: null,
       items: [{ id: 'one', topic_id: topic, stack_position: { root_id: 'one' }, body }] };
   };
@@ -102,4 +103,13 @@ test('an expanded pin reloads its content with explicit unread marks', async t =
   f.pins.changed({ resource_kind: 'edit', resource_id: 'one' });
   await changed;
   assert.deepEqual(painted, ['Old words', 'Edited words']);
+});
+
+
+test('the name of a pin distinguishes a cover from its dossier when phone labels hide', async t => {
+  const f = setup(t, [source('one')]);
+  f.items.set('cover', source('one', { kind: 'cover' }));
+  await f.pins.start();
+  assert.deepEqual([...f.pins.rows.values()].map(row => row.button.getAttribute('aria-label')),
+    ['Dossier one, Dossier', 'Dossier one, Cover card']);
 });

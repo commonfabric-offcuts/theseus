@@ -198,6 +198,8 @@ export class TopicPins {
       row.unread.textContent = pin.unread > 0 ? pin.unread + ' new' : '';
       row.unread.hidden = !(pin.unread > 0);
       row.kind.textContent = pin.moved && !pin.destination ? '' : label;
+      // The phone hides visible kind labels. A dossier and its cover can share a title.
+      row.button.setAttribute('aria-label', [row.title.textContent, row.unread.textContent, row.kind.textContent].filter(Boolean).join(', '));
       row.host.toggleAttribute('data-dimmed', pin.moved || pin.dimmed);
       row.button.setAttribute('aria-disabled', String(Boolean(pin.moved && !pin.destination)));
       if (pin.moved) row.button.removeAttribute('aria-expanded');
@@ -265,7 +267,7 @@ export class TopicPins {
           dossier_id: pin.root_id, ...(pin.kind === 'message' && { dossier_branch: pin.id }),
           limit: 20, ...(next !== null && { cursor: next }),
         };
-        const page = await this.view('topic_messages', { ...args, read_marks: true }, 'foreground', current);
+        const page = await this.view('topic_messages', { ...args, window_snapshot: true, read_marks: true }, 'foreground', current);
         if (!page) return;
         for (const item of page.items) if (item.topic_id === this.topicId && item.stack_position?.root_id === pin.root_id &&
             !item.withheld && item.removal?.kind !== 'unsent') items.set(item.id, item);
