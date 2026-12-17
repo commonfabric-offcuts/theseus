@@ -315,9 +315,17 @@ unavailable and the post is refused.
 
 The `search` view accepts `{query, post_destinations: true, current_topic_id?, limit?}`.
 It returns `destinations` with `{kind, topicId, workspaceId, outcome, topic}` and
-a `partial` flag. Matches put the current topic first and then order by
-activity. An outcome match names its Conversation. The pencil keeps the
-chosen reference in its topic draft as `pencil_destination`.
+a `partial` flag. The picker matches titles from the first letter, without
+searching message bodies. The current topic leads. Active topics and
+Conversations come before Build and done topics. Within each group a word
+start beats a match inside a word, then recent activity wins. An outcome
+match names its Conversation. The pencil keeps the chosen reference in its
+topic draft as `pencil_destination`.
+
+In the one-dossier pencil, choosing a destination from Reply moves the text
+to Dossier, removes the # word and leaves the caret there. Escape dismisses
+the list. If Dossier already holds a draft, or the reply is private or has
+a quote or attachment, the pencil explains why both drafts stay in place.
 
 Shorter still, as on a 320-point phone with the keyboard up and an image
 whose Send was refused (its notice, the image's choices to Attach as

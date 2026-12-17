@@ -73,7 +73,10 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, {
     bursts.delete(doc);
     burst = null;
   }
-  if (event.ctrlKey || (event.metaKey && !allowMeta)) {
+  // A shared surface can accept Command on a dossier but leave an
+  // in-progress message fold or restore untouched by modified deltas.
+  const ignoresMeta = !allowMeta || burst?.surface === surface && burst.act?.allowMeta === false;
+  if (event.ctrlKey || (event.metaKey && ignoresMeta)) {
     finishRailWheel(surface, false);
     return;
   }

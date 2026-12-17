@@ -376,11 +376,32 @@ dialog.composer-home[open]:not(.notebook-mode){
 .pencil-post-destination:hover { background:var(--soft); }
 .pencil-post-destination>span:first-child { min-width:0; }
 .pencil-post-destination>span:last-child { flex:none; color:var(--sheet-quiet); }
-.pencil-post-options>button { display:flex; align-items:baseline; justify-content:space-between; gap:.25rem .75rem; flex-wrap:wrap; }
-.pencil-post-options>button>span { min-width:0; }
-.pencil-post-options>button>.muted { font-size:.75rem; }
-@media(pointer:coarse) {
-  .pencil-post-options>button,.pencil-post-destination { min-height:2.75rem; }
+/* Reserve the writing row for the caret and its list. The footer stays outside it. */
+#new-message-sheet[open] #inline-composer > .field-box:has(> .pencil-post-options:not([hidden])) {
+  min-block-size: min(16.5rem, calc(var(--vv-height, 100dvh) * .45));
+}
+.pencil-post-options {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 8;
+  max-height: min(13rem, var(--picker-space, 13rem));
+  overscroll-behavior: contain;
+}
+.pencil-post-options[data-above] { transform: translateY(-100%); }
+.pencil-post-options > button {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: .75rem;
+}
+.pencil-post-options > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pencil-post-options > button > .muted { font-size: .75rem; max-width: min(32vw, 15rem); text-align: end; }
+@media (max-width: 760px), (pointer: coarse) {
+  .pencil-post-options > button, .pencil-post-destination { min-height: 2.75rem; }
+  .pencil-post-options > button { grid-template-columns: minmax(0, 1fr); gap: .125rem; }
+  .pencil-post-options > button > span { white-space: normal; overflow-wrap: anywhere; }
+  .pencil-post-options > button > .muted { max-width: none; text-align: start; }
 }
 /* Below the side-by-side preview, the added Design rows also need their content height. */
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer:has(#inline-design-mobile:not([hidden])) {
@@ -393,9 +414,6 @@ dialog.composer-home[open]:not(.notebook-mode){
 }
 #new-message-sheet[open]:not(.notebook-mode) #inline-composer:is([data-kind=message], [data-kind=note-card]) #inline-writing-body {
   min-height: max(var(--pencil-field-floor, 3.4rem), 100%) !important;
-}
-#new-message-sheet[open]:not(.notebook-mode) #inline-composer:has(.pencil-post-options:not([hidden])) #inline-writing-body {
-  min-height: var(--pencil-field-floor, 3.4rem) !important;
 }
 
 #new-message-sheet[open]:not(.notebook-mode) :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {

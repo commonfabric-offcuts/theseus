@@ -276,9 +276,10 @@ export class StackFeed {
       if (title?.contains(target) && !title.matches('.fold-line')) {
         const control = target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
         if (control && title.contains(control) && !control.matches('.stack-name')) return null;
-        if (!gesture?.whole || !positionOf(gesture.found.stack)?.below) return this.prepareDossierSwipe(gesture);
+        if (!gesture?.whole) return null;
       }
-      if (this.starredDossierSwipe(gesture)) return this.prepareDossierSwipe(gesture);
+      if ((gesture?.whole && !positionOf(gesture.found.stack)?.below) || this.starredDossierSwipe(gesture))
+        return this.prepareDossierSwipe(gesture);
       const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option); };
       act.drag = this.starredDragAt(target);
       return act;
@@ -2032,9 +2033,11 @@ export class StackFeed {
     return Boolean(position && !position.below && !position.trashed &&
       !this.pending.get(position.root_id)?.some(mark => 'aside' in mark));
   }
-  keepDossier(stack, { keyboard } = {}) {
+  keepDossier(stack, { keyboard, phoneSwipe, desktopSwipe } = {}) {
     if (!this.canKeepDossier(stack)) return false;
-    return this.cardAct(stack.id, () => this.setAside(stack, true, { keep: true, keyboard }));
+    return this.cardAct(stack.id, () => this.setAside(stack, true, {
+      keep: true, keyboard, phoneSwipe, desktopSwipe, noticeWhenKept: Boolean(phoneSwipe),
+    }));
   }
   // A hidden structural question still belongs to its surviving dossier.
   // Resolve it from the existing projection, without another record or cache.
@@ -2381,7 +2384,7 @@ export class StackFeed {
     const keepFocus = undoRevision !== undefined && this.currentDossier && activeDossier && activeDossier !== root;
     const railRow = kept && phoneSwipe ? this.keptDossierRow?.(root) : null;
     const dock = kept && !position.below && restoreThrough === undefined &&
-      (!phoneSwipe || (!desktopSwipe && !railRow));
+      (!phoneSwipe || (!railRow && (keep || !desktopSwipe)));
     const landInRail = desktopSwipe && railRow && focus && this.keptSwipeArrival;
     const moveFocus = below && focus && !keepFocus && !landInRail && (kept || this.focusOpenHeading)
       ? this.focusAfterDossier(root, this.state.stacks, keyboard) : null;
@@ -2401,7 +2404,7 @@ export class StackFeed {
     // Capture the dossier at release, before the optimistic redraw moves it.
     const section = this.state.sections?.get(stack.id);
     const dockFlight = dock ? this.archiveShelf()?.departing(section, { dock: true }) : null;
-    const flight = below && !keep && (!kept || railRow) ? this.archiveShelf()?.departing(section) ?? null : null;
+    const flight = below && (!kept || railRow) ? this.archiveShelf()?.departing(section) ?? null : null;
     const swipeFlight = phoneSwipe?.release(dockFlight ?? flight);
     const finishSwipe = () => {
       this.swipeFlights?.get(root)?.();
@@ -2501,7 +2504,7 @@ export class StackFeed {
           if (below && (done ? matchesDone(latest, doneMark) || unconfirmed
                            : archived || noticeWhenKept && current && latest.below ||
                              unconfirmed && (!kept || noticeWhenKept))) {
-            dismiss = this.showDossierUndo(`${done ? 'Marked done' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
+            dismiss = this.showDossierUndo(`${done ? 'Marked done' : keep ? 'Closed' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
           } else if (!below) {
             this.dossierNotices?.get(root)?.();
           }
@@ -2527,9 +2530,11 @@ export class StackFeed {
       } else if (landInRail && activeDossier === root) this.focusOn(stack.id);
     };
     this.act('stack.aside', item, args, [], callbacks);
-    if (dock) {
+    if (dock || (keep && railRow)) {
+      // The swipe already has a flying copy. Suppress the separate fade
+      // for a dossier closed by a quiet placement update.
       closeUp(this.list, () => this.arrange(undefined, false));
-      if (this.shelf) queueMicrotask(() => {
+      if (dock && this.shelf) queueMicrotask(() => {
         // The containing card action restores the feed's anchor before
         // choosing a visible target, especially the non-sticky phone button.
         const closed = () => !this.gone && this.list.isConnected && !this.list.hidden &&
@@ -2594,20 +2599,31 @@ export class StackFeed {
     const { stack, section } = gesture.found, position = positionOf(stack);
     const root = position?.root_id;
     if (!root || position.below) return null;
+    const dock = this.canKeepDossier(stack);
     const source = gesture.whole ? null : gesture.item;
-    const kept = this.keepArchivedStarred && this.state.starred.has(root);
+    const starred = this.keepArchivedStarred && this.state.starred.has(root);
     const current = () => {
       if (this.gone || writing(this.doc.activeElement) || !section.isConnected || this.state.sections.get(stack.id) !== section) return false;
       const drawn = this.state.stacks.find(each => each.id === stack.id);
       const latest = drawn && positionOf(drawn);
-      return latest?.root_id === root && !latest.below && latest.aside_revision === position.aside_revision &&
-        (!source || this.actsOf(source.id).starred) &&
-        (this.keepArchivedStarred && this.state.starred.has(root)) === kept;
+      return latest?.root_id === root && !latest.below && !this.singleDossierWorkflow?.view.enabled &&
+        latest.aside_revision === position.aside_revision && latest.trash_revision === position.trash_revision &&
+        (!source || this.actsOf(source.id).starred &&
+          (drawn.head.id === source.id || drawn.replies.some(reply => reply.id === source.id))) &&
+        (this.keepArchivedStarred && this.state.starred.has(root)) === starred;
     };
-    const drag = feedDossierSwipe(section, kept, current);
+    const drag = feedDossierSwipe(section, starred, current, { dock, trash: !stack.archivedProjection });
     const act = () => {
-      if (current()) this.setAside(stack, true, { phoneSwipe: drag, desktopSwipe });
-      else drag.end();
+      if (!current()) return drag.clear();
+      if (position.trashed || this.pending.get(root)?.some(mark => 'aside' in mark || 'trashed' in mark) ||
+          (drag.action === 'Dock' && !dock)) return drag.end();
+      if (drag.action === 'Trash') {
+        drag.clear();
+        return this.trashStack(stack);
+      }
+      const options = { phoneSwipe: drag, desktopSwipe };
+      if (drag.action === 'Archive') return this.setAside(stack, true, options);
+      return this.keepDossier(stack, options);
     };
     return Object.assign(act, { drag, horizontal: true });
   }
@@ -2632,7 +2648,7 @@ export class StackFeed {
   swipeAct(target, folds, through = false) {
     const gesture = this.gestureTarget(target);
     if (!gesture) return this.refuseFold('Nothing to fold here');
-    if (gesture.whole && folds) return this.setAside(gesture.found.stack, true, { keyboard: false });
+    if (gesture.whole && folds) return this.keepDossier(gesture.found.stack, { keyboard: false });
     if (gesture.whole && !folds && positionOf(gesture.found.stack)?.below) return this.setAside(gesture.found.stack, false);
     if (!gesture.item) return this.refuseFold('Nothing to fold here');
     if (!folds && this.state.recordRows.has(gesture.item.id)) {
@@ -2816,18 +2832,18 @@ export class StackFeed {
       const gesture = this.gestureTarget(target);
       const aboveMore = (gesture?.whole && positionOf(gesture.found.stack)?.below === false) ||
         this.starredDossierSwipe(gesture);
-      const archive = aboveMore ? this.prepareDossierSwipe(gesture, true) : null;
-      if (aboveMore && !archive) return null;
+      const dossier = aboveMore ? this.prepareDossierSwipe(gesture, true) : null;
+      if (!dossier && (aboveMore || event.metaKey)) return null;
       const act = (across, option) => {
         if (this.gone) return;
         const folds = swipeFolds(across);
-        if (folds && archive) archive();
+        if (folds && dossier) dossier();
         else this.swipeAct(target, folds, option);
       };
-      if (!archive) act.drag = this.starredDragAt(target);
-      else if (!this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches) act.drag = archive.drag;
+      act.allowMeta = Boolean(dossier);
+      act.drag = dossier ? dossier.drag : this.starredDragAt(target);
       return act;
-    });
+    }, undefined, { allowMeta: true });
   }
   // Stack keys on a message or its chevron, never in writing. Left takes the
   // visible outline first; Right opens the stack before it crosses panes.

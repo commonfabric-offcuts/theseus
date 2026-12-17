@@ -34,7 +34,7 @@ try {
     const swipe = await help(/^Swipe a dossier$/).innerText();
     assert.match(swipe, /two fingers on a dossier’s feed title.*80 pixels across/);
     assert.match(swipe, /On a phone, swipe the title at least 80 pixels to the right and lift/);
-    assert.match(swipe, /A starred dossier closes into the Dock\. Other dossiers archive/);
+    assert.match(swipe, /The dossier closes into the Dock\. Hold ⌘ while swiping to archive it or ⇧⌘ to move it to Trash/);
     assert.match(swipe, /Swiping right on a closed Dock row flashes that row/);
     await guide.getByText('Dossier shortcuts', { exact: true }).evaluate(el => el.scrollIntoView({ block: 'start' }));
     await page.screenshot({ path: join(out, engine + '-' + width + '-' + colorScheme + '.png') });
