@@ -1358,7 +1358,7 @@ export class StackFeed {
 
   // Dock roots need not have a card on this page. Resolve just the two
   // named roots, then fence the join and its inverse on their exact receipts.
-  async joinFromRail(rows, current) {
+  async prepareRailJoin(rows, current, titlesMatch) {
     const topic_id = this.archiveTopic, message_ids = rows.map(row => row.root_id);
     const [id, into] = message_ids;
     const { authority_id, authority_epoch } = this.authority();
@@ -1371,6 +1371,55 @@ export class StackFeed {
     };
     if (!available() || !topic_id || !id || !into || id === into) throw Error('These dossiers are unavailable to join');
 
+    // Capture the source fence before enabling the question. A join and
+    // split can leave both displayed rows and their positions unchanged.
+    const changed = () => {
+      if (!this.gone && current()) this.reread();
+      throw Error('The Dock changed. Open Join again.');
+    };
+    // Own these reads. An older in-flight view may predate the question.
+    const inspect = async () => {
+      if (!available()) changed();
+      const answer = checkedView(await this.readNamed('stack_positions', { topic_id, message_ids }, { whileBusy: available }), this.instanceId);
+      const positions = new Map(answer.items?.map(row => [row.message_id, row.stack_position]));
+      if (!available() || answer.topic_id !== topic_id || positions.size !== 2 || rows.some(row => {
+        const position = positions.get(row.root_id), place = row.placement;
+        return position?.root_id !== row.root_id || position.trashed || Boolean(position.below) !== Boolean(row.kept) ||
+          position.name?.text && position.name.text !== row.title ||
+          !Number.isSafeInteger(position.join_revision) || position.join_revision < 0 ||
+          !Number.isSafeInteger(position.name_revision) || position.name_revision < 0 ||
+          place && (position.aside_revision !== place.aside_revision || position.order_key !== place.order_key ||
+            place.place_revision !== undefined && position.place_revision !== place.place_revision);
+      })) changed();
+      return { revision: positions.get(id).join_revision,
+        names: rows.map(row => positions.get(row.root_id).name_revision),
+        unnamed: rows.filter(row => !positions.get(row.root_id).name?.text) };
+    };
+    const { revision, names, unnamed } = await inspect();
+    const checkFallbacks = async () => {
+      if (unnamed.length && (!await titlesMatch(unnamed) || !available())) changed();
+    };
+    await checkFallbacks();
+    const verify = async () => {
+      if (!available()) changed();
+      // A visible root can already belong to a dossier outside this reader's
+      // view. Only a prior split is safe to replace and then undo with null.
+      if (revision > 0) {
+        const named = checkedView(await this.readNamed('topic_messages', { topic_id, message_ids: [id] }, { whileBusy: available }), this.instanceId);
+        const item = named.items?.[0];
+        if (named.items?.length !== 1 || item?.id !== id || item.topic_id !== topic_id || item.withheld ||
+            item.acts?.join_revision !== revision || item.acts.joined !== null) changed();
+      }
+      // Read the pair last, including after the extra check for a split.
+      await checkFallbacks();
+      const fresh = await inspect();
+      if (fresh.revision !== revision || names.some((value, i) => value !== fresh.names[i]) ||
+          fresh.unnamed.length !== unnamed.length || fresh.unnamed.some((row, i) => row !== unnamed[i])) changed();
+    };
+    return () => this.joinFromRail({ id, into, topic_id, revision, verify });
+  }
+
+  async joinFromRail({ id, into, topic_id, revision, verify }) {
     // Reserve the shortcut now. A slow read or receipt must not let ⌘Z
     // reverse the previous action or jump ahead of a later one.
     const source = join_revision => ({ id, topic_id, acts: { join_revision } });
@@ -1382,29 +1431,14 @@ export class StackFeed {
       return false;
     }, { kind: 'dock-move', ready: () => Boolean(inverse) });
     try {
-      const answer = checkedView(await this.readNamed('stack_positions', { topic_id, message_ids }), this.instanceId);
-      const positions = new Map(answer.items?.map(row => [row.message_id, row.stack_position]));
-      if (!available() || answer.topic_id !== topic_id || positions.size !== 2 || rows.some(row => {
-        const position = positions.get(row.root_id), place = row.placement;
-        return position?.root_id !== row.root_id || position.trashed || Boolean(position.below) !== Boolean(row.kept) ||
-          position.name?.text && position.name.text !== row.title ||
-          !Number.isSafeInteger(position.join_revision) || position.join_revision < 0 ||
-          place && (position.aside_revision !== place.aside_revision || position.order_key !== place.order_key ||
-            place.place_revision !== undefined && position.place_revision !== place.place_revision);
-      })) {
-        if (!this.gone) this.reread();
-        throw Error('The Dock changed. Open Join again.');
-      }
-      const revision = positions.get(id).join_revision;
-      // A visible root can already belong to a dossier outside this reader's
-      // view. Only a prior split is safe to replace and then undo with null.
-      if (revision > 0) {
-        const named = checkedView(await this.readNamed('topic_messages', { topic_id, message_ids: [id] }), this.instanceId);
-        const item = named.items?.[0];
-        if (!available() || named.items?.length !== 1 || item?.id !== id || item.topic_id !== topic_id || item.withheld ||
-            item.acts?.join_revision !== revision || item.acts.joined !== null)
-          throw Error('The Dock changed. Open Join again.');
-      }
+      // Do not queue a verified pair behind a slow act. If another act
+      // started during the read, check again once that one has settled.
+      let previous;
+      do {
+        previous = this.chain;
+        await previous;
+        await verify();
+      } while (previous !== this.chain);
       const receipt = await this.confirmedAct('stack.join', source(revision), { into });
       if (this.gone || !receipt.changed) return;
       inverse = source(receipt.join_revision);

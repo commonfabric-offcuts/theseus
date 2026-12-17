@@ -510,8 +510,10 @@ the second. On a touch screen, drag from the folder icon. The rest of the
 row scrolls as usual, and a horizontal swipe still works. ⇧⌘↑ and ⇧⌘↓
 choose the dossier immediately above or below in the displayed Dock.
 The grouped Notices row cannot join. The confirmation names both dossiers
-and starts on Cancel. Only confirming joins them for everyone here. ⌘Z
-undoes the join.
+and starts on Cancel. Join becomes available once the Dock has checked
+both titles and the first dossier’s join revision. If a title changes or
+someone joins and splits that dossier while you decide, open Join again.
+Only confirming joins them for everyone here. ⌘Z undoes the join.
 
 ## Moving in place
 

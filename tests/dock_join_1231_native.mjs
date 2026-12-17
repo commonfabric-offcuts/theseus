@@ -73,7 +73,7 @@ try {
         return Promise.all([read(rows.nth(a)), read(rows.nth(b))]);
       };
       const question = async ([from, into]) => {
-        await confirm.waitFor();
+        await page.locator('[data-menu-key=confirm-join]:not([aria-disabled=true])').waitFor();
         assert.ok((await confirm.textContent()).includes('Join “' + from.title + '” into “' + into.title + '”'));
         assert.match(await confirm.textContent(), /For everyone here/);
         assert.equal(await page.evaluate(() => document.activeElement.dataset.menuKey), 'cancel');

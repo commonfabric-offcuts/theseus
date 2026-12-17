@@ -19,6 +19,7 @@ import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 
 const PAGE = 40;
+const rowCursors = new WeakMap();
 export const NOTICE_DOCK_ROOT = '@notices';
 const ROW = 'button[data-open-dossier]';
 const DOCK_STOP = `${ROW}, button[data-open-notices]`;
@@ -77,10 +78,10 @@ function dossierPage(tag = null) {
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
-    mayMove, planMove, writeMove, writeJoin,
+    mayMove, planMove, writeMove, prepareJoin,
     focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, openNotices,
     doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, writeJoin, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, prepareJoin, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
     this.openNotices = openNotices;
     this.openLink = openLink;
@@ -861,7 +862,10 @@ export class OpenDossiers {
           page.dirty = true;
           return;
         }
-        for (const row of answer.items) items.set(row.root_id, row);
+        for (const row of answer.items) {
+          rowCursors.set(row, cursor);
+          items.set(row.root_id, row);
+        }
         if (Number.isSafeInteger(answer.notice_count)) {
           noticeCount = answer.notice_count;
           noticeUnread = answer.notice_unread;
@@ -1023,7 +1027,21 @@ export class OpenDossiers {
     return rows[rows.indexOf(row) + (way === 'up' ? -1 : 1)];
   }
 
-  proposeJoin(row, target, way) {
+  // Only Core projects the Dock's exact fallback (first prose line, file or
+  // picture). Recheck just the pages containing unnamed roots, even by tag.
+  async checkJoinTitles(page, rows, current) {
+    const cursors = new Set(rows.map(row => rowCursors.get(page.items.get(row.root_id))));
+    const titles = new Map();
+    for (const cursor of cursors) {
+      if (!current()) return false;
+      const answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current, page.tag, { whileBusy: current });
+      if (!current()) return false;
+      for (const item of answer.items) titles.set(item.root_id, attachmentTitle(item) || item.title);
+    }
+    return rows.every(row => row.title === titles.get(row.root_id));
+  }
+
+  async proposeJoin(row, target, way) {
     if (!target) {
       this.moveNotice(row, way === 'up' ? 'No dossier above to join' : 'No dossier below to join');
       return;
@@ -1031,7 +1049,7 @@ export class OpenDossiers {
     const page = this.pageFor(row), epoch = this.epoch, popupEpoch = this.popupEpoch;
     const current = () => {
       if (epoch !== this.epoch || popupEpoch !== this.popupEpoch || !this.readCurrent() || !this.mayMove?.() ||
-          !this.writeJoin || this.moving || this.doc.getSelection()?.isCollapsed === false ||
+          !this.prepareJoin || this.moving || this.doc.getSelection()?.isCollapsed === false ||
           !row.getClientRects().length || !target.getClientRects().length ||
           this.pageFor(row) !== page || this.pageFor(target) !== page || way && this.joinNeighbor(row, way) !== target)
         return null;
@@ -1047,19 +1065,33 @@ export class OpenDossiers {
     if (this.joinNotice) this.dismissUndo(this.joinNotice);
     this.menuRequest = null;
     const view = this.popup.contains(row) ? this.popList : this.rail.list;
-    this.activeMenu = openDossierJoin({ anchor: row, choice, current, doc: this.doc,
+    let join;
+    const unchanged = () => Boolean(join || menu.root.isConnected) && current()?.token === choice.token;
+    const menu = this.activeMenu = openDossierJoin({ anchor: row, choice, current, doc: this.doc, awaiting: true,
       onClose: () => { view.joinOpen = false; view.applyOrder(); },
       canRestore: () => Boolean(row.getClientRects().length),
-      say: words => this.moveNotice(row, words),
-      commit: now => this.saveJoin(row, target, now, () => current()?.token === choice.token).finally(view.applyOrder) });
-    view.joinOpen = Boolean(this.activeMenu);
-    this.activeMenu?.root.classList.add('dock-join-menu');
+      say: words => { this.moveNotice(row, words); this.invalidate(); },
+      commit: () => this.saveJoin(row, target, choice, join).finally(view.applyOrder) });
+    view.joinOpen = Boolean(menu);
+    if (!menu) return;
+    menu.root.classList.add('dock-join-menu');
+    try {
+      join = await this.prepareJoin(choice.rows, unchanged, rows => this.checkJoinTitles(page, rows, unchanged));
+      if (!menu.root.isConnected) return;
+      if (!unchanged()) throw Error('The Dock changed. Open Join again.');
+      menu.enableJoin();
+    } catch (error) {
+      if (!menu.root.isConnected) return;
+      menu.close(true);
+      this.moveNotice(row, error.message, 'trouble');
+      this.invalidate();
+    }
   }
 
-  async saveJoin(row, target, choice, current) {
+  async saveJoin(row, target, choice, join) {
     this.joining = row;
     try {
-      const undo = await this.writeJoin(choice.rows, current);
+      const undo = await join();
       if (!undo || !this.readCurrent()) return;
       if (this.doc.activeElement === row && target.isConnected) target.focus({ preventScroll: true });
       this.invalidate();
@@ -1067,6 +1099,7 @@ export class OpenDossiers {
       undo.dismissNotice = () => this.dismissUndo(notice);
     } catch (error) {
       this.moveNotice(row, error.receipt?.error?.message ?? error.message, 'trouble');
+      if (this.readCurrent()) this.invalidate();
     } finally {
       this.joining = null;
     }
@@ -1337,7 +1370,7 @@ export class OpenDossiers {
     if (event.button !== 0 || !projection || !this.readCurrent() || this.editorsOwnInput(event.target)) return;
     const surface = this.popup.contains(row) ? this.popup : this.rail?.part.details;
     const tear = Boolean(!touch && surface && this.canTear());
-    const join = this.writeJoin && this.mayMove?.() && !event.shiftKey && !event.ctrlKey &&
+    const join = this.prepareJoin && this.mayMove?.() && !event.shiftKey && !event.ctrlKey &&
       row.getAttribute('aria-selected') !== 'true';
     if (!tear && !join && (touch || !projection.kept)) return;
     const bounds = row.getBoundingClientRect();

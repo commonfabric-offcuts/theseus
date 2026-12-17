@@ -12,7 +12,8 @@ function dockFixture(t) {
     placement: { order_key: 10 + n, aside_revision: 4, place_revision: 5 },
   }));
   const answer = { instance_id: feed.instanceId, topic_id: 'topic', items: rows.map(row => ({
-    message_id: row.root_id, stack_position: { root_id: row.root_id, below: row.kept, ...row.placement, join_revision: 7 },
+    message_id: row.root_id, stack_position: { root_id: row.root_id, below: row.kept, ...row.placement,
+      name: { text: row.title }, name_revision: 1, join_revision: 7 },
   })).reverse() };
   feed.archiveTopic = answer.topic_id;
   f.source = { id: 'old', topic_id: 'topic', acts: { join_revision: 7, joined: null } };
@@ -35,7 +36,8 @@ function dockFixture(t) {
 test('1231 joins two named roots absent from the Feed and undoes with the receipt revision', async t => {
   const { feed, calls, rows } = dockFixture(t);
   assert.ok(rows.every(row => !feed.messages().has(row.root_id)));
-  const undo = await feed.joinFromRail(rows, () => true);
+  const join = await feed.prepareRailJoin(rows, () => true);
+  const undo = await join();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].kind, 'stack.join');
   assert.equal(calls[0].target.message_id, 'old');
@@ -73,7 +75,8 @@ test('1231 a stale or ambiguous Dock pair cannot write a join', async t => {
     f => { f.closed = true; },
   ]) {
     const f = dockFixture(t);
-    const joining = f.feed.joinFromRail(f.rows, () => !f.closed);
+    const join = await f.feed.prepareRailJoin(f.rows, () => !f.closed);
+    const joining = join();
     change(f);
     await assert.rejects(joining, /Dock changed/, String(change));
     assert.deepEqual(f.calls, []);
@@ -109,7 +112,8 @@ test('1231 a delayed join holds its undo place from confirmation, including whil
   const release = Promise.withResolvers(), sent = Promise.withResolvers();
   const send = feed.commandOf;
   feed.commandOf = async request => { sent.resolve(); await release.promise; return send(request); };
-  const joining = feed.joinFromRail(rows, () => true);
+  const join = await feed.prepareRailJoin(rows, () => true);
+  const joining = join();
   assert.equal(feed.undoBatch('dock-move'), false);
   await sent.promise;
   assert.equal(feed.undoRailDossier(), false);
@@ -126,11 +130,11 @@ test('1231 a delayed join holds its undo place from confirmation, including whil
 });
 
 test('1231 a refused move cannot reorder the pair under a pending Join', async () => {
-  const row = {}, list = { contains: el => el === row }, notices = [];
+  const row = { isConnected: true }, list = { contains: el => el === row }, notices = [];
   const view = { list, orderDeferred: true, joinOpen: true };
   const dock = Object.assign(Object.create(OpenDossiers.prototype), {
-    doc: { activeElement: null }, popup: { contains: () => true }, popList: view,
-    moveChoice: () => ({ reason: 'A join is still saving' }),
+    doc: { activeElement: null, getSelection: () => null }, popup: { contains: () => true }, popList: view,
+    readCurrent: () => true, mayMove: () => true,
     moveNotice: (_, notice) => notices.push(notice),
     holdScroll: () => assert.fail('should not move held rows'),
   });
@@ -142,4 +146,158 @@ test('1231 a refused move cannot reorder the pair under a pending Join', async (
   assert.ok(dock.holdsRowOrder(view));
   dock.joining = null;
   assert.equal(dock.holdsRowOrder(view), false);
+});
+
+// Leave the Dock visibly unchanged while a second reader changes Core.
+function questionFixture(t) {
+  const f = dockFixture(t), { doc, rows, feed, answer, source } = f;
+  const page = { items: new Map(rows.map(row => [row.root_id, row])) };
+  const controls = rows.map(row => {
+    const button = doc.createElement('button');
+    button.dataset.openDossier = row.root_id;
+    doc.body.append(button);
+    return button;
+  });
+  doc.getSelection = () => null;
+  let refreshes = 0;
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, readCurrent: () => true, mayMove: () => true, pageFor: () => page,
+    popup: { contains: () => true }, popList: { applyOrder() {} },
+    placements: new Map(), archiveFolds: new Map(), moveNotice: (_, words) => f.notices.push(words),
+    invalidate: () => refreshes++, showUndo: () => ({}), dismissUndo() {},
+    prepareJoin: (...args) => feed.prepareRailJoin(...args),
+    read: async () => ({ items: f.fresh }),
+  });
+  const initial = answer.items[1].stack_position;
+  source.acts.join_revision = initial.join_revision = 0;
+  f.fresh = rows.map(row => ({ ...row }));
+  t.after(() => dock.activeMenu?.close(false));
+  return { ...f, dock, initial, refreshes: () => refreshes,
+    open: () => dock.proposeJoin(...controls),
+    confirm: () => f.click(dock.activeMenu.root.querySelectorAll('button')[1]) };
+}
+
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
+for (const side of [0, 1]) test('1231 clearing the ' + (side ? 'destination' : 'source') + ' short name requires a fresh Join', async t => {
+  const f = questionFixture(t);
+  f.open();
+  await settled();
+  const position = f.answer.items[1 - side].stack_position;
+  position.name = null;
+  position.name_revision++;
+  f.fresh[side].title = 'A different opening line';
+  f.confirm();
+  await settled();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.feed.undos.length, 0);
+  assert.ok(f.refreshes());
+  assert.match(f.notices.at(-1), /Open Join again/);
+});
+
+test('1231 a join and split behind an unchanged Dock invalidates the old question, then a fresh Join works', async t => {
+  const f = questionFixture(t);
+  f.open();
+  await settled();
+  f.initial.join_revision = f.source.acts.join_revision = 2;
+  f.confirm();
+  await settled();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.feed.undos.length, 0);
+  assert.ok(f.refreshes());
+  f.open();
+  await settled();
+  f.confirm();
+  await settled();
+  assert.deepEqual(f.calls.map(call => call.expected.join_revision), [2]);
+});
+
+test('1231 unchanged unnamed dossiers can join, but an edited opening line cannot take the old confirmation', async t => {
+  const f = questionFixture(t);
+  for (const { stack_position } of f.answer.items) stack_position.name = null;
+  f.open();
+  await settled();
+  f.fresh[1].title = 'New first line';
+  f.confirm();
+  await settled();
+  assert.deepEqual(f.calls, []);
+  f.rows[1].title = f.fresh[1].title;
+  f.open();
+  await settled();
+  f.confirm();
+  await settled();
+  assert.deepEqual(f.calls.map(call => call.expected.join_revision), [0]);
+});
+
+test('1231 confirmation stays unavailable until checked and Cancel wins over a late read', async t => {
+  const f = questionFixture(t);
+  const release = Promise.withResolvers(), read = f.feed.readNamed;
+  f.feed.readNamed = async (...args) => { await release.promise; return read(...args); };
+  f.open();
+  const [cancel, join] = f.dock.activeMenu.root.querySelectorAll('button');
+  assert.equal(f.doc.activeElement, cancel);
+  f.confirm();
+  assert.ok(cancel.isConnected);
+  f.click(cancel);
+  release.resolve();
+  await settled();
+  f.click(join);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.refreshes(), 0);
+  assert.equal(f.dock.popList.joinOpen, false);
+});
+
+test('1231 an older queued act cannot delay sending past the final Join check', async t => {
+  const f = questionFixture(t), gate = Promise.withResolvers();
+  await f.open();
+  f.feed.chain = gate.promise;
+  f.confirm();
+  await settled();
+  const target = f.answer.items[0].stack_position;
+  target.name = { text: 'Changed while waiting' };
+  target.name_revision++;
+  gate.resolve();
+  await settled();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.feed.undos.length, 0);
+  assert.ok(f.refreshes());
+});
+
+test('1231 a pointer press begun before the revision arrives cannot activate Join on release', async t => {
+  const f = questionFixture(t);
+  const ready = f.open(), menu = f.dock.activeMenu.root;
+  const join = menu.querySelectorAll('button')[1];
+  assert.equal(join.getAttribute('aria-disabled'), 'true');
+  menu.listeners.pointerdown({ target: join });
+  await ready;
+  assert.equal(join.getAttribute('aria-disabled'), null);
+  join.onclick({ detail: 1, stopPropagation() {} });
+  await settled();
+  assert.deepEqual(f.calls, []);
+  assert.ok(menu.isConnected);
+  menu.listeners.pointerdown({ target: join });
+  join.onclick({ detail: 1, stopPropagation() {} });
+  await settled();
+  assert.equal(f.calls.length, 1);
+});
+
+test('1231 after Undo, a name cleared during the split check is caught before writing', async t => {
+  const f = questionFixture(t);
+  f.initial.join_revision = f.source.acts.join_revision = 2;
+  await f.open();
+  const read = f.feed.readNamed;
+  f.feed.readNamed = async (name, ...args) => {
+    if (name === 'topic_messages') {
+      f.initial.name = null;
+      f.initial.name_revision++;
+      f.source.stack_position = f.initial;
+      f.fresh[0].title = 'Back to the first line';
+    }
+    return read(name, ...args);
+  };
+  f.confirm();
+  await settled();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.feed.undos.length, 0);
+  assert.ok(f.refreshes());
 });
