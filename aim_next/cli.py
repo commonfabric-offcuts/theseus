@@ -632,13 +632,6 @@ def _ask_wait_text(body):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
-_TIME_CONTINUATION = re.compile(
-    r"(?<=\b[AaPp]\.[Mm]\.)\s+(?:UTC|GMT|PT|PST|PDT|ET|EST|EDT|"
-    r"Pacific|Eastern|Central|Mountain|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"
-    r"January|February|March|April|May|June|July|August|September|October|November|December)\b"
-)
-
-
 def _authored_lines(body, *, keep_addresses=False):
     """Yield authored text, preserving paragraph boundaries around quotes and code."""
     fence = None
@@ -799,7 +792,7 @@ def _ends_with_alternatives(body):
     start = 0
     for boundary in re.finditer(r"[?!]\s+|(?<!\b[A-Za-z]\.[A-Za-z])\.\s+|\.\s+(?=[A-Z])", question):
         # Time zones and calendar words can continue a question after a.m. or p.m.
-        if not _TIME_CONTINUATION.match(question, boundary.start() + 1):
+        if not agent_tldr.TIME_CONTINUATION.match(question, boundary.start() + 1):
             start = boundary.end()
     question = question[start:]
     return re.search(r"\bor\b", question, re.IGNORECASE) is not None

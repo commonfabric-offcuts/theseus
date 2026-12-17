@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from .agent_tldr import has_sentence_break
+from .agent_tldr import headline_has_sentence_break
 from .contract import LIMITS, Refusal, _identifier, _json, _revision
 from .delivery import _now_ms
 from .message_edit import held_refusal, is_held
@@ -49,7 +49,7 @@ def _words(args):
         raise Refusal("INVALID_ARGUMENT", "A Pulse takes only a headline and moves")
     headline, moves = args.get("headline"), args.get("moves", [])
     _line(headline, "headline", LIMITS["pulse_headline_chars"])
-    if has_sentence_break(headline):
+    if headline_has_sentence_break(headline):
         raise Refusal("INVALID_ARGUMENT", "Use one sentence for the Pulse headline")
     if not isinstance(moves, list) or len(moves) > LIMITS["pulse_moves"]:
         raise Refusal("INVALID_ARGUMENT", "Give a list of up to three Pulse moves")

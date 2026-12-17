@@ -80,6 +80,27 @@ class TopicPulseCase(ReaderCase):
         self.committed(self.pulse("Dr. Smith shipped v1.2."))
         self.committed(self.pulse("a" * 140, revision=1))
 
+    def test_time_abbreviation_can_end_a_sentence(self):
+        for headline in ("The build ended at 5 p.m. Deployment resumed at 6 p.m.",
+                         "“Ready at 5 p.m.” Deployment resumed.",
+                         "It stopped at 8 A.M. Work resumed.", "Ready at 5 a.m. Next step"):
+            with self.subTest(headline=headline):
+                self.rejected(self.pulse(headline), "INVALID_ARGUMENT")
+        self.assertIsNone(self.read())
+        self.committed(self.pulse("The build ended at 5 p.m. and resumed at 6 p.m."))
+        self.committed(self.pulse("Dr. Smith shipped v1.2 at 8 a.m. Friday.", revision=1))
+        self.committed(self.pulse("Checks resumed at 5 p.m. UTC.", revision=2))
+
+    def test_closing_quotes_are_not_a_second_sentence(self):
+        for headline in ("“完成了！”继续。", "「完成了。」 次です。", "“Done!” Next step."):
+            with self.subTest(headline=headline):
+                self.rejected(self.pulse(headline), "INVALID_ARGUMENT")
+        self.assertIsNone(self.read())
+        for revision, headline in enumerate(("“完成了！”", "“Done!”", "「完成了。」", "（完成了？）", "“完成了？！”")):
+            with self.subTest(headline=headline):
+                self.committed(self.pulse(headline, revision=revision))
+                self.assertEqual(self.read()["headline"], headline)
+
     def test_only_enabled_agents_with_access_can_write_and_only_topic_readers_can_read(self):
         for actor in ("owner", "outsider"):
             self.rejected(self.pulse(actor=actor), "FORBIDDEN")
