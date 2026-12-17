@@ -1,9 +1,10 @@
 # A dossier below More (355)
 
-Swipe right on a dossier title to put the whole dossier below More messages
-for you. On a laptop, a two-finger trackpad swipe archives as it passes 80
-pixels across. On a phone, swipe the title at least 80 pixels to the right
-and lift. Rows in the Dock also swipe right to archive. A closed row
+Swipe right on a dossier title to close it into the Dock for you.
+On a laptop, swipe 80 pixels across with two fingers on the trackpad.
+Hold Command to archive or Shift and Command to move the dossier to Trash.
+On a phone, swipe the title at least 80 pixels to the right and lift.
+Use the menu for Archive or Trash. A closed Dock row
 flashes on a right swipe and returns to the feed and lands at its title on
 a left swipe of at least 80 pixels. An open row springs back after a left swipe.
 
@@ -22,7 +23,7 @@ Swiping a starred message closes its dossier. Swiping another message folds it f
 and Bring back. In a topic, the Reader's More menu describes the Archive
 action for a starred dossier as “Close · it stays in the Dock”. Command-Z
 reverses the act. More works even with no older page. On desktop with the
-Dock open, swiping a starred dossier in the feed makes its rail row current
+Dock open, swiping a dossier into the Dock from the feed makes its rail row current
 at release. Focus moves to that row when the flight lands, using only the
 rail's scroll. A newer press, key or focus change keeps its own focus while
 the swiped row remains current. Archive, moving to or out of Trash, and removing the star that kept a dossier on show use one-line

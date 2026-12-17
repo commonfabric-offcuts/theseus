@@ -85,19 +85,13 @@ try {
       await page.mouse.move(restingTab.x + 12, restingTab.y + restingTab.height / 2);
       await page.mouse.wheel(-68, 0);
 
-      if (reduced) {
-        await page.waitForFunction(() => window.lastWheel?.deltaY === 0);
-        assert.equal(await band.count(), 0);
-        assert.equal((await tab.boundingBox()).x, restingTab.x);
-      } else {
-        await band.waitFor();
-        assert.equal(await band.textContent(), 'Archive');
-        assert.equal(await band.getAttribute('data-ready'), null);
-        assert.equal((await tab.boundingBox()).x - restingTab.x, 68);
-        await page.screenshot({ path: join(evidence, appearance + '-partial.png'), timeout: 2000 });
-        await band.waitFor({ state: 'detached' });
-        assert.equal((await tab.boundingBox()).x, restingTab.x);
-      }
+      await band.waitFor();
+      assert.equal(await band.textContent(), 'Dock');
+      assert.equal(await band.getAttribute('data-ready'), null);
+      assert.equal((await tab.boundingBox()).x - restingTab.x, 68);
+      await page.screenshot({ path: join(evidence, appearance + '-partial.png'), timeout: 2000 });
+      await band.waitFor({ state: 'detached' });
+      assert.equal((await tab.boundingBox()).x, restingTab.x);
       assert.equal(archives.length, 0, 'a partial pull does not archive');
       await page.evaluate(() => {
         window.sawPullFlight = false;
@@ -115,7 +109,9 @@ try {
         const command = response.request().postDataJSON();
         return command?.kind === 'stack.aside' && command.target.message_id === root;
       }).then(response => response.json());
+      await page.keyboard.down('Meta');
       await page.mouse.wheel(-90, 0);
+      await page.keyboard.up('Meta');
       if (!reduced) {
         await page.locator('.shelf-ghost').waitFor();
         await page.screenshot({ path: join(evidence, appearance + '-flight.png'), timeout: 2000 });
@@ -123,6 +119,7 @@ try {
       const result = await archived;
       assert.equal(result.status, 'committed');
       assert.equal(archives.length, 1);
+      assert.equal(archives[0].args.keep, undefined);
       assert.equal(await page.evaluate(() => window.sawPullFlight), !reduced);
       await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
