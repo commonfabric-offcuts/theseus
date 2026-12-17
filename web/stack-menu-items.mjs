@@ -18,6 +18,11 @@ export function dossierReplyMenuItem(act) {
 export function stackMenuItems(s, act) {
   const choice = (key, label, glyph, args = [], extra = {}) => ({ key, label, glyph, ...extra, act: () => act(key, ...args) });
   const items = [choice('star', s.starred ? 'Unstar' : 'Star for me', s.starred ? 'starred' : 'star', [!s.starred])];
+  const split = () => choice('split', 'Split back out', 'split');
+  if (s.messageOnly) {
+    if (s.joined) items.push(split());
+    return { first: items, last: [] };
+  }
   if (s.cover) items.push({ ...s.cover, key: COVER_REQUEST_KEY });
   if (s.head) items.push(choice('rename', 'Rename', 'pencil'));
   if (s.keepDossier) items.push(choice('keep-dossier', 'Close', 'close', [], { keys: s.dockShortcuts ? '⌘→' : '', showLabel: s.phone }));
@@ -37,7 +42,7 @@ export function stackMenuItems(s, act) {
     const close = s.hasRecord ? 'Close dossier' : 'Show latest and unread replies';
     items.push(choice('level', s.open ? close : 'Show all messages', s.open ? 'latest' : 'all', [s.open ? 'folded' : 'open']));
   }
-  if (s.joined) items.push(choice('split', 'Split back out', 'split'));
+  if (s.joined) items.push(split());
   if (s.splitSources) items.push(choice('split-sources', 'Split back out…', 'split'));
   if (s.single) return { first: items, last: [] };
   const moves = [...(s.dockMoves ? [] : [
