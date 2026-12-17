@@ -199,6 +199,13 @@
   background:var(--count-bg);color:var(--count-ink)
 }
 @media(pointer:coarse),(max-width:760px){
+  .topic-rail-title~.topic-state[data-state=waiting]:not(.mine){
+    display:inline-grid;place-items:center;width:.95rem;height:.95rem;padding:0;border-radius:50%;
+    box-sizing:border-box;border:1.2px solid var(--muted);background:transparent;font-size:0;line-height:1
+  }
+  .topic-rail-title~.topic-state[data-state=waiting]:not(.mine)::before{
+    content:"\2026";font-size:.6rem;font-weight:800;color:var(--muted)
+  }
   .topic-rail-title~.topic-state.mine{z-index:1}
   .topic-rail-title~.topic-state.mine::after{content:"";position:absolute;inset:-10px -3px}
 }

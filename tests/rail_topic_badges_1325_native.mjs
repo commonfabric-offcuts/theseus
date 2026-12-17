@@ -89,7 +89,7 @@ try {
           return { id: link.dataset.topicId, x: Math.max(stateBox?.right ?? 0, unreadBox?.right ?? 0),
             edge: box.right, inset: box.right - parseFloat(getComputedStyle(link).borderRightWidth) -
               .35 * parseFloat(getComputedStyle(document.documentElement).fontSize),
-            state: state?.textContent, unread: unread?.textContent, question: question?.content,
+            state: state?.textContent, stateIcon: state && getComputedStyle(state, '::before').content, unread: unread?.textContent, question: question?.content,
             countRight: question && count.getBoundingClientRect().right,
             questionLeft: question && stateBox.right - parseFloat(question.width), stateRight: stateBox?.right,
             unreadLeft: unreadBox?.left };
@@ -107,7 +107,7 @@ try {
         assert.equal(mixed.state, '1');
         assert.ok(mixed.unread);
         assert.equal(agentWait.unread, undefined);
-        assert.ok(agentWait.state !== undefined);
+        assert.equal(agentWait.stateIcon, '"…"');
         for (const badge of result.rows) {
           assert.ok(Math.abs(badge.x - badge.inset) <= 0.5, JSON.stringify(badge));
           assert.ok(Math.abs(badge.x - unread.x) <= 0.5, JSON.stringify(badge));
