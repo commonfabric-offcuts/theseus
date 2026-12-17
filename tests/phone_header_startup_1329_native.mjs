@@ -129,7 +129,7 @@ async function check(width, look) {
   const initial = await record('conversation');
   assert.ok(initial.some(r => r.phase === 'html'), 'before app starts');
   assert.ok(initial.some(r => r.phase === 'starting' && r.count >= 2), 'before the header mounts');
-  const started = await page.evaluate(() => performance.timeOrigin);
+  await page.evaluate(() => { window.initialHeaderDocument = document; });
   await open();
   const disclosure = page.locator('#outline .ol-outcome[data-workspace-id="w1"] .ol-disclosure');
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.tap();
@@ -141,7 +141,7 @@ async function check(width, look) {
     await shot('moving');
   } finally { releaseNext(); }
   await phone();
-  assert.equal(await page.evaluate(() => performance.timeOrigin), started);
+  assert.ok(await page.evaluate(() => window.initialHeaderDocument === document), 'moved in the original document');
   await shot('topic');
   const moved = await record('topic');
   assert.ok(moved.some(r => r.url.startsWith('?topic=t1') && r.phase === 'starting' && r.count >= 2));
