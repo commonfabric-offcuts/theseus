@@ -36,6 +36,7 @@ export function sidebarInvalidation(windows, context) {
     if (scope.kind === 'actor') {
       if (['workspace', 'participation'].includes(kind)) return all();
       if (kind === 'outcome_order') dirty.add('outcomes');
+      else if (kind === 'unfollowed_outcomes') dirty.add('following');
       else if (kind === 'outcome_color') dirty.add('counts');
       else if (kind === 'topic_order') { dirty.add('topics'); dirty.topicWorkspaces?.add(id); }
       else if (['acts', 'dossier_move'].includes(kind)) { dirty.add('stars'); dirty.add('counts'); dirty.starTopics?.add(id); }

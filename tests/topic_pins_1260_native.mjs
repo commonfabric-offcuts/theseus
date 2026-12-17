@@ -114,7 +114,7 @@ try {
         await card.and(page.locator('.lit')).waitFor();
       } else await menuButton.locator('..').hover();
       await press(menuButton);
-      const menu = page.getByRole('menu', { name: 'This message' });
+      const menu = page.getByRole('menu', { name: 'This dossier', exact: true });
       const whole = menu.getByRole('menuitem', { name: 'Whole dossier', exact: true });
       await whole.waitFor();
       await page.screenshot({ path: out + '/' + label + '-menu.png' });

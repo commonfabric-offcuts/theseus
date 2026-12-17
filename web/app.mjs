@@ -33,7 +33,8 @@ import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 import { panes } from './panes.mjs';
-import { dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
+import { fileDossierKey } from './pane-keys.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
@@ -5096,9 +5097,6 @@ function feedOf() {
     },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     openCover: views?.dossierPaging ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
-    canOpenLoadedDossier: root => messageWindows?.canOpenLoadedDossier(root),
-    openLoadedDossier: (root, opener) => messageWindows?.openLoadedDossier(root, { opener }),
-    popUnframed: item => window.open(routeHref(topicTarget(item.topic_id, item.id)), '_blank', 'noopener,noreferrer'),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     floatingEntry: id => messageWindows?.entryOf(id) ?? null,
     heldReply: () => {
@@ -5168,8 +5166,7 @@ function feedOf() {
     redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
     replyToDossier: (item, anchor) => run(() => openDossierReply(item, anchor)),
     canReplyToDossier: () => !topic?.archived && !topicUnavailable && !outcomeReached,
-    // The dossier tools and right-click use the same menu as the first message.
-    menu: openFeedDossierMenu,
+    menu: openTopicDossierMenu,
     // A dossier's folder wears its first poster's colour, as their cards do: an agent's, in the reader's colours (item 477).
     colorOf: item => messageColor(item, bootstrap.actor, colorShown) });
   if (first && singleDossier?.enabled) stackFeed.singleDossierRoot = singleDossier.root;
@@ -5178,12 +5175,65 @@ function feedOf() {
 function exchangeDestination(summary) {
   return { ...topicTarget(summary.continues_topic ?? topic.id, summary.continues_in), land: 'dossier' };
 }
-function openFeedDossierMenu(item, anchor, first = [], at = null) {
-  const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
+function openTopicDossierMenu(item, anchor, first = [], at = null) {
+  const stack = stackFeed?.stackFor(item.id);
+  if (!stack || stack.dossier !== item.id) return;
+  const putAway = singleDossier?.enabled && singleDossier.root === stack.dossier;
+  const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover') ??
+    messageWindows?.findCover(item.id);
+  const items = sharedMessageMenuItems(item, { anchor, dossier: true });
+  const coverRecord = !topicUnavailable && !outcomeReached && !topic?.archived &&
+    stackCover(stack, { alone: true, provenance: true });
+  const refresh = coverRecord && coverUpdateMenuItem(document, coverRecord);
   const copy = menu?.copyChoice?.(item, { say: anchor, cover });
-  const items = messageMenuItems(item, null, anchor, copy ? [...first, copy] : first);
-  return openMessageMenu({ anchor, at, items, label: 'This message', sheet: true });
+  const target = new URL(routeHref({ ...topicTarget(item.topic_id, item.id), land: 'dossier' }), location.href);
+  const choices = items.flatMap(choice => {
+    if (choice.key === COVER_REQUEST_KEY) {
+      if (refresh) return [];
+      if (choice.state) {
+        return [{ ...choice, awaiting: choice.state().busy, act: async () => {
+          await choice.act();
+          const { error } = choice.state();
+          if (error) status(Error(error));
+        } }];
+      }
+    }
+    if (choice.key === 'keep-dossier') return [];
+    if (choice.key === 'aside') return [{ ...choice, keys: choice.glyph === 'archive' ? ARCHIVE_KEYS : '' }];
+    if (choice.key === 'File to wiki…') return [{ ...choice, glyph: 'knowledge', keys: FILE_TO_WIKI_KEYS }];
+    if (choice.key === 'Copy Link') return [{ ...choice, act: () => run(() => copyLinkOnPage(target.href)) }];
+    if (choice.label === 'Retract' || choice.label === 'Unsend')
+      return [{ ...choice, key: 'retract-opening', glyph: 'trash' }];
+    return [choice];
+  });
+  if (putAway || stackFeed?.canKeepDossier(stack)) {
+    choices.push({ key: 'keep-dossier', label: putAway ? 'Put away · stays in the Dock' : 'Close · stays in the Dock',
+      glyph: 'close', keys: '⌘→', act: () => putAway ? stackFeed.putDossierAway(stack.dossier) : stackFeed.keepDossier(stack) });
+  }
+  if (refresh) {
+    const { pending, busy } = refresh.state();
+    choices.push({ ...refresh, key: COVER_REQUEST_KEY, awaiting: pending || busy });
+  }
+  choices.push(...first.filter(choice => choice.key === 'move-up' || choice.key === 'move-down'));
+  if (copy) choices.push(copy);
+  if (!topicUnavailable && !outcomeReached && !topic?.archived && !choices.some(choice => choice.key === 'reply')) {
+    const latest = first.find(choice => choice.label === 'Reply');
+    if (latest) choices.push({ ...latest, key: 'reply' });
+  }
+  if (!item.withheld && !item.removal && !item.withdrawal) {
+    if (messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools')) {
+      const canFloat = cover || messageWindows.hasDossierWindow(item.id) || messageWindows.canOpenLoadedDossier(item.id);
+      choices.push({ key: 'floating-window', label: 'Floating window', glyph: 'openpage', disabled: !canFloat,
+        act: () => messageWindows.openDossierFromDock(item.id, undefined, anchor) });
+    }
+    choices.push(
+      { key: 'open-tab', label: 'Tab', glyph: 'openpage', act: () => window.open(target.href, '_blank', 'noopener,noreferrer') },
+      { key: 'open-window', label: 'Window', glyph: 'openpage', act: () => window.open(target.href, '_blank', 'popup,noopener,noreferrer') },
+    );
+  }
+  return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), label: 'This dossier', sheet: true, fit: true });
 }
+
 // The topic's feed and its Team, drawn or not, with any other
 // parts of the page named. The New message sheet rests in the feed, just above
 // More (item 465), and a dialog in a box that is not drawn shows nothing, up
@@ -7189,11 +7239,11 @@ async function openDossierReply(item, anchor, presentation = null) {
 }
 // Every message menu consumes this list. Only arrangement and clipped-card
 // expansion belong to the feed; the Reader adds its selection and layout.
-function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null } = {}) {
+function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null, dossier = false } = {}) {
   const inReader = Boolean(presentation), phone = Boolean(window.matchMedia?.('(max-width: 760px)').matches);
   const available = remote ? Boolean(item.stack_position) : !topicUnavailable, ended = remote ? false : outcomeReached;
   const rights = remote ? { ...editRights(), unavailable: !available, reached: false } : editRights();
-  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { phone, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
+  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { phone: phone && !dossier, single: dossier && singleDossier?.enabled, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
     rename: act => inReader ? run(() => leaveReaderForRename(presentation, act)) : act(),
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
   const move = [];
@@ -7465,16 +7515,24 @@ function tagRailDossier(root, row) {
   return Boolean(choice);
 }
 
-function tagSelectedDossier(event) {
+function dossierMenuShortcut(event) {
   if (retired || topicUnavailable || outcomeReached || authorityReviewPending() || !stackFeed ||
       bootstrap.actor_kind !== 'human') return;
-  const target = menu?.tagTarget(event);
+  const file = fileDossierKey(event);
+  const target = menu?.dossierControlTarget(event, file ? 'KeyK' : 'KeyT');
   if (!target) return;
   const messages = feedMessages(), selected = messages.get(target.id);
   const root = selected?.stack_position?.root_id;
   if (!root || selected.topic_id !== topic?.id || selected.stack_position.trashed) return;
   const dossier = messages.get(root);
   if (dossier?.withheld || dossier?.removal || dossier?.acts?.trashed) return;
+  if (file) {
+    const choice = !topic.archived && wikiFilingChoice(dossier, target.anchor, stackFeed.dossierName(root));
+    if (!choice) return;
+    event.preventDefault();
+    event.stopPropagation();
+    return choice.act();
+  }
   event.preventDefault();
   event.stopPropagation();
   tagDossierFrom(dossier ?? { id: root, topic_id: selected.topic_id, body: '' }, target);
@@ -7764,6 +7822,7 @@ function messageContextMenu(event) {
   event.preventDefault();
   const card = cardIn(entry), shown = !card.hidden, anchor = cover ?? (shown ? card : entry.querySelector('.fold-line') ?? entry);
   const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
+  if (header) return openTopicDossierMenu(item, anchor, [], at);
   const copy = menu?.copyChoice?.(item, { cover });
   openMessageMenu({ anchor, at, items: messageMenuItems(item, menu?.moreFor(entry) ?? null, anchor, copy ? [copy] : []), label: 'This message', sheet: true });
 }
@@ -9460,7 +9519,7 @@ async function menuOpenDossier(root, row, at, current, projection, moveItems) {
   }
   if (!views.messages.has(root)) await loadDossierMembers(root, null, null, current);
   const item = current() && views.messages.get(root);
-  if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, moveItems(), at);
+  if (item?.stack_position?.root_id === root) return openTopicDossierMenu(item, row, moveItems(), at);
 }
 function dossierPlace() {
   const topicId = topic.id, key = JSON.stringify(['theseus.topicPlace', bootstrap.instance_id, bootstrap.actor, topicId]);
@@ -10751,6 +10810,7 @@ async function initialize() {
           const section = dossierSection(singleDossier.root);
           return section?.hasAttribute('data-center-dossier') ? section : null;
         },
+        dossierRecord: root => views.messages.get(root),
         preload: (root, still = () => true) => {
           const view = singleDossier, access = listAccessEpoch;
           const current = () => canReadOpenDossiers() && view.enabled && access === listAccessEpoch && still();
@@ -11516,7 +11576,9 @@ async function initialize() {
     keepChoice: item => {
       if (topicUnavailable || item.topic_id !== topic?.id || holdCardReplyRestores) return null;
       const feed = stackFeed, stack = feed?.stackFor(item.id);
-      return feed?.canKeepDossier(stack) ? () => feed.keepDossier(stack) : null;
+      if (stack && singleDossier?.enabled && singleDossier.root === stack.dossier)
+        return { putAway: true, act: () => feed.putDossierAway(stack.dossier) };
+      return feed?.canKeepDossier(stack) ? { act: () => feed.keepDossier(stack) } : null;
     },
     canPopOut: item => messageWindows?.canPop(item),
     popOut: id => messageWindows?.popOut(id),
@@ -11605,7 +11667,7 @@ async function initialize() {
     const next = marks.marked(topic.id)[0];
     if (next) return openSource({ kind: 'message', id: next.messageId }, $('read-mark'), marks.capture(next.messageId));
   });
-  document.addEventListener('keydown', tagSelectedDossier);
+  document.addEventListener('keydown', dossierMenuShortcut);
   // Escape before the Reader shows cancels the open under way.
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !reader.dialog.open && !review.open && registry.cancelOpen()) event.preventDefault();
@@ -12108,6 +12170,7 @@ const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+    followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
@@ -12881,7 +12944,8 @@ async function initializeOutcomePage(route) {
     $('outcomes-status').hidden = true; $('retry-workspaces').hidden = true;
     // Where it stands, read with the page and again on every commit.
     const outcomeChoices = workspace => outcomeMenuItems(workspace, {
-      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedOutcome(workspace?.id), act: key => {
+      following: panes.outline?.following,
+      actor: bootstrap.actor, dimmed: panes.outline?.dimming?.dimmedOutcome(workspace?.id), act: (key, revision) => {
       if (key === 'rename') {
         if (shell.drawer?.isOpen()) shell.drawer.close();
         return outcomeTitle.edit();
@@ -12892,6 +12956,8 @@ async function initializeOutcomePage(route) {
         return panes.outline?.createFolder(workspace.id);
       }
       if (key === 'dim') return panes.outline?.dimming?.toggleOutcome(workspace.id);
+      if (key === 'follow') return run(() => panes.outline.setUnfollowed(workspace.id, false, revision));
+      if (key === 'unfollow' || key === 'stand-in') return run(() => panes.outline.chooseStandIn(workspace, key === 'stand-in'));
       if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
       if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
       if (key === 'onboarding') return onboarding.open();

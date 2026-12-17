@@ -1,6 +1,6 @@
 import { recordToggle as createRecordToggle } from './fold-motion.mjs';
 import { emojiGroups } from './emoji-reactions.mjs';
-import { CLOSE_IN_DOCK } from './stack-menu-items.mjs';
+import { CLOSE_IN_DOCK, PUT_AWAY } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
 import { compareReplies, compareReplyPositions, editPlacement, replyPosition } from './stack-order.mjs';
@@ -44,7 +44,7 @@ import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { glyph, showGlyph, tagMark } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
-import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
+import { firstCoverTarget, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
 
@@ -75,8 +75,6 @@ const foldedRows = new WeakMap();
 const earlierRows = new WeakMap();
 const foldHeaders = new WeakMap();
 const foldCueLayouts = new WeakMap();
-const coverTools = new WeakMap();
-const replyToolFields = new WeakMap();
 const replyMarkers = new WeakMap();
 
 // Retiring a passive window releases layout references as well as card DOM.
@@ -871,7 +869,7 @@ function makeTools(doc) {
     // off the cover in that gap would hide the selected tools before click.
     if (cover?.contains(doc.activeElement)) event.preventDefault();
   });
-  for (const name of ['reply', 'dossier-reply', 'menu', 'keep']) {
+  for (const name of ['reply', 'archive', 'menu', 'keep']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;
     tools.append(button);
   }
@@ -880,102 +878,55 @@ function makeTools(doc) {
   return tools;
 }
 
-// Names a title bar glyph: its accessible name.
 function nameTool(button, words) {
   if (button.getAttribute('aria-label') !== words) button.setAttribute('aria-label', words);
 }
 
-// The dossier's own More menu still toggles its position through the same act.
 export function toggleDossierArchive(state, stack) {
   return state.on?.aside?.(stack, !positionOf(stack)?.below);
 }
 
-function paintTools(tools, stack, shown, { state, doc, nameOf, prepareCenter }, sheet, unframed) {
-  const reply = tools.querySelector('[data-tool=reply]'), keep = tools.querySelector('[data-tool=keep]'),
-    menu = tools.querySelector('[data-tool=menu]'), dossierReply = tools.querySelector('[data-tool=dossier-reply]');
-  const target = firstCoverTarget(stack), key = JSON.stringify([target, target?.refresh?.recipient ? nameOf(target.refresh.recipient) : null]);
-  let kept = coverTools.get(tools);
-  if (!kept || kept.key !== key) {
-    const focused = kept?.node?.contains(doc.activeElement);
-    kept?.node?.remove();
-    const node = firstCoverControl(doc, stack, { nameOf, topicId: stack.head.topic_id });
-    if (node) { node.dataset.tool = 'cover'; node.classList.add('stack-cover-request'); tools.prepend(node); }
-    kept = { key, node }; coverTools.set(tools, kept);
-    if (focused) node?.querySelector('.cover-refresh-glyph')?.focus({ preventScroll: true });
-  }
-  // Dossier settings belong to the original. Without a usable Ask, Reply
-  // belongs to the latest loaded message, including in a gathered stack (907).
-  const original = stack.id === stack.dossier;
-  reply.disabled = false; menu.disabled = !original;
-  dossierReply.hidden = !original || !state.on?.replyToDossier || stack.head.withheld ||
-    Boolean(stack.head.removal || stack.head.withdrawal);
-  nameTool(dossierReply, 'Reply');
-  showGlyph(dossierReply, 'reply', doc);
-  dossierReply.onclick = () => state.on?.replyToDossier?.(stack, dossierReply);
+function paintTools(tools, stack, shown, { state, doc, prepareCenter }, sheet) {
+  const reply = tools.querySelector('[data-tool=reply]'), archive = tools.querySelector('[data-tool=archive]'),
+    menu = tools.querySelector('[data-tool=menu]'), keep = tools.querySelector('[data-tool=keep]');
+  const original = stack.id === stack.dossier, position = positionOf(stack);
+  const canReplyToOpening = original && !stack.head.withheld && !stack.head.removal && !stack.head.withdrawal;
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
-  const coverAsk = state.only ? null : sheet?.querySelector('.cover-ask-field');
-  const canAsk = () => coverAsk && !coverAsk.disabled && !coverAsk.hidden && !coverAsk.parentElement?.hidden;
-  const latestReply = { label: 'Reply to the latest message', glyph: 'reply', act: () => state.on?.reply?.(stack) };
-  const replyLabel = () => canAsk() ? 'Ask about this dossier' : latestReply.label;
-  const updateReplyLabel = () => {
-    const label = replyLabel();
-    if (reply.getAttribute('aria-label') !== label) state.on?.dismissMenu?.(menu);
-    nameTool(reply, label);
-  };
-  const replyAction = () => {
-    if (!coverAsk?.isConnected || !canAsk()) return latestReply.act();
-    if (sheet.closest('[data-window-cover]')) state.on?.openCover?.(sheet);
-    else if (tools.parentElement?.dataset.compact === 'true') {
-      setLevel(state, stack, 'open');
-      state.on?.arrange?.();
+  const latestReply = { label: 'Reply', glyph: 'reply', act: () => state.on?.reply?.(stack) };
+  reply.hidden = state.on?.canReplyToDossier === false;
+  nameTool(reply, latestReply.label);
+  showGlyph(reply, latestReply.glyph, doc);
+  reply.onclick = () => {
+    if (reply.hidden) return;
+    const coverAsk = !state.only && sheet?.querySelector('.cover-ask-field');
+    if (coverAsk && !coverAsk.disabled && !coverAsk.hidden && !coverAsk.parentElement?.hidden &&
+        !doc.defaultView?.matchMedia?.('(max-width: 760px)').matches) {
+      if (sheet.closest('[data-window-cover]')) state.on?.openCover?.(sheet);
+      else if (tools.parentElement?.dataset.compact === 'true') {
+        setLevel(state, stack, 'open');
+        state.on?.arrange?.();
+      }
+      coverAsk.focus();
+      return;
     }
-    coverAsk.focus();
+    if (canReplyToOpening && state.on?.replyToDossier && doc.defaultView?.matchMedia?.('(max-width: 760px)').matches)
+      return state.on.replyToDossier(stack, reply);
+    return latestReply.act();
   };
-  updateReplyLabel(); showGlyph(reply, latestReply.glyph, doc);
-  reply.onclick = replyAction;
-  // The draft can become ready or its recipient can change between paints.
-  const observed = replyToolFields.get(reply);
-  if (observed?.field !== coverAsk) {
-    observed?.observer.disconnect();
-    replyToolFields.delete(reply);
-    if (coverAsk && doc.defaultView?.MutationObserver) {
-      const observer = new doc.defaultView.MutationObserver(updateReplyLabel);
-      observer.observe(coverAsk, { attributeFilter: ['disabled', 'hidden'] });
-      observer.observe(coverAsk.parentElement, { attributeFilter: ['hidden'] });
-      replyToolFields.set(reply, { field: coverAsk, observer });
-    }
-  }
+  archive.hidden = !position || position.trashed || !state.on?.aside;
+  nameTool(archive, position?.below ? 'Bring back' : 'Archive');
+  showGlyph(archive, position?.below ? 'back' : 'archive', doc);
+  archive.onclick = () => toggleDossierArchive(state, stack);
   const putAway = stack.dossier === (prepareCenter ?? state.singleDossierRoot) && Boolean(state.on?.putDossierAway);
   keep.hidden = !putAway && !state.on?.canKeepDossier?.(stack);
   keep.toggleAttribute('data-center-put-away', putAway);
-  nameTool(keep, putAway ? 'Put this dossier away' : CLOSE_IN_DOCK);
+  nameTool(keep, putAway ? PUT_AWAY : CLOSE_IN_DOCK);
   showGlyph(keep, 'close', doc);
   keep.onclick = () => putAway ? state.on.putDossierAway(stack) : state.on?.keepDossier?.(stack);
+  menu.disabled = !original;
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
-  const pop = tools.querySelector(':scope > .message-pop-out');
-  const open = sheet && state.on?.openCover ? button => state.on.openCover(sheet, button)
-    : !sheet && original && state.on?.canOpenLoadedDossier?.(stack.dossier)
-      ? button => state.on.openLoadedDossier(stack.dossier, button) : null;
-  if (open && !state.only) {
-    const button = pop ?? element(doc, 'button', 'stack-tool message-pop-out', '⧉');
-    button.type = 'button';
-    nameTool(button, 'Pop out dossier');
-    button.onclick = () => open(button);
-    if (!pop) tools.insertBefore(button, menu);
-  } else pop?.remove();
-  // Keep the cover Ask and latest-message shortcut available when the
-  // desktop tool is hidden. The shared menu supplies Reply, Close and Archive.
-  menu.onclick = () => {
-    const folded = !reply.getClientRects().length;
-    const label = replyLabel();
-    const shortcuts = folded ? [{ label, glyph: canAsk() ? 'waits' : latestReply.glyph, act: replyAction }] : [];
-    if (unframed && state.on?.popUnframed && !stack.head.withheld && !stack.head.removal && !stack.head.withdrawal &&
-        !tools.querySelector(':scope > .message-pop-out')?.getClientRects().length) {
-      shortcuts.push({ label: 'Pop out dossier', glyph: 'openpage', act: () => state.on.popUnframed(stack.head) });
-    }
-    state.on?.menu?.(stack, menu, shortcuts);
-  };
+  menu.onclick = () => state.on?.menu?.(stack, menu, [latestReply]);
 }
 
 // A dossier's folder and title bar wear the colour of the agent who posted its
@@ -2717,8 +2668,11 @@ function paintStack(section, stack, byId, context) {
   // The cover is first in the folder under its tab, before any message face.
   // A reply-headed or singleton folder takes the same cover from its dossier.
   // Drawn again only when what it says changes; never duplicated as card pills.
+  const coverUpdateControl = '.cover-refresh-glyph';
+  let restoreCoverUpdateFocus = false;
   if (key !== p.coverKey) {
     const previous = p.cover;
+    restoreCoverUpdateFocus = Boolean(active && previous?.querySelector(coverUpdateControl) === active);
     p.cover = cover ? coverSheet(doc, cover, coverContext, previous) : null;
     if (p.cover) p.cover.tabIndex = -1;
     if (previous !== p.cover) previous?.remove();
@@ -2745,11 +2699,10 @@ function paintStack(section, stack, byId, context) {
   if (p.placed) p.free.onclick = () => state.on?.unplace?.(stack);
   const rename = renameField(section, stack, shown, context);
   if (framing) p.tools.querySelector('[data-tool=thumb]')?.remove();
-  paintTools(p.tools, stack, shown, context, p.cover, unframed);
+  paintTools(p.tools, stack, shown, context, p.cover);
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
-  section.dataset.askCover = String(Boolean(coverTools.get(p.tools)?.node));
   paintFolderColor(section, stack, colorOf);
   reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
@@ -2759,6 +2712,8 @@ function paintStack(section, stack, byId, context) {
     ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
     ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
     ...(stack.placed !== null ? [p.placed] : [])], moved);
+  if (restoreCoverUpdateFocus && !active.isConnected && doc.activeElement === doc.body)
+    (p.cover?.querySelector(coverUpdateControl) ?? p.tools.querySelector('[data-tool=menu]'))?.focus({ preventScroll: true });
   if (focusedSentAsk && !active.isConnected && doc.activeElement === doc.body) {
     const card = cardIn(byId.get(sent));
     if (card?.getClientRects().length) card.focus({ preventScroll: true });

@@ -142,15 +142,15 @@ test('1260 dossier pin choices keep independent acts and have no title tooltips'
     item('pin-dossier', 'Whole dossier', 'pin', { act: () => calls.push('dossier') }),
     item('pin-cover', 'Unpin cover card', 'unpin', { act: () => calls.push('cover') }),
   ];
-  for (const index of [0, 1]) {
-    const { menu } = opening(t, { items: [...offered(), ...choices] });
+  for (const label of ['This message', 'This dossier']) for (const index of [0, 1]) {
+    const { menu } = opening(t, { label, items: [...offered(), ...choices] });
     const pinGroup = menu.root.querySelectorAll('.palette-pair').find(group => group.getAttribute('aria-label') === 'Pin to top');
     const options = buttons(pinGroup);
     assert.deepEqual(names(pinGroup), ['Whole dossier', 'Unpin cover card']);
     assert.equal(options[index].title, '');
     press(options[index]);
   }
-  assert.deepEqual(calls, ['dossier', 'cover']);
+  assert.deepEqual(calls, ['dossier', 'cover', 'dossier', 'cover']);
   const { menu } = opening(t, { items: [
     item('pin-dossier', 'Unpin whole dossier', 'unpin'),
     item('pin-cover', 'Unpin cover card', 'unpin'),
