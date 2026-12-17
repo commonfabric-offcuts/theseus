@@ -54,7 +54,7 @@ try {
         localStorage.setItem('theseus-look', look);
         localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
         window.pinReadChecks = [];
-        window.pinWrites = new Set();
+        window.pinRequests = new Set();
         const fetchRead = window.fetch;
         window.fetch = function(url, options) {
           if (String(url).endsWith('/api/view')) {
@@ -64,9 +64,12 @@ try {
             } catch {}
           }
           const request = fetchRead.apply(this, arguments);
-          if (String(url).endsWith('/api/command')) {
-            window.pinWrites.add(request);
-            const done = () => window.pinWrites.delete(request);
+          if (String(url).endsWith('/api/command') || String(url).endsWith('/api/view')) {
+            window.pinRequests.add(request);
+            const done = () => {
+              window.pinRequests.delete(request);
+              window.pinIdleSince = performance.now();
+            };
             request.then(done, done);
           }
           return request;
@@ -96,7 +99,10 @@ try {
         } else if (cancelled && request.url() === viewURL) departing.cancelledReads.push(request.postDataJSON()?.name);
       });
       const reload = async () => {
-        await page.waitForFunction(() => window.pinWrites.size === 0);
+        // A fixture write can schedule more reads just as WebKit starts unloading.
+        // Let the 160 ms Pins refresh and its follow-up requests settle first.
+        await page.evaluate(() => { window.pinIdleSince = performance.now(); });
+        await page.waitForFunction(() => !window.pinRequests.size && performance.now() - window.pinIdleSince >= 250);
         const report = departing = { views: 0, commands: 0, cancelledReads: [], timingReports: 0 };
         try { await page.reload(); } finally { departing = null; }
         (row.reloads ??= []).push(report);
