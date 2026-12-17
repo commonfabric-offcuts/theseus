@@ -17,7 +17,7 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
 import { addressAt, addressStarts, lastWords, linkNode, topicAt, topicStarts, wordNodes, writtenLink } from './links.mjs';
-import { deferFencePaint, fenceCopyButton } from './fence-copy.mjs';
+import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
 import { interactiveHTML } from './interactive-html.mjs';
@@ -916,17 +916,12 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
     if (block.box) edgeFades(code);
     if (!copyFences || !block.fenced) return code;
     const wrap = el(doc, 'span', 'md-block md-fence', [code], span);
-    if (block.complete) {
-      const control = fenceCopyButton(doc, block.words.text);
-      if (copyFences === 'feed' && wrap.style?.setProperty) pairFeedFence(wrap, control);
-      else wrap.append(placed(control, { start: span.end, end: span.end }));
-    }
-    else {
+    if (!block.complete) {
       const cue = el(doc, 'span', 'fence-copy-unavailable');
       cue.setAttribute('role', 'note');
       cue.setAttribute('aria-label', 'Open message to copy');
       wrap.append(placed(cue, { start: span.end, end: span.end }));
-    }
+    } else if (copyFences !== 'designed') addFenceCopy(doc, wrap, code, copyFences === 'feed');
     return wrap;
   }
   if (block.kind === 'quote') {
@@ -1178,7 +1173,7 @@ function designLeadingPunctuation(nodes, source, concealed) {
 // Only a standalone top-level link in authored prose moves into a designed card's
 // link slot. Slice the original mapping so words on either side keep their
 // source positions. A quoted or fenced URL stays in its original block.
-export function formatDesignedWords(text, { doc, partial = false, concealed = [] }) {
+export function formatDesignedWords(text, { doc, partial = false, concealed = [], copyFences = false }) {
   const raw = String(text ?? ''), source = Mapped.of(raw);
   const blocks = blocksOf(source, partial, 0);
   const hidden = designWords(doc, concealed.map(([start, end]) => [source.pos(start), source.at(end)]));
@@ -1188,7 +1183,7 @@ export function formatDesignedWords(text, { doc, partial = false, concealed = []
     const punctuation = designLeadingPunctuation(visible, raw, hidden.overlaps);
     return punctuation.length ? visible.flatMap(designWords(doc, punctuation).trim) : visible;
   };
-  const draw = (block, cut) => clean([blockNode(block, doc, cut, undefined, false, false, hidden.overlaps)]);
+  const draw = (block, cut) => clean([blockNode(block, doc, cut, undefined, copyFences && 'designed', false, hidden.overlaps)]);
   const prose = [], links = [];
   for (const [index, block] of blocks.entries()) {
     const cut = partial && index === blocks.length - 1;
@@ -1235,6 +1230,52 @@ export function formatDesignedWords(text, { doc, partial = false, concealed = []
     show(words.text.length, cut);
   }
   return { prose, links };
+}
+
+function addFenceCopy(doc, wrap, code, external) {
+  const control = fenceCopyButton(doc, code.textContent);
+  if (external && wrap.style?.setProperty) pairFeedFence(wrap, control);
+  else {
+    const end = SOURCE.get(wrap).end;
+    wrap.append(placed(control, { start: end, end }));
+  }
+}
+
+export function wireCodeWords(host, { doc = host.ownerDocument, editable = false, external = false, designed = false } = {}) {
+  const visit = (node, linked = null) => {
+    for (const child of [...(node.childNodes ?? [])]) {
+      if (child.nodeType !== 1) continue;
+      const span = SOURCE.get(child);
+      if ((span || linked) && child.classList.contains('md-code')) {
+        const button = wireInlineCode(doc, child, { editable, external, linked: Boolean(linked) });
+        if (button && linked) linked.push({ code: child, button });
+        else if (button) child.append(placed(button, { start: span.end, end: span.end }));
+      } else if (span?.link && child.tagName === 'A') {
+        // Named labels borrow the link's source range. Keep their controls
+        // outside the anchor so selection and link activation stay separate.
+        const buttons = [];
+        visit(child, buttons);
+        if (buttons.length) {
+          const controls = doc.createElement('span');
+          controls.className = 'linked-code-controls';
+          const edge = { start: span.end, end: span.end };
+          for (const { code, button } of buttons) {
+            controls.append(placed(button, edge));
+            placeLinkedCopy(controls, code, button);
+          }
+          child.after(placed(controls, edge));
+        }
+      } else {
+        // A designed fence can copy the visible text after mentions are filtered.
+        if (designed && span && child.classList.contains('md-fence') && child.childNodes.length === 1 &&
+            child.childNodes[0].classList?.contains('md-pre')) {
+          addFenceCopy(doc, child, child.childNodes[0], external);
+        }
+        visit(child, linked);
+      }
+    }
+  };
+  visit(host);
 }
 
 // A Notebook revision opened in place shows its source verbatim, with links.
@@ -1296,6 +1337,7 @@ export function formatWords(host, text, options = {}) {
   });
   host.classList.toggle('edit-plain-flow', plainFlow);
   host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
+  if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
   if (options.broadcastWords) paintBroadcastWords(host, text, doc);
   if (marker) placeInlineReplyMarker(host, marker);
   if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
@@ -1467,6 +1509,7 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
     if (!SOURCE.has(node)) placed(node, { start, end });
     host.append(node);
   });
+  if (copyFences) wireCodeWords(host, { doc, editable: editablePlain });
   if (broadcastWords) paintBroadcastWords(host, body, doc);
   if (showChanges) { strike(host, struck); mark(host, struck?.added); }
   DRAWN.set(host, body);
@@ -1532,7 +1575,7 @@ export function strike(host, changes) {
     const del = doc.createElement('del');
     placed(del, { start: at, end: at, changeDecoration: true });
     del.className = 'struck-words';
-    del.title = 'Words you read before the author changed them';
+    del.setAttribute('aria-description', 'Words you read before the author changed them');
     if (!Array.isArray(changes)) del.append(changeLabel(doc, 'removed: ', at));
     del.append(placed(doc.createTextNode(words), { start: at, end: at }));
     const gap = () => placed(doc.createTextNode(' '), { start: at, end: at });

@@ -93,8 +93,8 @@ class KnowledgeSearch {
 }
 
 export class TopicKnowledge {
-  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki }) {
-    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
+  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
@@ -164,7 +164,17 @@ export class TopicKnowledge {
     this.allCount = this.node('span');
     allWords.append(this.node('b', '', 'All facts'), this.allCount);
     this.allFacts.append(allGlyph, allWords, this.node('i', '', '›'));
-    this.home.append(homeHead, this.homeSearch.root, this.wikis, this.allFacts, section);
+    const materials = this.node('section', 'knowledge-materials');
+    const materialsHead = this.node('div', 'knowledge-materials-head');
+    const materialsTitle = this.node('h2', 'knowledge-small-caps', 'Notes, files and links');
+    materialsTitle.id = 'knowledge-materials-title';
+    materials.setAttribute('aria-labelledby', materialsTitle.id);
+    materialsHead.append(materialsTitle,
+      this.node('span', '', 'what the wikis are built from'));
+    this.resources = this.node('div', 'knowledge-resources');
+    this.resourceStatus = this.node('div', 'knowledge-resource-status');
+    materials.append(materialsHead, this.resources, this.resourceStatus);
+    this.home.append(homeHead, this.homeSearch.root, this.wikis, this.allFacts, materials, section);
     // Wait for the wikis before choosing cards or facts, so the page doesn't show one and then the other.
     this.home.dataset.view = 'opening';
     this.factsBack.hidden = true;
@@ -288,6 +298,7 @@ export class TopicKnowledge {
 
   paintTell(answer) {
     this.keeper = answer.shared_keeper ?? null;
+    if (!this.wikiFrame) this.updateKeeper?.(this.keeper?.id);
     this.singleWiki = answer.wiki_count === 1 && answer.items.length === 1
       ? { ...answer.items[0], topic_id: answer.topic_id } : null;
     const canTell = this.singleWiki ? this.wikiWriting?.tell : this.wikiWriting?.tellTopicKeeper;
@@ -355,6 +366,8 @@ export class TopicKnowledge {
         if (!this.active()) return;
         if (error.details?.error?.code === 'FORBIDDEN') {
           this.closeWiki(false, true);
+          this.keeper = null;
+          this.updateKeeper?.();
           this.wikiRows.replaceChildren();
           this.newWikiButton.hidden = true;
           this.wikis.hidden = this.tell.hidden = true;
@@ -540,6 +553,7 @@ export class TopicKnowledge {
       const requestedFrame = () => current() && requested();
       await this.loadWikiFrame(frame, pageId, timing, requestedFrame, { current: requested, explicit: remember });
       if (requestedFrame()) {
+        this.updateKeeper?.(frame.wiki.keeper_id ?? frame.wiki.keeper?.id);
         if (remember && !pageId) this.rememberWiki?.(wiki, undefined, true);
         return frame;
       }
@@ -634,6 +648,7 @@ export class TopicKnowledge {
     if (this.home) this.home.hidden = false;
     if (!frame) return true;
     this.wikiFrame = null;
+    this.updateKeeper?.(this.keeper?.id);
     if (this.newWikiSheet?.frame === frame) this.newWikiSheet.dispose();
     frame.dispose();
     frame.host.remove();
@@ -744,7 +759,6 @@ export class TopicKnowledge {
         words.dataset.linkedFact = actions.dataset.linkedFact = fact.fact_id;
         const source = this.node('div', 'knowledge-linked-from', '↗ from ');
         const chip = this.node('span', 'knowledge-outcome', origin.title);
-        chip.title = origin.title;
         if (AGENT_PALETTE.includes(origin.color)) chip.dataset.color = origin.color;
         source.append(chip);
         row.append(source);
@@ -785,7 +799,6 @@ export class TopicKnowledge {
     const mark = this.node('span', 'knowledge-in-context');
     mark.setAttribute('role', 'img');
     mark.setAttribute('aria-label', 'In agents’ work context');
-    mark.title = 'In agents’ work context';
     return mark;
   }
 
@@ -839,7 +852,6 @@ export class TopicKnowledge {
     } else {
       control = this.node('span', className, label);
     }
-    control.title = label;
     return control;
   }
 
@@ -868,7 +880,6 @@ export class TopicKnowledge {
     let request = this.cardRequest;
     const close = this.button('✕', () => this.closeCard(), 'knowledge-outline knowledge-card-close');
     close.setAttribute('aria-label', 'Close');
-    close.title = 'Close';
     const status = this.node('p', 'knowledge-status', 'Opening fact…');
     status.setAttribute('role', 'status');
     if (!read) {

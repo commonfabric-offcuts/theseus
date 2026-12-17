@@ -277,7 +277,7 @@ export class Reader {
     for (const where of ['above', 'below']) {
       const neighbor = neighborAt(where), button = this.$(`${neighbor}-message`);
       const words = `${where === 'above' ? 'Previous' : 'Next'} message (${where})`;
-      button.textContent = STEPPING[where].glyph; button.setAttribute('aria-label', words); button.title = words;
+      button.textContent = STEPPING[where].glyph; button.setAttribute('aria-label', words);
       button.onclick = () => this.stepTo(where);
       this.$('reader-stepping').append(button);
     }
@@ -313,8 +313,14 @@ export class Reader {
     this.sourceBody.addEventListener('pointerdown', event => {
       // A link is only a link: pressing it lights no passage to quote.
       if (event.target.closest?.('a,button,.reader-end')) return;
+      if (!event.shiftKey && event.button === 0 && event.target.closest?.('.inline-code-click')) return;
       this.sourceBody.focus({ preventScroll: true });
       if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
+    });
+    this.sourceBody.addEventListener('code-copy', () => {
+      const here = this.pointer;
+      this.disarm();
+      this.pointer = here;
     });
     this.sourceBody.addEventListener('mousedown', event => { if (event.shiftKey && event.button === 0 && this.hover) event.preventDefault(); });
     // The message wears its focus ring only when a keyboard user Tabs onto it,
@@ -350,6 +356,7 @@ export class Reader {
       if (!this.returnQuotes()) this.disarm();
     });
     this.sourceBody.addEventListener('pointermove', event => this.point(event));
+    this.sourceBody.addEventListener('pointerleave', () => { this.pointer = null; });
     this.dialog.addEventListener('keydown', event => {
       if (this.card && event.target.closest('dialog') === this.dialog && event.key === 'Escape' && !event.isComposing) {
         // A nonmodal inline reply gets no native dialog cancel event. Let
@@ -1208,7 +1215,7 @@ export class Reader {
     const toggle = this.$('toggle-note'), writing = this.mode === 'note';
     const has = !writing && Boolean(this.sessions?.note?.draft.body.trim());
     toggle.textContent = writing ? 'Back to reply' : has ? 'Show note' : 'Add note';
-    toggle.title = writing ? 'Back to your reply' : has ? 'Your private note on this message, which only you can see' : 'A private note on this message that only you can see';
+    toggle.setAttribute('aria-description', writing ? 'Back to your reply' : has ? 'Your private note on this message, which only you can see' : 'A private note on this message that only you can see');
     toggle.toggleAttribute('data-has-note', has);
   }
 
@@ -1462,10 +1469,9 @@ export class Reader {
     const dossier = this.callbacks.dossierName?.(source), words = dossier || topic.title;
     let open = title.firstElementChild;
     if (!open?.matches('.reader-topic') || title.childNodes.length !== 1) {
-      open = node('button', words, 'reader-topic'); open.type = 'button'; open.title = 'Open this topic';
+      open = node('button', words, 'reader-topic'); open.type = 'button';
       title.replaceChildren(open);
     } else if (open.textContent !== words) open.textContent = words;
-    open.title = dossier ? 'Open this dossier' : 'Open this topic';
     open.onclick = () => this.close('parent');
   }
 

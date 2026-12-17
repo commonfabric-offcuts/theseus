@@ -33,7 +33,7 @@ export function replyWords(body, basis, agentReply) {
 
 export function replyBasisMark(presentation, doc) {
   const mark = doc.createElement('span');
-  mark.className = 'reply-basis-mark'; mark.title = presentation.label;
+  mark.className = 'reply-basis-mark'; mark.setAttribute('aria-description', presentation.label);
   mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', presentation.label);
   mark.append(glyph('reply', doc, 14));
   return mark;

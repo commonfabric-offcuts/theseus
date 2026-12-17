@@ -596,7 +596,6 @@ export class ComposeBar {
     taller.firstElementChild.textContent = tall ? '⌄' : '⌃';
     const reply = taller.classList.contains('reply-height');
     const label = reply ? (tall ? 'Restore reply height' : 'Double reply height') : (tall ? 'Compact writing' : 'Taller writing');
-    if (!root.closest?.('.for-you-reply')) taller.title = label;
     taller.setAttribute('aria-label', label);
   }
 

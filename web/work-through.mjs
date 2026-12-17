@@ -824,8 +824,6 @@ export class WorkThroughPage {
       }
     }
     const text = fields.filter(Boolean).join(' · ');
-    if (ball?.kind === 'tools' && this.canvas.title !== text) this.canvas.title = text;
-    else if (ball?.kind !== 'tools' && this.canvas.hasAttribute('title')) this.canvas.removeAttribute('title');
     if (this.detail.textContent !== text) this.detail.textContent = text;
   }
 

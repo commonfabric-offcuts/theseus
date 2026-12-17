@@ -377,7 +377,7 @@ try {
         assert.equal(await cover.getByText(reason, { exact: true }).count(), 0);
         assert.equal(await cover.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
         await page.screenshot({ path: join(output, `${width}-${theme}-edit-refused.png`) });
-        await page.waitForFunction(() => !document.querySelector('#messages button.ask-choice-chip[title="Ship"]'));
+        await page.waitForFunction(() => !document.querySelector('#messages button.ask-choice-chip[data-option="Ship"]'));
         assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
         await cover.getByText(changed, { exact: true }).waitFor();
         assert.equal(await cover.getByText(reason, { exact: true }).count(), 0);

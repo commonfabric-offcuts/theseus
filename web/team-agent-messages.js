@@ -1,7 +1,8 @@
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
-import { choiceControls } from './ask-choice-controls.mjs';
+import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { linkNode } from './links.mjs';
+import { withoutInlineEmphasis } from './message-format.mjs';
 import { topicTarget } from './topic-navigation.mjs';
 import { shownTime } from './times.mjs';
 
@@ -144,7 +145,8 @@ export class TeamCardMessages {
         const where = messageLink(doc, item, '', item.topic_title, true);
         where.dataset.agentCardFocus = 'ask:' + wait.ask_id;
         meta.append('in ', where, ' · ', shownTime(item.sent_ms));
-        const words = element(doc, 'p', 'agent-card-ask-words', wait.text);
+        const words = element(doc, 'p', 'agent-card-ask-words',
+          hasChoiceOptions(wait) ? withoutInlineEmphasis(wait.text) : wait.text);
         const actions = element(doc, 'div', 'agent-card-ask-actions');
         const reply = (_row, opener) => {
           if (current()) return options.reply(item, opener, cardNow);

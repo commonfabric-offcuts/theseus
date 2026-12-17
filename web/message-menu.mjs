@@ -233,6 +233,7 @@ export class MessageMenu {
       // touch so the bar appears when the row opens, even without a focusin.
       if (this.touch && entry !== this.lit && cardIn(entry).dataset.folded === 'true' && this.barless(entry)) this.light(entry);
       if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
+          && !event.target.closest?.('.inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
@@ -397,7 +398,7 @@ export class MessageMenu {
     bar.className = 'message-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'This message'); bar.hidden = true;
     const make = (name, label, title) => {
       const button = doc.createElement('button');
-      button.type = 'button'; button.dataset.act = name; button.textContent = label; button.title = title;
+      button.type = 'button'; button.dataset.act = name; button.textContent = label;
       button.setAttribute('aria-label', title);
       // The bar never takes the focus from the page on a press, so Return still
       // replies. On mousedown, not pointerdown: WebKit drops a tap's click when
@@ -575,13 +576,12 @@ export class MessageMenu {
         if (this.updateUntil) this.updateTimer = view.setTimeout(() => this.paintBar(), this.updateUntil - Date.now() + 1);
       }
       if (windowState?.waiting) {
-        if (!update.firstElementChild?.classList.contains('item-waiting') || update.title !== windowState.label) {
+        if (!update.firstElementChild?.classList.contains('item-waiting') || update.getAttribute('aria-label') !== windowState.label) {
           const dots = waitingDots(this.doc, windowState.label);
           dots.setAttribute('aria-hidden', 'true');
           update.replaceChildren(dots);
         }
       } else showGlyph(update, choice.glyph, this.doc);
-      update.title = windowState?.label ?? (state.busy ? 'Requesting update' : state.pending ? 'Update requested' : choice.label);
       update.setAttribute('aria-label', windowState?.label ?? choice.label);
       update.setAttribute('aria-disabled', String(state.pending || state.busy || Boolean(windowState?.until)));
     }
@@ -745,7 +745,7 @@ export class MessageMenu {
       reply.append(glyph('reply', this.doc, 18));
     }
     const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
-    if (reply.title !== label) { reply.title = label; reply.setAttribute('aria-label', label); }
+    if (reply.getAttribute('aria-label') !== label) reply.setAttribute('aria-label', label);
     if (reply !== line.lastElementChild) line.append(reply);
   }
   paintThumbAction(button, item) {
@@ -762,8 +762,8 @@ export class MessageMenu {
     button.setAttribute('aria-pressed', String(ownThumb));
     const pending = this.pending?.(item.id) ?? null;
     button.disabled = pending !== null;
-    button.title = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
-    button.setAttribute('aria-label', count ? `${button.title}, ${count} total` : button.title);
+    const action = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
+    button.setAttribute('aria-label', count ? `${action}, ${count} total` : action);
     paintThumbPending(button, pending);
   }
   cardToolState(card, item) {
@@ -791,7 +791,6 @@ export class MessageMenu {
         const control = this.doc.createElement('button');
         control.type = 'button';
         control.dataset.cardTool = act;
-        control.title = label;
         control.setAttribute('aria-label', label);
         return control;
       };
@@ -799,7 +798,6 @@ export class MessageMenu {
       show.append(glyph('full', this.doc, 14), 'Show all');
       const open = button('pop', 'Pop out message');
       open.className = 'message-pop-out';
-      open.title = 'Pop out (drag the header too)';
       open.textContent = '⧉';
       tools = this.doc.createElement('span');
       tools.className = 'message-card-tools';
@@ -1139,7 +1137,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     if (item.key) button.dataset.menuKey = item.key;
     button.disabled = Boolean(item.disabled);
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
-    if (item.tooltip) button.title = item.tooltip;
+    if (item.tooltip) button.setAttribute('aria-description', item.tooltip);
     button.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
     if (item.submenu) button.setAttribute('aria-haspopup', 'menu');
     if (item.checked !== undefined) button.setAttribute('aria-checked', String(item.checked));

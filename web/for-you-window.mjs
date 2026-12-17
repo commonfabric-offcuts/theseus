@@ -446,8 +446,8 @@ export class ForYouWindow {
   }
 
   keepRowReply(row) {
-    return isNotice(row.item) || ((this.openRow(row.item) || this.poppedRow(row.item))
-      && !row.element.querySelector('.card-reply-composer:not([hidden])'))
+    // A reply for the same Ask can be hosted in the feed or a popped-out dossier.
+    return !row.element.querySelector('.card-reply-composer:not([hidden])')
       || this.keepReply(row.item);
   }
 
@@ -947,7 +947,7 @@ export class ForYouWindow {
         const mark = outsideMark(this.doc, item);
         const author = mark ? [this.nameOf(item.author_id), mark, ' · '] : [];
         row.words.replaceChildren(...author, ...forYouWords(this.doc, item.text, { partial: true }));
-        if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc, { hoverHint: false }));
+        if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc));
       }
       row.item = item;
       rows.set(item.question_id, row);
@@ -1225,7 +1225,7 @@ export class ForYouWindow {
     }
     const frame = this.frame = new FloatingWindow({
       layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
-      margin: dockMargin, minimumWidth: dockMinimumWidth, hoverHints: false,
+      margin: dockMargin, minimumWidth: dockMinimumWidth,
       // Keep the list usable below the sticky scope controls.
       minimumHeight: () => this.scope ? scopedMinimumHeight : 0,
       onResize: height => {
@@ -1961,7 +1961,7 @@ export class ForYouWindow {
     }
     const entry = { item, element, result: false, checkTier };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
-    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true, hoverHints: false,
+    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
       committing: () => () => this.settle(entry, '', 'chip'),
       answering: () => receipt => {
@@ -1971,7 +1971,7 @@ export class ForYouWindow {
     const heading = card.querySelector('.agent-card-wait-source');
     if (Number.isFinite(wait.confirmed_ms)) {
       const confirmed = node(doc, 'span', 'for-you-confirmed', 'Still needed · confirmed ');
-      confirmed.append(timeNode(wait.confirmed_ms, doc, { hoverHint: false }));
+      confirmed.append(timeNode(wait.confirmed_ms, doc));
       heading.before(confirmed);
     }
     const summary = forYouContext(doc, wait, heading, title);
@@ -2000,7 +2000,7 @@ export class ForYouWindow {
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
     const openReply = opener => {
-      if (context.current() && !this.openRow(item) && !this.poppedRow(item)) {
+      if (context.current()) {
         this.reply(item, host, opener).catch(error => { status.textContent = error.message; });
       }
     };
@@ -2044,7 +2044,7 @@ export class ForYouWindow {
       status.textContent = '';
       let settled = false;
       try {
-        if (!await this.keepReply(item) || !context.current()) return;
+        if (!await this.keepRowReply(entry) || !context.current()) return;
         const checked = await this.checkAsk(wait.ask_id, entry.checkOperation ??= crypto.randomUUID());
         if (checked) {
           settled = true;
@@ -2216,6 +2216,8 @@ export class ForYouWindow {
     place.append(node(doc, 'span', 'for-you-agent for-you-release-badge', 'Comment deadline'),
       node(doc, 'span', 'for-you-topic', item.title));
     const card = forYouRow(doc, { kind: 'release', text: noticeHeading(item) }, null, place);
+    const words = deadline.words?.trim();
+    if (words) card.append(node(doc, 'p', 'for-you-context for-you-deadline-words', words));
     const actions = node(doc, 'div', 'agent-card-wait-actions');
     const thumb = node(doc, 'button', 'cover-answer cover-accept', '👍');
     thumb.setAttribute('aria-label', 'Acknowledge comment deadline');

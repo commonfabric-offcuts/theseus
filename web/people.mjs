@@ -14,10 +14,12 @@ import { mountToast } from './toast-tray.mjs';
 const PAGE = 100;
 
 const folded = value => String(value ?? '').trim().toLowerCase();
-export function markSeatEnded(node, ended, title = '', hoverHints = true) {
+export function markSeatEnded(node, ended, description = '') {
   if (ended) node.setAttribute('data-seat-ended', '');
   else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');
-  if (hoverHints && (ended || title || node.title)) node.title = ended ? 'seat ended' : title;
+  const words = ended ? 'Seat ended' : description;
+  if (words) node.setAttribute('aria-description', words);
+  else node.removeAttribute('aria-description');
 }
 // Every enabled person and agent, up to pages * PAGE of them; more says the
 // directory went on past what was read.
@@ -125,14 +127,11 @@ export const followTopicDescription = 'It reads every message here, which uses m
 // the topic, and add, given to a reader who may change its participants,
 // offers to make them one, which also sends them every later message. answer
 // is reach(name), when the caller has already asked.
-export function markReach(chip, name, reach, answer = reach?.(name), nameOf = nameForId, hoverHints = true) {
+export function markReach(chip, name, reach, answer = reach?.(name), nameOf = nameForId) {
   if (!answer) return;
-  if (answer.reachable) {
-    if (hoverHints) chip.title = visitingAddressTip(name, answer, nameOf);
-    return;
-  }
+  if (answer.reachable) return;
+  chip.setAttribute('aria-description', reachTip(answer, nameOf(name)));
   chip.classList.add('unreachable');
-  if (hoverHints) chip.title = reachTip(answer, nameOf(name));
   if (answer.disabled) {
     chip.append(element('span', { className: 'reach', textContent: ' · switched off' }));
     return;
@@ -217,7 +216,6 @@ function placeChips(host, chips) {
 // (+ Someone) for the rest. It never lists anyone not named, so it is the
 // same size however big the team.
 export function paintAddress(host, field, { people, named, toggle, remove, reach, summary = null, nameOf = nameForId, seatEnded = () => false, outsidePerson = () => null, topicId }) {
-  const hoverHints = !host.closest?.('.for-you-reply');
   const at = document.activeElement, holder = [...host.children].find(chip => chip === at || [...chip.children ?? []].includes(at));
   const held = holder ? { name: holder.dataset.name, inner: holder !== at ? at.textContent : null } : null;
   const was = new Map([...host.children].map(chip => [chip.dataset.name, chip]));
@@ -232,7 +230,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
     const chip = kept(id, 'choice', () => element('button', { type: 'button', className: 'choice-chip' }));
     paintActorChoice(chip, id, nameOf(id));
     appendOutside(chip, outsidePerson(id));
-    markSeatEnded(chip, seatEnded(id), '', hoverHints);
+    markSeatEnded(chip, seatEnded(id));
     chip.setAttribute('aria-pressed', named.includes(id) ? 'true' : 'false');
     chip.onclick = () => toggle(id, !named.includes(id));
     return chip;
@@ -249,19 +247,18 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
         fresh.out = element('button', { type: 'button', textContent: '×' });
         fresh.append(fresh.out);
       }
-      markReach(fresh, name, reach, answer, nameOf, hoverHints);
+      markReach(fresh, name, reach, answer, nameOf);
       return fresh;
     });
     paintActorChoice(chip.nameNode, name, nameOf(name));
     appendOutside(chip.nameNode, outsidePerson(name));
-    markSeatEnded(chip.nameNode, seatEnded(name), '', hoverHints);
+    markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out?.setAttribute('aria-label', `Remove ${nameOf(name)}`);
-    if (hoverHints && answer) chip.title = answer.reachable ? visitingAddressTip(name, answer, nameOf) : reachTip(answer, nameOf(name));
     if (chip.out) chip.out.onclick = () => remove(name);
     chips.push(chip);
   }
   placeChips(host, chips);
-  if (summary) paintNamed(summary, named, remove, answers, nameOf, seatEnded, outsidePerson, hoverHints);
+  if (summary) paintNamed(summary, named, remove, answers, nameOf, seatEnded, outsidePerson);
   if (!held) return;
   const next = chips.find(chip => chip.dataset.name === held.name);
   // The same button on the new chip (its words say which), or the chip itself.
@@ -273,7 +270,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
 // (its offer to add them is in the naming sheet). A chip is kept while it
 // shows the same, so a press held across a repaint still clicks, and a ×
 // that held the focus as its chip went hands it to opener.
-function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded, outsidePerson, hoverHints) {
+function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded, outsidePerson) {
   const held = [...host.children].some(chip => chip.contains(document.activeElement));
   const was = new Map([...host.children].map(chip => [chip.dataset.name, chip]));
   const chips = [...new Set(named)].map(name => {
@@ -287,9 +284,8 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded,
     }
     paintActorChoice(chip.nameNode, name, nameOf(name));
     appendOutside(chip.nameNode, outsidePerson(name));
-    markSeatEnded(chip.nameNode, seatEnded(name), '', hoverHints);
+    markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out.setAttribute('aria-label', `Remove ${nameOf(name)}`);
-    if (hoverHints) chip.title = away ? `${reachTip(answer, nameOf(name))} + Someone says more.` : visitingAddressTip(name, answer, nameOf);
     chip.out.onclick = () => remove(name);
     return chip;
   });
@@ -328,12 +324,12 @@ export class PeoplePanel {
     this.busy = false; this.error = ''; this.people = []; this.manage = false; this.mayAdd = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
     this.chips = element('div', { className: 'chips' });
     this.opener = element('button', { type: 'button', className: 'choice-chip add-chip', textContent: '+ Add' });
-    this.opener.setAttribute('aria-expanded', 'false'); this.opener.title = label;
+    this.opener.setAttribute('aria-expanded', 'false');
+    this.opener.setAttribute('aria-label', label);
     this.opener.onclick = () => this.toggle();
     if (topicAdd && placement) {
       this.opener.classList.add('topic-empty-seat');
       this.opener.setAttribute('aria-label', 'Add to this topic');
-      this.opener.title = 'Add to this topic';
       this.opener.replaceChildren(glyph('person-add', host.ownerDocument, 17));
     } else if (dismissible) {
       this.openerWord = element('span', { textContent: '+ Add' });
@@ -438,12 +434,11 @@ export class PeoplePanel {
     if (changed && this.topicAdd && this.placement) {
       const label = open ? 'Done' : 'Add to this topic';
       this.opener.setAttribute('aria-label', label);
-      this.opener.title = label;
       this.opener.replaceChildren(glyph(open ? 'seat-done' : 'person-add', this.host.ownerDocument, 17));
     }
     if (this.openerWord) {
       this.openerWord.textContent = open ? 'Done' : '+ Add';
-      this.opener.title = open ? 'Done' : this.label;
+      this.opener.setAttribute('aria-label', open ? 'Done' : this.label);
     }
     if (this.topicAdd && changed && this.mayAdd) this.paint();
     if (open) {

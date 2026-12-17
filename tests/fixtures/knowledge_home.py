@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from urllib.parse import urlencode
 
 
@@ -67,6 +68,30 @@ if __name__ == "__main__":
     original_control = ui_http.item_757_control
 
     def control(store, command, actor, request):
+        if request.get("action") == "knowledge_paged_files_topic":
+            identity = request.get("fixture_name", "knowledge-paged-files")
+            return command("workspace.create", identity, {
+                "id": identity, "title": "Older files", "team": [],
+            })["result"]
+        if request.get("action") == "knowledge_paged_files_gap":
+            topic, count = request["topic"], request.get("count", 2050)
+            with sqlite3.connect(store().path) as db:
+                db.executemany(
+                    "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id)"
+                    " VALUES (?,?,?,'Additional writing','[]','[]','[]',?)",
+                    [(f"file-gap-{topic}-{number}", topic, actor, f"file-gap-op-{topic}-{number}")
+                     for number in range(count)],
+                )
+            return {"count": count}
+        if request.get("action") == "knowledge_resource_pages":
+            topic = request["topic"]
+            for number in range(request["count"]):
+                key = f"knowledge-resource-{topic}-{number}"
+                command("memory.create", key, {
+                    "title": f"Resource page {number + 1:02d}", "body": "Words for the Knowledge shelf.",
+                    "attachments": [], "references": [],
+                }, {"item_id": key, "owner_scope": {"kind": "topic", "id": topic}}, {"item_revision": 0})
+            return {"count": request["count"]}
         if request.get("action") != "knowledge_home_setup":
             return original_control(store, command, actor, request)
         keeper = "fixture-notebook-agent"

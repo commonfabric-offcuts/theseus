@@ -130,7 +130,7 @@ export class TopicPins {
     return choices.map(([kind, title]) => {
       const pinned = this.rows.has(keyFor(item.id, kind));
       const label = !pinned ? title : kind === 'message' ? 'Unpin' : 'Unpin ' + title.toLowerCase();
-      return { key: 'pin-' + kind, label, glyph: pinned ? 'unpin' : 'pin', noTooltip: true,
+      return { key: 'pin-' + kind, label, glyph: pinned ? 'unpin' : 'pin',
         act: () => this.run(() => this.set(item.id, kind, !pinned)) };
     });
   }

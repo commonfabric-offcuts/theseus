@@ -44,7 +44,7 @@ export function interactiveHTML(source, doc = globalThis.document, original = '`
   const frame = doc.createElement('iframe');
   // Keep the Reader's passage/source-position owner through asynchronous refusal.
   const block = doc.createElement('span'); block.className = 'html-block'; block.append(frame);
-  frame.className = 'html-frame'; frame.title = 'Interactive HTML';
+  frame.className = 'html-frame'; frame.setAttribute('aria-label', 'Interactive HTML');
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.src = '/interactive-html';

@@ -183,6 +183,7 @@ COMMANDS = {
     "outcome.end_set": "_command_outcome_end_set",
     "outline.order_set": "_command_outline_order_set",
     "rail.dimming_set": "_command_rail_dimming_set",
+    "outcome.unfollow_set": "_command_outcome_unfollow_set",
     "dossier_order.set": "_command_dossier_order_set",
     "stack.clear_new": "_command_stack_clear_new",
     "message.star": "_command_message_star", "message.deal": "_command_message_deal", "message.fold": "_command_message_fold",
@@ -259,6 +260,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "outcome.end_set": {"workspace_revision"},
             "outline.order_set": {"order_revision"},
             "rail.dimming_set": {"dim_revision"},
+            "outcome.unfollow_set": {"unfollow_revision"},
             "dossier_order.set": {"order_revision"},
             "stack.clear_new": set(),
             "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision", "place_revision"},
@@ -293,6 +295,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "responsibility.set": "responsibility_revision", "workspace.coordinator_set": "workspace_revision",
                      "outline.order_set": "order_revision",
                      "rail.dimming_set": "dim_revision",
+                     "outcome.unfollow_set": "unfollow_revision",
                      "dossier_order.set": "order_revision",
                      "message.star": "star_revision", "message.deal": "deal_revision", "message.fold": "fold_revision", "message.fold_through": "fold_revision", "stack.aside": "aside_revision",
                      "stack.place": "place_revision", "stack.level": "level_revision", "stack.name": "name_revision", "stack.join": "join_revision",
@@ -432,6 +435,7 @@ VIEWS = {
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
+    "unfollowed_outcomes": set(), "unfollow_preview": {"workspace_id"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
     "hosted_seat_refresh": {"workspace_id", "actor_ids"},
     "hosted_seats": {"workspace_id", "cursor", "limit"},
@@ -455,6 +459,7 @@ VIEWS = {
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
+    "topic_files": {"topic_id", "cursor", "limit"},
     "topic_files_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
@@ -715,9 +720,9 @@ def _view_arguments(name, args):
         elif name == "topic_links":
             from .message_links import cursor_key
             cursor_key(cursor)
-        elif name == "topic_files_by_tag":
+        elif name in ("topic_files", "topic_files_by_tag"):
             from .file_tags import file_cursor
-            file_cursor(cursor)
+            file_cursor(cursor, message_boundary=name == "topic_files")
         elif name in ("dossier_archive", "dossier_archive_by_tag"):
             from .archive_projection import _cursor
             _cursor(args)
