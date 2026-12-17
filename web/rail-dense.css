@@ -199,6 +199,10 @@
 :root :is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title):has(>.topic-state.mine)>.unread-count{
   background:var(--count-bg);color:var(--count-ink)
 }
+/* Yellow attention badges share the right edge. On a row with a ? wait the grey unread count moves to its left,
+   with a little extra room so "44" and "48 ?" read as two marks. */
+:root body #outline :is(.ol-topics,.ol-adopted) .topic-rail-title~.topic-state.mine{order:3}
+:root body #outline :is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title):has(>.topic-state.mine)>.unread-count{order:2;margin-inline-end:.2rem}
 @media(pointer:coarse),(max-width:760px){
   .topic-rail-title~.topic-state[data-state=waiting]:not(.mine){
     display:inline-grid;place-items:center;width:.95rem;height:.95rem;padding:0;border-radius:50%;
