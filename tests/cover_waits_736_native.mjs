@@ -121,7 +121,7 @@ try {
       const previewRow = rows.filter({ hasText: previewText });
       const choice = firstRow.getByRole('button', { name: /Ridge path.*default/ });
       assert.deepEqual(await firstRow.locator('button.ask-choice-chip').allTextContents(),
-        ['Ridge path\u00a0· default', 'River path', 'Other…']);
+        ['River path', 'Ridge path\u00a0· default', 'Other…']);
       assert.equal(await firstRow.getByRole('button', { name: 'Close as stale', exact: true }).count(), 1);
       assert.equal(await previewRow.getByRole('link', { name: 'Reply instead' }).count(), 1);
       assert.equal(await previewRow.getByRole('link', { name: previewText }).getAttribute('href'), 'https://example.test/workshop');
@@ -138,13 +138,17 @@ try {
         assert.ok(geometry.gap >= -1 && geometry.gap < 8 && geometry.baseline < 6 && geometry.height >= 44,
           JSON.stringify(geometry));
       }
-      if (width === 1280) {
-        await choice.focus();
-        await page.keyboard.press('ArrowRight');
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'River path');
-        await page.keyboard.press('ArrowRight');
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Other…');
-      }
+      const firstChoice = firstRow.getByRole('button', { name: 'River path', exact: true });
+      await firstChoice.focus();
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await choice.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowRight');
+      const otherChoice = firstRow.getByRole('button', { name: 'Other…', exact: true });
+      assert.equal(await otherChoice.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await firstChoice.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(await otherChoice.evaluate(button => document.activeElement === button), true);
       await choice.blur();
       await cover.screenshot({ path: join(output, id + '-waits.png') });
       if (width === 390) {
