@@ -1,3 +1,4 @@
+import { openDossierJoin } from './dossier-join.mjs';
 import { watchAnswerFeedback } from './answer-feedback.mjs';
 import { afterPaint } from './after-paint.mjs';
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
@@ -76,10 +77,10 @@ function dossierPage(tag = null) {
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
-    mayMove, planMove, writeMove,
+    mayMove, planMove, writeMove, writeJoin,
     focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, openNotices,
     doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, writeJoin, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
     this.openNotices = openNotices;
     this.openLink = openLink;
@@ -291,7 +292,7 @@ export class OpenDossiers {
     const cancelMenu = menuDoor(box, target => target.closest?.(ROW),
       (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
     const view = { box, list, note, more, rows: new Map(), cancelMenu, cancelSwipe, pointerOver: false, orderDeferred: false };
-    const applyOrder = () => queueMicrotask(() => {
+    view.applyOrder = () => queueMicrotask(() => {
       if (!box.isConnected || !this.readCurrent() || this.holdsRowOrder(view)) return;
       if (view.orderDeferred) this.paint();
       else if (!rail && this.popup.open && !this.media.matches) this.position();
@@ -300,8 +301,8 @@ export class OpenDossiers {
     pointerArea.addEventListener('pointerenter', event => {
       view.pointerOver = event.pointerType !== 'touch';
     });
-    pointerArea.addEventListener('pointerleave', () => { view.pointerOver = false; applyOrder(); });
-    list.addEventListener('focusout', applyOrder);
+    pointerArea.addEventListener('pointerleave', () => { view.pointerOver = false; view.applyOrder(); });
+    list.addEventListener('focusout', view.applyOrder);
     return view;
   }
 
@@ -924,6 +925,7 @@ export class OpenDossiers {
   }
 
   openMenu(row, at) {
+    this.cancelPointerSwipe();
     const id = row.dataset.openDossier;
     const item = this.rowProjection(row);
     if (!item || !this.readCurrent()) return;
@@ -948,6 +950,7 @@ export class OpenDossiers {
     if (selectedText || this.doc.getSelection()?.isCollapsed === false) return { reason: 'Clear the text selection' };
     if (selected) return { reason: 'Move one dossier at a time' };
     if (this.moving) return { reason: 'A move is still saving' };
+    if (this.joining) return { reason: 'A join is still saving' };
 
     const page = this.pageFor(row), root = row.dataset.openDossier, step = way === 'up' ? -1 : 1;
     const neighbors = () => {
@@ -1003,11 +1006,70 @@ export class OpenDossiers {
   moveShortcut(event, row, selected = false) {
     const way = { ArrowUp: 'up', ArrowDown: 'down' }[event.key];
     if (!way || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
-        event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target)) return false;
+        event.altKey || event.ctrlKey || this.editorsOwnInput(event.target)) return false;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat) void this.moveDossier(row, way, { selected });
+    if (event.repeat) return true;
+    if (!event.shiftKey) void this.moveDossier(row, way, { selected });
+    else if (selected) this.moveNotice(row, 'Join one dossier at a time');
+    else this.proposeJoin(row, this.joinNeighbor(row, way), way);
     return true;
+  }
+
+  // A filtered or held Dock can have different neighbors from the Feed.
+  // Follow the rows the reader sees, never the grouped Notices button.
+  joinNeighbor(row, way) {
+    const rows = [...row.closest('ul').querySelectorAll(ROW)];
+    return rows[rows.indexOf(row) + (way === 'up' ? -1 : 1)];
+  }
+
+  proposeJoin(row, target, way) {
+    if (!target) {
+      this.moveNotice(row, way === 'up' ? 'No dossier above to join' : 'No dossier below to join');
+      return;
+    }
+    const page = this.pageFor(row), epoch = this.epoch, popupEpoch = this.popupEpoch;
+    const current = () => {
+      if (epoch !== this.epoch || popupEpoch !== this.popupEpoch || !this.readCurrent() || !this.mayMove?.() ||
+          !this.writeJoin || this.moving || this.doc.getSelection()?.isCollapsed === false ||
+          !row.getClientRects().length || !target.getClientRects().length ||
+          this.pageFor(row) !== page || this.pageFor(target) !== page || way && this.joinNeighbor(row, way) !== target)
+        return null;
+      const rows = [this.rowProjection(row), this.rowProjection(target)];
+      if (rows.some(item => !item || this.placements.get(item.root_id)?.pending || this.archiveFolds.has(item.root_id)) ||
+          rows[0].root_id === rows[1].root_id) return null;
+      return { from: rows[0].title, into: rows[1].title, rows,
+        token: JSON.stringify(rows.map(item => [item.root_id, item.title, item.kept, item.placement])) };
+    };
+    const choice = current();
+    if (!choice || this.joining) { this.moveNotice(row, 'These dossiers are unavailable to join'); return; }
+    this.moveNotice(row, '');
+    if (this.joinNotice) this.dismissUndo(this.joinNotice);
+    this.menuRequest = null;
+    const view = this.popup.contains(row) ? this.popList : this.rail.list;
+    this.activeMenu = openDossierJoin({ anchor: row, choice, current, doc: this.doc,
+      onClose: () => { view.joinOpen = false; view.applyOrder(); },
+      canRestore: () => Boolean(row.getClientRects().length),
+      say: words => this.moveNotice(row, words),
+      commit: now => this.saveJoin(row, target, now, () => current()?.token === choice.token).finally(view.applyOrder) });
+    view.joinOpen = Boolean(this.activeMenu);
+    this.activeMenu?.root.classList.add('dock-join-menu');
+  }
+
+  async saveJoin(row, target, choice, current) {
+    this.joining = row;
+    try {
+      const undo = await this.writeJoin(choice.rows, current);
+      if (!undo || !this.readCurrent()) return;
+      if (this.doc.activeElement === row && target.isConnected) target.focus({ preventScroll: true });
+      this.invalidate();
+      const notice = this.joinNotice = this.showUndo('Joined into “' + choice.into + '”', undo);
+      undo.dismissNotice = () => this.dismissUndo(notice);
+    } catch (error) {
+      this.moveNotice(row, error.receipt?.error?.message ?? error.message, 'trouble');
+    } finally {
+      this.joining = null;
+    }
   }
 
   moveNotice(row, reason, tone = 'note') {
@@ -1026,7 +1088,7 @@ export class OpenDossiers {
   async moveDossier(row, way, options) {
     const plan = this.moveChoice(row, way, options);
     const view = this.popup.contains(row) ? this.popList : this.rail?.list;
-    if (view?.orderDeferred) {
+    if (view?.orderDeferred && !this.joining) {
       const hold = this.holdScroll();
       this.paintList(view, { releaseOrder: true });
       hold.restore();
@@ -1251,7 +1313,7 @@ export class OpenDossiers {
       };
       return act;
     }, across => across !== 0, { suppressShortClick: true });
-    box.addEventListener('pointerdown', event => this.startPointerSwipe(box, event));
+    box.addEventListener('pointerdown', event => this.startPointerSwipe(box, event, cancelSwipe));
     box.addEventListener('click', event => {
       if (this.swipedBox !== box || !event.detail) return;
       this.swipedBox = null;
@@ -1264,19 +1326,23 @@ export class OpenDossiers {
     };
   }
 
-  startPointerSwipe(box, event) {
-    if (!event.isPrimary || event.pointerType === 'touch') return;
+  startPointerSwipe(box, event, cancelSwipe) {
+    if (!event.isPrimary) { this.cancelPointerSwipe(); return; }
     this.cancelPointerSwipe();
     this.swipedBox = null;
+    const touch = event.pointerType === 'touch';
+    if (touch && !event.target.closest('.open-dossier-folder')) return;
     const row = event.target.closest(ROW);
     const projection = row && this.rowProjection(row);
     if (event.button !== 0 || !projection || !this.readCurrent() || this.editorsOwnInput(event.target)) return;
     const surface = this.popup.contains(row) ? this.popup : this.rail?.part.details;
-    const tear = Boolean(surface && this.canTear());
-    if (!tear && !projection.kept) return;
+    const tear = Boolean(!touch && surface && this.canTear());
+    const join = this.writeJoin && this.mayMove?.() && !event.shiftKey && !event.ctrlKey &&
+      row.getAttribute('aria-selected') !== 'true';
+    if (!tear && !join && (touch || !projection.kept)) return;
     const bounds = row.getBoundingClientRect();
     this.pointerSwipe = {
-      box, row, surface, tear, id: event.pointerId, x: event.clientX, y: event.clientY, epoch: this.epoch,
+      box, row, surface, tear, join, cancelTouchSwipe: touch && cancelSwipe, id: event.pointerId, x: event.clientX, y: event.clientY, epoch: this.epoch,
       grabX: Math.min(event.clientX - bounds.left, 180), grabY: event.clientY - bounds.top,
     };
   }
@@ -1284,6 +1350,13 @@ export class OpenDossiers {
   canTear() {
     return this.tearLayer?.isConnected && this.openWindow && !this.media.matches && this.desktopPointer.matches &&
       !this.doc.documentElement.hasAttribute('data-touch-card-tools');
+  }
+
+  dropTarget(swipe, event) {
+    if (!swipe.join || swipe.epoch !== this.epoch || !this.mayMove()) return null;
+    // Pointer capture keeps reporting the source even over a different row.
+    const row = this.doc.elementFromPoint(event.clientX, event.clientY)?.closest(ROW);
+    return row && row !== swipe.row && swipe.box.contains(row) && this.rowProjection(row) ? row : null;
   }
 
   movePointerSwipe(event) {
@@ -1295,13 +1368,25 @@ export class OpenDossiers {
     }
     const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
     if (!swipe.dragged) {
-      const moved = swipe.tear ? Math.hypot(dx, dy) > 6 :
+      // Let a horizontal touch keep its archive gesture, even on the folder.
+      if (swipe.cancelTouchSwipe) {
+        if (Math.hypot(dx, dy) <= 8) return;
+        if (Math.abs(dx) > Math.abs(dy)) { this.cancelPointerSwipe(); return; }
+        swipe.cancelTouchSwipe();
+      }
+      const moved = swipe.tear || swipe.join ? Math.hypot(dx, dy) > 6 :
         Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) && Math.abs(dy) < 40;
       if (!moved) return;
       swipe.dragged = true;
       this.win.getSelection()?.removeAllRanges();
       this.activeMenu?.close(false);
       swipe.row.setPointerCapture(event.pointerId);
+    }
+    const target = this.dropTarget(swipe, event);
+    if (target !== swipe.target) {
+      swipe.target?.removeAttribute('data-join-target');
+      swipe.target = target;
+      target?.setAttribute('data-join-target', '');
     }
     if (swipe.tear && this.canTear()) {
       const point = tearPoint(event, swipe);
@@ -1325,6 +1410,7 @@ export class OpenDossiers {
     if (!swipe) return;
     this.pointerSwipe = null;
     swipe.ghost?.remove();
+    swipe.target?.removeAttribute('data-join-target');
     if (!swipe.dragged) return;
     this.swipedBox = swipe.box;
     if (swipe.row.hasPointerCapture(swipe.id)) swipe.row.releasePointerCapture(swipe.id);
@@ -1346,6 +1432,11 @@ export class OpenDossiers {
       return;
     }
 
+    const target = this.dropTarget(swipe, event);
+    if (target) {
+      if (target === swipe.target) this.proposeJoin(swipe.row, target);
+      return;
+    }
     const across = event.clientX - swipe.x;
     if (Math.abs(across) < 80 || Math.abs(event.clientY - swipe.y) > 40 || !this.keptRow(swipe.row)) return;
     if (across < 0) this.land(swipe.row).catch(this.failed);
@@ -1457,9 +1548,12 @@ export class OpenDossiers {
     }
   }
 
-  holdsRowOrder({ pointerOver, list }) {
+  holdsRowOrder({ pointerOver, list, joinOpen }) {
     const active = this.doc.activeElement;
-    return pointerOver || list.contains(active) && active.matches(ROW_CONTROL) && active.matches(':focus-visible');
+    // The question temporarily moves focus off its row. Keep the visible
+    // neighbors stable through confirmation, including right after Undo.
+    return pointerOver || joinOpen || Boolean(this.joining && list.contains(this.joining)) ||
+      list.contains(active) && active.matches(ROW_CONTROL) && active.matches(':focus-visible');
   }
 
   paintList(view, { releaseOrder = false } = {}) {

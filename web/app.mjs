@@ -10860,6 +10860,17 @@ async function initialize() {
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
+      writeJoin: async (rows, current) => {
+        const feed = stackFeed, view = singleDossier;
+        if (!feed) throw Error('The feed is still loading');
+        // A positions refresh can clear the joined center before its receipt settles.
+        const follow = view?.enabled && view.root === rows[0].root_id && feed.singleDossierWorkflow.sameSelection();
+        const undo = await feed.joinFromRail(rows, current);
+        if (!undo || feed !== stackFeed) return;
+        if (follow && follow() && view.enabled && (!view.root || view.root === rows[0].root_id))
+          openSingleDossier(rows[1].root_id, { focus: false }).catch(failed);
+        return undo;
+      },
       writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',

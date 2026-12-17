@@ -484,13 +484,14 @@ export class ThingsRail {
 
   dossierShortcut(event) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
-        event.altKey || event.ctrlKey || event.shiftKey || writing(event.target) || writing(this.doc.activeElement))
+        event.altKey || event.ctrlKey || writing(event.target) || writing(this.doc.activeElement))
       return false;
     const targets = this.dossierSelection.dossierTargets(event);
     if (!targets) return false;
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown')
       return targets.section === 'open' && this.handles?.openDossiers?.moveShortcut(event, targets.row,
         this.dossierSelection.has(targets.row));
+    if (event.shiftKey) return false;
     const action = { ArrowRight: 'aside', Backspace: 'trash' }[event.key];
     if (!action) return false;
     event.preventDefault();

@@ -1356,6 +1356,65 @@ export class StackFeed {
       before: stacks.map(stack => positionOf(stack)?.order_key ?? stack.orderKey ?? stack.placed) };
   }
 
+  // Dock roots need not have a card on this page. Resolve just the two
+  // named roots, then fence the join and its inverse on their exact receipts.
+  async joinFromRail(rows, current) {
+    const topic_id = this.archiveTopic, message_ids = rows.map(row => row.root_id);
+    const [id, into] = message_ids;
+    const { authority_id, authority_epoch } = this.authority();
+    const available = () => {
+      if (this.gone || !current() || this.archiveTopic !== topic_id) return false;
+      const authority = this.authority();
+      return authority.authority_id === authority_id && authority.authority_epoch === authority_epoch &&
+        !message_ids.some(root => this.pending.has(root)) &&
+        ![...this.doubts.values()].some(act => act.kind === 'stack.join' && message_ids.includes(act.item.id));
+    };
+    if (!available() || !topic_id || !id || !into || id === into) throw Error('These dossiers are unavailable to join');
+
+    // Reserve the shortcut now. A slow read or receipt must not let ⌘Z
+    // reverse the previous action or jump ahead of a later one.
+    const source = join_revision => ({ id, topic_id, acts: { join_revision } });
+    let inverse;
+    const undo = this.remember(() => {
+      this.confirmedAct('stack.join', inverse, { into: null }).then(() => {
+        if (!this.gone) { this.arrange(); this.say('Put back'); }
+      }).catch(error => { if (!this.gone && !(error instanceof ActFailure)) this.status(error); });
+      return false;
+    }, { kind: 'dock-move', ready: () => Boolean(inverse) });
+    try {
+      const answer = checkedView(await this.readNamed('stack_positions', { topic_id, message_ids }), this.instanceId);
+      const positions = new Map(answer.items?.map(row => [row.message_id, row.stack_position]));
+      if (!available() || answer.topic_id !== topic_id || positions.size !== 2 || rows.some(row => {
+        const position = positions.get(row.root_id), place = row.placement;
+        return position?.root_id !== row.root_id || position.trashed || Boolean(position.below) !== Boolean(row.kept) ||
+          position.name?.text && position.name.text !== row.title ||
+          !Number.isSafeInteger(position.join_revision) || position.join_revision < 0 ||
+          place && (position.aside_revision !== place.aside_revision || position.order_key !== place.order_key ||
+            place.place_revision !== undefined && position.place_revision !== place.place_revision);
+      })) {
+        if (!this.gone) this.reread();
+        throw Error('The Dock changed. Open Join again.');
+      }
+      const revision = positions.get(id).join_revision;
+      // A visible root can already belong to a dossier outside this reader's
+      // view. Only a prior split is safe to replace and then undo with null.
+      if (revision > 0) {
+        const named = checkedView(await this.readNamed('topic_messages', { topic_id, message_ids: [id] }), this.instanceId);
+        const item = named.items?.[0];
+        if (!available() || named.items?.length !== 1 || item?.id !== id || item.topic_id !== topic_id || item.withheld ||
+            item.acts?.join_revision !== revision || item.acts.joined !== null)
+          throw Error('The Dock changed. Open Join again.');
+      }
+      const receipt = await this.confirmedAct('stack.join', source(revision), { into });
+      if (this.gone || !receipt.changed) return;
+      inverse = source(receipt.join_revision);
+      this.arrange();
+      return undo;
+    } finally {
+      if (!inverse) undo.discard();
+    }
+  }
+
   async moveFromRail(plan, way) {
     if (!plan.current() || this.gone) return;
     const { changes, dockRows } = plan;

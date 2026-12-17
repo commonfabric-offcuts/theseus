@@ -492,6 +492,11 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossier-row[aria-current=true]{background:var(--row-current)}
 .open-dossier-row:active{background:color-mix(in srgb,var(--accent) 20%,var(--panel))}
 .open-dossier-row:focus-visible,.open-dossier-row[data-kept][aria-current=true]:focus{outline:2px solid var(--focus);outline-offset:-2px}
+/* A second confirmation must sit above the previous Join's Undo. */
+html body .message-menu-list.dock-join-menu{z-index:96}
+.open-dossier-row[data-join-target]{outline:2px solid var(--focus);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 20%,var(--panel));cursor:copy}
+/* Drag the folder by touch. The title stays available for scrolling and swipes. */
+.open-dossier-row[data-open-dossier] .open-dossier-folder{touch-action:none;align-self:stretch;align-items:center;padding-inline:.4rem;margin-inline:-.4rem}
 .open-dossier-caption{display:flex;align-items:baseline;gap:.28rem;min-width:0}
 .open-dossier-title,.open-dossier-detail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .open-dossier-row[data-kept]:not([data-in-window]) .open-dossier-title{color:var(--muted)}

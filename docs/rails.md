@@ -503,8 +503,15 @@ below the edge, the cue scrolls to it. The heading gives the total.
 On desktop, drag a Dock row outside its rail section or title pop-up. A
 small window outline follows the pointer outside. Drop it to open the
 dossier's window at that point. The row keeps its feed or closed state.
-A release back inside uses the row's usual swipe, Escape cancels, and touch
-uses the existing swipe. The window opens the same dossier as its ⧉ control.
+Escape cancels the drag. The window opens the same dossier as its ⧉ control.
+
+Drop a row onto another dossier in the same Dock to join the first into
+the second. On a touch screen, drag from the folder icon. The rest of the
+row scrolls as usual, and a horizontal swipe still works. ⇧⌘↑ and ⇧⌘↓
+choose the dossier immediately above or below in the displayed Dock.
+The grouped Notices row cannot join. The confirmation names both dossiers
+and starts on Cancel. Only confirming joins them for everyone here. ⌘Z
+undoes the join.
 
 ## Moving in place
 
