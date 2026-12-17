@@ -114,12 +114,12 @@ async function check({ origin, actor, agent }, width, look) {
     ]), [true, '2px', 'none']);
     await press(dossier.getByRole('button', { name: /Go to your message from/ }));
     await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
-    const changes = edited.getByRole('button', { name: 'Changes', exact: true });
+    const echo = dossier.locator(`#dossier-changes-${revision}`);
+    const changes = edited.getByRole('button', { name: /Show changes to message.*revision 3/ });
     await press(changes);
-    await edited.getByText(/Revision 3/).waitFor();
-    await edited.getByText(/Revision 2/).waitFor();
-    await press(edited.getByRole('button', { name: /Show changes to message.*revision 3/ }));
-    await edited.locator('.message-edit-history ins').getByText('Birch', { exact: false }).waitFor();
+    await echo.locator('ins').getByText('Birch', { exact: false }).waitFor();
+    await press(echo.getByRole('button', { name: 'Earlier revisions', exact: true }));
+    await echo.getByText(/Revision 2/).waitFor();
     await press(changes);
 
     const firstMarker = await marker.getAttribute('aria-label');
