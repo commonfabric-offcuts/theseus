@@ -64,12 +64,20 @@ async function hold(page, pattern) {
 }
 
 async function check(width, look) {
-  const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: true, isMobile: width <= 760,
+  const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true, isMobile: width <= 760,
     reducedMotion: 'reduce', colorScheme: look === 'paper' ? 'light' : 'dark' });
-  page.setDefaultTimeout(10000);
-  page.on('pageerror', error => faults.push(error.message));
-  await page.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
-  await page.addInitScript(watchHeader);
+  context.setDefaultTimeout(10000);
+  await context.addInitScript(theme => localStorage.setItem('theseus-look', theme), look);
+  await context.addInitScript(watchHeader);
+  // Only the in-place move shares a document. A new page for each cold
+  // load keeps cancellation of the previous page's reads out of WebKit.
+  let page, drawer;
+  const fresh = async () => {
+    await page?.close();
+    page = await context.newPage();
+    page.on('pageerror', error => faults.push(error.message));
+    drawer = page.locator('#rail-open');
+  };
   const ready = async () => {
     await page.locator('body[data-ready=true]').waitFor();
     await ticks(page);
@@ -84,7 +92,6 @@ async function check(width, look) {
     console.log(width, name, JSON.stringify(frames));
     return frames;
   };
-  const drawer = page.locator('#rail-open');
   const open = async () => {
     await drawer.tap();
     await page.locator('#rail.open').waitFor();
@@ -111,6 +118,7 @@ async function check(width, look) {
     await page.locator('html[data-things-open]').waitFor({ state: 'detached' });
   };
 
+  await fresh();
   const entry = await hold(page, '**/app.mjs');
   const bootstrap = await hold(page, '**/api/bootstrap');
   try {
@@ -162,6 +170,7 @@ async function check(width, look) {
 
   if (width === 390) {
     for (const route of ['workspace=w1', 'pipeline=w1']) {
+      await fresh();
       await page.goto(origin + '/?' + route);
       await ready();
       await shot(route.split('=')[0]);
@@ -171,6 +180,7 @@ async function check(width, look) {
     }
 
     // A refused topic still offers both ways out.
+    await fresh();
     await page.goto(origin + '/?topic=missing');
     await page.locator('#app-status #start-reload').waitFor();
     await shot('refused');
@@ -178,6 +188,7 @@ async function check(width, look) {
     await checkDrawer();
 
     // A Conversation may turn into an Outcome after the right button was created.
+    await fresh();
     await page.route('**/api/view', async route => {
       const name = route.request().postDataJSON().name;
       if (name === 'conversation') {
@@ -192,10 +203,11 @@ async function check(width, look) {
     await page.locator('#outcome-page').waitFor();
     await record('missing conversation');
     await checkDrawer();
-    await page.unroute('**/api/view');
+    await page.unrouteAll({ behavior: 'wait' });
   }
 
   for (const path of ['/?health', '/']) {
+    await fresh();
     const opening = await hold(page, '**/api/bootstrap');
     try {
       await page.goto(origin + path, { waitUntil: 'commit' });
@@ -209,7 +221,7 @@ async function check(width, look) {
     assert.equal(await drawer.isVisible(), false);
     if (path === '/?health') await page.locator('#main > #outcomes-home').waitFor();
   }
-  await page.close();
+  await context.close();
 }
 
 async function checkDesktop() {
