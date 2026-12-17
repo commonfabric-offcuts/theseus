@@ -1449,7 +1449,7 @@ export class InlineComposer {
     const unconfirmed = this.presentation.availabilityUnconfirmed;
     paintSaveStatus(this.$('save-state'), unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
-    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), unconfirmed || !state.sign
+    if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign
       ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
     this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
