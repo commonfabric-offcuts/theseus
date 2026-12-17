@@ -201,13 +201,19 @@
 @media(forced-colors:active){
   .topic-rail-title~.topic-state.mine::before{forced-color-adjust:none;background:Highlight;color:HighlightText}
 }
-/* "Roomy" at the foot (rail-density.mjs): only where the dense rail applies. */
-.rail-density{display:none}
-@media (pointer:fine) and (min-width:761px){
+/* The drawer keeps its two-row outcome layout at every density. */
+@media (pointer:coarse), (max-width:760px) {
+  :root { --rail-touch-row: 44px; }
+  :root[data-rail-regular] { --rail-touch-row: 48px; }
+  :root[data-rail-roomy] { --rail-touch-row: 54px; }
+  #outline :is(.ol-name, .ol-folder-name, a.nav-item) { min-height: var(--rail-touch-row); }
+}
+/* Density is selectable on any device. The drag handle is desktop only. */
   .rail-density{display:inline-flex;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
   .rail-density button{min-height:0;height:1.25rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}
   .rail-density button:hover{color:var(--ink);background:transparent}
   .rail-density button[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:600}
+@media (pointer:fine) and (min-width:761px){
   /* The rail's width, dragged at its edge and kept on this device (rail-density.mjs). */
   .rail-resize{grid-column:1;grid-row:1;justify-self:end;align-self:start;position:sticky;top:0;z-index:4;width:7px;height:100dvh;margin-right:-4px;cursor:col-resize;touch-action:none}
   .rail-resize::after{content:"";position:absolute;inset:0 3px;background:transparent;transition:background .12s}

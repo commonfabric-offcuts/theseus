@@ -23,8 +23,9 @@ import { pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './penci
 import { PencilSearch } from './pencil-search.mjs';
 import { PencilConversation } from './pencil-conversation.mjs';
 import { destinationName, PencilDestination } from './pencil-destination.mjs';
+import { dossierOccupied, dossierImage } from './dossier-writing.mjs';
 import { SheetDossier } from './sheet-dossier.mjs';
-import { holdsWriting, written, WRITING_FIELDS } from './editor.mjs';
+import { holdsWriting, noWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { CardDesignPicker } from './card-design-picker.mjs';
 import { isPictureAttachment } from './api.mjs';
@@ -344,6 +345,78 @@ export class InlineComposer {
     const send = this.imageSend;
     return Boolean(send && this.sheet?.open &&
       send.opening === this.opening && send.presentation === this.presentation);
+  }
+  // A card reply can also live outside the sheet. Only the currently hosted
+  // field has a Dossier tab to move to.
+  enableReplyDestinations(pencil) {
+    if (this.destinationPick || !pencil.conversation) return;
+    const { api, bootstrap } = pencil.callbacks.conversation;
+    this.destinationPick = new PencilDestination({
+      field: this.field, api, instance: bootstrap.instance_id,
+      source: () => pencil.presentation?.topic.id,
+      admits: () => pencil.dossierPencilOpen && pencil.hostedReplyField === this.field &&
+        this.admits() && !this.state().readOnly && pencil.admits() && !pencil.state().readOnly,
+      choose: (target, query) => pencil.moveReplyToDossier(this, target, query),
+    });
+  }
+  async moveReplyToDossier(reply, target, { start, end }) {
+    const from = reply.editor, source = reply.presentation, draft = from.draft;
+    const editor = this.editor, p = this.presentation;
+    const registry = this.callbacks.conversation.replyRegistry();
+    const needsReview = e => e.conflict || e.authorityRecovery || e.unavailable || e.journalError || e.dossierSendPending ||
+      e.submissions.some(item => !item.detached && ['preparing', 'prepared', 'refused'].includes(item.status));
+    const ready = () => registry.ownsInlineDraft(p, editor) && reply.admits(source, from) &&
+      !needsReview(editor) && !needsReview(from);
+    if (!ready()) {
+      reply.notice('Review your drafts before moving this reply.');
+      return;
+    }
+    if (holdsWriting(editor.draft) || dossierOccupied(editor) || this.conversation.pending || this.conversation.result) {
+      reply.notice('Dossier already has a draft. Open it ⌥D');
+      return;
+    }
+    const reason = source.source.whisper || draft.whisper ? "it's private" :
+      draft.quotes.length ? 'it has a quote' :
+      dossierImage(from) || imageBarrier(from) ? 'it has attachments' :
+      draft.wiki_subject ? 'it has a Wiki subject' : '';
+    if (reason) {
+      reply.notice('This reply stays here: ' + reason);
+      return;
+    }
+    const version = from.localVersion, cycle = from.clientCycleId;
+    const destinationCycle = editor.clientCycleId;
+    if (!this.chooseKind('message')) return;
+    const body = draft.body.slice(0, start) + draft.body.slice(end);
+    // The default reply recipient belongs to the old thread. Carry deliberate
+    // addressing and let the new message resolve names typed in its text.
+    const addressees = draft.intent == null && draft.whisper == null
+      ? draft.addressees.filter(name => !from.offered?.includes(name)) : draft.addressees;
+    // receive also declines unrelated names offered to an empty Dossier tab.
+    editor.receive({ ...noWriting(), body, pencil_destination: target, addressees,
+      intent: draft.intent ?? null, whisper: draft.whisper ?? null, mention_exclusions: draft.mention_exclusions ?? null,
+      caret: { start, end: start, direction: 'none' } });
+    this.drawEditor();
+    this.paintRecipients();
+    this.paintStatus();
+    this.field.focus({ preventScroll: true });
+    this.field.setSelectionRange(start, start);
+    this.notice('');
+    try {
+      // The new editor owns a durable copy before the old one is cleared.
+      // Preserve a newer reply if the reader has already switched back.
+      await registry.edited(editor);
+      if (!ready() || editor.clientCycleId !== destinationCycle || from.localVersion !== version ||
+          from.clientCycleId !== cycle || dossierImage(from) || imageBarrier(from)) return;
+      from.edit(noWriting());
+      reply.drawEditor();
+      reply.paintRecipients();
+      reply.paintStatus();
+      await registry.edited(from);
+      const cleared = from.localVersion;
+      await registry.flush(from);
+      if (from.clientCycleId === cycle && from.localVersion === cleared && (from.dirty || needsReview(from)))
+        this.notice('Dossier has your writing. Check Reply before leaving this page.', p, editor);
+    } catch (error) { this.notice(error, p, editor); }
   }
   destinationMode() {
     return !this.agentDay && ['message', 'conversation'].includes(this.mode ?? this.kind);
@@ -1012,6 +1085,20 @@ export class InlineComposer {
   }
   popAddressed(addressee, intent, returnFocus, { explicit = false } = {}) {
     return this.popWithRecipients([addressee], { returnFocus, intent, explicit });
+  }
+  popAgentCardAsk(actor, returnFocus) {
+    const editor = this.editor;
+    if (!editor || !this.admits()) return;
+    const { draft } = editor;
+    if (holdsWriting(draft)) {
+      const names = this.names(editor);
+      const sameAsk = draft.intent === 'ask' && !draft.whisper && !draft.wiki_subject &&
+        !draft.pencil_destination && names.length === 1 && names[0] === actor;
+      if (this.pop('message', { returnFocus }) && !sameAsk)
+        this.notice('Finish this draft before opening another Ask.');
+      return;
+    }
+    return this.popAddressed(actor, 'ask', returnFocus, { explicit: true });
   }
   popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false }) {
     const editor = this.editor;

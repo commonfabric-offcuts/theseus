@@ -44,7 +44,7 @@ class TeamCardMessagesCase(ReaderCase):
         self.assertEqual((question["topic_id"], question["topic_title"]), ("t2", "t2"))
         self.assertEqual((wait["ask_id"], wait["text"]), (newest, "Newest choice"))
         self.assertEqual((wait["options"], wait["default"], wait["can_choose"]), (["Now", "Later"], "Now", True))
-        self.assertEqual([row["message_id"] for row in a["latest"]], [latest, newest])
+        self.assertEqual([row["message_id"] for row in a["latest"]], [latest, newest, second, oldest])
         excerpt = a["latest"][0]["excerpt"]
         self.assertTrue(excerpt.startswith("Current words "))
         self.assertEqual(len(excerpt), 180)
@@ -63,6 +63,25 @@ class TeamCardMessagesCase(ReaderCase):
                          (2, [second, oldest]))
         self.assertEqual(self.for_you()["count"], for_you["count"] - 1)
         self.assertNotIn(newest, [row["wait"].get("ask_id") for row in self.for_you()["items"]])
+
+    def test_latest_is_five_by_default_and_more_is_ten_in_the_same_read(self):
+        self.topic("t2")
+        messages = []
+        for count in range(13):
+            if count:
+                messages.insert(0, self.post(f"Update {count}", "t2" if count % 3 == 0 else "t1"))
+            if count not in (0, 1, 5, 10, 12):
+                continue
+            for args, limit in (({}, 5), ({"limit": 1}, 1), ({"limit": 10}, 10)):
+                with self.subTest(count=count, args=args):
+                    other, card = self.cards(**args)["items"]
+                    self.assertEqual(other["latest"], [])
+                    self.assertEqual([row["message_id"] for row in card["latest"]], messages[:limit])
+                    local = self.cards(topic_id="t1", **args)["items"][1]
+                    expected = [mid for n, mid in zip(range(count, 0, -1), messages) if n % 3]
+                    self.assertEqual([row["message_id"] for row in local["latest"]], expected[:limit])
+        for invalid in (0, -1, 11, True, 1.5, "5", None):
+            self.assertEqual(self.cards(limit=invalid)["error"]["code"], "INVALID_ARGUMENT")
 
     def test_latest_excerpt_uses_the_words_after_a_long_citation(self):
         cited = "Long cited passage. " * 80
@@ -218,9 +237,15 @@ class TeamCardMessagesCase(ReaderCase):
                            )]
                     self.assertEqual(bad, [], bad)
 
-        before, cost = measure()
+        # Saturate the longer preview before adding older history.
+        for i in range(10):
+            self.post(f"Recent {i}")
+        measure()
+        default_reads = len(statements)
+        before, cost = measure(limit=10)
+        self.assertEqual(len(statements), default_reads)
         outside = self.conversation("w2")
-        # Add retained history older than the latest two and unrelated work newer than them.
+        # Add retained history older than the latest ten and unrelated work newer than them.
         self.sql(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000) "
             "INSERT INTO messages(seq,id,topic_id,author_id,body,attachments,quotes,addressees,operation_id,sent_ms) "
@@ -235,6 +260,6 @@ class TeamCardMessagesCase(ReaderCase):
         self.sql(
             "INSERT INTO topic_waiting(topic_id,actor_id,state_ms,archived,said,ask_message_id) "
             "SELECT id,'owner',0,0,0,'outside-1' FROM topics WHERE id LIKE 'outside-topic-%'")
-        after, expanded = measure()
+        after, expanded = measure(limit=10)
         self.assertEqual(after, before)
         self.assertLessEqual(expanded, cost + 20, (cost, expanded))

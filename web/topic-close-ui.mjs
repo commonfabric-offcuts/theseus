@@ -88,6 +88,10 @@ export async function topicCloseUI({ doc, shell, api, bootstrap, open, current }
     Promise.resolve(open({ kind: 'workspace', id: row.workspaceId }, 'Outcome')).catch(error => { ui.error = `The topic change is kept. ${error.message}`; ui.render(); });
   };
   return {
+    async undo(id) {
+      await ui.actions?.undo(id);
+      return ui.actions?.rows.get(id)?.phase === 'undone';
+    },
     send(topic, envelope) {
       if (!closesTopic(envelope)) return api.command(envelope);
       if (!ui.actions || !ui.usable) return Promise.reject(Error(ui.storageError ?? ui.error ?? 'The topic change could not be kept on this device.'));

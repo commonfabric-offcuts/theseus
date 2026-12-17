@@ -68,3 +68,22 @@ test('a recent release appears once without hiding a newer release outside the t
   await cards.load([actor.actor_id]);
   assert.equal(section.querySelector('.agent-output-releases'), null);
 });
+
+test('folded Outputs counts a release outside the tile limit once', async () => {
+  const doc = miniDocument();
+  const actor = { actor_id: 'agent' };
+  const release = { kind: 'release', title: 'Release 477', release: 477,
+    topic_id: 'releases', message_id: 'release-477' };
+  const notes = [1, 2, 3].map(revision => ({
+    kind: 'page', title: 'Build note ' + revision, owner_scope: { kind: 'workspace', id: 'team' },
+    source_ref: { kind: 'memory', id: 'note-' + revision, revision },
+  }));
+  const cards = new TeamCardOutputs({ host: { ownerDocument: doc }, workspace: 'team',
+    read: async () => ({ items: [{ ...actor, outputs: [...notes, release], releases: [release] }] }) });
+  const section = cards.section({ button: () => doc.createElement('button') }, actor, 'Agent', { compact: true });
+  const view = cards.views.get(actor.actor_id);
+  view.summary = doc.createElement('p');
+  await cards.load([actor.actor_id]);
+  assert.equal(view.summary.textContent, '4 · Note, Release');
+  assert.equal(section.querySelector('.agent-output-releases').children[0].textContent, 'Releases today: 477');
+});
