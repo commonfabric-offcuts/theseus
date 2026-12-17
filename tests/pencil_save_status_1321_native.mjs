@@ -111,6 +111,7 @@ try {
         await page.mouse.up();
       }
       assert.deepEqual(seen, new Set([full, short, '']));
+      await narrow(status, 'reply');
       for (const [width, open] of [[1440, true], [1024, true], [1024, false], [1440, false]]) {
         await page.setViewportSize({ width, height: 900 });
         if (!open && width === 1024) await sheet.locator('#new-message-close').press('Enter');
@@ -133,6 +134,33 @@ try {
       await checkStatus(status, look + ' Send');
       await sheet.screenshot({ path: out + '/' + engine + '-' + look + '-send.png', animations: 'disabled' });
     });
+    await page.locator('#new-message').click();
+    await page.locator('#inline-kind-message').click();
+    await sheet.locator('#inline-who-chip').click();
+    await sheet.locator('#inline-recipient-chips button[data-name="' + agent + '"]').click();
+    await sheet.locator('#inline-who-done').click();
+    const saved = sheet.locator('#inline-save-state[data-save=saved]');
+    await saved.waitFor();
+    await narrow(saved, 'dossier');
+
+    // The desktop grip stops at 760. Reproduce the space available beside
+    // a docked Notebook without changing the recipient or the draft.
+    async function narrow(target, kind) {
+      for (const width of [610, 586]) {
+        await sheet.evaluate((el, width) => {
+          el.style.minWidth = '0';
+          el.style.maxWidth = width + 'px';
+        }, width);
+        assert.ok(Math.abs((await sheet.boundingBox()).width - width) < 1);
+        await target.hover();
+        await checkStatus(target, kind + ' ' + width, kind === 'reply' ? full : 'Saved to Theseus');
+        if (width === 610) {
+          await sheet.screenshot({ path: out + '/' + engine + '-' + look + '-' + kind + '-610.png', animations: 'disabled' });
+        }
+      }
+      await sheet.evaluate(el => { el.style.removeProperty('min-width'); el.style.removeProperty('max-width'); });
+      await page.mouse.move(0, 0);
+    }
     await page.close();
   }
   assert.deepEqual(errors, []);
@@ -151,6 +179,8 @@ async function checkStatus(status, label, expected = full) {
       const { left, right, top, bottom, width } = el.getBoundingClientRect();
       return { left, right, top, bottom, width };
     };
+    const dialog = node.closest('#new-message-sheet');
+    const edge = box(dialog), close = box(dialog.querySelector('#new-message-close'));
     const status = box(node), host = box(node.parentElement);
     const who = box(head.querySelector('.who-chip')), to = box(head.querySelector('.to-note'));
     const send = head.querySelector('.compose-send'), action = box(send);
@@ -168,6 +198,8 @@ async function checkStatus(status, label, expected = full) {
     }
     const glyph = getComputedStyle(node, '::before');
     return {
+      inside: host.left >= edge.left && host.right <= edge.right && action.right <= edge.right &&
+        (!close.width || (close.right <= edge.right && (!intersects(close) || host.right < close.left))),
       line, clipped, name: node.getAttribute('aria-label'), glyph: parseFloat(glyph.width),
       left: status.left, right: status.right, width: status.width,
       bounded: status.left >= Math.max(who.right, to.right, host.left) - 1 &&
@@ -176,6 +208,7 @@ async function checkStatus(status, label, expected = full) {
     };
   });
   console.log(label, JSON.stringify(measured));
+  assert.ok(measured.inside, label + ' keeps status, action and Close inside the sheet');
   assert.ok(measured.bounded && measured.hittable, label + ' keeps the save inside its slot and Send clear');
   assert.ok(measured.glyph > 0 && measured.width >= measured.glyph && !measured.clipped, label + ' fits whole clauses');
   assert.ok(measured.line === '' || measured.line === expected || (expected === full && measured.line === short));

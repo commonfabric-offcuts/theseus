@@ -307,7 +307,7 @@ dialog.composer-home[open]:not(.notebook-mode){
     --save-ring: calc(.45rem + 2px);
     &:not([data-kind=dossier-reply]):has(> .compose-head > .save-status > :is([data-save=saving], [data-save=saved])),
     &[data-kind=dossier-reply]:has(#inline-center-dossier-reply .save-status > :is([data-save=saving], [data-save=saved])) {
-      --pencil-to-save: auto minmax(var(--save-ring), 1fr);
+      --pencil-to-save: minmax(0, max-content) minmax(var(--save-ring), 1fr);
     }
 
     /* Only the first flex line is visible. The ring, complete clauses
@@ -328,6 +328,7 @@ dialog.composer-home[open]:not(.notebook-mode){
       & > span {
         display: inline-flex;
         padding-inline-start: 0;
+        column-gap: .28em;
         white-space: nowrap;
       }
       & > span::before {
