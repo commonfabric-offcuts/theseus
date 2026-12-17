@@ -24,6 +24,8 @@ class TopicPulseCase(ReaderCase):
         answer = self.store.view(actor, "topic_pulse", {"topic_id": "t1"})
         self.assertNotIn("error", answer, answer)
         self.assertEqual(answer["topic_id"], "t1")
+        revision = answer["pulse"]["revision"] if answer["pulse"] else 0
+        self.assertEqual(answer["relevant_versions"]["topic_pulse"], revision)
         return answer["pulse"]
 
     def post(self, **args):
@@ -91,7 +93,25 @@ class TopicPulseCase(ReaderCase):
         self.rejected(self.store.view("other-reader", "topic_pulse", {"topic_id": "t1"}), "FORBIDDEN")
         self.committed(self.command("outcome.end_set", {"state": "archived"}, {"workspace_id": "w1"}))
         self.rejected(self.pulse("Closed.", revision=1), "OUTCOME_ARCHIVED")
+        self.rejected(self.pulse(revision=1), "OUTCOME_ARCHIVED")
         self.assertEqual(self.read()["revision"], 1)
+
+    def test_archive_or_replacement_keeps_the_last_pulse_readable_but_stops_writes(self):
+        first = self.pulse(op="before-archive")
+        self.committed(first)
+        for archived in (True, False):
+            version = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+            self.committed(self.command("topic.update", {"archived": archived}, {"topic_id": "t1"},
+                                        {"topic_revision": version}))
+            if archived:
+                self.rejected(self.pulse("Late.", revision=1), "PULSE_TOPIC_UNAVAILABLE")
+                self.assertEqual(self.read()["revision"], 1)
+                self.assertEqual(self.pulse(op="before-archive"), first)
+        self.committed(self.pulse("Open again.", revision=1))
+        replacement = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        self.sql("UPDATE topics SET replaced_by=? WHERE id='t1'", (replacement,))
+        self.rejected(self.pulse("Late.", revision=2), "PULSE_TOPIC_UNAVAILABLE")
+        self.assertEqual(self.read()["headline"], "Open again.")
 
     def test_only_public_current_roots_in_this_topic(self):
         root = self.opening["id"]

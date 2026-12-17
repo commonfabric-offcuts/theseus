@@ -76,6 +76,9 @@ class TopicPulse:
         if set(target) != {"topic_id"}:
             raise Refusal("INVALID_ARGUMENT", "Name one topic for the Pulse")
         topic = self._topic(db, actor, target["topic_id"])
+        self._refuse_if_closed(db, actor, topic["workspace_id"])
+        if topic["archived"] or topic["replaced_by"] is not None:
+            raise Refusal("PULSE_TOPIC_UNAVAILABLE", "Choose an open topic for the Pulse")
         topic_id = topic["id"]
         current = _latest(db, topic_id)
         revision = current["revision"] if current else 0
@@ -116,4 +119,5 @@ class TopicPulse:
                         raise
                     continue
                 pulse["moves"].append(move)
-        return {"instance_id": self.instance_id, "topic_id": topic["id"], "pulse": pulse}
+        return {"instance_id": self.instance_id, "topic_id": topic["id"], "pulse": pulse,
+                "relevant_versions": {"topic_pulse": row["revision"] if row else 0}}

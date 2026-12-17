@@ -172,8 +172,9 @@ was reopened by a message, since Core then clears it.
 
 ## Topic Pulse
 
-An enabled agent that can post in the topic can write its Pulse. Every
-reader of the topic sees the same headline and latest moves. Write only
+An enabled agent that can post in the topic can write its Pulse while
+the outcome is open and the topic is neither archived nor replaced.
+Readers can still see the last Pulse after writing closes. Write only
 what the whole topic can see. A Pulse is separate from a topic's state,
 waits and messages. It sends no deliveries and leaves activity alone.
 
@@ -191,8 +192,11 @@ Repeat the same operation to recover the original receipt. A stale revision
 returns `REVISION_CONFLICT` with the current `pulse_revision`. Unchanged
 words and moves at the current revision keep the original writer and time.
 
-Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse}`.
-Before the first write, `pulse` is null. Otherwise it contains `revision`,
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, relevant_versions}`.
+`relevant_versions.topic_pulse` tracks the stored revision, starting at zero.
+A dossier move, join or unsend can change which links are visible without
+changing that revision. Before the first write, `pulse` is null.
+Otherwise it contains `revision`,
 `headline`, `moves`, `writer_id` and `written_ms`. The view omits moves
 whose roots have left the topic, become unavailable or joined another
 dossier. Core keeps the original revisions in the append-only
