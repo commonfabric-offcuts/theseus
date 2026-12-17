@@ -37,18 +37,23 @@ async function newPage(page, panel, words) {
   await closePage(page);
 }
 
-async function assertDesktopRailBesideKnowledge(page, density) {
-  const { main, rail } = await page.evaluate(() => ({
-    main: document.getElementById('main').getBoundingClientRect().toJSON(),
-    rail: document.getElementById('things').getBoundingClientRect().toJSON(),
+async function assertKnowledgeWidth(page, density) {
+  const { main, rail, width } = await page.evaluate(() => ({
+    main: document.getElementById('main').getBoundingClientRect().right,
+    rail: document.getElementById('things').getBoundingClientRect().width,
+    width: document.documentElement.clientWidth,
   }));
-  assert.ok(rail.width > 0 && rail.left >= main.right - 1 && rail.top < 100,
-    density + ' keeps the Outcome rail beside Knowledge: ' + JSON.stringify({ main, rail }));
+  assert.equal(rail, 0, density);
+  assert.ok(main >= width - 1, JSON.stringify({ main, width, density }));
+  assert.equal(await page.locator('#things-open').isVisible(), false);
 }
 
 try {
   const { origin } = await control({ method: 'ready' });
   const seeded = await control({ method: 'item_757', action: 'outcome_knowledge_setup' });
+  await control({ method: 'agent_message', sender: 'person', source: 'topic',
+    operation_id: 'outcome-knowledge-file', topic_id: seeded.conversation,
+    body: 'See the Harbor notes.', attachments: [{ name: 'Harbor.txt', text: 'Harbor' }] });
   for (const engine of ['chromium', 'webkit']) {
     if (process.env.AIM_ENGINE && process.env.AIM_ENGINE !== engine) continue;
     const browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -64,6 +69,7 @@ try {
         results.push(result);
         try {
           const pageErrors = [];
+          await context.route('https://example.invalid/**', route => route.abort());
           // Keep each independent fixture open. A forced reload can cancel in-flight
           // draft writes or reads in WebKit while the next fixture is opening.
           const openTopic = async topic => {
@@ -76,6 +82,8 @@ try {
             return tab;
           };
           const page = await openTopic(seeded.conversation);
+          const railOrder = () => page.locator('#things .things-sections > .things-sec').evaluateAll(rows => rows.map(row => row.dataset.key));
+          const originalOrder = await railOrder();
           if (phone) await page.locator('#things-open').click();
           assert.equal(await page.locator('#things .things-sec[data-key=notebook]').isVisible(), false);
           if (phone) await page.locator('#things .things-close').click();
@@ -97,54 +105,103 @@ try {
           result.firstWikiMs = await page.evaluate(() => window.firstWikiMs);
           assert.ok(result.firstWikiMs < 300, JSON.stringify(result));
           assert.equal(await panel.locator('.topic-wiki-choice').count(), 4);
-          assert.equal(await panel.locator('.knowledge-resources').count(), 0);
-          if (phone) {
-            await page.locator('#things-open').click();
-            assert.equal(await page.locator('#things .things-sec[data-key=notebook]').isVisible(), false);
-            await page.locator('#things .things-close').click();
-          } else {
-            await page.locator('#things').waitFor();
-            await assertDesktopRailBesideKnowledge(page, 'Regular');
+          await assertKnowledgeWidth(page, 'Regular');
+          if (!phone) {
             const spacing = page.getByRole('group', { name: 'Rail spacing' });
             await spacing.getByRole('button', { name: 'Compact', exact: true }).click();
-            await assertDesktopRailBesideKnowledge(page, 'Compact');
+            await assertKnowledgeWidth(page, 'Compact');
             const resize = page.getByRole('separator', { name: 'Rail width' });
             await resize.press('ArrowRight');
-            await assertDesktopRailBesideKnowledge(page, 'Custom width');
+            await assertKnowledgeWidth(page, 'Custom width');
             await resize.dblclick({ position: { x: 2, y: 20 } });
             await spacing.getByRole('button', { name: 'Regular', exact: true }).click();
           }
           await panel.getByRole('button', { name: /New wiki/ }).waitFor();
-          const pages = panel.locator('.outcome-knowledge-pages');
-          const allPages = pages.getByRole('button', { name: 'All 10 pages ›' });
+          const boxes = panel.locator('.knowledge-resources');
+          const pages = boxes.locator('.outcome-knowledge-pages');
+          const files = boxes.locator('[data-key=images]');
+          const links = boxes.locator('[data-key=previews]');
+          await files.getByText('Harbor.txt', { exact: true }).waitFor();
+          await files.getByRole('button', { name: 'Add file' }).waitFor();
+          const addLink = links.getByRole('button', { name: 'Add link' });
+          await addLink.waitFor();
+          if (results.length === 1) {
+            for (const title of ['Harbor guide', 'Policy terms']) {
+              await addLink.click();
+              const form = links.getByRole('form', { name: 'Save outcome link' });
+              await form.getByLabel('Link URL').fill('https://example.invalid/' + title.split(' ')[0]);
+              await form.getByLabel('Link title').fill(title);
+              await form.getByRole('button', { name: 'Add link' }).click();
+              await form.waitFor({ state: 'hidden' });
+              await links.getByText(title, { exact: true }).waitFor();
+            }
+          }
+          await links.getByText('Policy terms', { exact: true }).waitFor();
+          await links.getByText('Harbor guide', { exact: true }).waitFor();
+          const allPages = pages.getByRole('button', { name: 'All 26 ›' });
           await allPages.waitFor();
           await panel.getByRole('button', { name: /^Follow-ups, 1 item/ }).waitFor();
-          assert.equal(await pages.locator('.outcome-knowledge-page-row').count(), 7);
+          assert.equal(await pages.locator('.outcome-knowledge-page-row').count(), 3);
+          const edit = pages.locator('.outcome-knowledge-page-edit').first();
+          assert.match(await edit.textContent(), / · edited .+/);
+          assert.equal(await edit.locator('time').getAttribute('data-form'), 'editDay');
           const order = await panel.evaluate(element => [
-            '.knowledge-home-search', '.topic-wikis', '.outcome-knowledge-pages', '.outcome-tags', '.knowledge-all-facts',
-          ].map(selector => element.querySelector(selector).getBoundingClientRect().top));
-          assert.deepEqual(order, [...order].sort((a, b) => a - b));
+            '.knowledge-home-search', '.topic-wikis', '.knowledge-all-facts', '.knowledge-materials-head',
+            '.knowledge-resources', '#outcome-knowledge-tags',
+          ].map(selector => element.querySelector(selector).getBoundingClientRect().toJSON()));
+          assert.ok(order.every((box, i) => box.width > 0 && (!i || box.top >= order[i - 1].bottom - 1)), JSON.stringify(order));
+          assert.ok(Math.abs(order[5].width - order[4].width) < 2);
+          const cards = await boxes.locator(':scope > .things-sec:visible').evaluateAll(items => items.map(el => ({
+            key: el.dataset.key, overflow: el.scrollWidth - el.clientWidth, ...el.getBoundingClientRect().toJSON(),
+          })));
+          assert.deepEqual(cards.map(c => c.key), ['notebook', 'images', 'previews']);
+          assert.ok(cards.every((c, i) => c.overflow <= 1 && (!i || (phone ? c.top >= cards[i - 1].bottom
+            : c.top === cards[0].top && c.left >= cards[i - 1].right))), JSON.stringify(cards));
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-          await page.screenshot({ path: join(output, name + '-home.png') });
+          await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+          await page.screenshot({ path: join(output, name + '-home.png'), fullPage: phone, animations: 'disabled' });
 
+          await boxes.scrollIntoViewIfNeeded();
+          if (phone) await page.locator('.topic-header-bar[data-pinned]').waitFor();
+          await page.screenshot({ path: join(output, name + '-resources.png') });
           await allPages.click();
           await pages.getByRole('button', { name: /^Harbor Notebook 9/ }).click();
           await closePage(page);
-          const backToKnowledge = pages.getByRole('button', { name: '‹ Knowledge' });
+          const showFewer = pages.getByRole('button', { name: 'Show fewer' });
           if (name === 'chromium-1440-black-dark') {
             const title = 'Added while all pages are open';
             await newPage(page, pages, title);
             await pages.getByRole('button', { name: /^Added while all pages/ }).waitFor();
             await pages.getByRole('button', { name: /^Harbor Notebook 9/ }).waitFor();
-            await backToKnowledge.click();
+            await showFewer.click();
             await pages.getByRole('button', { name: /^Added while all pages/ }).waitFor();
-            assert.equal(await pages.locator('.outcome-knowledge-page-row').count(), 7);
+            assert.equal(await pages.locator('.outcome-knowledge-page-row').count(), 3);
             await control({ method: 'item_757', action: 'outcome_knowledge_remove_test_page', title });
             await allPages.waitFor();
           } else {
-            await backToKnowledge.click();
+            await showFewer.click();
           }
+          await allPages.click();
+          const lastPage = pages.getByRole('button', { name: /^Appendix 25/ });
+          await pages.getByRole('button', { name: 'More pages' }).click();
+          await lastPage.waitFor();
+          await page.getByRole('tab', { name: /^Feed/ }).click();
+          if (phone) await page.locator('#things-open').click();
+          await page.locator('#things [data-key=images]').getByText('Harbor.txt', { exact: true }).waitFor();
+          await page.locator('#things [data-key=previews]').getByText('Policy terms', { exact: true }).waitFor();
+          assert.deepEqual(await railOrder(), originalOrder, 'return resources to their original Feed slots');
+          assert.equal(await page.locator('#things :is(.knowledge-link-site, .knowledge-resource-more)').count(), 0,
+            'Feed redraws resources without Knowledge-only controls and site names');
+          if (phone) await page.locator('#things .things-close').click();
+          await openKnowledge(page);
+          await showFewer.waitFor();
+          assert.equal(await lastPage.isVisible(), true, 'switching tabs keeps all loaded Notebook pages');
+          await showFewer.click();
+          await allPages.waitFor();
+          await assertKnowledgeWidth(page, 'Reopened');
           await panel.getByRole('button', { name: /^All facts/ }).click();
+          assert.equal(await boxes.isVisible(), false);
+          assert.equal(await panel.locator('#outcome-knowledge-tags').isVisible(), false);
           assert.equal(await panel.locator('.knowledge-row').first().locator('.knowledge-fact-words').textContent(), seeded.newest);
           await panel.getByRole('button', { name: 'Actions for ' + seeded.fact_words, exact: true }).click();
           await page.getByRole('menu', { name: 'Fact actions' }).getByRole('menuitem', { name: 'Correct…' }).click();
@@ -204,6 +261,8 @@ try {
           const emptyPage = await openTopic(empty.conversation_id);
           const blank = await openKnowledge(emptyPage);
           await blank.getByText('No pages yet.').waitFor();
+          await blank.getByText('No files yet', { exact: true }).waitFor();
+          await blank.getByText('No links yet', { exact: true }).waitFor();
           assert.equal(await blank.locator('.topic-wiki-choice').count(), 0);
           await newPage(emptyPage, blank, 'A page in this outcome');
           await blank.getByRole('button', { name: /^A page in this outcome/ }).waitFor();
