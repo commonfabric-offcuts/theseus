@@ -1174,6 +1174,10 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   if (foot) {
     foot.setAttribute('role', 'status');
     root.append(foot);
+  }
+  // A provisional choice can be muted even in a menu without a status line.
+  const checking = foot || items.some(item => item.awaiting);
+  if (checking) {
     root.addEventListener('pointerdown', event => {
       const button = event.target.closest?.('button');
       blockedPress = button?.getAttribute('aria-disabled') === 'true' ? button : null;
@@ -1199,7 +1203,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
       }
       return;
     }
-    if (foot && (event.key === ' ' || event.key === 'Enter')) {
+    if (checking && (event.key === ' ' || event.key === 'Enter')) {
       // Native button activation can span confirmation. Keep the key held
       // while muted from activating on repeat or on release.
       const button = event.target?.closest?.('button');
