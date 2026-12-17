@@ -24,7 +24,7 @@ try {
     expected: { order_revision: 0, authority: { authority_id, authority_epoch } } });
   assert.equal(order.status, 'committed');
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const cases = ['occupied', 'empty', 'restored', 'destination', 'switched', 'elsewhere'];
+  const cases = ['occupied', 'empty', 'restored', 'destination', 'switched', 'elsewhere', 'typing', 'inline'];
   if (engine === 'chromium') cases.push('phone');
   for (const name of cases) {
     if (only && only !== name) continue;
@@ -93,7 +93,9 @@ try {
       }
       await field.fill(body);
       const kind = destination ? 'message.post' : 'message.send';
-      const hold = name === 'occupied' || name === 'switched';
+      const typing = name === 'typing' || name === 'inline';
+      const hold = name === 'occupied' || name === 'switched' || typing;
+      const draft = 'A new draft still in progress';
       const sending = request => new URL(request.url()).pathname === '/api/command' && request.postDataJSON().kind === kind;
       const caughtSend = hold && page.waitForRequest(sending);
       if (hold) caughtSend.catch(() => {});
@@ -110,6 +112,10 @@ try {
         if (name === 'switched') {
           await row(first).click();
           await center(first).waitFor();
+        } else if (typing) {
+          if (name === 'typing') await page.locator('#new-message').click();
+          await page.locator('#inline-kind-message').click();
+          await page.locator('#inline-writing-body').fill(draft);
         } else {
           await center(first).hover();
           await page.mouse.wheel(0, 24);
@@ -128,6 +134,13 @@ try {
       } else if (name === 'switched') {
         await row(id).waitFor();
         await center(first).waitFor();
+      } else if (typing) {
+        await center(id).waitFor();
+        await row(id).waitFor();
+        assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
+        const active = page.locator('#inline-writing-body');
+        assert.equal(await active.inputValue(), draft);
+        assert.ok(await active.evaluate(field => field === document.activeElement));
       } else {
         await center(id).waitFor();
         await sheet.waitFor({ state: 'hidden' });

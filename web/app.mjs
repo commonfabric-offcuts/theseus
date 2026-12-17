@@ -1126,13 +1126,21 @@ const dossierSends = new WeakMap();
 function captureCenterPost(topicId) {
   const workflow = stackFeed?.singleDossierWorkflow;
   if (!workflow?.view.enabled || workflow.topic !== topicId) return;
-  const selected = workflow.sameSelection(), access = listAccessEpoch, generation = registry.generation;
+  const post = workflow.capturePostSelection(), access = listAccessEpoch, generation = registry.generation;
   const still = () => workflow === stackFeed?.singleDossierWorkflow && workflow.view.enabled &&
     access === listAccessEpoch && generation === registry.generation && canReadOpenDossiers();
-  return id => {
-    if (!id || !selected() || !still()) return false;
-    // open owns its own navigation serial once the dossier read starts.
-    return workflow.view.open(id, { restore: false, still });
+  return async id => {
+    if (!id || !post.current() || !still()) return false;
+    const open = () => {
+      const opening = workflow.view.open(id, { restore: false, fromPost: true, still });
+      // open starts its own navigation synchronously, even for a cold root.
+      post.current = workflow.sameSelection();
+      return opening;
+    };
+    // A newer live view can make a dossier page stale during its read.
+    try { if (await open()) return true; }
+    catch (error) { if (error.code !== 'RESOURCE_NOT_CURRENT') throw error; }
+    return post.current() && still() && open();
   };
 }
 
@@ -1182,7 +1190,11 @@ function placeSubmittedWriting(editor, item) {
     const openCenter = dossierSends.get(item)?.openCenter;
     if (openCenter) {
       dossierSends.delete(item);
-      await openCenter(id);
+      try { await openCenter(id); }
+      catch (error) {
+        // A failed dossier read still leaves the normal send receipt usable.
+        if (current()) status(error);
+      }
       if (!current()) return false;
     }
     const regroup = () => {
@@ -9054,7 +9066,7 @@ function ensureSingleDossier(root, current, cached) {
 }
 
 async function openSingleDossier(root, { restore = true, focus = true, still = () => true, fromPins = false,
-  savedPlace = null, serial = ++landingSerial } = {}) {
+  fromPost = false, savedPlace = null, serial = ++landingSerial } = {}) {
   const view = singleDossier, access = listAccessEpoch;
   const current = () => view?.enabled && view === singleDossier && canReadOpenDossiers() &&
     serial === landingSerial && access === listAccessEpoch && still();
@@ -9093,7 +9105,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     anchor === strip ? Math.min(landingTop, bounds.top + window.scrollY) : landingTop;
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   if (roomy) roomy.scrollY = window.scrollY;
-  if (focus) {
+  if (focus && !(fromPost && inline?.writingDossier)) {
     title.tabIndex = -1;
     (atCard ? cardIn(oldEntry) ?? title : title).focus({ preventScroll: true });
   }

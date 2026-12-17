@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { OneDossierQueue, OneDossierWorkflow } from '../web/one-dossier-workflow.mjs';
 import { timingCall } from '../web/action-timing.mjs';
 import { checkedView } from '../web/freshness.mjs';
 import { foregroundRead } from '../web/cleanup.mjs';
@@ -111,15 +112,22 @@ test('1314 a confirmed new dossier can load its root outside the current message
   assert.deepEqual(opens, ['m'], 'a repeated receipt does not reopen the dossier');
 });
 
-test('1314 opening a new post follows the selection through input, with topic and authority fences', async () => {
+function centerFixture(open) {
   const capture = app.slice(app.indexOf('function captureCenterPost('), app.indexOf('function captureDossierSend('));
   const f = fixture(42), ctx = f.context;
-  let serial = 0, options;
-  const view = { enabled: true, open(id, args) { serial++; options = args; return id; } };
-  ctx.stackFeed = { singleDossierWorkflow: { topic: 't', view,
-    sameSelection() { const atSend = serial; return () => atSend === serial; } } };
+  let serial = 0;
+  const view = { enabled: true, root: 'first', open(id, args) { serial++; return open(id, args); } };
+  const workflow = new OneDossierWorkflow({ topic: 't', view, queue: new OneDossierQueue(),
+    sameSelection() { const atSend = serial; return () => atSend === serial; } });
+  ctx.stackFeed = { singleDossierWorkflow: workflow };
   ctx.canReadOpenDossiers = () => !ctx.retired;
   const prepare = vm.runInContext(capture + '\ncaptureCenterPost', ctx);
+  return { ctx, prepare, workflow, view, navigate: () => serial++ };
+}
+
+test('1314 opening a new post follows the selection through input, with topic and authority fences', async () => {
+  let options;
+  const { ctx, prepare, view, navigate } = centerFixture((id, args) => { options = args; return true; });
   assert.equal(prepare('another-topic'), undefined);
   view.enabled = false;
   assert.equal(prepare('t'), undefined);
@@ -127,13 +135,13 @@ test('1314 opening a new post follows the selection through input, with topic an
   const post = prepare('t');
   ctx.readingGesture = 1;
   ctx.topic = { id: 't' };
-  assert.equal(await post('first'), 'first');
+  assert.equal(await post('first'), true);
   assert.equal(options.restore, false);
   assert.equal(options.still(), true, 'the opening can finish after starting its own navigation');
   ctx.listAccessEpoch++;
   assert.equal(options.still(), false, 'an access change fences the in-flight read');
   const switched = prepare('t');
-  serial++;
+  navigate();
   assert.equal(await switched('second'), false);
   const stale = prepare('t');
   ctx.registry.generation++;
@@ -141,4 +149,44 @@ test('1314 opening a new post follows the selection through input, with topic an
   const left = prepare('t');
   ctx.stackFeed = null;
   assert.equal(await left('fourth'), false);
+});
+
+test('1314 a stale dossier read retries once unless navigation supersedes the read', async () => {
+  for (const cause of ['rejected page', 'older version', 'switched', 'still stale']) {
+    let attempts = 0;
+    const { prepare, navigate } = centerFixture(async () => {
+      if (++attempts > 1) return cause !== 'still stale';
+      await Promise.resolve();
+      if (cause === 'switched') navigate();
+      if (cause === 'older version') throw Object.assign(Error('Stale'), { code: 'RESOURCE_NOT_CURRENT' });
+      return false;
+    });
+    assert.equal(await prepare('t')('new'), ['rejected page', 'older version'].includes(cause), cause);
+    assert.equal(attempts, cause === 'switched' ? 1 : 2);
+  }
+});
+
+test('1314 a failed dossier read still places the normal send receipt', async () => {
+  const f = fixture(42);
+  f.context.dossierSends.set(f.item, { openCenter: async () => { throw Error('Read failed'); } });
+  assert.equal(await f.place(), true);
+  assert.deepEqual(f.notices, ['Read failed']);
+  assert.deepEqual(f.placement, ['admit', 'paint']);
+});
+
+test('1314 a prior swipe can finish advancing while Send waits, but a new Dock click wins', async () => {
+  for (const manual of [false, true]) {
+    const clearing = Promise.withResolvers();
+    const { prepare, view, workflow } = centerFixture(id => { view.root = id; return true; });
+    Object.assign(view, { lastMessage: () => 'first', rows: () => [{ root_id: 'next', unread: 1 }] });
+    Object.assign(workflow, { clearNew: () => clearing.promise, undo() {}, leaving() {}, failed: assert.fail });
+    const moving = workflow.putAway();
+    const post = prepare('t');
+    clearing.resolve(4);
+    assert.equal(await moving, true);
+    assert.equal(view.root, 'next');
+    if (manual) view.open('other');
+    assert.equal(await post('new'), !manual);
+    assert.equal(view.root, manual ? 'other' : 'new');
+  }
 });

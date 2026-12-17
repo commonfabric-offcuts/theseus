@@ -527,6 +527,11 @@ export class InlineComposer {
   }
   // Only the single-dossier center supplies a Reply destination.
   defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
+  // A late post can change the center while the next draft is being written.
+  get writingDossier() {
+    return (this.mode ?? this.kind) === 'message' && (this.sheet?.open ||
+      this.root.ownerDocument.activeElement === this.field && holdsWriting(this.editor?.draft));
+  }
   setDossierReply(target, { afterFirstPaint = false } = {}) {
     if (this.dossierReply?.root === target?.root) return;
     this.pencilReplyFocus = null;
@@ -559,7 +564,7 @@ export class InlineComposer {
       host.hidden = true;
     }
     const mode = this.mode ?? this.kind;
-    if (target && (mode === 'message' || mode === 'dossier-reply')) {
+    if (target && (mode === 'dossier-reply' || mode === 'message' && !this.writingDossier)) {
       this.mode = 'dossier-reply';
       this.kind = 'message';
     } else if (!target && mode === 'dossier-reply') {
