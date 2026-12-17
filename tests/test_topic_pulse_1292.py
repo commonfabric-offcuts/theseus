@@ -83,6 +83,7 @@ class TopicPulseCase(ReaderCase):
     def test_time_abbreviation_can_end_a_sentence(self):
         for headline in ("The build ended at 5 p.m. Deployment resumed at 6 p.m.",
                          "“Ready at 5 p.m.” Deployment resumed.",
+                         "The build ended at 5 p.m. “Deployment resumed.”",
                          "It stopped at 8 A.M. Work resumed.", "Ready at 5 a.m. Next step"):
             with self.subTest(headline=headline):
                 self.rejected(self.pulse(headline), "INVALID_ARGUMENT")
