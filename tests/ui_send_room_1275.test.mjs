@@ -42,7 +42,7 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   const c=vm.createContext({desktopTopicBar:null,document:doc,window:win,innerHeight:900,innerWidth:1512,
     $:id=>({messages:list,main,'new-message-sheet':home})[id],
     getComputedStyle:n=>({getPropertyValue:k=>n.style.getPropertyValue(k)}),Node:{DOCUMENT_POSITION_FOLLOWING:4},
-    roomy:null,anchorHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,
+    roomy:null,anchorHold:null,listEndHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,
     inline:null,registry:{},views:{},typingField:()=>false,actedListCard:()=>null,firstInView:()=>card,
     entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),newAboveButton:null,
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
@@ -120,6 +120,98 @@ test('1275 generic room restores preceding inline CSS value',()=>{
   const f=fixture({before:'20px',priority:'important'}),before=f.top();f.move(-100);
   f.call('holdRoom',f.list,f.card,before);f.release();
   assert.equal(f.style.getPropertyValue('padding-top'),'20px');assert.equal(f.style.getPropertyPriority('padding-top'),'important');
+});
+test('1276 reader scroll pays down top room without adding movement, even across holds',()=>{
+  const f=fixture({before:'20px',priority:'important'});
+  for(const distance of [80,30]){
+    const before=f.top();
+    f.move(-distance);
+    f.call('holdRoom',f.list,f.card,before,undefined,true,true);
+    assert.equal(f.top(),before);
+  }
+  for(const [distance,remaining,y] of [[5,125,0],[35,90,0],[120,20,50]]){
+    f.win.scrollBy({top:distance});
+    const top=f.top();
+    f.call('clearScrolledRoom');
+    assert.equal(f.top(),top);
+    assert.equal(f.style.getPropertyValue('padding-top'),remaining+'px');
+    assert.equal(f.win.scrollY,y);
+    const writes=f.writes.length;
+    f.call('clearScrolledRoom'); // delayed event from the correction
+    assert.equal(f.writes.length,writes);
+  }
+  assert.equal(f.c.roomy,null);
+  assert.equal(f.style.getPropertyPriority('padding-top'),'important');
+});
+test('1276 passive paints before and after the first scroll keep unconsumed fold room',()=>{
+  const f=fixture();
+  delete f.card.dataset.pendingSend;
+  f.move(-80);
+  f.call('holdRoom',f.list,f.card,730,undefined,true,false,{folding:{}});
+  f.call('restoreListAnchor',f.call('captureListAnchor'),{painted:true});
+  assert.equal(f.top(),730);
+  f.win.scrollBy({top:5});
+  f.call('clearScrolledRoom');
+  f.call('restoreListAnchor',f.call('captureListAnchor'),{painted:true});
+  assert.equal(f.top(),725);
+  assert.equal(f.style.getPropertyValue('padding-top'),'75px');
+  const saved=f.call('captureListAnchor');
+  saved.baseline=true;
+  f.move(-10);
+  f.call('restoreListAnchor',saved,{painted:true});
+  assert.equal(f.top(),725);
+  assert.equal(f.style.getPropertyValue('padding-top'),'85px');
+  f.win.scrollBy({top:100});
+  f.call('clearScrolledRoom');
+  assert.equal(f.top(),625);
+  assert.equal(f.win.scrollY,15);
+  assert.equal(f.c.roomy,null);
+});
+test('1276 the first margin stays open until scrolling covers its height too',()=>{
+  const f=fixture();
+  const position=()=>f.top()+(f.style.getPropertyValue('padding-top')?10:0);
+  f.move(-40);
+  f.call('holdRoom',f.list,f.card,730,position,true);
+  assert.equal(position(),730);
+  assert.equal(f.style.getPropertyValue('padding-top'),'30px');
+  for(const distance of [32,4,5]){
+    f.win.scrollBy({top:distance});
+    const top=position();
+    f.call('clearScrolledRoom');
+    assert.equal(position(),top);
+  }
+  assert.equal(f.win.scrollY,1);
+  assert.equal(f.c.roomy,null);
+});
+test('1276 top release accounts for the browser clamping scrollY as the page shrinks',()=>{
+  const f=fixture({height:1000});
+  f.move(-80);
+  f.call('holdRoom',f.list,f.card,730,undefined,true);
+  let y=135;
+  Object.defineProperty(f.win,'scrollY',{
+    get(){return Math.min(y,f.doc.documentElement.scrollHeight-f.win.innerHeight);},
+    set(value){y=value;}
+  });
+  const top=f.top();
+  f.call('clearScrolledRoom');
+  assert.equal(f.top(),top);
+  assert.equal(f.win.scrollY,55);
+  assert.equal(f.c.roomy,null);
+});
+test('1276 explicit cleanup, replaced padding and bottom room never scroll back',()=>{
+  for(const kind of ['explicit','replaced','bottom']){
+    const f=fixture();
+    f.move(kind==='bottom'?600:-80);
+    f.call('holdRoom',f.list,f.card,730,undefined,true);
+    if(kind==='replaced')f.style.setProperty('padding-top','42px');
+    f.win.scrollBy({top:120});
+    if(kind==='explicit')f.release();
+    else f.call('clearScrolledRoom');
+    assert.equal(f.win.scrollY,120);
+    assert.equal(f.style.getPropertyValue('padding-top'),kind==='replaced'?'42px':'');
+    assert.equal(f.style.getPropertyValue('padding-bottom'),'');
+    assert.equal(f.c.roomy,null);
+  }
 });
 test('1275 stopping page anchor watcher releases room and observers',()=>{
   const f=fixture();f.move(-100);f.call('holdRoom',f.list,f.card,730);f.call('watchListAnchor');
