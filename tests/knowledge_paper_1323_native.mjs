@@ -41,6 +41,19 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
   const form = links.locator('.link-form');
   const menu = page.getByRole('menu');
   const photo = (locator, state) => locator.screenshot({ path: join(output, name + '-' + state + '.png') });
+  // Older WebKit can move focus after Shift+Arrow without matching :focus-visible.
+  // Selection alone must never force the keyboard ring onto a mouse click.
+  async function checkRing(key, row, input) {
+    const { visible, outline, teal } = await row.evaluate(el => {
+      const style = getComputedStyle(el);
+      return { visible: el.matches(':focus-visible'), outline: style.outlineStyle !== 'none',
+        teal: style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) >= 2 &&
+          style.outlineColor === 'rgb(35, 105, 94)' };
+    });
+    const wantsRing = input === 'keyboard' && (visible || engine === 'chromium');
+    if (wantsRing ? !teal : outline) issues.push(name + ' ' + key + ' unexpected ' + input + ' focus ring');
+    console.log(name, key, input, { visible, outline, teal });
+  }
   let rootPanel;
   async function open(topic) {
     if (page.url() !== 'about:blank') await page.waitForLoadState('networkidle');
@@ -143,12 +156,7 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
       const focused = card.locator('[aria-selected=true]:focus');
       await check(key + ' focus', focused, { background: current });
       if (look === 'paper' && !phone) {
-        const ring = await focused.evaluate(el => {
-          const style = getComputedStyle(el);
-          return style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) >= 2 &&
-            style.outlineColor === 'rgb(35, 105, 94)';
-        });
-        if (!ring) issues.push(name + ' ' + key + ' missing keyboard focus ring');
+        await checkRing(key, focused, 'keyboard');
         if (key === 'images') await photo(shelf, 'focus');
       }
       const counter = card.locator('[data-dossier-selection-count]');
@@ -164,6 +172,12 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
         await bar.getByRole('button').tap();
         await bar.waitFor({ state: 'hidden' });
       } else {
+        if (look === 'paper') {
+          await card.locator(selector).nth(2).click({ modifiers: ['Meta'] });
+          assert.equal(await selected.count(), 3);
+          await checkRing(key, focused, 'mouse');
+          if (key === 'images') await photo(shelf, 'mouse');
+        }
         await selected.first().click({ button: 'right' });
         await check(key + ' batch', menu.getByRole('menuitem').first());
         await page.keyboard.press('Escape');
