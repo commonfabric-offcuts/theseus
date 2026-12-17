@@ -44,9 +44,12 @@ test('928 Conversation pill reaches a real question for a reader who was not ask
 
 test('928 header pill is a real question link, and a settled Conversation leaves no Waiting mark', t => {
   dom(t);
-  const subtitle = new Element('p'); paintSubtitle(subtitle, conversation, 'owner');
+  const subtitle = new Element('p'), opened = [];
+  paintSubtitle(subtitle, conversation, 'owner', document, null, id => opened.push(id));
   assert.equal(subtitle.children[0].tag, 'a');
   assert.equal(subtitle.children[0].href, '?topic=conversation&message=q-agent');
+  subtitle.children[0].onclick({ button: 0, preventDefault() {} });
+  assert.deepEqual(opened, ['q-agent'], 'explicit inspection still opens the other actor’s question');
   paintSubtitle(subtitle, { ...conversation, state: 'active', asks: [] }, 'owner');
   assert.equal(subtitle.children.length, 0); assert.equal(subtitle.hidden, true);
 });
