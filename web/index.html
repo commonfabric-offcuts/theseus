@@ -84,6 +84,70 @@
       <div class="rail-foot">
         <span id="instance-label">Opening your workspace…</span>
         <a id="health-link" class="health-link" href="?health">Health · checking</a>
+        <details class="rail-prefs">
+          <summary><span>Prefs</span><span class="prefs-summary"></span></summary>
+          <section class="prefs-group">
+            <h3>Layout</h3>
+            <div class="pref-row" data-pref="density">
+              <strong>Density</strong>
+              <span id="pref-density">How tightly the left rail lists your outcomes and topics.</span>
+            </div>
+            <div class="pref-row" data-pref="dim">
+              <strong>Dim view</strong>
+              <span id="pref-dim">Hides the topics you dimmed with ⌥-click. 0 shows everything; 1 and 2 are your saved views.</span>
+            </div>
+          </section>
+          <section class="prefs-group">
+            <h3>Colors</h3>
+            <div class="pref-row" data-pref="look">
+              <strong>Look</strong>
+              <span id="pref-look">The overall colors: dark rails around a lit middle, all paper, or all black.</span>
+            </div>
+            <div class="pref-row" data-pref="bench">
+              <strong>Middle colour</strong>
+              <span id="pref-bench">The tint behind the conversation.</span>
+            </div>
+            <div class="pref-row" data-pref="agentColors">
+              <strong>Agent colors</strong>
+              <span id="pref-agentColors">Deep, even agent tints, or lighter and brighter ones.</span>
+            </div>
+            <div class="pref-row" data-pref="agentPills">
+              <strong>Agent names</strong>
+              <span id="pref-agentPills">Show agent names in their own colors, or in grey.</span>
+            </div>
+            <div class="pref-row" data-pref="agentCards">
+              <strong>Agent cards and folders</strong>
+              <span id="pref-agentCards">Color agent cards and folders, or keep them grey.</span>
+            </div>
+            <div class="pref-row" data-pref="highlight">
+              <strong>Highlight</strong>
+              <span id="pref-highlight">The color that marks what is new or waiting for you.</span>
+            </div>
+          </section>
+          <section class="prefs-group">
+            <h3>Reading</h3>
+            <div class="pref-row" data-pref="type">
+              <strong>Type</strong>
+              <span id="pref-type">The typeface for words: the Mac's own, monospace, or a reading serif.</span>
+            </div>
+            <div class="pref-row" data-pref="paragraphs">
+              <strong>Paragraphs</strong>
+              <span id="pref-paragraphs">Read messages as written, or with long paragraphs broken up.</span>
+            </div>
+            <div class="pref-row" data-pref="pointerLight">
+              <strong>Passage lighting</strong>
+              <span id="pref-pointerLight">Lights the paragraph under your pointer, and how strongly.</span>
+            </div>
+          </section>
+          <section class="prefs-group">
+            <h3>Gestures</h3>
+            <div class="pref-row" data-pref="foldOnSwipe">
+              <strong>Fold on swipe</strong>
+              <span id="pref-foldOnSwipe">On: swipe a message to fold it, and swipe a dossier's name to move it. Off: swipe anywhere to move the dossier.</span>
+            </div>
+          </section>
+          <div class="prefs-footer"><span>Kept on this device</span><button type="button">Reset to defaults</button></div>
+        </details>
       </div>
     </nav>
     <div id="rail-backdrop" class="rail-backdrop" aria-hidden="true" hidden></div>

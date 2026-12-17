@@ -1,36 +1,26 @@
-/* The looks on a phone (985): Bookends | Paper, Quiet | Vivid and the Notebook's and right rail's dress apply on
-   every screen. This sheet, loaded after them, makes the switches at the rail's foot finger-sized, and gives Paper's
-   rails a floor on a phone: Paper sinks them into the bench beside the page, but on a phone both lie over the page. */
-@media (pointer:coarse){
-  :root .rail-foot .look-switch.look-switch button{height:2.75rem;min-height:44px;min-width:44px;padding:0 .8rem;font-size:.8rem}
-  :root .rail-foot .look-light-row .look-switch.look-switch button{font-size:.68rem;padding-inline:.1rem}
-  :root .rail-foot .look-switch.look-switch>button.look-swatch{width:2.75rem;padding:0}
-  .rail-foot .look-swatch::before{width:1.1rem;height:1.1rem}
-  .rail-foot .look-switch[data-switch=foldOnSwipe]>span,
-  .rail-foot .look-switch[data-switch=bench]>.look-switch-name{font-size:.8rem}
-}
+/* On a phone Paper's rails float over the page. Keep the same Prefs order
+   in the drawer and allow long controls to wrap at a narrow rail width. */
 @media (max-width:760px){
   :root[data-look=paper] :is(.rail,#things):is(.rail,#things){background:var(--look-deep)}
-
-  .rail .rail-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rail .rail-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); max-inline-size: 100%; }
   .rail .rail-foot .guide-open { white-space: normal; }
   .rail .rail-foot .health-link { display: block; align-content: center; overflow-wrap: anywhere; }
-
-  /* Whether the footer is in the rail or at the end of a page, keep each switch together. */
-  .rail-foot .look-switch.look-switch{flex-wrap:nowrap;white-space:nowrap}
   #main>.rail-foot{display:flex;flex-flow:row wrap}
   #main>.rail-foot>#instance-label{flex-basis:100%}
-  #main>.rail-foot>.look-switch{flex-shrink:0}
-  #main>.rail-foot>.look-light-row{
-    flex:0 0 100%;flex-wrap:wrap;min-width:0;left:auto;transform:none;justify-content:flex-start
-  }
 }
-
-@media (pointer:coarse) {
-  :root .rail-foot .look-switch.look-switch .highlight-swatch {
-    width: 24px;
-    min-width: 24px;
-    height: 44px;
-    padding: 0;
+@media (pointer:coarse), (max-width:760px) {
+  :root .rail-foot .rail-prefs :is(button,summary) { min-height: 44px; min-width: 44px; box-sizing: border-box; }
+  :root .rail-foot .rail-prefs .pref-row [role=group] button {
+    height: 2.75rem;
+    padding-inline: .45rem;
+    font-size: .8rem;
   }
+  :root .rail-foot .rail-prefs .pref-row [role=group] :is(.look-swatch,.highlight-swatch) {
+    width: 44px;
+    padding: 0;
+    margin: 0;
+  }
+  /* Keep seven full-size targets in two balanced rows in the drawer. */
+  .rail-prefs .look-switch[data-switch=highlight] { width: calc(4 * 44px + 1rem); }
+  .rail-foot .look-swatch::before { width: 1.1rem; height: 1.1rem; }
 }
