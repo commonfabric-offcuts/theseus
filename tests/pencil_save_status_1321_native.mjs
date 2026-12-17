@@ -154,9 +154,16 @@ try {
         assert.ok(Math.abs((await sheet.boundingBox()).width - width) < 1);
         await target.hover();
         await checkStatus(target, kind + ' ' + width, kind === 'reply' ? full : 'Saved to Theseus');
-        if (width === 610) {
-          await sheet.screenshot({ path: out + '/' + engine + '-' + look + '-' + kind + '-610.png', animations: 'disabled' });
-        }
+        const chip = await target.evaluate(node => {
+          const button = node.closest('.compose-head').querySelector('.who-chip');
+          const arrow = getComputedStyle(button, '::before'), style = getComputedStyle(button);
+          const room = parseFloat(style.paddingInlineEnd) - parseFloat(arrow.insetInlineEnd);
+          return button.clientWidth >= 60 && button.scrollWidth > button.clientWidth &&
+            style.display === 'block' && style.textOverflow === 'ellipsis' && arrow.position === 'absolute' &&
+            parseFloat(arrow.width) > 0 && room >= parseFloat(arrow.width);
+        });
+        assert.ok(chip, kind + ' keeps the recipient arrow and truncates the name inside the button at ' + width);
+        await sheet.screenshot({ path: out + '/' + [engine, look, kind, width].join('-') + '.png', animations: 'disabled' });
       }
       await sheet.evaluate(el => { el.style.removeProperty('min-width'); el.style.removeProperty('max-width'); });
       await page.mouse.move(0, 0);

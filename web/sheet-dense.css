@@ -310,6 +310,15 @@ dialog.composer-home[open]:not(.notebook-mode){
       --pencil-to-save: minmax(0, max-content) minmax(var(--save-ring), 1fr);
     }
 
+    /* The recipient label is plain text. Ellipsize it in the button's
+       content box and keep the arrow in the reserved end padding. */
+    > .compose-head > .who-chip:not([hidden]) {
+      display: block;
+      min-width: 4rem;
+      padding-inline-end: 1.35rem;
+      &::before { position: absolute; inset-inline-end: .55rem; inset-block-start: 50%; }
+    }
+
     /* Only the first flex line is visible. The ring, complete clauses
        and hover time each wrap as a unit using the actual text width. */
     .compose-head > .save-status:has(> :is([data-save=saving], [data-save=saved])) {
@@ -357,8 +366,7 @@ dialog.composer-home[open]:not(.notebook-mode){
 
       >.pencil-destination{min-width:0;max-width:100%;margin-block-end:.25rem;flex-wrap:wrap}
       .pencil-kinds{flex-wrap:wrap}
-      >.compose-head>.who-chip{display:block;max-width:none;padding-inline-end:1.35rem}
-      >.compose-head>.who-chip::before{position:absolute;inset-inline-end:.55rem;inset-block-start:50%}
+      >.compose-head>.who-chip{max-width:none}
       >.compose-head>.to-note{min-width:0}
       >.compose-head>.save-status{max-width:min(8rem,30cqi)}
       >.compose-head>.save-status>span:not(:is([data-save=saved],[data-save=saving])),
