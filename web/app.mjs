@@ -5112,7 +5112,7 @@ async function readRecordCover(view, args) {
 function feedOf() {
   const first = !stackFeed;
   stackFeed ??= new StackFeed({ list: $('messages'), messages: feedMessages, viewer: bootstrap.actor, instanceId: bootstrap.instance_id,
-    readNamed: (name, args) => api.view(name, args, { readClass: 'foreground' }),
+    readNamed: (name, args, { whileBusy } = {}) => api.view(name, args, { readClass: 'foreground', whileBusy }),
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     beginTiming,
@@ -5619,9 +5619,13 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     }
     const wait = coverWait || (!ask && waits[0]);
     if (!ask && wait?.first_is_question) ask = wait.first_message_id;
-    if (!ask && !wait) ask = topicQuestionOf(topic, bootstrap.actor);
+    // A stale personal wait can disappear during the read. Only explicit
+    // inspection may fall back to a question addressed to somebody else.
+    if (!ask && !wait) ask = fromHeader ? topicQuestionOf(topic, bootstrap.actor) : firstActiveQuestionOf(topic, bootstrap.actor);
     if (ask) {
-      if (await landOnMessage(ask, { serial, current, exact: true, waiting: !fromHeader, question: fromHeader })) return true;
+      // A Conversation Ask can be represented by its answer row on the cover.
+      const question = fromHeader || topic.kind === 'conversation';
+      if (await landOnMessage(ask, { serial, current, exact: true, waiting: !question, question })) return true;
     } else if (wait?.first) {
       const source = wait.first_message_id;
       const root = wait.first_dossier_source_id ? await dossierRootForMessage(source) : wait.first;
@@ -9149,12 +9153,13 @@ function projectOpenDossierRow(row) {
   return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };
 }
 
-async function readOpenDossiers(args, current, tag) {
+async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
   const topicId = topic.id;
   const workflow = stackFeed?.singleDossierWorkflow?.view.enabled ? { one_dossier: true } : {};
   const answer = checkedView(await registry.cleanup.list(options =>
     api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
-      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) }, options)), bootstrap.instance_id);
+      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) },
+      { ...options, whileBusy })), bootstrap.instance_id);
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
   if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
@@ -10860,6 +10865,21 @@ async function initialize() {
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
+      prepareJoin: async (rows, current, titlesMatch) => {
+        const feed = stackFeed;
+        if (!feed) throw Error('The feed is still loading');
+        const join = await feed.prepareRailJoin(rows, () => feed === stackFeed && current(), titlesMatch);
+        return async () => {
+          const view = singleDossier;
+          // A positions refresh can clear the joined center before its receipt settles.
+          const follow = view?.enabled && view.root === rows[0].root_id && feed.singleDossierWorkflow.sameSelection();
+          const undo = await join();
+          if (!undo || feed !== stackFeed) return;
+          if (follow && follow() && view.enabled && (!view.root || view.root === rows[0].root_id))
+            openSingleDossier(rows[1].root_id, { focus: false }).catch(failed);
+          return undo;
+        };
+      },
       writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
       openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
@@ -13544,6 +13564,7 @@ function closeTopicKnowledge(force = false) {
     topicTabScroll.route = isKnowledgeRoute(topicNavigation?.current) ? topicNavigation.current : null;
     topicTabScroll.factsOpen = Boolean(topicKnowledge?.factsOpen);
     topicTabScroll.expandedResources = panes.things?.knowledgeResourceExpansion();
+    topicTabScroll.outcomePages = topicKnowledge?.outcomeSections?.pagePosition();
   }
   topicKnowledgeHost = null;
   panes.things?.unmountKnowledgeResources();
@@ -13664,6 +13685,7 @@ function showTopicKnowledge(restoreScroll = false) {
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
       outcome: outcome ? {
         makePage: notebookCreator,
+        position: topicTabScroll.outcomePages,
         openPage: (id, opener) => run(() => openNotebook(id, { opener })),
         openTag: bootstrap.actor_kind === 'human' ? (name, opener) => {
           if (!current()) return;
@@ -13690,8 +13712,7 @@ function showTopicKnowledge(restoreScroll = false) {
     });
     topicKnowledge = shown;
     const sections = shown.outcomeSections;
-    const resources = outcome ? null :
-      panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
     if (sections) {
       const changes = new OutcomeChanges({ api, bootstrap, workspaceId: topic.workspace_id, current });
       const baseline = changes.baseline().catch(() => false);

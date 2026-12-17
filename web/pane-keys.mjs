@@ -165,6 +165,7 @@ export const MESSAGE_KEY_WORDS = [
 // Shortcuts on the Dock rows beside the feed.
 export const DOSSIER_RAIL_KEY_WORDS = [
   ['⌘↑ ⌘↓', 'move the dossier up or down, as in the feed'],
+  ['⇧⌘↑ ⇧⌘↓', 'choose the dossier above or below and confirm the Join for everyone'],
   ['⇧↑ ⇧↓', 'extend the selection from its starting row to the next row in that direction'],
   ['⌘→', 'close a dossier into the Dock, then press again on its closed row to archive it'],
   ['⌘⌫', 'move the focused dossier or its selected set to Trash'],

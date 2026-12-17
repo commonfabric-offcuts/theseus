@@ -125,7 +125,7 @@ if __name__ == "__main__":
                 }, {"item_id": key, "owner_scope": {"kind": "topic", "id": topic}}, {"item_revision": 0})
             return {"count": request["count"]}
         if action == 'outcome_knowledge_remove_test_page':
-            entries = store().view(actor, 'outcome_knowledge_pages', {'workspace_id': 'w1', 'limit': 20})
+            entries = store().view(actor, 'outcome_knowledge_pages', {'workspace_id': 'w1', 'limit': 30})
             item, = [row for row in entries['items'] if row['title'] == request['title']]
             return command('memory.delete', 'outcome-knowledge-remove-test-page', {'deleted': True},
                            {'item_id': item['id']}, {'item_revision': item['revision']})['result']
@@ -145,9 +145,10 @@ if __name__ == "__main__":
         conversation = store().view(actor, 'conversation', workspace)['conversation']['topic_id']
         command('wiki.create', 'outcome-knowledge-wiki', {'name': 'Outcome records', 'purpose': 'keeps'},
                 {'topic_id': conversation})
-        for number in range(1, 10):
+        for number in range(1, 26):
             key = 'outcome-knowledge-page-' + str(number)
-            command('memory.create', key, {'title': f'Harbor Notebook {number}', 'body': 'Harbor reference.',
+            title = f'Harbor Notebook {number}' if number < 10 else f'Appendix {number}'
+            command('memory.create', key, {'title': title, 'body': 'Notebook reference.',
                     'attachments': [], 'references': []},
                     {'item_id': key, 'owner_scope': {'kind': 'workspace', 'id': 'w1'}}, {'item_revision': 0})
         root = command('message.post', 'outcome-knowledge-topic', {'body': 'Tagged Harbor work.'},

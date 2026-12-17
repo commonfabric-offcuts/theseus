@@ -809,6 +809,14 @@ Tell about that Wiki. On a page from the Wiki's own topic, the keeper link
 opens the same page in that topic. Tell there addresses the keeper with
 the page as its subject.
 
+As on a topic, Knowledge uses the right rail’s space. Search, Wikis and
+All facts precede the Pages, Files and Links boxes. On phones the boxes
+stack in that order. Tags span the full width below them. The Pages box
+previews three entries in outcome Notebook order and expands in place. The edit
+date follows the reader’s local calendar and includes the year only for
+other years. Files come from the Conversation and Links include the
+outcome’s saved links, using the same sources as the Conversation rail.
+
 Pass `recent_id` on the first Notebook page to include the exact entry
 in `recent` when a newly created page falls beyond the preview. Here
 `recent` is null when that entry is unavailable in the outcome.

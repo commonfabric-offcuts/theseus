@@ -348,15 +348,15 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   /* Outcome homes and Knowledge keep the outline and use the right rail's
      column for the main page. */
   [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:18rem minmax(0,1fr)}
-  [data-rails] body[data-topic-knowledge]:not([data-outcome-conversation]) .workspace-layout{grid-template-columns:18rem minmax(0,1fr)}
+  [data-rails] body[data-topic-knowledge] .workspace-layout{grid-template-columns:18rem minmax(0,1fr)}
   [data-rails] .things{position:sticky;top:0;align-self:start;max-height:100dvh;overflow-y:auto;border-left:1px solid var(--line)}
   .things-close{display:none}
 }
 /* The outcome grid fills the space returned by its absent right rail. */
 [data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards) #main{max-width:none}
 [data-rails] #outcome-page:not([hidden]):has(.outcome-topic-cards){max-width:none}
-[data-rails] body[data-topic-knowledge]:not([data-outcome-conversation]) #main{max-width:none}
-[data-rails] body[data-topic-knowledge]:not([data-outcome-conversation]) :is(#things,#things-open,#things-backdrop){display:none}
+[data-rails] body[data-topic-knowledge] #main{max-width:none}
+[data-rails] body[data-topic-knowledge] :is(#things,#things-open,#things-backdrop){display:none}
 /* Middle widths and phones: the things open from the header's "Pipeline & pages". */
 @media(max-width:1180px){
   /* The outcome's name takes what room is left, down to none; where even then "☰ Outcomes", one gap and "Pipeline &
@@ -492,6 +492,11 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossier-row[aria-current=true]{background:var(--row-current)}
 .open-dossier-row:active{background:color-mix(in srgb,var(--accent) 20%,var(--panel))}
 .open-dossier-row:focus-visible,.open-dossier-row[data-kept][aria-current=true]:focus{outline:2px solid var(--focus);outline-offset:-2px}
+/* A second confirmation must sit above the previous Join's Undo. */
+html body .message-menu-list.dock-join-menu{z-index:96}
+.open-dossier-row[data-join-target]{outline:2px solid var(--focus);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 20%,var(--panel));cursor:copy}
+/* Drag the folder by touch. The title stays available for scrolling and swipes. */
+.open-dossier-row[data-open-dossier] .open-dossier-folder{touch-action:none;align-self:stretch;align-items:center;padding-inline:.4rem;margin-inline:-.4rem}
 .open-dossier-caption{display:flex;align-items:baseline;gap:.28rem;min-width:0}
 .open-dossier-title,.open-dossier-detail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .open-dossier-row[data-kept]:not([data-in-window]) .open-dossier-title{color:var(--muted)}

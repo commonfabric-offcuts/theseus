@@ -3,7 +3,7 @@
 // time painted before midnight changes its words at midnight.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clock, dayStart, nextDayStart, datedTime, shownTime, timeNode, paintTimeRange, repaintTimes, watchDays } from '../web/times.mjs';
+import { clock, dayStart, nextDayStart, datedTime, shownTime, timeNode, spokenNode, paintTimeRange, repaintTimes, watchDays } from '../web/times.mjs';
 
 // One zone with daylight saving, whatever the machine's: 8 March 2026 has 23
 // hours there and 1 November 2026 has 25.
@@ -66,6 +66,22 @@ function timers(start) {
     fire(late = 0) { assert.equal(pending.size, 1, 'one timer is pending'); const [[id, { fn, due }]] = pending; pending.delete(id); now = due + late; fn(); },
   };
 }
+
+test('Notebook edit dates follow the reader’s day and keep the year only for other years', t => {
+  const now = clock.now; t.after(() => { clock.now = now; });
+  const { doc } = page();
+  clock.now = () => at(2026, 11, 16, 23, 59);
+  const days = [at(2026, 11, 16), at(2026, 11, 15), at(2026, 11, 14), at(2026, 11, 9), at(2025, 11, 9)];
+  const nodes = days.map(ms => spokenNode(ms, 'editDay', doc));
+  doc.body.append(...nodes);
+  assert.deepEqual(nodes.map(node => node.textContent), ['today', 'yesterday', 'Mon', 'Dec 9', 'Dec 9, 2025']);
+  clock.now = () => at(2026, 11, 17);
+  repaintTimes(doc);
+  assert.equal(nodes[0].textContent, 'yesterday');
+  clock.now = () => at(2027, 0, 1);
+  repaintTimes(doc);
+  assert.equal(nodes[0].textContent, 'Dec 16, 2026');
+});
 
 test('a shown time is a <time> whose words follow the day and whose title keeps the date', t => {
   const now = clock.now; t.after(() => { clock.now = now; });

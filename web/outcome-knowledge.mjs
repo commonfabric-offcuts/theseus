@@ -1,41 +1,40 @@
 import { OutcomeTags } from './outcome-tags.mjs';
 import { readFailure } from './freshness.mjs';
 import { replaceChanged } from './replace-changed.mjs';
+import { spokenNode } from './times.mjs';
 
-const PREVIEW_ROWS = 7;
+const PREVIEW_ROWS = 3;
 const PAGE_ROWS = 20;
-const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 export class OutcomeKnowledgeSections {
-  constructor(owner, { makePage, openPage, openTag }) {
+  constructor(owner, { makePage, openPage, openTag, position }) {
     Object.assign(this, { owner, openPage });
     this.workspace = owner.topic.workspace_id;
-    this.pages = owner.node('section', 'outcome-knowledge-pages');
+    this.restoreRows = position?.expandedRows ?? 0;
+    this.showingAll = this.restoreRows > 0;
+    this.recentId = position?.recentId;
+    this.pages = owner.node('section', 'things-sec outcome-knowledge-pages');
+    this.pages.dataset.key = 'notebook';
     this.pages.setAttribute('aria-labelledby', 'outcome-knowledge-pages-heading');
-    const heading = owner.node('h2', 'knowledge-small-caps', 'Pages');
+    const heading = owner.node('h2', 'things-section-name', 'Pages');
     heading.id = 'outcome-knowledge-pages-heading';
-    this.count = owner.node('span', 'knowledge-section-count');
-    heading.append(' ', this.count);
+    this.count = owner.node('span', 'sum');
     const header = owner.node('header', 'rail-heading');
-    this.back = owner.button('‹ Knowledge', () => {
-      this.showAll(false);
-      const next = !this.all.hidden ? this.all : this.create.available ? this.create.button : owner.homeSearch.input;
-      next.focus();
-    });
-    this.back.hidden = true;
-    header.append(this.back, heading);
+    header.append(heading, this.count);
     this.status = owner.node('p', 'knowledge-status');
     this.status.setAttribute('role', 'status');
     this.list = owner.node('ul', 'outcome-knowledge-page-rows');
-    this.all = owner.button('', () => this.showAll(true), 'knowledge-link');
+    this.list.id = 'outcome-knowledge-page-rows';
+    this.all = owner.button('', () => this.showAll(!this.showingAll), 'things-more knowledge-resource-more');
+    this.all.setAttribute('aria-controls', this.list.id);
     this.more = owner.button('More pages', () => this.loadPages(true), 'knowledge-link');
     this.retry = owner.button('Try again', () => this.loadPages(this.retryMore), 'knowledge-link');
     this.all.hidden = this.more.hidden = true;
     this.retry.hidden = true;
-    this.pages.append(header, this.status, this.list, this.all, this.more, this.retry);
+    this.pages.append(header, this.status, this.list, this.more, this.retry, this.all);
     this.create = makePage(this.pages, { kind: 'workspace', id: this.workspace });
     this.create.setAvailable(false);
-    owner.home.append(this.pages);
+    owner.resources.append(this.pages);
     if (openTag) this.tags = new OutcomeTags({
       host: owner.home, anchor: null, id: 'outcome-knowledge-tags', open: openTag, current: () => owner.active(),
       read: async cursor => {
@@ -50,16 +49,18 @@ export class OutcomeKnowledgeSections {
     this.cursor = null;
   }
 
+  // Restore the loaded range before the tab restores its scroll position.
+  // Keep only the range and the new page ID, never rows or permissions.
+  pagePosition() {
+    const expandedRows = this.showingAll ? Math.max(this.items.length, this.restoreRows, PREVIEW_ROWS + PAGE_ROWS) : 0;
+    return { expandedRows, recentId: this.recentId };
+  }
+
   showAll(open) {
-    if (Boolean(this.showingAll) === open) return;
+    if (this.showingAll === open) return;
     this.showingAll = open;
-    this.owner.home.toggleAttribute('data-all-pages', open);
-    this.back.hidden = !open;
     this.paint();
-    if (open) {
-      this.back.focus();
-      if (this.items.length <= PREVIEW_ROWS && this.cursor) return this.loadPages(true);
-    }
+    if (open && this.items.length <= PREVIEW_ROWS && this.cursor) return this.loadPages(true);
   }
 
   paint() {
@@ -77,17 +78,18 @@ export class OutcomeKnowledgeSections {
       const row = owner.node('li');
       const button = owner.button('', () => this.openPage(page.id, button), 'outcome-knowledge-page-row');
       button.dataset.pageId = page.id;
-      button.append(owner.node('span', 'outcome-knowledge-page-title', page.title || 'Notebook page'),
-        owner.node('span', 'outcome-knowledge-page-edit', [
-          owner.actorName(page.author), page.edited_ms == null ? null : 'edited ' + date.format(page.edited_ms),
-        ].filter(Boolean).join(' · ')));
+      const author = owner.actorName(page.author);
+      const edit = owner.node('span', 'outcome-knowledge-page-edit', author || '');
+      if (page.edited_ms != null) edit.append(author ? ' · edited ' : 'edited ', spokenNode(page.edited_ms, 'editDay', owner.doc));
+      button.append(owner.node('span', 'outcome-knowledge-page-title', page.title || 'Notebook page'), edit);
       row.append(button);
       return row;
     }));
     if (changed && focused) [...this.list.children].find(row => row.firstElementChild.dataset.pageId === focused)
       ?.firstElementChild.focus({ preventScroll: true });
-    this.all.hidden = this.showingAll || this.total <= PREVIEW_ROWS;
-    this.all.textContent = 'All ' + this.total.toLocaleString() + ' pages ›';
+    this.all.hidden = this.total <= PREVIEW_ROWS;
+    this.all.setAttribute('aria-expanded', String(this.showingAll));
+    this.all.textContent = this.showingAll ? 'Show fewer' : 'All ' + this.total.toLocaleString() + ' ›';
     this.count.textContent = this.total.toLocaleString();
     this.more.hidden = !this.showingAll || !this.cursor;
   }
@@ -117,7 +119,7 @@ export class OutcomeKnowledgeSections {
     const current = () => this.owner.active();
     const start = more ? this.items.length : 0;
     const items = more ? [...this.items] : [];
-    const wanted = more ? start + PAGE_ROWS : Math.max(PREVIEW_ROWS, this.items.length);
+    const wanted = more ? start + PAGE_ROWS : Math.max(this.restoreRows, PREVIEW_ROWS, this.items.length);
     let cursor = more ? this.cursor : null;
     let total = this.total, recent = this.recent, mayWrite = this.create.available;
     try {
@@ -139,7 +141,7 @@ export class OutcomeKnowledgeSections {
         cursor = answer.next_cursor;
       } while (cursor !== null && items.length < wanted);
       const moreFocused = this.owner.doc.activeElement === this.more;
-      Object.assign(this, { items, cursor, total, recent });
+      Object.assign(this, { items, cursor, total, recent, restoreRows: 0 });
       this.create.setAvailable(mayWrite);
       this.status.textContent = this.items.length ? '' : 'No pages yet.';
       this.retry.hidden = true;

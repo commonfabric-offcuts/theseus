@@ -201,7 +201,7 @@ test('each key means one thing in the panes: arrows move, ⌘ arrows open, fold 
   // The two legends include shortcuts owned by their individual panes.
   assert.deepEqual(MESSAGE_KEY_WORDS.map(([keys]) => keys), ['↑ ↓', '⌘↑', '⌘↓', '⌘→', '⇧⌘→', '⌃⌘→', '⌘⌫', '⇧↓', '→', '←', '⇧⌘↑ ⇧⌘↓', 'x', '⌘Z']);
   assert.equal(new Map(MESSAGE_KEY_WORDS).get('⇧⌘→'), 'mark the dossier done from a focused card or cover');
-  assert.deepEqual(DOSSIER_RAIL_KEY_WORDS.map(([keys]) => keys), ['⌘↑ ⌘↓', '⇧↑ ⇧↓', '⌘→', '⌘⌫', '⌘Z']);
+  assert.deepEqual(DOSSIER_RAIL_KEY_WORDS.map(([keys]) => keys), ['⌘↑ ⌘↓', '⇧⌘↑ ⇧⌘↓', '⇧↑ ⇧↓', '⌘→', '⌘⌫', '⌘Z']);
   const withCommand = (key, more = {}) => keyAction({ key, metaKey: true, ...more });
   assert.deepEqual([withCommand('ArrowUp'), withCommand('ArrowDown'), keyAction(press('ArrowRight')), keyAction(press('ArrowLeft')), withCommand('ArrowUp', { shiftKey: true }), withCommand('ArrowDown', { shiftKey: true }), withCommand('z')],
     ['move-up', 'move-down', 'right', 'left', 'join-up', 'join-down', 'undo'], 'and the key map gives each its act');
