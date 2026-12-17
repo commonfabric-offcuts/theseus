@@ -2738,11 +2738,18 @@ export class StackFeed {
   singleDossierSwipe(target, desktop = false) {
     const workflow = this.singleDossierWorkflow;
     const view = workflow.view, root = view.root, section = view.section();
-    if (!section?.contains(target) || (workflow.pending && root !== workflow.pendingPreview) || writing(this.doc.activeElement) ||
-        this.doc.getSelection()?.isCollapsed === false) return null;
-    if (target.closest('input,textarea,select,[contenteditable]')) return null;
-    const current = () => !this.gone && view.enabled && view.root === root && view.section() === section &&
-      section.isConnected && !writing(this.doc.activeElement);
+    if (!section?.contains(target) || writing(target) || target.closest('[contenteditable]')) return null;
+    const sameSelection = workflow.sameSelection();
+    // Inline Reply can keep the caret after a post or Dock restore.
+    // Leave text selections, open sheets and other editors alone.
+    const current = () => {
+      const focus = this.doc.activeElement;
+      if (writing(focus) && (focus.selectionStart !== focus.selectionEnd ||
+          !focus.matches('#new-message-sheet:not([open]) #inline-center-dossier-reply textarea[id$="-writing-body"]'))) return false;
+      return !this.gone && sameSelection() && view.enabled && view.root === root && view.section() === section &&
+        section.isConnected && workflow.pendingRoot !== root && this.doc.getSelection()?.isCollapsed !== false;
+    };
+    if (!current()) return null;
     if (this.doc.documentElement.dataset.foldOnSwipe === 'on') {
       // Capture the card at gesture start. A swipe on the name bar always
       // moves the dossier, even when the preference is on.
