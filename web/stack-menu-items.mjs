@@ -39,7 +39,7 @@ export function stackMenuItems(s, act) {
   }
   if (s.reader || !s.found) return { first: items, last: [] };
   if (!s.single && s.head && s.hasReplies) {
-    const close = s.hasRecord ? 'Close dossier' : 'Show latest and unread replies';
+    const close = s.centerDossier ? 'Fold dossier' : s.hasRecord ? 'Close dossier' : 'Show latest and unread replies';
     items.push(choice('level', s.open ? close : 'Show all messages', s.open ? 'latest' : 'all', [s.open ? 'folded' : 'open']));
   }
   if (s.joined) items.push(split());

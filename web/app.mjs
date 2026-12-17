@@ -2611,7 +2611,7 @@ function clearScrolledRoom() {
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -2645,7 +2645,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     }
 
     // Nested stack arrangements belong to the same repaint and the same hold.
-    if (anchorDepth || anchorActing && !act && !preserveReading) return paint();
+    if (anchorDepth || anchorActing && !act && !centerFold && !preserveReading) return paint();
     if (holdHeader) {
       anchorHold = listEndHold = null;
       anchorDepth++;
@@ -2681,7 +2681,15 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       saved.baseline = true;
       saved.retryEnd = true;
     }
-    const landing = act || interaction ? null : savedDossierHold;
+    // A folded center can be shorter than the viewport's current scroll
+    // range. Use the dossier landing hold so later paints keep that room.
+    if (centerFold) {
+      const section = dossierSection(centerFold);
+      if (section?.hasAttribute('data-center-dossier'))
+        savedDossierHold = { root: centerFold, offset: section.getBoundingClientRect().top, y: window.scrollY,
+          serial: landingSerial };
+    }
+    const landing = centerFold || !act && !interaction ? savedDossierHold : null;
     if (landing) {
       if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root))
         saved.dossierLanding = landing;
