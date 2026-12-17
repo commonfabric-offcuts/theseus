@@ -10738,6 +10738,7 @@ async function initialize() {
           const section = dossierSection(singleDossier.root);
           return section?.hasAttribute('data-center-dossier') ? section : null;
         },
+        dossierRecord: root => views.messages.get(root),
         preload: (root, still = () => true) => {
           const view = singleDossier, access = listAccessEpoch;
           const current = () => canReadOpenDossiers() && view.enabled && access === listAccessEpoch && still();

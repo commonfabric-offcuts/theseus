@@ -4,12 +4,9 @@ import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
 // The outline on the left of a topic (pipeline
 // items 272 and 902; docs/rails.md): every outcome, with its own remembered
-// disclosure. A chevron opens or folds its topics in place; its name opens
-// its home. Desktop arrival keeps manual disclosure; phone arrival opens its
-// current outcome without folding another.
-// On a phone a folded outcome
-// first opens its topics without moving (item 654); folded, it carries
-// the count of everything new inside it; open, its own row has no unread
+// disclosure. The chevron always toggles topics. The name opens the page
+// and unfolds its topics, or toggles them if the page is already open.
+// Folded, it carries the count of everything new inside it; open, it has no unread
 // badge (item 1164). Each topic row shows its own; Build topics and their
 // counts belong to the right rail. The topic rows are today's
 // (TopicRail): unread counts, the work ring, Waiting on you and Ready for
@@ -945,16 +942,18 @@ export class OutlineRail {
       event.preventDefault(); event.stopPropagation();
       if (this.handles) this.setOpen(outcome, action === 'right' || action === 'open');
     };
-    // The title folds in place. A pointer on the unread count still uses
-    // the existing oldest-unread destination.
+    // Return activates this same link. Let only navigation reach the phone
+    // drawer's link handler so it stays open for an in-place fold.
     name.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
       const choice = ++this.badgeChoice, unread = landsOnUnread(event.target);
       if (!unread) {
-        if (!this.handles) {
-          event.stopPropagation();
-          return;
+        if (!this.handles) return event.stopPropagation();
+        if (!this.onOutcomePage(outcome)) {
+          const target = this.conversationTarget(outcome);
+          this.setOpen(outcome, true);
+          return this.open(target, outcome.item.title);
         }
         if (!this.isOpen(outcome.id)) {
           // This link expanded in place: the drawer must stay open.
@@ -1098,23 +1097,31 @@ export class OutlineRail {
     const land = question || hasReaderWait(topic, this.bootstrap.actor) ? 'waiting' : undefined;
     return topicTarget(id, question, land);
   }
+  onOutcomePage(outcome) {
+    const route = this.handles?.route;
+    if (route?.kind === 'topic') return this.currentTopicIn(outcome.id)?.kind === 'conversation' ||
+      route.id === this.conversationTopicId(outcome);
+    return (route?.kind === 'workspace' || route?.kind === 'conversation') && route.id === outcome.id;
+  }
   paintConversation(outcome) {
-    const { balloon, conversationStars } = outcome;
+    const { name, balloon, conversationStars } = outcome;
     const target = this.conversationTarget(outcome);
     const denied = outcome.rail?.denied === true;
     if (balloon.hidden !== denied) balloon.hidden = denied;
     const href = routeHref(target);
+    if (name.getAttribute('href') !== href) name.href = href;
     if (balloon.getAttribute('href') !== href) balloon.href = href;
     const topicId = this.conversationTopicId(outcome);
     const showStars = this.filter !== 'new' || count(outcome.rail?.pages.conversation?.unread) > 0;
     if (topicId && !balloon.hidden && showStars) {
       if (conversationStars.dataset.starTopicId !== topicId) conversationStars.dataset.starTopicId = topicId;
     } else if (conversationStars.dataset.starTopicId) delete conversationStars.dataset.starTopicId;
-    const current = this.currentTopicIn(outcome.id);
-    const selected = current?.kind === 'conversation' ||
-      this.handles?.route?.kind === 'conversation' && this.here === outcome.id;
-    if (selected && balloon.getAttribute('aria-current') !== 'page') balloon.setAttribute('aria-current', 'page');
-    else if (!selected && balloon.hasAttribute('aria-current')) balloon.removeAttribute('aria-current');
+    const selected = this.onOutcomePage(outcome);
+    if (selected && name.getAttribute('aria-current') !== 'page') name.setAttribute('aria-current', 'page');
+    else if (!selected && name.hasAttribute('aria-current')) name.removeAttribute('aria-current');
+    const conversation = selected && this.handles.route.kind !== 'workspace';
+    if (conversation && balloon.getAttribute('aria-current') !== 'page') balloon.setAttribute('aria-current', 'page');
+    else if (!conversation && balloon.hasAttribute('aria-current')) balloon.removeAttribute('aria-current');
   }
   pickFooter(footer, control) {
     footer.selected = control;
@@ -1997,7 +2004,7 @@ export class OutlineRail {
     // Between runs there is no place to draw for: the next run draws.
     if (!this.handles) return;
     // In the person's own order, what they never placed where Core lists it (outline-order.mjs).
-    const items = arrangeItems(this.shownItems(), book.ids(scopeOf(null))), route = this.handles.route;
+    const items = arrangeItems(this.shownItems(), book.ids(scopeOf(null)));
     const shown = new Set();
     // The outcome that holds the focus stays where it is, and the others move around it, so the focus stays.
     const focused = [...this.list.children].find(li => li.contains(this.doc.activeElement)) ?? null;
@@ -2022,9 +2029,6 @@ export class OutlineRail {
       const topicLabel = `Topics in ${item.title}`;
       if (outcome.topics.getAttribute('aria-label') !== topicLabel) outcome.topics.setAttribute('aria-label', topicLabel);
       if (open && this.savedTopicPages?.has(item.id)) this.ownRail(outcome);
-      const target = this.nameTarget(outcome);
-      outcome.name.href = routeHref(target);
-      if (route?.kind === 'workspace' && route.id === item.id) outcome.name.setAttribute('aria-current', 'page'); else outcome.name.removeAttribute('aria-current');
       // The words only when they change, so the pointer's hover stays on what it was on.
       const counted = rowCount(item, { open: open || !showActivity });
       const said = JSON.stringify([item.title, item.title_truncated, counted, item.light, open, showActivity]);
