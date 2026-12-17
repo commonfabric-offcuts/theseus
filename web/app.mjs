@@ -1687,6 +1687,7 @@ function stacksRedrawn(center = null) {
     paintDossierEnds(center);
     return;
   }
+  if (singleDossier?.enabled && singleDossier.root) singleDossier.notify();
   messageWindows?.sync();
   if (views?.dossierPaging && !readingStopped) {
     const rows = new Set($('messages').querySelectorAll('[data-dossier-ask]'));
@@ -4916,12 +4917,14 @@ function registerOneDossierWorkflow(view) {
       }
     }
     async function show(host) {
+      if (!feed.list.hidden && !view.section()) return;
       if (!opening.mount) {
         opening.mount = document.createElement('div');
         host.replaceChildren(opening.mount);
       }
       if (opening.loading) return;
-      const current = () => target() && view.root === root && replyOpening === opening && opening.mount.isConnected;
+      const current = () => target() && view.root === root && replyOpening === opening &&
+        opening.mount.isConnected && (feed.list.hidden || Boolean(view.section()));
       const open = () => replies.open(root, opening.mount, { focus: false, inlineHost: true, keepOpen: true });
       opening.loading = true;
       let resting = false;
@@ -4936,7 +4939,8 @@ function registerOneDossierWorkflow(view) {
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         field.placeholder = `Reply in ${title}…`;
         field.setAttribute('aria-label', field.placeholder);
-        if (opening.focus === document.activeElement && !host.hidden) field.focus({ preventScroll: true });
+        if (!composer.dossierPencilOpen && opening.focus === document.activeElement && !host.hidden)
+          field.focus({ preventScroll: true });
       } catch (error) {
         if (current()) status(error);
       } finally {
@@ -4946,6 +4950,7 @@ function registerOneDossierWorkflow(view) {
     }
     composer.setDossierReply(root && {
       root, show,
+      fit() { replies.surface(owner.cards.get(root))?.bar.fit(); },
       focusWhenReady() { opening.focus = document.activeElement; },
     }, { afterFirstPaint });
   }
@@ -5008,9 +5013,14 @@ function registerOneDossierWorkflow(view) {
         openDossiers?.paint();
         openDossiers?.invalidate();
       }
-      const root = view.enabled ? view.root : null;
+      if (view.enabled && feed.list.hidden) return;
+      const root = view.enabled && view.root && view.section() ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
-      if (!choices || root || feed.noticePage) {
+      if (choices && view.enabled && view.root && !root && !feed.noticePage && !workflow.pending) {
+        view.clear();
+        return;
+      }
+      if (!choices || view.root || feed.noticePage) {
         caught?.remove();
         caught = null;
         return;
@@ -5449,8 +5459,10 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (stackFeed?.noticePage) leaveDockNotices();
   if (singleDossier?.enabled) {
     const root = feedMessages().get(id)?.stack_position?.root_id;
-    if (!root || !await prepareSingleDossier(root, mine) || !mine()) return false;
-    singleDossier.select(root, singleDossierPlace());
+    const prepared = root && prepareSingleDossier(root, mine);
+    if (!(prepared === true || await prepared) || !mine()) return false;
+    if (!await ensureSingleDossier(root, mine, prepared === true)) return Boolean(await openExact());
+    if (!mine()) return false;
   }
   if (waiting && stackFeed.landingEntry(id)?.dataset.id !== id) return Boolean(await openExact());
   const card = landOn(id, { full: true, record: Boolean(starRoot) });
@@ -8657,7 +8669,8 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (!root) return false;
   const loaded = singleDossier?.enabled ? views.dossierPaging?.replies.has(root) && views.messages.has(root)
     : dossierSection(root) || revealHeader && views.messages.has(root);
-  if (!loaded || wanted && !views.messages.has(wanted)) {
+  const needsRead = !loaded || wanted && !views.messages.has(wanted);
+  if (needsRead) {
     try {
       if (beforeRead) {
         if (!await beforeRead || !current()) return false;
@@ -8673,13 +8686,16 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (landWindow && await landWindow()) return true;
   if (!current()) return false;
   if (stackFeed?.noticePage) leaveDockNotices();
-  if (singleDossier?.enabled) singleDossier.select(root, singleDossierPlace());
-  else if (revealHeader && !dossierSection(root)) {
-    const position = views.messages.get(root)?.stack_position;
-    if (!position?.below || position.starred?.length) stackFeed?.land(root);
+  let section;
+  if (singleDossier?.enabled) section = await ensureSingleDossier(root, current, !needsRead);
+  else {
+    if (revealHeader && !dossierSection(root)) {
+      const position = views.messages.get(root)?.stack_position;
+      if (!position?.below || position.starred?.length) stackFeed?.land(root);
+    }
+    section = dossierSection(root);
   }
-  const section = dossierSection(root);
-  if (!section) return false;
+  if (!section || !current()) return false;
   const top = offset ?? (feedViewportTop() + 16);
   const list = $('messages');
   if (wanted && !views.dossierPaging?.replies.get(root) &&
@@ -8715,6 +8731,26 @@ function prepareSingleDossier(root, current, background = false) {
     loadDossierMembers(root, null, null, current, { background, keepPage: true });
 }
 
+function selectSingleDossier(root) {
+  const view = singleDossier, place = singleDossierPlace();
+  const previous = place ? view.root : null;
+  if (root !== view.root) view.select(root, place);
+  else if (!place) paintSingleDossier();
+  const section = view.section();
+  if (!section) view.select(previous === root ? null : previous);
+  return section;
+}
+
+function ensureSingleDossier(root, current, cached) {
+  if (!current()) return null;
+  const section = selectSingleDossier(root);
+  // A resident page can outlive its rendered cards. Refill it once for the
+  // current landing, while keeping the previously visible center in place.
+  if (section || !cached) return section;
+  return loadDossierMembers(root, null, null, current, { keepPage: true })
+    .then(loaded => loaded && current() ? selectSingleDossier(root) : null);
+}
+
 async function openSingleDossier(root, { restore = true, focus = true, still = () => true,
   savedPlace = null, serial = ++landingSerial } = {}) {
   const view = singleDossier, access = listAccessEpoch;
@@ -8734,9 +8770,9 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     if (!current()) return false;
   }
   if (stackFeed?.noticePage) leaveDockNotices();
-  view.select(root, singleDossierPlace());
-  const section = view.section();
-  if (!section) return false;
+  const selected = ensureSingleDossier(root, current, prepared === true);
+  const section = selected instanceof Promise ? await selected : selected;
+  if (!section || !current()) return false;
   const title = section.querySelector('.stack-head') ?? section;
   const list = $('messages');
   let oldEntry = place?.id && messageEntries.get(place.id);
@@ -10677,8 +10713,10 @@ async function initialize() {
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
       writeMove: (plan, way) => stackFeed?.moveFromRail(plan, way),
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
+      openLink: root => window.open(routeHref({ ...topicTarget(topicId, root), land: 'dossier' }), '_blank',
+        'noopener,noreferrer'),
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
-      currentChanged: root => forYouWindow?.setCurrent(root), chooseView: chooseDossierView,
+      currentChanged: syncForYouDossier, chooseView: chooseDossierView,
       openNotices: openDockNotices,
       rowsChanged: () => { syncDockNotices(); singleDossier?.notify(); },
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
@@ -10694,7 +10732,11 @@ async function initialize() {
     openDossiers.setTag(railTag);
     if (bootstrap.actor_kind === 'human') {
       singleDossier = new SingleDossierView({ dock: openDossiers, preference: bootstrap.steady_dossier_order,
-        open: openSingleDossier, position: singleDossierPlace, section: () => dossierSection(singleDossier.root),
+        open: openSingleDossier, position: singleDossierPlace,
+        section: () => {
+          const section = dossierSection(singleDossier.root);
+          return section?.hasAttribute('data-center-dossier') ? section : null;
+        },
         preload: (root, still = () => true) => {
           const view = singleDossier, access = listAccessEpoch;
           const current = () => canReadOpenDossiers() && view.enabled && access === listAccessEpoch && still();
@@ -10961,6 +11003,7 @@ async function initialize() {
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id, headerNote,
+    oneDossierMode: () => singleDossier?.enabled === true,
     designAuthor: bootstrap.actor_kind === 'human' && topic.kind === 'topic' ? displayActor(bootstrap.actor) : null,
     designMentionPeople,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
@@ -13324,6 +13367,7 @@ function closeTopicKnowledge(force = false) {
   }
   topicKnowledge = null;
   delete document.body.dataset.topicKnowledge;
+  syncForYouDossier();
   desktopTopicBar?.select('feed');
   if (!force) panes.things?.shown();
   return true;
@@ -13414,6 +13458,7 @@ function showTopicKnowledge(restoreScroll = false) {
   host.replaceChildren(status);
   host.hidden = false;
   document.body.dataset.topicKnowledge = '';
+  syncForYouDossier();
   desktopTopicBar?.select('knowledge');
   window.scrollTo({ top: 0, behavior: 'instant' });
   const topicId = topic.id, access = listAccessEpoch, landing = landingSerial;
@@ -13492,6 +13537,7 @@ function closeTopicAgents(restore = true, force = false) {
   showing.host.hidden = true;
   delete document.body.dataset.topicAgents;
   delete document.body.dataset.agentDay;
+  syncForYouDossier();
   if (!force && showing.returnToTeam && topic?.id) shell.rename({ kind: 'topic', id: topic.id }, location.hash);
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
@@ -13922,6 +13968,7 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   host.hidden = false;
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
+  syncForYouDossier();
   desktopTopicBar?.setAgents(true);
   refreshTopicPillActions();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -14445,6 +14492,10 @@ async function openPhoneForYou(opener) {
   if (phoneTopicWaits) return desktopTopicBar.jumpToWait();
 }
 
+function syncForYouDossier(root = openDossiers?.current ?? null) {
+  forYouWindow?.setCurrent(topicKnowledgeHost || topicAgents ? null : root);
+}
+
 async function openForYouWindow({ teamWorkspace = null } = {}) {
   const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
   const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
@@ -14547,7 +14598,18 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
       changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
     reply: async (item, host, opener) => {
       if (!topic) return openWait(item, opener);
-      await openScopedCardReply(sourceOf(item), item.topic_id, item.workspace_id, host, opener, current);
+      const id = sourceOf(item);
+      if (item.topic_id === topic.id && singleDossier?.enabled && singleDossier.root === id) {
+        // The centered dossier already owns this draft. Bring its editor
+        // back into view before focusing it through CardReplies.
+        if (topicKnowledgeHost || topicAgents) desktopTopicBar?.feed();
+        if (topicKnowledgeHost || topicAgents) return;
+        if (forYouWindow.sheet?.open && !await forYouWindow.closeSheet()) return;
+        if (!current() || !singleDossier?.enabled || singleDossier.root !== id) return;
+        if (inline?.chooseKind('dossier-reply') === false) return;
+        host = $('inline-center-dossier-reply');
+      }
+      await openScopedCardReply(id, item.topic_id, item.workspace_id, host, opener, current);
     },
     keepReply: async item => !cardReplies?.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
     popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {
@@ -14655,7 +14717,7 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   stopForYouActivation?.();
   stopForYouActivation = null;
   if (topic) forYouWindow.setTopic(topic.id, topicDisplayTitle(topic), phoneTopicWaits, topicAnswerCount);
-  forYouWindow.setCurrent(openDossiers?.current);
+  syncForYouDossier();
   if (!team) forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
   return forYouWindow;
