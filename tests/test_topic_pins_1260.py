@@ -45,12 +45,17 @@ class TopicPinsCase(reader_fixture.ReaderCase):
         self.rejected(self.set_pin(reply), "INVALID_ARGUMENT")
         self.committed(self.set_pin(root))
         self.committed(self.set_pin(reply, "message"))
-        self.post("New reply on the same branch", actor="agent-a", reply_to=reply)
+        first = self.post("New reply on the same branch", actor="agent-a", reply_to=reply)
         self.post("New reply elsewhere", actor="agent-a", reply_to=root)
         dossier, message = self.pins()
         self.assertEqual((dossier["unread"], message["unread"], message["replies"]), (2, 1, 1))
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (first,))[0][0]
+        sighting = {"from_seq": seq, "seq": seq, "seen_revisions": {first: 1}}
         self.post("Another reply on the branch", actor="agent-a", reply_to=reply)
-        self.assertEqual(self.pins()[1]["replies"], 2)
+        seen = self.committed(self.command("topic.read_through", sighting, target={"topic_id": "t1"}))
+        self.assertEqual(seen["seen_revisions"], {first: 1})
+        dossier, message = self.pins()
+        self.assertEqual((dossier["unread"], message["unread"], message["replies"]), (2, 1, 2))
 
     def test_trash_and_restore_keep_the_pin(self):
         root = self.post("Keep this")

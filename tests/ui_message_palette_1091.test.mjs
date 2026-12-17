@@ -139,8 +139,8 @@ test('1206 the menu offers Rename when the message has no visible dossier tab', 
 test('1260 dossier pin choices keep independent acts and have no title tooltips', t => {
   const calls = [];
   const choices = [
-    item('pin-dossier', 'Whole dossier', 'pin', { noTooltip: true, act: () => calls.push('dossier') }),
-    item('pin-cover', 'Unpin cover card', 'unpin', { noTooltip: true, act: () => calls.push('cover') }),
+    item('pin-dossier', 'Whole dossier', 'pin', { act: () => calls.push('dossier') }),
+    item('pin-cover', 'Unpin cover card', 'unpin', { act: () => calls.push('cover') }),
   ];
   for (const index of [0, 1]) {
     const { menu } = opening(t, { items: [...offered(), ...choices] });
@@ -152,8 +152,8 @@ test('1260 dossier pin choices keep independent acts and have no title tooltips'
   }
   assert.deepEqual(calls, ['dossier', 'cover']);
   const { menu } = opening(t, { items: [
-    item('pin-dossier', 'Unpin whole dossier', 'unpin', { noTooltip: true }),
-    item('pin-cover', 'Unpin cover card', 'unpin', { noTooltip: true }),
+    item('pin-dossier', 'Unpin whole dossier', 'unpin'),
+    item('pin-cover', 'Unpin cover card', 'unpin'),
   ] });
   const group = menu.root.querySelector('.palette-pair');
   assert.equal(group.getAttribute('aria-label'), 'Unpin');

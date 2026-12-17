@@ -15,10 +15,10 @@ let browser;
 try {
   assert.ok(loadavg()[0] < 12, 'Wait for the native browser load limit');
   browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [1440, 390]) for (const look of ['bookends', 'paper']) {
+  for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
     const label = [engine, width, look].join('-');
     if (only && label !== only) continue;
-    const row = { label, errors: [] };
+    const row = { label, version: browser.version(), errors: [] };
     rows.push(row);
     const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
     const { control, exit, errors } = fixtureControl(fixture);
@@ -33,18 +33,24 @@ try {
         assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
         return receipt.result.message_id;
       };
+      const [other] = await control({ method: 'navigation_topics', topics: [{ id: 'pins-away', title: 'Another topic' }] });
+      assert.equal(other.status, 'committed');
       const roots = [];
-      for (let n = 0; n < 6; n++) roots.push(await post('pins-root-' + n, 'Pins fixture dossier ' + n));
-      const reply = await post('pins-reply', 'Original reply words', roots[5]);
-      const child = await post('pins-child', 'Nested reply words', reply);
-      const long = 'Really long dossier name '.repeat(2) + '1967801234';
+      for (const name of ['A map of the footpaths', 'Tide tables', 'Birdwatching stops',
+        'The lighthouse lookout', 'Signs at each turn', 'Opening the waterfront trail']) {
+        roots.push(await post('pins-root-' + roots.length, name));
+      }
+      const reply = await post('pins-reply', 'Where should we meet?', roots[5]);
+      const child = await post('pins-child', 'Meet at the west gate.', reply);
+      const long = 'Planning the first public walk along the restored waterfront';
       const name = await control({ method: 'stack_act', operation_id: 'pins-name', sender: facts.actor,
         kind: 'stack.name', message_id: roots[5], args: { name: long } });
       assert.equal(name.status, 'committed');
       context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone,
         colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
-      await context.addInitScript(look => {
-        localStorage.setItem('theseus-look', look === 'paper' ? 'paper' : '');
+      await context.addInitScript(({ look, instance, actor }) => {
+        localStorage.setItem('theseus-look', look);
+        localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
         window.pinReadChecks = [];
         const fetchRead = window.fetch;
         window.fetch = function(url, options) {
@@ -56,7 +62,7 @@ try {
           }
           return fetchRead.apply(this, arguments);
         };
-      }, look);
+      }, { look, instance: facts.instance_id, actor: facts.actor });
       page = await context.newPage();
       page.setDefaultTimeout(12000);
       page.on('pageerror', error => row.errors.push(error.message));
@@ -66,24 +72,54 @@ try {
       const title = text => strip.getByRole('button', { name: text });
       const wantRows = count => page.waitForFunction(count =>
         document.querySelectorAll('#topic-pins:not([hidden]) .topic-pin:not([hidden])').length === count, count);
-      const opened = () => page.waitForFunction(() => window.pinReadChecks.some(call => call.name === 'topic_pins'));
+      const press = button => phone ? button.tap() : button.click();
+      const opened = (id = 't1') => page.waitForFunction(id => document.body?.dataset.ready === 'true' &&
+        new URL(location.href).searchParams.get('topic') === id &&
+        window.pinReadChecks.some(call => call.name === 'topic_pins' && call.args.topic_id === id), id);
+      const measure = async () => {
+        const calls = await page.evaluate(() => window.pinReadChecks);
+        const summary = calls.findIndex(call => call.name === 'topic_pins' && call.args.topic_id === 't1');
+        assert.ok(summary >= 0 && calls[summary].ready, 'Pins wait for the reply box');
+        assert.ok(!calls.some(call => call.name === 'topic_messages' && call.args.dossier_branch), 'no eager branch reads');
+        return { opening: calls.filter(call => !call.ready).map(call => call.name),
+          summaries: calls.filter(call => call.name === 'topic_pins').length };
+      };
+      const roundTrip = async count => {
+        const before = await page.evaluate(() => performance.timeOrigin);
+        for (const id of ['pins-away', 't1']) {
+          if (phone) await page.locator('#rail-open').tap();
+          const link = page.locator(`#outline a[data-topic-id="${id}"]`);
+          await link.waitFor();
+          await page.evaluate(() => { window.pinReadChecks.length = 0; });
+          await press(link);
+          await opened(id);
+          assert.equal(await page.evaluate(() => performance.timeOrigin), before, 'in-place topic switch');
+          if (id === 'pins-away') assert.equal(await strip.isVisible(), false, 'pins stay in their own topic');
+        }
+        await wantRows(count);
+        return measure();
+      };
       await page.goto(target);
       await opened();
       assert.equal(await strip.isVisible(), false, 'an empty strip takes no space');
-      row.emptyReads = await page.evaluate(() => window.pinReadChecks.filter(call => !call.ready));
-      assert.equal(row.emptyReads.some(call => call.name === 'topic_pins'), false);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
+      row.emptyReads = await measure();
+      row.emptySwitch = await roundTrip(0);
 
       const menuButton = page.locator(`#messages .reply-stack[data-dossier="${roots[5]}"]`)
         .getByRole('button', { name: 'More for this dossier', exact: true });
       if (!phone) await menuButton.locator('..').hover();
-      await (phone ? menuButton.tap() : menuButton.click());
+      await press(menuButton);
       const menu = page.getByRole('menu', { name: 'This message' });
-      await menu.getByRole('menuitem', { name: 'Whole dossier', exact: true }).click();
+      const whole = menu.getByRole('menuitem', { name: 'Whole dossier', exact: true });
+      await whole.waitFor();
+      await page.screenshot({ path: out + '/' + label + '-menu.png' });
+      await press(whole);
       await wantRows(1);
-      await title(new RegExp(long)).click();
-      await strip.getByText('Nested reply words', { exact: true }).waitFor();
-      await title(new RegExp(long)).click();
-      await strip.getByText('Nested reply words', { exact: true }).waitFor({ state: 'detached' });
+      await press(title(new RegExp(long)));
+      await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
+      await press(title(new RegExp(long)));
+      await strip.getByText('Meet at the west gate.', { exact: true }).waitFor({ state: 'detached' });
 
       const { authority_id, authority_epoch } = authority;
       const command = async (kind, target, args, expected = {}) => {
@@ -99,44 +135,58 @@ try {
       const set = (id, kind) => command('topic_pin.set', { topic_id: 't1', message_id: id }, { kind, pinned: true });
 
       const cover = await control({ method: 'stack_act', operation_id: 'pins-cover', sender: facts.actor,
-        kind: 'stack.cover', message_id: roots[5], args: { nature: 'Question', stands: 'The current pin cover.' } });
+        kind: 'stack.cover', message_id: roots[5], args: { nature: 'Question', stands: 'The west gate opens at nine. Bring a trail map.' } });
       assert.equal(cover.status, 'committed');
       await set(roots[5], 'cover');
       await set(reply, 'message');
+      await control({ method: 'mark', operation_id: 'pins-unread', message_ids: [child], marked: true });
       await page.reload();
       await wantRows(3);
-      await title(new RegExp(long + '.*Cover card', 'i')).click();
-      await strip.getByText('The current pin cover.', { exact: true }).waitFor();
-      await title(new RegExp(long + '.*Cover card', 'i')).click();
-      await title(/Original reply words/).click();
-      await strip.getByText('Nested reply words', { exact: true }).waitFor();
-      await title(/Original reply words/).click();
+      assert.equal(await rowsShowing.nth(2).locator('.topic-pin-unread').innerText(), '1 new');
+      await page.screenshot({ path: out + '/' + label + '-three.png' });
+      await press(rowsShowing.nth(1).locator('.topic-pin-open'));
+      await strip.getByText('The west gate opens at nine. Bring a trail map.', { exact: true }).waitFor();
+      await page.screenshot({ path: out + '/' + label + '-cover.png' });
+      await press(rowsShowing.nth(1).locator('.topic-pin-open'));
+      await press(title(/Where should we meet\?/));
+      await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
+      await press(title(/Where should we meet\?/));
       for (const root of roots.slice(0, 4)) await set(root, 'dossier');
       await page.reload();
       await wantRows(5);
-      row.sevenReads = await page.evaluate(() => window.pinReadChecks.filter(call => !call.ready));
-      assert.equal(row.sevenReads.some(call => call.name === 'topic_pins'), false);
-      assert.equal(row.sevenReads.some(call => call.name === 'topic_messages' && call.args.dossier_branch), false);
+      row.sevenReads = await measure();
+      row.sevenSwitch = await roundTrip(5);
+      for (const reading of [row.emptyReads, row.sevenReads, row.emptySwitch, row.sevenSwitch]) {
+        assert.equal(reading.summaries, 1, 'one Pins summary on open');
+      }
       assert.equal(await rowsShowing.count(), 5);
       assert.equal(await strip.locator('[title]').count(), 0);
-      await strip.getByRole('button', { name: '+2 more', exact: true }).click();
+      await page.screenshot({ path: out + '/' + label + '-folded.png' });
+      await press(strip.getByRole('button', { name: '+2 more', exact: true }));
       await wantRows(7);
       const size = await rowsShowing.first().boundingBox();
-      if (phone) assert.ok(size.height >= 44);
+      row.rowHeight = size.height;
+      if (phone) assert.equal(size.height, 44);
+      assert.equal(await rowsShowing.first().locator('.topic-pin-kind').isVisible(), !phone);
       await page.screenshot({ path: out + '/' + label + '.png' });
 
-      const edited = await command('message.edit', { message_id: reply }, { body: 'Updated reply words' }, { message_revision: 1 });
+      const edited = await command('message.edit', { message_id: reply }, { body: 'Meet outside the west gate' }, { message_revision: 1 });
       assert.equal(edited.result.message_revision ?? edited.result.revision, 2);
       await page.reload();
-      await title(/Updated reply words/).waitFor();
+      await title(/Meet outside the west gate/).waitFor();
       await command('message.retract', { message_id: child }, {});
       await page.reload();
-      await title(/Updated reply words/).click();
+      await press(title(/Meet outside the west gate/));
       await strip.getByText('Retracted message', { exact: true }).waitFor();
 
-      await title(/Updated reply words/).focus();
+      await command('message.retract', { message_id: reply }, {});
+      await page.reload();
+      const retracted = title(/Retracted message/);
+      await retracted.waitFor();
+      assert.equal(await title(/Meet outside the west gate/).count(), 0);
+      await retracted.focus();
       await page.keyboard.press('Delete');
-      await title(/Updated reply words/).waitFor({ state: 'detached' });
+      await retracted.waitFor({ state: 'detached' });
       const pins = await control({ method: 'agent_view', actor: facts.actor, name: 'topic_pins', args: { topic_id: 't1' } });
       assert.equal(pins.pins.length, 6);
       const preferences = await control({ method: 'agent_view', actor: facts.actor, name: 'capabilities', args: {} });
@@ -144,14 +194,21 @@ try {
       await page.reload();
       await page.locator('#messages[data-single-dossier-view]').waitFor();
       const chosen = roots[5];
-      await title(new RegExp(long + '.*Dossier', 'i')).click();
-      await page.locator(`#messages .reply-stack[data-dossier="${chosen}"]:visible`).waitFor();
+      await wantRows(5);
+      await press(rowsShowing.first().locator('.topic-pin-open'));
+      await page.locator(`#messages .reply-stack[data-center-dossier][data-dossier="${chosen}"]:visible`).waitFor();
+      await page.screenshot({ path: out + '/' + label + '-center.png' });
       assert.equal(await strip.isVisible(), true, 'Pins stay above the centered dossier');
       row.oneDossier = true;
       assert.deepEqual(row.errors, []);
       row.passed = true;
     } catch (error) {
       row.failure = error.stack;
+      if (page) row.diagnostic = await page.evaluate(() => ({
+        reads: window.pinReadChecks?.map(call => call.name), strip: document.querySelector('#topic-pins')?.innerText,
+        menu: [...document.querySelectorAll('[role=menu]')].map(node => node.innerText),
+        stacks: [...document.querySelectorAll('#messages .reply-stack')].map(node => node.dataset.dossier),
+      })).catch(() => null);
       if (page) await page.screenshot({ path: out + '/' + label + '-failure.png' }).catch(() => {});
       throw error;
     } finally {
