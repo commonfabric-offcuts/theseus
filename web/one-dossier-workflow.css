@@ -93,7 +93,7 @@
   container: pencil-sheet / inline-size;
 }
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer[data-kind=dossier-reply] {
-  grid-template-columns: auto fit-content(16rem) minmax(0, 1fr) auto auto;
+  grid-template-columns: auto fit-content(16rem) var(--pencil-to-save, minmax(0, 1fr) auto) auto;
   grid-template-areas:
     "kinds who to status close"
     "review review review review review"

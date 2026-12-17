@@ -2,7 +2,7 @@ import { afterPaint } from './after-paint.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { paintAddress, visitingAddressTip } from './people.mjs';
 import { paintOutsideWriting } from './outside-agent.mjs';
-import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
+import { recipientChoices, writingState, imagesReadyForSend, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
@@ -25,7 +25,7 @@ import { PencilConversation } from './pencil-conversation.mjs';
 import { destinationName, PencilDestination } from './pencil-destination.mjs';
 import { dossierOccupied, dossierImage } from './dossier-writing.mjs';
 import { SheetDossier } from './sheet-dossier.mjs';
-import { holdsWriting, noWriting, written, WRITING_FIELDS } from './editor.mjs';
+import { holdsWriting, noWriting, written } from './editor.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { CardDesignPicker } from './card-design-picker.mjs';
 import { isPictureAttachment } from './api.mjs';
@@ -33,8 +33,6 @@ import { dossierPreview } from './message-preview.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
-
-const imageSendFields = [...WRITING_FIELDS, 'wiki_subject'].filter(field => field !== 'attachments' && field !== 'caret');
 
 function draftNames(editor, firstOfferEditor) {
   if (!editor) return [];
@@ -53,6 +51,22 @@ function agentDayWritingIsEmpty(editor, draft = editor.draft) {
 function wikiMessageHasContent(editor) {
   return written(editor.draft) || editor.draft.quotes.length > 0 ||
     currentImages(editor).length > 0 || imageBarrier(editor);
+}
+
+// A pencil save can lose its second clause, then its first, as the row
+// narrows. Keep the whole announcement on the same live region throughout.
+function paintSaveStatus(node, message, sign) {
+  const compact = (sign === 'saving' || sign === 'saved') && node.closest?.('#new-message-sheet');
+  node.dataset.save = sign;
+  node.ariaLabel = compact ? message : null;
+  const split = compact && sign === 'saving' ? message.indexOf(' — ') : -1;
+  if (split < 0) {
+    node.textContent = message;
+    return;
+  }
+  const detail = node.ownerDocument.createElement('span');
+  detail.textContent = message.slice(split);
+  node.replaceChildren(message.slice(0, split), detail);
 }
 
 // The inline DOM adapter shares the existing registry/session/upload owners.
@@ -135,8 +149,7 @@ export class InlineComposer {
         const result = this.conversation.result;
         if (result?.target) {
           if (this.conversation.pending) return;
-          this.conversation.result = null;
-          this.conversation.words = '';
+          this.clearPostedDestination();
           this.paintStatus();
           if (this.mode === 'conversation' && !this.selectedPost()) this.conversation.load();
         } else this.conversation.newQuestion();
@@ -345,12 +358,16 @@ export class InlineComposer {
   pageBusy() { return this.pageJobs().some(job => job.busy); }
   waitingImageSend() {
     const send = this.imageSend;
-    return Boolean(send && this.sheet?.open &&
-      send.opening === this.opening && send.presentation === this.presentation);
+    return Boolean(send && send.opening === this.opening && send.presentation === this.presentation &&
+      send.editor === this.editor && send.mode === this.mode && !this.root.hidden &&
+      this.root.isConnected !== false && send.sheetOpen === this.sheet?.open &&
+      (!send.host || (send.host.opening === send.hostOpening && send.host.sheet.open === send.hostOpen &&
+        send.host.hostedReplyField === this.field)));
   }
   // A card reply can also live outside the sheet. Only the currently hosted
   // field has a Dossier tab to move to.
   enableReplyDestinations(pencil) {
+    this.replyPencil = pencil;
     if (this.destinationPick || !pencil.conversation) return;
     const { api, bootstrap } = pencil.callbacks.conversation;
     this.destinationPick = new PencilDestination({
@@ -429,6 +446,10 @@ export class InlineComposer {
     if (conversation?.pending) return conversation.pending.target ?? null;
     return conversation?.result?.target ?? this.editor?.draft.pencil_destination;
   }
+  clearPostedDestination() {
+    this.conversation.result = null;
+    this.conversation.words = '';
+  }
   async clearPostDestination() {
     const p = this.presentation, editor = this.editor;
     if (this.state().readOnly || this.conversation.pending || this.conversation.result) return;
@@ -459,9 +480,16 @@ export class InlineComposer {
     const note = this.kind === 'note-card' && !conversing, busy = waiting || this.destinationClearing === this.editor || this.pageBusy() ||
       posting && (this.conversation.sending || this.conversation.checking || this.postingSelected === this.editor);
     const active = this.admits(), writable = active && this.callbacks.writable?.(this.editor) !== false;
-    const canWait = writable && !busy && this.sheet?.open &&
-      (posting ? !this.conversation.pending : this.mode === 'message');
-    const imageWork = canWait ? this.callbacks.uploads?.(this.editor)?.selectionWork?.() : null;
+    const canWait = writable && !busy && (!posting || !this.conversation.pending);
+    let imageWork = canWait ? this.callbacks.uploads?.(this.editor)?.selectionWork?.() : null;
+    // The Conversation field can take a paste before its destination read
+    // finishes. Wait for that same read, even if the picture finished first.
+    if (canWait && conversing && !selected && this.conversation.loading && this.conversation.destinationRead &&
+        (imageWork || this.editor.draft.attachments.length && !imageBarrier(this.editor))) {
+      const { destinationRead } = this.conversation;
+      imageWork = { selections: currentImages(this.editor), destinationRead,
+        tasks: [...(imageWork?.tasks ?? []), destinationRead] };
+    }
     const state = writingState(this.editor, { active, writable, note, imageWork: Boolean(imageWork),
       status: this.callbacks.status, sign: this.callbacks.sign });
     state.imageWork = imageWork;
@@ -469,10 +497,10 @@ export class InlineComposer {
       state.message = waiting ? 'Sending…' : 'Uploading images…';
       state.sign = '';
     }
-    if (note && this.noteTarget && !this.editor.draft.body.trim() && !this.editor.draft.attachments.length)
+    if (note && this.noteTarget && !imageWork && !this.editor.draft.body.trim() && !this.editor.draft.attachments.length)
       state.sendDisabled = true;
     const barrier = note && imageBarrier(this.editor);
-    if (barrier) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
+    if (barrier && !imageWork) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
     state.sendDisabled ||= Boolean(busy || (note && (this.noteDestinationUnconfirmed() || this.callbacks.notebook?.mayWrite !== true ||
       state.readOnly || !this.editor.context.topicId || this.editor.submissions.some(s => s.status === 'preparing' && !s.detached))));
     state.readOnly ||= Boolean(busy); state.addDisabled ||= Boolean(busy);
@@ -481,8 +509,8 @@ export class InlineComposer {
       const verifyingConversation = loading && !selected;
       if (pending) state.sendDisabled = Boolean(!this.admits() || state.readOnly || verifyingConversation || result ||
         this.editor.authorityRecovery || this.editor.unavailable);
-      else state.sendDisabled ||= Boolean(verifyingConversation || result ||
-        !selected && (!destination || this.editor.draft.whisper));
+      else state.sendDisabled ||= Boolean(result || !selected && (this.editor.draft.whisper ||
+        (verifyingConversation || !destination) && !imageWork?.destinationRead));
     }
     if (this.conversation?.pending?.target) {
       // Other writing can resume after this exact post's receipt is settled.
@@ -526,6 +554,11 @@ export class InlineComposer {
   }
   // Only the single-dossier center supplies a Reply destination.
   defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
+  // A late post can change the center while the next draft is being written.
+  get writingDossier() {
+    return (this.mode ?? this.kind) === 'message' && (this.sheet?.open ||
+      this.root.ownerDocument.activeElement === this.field && holdsWriting(this.editor?.draft));
+  }
   setDossierReply(target, { afterFirstPaint = false } = {}) {
     if (this.dossierReply?.root === target?.root) return;
     this.pencilReplyFocus = null;
@@ -558,7 +591,7 @@ export class InlineComposer {
       host.hidden = true;
     }
     const mode = this.mode ?? this.kind;
-    if (target && (mode === 'message' || mode === 'dossier-reply')) {
+    if (target && (mode === 'dossier-reply' || mode === 'message' && !this.writingDossier)) {
       this.mode = 'dossier-reply';
       this.kind = 'message';
     } else if (!target && mode === 'dossier-reply') {
@@ -1158,7 +1191,7 @@ export class InlineComposer {
     this.field.disabled = true;
     for (const name of ['recipient-input', 'add-image', 'choose-image', 'send']) this.$(name).disabled = true;
     showLine(this.$('notice'), ['New message is unavailable.', error]);
-    this.$('save-state').textContent = 'Writing is disabled until this composer can load.';
+    paintSaveStatus(this.$('save-state'), 'Writing is disabled until this composer can load.', '');
     this.$('retry').textContent = 'Retry composer'; this.$('retry').hidden = false;
   }
   appendQuote(quote, p, chartWords, { coverLink = null } = {}) {
@@ -1430,8 +1463,9 @@ export class InlineComposer {
     if (editor.restoredVersion === editor.localVersion && this.field.value !== editor.draft.body) this.drawEditor();
     this.root.inert = !active; this.field.readOnly = state.readOnly;
     if(state.readOnly||!active)this.input?.mentions?.close();
-    this.$('save-state').textContent = this.presentation.availabilityUnconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message;
-    this.$('save-state').dataset.save = this.presentation.availabilityUnconfirmed ? '' : state.sign;
+    const unconfirmed = this.presentation.availabilityUnconfirmed;
+    paintSaveStatus(this.$('save-state'), unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
+      unconfirmed ? '' : state.sign);
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign
       ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
@@ -1570,21 +1604,23 @@ export class InlineComposer {
   }
 
   async waitForImageSend(imageWork, p, editor, opening) {
-    const send = { presentation: p, opening };
-    const cycle = editor.clientCycleId, mode = this.mode;
-    const writing = () => JSON.stringify(imageSendFields.map(field => editor.draft[field]));
-    const before = writing();
-    const destination = mode === 'conversation' ? this.conversation.destination : null;
+    const { mode, noteTarget } = this;
+    const host = this.replyPencil?.hostedReplyField === this.field ? this.replyPencil : null;
+    const send = { presentation: p, opening, editor, mode, sheetOpen: this.sheet?.open,
+      host, hostOpening: host?.opening, hostOpen: host?.sheet.open };
+    // A # destination belongs to the draft. A background read of the
+    // default Conversation has no bearing on that explicit choice.
+    const defaultConversation = mode === 'conversation' && !this.selectedPost();
+    const destination = defaultConversation && this.conversation.destination;
     this.imageSend = send;
     this.paintStatus();
     try {
-      const results = await Promise.allSettled(imageWork.tasks);
-      if (this.imageSend !== send || !this.waitingImageSend() || !this.admits(p, editor) ||
-          editor.clientCycleId !== cycle || this.mode !== mode || writing() !== before ||
-          (mode === 'conversation' && this.conversation.destination !== destination)) return false;
-      const selections = currentImages(editor);
-      return results.every(result => result.status === 'fulfilled') && !imageBarrier(editor) &&
-        selections.length === imageWork.selections.length && selections.every((entry, index) => entry === imageWork.selections[index]);
+      if (!await imagesReadyForSend(editor, imageWork) || this.imageSend !== send ||
+          !this.waitingImageSend() || !this.admits(p, editor)) return false;
+      if (mode === 'note-card' && this.noteTarget !== noteTarget) return false;
+      if (!defaultConversation) return true;
+      if (imageWork.destinationRead && this.conversation.destinationRead !== imageWork.destinationRead) return false;
+      return destination ? this.conversation.destination === destination : Boolean(this.conversation.destination);
     } finally {
       if (this.imageSend === send) {
         this.imageSend = null;
@@ -1687,6 +1723,7 @@ export class InlineComposer {
   }
   async sendToConversation(p, editor, options, checkedAnswer) {
     if (options?.target && this.postingSelected) return;
+    const openCenter = options?.target && !checkedAnswer && this.callbacks.captureCenterPost?.(options.target.topicId);
     const doc = this.root.ownerDocument, opening = this.opening, focus = doc.activeElement;
     const cycle = editor.clientCycleId, version = editor.localVersion;
     const uploadVersion = editor.uploadState?.revision ?? 0;
@@ -1750,12 +1787,24 @@ export class InlineComposer {
       }
     } catch (error) { this.notice(error, p, editor); }
     finally {
+      if (confirmedPost && this.admits(p, editor) && this.conversation.pending === confirmedPending) {
+        try {
+          this.conversation.published(confirmedPost, confirmedPending, { keepForRecovery });
+          const result = this.conversation.result;
+          // A successful local landing replaces the Open dossier link.
+          // Keep the link if the dossier could not open or the draft still needs recovery.
+          if (openCenter && await openCenter(confirmedPost.message_id) && !keepForRecovery &&
+              this.admits(p, editor) && this.conversation.result === result) {
+            this.clearPostedDestination();
+            if (this.sheet?.open && this.opening === opening) {
+              this.bar.fold();
+              this.sheet.close();
+            }
+          }
+        } catch (error) { this.notice(error, p, editor); }
+      }
       if (options?.target) this.postingSelected = null;
       if (this.admits(p, editor)) {
-        if (confirmedPost && this.conversation.pending === confirmedPending) {
-          try { this.conversation.published(confirmedPost, confirmedPending, { keepForRecovery }); }
-          catch (error) { this.notice(error, p, editor); }
-        }
         this.paintStatus();
         if (confirmedPost && sameFocus()) this.$('post-destination-open').focus({ preventScroll: true });
       }

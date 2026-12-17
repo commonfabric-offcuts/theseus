@@ -19,7 +19,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   box-shadow:0 18px 44px -18px rgb(0 0 0/.42),0 2px 6px -2px rgb(0 0 0/.14);
 
   #inline-composer{
-    grid-template-columns:var(--plus-width,1.75rem) auto auto minmax(0,1fr) auto auto auto;
+    grid-template-columns:var(--plus-width,1.75rem) auto auto var(--pencil-to-save,minmax(0,1fr) auto) auto auto;
     grid-template-areas:
       "kinds kinds who to status act close"
       "review review review review review review review"
@@ -301,6 +301,51 @@ dialog.composer-home[open]:not(.notebook-mode){
 }
 /* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
 @media (min-width:761px) {
+  /* Give the active pencil's recipient its space before the save sign.
+     Warnings still get their original content-sized track. */
+  #new-message-sheet.composer-home:not(.notebook-mode) #inline-composer {
+    --save-ring: calc(.45rem + 2px);
+    &:not([data-kind=dossier-reply]):has(> .compose-head > .save-status > :is([data-save=saving], [data-save=saved])),
+    &[data-kind=dossier-reply]:has(#inline-center-dossier-reply .save-status > :is([data-save=saving], [data-save=saved])) {
+      --pencil-to-save: minmax(0, max-content) minmax(var(--save-ring), 1fr);
+    }
+
+    /* The recipient label is plain text. Ellipsize it in the button's
+       content box and keep the arrow in the reserved end padding. */
+    > .compose-head > .who-chip:not([hidden]) {
+      display: block;
+      min-width: 4rem;
+      padding-inline-end: 1.35rem;
+      &::before { position: absolute; inset-inline-end: .55rem; inset-block-start: 50%; }
+    }
+
+    /* Only the first flex line is visible. The ring, complete clauses
+       and hover time each wrap as a unit using the actual text width. */
+    .compose-head > .save-status:has(> :is([data-save=saving], [data-save=saved])) {
+      max-inline-size: 100%;
+      font-size: .7rem;
+      &, & > span {
+        min-inline-size: var(--save-ring);
+        flex-wrap: wrap;
+        align-content: start;
+        justify-content: end;
+        line-height: 1.4;
+        max-block-size: 1lh;
+        row-gap: 1lh;
+        overflow: clip;
+      }
+      & > span {
+        display: inline-flex;
+        padding-inline-start: 0;
+        column-gap: .28em;
+        white-space: nowrap;
+      }
+      & > span::before {
+        position: static;
+        margin-block: calc((1lh - var(--save-ring)) / 2);
+      }
+    }
+  }
   #new-message-sheet[open][data-width-edges]:not(.notebook-mode) {
     container: pencil-sheet / inline-size;
   }
@@ -321,8 +366,7 @@ dialog.composer-home[open]:not(.notebook-mode){
 
       >.pencil-destination{min-width:0;max-width:100%;margin-block-end:.25rem;flex-wrap:wrap}
       .pencil-kinds{flex-wrap:wrap}
-      >.compose-head>.who-chip{display:block;max-width:none;padding-inline-end:1.35rem}
-      >.compose-head>.who-chip::before{position:absolute;inset-inline-end:.55rem;inset-block-start:50%}
+      >.compose-head>.who-chip{max-width:none}
       >.compose-head>.to-note{min-width:0}
       >.compose-head>.save-status{max-width:min(8rem,30cqi)}
       >.compose-head>.save-status>span:not(:is([data-save=saved],[data-save=saving])),

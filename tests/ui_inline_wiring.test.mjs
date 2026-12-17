@@ -7882,6 +7882,65 @@ for (const close of [false, true]) test(`753 a pencil Send waits from image capt
   assert.equal(f.editor.draft.attachments.length, 1);
 });
 
+for (const change of ['none', 'body', 'offer', 'hide', 'opening', 'failed capture']) {
+  test(`1315 sending a picture from the Feed while capture is pending — ${change}`, async () => {
+    const f = await imageNote926(null, { popped: false });
+    f.choose('message');
+    f.write('');
+    f.editor.offerAddressing(['station'], 'ask');
+    const release = defer(), capture = f.uploads.journal.capture, sent = [];
+    f.uploads.journal.capture = async (...args) => {
+      await release.promise;
+      if (change === 'failed capture') throw Error('No device space');
+      return capture(...args);
+    };
+    f.inline.callbacks.send = async editor => { sent.push(structuredClone(editor.draft)); };
+    const paste = f.inline.field.handlers.paste({ clipboardData: { files: [f.file] }, preventDefault() {} });
+    const sending = f.inline.send();
+    assert.equal(f.inline.waitingImageSend(), true, 'the first keystroke can precede the capture task');
+    assert.equal(f.inline.state().sendDisabled, true);
+    await f.inline.send();
+    assert.deepEqual(sent, []);
+    // A late read for another tab does not change this message's recipient.
+    f.inline.noteTarget = 'last-notebook-page';
+    if (change === 'body') f.editor.edit({ body: 'Updated text' });
+    if (change === 'offer') f.editor.offerAddressing(['someone-else'], 'tell');
+    if (change === 'hide') f.inline.root.hidden = true;
+    if (change === 'opening') f.inline.opening = Symbol();
+    release.resolve();
+    await Promise.all([paste, sending]);
+    assert.equal(f.inline.waitingImageSend(), false);
+    assert.equal(sent.length, change === 'none' ? 1 : 0);
+    if (sent.length) {
+      assert.deepEqual(sent[0].addressees, ['station']);
+      assert.equal(sent[0].intent, 'ask');
+      assert.equal(sent[0].attachments.length, 1);
+    }
+  });
+}
+
+test('1315 a changed # destination cancels the picture send', async () => {
+  const f = await imageNote926();
+  f.editor.edit({ pencil_destination: { topicId: 'station' } });
+  const upload = f.uploads.add(f.file);
+  const ready = writing.imagesReadyForSend(f.editor, f.uploads.selectionWork());
+  f.editor.edit({ pencil_destination: { topicId: 'elsewhere' } });
+  await upload;
+  assert.equal(f.editor.draft.attachments.length, 1);
+  assert.equal(await ready, false);
+});
+
+test('1315 an image-only Note waits, then adds the selected card once', async () => {
+  const f = await imageNote926(), added = destinations911(f);
+  f.write(''); f.choose('note-card'); await drain(); target911(f, 'n-older');
+  const upload = f.uploads.add(f.file);
+  const sending = f.inline.send();
+  assert.equal(f.inline.waitingImageSend(), true);
+  await f.inline.send();
+  await Promise.all([upload, sending]);
+  assert.deepEqual(added.map(({ id, job }) => [id, job.attachments.length]), [['n-older', 1]]);
+});
+
 test('911 Add card receives the shared ready images and consumes them only after confirmation', async () => {
   const f = await imageNote926(), added = destinations911(f);
   await f.uploads.add(f.file); f.choose('note-card'); await drain(); target911(f, 'n-older');

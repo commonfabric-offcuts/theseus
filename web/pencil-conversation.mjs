@@ -69,7 +69,8 @@ export class PencilConversation {
     this.words = '';
     this.changed();
     try {
-      const answer = checkedView(await this.api.view('conversation', { workspace_id: this.workspaceId }), this.bootstrap.instance_id);
+      this.destinationRead = this.api.view('conversation', { workspace_id: this.workspaceId });
+      const answer = checkedView(await this.destinationRead, this.bootstrap.instance_id);
       this.destination = answer.conversation?.coordinator ? answer.conversation.topic_id : null;
       if (!answer.conversation) this.words = 'This outcome has no Conversation.';
       else if (!this.destination) this.words = 'This Conversation has no coordinator.';

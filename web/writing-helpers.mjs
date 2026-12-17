@@ -1,10 +1,30 @@
-import { imageBarrier, imageTypes } from './upload-state.mjs';
-import { holdsWriting, written } from './editor.mjs';
+import { currentImages, imageBarrier, imageTypes } from './upload-state.mjs';
+import { addressingChoice, holdsWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { timeNode } from './times.mjs';
 
 // Shared descriptions and admission decisions only. Each surface keeps its
 // nodes, focus, events and captured presentation; sessions still own the work.
 export const recipientChoices = names => names.map(name => ({ name, removeLabel: `Remove ${name}` }));
+
+// Publishing the selected files changes attachments and the draft version.
+// Only allow that change, and only for the exact selections present at Send.
+const imageSendFields = [...WRITING_FIELDS, 'wiki_subject', 'pencil_destination']
+  .filter(field => field !== 'attachments' && field !== 'caret');
+export async function imagesReadyForSend(editor, work) {
+  const cycle = editor.clientCycleId;
+  const writing = draft => JSON.stringify(imageSendFields.map(field => draft[field]));
+  // On an empty reply, Editor.edit takes the displayed offer when the first
+  // attachment arrives. Compare against that recipient and intent at Send.
+  const { draft, offeredAddressees, addressingOffer } = editor;
+  const before = writing(offeredAddressees.length ? { ...draft, addressees: offeredAddressees,
+    ...(addressingOffer && draft.intent == null && draft.whisper == null ? addressingChoice(addressingOffer.intent) : {}),
+  } : draft);
+  const results = await Promise.allSettled(work.tasks);
+  const selections = currentImages(editor);
+  return results.every(result => result.status === 'fulfilled') && !imageBarrier(editor) &&
+    editor.clientCycleId === cycle && writing(editor.draft) === before &&
+    selections.length === work.selections.length && selections.every((entry, index) => entry === work.selections[index]);
+}
 
 // active: every act on this writing is admitted. writable: typing is, which
 // can hold while the acts wait (the Reader during a step). sign: the saving
