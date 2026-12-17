@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import sqlite3
 from urllib.parse import urlencode
 
@@ -62,18 +64,48 @@ def setup(command, actor, keeper):
             "linked_words": linked_words}
 
 
+def topic_with_files(store, command, actor, topic, files):
+    """Put files on the very first message so the paging window ends exactly there."""
+    attached = []
+    authority = {key: store.binding[key] for key in ("authority_id", "authority_epoch")}
+    for index, item in enumerate(files):
+        data = item["text"].encode()
+        media_id = f"{topic}-media-{index}"
+        target = {"media_id": media_id}
+        publish = f"{topic}-publish-{index}"
+        command("media.begin", f"{topic}-begin-{index}", {
+            "name": item["name"], "content_type": "text/plain", "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(), "publish_operation_id": publish,
+        }, target, {"media_revision": 0})
+        receipt = store.publish_media(actor, {
+            "v": 1, "instance_id": store.instance_id, "kind": "media.publish", "operation_id": publish,
+            "target": target, "args": {}, "expected": {"media_revision": 1, "authority": authority},
+        }, io.BytesIO(data))
+        assert receipt["status"] == "committed", receipt
+        attached.append({"id": media_id})
+    draft = {"draft_id": topic + "-draft"}
+    command("draft.save", topic + "-save", {
+        "source_ref": {"kind": "new_topic", "id": topic, "workspace_id": "w1"},
+        "topic_id": topic, "generation": topic + "-generation", "body": "Boundary files",
+        "opening": {"workspace_id": "w1", "title": topic, "participants": []}, "attachments": attached,
+    }, draft, {"draft_revision": 0})
+    submission = {"submission_id": topic + "-submission"}
+    command("submission.prepare", topic + "-prepare", {
+        **draft, **submission, "send_operation_id": topic + "-send",
+    }, {"topic_id": topic}, {"draft_revision": 1})
+    return command("topic.create_and_send", topic + "-send", submission, {"topic_id": topic})
+
+
 if __name__ == "__main__":
     import ui_http
 
     original_control = ui_http.item_757_control
 
     def control(store, command, actor, request):
-        if request.get("action") == "knowledge_paged_files_topic":
-            identity = request.get("fixture_name", "knowledge-paged-files")
-            return command("workspace.create", identity, {
-                "id": identity, "title": "Older files", "team": [],
-            })["result"]
-        if request.get("action") == "knowledge_paged_files_gap":
+        action = request.get("action")
+        if action == "knowledge_topic_with_files":
+            return topic_with_files(store(), command, actor, request["topic"], request["attachments"])
+        if action == "knowledge_paged_files_gap":
             topic, count = request["topic"], request.get("count", 2050)
             with sqlite3.connect(store().path) as db:
                 db.executemany(
@@ -83,7 +115,7 @@ if __name__ == "__main__":
                      for number in range(count)],
                 )
             return {"count": count}
-        if request.get("action") == "knowledge_resource_pages":
+        if action == "knowledge_resource_pages":
             topic = request["topic"]
             for number in range(request["count"]):
                 key = f"knowledge-resource-{topic}-{number}"
@@ -92,14 +124,40 @@ if __name__ == "__main__":
                     "attachments": [], "references": [],
                 }, {"item_id": key, "owner_scope": {"kind": "topic", "id": topic}}, {"item_revision": 0})
             return {"count": request["count"]}
-        if request.get("action") != "knowledge_home_setup":
+        if action == 'outcome_knowledge_remove_test_page':
+            entries = store().view(actor, 'outcome_knowledge_pages', {'workspace_id': 'w1', 'limit': 20})
+            item, = [row for row in entries['items'] if row['title'] == request['title']]
+            return command('memory.delete', 'outcome-knowledge-remove-test-page', {'deleted': True},
+                           {'item_id': item['id']}, {'item_revision': item['revision']})['result']
+        if action == 'outcome_knowledge_empty':
+            name = 'outcome-knowledge-' + request['name']
+            return command('workspace.create', name, {'id': name, 'title': 'Empty Knowledge', 'team': []})['result']
+        if action not in ('knowledge_home_setup', 'outcome_knowledge_setup'):
             return original_control(store, command, actor, request)
         keeper = "fixture-notebook-agent"
         workspace = {"workspace_id": "w1"}
         revision = store().view(actor, "workspace", workspace)["workspace"]["version"]
         command("workspace.member_set", "knowledge-home-member", {"actor_id": keeper, "present": True},
                 workspace, {"workspace_revision": revision})
-        return setup(command, actor, keeper)
+        seeded = setup(command, actor, keeper)
+        if action == 'knowledge_home_setup':
+            return seeded
+        conversation = store().view(actor, 'conversation', workspace)['conversation']['topic_id']
+        command('wiki.create', 'outcome-knowledge-wiki', {'name': 'Outcome records', 'purpose': 'keeps'},
+                {'topic_id': conversation})
+        for number in range(1, 10):
+            key = 'outcome-knowledge-page-' + str(number)
+            command('memory.create', key, {'title': f'Harbor Notebook {number}', 'body': 'Harbor reference.',
+                    'attachments': [], 'references': []},
+                    {'item_id': key, 'owner_scope': {'kind': 'workspace', 'id': 'w1'}}, {'item_revision': 0})
+        root = command('message.post', 'outcome-knowledge-topic', {'body': 'Tagged Harbor work.'},
+                       {'topic_id': 't1'})['result']['message_id']
+        command('stack.tag', 'outcome-knowledge-tag', {'name': 'Follow-ups', 'applied': True},
+                {'message_id': root}, {'tag_revision': 0})
+        words = 'Newest outcome Knowledge fact.'
+        command('knowledge.add', 'outcome-knowledge-fact', {'subject': 'Another subject', 'words': words, 'sources': []},
+                {'topic_id': conversation})
+        return dict(seeded, conversation=conversation, newest=words)
 
     ui_http.item_757_control = control
     ui_http.main()

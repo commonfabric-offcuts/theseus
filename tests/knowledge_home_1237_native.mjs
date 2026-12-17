@@ -54,6 +54,11 @@ async function assertCardFits(card, sources) {
 try {
   const { origin } = await control({ method: 'ready' });
   const seed = await control({ method: 'item_757', action: 'knowledge_home_setup' });
+  // A Conversation opens Outcome Knowledge. Exercise ordinary wiki retry in a topic
+  // with no wikis, where the fact linked into w1 stays visible during the failure.
+  const blankTopic = 'knowledge-home-no-wiki';
+  const [created] = await control({ method: 'navigation_topics', topics: [{ id: blankTopic, title: 'Unfiled records' }] });
+  assert.equal(created.status, 'committed', JSON.stringify(created.error));
   for (const engine of ['chromium', 'webkit']) {
     if (process.env.AIM_ENGINE && engine !== process.env.AIM_ENGINE) continue;
     const browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -205,7 +210,7 @@ try {
               return showKnowledge(other, origin, topic);
             }
 
-            const blank = await openOtherTopic(seed.blank_topic, true);
+            const blank = await openOtherTopic(blankTopic, true);
             await blank.getByText(seed.linked_words, { exact: true }).waitFor();
             await blank.getByRole('button', { name: 'Retry wikis' }).click();
             await blank.getByRole('button', { name: /New wiki/ }).waitFor();
