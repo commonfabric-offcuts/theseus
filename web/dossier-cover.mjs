@@ -17,13 +17,13 @@ import { drawSettledEntries, refreshSettledCredit, settledParagraphParts } from 
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
-import { askReview, choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
+import { askReview, choiceControls } from './ask-choice-controls.mjs';
 import { askCheckTier, checkDayLimit } from './ask-check-age.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { clock, timeNode } from './times.mjs';
-import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -126,7 +126,6 @@ function clippedLead(text) {
 
 function leadSnippet(doc, className, text) {
   const snippet = element(doc, 'span', className, clippedLead(text));
-  snippet.title = text;
   return snippet;
 }
 
@@ -233,8 +232,6 @@ export function doneWords(done, context) {
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
 
-const proposedTitle = ([whose, theirs]) => `Proposed: done by ${whose} thumbs up on its message, or a reply of ${theirs} to it named as the word`;
-
 // The payload's pill: a box while proposed, a tick once done, with how and when.
 export function payloadPill(doc, payload, context) {
   const done = payload.done ?? null;
@@ -251,18 +248,13 @@ export function payloadPill(doc, payload, context) {
     pill.classList.add('cover-acceptance');
     const name = done ? context.acceptedByName ?? context.ownerName : context.ownerName;
     const words = element(doc, 'span', 'pill-words', done ? `${name} accepted` : `Waiting on ${name}'s ok`);
-    if (done) {
-      pill.append(glyph('kept', doc, 15));
-      if (Number.isSafeInteger(done.at_ms)) pill.title = `${words.textContent} at ${timeNode(done.at_ms, doc).textContent}`;
-    } else pill.title = words.textContent;
+    if (done) pill.append(glyph('kept', doc, 15));
     pill.append(words);
     return pill;
   }
   const words = element(doc, 'span', 'pill-words', doneWords(done, context));
   if (done && Number.isSafeInteger(done.at_ms)) words.append(' at ', timeNode(done.at_ms, doc));
   pill.append(glyph(done ? 'kept' : 'payload', doc, 15), words);
-  pill.title = done?.how === 'answer' ? words.textContent : done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
-    : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
   return pill;
 }
 
@@ -615,7 +607,6 @@ function capStandsTitle(doc, heading) {
   if (!onlyLink) ellipsis.setAttribute('aria-hidden', 'true');
   continuation.append(...tail);
   heading.replaceChildren(...lead, ellipsis, continuation);
-  heading.title = full;
   return true;
 }
 
@@ -928,7 +919,6 @@ function drawDecided(doc, row, decisions, ctx) {
     arrow.append(literalTextAt(doc, ' → ', text.length));
     chosen.append(literalTextAt(doc, answer.option, text.length + 3));
     words.append(question, arrow, chosen);
-    words.title = decisionWords(choice);
     const credit = element(doc, 'span', 'cover-decision-credit');
     credit.append(element(doc, 'span', 'cover-decision-clip', whom(answer.actor_id, ctx)),
       timeNode(answer.at_ms, doc));
@@ -1414,7 +1404,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     const row = line('cover-wait', [wait]);
     const choices = choiceControls(doc, wait, { ...ctx, ...ctx.waitActions?.(wait) });
-    if (choices) row.append(element(doc, 'span', 'cover-words', wait.text), choices);
+    if (choices) row.append(element(doc, 'span', 'cover-words', withoutInlineEmphasis(wait.text)), choices);
   }
   if (decided.length) {
     decided.sort((a, b) => b.answer.at_ms - a.answer.at_ms);
@@ -1588,12 +1578,10 @@ export function coverPills(doc, cover, context) {
       const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
       const count = pending.length;
       pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
-      pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
       draws.push(pill);
     }
     if (met.length) {
       const pill = metWaitPill(doc, ctx, met[0], met.length);
-      pill.title = met.map(wait => wait.text).join('\n');
       draws.push(pill);
     }
     for (const pill of waitPills) pill.remove();
@@ -1616,7 +1604,6 @@ export function coverPills(doc, cover, context) {
   const request = coverRequestLine(doc, cover, ctx); if (request) pills.append(request);
   if (!pills.children.length) return null;
   const revised = revisionLine(doc, cover, ctx); if (revised) pills.append(revised);
-  if (cover.stands) pills.title = cover.stands;
   return pills;
 }
 

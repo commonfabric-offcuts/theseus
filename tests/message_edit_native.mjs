@@ -582,7 +582,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await openElsewhere(ids.mine, `${topic}-other-open`);
       await until(async () => await state(p) === 'elsewhere' && await status(p) === 'Open on your other device', 'elsewhere: another device holds the edit');
       assert.deepEqual(await laid(p, device, 'elsewhere'), ['here', 'cancel', 'save'], `${device} ${width}: elsewhere offers Edit here`);
-      assert.equal(await p.evaluate(`document.querySelector('${button('here')}').title`), 'Take the edit back to this device');
+      assert.equal(await p.evaluate(`document.querySelector('${button('here')}').textContent`), 'Edit here');
       for (const scheme of ['light', 'dark']) {
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
         await shot(p, `edit-states-${width}-elsewhere-${scheme}`);

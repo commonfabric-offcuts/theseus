@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import sqlite3
+from unittest.mock import patch
+
 from aim_next import media_removal
 from aim_next.file_tags import FILE_TAG_UP
 from aim_next.migrations import MigrationError, STEPS, migrate
@@ -45,6 +48,110 @@ class FileTagsCase(ReaderCase):
     def picker(self, topic="t1", actor="owner", *, media="media-one", prefix="keep"):
         return self.store.view(actor, "dossier_tag_names",
                                dict(workspace_id="w1", topic_id=topic, media_id=media, prefix=prefix))
+
+    def files(self, actor="owner", **args):
+        return self.store.view(actor, "topic_files", dict(topic_id="t1", **args))
+
+    def test_untagged_files_page_through_old_messages_and_partial_carriers(self):
+        ids = [f"file-{number:02d}" for number in range(28)]
+        for media_id in ids:
+            self.ready_image(media_id, "one.png")
+        for start in range(0, len(ids), 4):
+            self.committed(self.command("message.post", {
+                "body": "Files", "attachments": [{"id": media_id} for media_id in ids[start:start + 4]],
+            }, {"topic_id": "t1"}))
+        with sqlite3.connect(self.path) as db:
+            db.executemany(
+                "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id)"
+                " VALUES (?,'t1','owner','Later words','[]','[]','[]',?)",
+                [(f"filler-{number}", f"filler-op-{number}") for number in range(220)],
+            )
+        newest = self.carrier(media=ids[0])
+        first = self.files(limit=5)
+        self.assertEqual(first["total"], 28)
+        self.assertEqual(first["items"][0]["source_ref"]["id"], newest)
+        with self.store.open_media("owner", {
+            "media_id": ids[0], "source_ref": first["items"][0]["source_ref"],
+        }) as opened:
+            self.assertEqual(opened.descriptor["name"], "one.png")
+        found, cursor = first["items"], first["next_cursor"]
+        self.assertEqual(cursor, found[-1]["cursor"])
+        for _ in range(5):
+            self.assertIsNotNone(cursor)
+            page = self.files(limit=5, cursor=cursor)
+            self.assertNotIn("total", page)
+            found += page["items"]
+            cursor = page["next_cursor"]
+        self.assertIsNone(cursor)
+        self.assertEqual([row["attachment"]["id"] for row in found], ids[:1] + ids[::-1])
+        positions = [tuple(row["cursor"]) for row in found]
+        self.assertEqual(positions, sorted(positions, reverse=True))
+        self.assertEqual([position[1] for position in positions], [row["attachment"]["id"] for row in found])
+
+    def test_untagged_files_use_empty_continuations_and_return_reposts_across_windows(self):
+        self.ready_image("newest", "one.png")
+        self.ready_image("older", "one.png")
+        self.committed(self.command("message.post", {
+            "body": "Earlier copies", "attachments": [{"id": "newest"}, {"id": "older"}],
+        }, {"topic_id": "t1"}))
+        for _ in range(3):
+            self.committed(self.command("message.post", {"body": "No files"}, {"topic_id": "t1"}))
+        self.carrier(media="newest")
+        with patch("aim_next.file_tags.TOPIC_FILE_WINDOW", 2):
+            first = self.files()
+            self.assertNotIn("total", first)
+            self.assertEqual(first["total_at_least"], 1)
+            self.assertEqual([row["attachment"]["id"] for row in first["items"]], ["newest"])
+            empty = self.files(cursor=first["next_cursor"])
+            self.assertEqual(empty["items"], [])
+            self.assertLess(empty["next_cursor"][0], first["next_cursor"][0])
+            self.assertIsNone(empty["next_cursor"][1])
+            last = self.files(cursor=empty["next_cursor"])
+        self.assertEqual([row["attachment"]["id"] for row in last["items"]], ["older", "newest"])
+        self.assertIsNone(last["next_cursor"])
+
+    def test_untagged_file_counts_respect_whispers_holds_removals_and_topic_access(self):
+        for media_id in ("public", "private", "held", "unsent"):
+            self.ready_image(media_id, "one.png")
+        self.ready("removed")
+        public = self.carrier(media="public")
+        self.carrier(media="private", whisper=True, addressees=["agent-a"])
+        self.carrier(media="public", whisper=True, addressees=["agent-a"])
+        held = self.carrier(media="held")
+        self.committed(self.command("message.edit_open", {"holder": "fixture"}, {"message_id": held}))
+        self.carrier(media="removed")
+        approved = media_removal.plan(self.store, "owner", {"media_ids": ["removed"]})
+        media_removal.remove(self.store, "owner", dict(approved, operation_id="remove-untagged"))
+        unsent = self.carrier(media="unsent")
+        self.committed(self.command("message.unsend", target={"message_id": unsent}))
+        self.participation("other-reader", True)
+        owner = self.files()
+        self.assertEqual(owner["total"], 2)
+        self.assertEqual({row["attachment"]["id"] for row in owner["items"]}, {"public", "private"})
+        reader = self.files("other-reader")
+        self.assertEqual(reader["total"], 1)
+        self.assertEqual(reader["items"][0]["source_ref"]["id"], public)
+        self.assertEqual(self.files("outsider")["error"]["code"], "FORBIDDEN")
+
+    def test_an_unreadable_whisper_leaves_the_files_count_and_cursor_unchanged(self):
+        self.participation("other-reader", True)
+        self.ready_image("public", "one.png")
+        self.ready_image("private", "one.png")
+        self.carrier(media="public")
+
+        def files_with_budget(budget):
+            with patch("aim_next.file_tags.TOPIC_FILE_WINDOW", budget):
+                return self.files("other-reader")
+
+        before = {budget: files_with_budget(budget) for budget in (1, 2)}
+        self.carrier(media="private", whisper=True, addressees=["agent-a"])
+        self.assertEqual(before[2].get("total"), 1)
+        self.assertIsNone(before[2]["next_cursor"])
+        self.assertEqual(before[1].get("total_at_least"), 1)
+        self.assertIsNotNone(before[1]["next_cursor"])
+        for budget in before:
+            with self.subTest(budget=budget):
+                self.assertEqual(before[budget], files_with_budget(budget))
 
     def test_picker_includes_all_applied_marks_for_one_reader_and_file(self):
         self.ready_image("media-one", "one.png")

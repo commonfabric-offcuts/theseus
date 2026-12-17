@@ -31,6 +31,25 @@ const DONE_BY_WORD = { how: 'word', by: 'owner', at_ms: 1_700_000_200_000, messa
 const of = (node, className) => [...node.descendants()].filter(each => each.classList.contains(className));
 const glyphs = node => [...node.descendants()].map(each => each.getAttribute('data-glyph')).filter(Boolean);
 
+test('answered choice and folded waiting labels have no emphasis marks', () => {
+  const doc = miniDocument(), text = '**Summary.** Which day?', words = 'Summary. Which day?';
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text, can_choose: true,
+    options: ['Tuesday', 'Friday'], default: 'Tuesday' };
+  const fact = { owner: 'owner', waiting: [wait] };
+  const pills = coverPills(doc, fact, context());
+  const pending = of(pills, 'pill-waits')[0];
+  assert.equal(pending.title ?? '', '');
+  assert.equal(pending.getAttribute('title'), null);
+  assert.equal(of(pills, 'ask-choice-group')[0].getAttribute('aria-label'), words);
+  const sheet = coverSheet(doc, { ...fact, waiting: [], answered_choices: [
+    { ...wait, can_choose: false, answer: { kind: 'choice', ordinal: 0, actor_id: 'owner', option: 'Tuesday' } },
+  ] }, context());
+  assert.equal(of(sheet, 'cover-words')[0].text, words);
+  assert.equal(of(sheet, 'ask-choice-group')[0].getAttribute('aria-label'), words);
+});
+
 test('a linked choice card shows the author’s context and keeps its choices through disclosure', () => {
   const doc = miniDocument();
   const create = doc.createElement;
@@ -197,7 +216,7 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   assert.equal(of(sheet, 'cover-delivery-kind')[0].text, 'ANSWER');
   const cite = of(sheet, 'cover-src')[0];
   assert.match(cite.text, /^Scout · /);
-  assert.equal(cite.title, 'Open source message');
+  assert.equal(cite.getAttribute('aria-description'), 'Open source message');
   const acceptance = of(sheet, 'cover-payload-acceptance')[0];
   assert.equal(acceptance.text, 'Waiting for Ana');
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
@@ -263,7 +282,7 @@ test('the pill says proposed until Core says done, then how and by whom in the r
   assert.match(pill.text, /^done · your 👍 at /, 'with when');
   assert.equal([...pill.descendants()].filter(node => node.tag === 'time').length, 1, 'its time follows the day');
   const proposed = payloadPill(doc, COVER.payload, { ...context('agent-a'), owner: 'owner' });
-  assert.equal(proposed.title, "Proposed: done by Ana's thumbs up on its message, or a reply of Ana's to it named as the word");
+  assert.equal(proposed.text, 'payload proposed');
   // Done by a word the reader can open cites it; Core leaves a whisper's id out for a reader outside it, and nothing is cited.
   const word = coverSheet(doc, { ...COVER, payload: { ...COVER.payload, done: DONE_BY_WORD } }, context());
   assert.match(of(word, 'cover-src')[0].href, /m-answer/);
@@ -285,7 +304,7 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.equal(pills.className, 'row-pills');
   assert.deepEqual(pills.children.map(pill => pill.className), ['row-pill pill-payload', 'row-pill pill-waits', 'cover-revision-line']);
   assert.deepEqual(of(pills, 'row-pill').map(pill => [pill.dataset.state, of(pill, 'pill-words')[0].text]), [['proposed', 'payload proposed'], ['waiting', 'waits on you']]);
-  assert.equal(pills.title, 'Answered: the second weekend', 'where it stands, on the pills');
+  assert.equal(pills.getAttribute('title'), null);
   assert.equal(of(pills, 'dossier-cover').length, 0);
   const many = coverPills(doc, { ...COVER, payload: null, waiting: [COVER.waiting[0], COVER.waiting[0]] }, context('agent-a'));
   assert.deepEqual(many.children.map(pill => pill.className), ['row-pill pill-waits', 'cover-revision-line']);
