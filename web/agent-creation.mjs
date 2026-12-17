@@ -58,6 +58,12 @@ export class AgentCreation {
     Object.assign(this, { api, read, storage, id, workspace, colors, principal: bootstrap.actor_kind },
       agentCreationRecord(bootstrap, workspace, topicId, storage));
     this.topicId = this.record?.topicId ?? topicId;
+    // A configured draft can skip create() and paint before the colors read succeeds.
+    const agent = confirmedAgent(this.record)?.agent;
+    const choice = this.record?.receipts?.color?.result;
+    if (agent?.id && choice?.actor_id === agent.id && AGENT_PALETTE.includes(choice.color)) {
+      colors?.remember(agent.id, choice);
+    }
   }
 
   save(record) {

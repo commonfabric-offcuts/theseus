@@ -1,6 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentCreation, AgentDraft } from '../web/agent-creation.mjs';
+import { AgentColors } from '../web/colors.mjs';
+
+test('resuming setup restores only the confirmed agent’s color and keeps newer choices', () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+  const bootstrap = {
+    instance_id: 'fixture', actor: 'owner', actor_kind: 'human',
+    authority: { authority_id: 'authority', authority_epoch: 'epoch' },
+  };
+  const colors = new AgentColors({ api: {}, instanceId: 'fixture', authority: () => bootstrap.authority });
+  const options = { bootstrap, storage, colors, workspace: 'work' };
+  const creator = new AgentCreation(options);
+  const save = actor_id => creator.save({ configured: true, receipts: {
+    agent: { result: { agent: { id: 'zinnia', name: 'Zinnia' } } },
+    color: { result: { actor_id, color: 'violet', color_revision: 1 } },
+  } });
+  save('other');
+  new AgentCreation(options);
+  assert.equal(colors.chosen('other'), null);
+  assert.equal(colors.chosen('zinnia'), null);
+  save('zinnia');
+  new AgentCreation(options);
+  assert.equal(colors.chosen('zinnia'), 'violet');
+  assert.equal(colors.envelope('zinnia', 'peach').envelope.expected.color_revision, 1);
+  colors.remember('zinnia', { color: 'peach', color_revision: 2 });
+  new AgentCreation(options);
+  assert.equal(colors.chosen('zinnia'), 'peach');
+});
 
 for (const hosted of [true, false]) {
   test(`Team refreshes during a delayed ${hosted ? 'seat' : 'sign-in'} read cause one follow-up`, async () => {

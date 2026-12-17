@@ -153,6 +153,40 @@ test('one card replaces Create, follows a delayed seat read through Ready and un
   });
 });
 
+test('a saved violet card survives reload through Ready when colors cannot be read', async () => {
+  await withTeam(async ({ page, create, reload, capture, requests }) => {
+    const saved = page.waitForResponse(r => command(r.request()) === 'color.set');
+    const started = page.waitForResponse(r => viewName(r.request()) === 'hosted_seat');
+    const { card, transition, agent } = await create('Zinnia');
+    const receipt = await (await saved).json();
+    assert.equal(receipt.status, 'committed');
+    assert.equal(receipt.result.actor_id, agent.id);
+    assert.equal(receipt.result.color, 'violet');
+    assert.equal(receipt.result.color_revision, 1);
+    await started;
+    let failures = 0;
+    await page.route('**/api/view', async route => {
+      if (viewName(route.request()) !== 'colors') return route.fallback();
+      failures++;
+      await route.fulfill({ status: 502, json: { error: { message: 'Colors unavailable.' } } });
+    });
+    await reload();
+    await page.locator('body[data-ready=true]').waitFor();
+    await card.getByText('Setting up seat', { exact: true }).waitFor();
+    const tint = () => card.evaluate(node => [...node.classList].find(c => /^agent-(olive|violet)$/.test(c)));
+    const pending = await tint();
+    await capture('restored-pending');
+    await transition('ready');
+    await card.locator('.agent-creation-arrived').waitFor();
+    const ready = await tint();
+    await capture('restored-ready');
+    console.log({ failures, pending, ready });
+    assert.ok(failures > 0);
+    assert.deepEqual([pending, ready], ['agent-violet', 'agent-violet']);
+    assert.equal(requests.filter(r => r.kind === 'color.set').length, 1);
+  });
+});
+
 test('an open settings editor follows Ready and another creation keeps both agents in place', async () => {
   await withTeam(async ({ page, grid, create }) => {
     const release = Promise.withResolvers();
