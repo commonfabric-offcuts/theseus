@@ -2721,16 +2721,34 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 .image-window[data-folded="true"]>.floating-window-body{display:none}
 .image-window .floating-window-body>img{position:absolute;inset:0 auto auto 0;max-width:none;max-height:none;user-select:none}
 .image-window .floating-window-body>span{padding:1rem;text-align:center;color:#afb7b7;font-size:.85rem}
-.image-window [data-actual-size="true"]{cursor:grab;touch-action:none}
+.image-window [data-pannable]{cursor:grab;touch-action:none}
 .image-window .image-window-panning{cursor:grabbing}
+.image-window-expand[aria-pressed=true]{box-shadow:inset 0 0 0 1px #565b5c}
+.image-window footer{container:image-footer / inline-size;gap:0;white-space:nowrap}
 .image-window footer>a{color:inherit;margin-inline-end:auto}
 .image-window footer>a:not([href]){visibility:hidden}
 .image-window footer>span{color:#afb7b7;font-variant-numeric:tabular-nums}
-.image-window footer>button{
-  padding:.15rem .35rem;min-width:3.4rem;border:1px solid #565b5c;border-radius:.3rem;background:none;color:inherit;
-  font:inherit;font-family:ui-monospace,monospace
+.image-window-dimensions{margin-inline:.6rem;overflow:hidden;text-overflow:ellipsis}
+.image-window-sizes{display:flex;align-self:stretch;margin-inline-start:.6rem}
+.image-window footer button,.image-window-percent{
+  display:grid;place-items:center;align-self:stretch;min-height:0;padding:0 .35rem;
+  border:1px solid #565b5c;border-radius:0;background:none;color:inherit;font:inherit;font-family:ui-monospace,monospace
 }
-.image-window footer>button:disabled{visibility:hidden}
+.image-window footer>button{min-width:1.65rem;font-size:1rem}
+.image-window-percent{min-width:4.5em;border-inline:0}
+.image-window-sizes button+button{border-inline-start:0}
+.image-window footer button:enabled:hover{background:#253132}
+.image-window footer button[aria-pressed=true]:enabled{background:#e8eded;color:#000}
+.image-window footer button:disabled{opacity:.5}
+@container image-footer (max-width:32rem){
+  .image-window-dimensions{display:none}
+}
+@container image-footer (max-width:23rem){
+  .image-window footer>a span{display:none}
+  .image-window-sizes{margin-inline-start:.25rem}
+  .image-window footer button,.image-window-percent{font-size:12px;padding-inline:4px;min-width:24px}
+  .image-window-percent{min-width:4ch}
+}
 
 .notebook-window-heading{
   flex:0 1 auto;min-width:3ch;margin:0 0 0 .45rem;font-size:1.05rem;font-weight:700;

@@ -142,7 +142,7 @@ try {
             await images.first().tap();
             const viewer = page.locator('#image-page');
             await viewer.locator('img').waitFor();
-            const size = viewer.getByRole('button', { name: 'Actual size' });
+            const size = viewer.getByRole('button', { name: 'Screen size' });
             await size.tap();
             assert.ok(await viewer.locator('img').evaluate(image => image.clientWidth > innerWidth));
             await viewer.getByRole('button', { name: 'Fit', exact: true }).tap();
@@ -182,7 +182,7 @@ try {
           if (width === 390 && who === 'reader') {
             await images.first().tap();
             await page.locator('#image-page img').waitFor();
-            assert.ok(!await page.getByRole('button', { name: 'Actual size' }).isVisible());
+            assert.ok(!await page.getByRole('button', { name: 'Screen size' }).isVisible());
           }
         }
         if (name === 'icon-photo') {
@@ -261,6 +261,11 @@ try {
     try {
       await page.goto(origin + '/?conversation=w1');
       await checkCard(page, conversationPicture);
+      // The pop-out button lives on cards inside a dossier, not a lone message.
+      const reply = await control({ method: 'agent_message', sender: 'person', operation_id: '1204-reply',
+        topic_id: topicId('wide'), source: 'topic', reply_to: prepared.wide, reply_without_quote: 'Test the image in its dossier.',
+        body: 'The first boat works.' });
+      assert.equal(reply.status, 'committed');
       await page.goto(origin + '/?topic=' + topicId('wide'));
       const card = await checkCard(page, prepared.wide);
       await card.locator('.message-author').hover();
@@ -306,13 +311,24 @@ try {
       const card = page.locator(`.message-card[data-id="${prepared.wide}"]`);
       const tile = card.locator('.card-image');
       await tile.waitFor();
-      await page.waitForFunction(id => document.querySelector(`.message-card[data-id="${id}"] .card-image`).clientWidth > 400, prepared.wide);
+      // A second waitForFunction poll can evaluate a string under the
+      // page's script policy. Check the changing tile from the test instead.
+      const waitForWidth = async matches => {
+        const deadline = Date.now() + 7500;
+        while (true) {
+          const width = await tile.evaluate(node => node.clientWidth);
+          if (matches(width)) return;
+          assert.ok(Date.now() < deadline, 'Unexpected picture tile width ' + width);
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+        }
+      };
+      await waitForWidth(width => width > 400);
       const reserved = await tile.boundingBox();
       closeEnough(reserved.width, reserved.height * 1758 / 706);
       assert.equal(await card.locator('.message-author .carry-image:visible').count(), 1);
       release();
       await tile.getByText('schedule.png', { exact: true }).waitFor();
-      await page.waitForFunction(id => document.querySelector(`.message-card[data-id="${id}"] .card-image`).clientWidth < 70, prepared.wide);
+      await waitForWidth(width => width < 70);
       assert.equal(await card.locator('.message-author .carry-image:visible').count(), 1);
       console.log(engine + ': known dimensions reserved space, and a refused read returned to a file-name tile.');
     } finally {
