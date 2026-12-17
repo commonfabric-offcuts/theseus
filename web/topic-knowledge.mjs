@@ -184,21 +184,18 @@ export class TopicKnowledge {
     this.allCount = this.node('span');
     allWords.append(this.node('b', '', 'All facts'), this.allCount);
     this.allFacts.append(allGlyph, allWords, this.node('i', '', '›'));
-    this.home.append(homeHead, this.homeSearch.root, this.wikis);
+    this.home.append(homeHead, this.homeSearch.root, this.wikis, this.allFacts);
+    const materials = this.node('section', 'knowledge-materials');
+    const materialsHead = this.node('div', 'knowledge-materials-head');
+    const materialsTitle = this.node('h2', 'knowledge-small-caps', 'Notes, files and links');
+    materialsTitle.id = 'knowledge-materials-title';
+    materials.setAttribute('aria-labelledby', materialsTitle.id);
+    materialsHead.append(materialsTitle, this.node('span', '', 'what the wikis are built from'));
+    this.resources = this.node('div', 'knowledge-resources');
+    this.resourceStatus = this.node('div', 'knowledge-resource-status');
+    materials.append(materialsHead, this.resources, this.resourceStatus);
+    this.home.append(materials);
     if (outcome) this.outcomeSections = new OutcomeKnowledgeSections(this, outcome);
-    this.home.append(this.allFacts);
-    if (!outcome) {
-      const materials = this.node('section', 'knowledge-materials');
-      const materialsHead = this.node('div', 'knowledge-materials-head');
-      const materialsTitle = this.node('h2', 'knowledge-small-caps', 'Notes, files and links');
-      materialsTitle.id = 'knowledge-materials-title';
-      materials.setAttribute('aria-labelledby', materialsTitle.id);
-      materialsHead.append(materialsTitle, this.node('span', '', 'what the wikis are built from'));
-      this.resources = this.node('div', 'knowledge-resources');
-      this.resourceStatus = this.node('div', 'knowledge-resource-status');
-      materials.append(materialsHead, this.resources, this.resourceStatus);
-      this.home.append(materials);
-    }
     this.home.append(section);
     // Wait for the wikis before choosing cards or facts, so the page doesn't show one and then the other.
     this.home.dataset.view = 'opening';
@@ -315,7 +312,6 @@ export class TopicKnowledge {
 
   // A topic with a wiki opens on its cards. All facts is one press away, and any link to a fact opens it.
   showFacts(open, focus = true) {
-    if (open) this.outcomeSections?.showAll(false);
     this.factsOpen = open;
     this.paintHomeView();
     if (focus) (open ? this.factsBack : this.allFacts).focus({ preventScroll: true });

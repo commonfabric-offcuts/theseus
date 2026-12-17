@@ -43,7 +43,6 @@ import { OutlineMenus } from './outline-menus.mjs';
 // it is still the page, and a run that has gone draws nothing.
 import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
-import { waitingQuestion } from './topic-state.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
 import { readFailure } from './freshness.mjs';
@@ -1093,9 +1092,9 @@ export class OutlineRail {
     if (!id) return outcome.conversationRead || outcome.item.conversation_id === null
       ? this.nameTarget(outcome) : { kind: 'conversation', id: outcome.id };
     if (count(topic?.unread)) return topicTarget(id, null, 'unread');
-    const question = waitingQuestion(topic, this.bootstrap.actor);
-    const land = question || hasReaderWait(topic, this.bootstrap.actor) ? 'waiting' : undefined;
-    return topicTarget(id, question, land);
+    // Resolve this reader’s wait on arrival. A cached message may by then
+    // be waiting only on someone else, especially in a new tab.
+    return topicTarget(id, null, hasReaderWait(topic, this.bootstrap.actor) ? 'waiting' : null);
   }
   onOutcomePage(outcome) {
     const route = this.handles?.route;

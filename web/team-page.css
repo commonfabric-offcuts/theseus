@@ -1479,7 +1479,7 @@ a.topic-header-tab { text-decoration: none; }
   -webkit-tap-highlight-color: transparent;
 }
 [data-rails] #main:has(#inline-composer[hidden]) .phone-header-controls #new-message { display: none; }
-[data-rails] body[data-topic-knowledge]:not([data-outcome-conversation]) #main .phone-header-controls #things-open { display: none; }
+[data-rails] body[data-topic-knowledge] #main .phone-header-controls #things-open { display: none; }
 [data-rails] #main .phone-header-controls #new-message {
   color: var(--phone-pencil-ink, #0b2019);
   background: var(--phone-control-accent);
@@ -2054,19 +2054,19 @@ dialog.wiki-filing {
 .knowledge-all-words > span { color: var(--knowledge-muted); font-size: .78125rem; overflow-wrap: anywhere; }
 .knowledge-all-facts > i { color: var(--knowledge-muted); font-style: normal; font-size: .875rem; }
 .knowledge-materials { margin-block: 1.25rem; }
-.knowledge-materials-head { display: flex; flex-wrap: wrap; gap: .25rem .55rem; align-items: baseline; margin-block-end: .45rem; }
-.knowledge-materials-head > span { color: var(--knowledge-muted); font-size: .78125rem; }
+.knowledge-materials-head { color: var(--ink); display: flex; flex-wrap: wrap; gap: .25rem .55rem; align-items: baseline; margin-block-end: .45rem; }
+.knowledge-materials-head > span { color: color-mix(in srgb, var(--ink) 30%, var(--muted)); font-size: .78125rem; }
 .knowledge-resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: .75rem; }
 .knowledge-resources .things-sec {
   margin: 0; padding: .25rem .7rem .4rem; min-inline-size: 0;
   border: 1px solid var(--knowledge-line); border-radius: .625rem; background: var(--knowledge-paper);
 }
-.knowledge-resources .things-sec > summary { gap: .4rem; height: auto; margin: 0; padding: .2rem 0; min-block-size: 2.65rem; cursor: default; text-transform: none; }
+.knowledge-resources .things-sec > :is(summary, .rail-heading) { gap: .4rem; height: auto; margin: 0; padding: .2rem 0; min-block-size: 2.65rem; cursor: default; text-transform: none; }
 .knowledge-resources :is(.things-disclosure, .sum:empty) { display: none; }
-.knowledge-resources .things-sec > summary .things-section-name { margin: 0; font-size: .6875rem; letter-spacing: .075em; }
+.knowledge-resources .things-sec > :is(summary, .rail-heading) .things-section-name { margin: 0; font-size: .6875rem; letter-spacing: .075em; }
 .knowledge-resources .things-sec:not([data-key=images]) .things-section-name { text-transform: uppercase; }
-.knowledge-resources .things-sec > summary .sum { order: 0; margin: 0 auto 0 0; }
-.knowledge-resources .things-sec > summary .notebook-create {
+.knowledge-resources .things-sec > :is(summary, .rail-heading) .sum { order: 0; margin: 0 auto 0 0; }
+.knowledge-resources .things-sec > :is(summary, .rail-heading) .notebook-create {
   order: 1; margin: 0 0 0 auto; inline-size: auto; min-block-size: 2rem; padding: .2rem .35rem;
   font-size: .78125rem; font-weight: 600; color: var(--knowledge-accent); white-space: nowrap;
 }
@@ -2120,7 +2120,7 @@ dialog.wiki-filing {
   .knowledge-materials .things-selection-bar:not([hidden]) {
     display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-block: .35rem;
   }
-  .knowledge-resources .things-sec > summary .notebook-create,
+  .knowledge-resources .things-sec > :is(summary, .rail-heading) .notebook-create,
   .knowledge-resources :is(.things-list a.row, .things-thumbs a.thumb, .outcome-link, .link-menu, .knowledge-resource-more) { min-block-size: 2.75rem; }
   .knowledge-resources .link-menu { inline-size: 2.75rem; }
 }
@@ -2129,24 +2129,24 @@ dialog.wiki-filing {
 .topic-knowledge-home[data-view=facts] > .knowledge-all-facts,
 .topic-knowledge-home[data-view=facts][data-has-wikis=true] > .knowledge-materials,
 .topic-knowledge-home[data-view=facts][data-has-wikis=true] > :is(.topic-wikis, .knowledge-home-search) { display: none; }
-.topic-knowledge-home[data-outcome-knowledge][data-view=facts] > :is(.outcome-knowledge-pages, #outcome-knowledge-tags),
-.topic-knowledge-home[data-all-pages] > :is(.knowledge-home-search, .topic-wikis, #outcome-knowledge-tags, .knowledge-all-facts),
+.topic-knowledge-home[data-view=facts] > #outcome-knowledge-tags,
 [data-outcome-conversation] #things :is(#outcome-references, #outcome-tags) { display: none; }
-.outcome-knowledge-pages > .rail-heading, #outcome-knowledge-tags > .rail-heading {
+#outcome-knowledge-tags > .rail-heading {
   display: flex; align-items: center; gap: .6rem; min-block-size: 2rem;
 }
-.outcome-knowledge-pages > .rail-heading { border-block-end: 1px solid var(--knowledge-line); }
-.outcome-knowledge-pages .notebook-create { margin-inline-start: auto; }
+.outcome-knowledge-pages > .rail-heading { border-block-end: 1px solid var(--line); }
+.outcome-knowledge-pages .things-section-name { color: inherit; font-weight: 700; }
+.outcome-knowledge-pages .sum { font-size: .66rem; font-weight: 600; }
 .outcome-knowledge-page-rows { list-style: none; margin: 0; padding: 0; }
 .outcome-knowledge-page-rows > li + li { border-block-start: 1px solid var(--knowledge-line); }
 .topic-knowledge .outcome-knowledge-page-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: .2rem .5rem;
-  inline-size: 100%; min-block-size: 3rem; padding: .5rem .25rem;
+  inline-size: 100%; min-block-size: 3rem; padding: .35rem .25rem;
   border: 0; background: transparent; color: var(--knowledge-ink); text-align: start;
 }
 .outcome-knowledge-page-row::after { content: '›'; grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--knowledge-muted); }
 .topic-knowledge .outcome-knowledge-page-row:is(:hover, :focus-visible) { background: var(--soft); }
-.outcome-knowledge-page-title { font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
+.outcome-knowledge-page-title { font-size: .8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .outcome-knowledge-page-edit { font-size: .78125rem; color: var(--knowledge-muted); overflow-wrap: anywhere; }
 #outcome-knowledge-tags { margin-block: 0 .2rem; }
 .topic-knowledge .knowledge-facts-back[hidden] { display: none; }
