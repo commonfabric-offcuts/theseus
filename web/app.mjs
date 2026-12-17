@@ -5017,8 +5017,12 @@ function registerOneDossierWorkflow(view) {
       const gesture = dossierIntent, serial = landingSerial;
       return () => target() && dossierIntent === gesture && landingSerial === serial;
     },
-    archive: root => target() && feed.archiveSingleDossier(root),
+    sameSelection: () => {
+      const serial = landingSerial;
+      return () => target() && landingSerial === serial;
+    },
     trashedRoots: () => feed.state.trashedRoots,
+    archive: (root, departure, restored) => target() && feed.archiveSingleDossier(root, restored),
     undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
     }, { kind: 'put-dossier-away', ready }),
@@ -5061,7 +5065,10 @@ function registerOneDossierWorkflow(view) {
       if (view.enabled && feed.list.hidden) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
-      if (choices && view.enabled && view.root && !root && !feed.noticePage && !workflow.pending) {
+      // A live read may learn Trash before its command response. Let the
+      // pending dismissal choose the next dossier once the receipt arrives.
+      if (choices && view.enabled && view.root && !root && !feed.noticePage && !workflow.pendingDeparture &&
+          !feed.trashPending(view.root, 'stack.trash', 'trashed')) {
         view.clear();
         return;
       }
@@ -5086,14 +5093,7 @@ function registerOneDossierWorkflow(view) {
     },
     failed: status,
   });
-  feed.installOneDossierWorkflow(workflow, (root, through) => {
-    const center = view.root, atUndo = landingSerial, gesture = readingGesture;
-    const still = () => target() && view.enabled && view.root === center && readingGesture === gesture;
-    return result => {
-      if (result.through === through && still() && landingSerial === atUndo)
-        void Promise.resolve(view.open(root, { still })).catch(status);
-    };
-  });
+  feed.installOneDossierWorkflow(workflow);
   workflow.start();
 }
 
@@ -9456,6 +9456,7 @@ function trashOpenDossier(root, row) {
   const feed = feedOf();
   return feed.setTrash(item, true, {
     through: feed.observedThrough(root, placement.observed_through), undoKind: 'kept-dossier', dossierTitle: title, projected: true,
+    center: feed.singleDossierWorkflow?.dismissal(root),
   });
 }
 

@@ -1337,7 +1337,13 @@ No fact list or card is requested by opening or switching topics in Feed.
 
 **Add a fact** supplies a subject, one sentence and a source. The picker uses
 outcome-scoped Search for messages and files and accepts a file path
-with a positive line number or an HTTP(S) URL.
+with a positive line number or an HTTP(S) URL. For Add fact, Correct fact and
+Wiki fields, paste a link from **Copy link** or search for a short phrase
+in an existing message. Longer excerpts stay in the input while Search
+uses up to 24 words from the first 256 characters. A copied message link
+looks up that message directly. Select a result to attach it. The ×
+removes that source. A pending message search keeps the editor open
+until the person selects a match or clears the input.
 The page uses the existing `knowledge.add` command and refreshes the explicit
 Knowledge view after a confirmed write. Correction, pinning and retirement use
 the revision from the fact card. The list and card apply Core's source access

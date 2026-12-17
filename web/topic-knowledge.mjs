@@ -31,6 +31,18 @@ function pathReference(words) {
 
 const messageReference = words => /^m-[a-zA-Z0-9_-]+$/.test(words) ? words : messageOf(words)?.messageId;
 
+// Keep ordinary search syntax intact. For a longer excerpt, use literal
+// words so cutting the query cannot leave half a quoted phrase. Core counts
+// Unicode code points and L/N/M/Co word runs (aim_next/search_query.py).
+function messageSearchQuery(text) {
+  const maxCharacters = 256, maxWords = 24;
+  // A code point occupies at most two UTF-16 units. Only copy the prefix.
+  const prefix = Array.from(text.slice(0, 2 * maxCharacters)).slice(0, maxCharacters).join('');
+  const words = prefix.match(/[\p{L}\p{N}\p{M}\p{Co}]+/gu) ?? [];
+  if (prefix === text && words.length <= maxWords) return text;
+  return words.slice(0, maxWords).join(' ');
+}
+
 // Searches this topic's wiki pages and facts from the Knowledge home.
 class KnowledgeSearch {
   constructor(owner) {
@@ -1344,6 +1356,11 @@ export class TopicKnowledge {
     const actions = this.node('div', 'knowledge-editor-actions');
     actions.append(cancel, save);
     form.append(title, subject.wrap, words.wrap, sources.host, status, actions);
+    const missingFields = 'Enter a subject and a fact.';
+    form.addEventListener('input', () => {
+      if (status.textContent === missingFields && [subject.input, words.input].every(input => input.value.trim()))
+        status.textContent = '';
+    });
     dialog.append(form);
     this.host.append(dialog);
     let operation = null, sending = false, basis = fact;
@@ -1358,13 +1375,10 @@ export class TopicKnowledge {
       event.preventDefault();
       if (sending || !this.active()) return;
       if (!operation) {
-        const pointers = sources.value();
-        if (!pointers) {
-          status.textContent = sources.error();
-          return;
-        }
-        if (!subject.input.value.trim() || !words.input.value.trim() || !pointers.length) {
-          status.textContent = 'Enter a subject, a fact and a source.';
+        const pointers = sources.value({ required: true });
+        if (!pointers) return;
+        if (!subject.input.value.trim() || !words.input.value.trim()) {
+          status.textContent = missingFields;
           return;
         }
         const args = { subject: subject.input.value.trim(), words: words.input.value.trim(), sources: pointers };
@@ -1447,6 +1461,11 @@ export class TopicKnowledge {
       paint();
       input.focus();
     }, 'knowledge-outline');
+    const hint = this.node('small', 'knowledge-picker-hint');
+    hint.id = 'knowledge-message-hint';
+    const guidance = () => selected.length && !input.value.trim()
+      ? 'Use × to remove a source, or search again to add another.'
+      : 'Search existing messages with a short phrase, or use Copy link on a message and paste it here. Select a result to attach it.';
     const results = this.node('div', 'knowledge-picker-results');
     const status = this.node('p', 'knowledge-status');
     status.setAttribute('role', 'status');
@@ -1459,6 +1478,7 @@ export class TopicKnowledge {
         const label = pointer.label || pointer.ref;
         const chip = this.button(label + ' ×', () => {
           selected = selected.filter(source => source !== pointer);
+          if (!input.value.trim()) hint.textContent = guidance();
           paint();
         }, 'knowledge-source');
         chip.setAttribute('aria-label', 'Remove source ' + label);
@@ -1477,14 +1497,19 @@ export class TopicKnowledge {
       if (excerpt) choice.append(this.node('small', '', excerpt));
       results.append(choice);
     };
+    const longEnough = query => /^.{2}/su.test(query);
     const search = () => {
       clearTimeout(timer);
       searchAbort?.abort();
       const serial = ++request, query = input.value.trim();
       results.replaceChildren();
       status.textContent = '';
-      if (manual() || Array.from(query).length < 2) return;
       const type = kind.value;
+      hint.hidden = type !== 'message';
+      hint.textContent = guidance();
+      if (type === 'message') input.setAttribute('aria-describedby', hint.id);
+      else input.removeAttribute('aria-describedby');
+      if (manual() || !longEnough(query)) return;
       timer = setTimeout(async () => {
         searchAbort = new AbortController();
         const current = () => this.active() && host.isConnected && serial === request;
@@ -1499,7 +1524,13 @@ export class TopicKnowledge {
             return;
           }
           const group = type === 'message' ? 'dossier' : 'file';
-          const answer = await this.read('search', { workspace_id: workspaceId, query, kinds: [group], limit: 8 },
+          const searchText = type === 'message' ? messageSearchQuery(query) : query;
+          if (!searchText) {
+            status.textContent = 'Enter a short phrase from the message or paste its link.';
+            return;
+          }
+          if (searchText !== query) hint.textContent = 'Searching the start of your excerpt. Select a result to attach it.';
+          const answer = await this.read('search', { workspace_id: workspaceId, query: searchText, kinds: [group], limit: 8 },
             searchAbort.signal, current);
           if (!current()) return;
           const rows = answer.groups.find(item => item.kind === group)?.results ?? [];
@@ -1511,8 +1542,12 @@ export class TopicKnowledge {
             const excerpt = type === 'message' ? searchExcerpt(this.doc, row).join('') : '';
             showChoice(type, ref, row.title, excerpt);
           }
-          if (!results.childElementCount) status.textContent = 'No matching sources.';
-        } catch (error) { if (current()) status.textContent = error.message; }
+          if (!results.childElementCount) status.textContent = type === 'message'
+            ? 'No matching messages. Try a shorter phrase or paste a message link.' : 'No matching sources.';
+        } catch (error) {
+          if (current()) status.textContent = type === 'message' && error.details?.error?.code === 'INVALID_ARGUMENT'
+            ? 'Try a short phrase from the message or paste its link.' : error.message;
+        }
       }, 200);
     };
     const typeChanged = () => {
@@ -1533,16 +1568,32 @@ export class TopicKnowledge {
       search();
     });
     kind.addEventListener('change', typeChanged);
-    host.append(kind, input, keep, status, results, kept);
+    host.append(kind, input, keep, hint, status, results, kept);
     typeChanged();
     paint();
     return {
-      host, error,
-      value: () => {
-        if (!manual() || !drafts[kind.value].trim()) return selected;
-        const ref = reference();
-        if (!ref) return null;
-        return has(ref) ? selected : [...selected, pointer(ref)];
+      host,
+      value: ({ required = false } = {}) => {
+        if (manual() && drafts[kind.value].trim()) {
+          const ref = reference();
+          if (!ref) { status.textContent = error(); return null; }
+          return has(ref) ? selected : [...selected, pointer(ref)];
+        }
+        if (kind.value === 'message' && input.value.trim()) {
+          hint.hidden = true;
+          if (!status.textContent) status.textContent = !longEnough(input.value.trim())
+            ? 'Enter at least two characters to find a message.'
+            : 'Select the matching message to use it as a source.';
+          input.focus();
+          return null;
+        }
+        if (required && !selected.length) {
+          status.textContent = kind.value === 'message' ? 'Find and select a message, or choose another source type.'
+            : manual() ? error() : 'Find and select a file to use as a source.';
+          input.focus();
+          return null;
+        }
+        return selected;
       },
       dispose: () => { ++request; clearTimeout(timer); searchAbort?.abort(); },
     };
