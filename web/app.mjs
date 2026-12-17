@@ -2858,6 +2858,7 @@ function jumpToNewAbove(list, requested = null) {
 const newBelow = new Map();
 let newArrivalSightTimer = null;
 let newBelowButton = null, recordFoldEnd = null, newBelowJump = null;
+let recordArrivalSerial = 0;
 let newBelowRoom = 0, newBelowTail = 0;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
 function topicHeaderInView() {
@@ -3430,6 +3431,9 @@ function applyDeferredRecordFolds(list, roots) {
 }
 
 function afterRecordArrival(saved) {
+  // A returning dossier can move the last arrival. Its queued glide must
+  // not chase that older card and scroll the current reading place away.
+  const serial = ++recordArrivalSerial;
   const list = $('messages'), state = stackState(list);
   const folded = newlyFoldedRecord(saved, state);
   const current = () => !retired && list.isConnected && !list.hidden && !topicUnavailable &&
@@ -3468,7 +3472,7 @@ function afterRecordArrival(saved) {
       anchorHold = listEndHold = null;
       roomy?.();
       roomy = null;
-      followRecordArrival(newest, { current, interrupted, offerBelow });
+      followRecordArrival(newest, { current, interrupted: () => interrupted() || serial !== recordArrivalSerial, offerBelow });
       paintNewBelow();
     } else offerBelow();
   };

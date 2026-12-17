@@ -407,7 +407,8 @@ is the anchor when its top is in view. Otherwise the first visible item
 that stays on the page is the anchor. A reading gesture finishes the fold
 at the reader's current position. Reduced motion folds immediately.
 Within 120 pixels of the bottom, an arriving card glides into view when
-the reader is free to follow. A card taller than the viewport lands at
+the reader is free to follow. Once a newer arrival appears, the page stops
+following the earlier card. A card taller than the viewport lands at
 its first lines. Farther up or when a pop-out covers the landing spot,
 the pill above the composer counts new cards below the viewport. The count
 also picks up arrivals still below the viewport when a gesture interrupts
