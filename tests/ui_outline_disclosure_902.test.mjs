@@ -563,6 +563,41 @@ test('1284 name follows the balloon as the destination changes and modified pres
   assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'new-home', at: 'unread' }, 'Outcome w2']]);
 });
 
+test('1291 the outcome name and balloon skip other people’s Conversation questions', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  f.click(row.disclosure); await f.flush();
+  const other = { actor_id: 'agent', message_id: 'other', since_ms: 1 };
+  row.rail.pages.conversation = { id: 'home', kind: 'conversation', unread: 0, asks: [other],
+    waiting_on: ['agent'], wait_counts: { questions: 0, to_accept: 0 } };
+  f.outline.paintConversation(row);
+  assert.deepEqual(f.outline.conversationTarget(row), { kind: 'topic', id: 'home' });
+  for (const link of [row.balloon, row.name]) {
+    assert.equal(link.href, '?topic=home');
+    f.click(link);
+    assert.deepEqual(f.moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w2']);
+  }
+});
+
+test('1291 Conversation gives unread priority and resolves personal waits on arrival', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  f.click(row.disclosure); await f.flush();
+  const mine = (message_id, since_ms) => ({ actor_id: 'reader', message_id, since_ms });
+  const topic = row.rail.pages.conversation = { id: 'home', kind: 'conversation', unread: 1,
+    asks: [{ actor_id: 'agent', message_id: 'other' }, { ...mine('held', 1), withheld: true },
+      { ...mine('checked', 2), checking: true }, mine('later', 4), mine('first', 3)] };
+  const target = () => f.outline.conversationTarget(row);
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'unread' });
+  topic.unread = 0;
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'waiting' });
+  f.outline.paintConversation(row);
+  for (const link of [row.name, row.balloon]) assert.equal(link.href, '?topic=home&at=waiting');
+  topic.asks = topic.asks.slice(0, 1);
+  topic.wait_counts = { questions: 0, to_accept: 1 };
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'waiting' });
+});
+
 test('46 an outcome badge follows the first unread topic in the loaded rail order', async t => {
   const topics = [
     { id: 'read', title: 'Read', unread: 0, list_position: 3 },

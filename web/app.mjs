@@ -5619,9 +5619,13 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     }
     const wait = coverWait || (!ask && waits[0]);
     if (!ask && wait?.first_is_question) ask = wait.first_message_id;
-    if (!ask && !wait) ask = topicQuestionOf(topic, bootstrap.actor);
+    // A stale personal wait can disappear during the read. Only explicit
+    // inspection may fall back to a question addressed to somebody else.
+    if (!ask && !wait) ask = fromHeader ? topicQuestionOf(topic, bootstrap.actor) : firstActiveQuestionOf(topic, bootstrap.actor);
     if (ask) {
-      if (await landOnMessage(ask, { serial, current, exact: true, waiting: !fromHeader, question: fromHeader })) return true;
+      // A Conversation Ask can be represented by its answer row on the cover.
+      const question = fromHeader || topic.kind === 'conversation';
+      if (await landOnMessage(ask, { serial, current, exact: true, waiting: !question, question })) return true;
     } else if (wait?.first) {
       const source = wait.first_message_id;
       const root = wait.first_dossier_source_id ? await dossierRootForMessage(source) : wait.first;
