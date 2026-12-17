@@ -118,6 +118,7 @@ export function watchDays({ doc, win, repaint = () => repaintTimes(doc), timers 
 //   short  in a rail row:   "6:40 AM", "yesterday 3:15 PM", "Tue 4:10 PM", "Nov 3 4:10 PM"
 //   day                     "5:10 AM", "yesterday", "Tuesday", "Nov 3"
 //   dayShort                "5:10 AM", "yesterday", "Tue", "Nov 3"
+//   editDay                 "today", "yesterday", "Tue", "Nov 3", "Nov 3, 2025"
 //   part   talk in the hour "this morning", "this afternoon", "this evening", "yesterday", else as day
 //   commaSince, dayAt       as since and day, but today's time with "at"
 // A year other than this one is added ("Nov 3, 2025").
@@ -128,6 +129,10 @@ export function spokenTime(ms, form, now = clock.now()) {
   const date = when.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
   const weekday = when.toLocaleDateString('en-US', { weekday: 'long' }), weekdayShort = when.toLocaleDateString('en-US', { weekday: 'short' });
   const kind = days === 0 ? 'today' : days === 1 ? 'yesterday' : days >= 2 && days <= 6 ? 'week' : 'older';
+  if (form === 'editDay') {
+    if (!sameYear) return date;
+    return { today: 'today', yesterday: 'yesterday', week: weekdayShort, older: date }[kind];
+  }
   if (form === 'part' && kind === 'today') {
     const hour = when.getHours();
     return hour < 12 ? 'this morning' : hour < 18 ? 'this afternoon' : 'this evening';
