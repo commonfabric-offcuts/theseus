@@ -96,7 +96,7 @@ try {
       }
       const count = page.locator('#open-dossiers-count');
       assert.match(await count.getAttribute('aria-label'), /^Dock, \d+ dossiers$/);
-      assert.equal(await count.getAttribute('title'), await count.getAttribute('aria-label'));
+      assert.equal(await count.getAttribute('title'), null);
       const assertDockHeading = async heading => {
         assert.equal(await heading.textContent(), 'Dock');
         const folder = heading.locator(':scope > svg[data-glyph=dossier]');
@@ -139,7 +139,7 @@ try {
         await page.screenshot({ path: join(output, `rail-${cell}.png`) });
         if (look === 'paper' && colorScheme === 'light') {
           const railRow = id => rail.locator(`[data-open-dossier="${id}"]`);
-          const select = id => railRow(id).click({ modifiers: ['Meta'] });
+          const select = id => railRow(id).press('Space');
           await railRow(shown).click({ modifiers: ['Shift'] });
           await select(starred);
           await railRow(starred).press('Shift+F10');
@@ -310,7 +310,7 @@ try {
           await row(id).and(roster.locator('[data-kept]')).waitFor();
         }
         await row(shown).click({ modifiers: ['Shift'] });
-        await row(starred).click({ modifiers: ['Meta'] });
+        await row(starred).press('Space');
         assert.equal(await roster.locator('[aria-selected=true]').count(), 2);
         await row(starred).press('Shift+F10');
         const selected = page.getByRole('menu', { name: '2 dossiers selected', exact: true });

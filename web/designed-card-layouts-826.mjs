@@ -1,5 +1,3 @@
-import { cardImages, paintCardImages } from './card-images.mjs';
-
 const sheets = new WeakSet();
 const layoutStyle = 'designed-card-layouts-826.css';
 const frameStyle = 'link[rel~="stylesheet"][href$="/designed-card.css"]';
@@ -33,15 +31,7 @@ function layout(doc, family) {
   return element(doc, 'div', `designed-edition designed-${family}`);
 }
 
-function photo(doc, item, loadImage) {
-  const attachment = cardImages(item)[0];
-  if (!attachment) return null;
-  const picture = element(doc, 'figure', 'designed-edition-photo');
-  paintCardImages(picture, { ...item, attachments: [attachment] }, loadImage);
-  return picture;
-}
-
-function drawSwiss(doc, item, { title, loadImage, copy }) {
+function drawSwiss(doc, item, { title, picture, whole, copy }) {
   const sheet = layout(doc, 'swiss');
   const column = element(doc, 'div', 'design-swiss-copy');
   if (Number.isFinite(item.sent_ms)) {
@@ -51,10 +41,10 @@ function drawSwiss(doc, item, { title, loadImage, copy }) {
     column.append(date);
   }
   if (title) column.append(element(doc, 'h3', 'design-swiss-headline', title));
-  column.append(...copy.words('designed-edition-words'), ...copy.links('design-swiss-link'));
+  column.append(...copy.words('designed-edition-words', whole && title), ...copy.links('design-swiss-link'));
   sheet.append(column);
-  const picture = photo(doc, item, loadImage);
-  if (picture) sheet.append(picture);
+  const figure = picture('designed-edition-photo');
+  if (figure) sheet.append(figure);
   return sheet;
 }
 
@@ -85,20 +75,25 @@ export function nightOpacity(ground, inks) {
   return 1;
 }
 
-function drawNight(doc, item, { title, author, loadImage, copy }, adjustInk) {
+function drawNight(doc, item, { title, author, picture, whole, copy, remaining }, adjustInk) {
   const sheet = layout(doc, 'night');
-  const { ground, ink, accent } = item.design.palette;
-  const alpha = nightOpacity(ground, [adjustInk(ink, ground), adjustInk(accent, ground)]);
-  sheet.style.setProperty('--night-paper', channels(ground).join(' '));
-  sheet.style.setProperty('--night-opacity', String(alpha));
-  const picture = photo(doc, item, loadImage);
-  if (picture) sheet.append(picture);
+  if (!whole) {
+    const { ground, ink, accent } = item.design.palette;
+    const alpha = nightOpacity(ground, [adjustInk(ink, ground), adjustInk(accent, ground)]);
+    sheet.style.setProperty('--night-paper', channels(ground).join(' '));
+    sheet.style.setProperty('--night-opacity', String(alpha));
+  }
+  const figure = picture('designed-edition-photo');
+  if (figure) sheet.append(figure);
   const column = element(doc, 'div', 'design-night-copy');
   if (author) column.append(element(doc, 'div', 'design-night-kicker', author));
   if (title) column.append(element(doc, 'h3', 'design-night-headline', title));
-  column.append(...copy.words('designed-edition-words'), ...copy.links('design-night-link'));
+  column.append(...copy.words('designed-edition-words', whole && title), ...copy.links('design-night-link'));
   sheet.append(column);
-  return sheet;
+  if (!remaining) return sheet;
+  const edition = element(doc, 'div', 'designed-edition design-night-pictures');
+  edition.append(sheet, remaining);
+  return edition;
 }
 
 // Map grayscale coverage to this edition's selected first ink and paper.
@@ -128,7 +123,7 @@ function printInFirstInk(doc, picture, ground, ink) {
   picture.style.setProperty('--riso-ink-filter', `url("#${id}")`);
 }
 
-function drawRiso(doc, item, { title, loadImage, copy }, adjustInk) {
+function drawRiso(doc, item, { title, picture, whole, copy }, adjustInk) {
   const sheet = layout(doc, 'riso');
   const last = /\S+(?=\s*$)/u.exec(title);
   if (last) {
@@ -136,17 +131,17 @@ function drawRiso(doc, item, { title, loadImage, copy }, adjustInk) {
     headline.append(title.slice(0, last.index), element(doc, 'span', 'design-riso-lift', last[0]), title.slice(last.index + last[0].length));
     sheet.append(headline);
   }
-  const picture = photo(doc, item, loadImage);
-  if (picture) {
+  const figure = picture('designed-edition-photo');
+  if (figure && !whole) {
     const { ground, ink } = item.design.palette;
-    printInFirstInk(doc, picture, ground, adjustInk(ink, ground));
-    sheet.append(picture);
+    printInFirstInk(doc, figure, ground, adjustInk(ink, ground));
   }
-  sheet.append(...copy.words('designed-edition-words'), ...copy.links('design-riso-link'));
+  if (figure) sheet.append(figure);
+  sheet.append(...copy.words('designed-edition-words', whole && title), ...copy.links('design-riso-link'));
   return sheet;
 }
 
-function drawTelegram(doc, item, { author, loadImage, copy }) {
+function drawTelegram(doc, item, { author, picture, copy, remaining }) {
   const sheet = layout(doc, 'telegram');
   const header = element(doc, 'header', 'design-telegram-header', 'Telegram');
   if (Number.isFinite(item.sent_ms)) {
@@ -157,8 +152,9 @@ function drawTelegram(doc, item, { author, loadImage, copy }) {
   }
   const address = element(doc, 'div', 'design-telegram-address', `To: you / From: ${author}`);
   sheet.append(header, address, ...copy.words('designed-edition-words'), ...copy.links('design-telegram-link'));
-  const picture = photo(doc, item, loadImage);
-  if (picture) sheet.append(picture);
+  const figure = picture('designed-edition-photo');
+  if (figure) sheet.append(figure);
+  if (remaining) sheet.append(remaining);
   sheet.append(element(doc, 'span', 'design-telegram-stamp', 'Received'));
   return sheet;
 }

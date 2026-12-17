@@ -35,7 +35,7 @@ try {
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => report.pageErrors.push(error.message));
   page.on('response', async response => {
-    if (!response.url().endsWith('/api/command')) return;
+    if (new URL(response.url()).pathname !== '/api/command') return;
     const kind = response.request().postDataJSON()?.kind;
     const envelope = await response.json().catch(() => null);
     report.commands.push({ kind, status: envelope?.status });
@@ -56,19 +56,19 @@ try {
   await page.getByRole('tab', { name: /^Knowledge/ }).click();
   await page.getByRole('button', { name: 'Unstaffed records', exact: true }).click();
   const rail = page.getByRole('complementary', { name: 'Wiki Contents' });
-  await rail.getByRole('button', { name: /^Alex Rivera/ }).click();
+  await rail.getByRole('link', { name: /^Alex Rivera/ }).click();
   const frame = page.locator('.wiki-page-body');
   await frame.getByText('No one keeps this wiki yet', { exact: true }).waitFor();
   assert(await frame.getByRole('button', { name: '✦ Tell keeper about Alex Rivera…' }).isDisabled());
   await rail.getByRole('button', { name: '‹ Wikis' }).click();
   await page.getByRole('button', { name: 'Rivera household', exact: true }).click();
-  await rail.getByRole('button', { name: /^Morgan Rivera/ }).click();
+  await rail.getByRole('link', { name: /^Morgan Rivera/ }).click();
   await frame.getByRole('heading', { name: 'Morgan Rivera', exact: true }).waitFor();
   const sharedTell = frame.getByRole('button', { name: / about Morgan Rivera…$/ });
   assert(await sharedTell.isDisabled(), 'a shared page cannot be sent as this topic’s subject');
   await frame.getByText('Tell is unavailable for pages from another topic.', { exact: true }).waitFor();
   report.checks.push('The reader and keeper can open the shared page, and Tell is disabled with an explanation');
-  const goToSam = () => rail.getByRole('button', { name: /^Sam Rivera/ }).click();
+  const goToSam = () => rail.getByRole('link', { name: /^Sam Rivera/ }).click();
   await goToSam();
   const tell = frame.getByRole('button', { name: '✦ Tell ' + contents.wiki.keeper.name + ' about Sam Rivera…', exact: true });
   const pressDuringRefresh = async (button, name) => {
@@ -81,12 +81,12 @@ try {
     let keptWords;
     try {
       const sectionRead = page.waitForResponse(response => {
-        if (!response.url().endsWith('/api/view')) return false;
+        if (new URL(response.url()).pathname !== '/api/view') return false;
         const query = response.request().postDataJSON();
         return query.name === 'knowledge_page' && query.args.page_id === pageArgs.page_id;
       });
       await control({ method: 'wiki_archivist_refresh', wiki, name, operation_id: 'new-during-' + name });
-      await rail.getByRole('button', { name: new RegExp('^' + name) }).waitFor();
+      await rail.getByRole('link', { name: new RegExp('^' + name) }).waitFor();
       await sectionRead;
       keptWords = await button.evaluate((node, oldWords) => node.firstChild === oldWords, words);
     } finally {
@@ -95,7 +95,7 @@ try {
     }
     assert(keptWords, label + ' replaced its unchanged words during a press');
   };
-  await frame.getByRole('button', { name: 'Passport ending 0123', exact: true }).waitFor();
+  await frame.locator('.wiki-section-prose').getByText('Passport ending 0123', { exact: true }).waitFor();
   await pressDuringRefresh(tell, 'Taylor Rivera');
   const sheet = page.locator('#new-message-sheet');
   const subject = sheet.getByRole('button', { name: 'Remove subject: Sam Rivera' });
@@ -126,7 +126,7 @@ try {
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
     await page.getByRole('button', { name: 'Rivera household', exact: true }).click();
   }
-  await rail.getByRole('button', { name: /^Jordan Rivera/ }).click();
+  await rail.getByRole('link', { name: /^Jordan Rivera/ }).click();
   await frame.getByRole('button', { name: / about Jordan Rivera…$/ }).click();
   await sheet.getByRole('button', { name: 'Remove subject: Jordan Rivera' }).waitFor();
   await page.keyboard.press('Escape');
@@ -139,7 +139,7 @@ try {
   await field.fill('Give Sam a Travel tab with his passport, Global Entry and frequent-flyer numbers.');
   await page.screenshot({ path: join(output, 'page-subject.png'), animations: 'disabled' });
   const [sent] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON().kind === 'message.send'),
     sheet.locator('#inline-send').click({ timeout: 5000 }),
   ]).catch(async error => {
@@ -179,7 +179,7 @@ try {
   await card.waitFor({ state: 'hidden' });
   const offerArgs = { ...wikiArgs, request_page_id: pages['Sam Rivera'] };
   assert.equal((await view('knowledge_proposed', offerArgs)).count, 3);
-  await rail.getByRole('button', { name: 'Rivera household', exact: true }).click();
+  await rail.getByRole('link', { name: 'Rivera household', exact: true }).click();
   await goToSam();
   await rows.nth(2).waitFor();
   for (const row of await rows.all()) assert(await row.isChecked());
@@ -210,6 +210,40 @@ try {
   const afterUndo = await view('knowledge_page', { ...pageArgs, section: 'About' });
   assert.equal(afterUndo.items.find(item => item.fact_id === passport).section, 'About');
   report.checks.push('Not now preserves offers. Record and Undo move the passport, add or remove two questions, and show or remove Travel');
+  const original = card.getByRole('checkbox', { name: 'Select What is Sam’s Global Entry number?', exact: true });
+  const newOffer = card.getByRole('checkbox', { name: 'Select What is travel detail 1?', exact: true });
+  for (const row of await rows.all()) await row.check();
+  await original.scrollIntoViewIfNeeded();
+  assert.equal(await original.isChecked(), true);
+  const held = await original.elementHandle();
+  const box = await original.boundingBox();
+  const incoming = page.waitForResponse(async response => {
+    if (new URL(response.url()).pathname !== '/api/view') return false;
+    const { name, args } = response.request().postDataJSON();
+    if (name !== 'knowledge_proposed' || args.request_page_id !== pageArgs.page_id) return false;
+    return (await response.json()).count === 16;
+  });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  try {
+    const receipt = await control({ method: 'wiki_archivist_more_offers', wiki, keeper, message_id, page_id: pageArgs.page_id });
+    assert.equal(receipt.count, 13);
+    await incoming;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await newOffer.count(), 0);
+    assert.deepEqual(await original.boundingBox(), box);
+  } finally {
+    await page.mouse.up();
+  }
+  await newOffer.waitFor();
+  await card.getByRole('button', { name: 'Record 15', exact: true }).waitFor();
+  assert.equal(await original.isChecked(), false);
+  assert.equal(await original.evaluate((node, before) => node === before, held), true);
+  assert.equal(await newOffer.evaluate((node, before) =>
+    Boolean(node.compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING), held), true);
+  await held.dispose();
+  report.checks.push('The shared page card keeps its checkbox under a held press as newer offers arrive');
+  await page.screenshot({ path: join(output, 'page-offer-new-arrivals.png') });
   assert.deepEqual(report.pageErrors, []);
 } finally {
   await browser?.close();

@@ -75,7 +75,11 @@ Topic-message pages also carry
 where `name` and `name_revision` are the dossier's short name as its first
 message holds it (docs/reply-stacks.md), so a page holding only replies shows it,
 and `join_revision` is its first message's join revision, so such a page joins
-the whole dossier fenced as Core holds it (item 550). `placed` and
+the whole dossier fenced as Core holds it (item 550). A position also carries
+`joined_source_id`, the ID of one current, readable joined source, when the
+dossier has any, even on a page without the source. Its removal triggers a
+refresh to check for another source. A reply alone or a previous
+join that has been split back out leaves this field absent. `placed` and
 `place_revision` are the reader's own place for the dossier, on its first
 message, and its revision: such a page sorts the dossier by it and places it
 fenced on it, whatever of the dossier it has loaded (item 550). `places` lists

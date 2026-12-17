@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { seenRanges } from '../web/card-reading.mjs';
+import { forgetSeenReplyOffers } from '../web/reply-stacks.mjs';
 import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { revisionOf } from '../web/message-edit-writing.mjs';
@@ -30,12 +31,12 @@ function fixture(count = 3) {
     laidOut: true, desktopTopicBar: null, messageWindows: null, innerWidth: 1200, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
     coverReadEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },
-    topic: { id: 't' }, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
+    topic: { id: 't' }, topicKnowledge: null, freshness: null, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
     authorityReviewPending: () => context.denied, document,
     $: () => list, entries: () => { walks++; return { *[Symbol.iterator]() { for (const entry of nodes) { visits++; yield entry; } } }; },
     messageEntries: entries, views: { messages: records, runOf: id => records.get(id)?.run ?? 'run',
       opened: seq => opened.push(seq), sighted: (...args) => sighted.push(args), windowRoots: new Set(), windowHints: new Map() },
-    newAbove: new Set(), paintNewAbove() {}, paintNewBelow() {}, sightNewArrivals() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, sightingArgs, revisionOf,
+    newAbove: new Set(), paintNewAbove() {}, paintNewBelow() {}, sightNewArrivals() {}, forgetSeenReplyOffers, openedHere: id => opened.push(id), seenRanges, ReadThrough, sightingArgs, revisionOf,
     crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => {
       envelopes.push(envelope);
       const answer = await receipt;
@@ -92,6 +93,7 @@ test('526 a standalone Reader receipt also settles the count when the Record lat
   const f = fixture(0);
   f.context.topic.kind = 'topic';
   const views = new TopicViews({ instanceId: 'fixture1263', topicId: 't', reader: 'viewer', paint() {}, invalidate() {} });
+  views.dossierPaging = {};
   f.context.views = views;
   const source = { source_ref: { kind: 'message', id: 'outside' }, author: 'agent', topic_id: 't', seq: 8, revision: 2 };
   f.context.registry.current = { source };
@@ -128,6 +130,7 @@ test('526 cover sightings report only the visible revision of the linked decisio
   };
   f.context.topic.kind = 'topic';
   f.context.revisionOf = revisionOf;
+  f.context.views.dossierPaging = {};
   f.context.views.dossierReading = () => ({ reopened: [], revisions: new Map() });
   f.context.coverReadEntries.set(cover, new Set());
   f.half([cover]);

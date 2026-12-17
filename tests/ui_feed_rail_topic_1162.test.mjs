@@ -42,9 +42,11 @@ function fixture(t, { state = 'visible', top = 430, missing = false, topic = tru
     opened: new Opened(), filter: state === 'filtered' ? 'new' : null, outcomes: new Map(), reads: [] });
   const outcome = id => {
     const li = doc.createElement('li'), name = doc.createElement('a'), topics = doc.createElement('div');
-    const newFolder = doc.createElement('button'), newTopic = doc.createElement('button');
-    li.dataset.workspaceId = id; name.setAttribute('href', '?outcome=' + id); li.append(name, newFolder, newTopic, topics); list.append(li);
-    const row = { id, li, name, topics, newFolder, newTopic }; rail.outcomes.set(id, row); return row;
+    const balloon = doc.createElement('a'), newFolder = doc.createElement('button'), newTopic = doc.createElement('button');
+    li.dataset.workspaceId = id; name.setAttribute('href', '?outcome=' + id);
+    balloon.setAttribute('href', '?conversation=' + id);
+    li.append(name, balloon, newFolder, newTopic, topics); list.append(li);
+    const row = { id, li, name, balloon, topics, newFolder, newTopic }; rail.outcomes.set(id, row); return row;
   };
   const other = outcome('other'), here = outcome('here');
   const previous = doc.createElement('a'); previous.dataset.topicId = 'previous'; previous.setAttribute('href', '?topic=previous'); other.topics.append(previous);

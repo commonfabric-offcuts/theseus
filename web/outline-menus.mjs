@@ -1,3 +1,4 @@
+import { finishPaint, finishUnpainted, timingCall } from './action-timing.mjs';
 import { busyCode } from './api.mjs';
 import { readFailure } from './freshness.mjs';
 import { openMessageMenu, copyText, copyLinkWithNotice } from './message-menu.mjs';
@@ -203,7 +204,8 @@ export class OutlineMenus {
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace?.id !== workspaceId) throw Error('The outcome could not be confirmed.');
         items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor, dimmed: outline.dimming?.dimmed(row),
-          act: key => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles)) });
+          following: outline.following,
+          act: (key, revision) => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles, revision)) });
       } else if (topicId) {
         const cached = outline.loadedTopic?.(row);
         if (cached?.id === topicId && cached.kind !== 'conversation') {
@@ -276,7 +278,7 @@ export class OutlineMenus {
     } else return false;
     if (this.outline.handles === handles) { this.notice('Saved.'); this.outline.reload(); handles.menuChanged?.(); }
   }
-  async outcomeAction(workspace, key, row, handles) {
+  async outcomeAction(workspace, key, row, handles, revision) {
     if (this.outline.handles !== handles) { this.notice('The page changed. Open the menu again.'); return; }
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'workspace', id: workspace.id }), this.outline.doc.defaultView.location.href).href;
@@ -286,6 +288,8 @@ export class OutlineMenus {
     if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
     if (key === 'new-folder') { this.outline.createFolder(workspace.id); return; }
     if (key === 'dim') return this.outline.dimming?.toggle(row);
+    if (key === 'follow') return this.outline.setUnfollowed(workspace.id, false, revision);
+    if (key === 'unfollow' || key === 'stand-in') return this.outline.chooseStandIn(workspace, key === 'stand-in');
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }
     if (key === 'rename') {
       if (handles.route?.kind === 'workspace' && handles.route.id === workspace.id && handles.outcomeMenuChoice) {
@@ -324,8 +328,17 @@ export class OutlineMenus {
     if (handles.route?.kind === 'topic' && handles.route.id === item.topic_id && handles.dossierMenuChoice &&
         await handles.dossierMenuChoice(item.id, key, label, row) !== false) return;
     if (['star', 'fold'].includes(key)) {
-      await this.commands.message(handles, item, key, label);
-      if (this.outline.handles === handles) { this.notice('Saved.'); handles.menuChanged?.(); this.outline.dossiers.refresh(); } return;
+      const timing = key === 'fold' && label !== 'Unfold' ? timingCall(handles, 'beginTiming', 'fold') : null;
+      try {
+        await this.commands.message(handles, item, key, label, timing);
+        if (this.outline.handles === handles) {
+          this.notice('Saved.');
+          handles.menuChanged?.();
+          this.outline.dossiers.refresh();
+          finishPaint(timing, 'fold_dom');
+        }
+      } finally { finishUnpainted(timing, 'fold_dom'); }
+      return;
     }
     if (key === 'Mark read' || key === 'Mark unread') return handles.markMenu(item, key === 'Mark unread');
     return this.outline.open({ kind: 'topic', id: item.topic_id, message: item.id, land: true, ...dossierMenuRoute(key) }, row.title);

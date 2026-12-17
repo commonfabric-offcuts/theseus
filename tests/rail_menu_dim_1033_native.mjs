@@ -33,7 +33,7 @@ try{
   const context=await browser.newContext({viewport:{width,height:1000},colorScheme,...(phone?{isMobile:true,hasTouch:true}:{})});
   await context.addInitScript(({look,instance,actor})=>{localStorage.setItem('theseus-look',look);localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance,actor])}`,JSON.stringify({w1:true,w1033:true}));window.dimTouches=[];document.addEventListener('pointerdown',e=>{if(e.pointerType==='touch')window.dimTouches.push({trusted:e.isTrusted,pointerType:e.pointerType});},true);},{look,instance:facts.instance_id,actor:facts.actor});
   const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>{const detail={message:e.message,stack:e.stack,phase:leaving?'leaving':'active'};if(engine==='webkit'&&leaving&&/^Fetch API cannot load \S+ due to access control checks\.$/.test(e.stack?.split('\n')[0]??''))leavingReadCancellations.push(detail);else pageErrors.push(detail);});page.on('request',r=>{if(r.url().endsWith('/api/command')){const e=r.postDataJSON();if(e.kind==='rail.dimming_set')requests.push(e);}});
-  const saved=()=>page.waitForFunction(()=>document.querySelector('.rail-dim')?.title.includes('kept in Core'));
+  const saved=()=>page.waitForFunction(()=>document.querySelector('.rail-dim')?.getAttribute('aria-description')?.includes('kept in Core'));
   const visit=async()=>{leaving=true;await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();leaving=false;if(phone)await page.locator('#rail-open').tap();await page.locator('#outline a[data-topic-id=t1033]').waitFor({state:'visible'});await saved();};
   const openMenu=async(row,label)=>{
    await row.scrollIntoViewIfNeeded();

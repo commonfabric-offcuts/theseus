@@ -2,7 +2,7 @@
 // whether they have read it, whether it is talk between agents, and whether
 // they have replied to it. Each is a data attribute on the card, so the
 // classes the card's colors own are never touched.
-import { datedTime, shownTime } from './times.mjs';
+import { shownTime } from './times.mjs';
 import { reactionsOf } from './reactions.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { waitingEnded, waitingSilence } from './waiting-silence.mjs';
@@ -67,6 +67,8 @@ export function learnAnswered(messages, viewer, kindOf) {
   }
   const ended = [];
   for (const item of messages.values()) {
+    // Core refreshes these independent waits when their own replies arrive.
+    if (item.added_edit_asks?.length) continue;
     const waitingForAsk = item.awaiting_ask_reply === true;
     if (item.awaiting_reply !== true && !waitingForAsk) continue;
     const thumbed = (reactionsOf(item).thumbs ?? []).some(thumb => thumb.actor_id !== viewer && kindOf(thumb.actor_id) === 'agent');
@@ -78,6 +80,17 @@ export function learnAnswered(messages, viewer, kindOf) {
     ended.push(item);
   }
   return ended;
+}
+
+export function paintEditAskTo(author, item, nameOf) {
+  const row = author.querySelector(':scope > .message-edit-to');
+  if (!item.added_edit_asks?.length || item.withheld || item.removal) { row?.remove(); return; }
+  const line = row ?? author.ownerDocument.createElement('span');
+  line.className = 'message-edit-to';
+  const original = (item.addressees ?? []).map(nameOf).join(', ');
+  const added = item.added_edit_asks.map(nameOf).join(', ');
+  line.textContent = original ? `To ${original} · asks ${added} (added in an edit)` : `To ${added} (asked in an edit)`;
+  if (!row) author.append(line);
 }
 
 export const AWAITING_WORDS = 'Waiting for a reply';
@@ -134,10 +147,9 @@ function placeReplyTip(arrow) {
 // The card's read and agent-talk state, and its reply arrow: on the card's
 // author line, beside the time, shown once the person has replied. It sits
 // there, not in a corner, so the message bar (message-menu.mjs), which floats
-// over the lit card's top corner, never covers it. Under the
-// pointer it says when ("You replied at 4:40 AM") and a click goes to the
-// reply (go). Nothing needs the pointer: a first tap shows the words, as the
-// pointer would, and a second tap on the arrow or its words goes to the reply;
+// over the lit card's top corner, never covers it. A click goes to the reply.
+// A first tap shows when ("You replied at 4:40 AM"), and a second tap on
+// the arrow or its words goes to the reply;
 // a tap anywhere else puts the words away (showOnTap). A card is a button, so
 // the arrow is a part of it that the card's own click handler sends to go; a
 // screen reader hears the words with the card's.
@@ -162,10 +174,8 @@ export function paintReading(card, item, { read, quiet, go }) {
   }
   const sent = item.replied.sent_ms ?? null, words = repliedWords(sent);
   arrow.dataset.reply = item.replied.id;
-  arrow.title = sent === null ? words : `You replied at ${datedTime(sent)}`;
   const shown = arrow.querySelector('.replied-words');
   if (shown.textContent !== words) shown.textContent = words;
-  arrow.onpointerenter = () => placeReplyTip(arrow);
   arrow.onpointerdown = event => { arrow.dataset.pointer = event.pointerType; };
   arrow.onclick = event => {
     event.stopPropagation();
@@ -186,7 +196,7 @@ page?.addEventListener?.('pointerdown', event => {
   for (const arrow of page.querySelectorAll('.replied-mark[data-shown]')) if (!arrow.contains(event.target)) delete arrow.dataset.shown;
 }, true);
 page?.defaultView?.addEventListener?.('resize', () => {
-  for (const arrow of page.querySelectorAll('.replied-mark:is([data-shown],:hover)')) placeReplyTip(arrow);
+  for (const arrow of page.querySelectorAll('.replied-mark[data-shown]')) placeReplyTip(arrow);
 });
 
 // A quiet message (talk between agents) wakes when the person presses it: a

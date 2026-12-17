@@ -62,7 +62,7 @@ test("the Reader's To is two chips, this topic and the conversation, with the ch
   const doc = miniDocument(), host = doc.createElement('span');
   const topic = { id: 't-1', title: 'Agent loop' };
   conversationDestination(host, { topic, conversation: 't-conv', outcome: 'Launch', chosen: 't-1', doc });
-  assert.deepEqual(host.children.map(chip => [chip.textContent, chip.dataset.destination, chip.getAttribute('aria-pressed'), chip.title]),
+  assert.deepEqual(host.children.map(chip => [chip.textContent, chip.dataset.destination, chip.getAttribute('aria-pressed'), chip.getAttribute('aria-label')]),
     [['This topic', 't-1', 'true', 'This topic: Agent loop'], ['Conversation', 't-conv', 'false', 'Launch conversation']]);
   conversationDestination(host, { topic, conversation: 't-conv', outcome: 'Launch', chosen: 't-conv', doc });
   assert.deepEqual(host.children.map(chip => chip.getAttribute('aria-pressed')), ['false', 'true']);
@@ -90,7 +90,8 @@ const switched = async (left, there) => {
 const QUOTE = { source_ref: { kind: 'message', id: 'm-1' }, excerpt: 'the launch' };
 // One value for each field the editor takes as writing; a field added to the
 // editor fails here until this list, and so the switch, knows it.
-const WRITTEN = { body: 'Which build is it?', quotes: [QUOTE], addressees: ['fixture-planning-agent'], intent: 'ask', whisper: false, attachments: [{ id: 'media-1' }] };
+const WRITTEN = { body: 'Which build is it?', quotes: [QUOTE], addressees: ['fixture-planning-agent'], intent: 'ask',
+  whisper: false, mention_exclusions: ['fixture-other-agent'], attachments: [{ id: 'media-1' }] };
 // An image chosen for the writing, in every state the editor holds one.
 const entry = (selected, kind) => ({ selected, owner: { kind, id: 'c-1' } });
 const IMAGES = { attached: [{ attachments: [{ id: 'media-1' }] }, {}], 'chosen, uploading or failed': [{}, { uploadState: { entries: [entry(true, 'cycle')] } }],
@@ -212,7 +213,7 @@ test('Answered by offers the coordinator first, then the team; with nobody named
   const shown = paintAnswerers(host, { coordinator: 'fable', members: ['warp'], names: [], reader: 'tony', toggle: (id, on) => toggled.push([id, on]), doc });
   assert.deepEqual(shown, ['fable', 'warp']);
   const [fable, warp] = host.children;
-  assert.equal(fable.title, 'fable answers when you name nobody');
+  assert.equal(fable.getAttribute('aria-description'), 'fable answers when you name nobody');
   fable.onclick();
   assert.deepEqual(toggled, [], 'a tap on the coordinator changes nothing while nobody is named');
   warp.onclick();
@@ -227,7 +228,7 @@ test('conversation answerer labels use current names and still toggle the canoni
     nameOf: id => id === 'codex-worker' ? 'codex' : 'Warp', toggle: (id, on) => toggled.push([id, on]) });
   assert.deepEqual(shown, ['codex-worker', 'warp']);
   assert.equal(host.children[0].textContent, 'codex');
-  assert.equal(host.children[0].title, 'codex answers when you name nobody');
+  assert.equal(host.children[0].getAttribute('aria-description'), 'codex answers when you name nobody');
   host.children[1].onclick(); assert.deepEqual(toggled, [['warp', true]]);
 });
 

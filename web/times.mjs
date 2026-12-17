@@ -1,8 +1,7 @@
 // Every time the page shows, in one form (docs/times.md), by the viewer's own
 // calendar day: today's as the time ("4:40 AM"), yesterday's as
 // "Yesterday 9:12 PM", and anything earlier dated ("7:41 AM Thu Nov 5"). A
-// title or screen-reader text keeps the dated form, so it says the day
-// whenever it is read.
+// time element stores its timestamp and ISO date.
 
 // The page's clock. A check fixes now, so no result depends on the day it runs.
 export const clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
@@ -37,14 +36,19 @@ export function shownTime(ms, now = clock.now(), relativeYesterday = true) {
   return datedTime(ms);
 }
 
-// A shown time as a <time> element: its words follow the day (repaintTimes),
-// its title keeps the date.
+export function pictureTime(ms, now = clock.now()) {
+  const when = new Date(ms);
+  const time = hours(when);
+  return dayStart(ms) === dayStart(now) ? time
+    : `${when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
+// A shown time as a <time> element: its words follow the day (repaintTimes).
 export function timeNode(ms, doc, { dateYesterday = false } = {}) {
   const node = doc.createElement('time');
   node.dataset.ms = String(ms);
   if (dateYesterday) node.dataset.dateYesterday = '';
   node.dateTime = new Date(ms).toISOString();
-  node.title = datedTime(ms);
   node.textContent = shownTime(ms, clock.now(), !dateYesterday);
   return node;
 }
@@ -63,7 +67,6 @@ export function paintTimeRange(node, from, to) {
   node.dataset.ms = String(from);
   node.dataset.untilMs = String(to);
   node.dateTime = new Date(from).toISOString();
-  node.title = `${datedTime(from)} – ${datedTime(to)}`;
   node.textContent = shownTimeRange(from, to);
 }
 
@@ -144,9 +147,9 @@ export function spokenTime(ms, form, now = clock.now()) {
 }
 
 // A time said out loud as a <time> element: its words follow the day
-// (repaintTimes keeps its form), its title keeps the date.
-export function spokenNode(ms, form, doc) {
-  const node = timeNode(ms, doc);
+// (repaintTimes keeps its form).
+export function spokenNode(ms, form, doc, options) {
+  const node = timeNode(ms, doc, options);
   node.dataset.form = form;
   node.textContent = spokenTime(ms, form);
   return node;

@@ -13,6 +13,7 @@ from typing import Any
 
 
 from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
+from .data_subjects import register_answer_words
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
@@ -61,10 +62,13 @@ from .outcome_rules import KIND_BEFORE_R21
 from .reactions import Reactions, REACTION_SCHEMA
 from .outline_order import OutlineOrder, ORDER_SCHEMA, TOPIC_POSITION_SCHEMA
 from .rail_dimming import RailDimming, DIM_SCHEMA
+from .unfollow import Routes, Unfollow
 from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
-from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA
+from .cover_trial import CoverTrial, CheckStopped, stopped as cover_check_stopped
+from .dossier_wakes import DossierWakes
+from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA, STEADY_ORDER, set_steady_order, steady_order
 from .cover_refresh import CoverRefresh, WRITER_SCHEMA
 from .dossier_move import DossierMove, IMAGE_EDIT_UP, MOVE_SCHEMA
 from .dossier_tags import DossierTags, TAG_SCHEMA, RESOURCE_TAG_SCHEMA, TAG_COUNTS_UP
@@ -82,7 +86,7 @@ from .tool_records import Records as ToolRecords
 from .withdrawal import Withdrawal, WITHDRAWAL_SCHEMA
 from .questions import Questions, QUESTION_SCHEMA
 from .answer_delivery import AnswerDelivery, ANSWER_UP
-from .action_performance import ActionPerformance
+from .action_performance import ActionPerformance, COMPLETION_SAMPLE_KINDS
 from .refresh_delivery import RefreshDelivery, REQUEST_UP
 from . import message_edit, removal
 from .removal import Removal, REMOVAL_UP
@@ -102,19 +106,22 @@ from .passkey_setup import PasskeySetup
 from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
 from .passkey_end import PasskeyEnd
 from .people_admin import PeopleAdmin
+from .outside_agents import OutsideAgents, records_for as outside_records, require_admission
 from .message_links import MESSAGE_LINK_SCHEMA
 from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
 from .knowledge import Knowledge, KNOWLEDGE_HISTORY_UP, KNOWLEDGE_UP
-from .knowledge_pages import WikiPages
+from .knowledge_pages import WikiPages, wiki_record_key
 from .research_wikis import ResearchWikis
 from .wiki_proposals import WikiProposals
 from .knowledge_wiki import WIKI_PLACEMENT_INDEX_UP, WIKI_UP
 from .wiki_records import WikiRecords
+from .wiki_recording import command_actor as wiki_recording_actor
 from .wiki_suggestions import WikiSuggestions
 from .wiki_frame import WikiFrameViews
 from .wiki_views import WikiViews
+from .wiki_pictures import WikiPictures
 from .wiki_dossiers import WikiDossiers
 from .knowledge_wiki_later import WIKI_LATER_UP
 from .data_subjects import DataSubjectMessages
@@ -178,9 +185,11 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
+        register_answer_words(db)
         register_dossier_author(db)
         # Reused names and fresh textual mentions use the same Unicode comparison.
         db.create_function('actor_name_key', 1, name_key, deterministic=True)
+        db.create_function('wiki_record_key', 1, wiki_record_key, deterministic=True)
         db.execute("PRAGMA synchronous=EXTRA")
         db.execute("PRAGMA fullfsync=ON")
         db.execute("PRAGMA foreign_keys=ON")
@@ -273,8 +282,8 @@ from .team_calendar import TeamCalendar
 from .team import Team
 
 
-class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, DataSubjectMessages, ResearchWikis, WikiFrameViews):
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -286,6 +295,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         self._authority = Authority(self.path, self.instance_id, expected_binding)
         self._person_access = None
         self._people_operator = None
+        self._outside_access = None
         opening_error = None
         try:
             with self._authority.shared() as fence:
@@ -442,7 +452,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     db.rollback()
                 db.close()
 
-    def _passkey_read(self, read):
+    def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
             db, _ = _connect(self.path)
             try:
@@ -453,7 +463,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             except sqlite3.OperationalError as error:
                 if "locked" in str(error).lower() or "busy" in str(error).lower():
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
-                raise StoreError("The passkey records could not be read") from error
+                raise StoreError("The %s could not be read" % noun) from error
             finally:
                 db.close()
 
@@ -556,6 +566,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         return self._receipt(envelope, "rejected", recorded, error=error)
 
     def command(self, actor, envelope, *, defer_wiki_notice=False):
+        if isinstance(envelope, dict) and envelope.get("kind") in ("outside_agent.invite", "outside_agent.reissue"):
+            return self._outside_agent_onboard(actor, envelope)
         if isinstance(envelope, dict) and envelope.get("kind") in ("people.register", "people.setup_link"):
             return self._people_link_command(actor, envelope)
         if isinstance(envelope, dict) and envelope.get('kind') == 'agent_prompt.save':
@@ -604,6 +616,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             identity = self._actor(db, actor)
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
+            self._outside_command_scope(db, actor, envelope)
             if kind in PEOPLE_COMMANDS:
                 self._require_people_operator(db, actor)
                 if "for_actor" in envelope:
@@ -640,13 +653,25 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     raise Refusal("UNKNOWN_COMMAND", "Unsupported command kind")
                 since = db.execute("SELECT coalesce(max(seq),0) FROM changes").fetchone()[0]
                 token = delegation.current_act.set(act)
+                # Reuse the authenticated writer for Wiki policy checks.
+                recording_actor = wiki_recording_actor.set((db, actor, identity["kind"]))
                 try:
                     result, affected = (effect if effect is not None else handler)(db, actor, envelope)
                 finally:
+                    wiki_recording_actor.reset(recording_actor)
                     delegation.current_act.reset(token)
                 # A reached, archived or completed outcome is kept to read: nothing a command writes may land in it (D42, 4.5, item 404).
                 self._refuse_closed(db, actor, kind, since)
                 receipt = self._receipt(envelope, "committed", True, result, affected)
+            except CheckStopped as exc:
+                db.execute("ROLLBACK TO effect")
+                db.execute("RELEASE effect")
+                # Only trial bookkeeping survives. The reply remains unrecorded
+                # and keeps the writer's saved operation available to reconcile.
+                cover_check_stopped(db, exc, stored_op)
+                db.commit()
+                hold.released()
+                return self._refusal(envelope, exc)
             except Refusal as exc:
                 db.execute("ROLLBACK TO effect")
                 if not exc.recorded:
@@ -670,10 +695,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 reading = actor, result["acknowledged"]
             # A private observation adds no browser content and must not wake the page's refresh readers.
             # If the same transaction publishes a health notice, _health_commit still advances content.
-            opening_sample = (kind == "performance.record" and receipt["status"] == "committed"
-                              and writer is None and identity["kind"] == "human"
-                              and all(row["kind"] == "topic_open" for row in envelope["args"]["records"]))
-            self._health_commit(db, now, content_unchanged=opening_sample, read_through=reading)
+            opening_sample = completion_sample = False
+            if kind == "performance.record" and receipt["status"] == "committed" and writer is None and identity["kind"] == "human":
+                kinds = {row["kind"] for row in envelope["args"]["records"]}
+                opening_sample = kinds == {"topic_open"}
+                completion_sample = not COMPLETION_SAMPLE_KINDS.isdisjoint(kinds)
+            # Team follows even commits that leave the feed's content version alone.
+            self._health_commit(db, now, always=not completion_sample,
+                                content_unchanged=opening_sample or completion_sample, read_through=reading)
             db.commit()
             hold.released()
             return receipt
@@ -724,6 +753,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             self._require_session_actor(actor)
             identity = self._actor(db, actor)
             kind = identity["kind"]
+            self._outside_view_scope(db, actor, view_name, args)
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
@@ -733,7 +763,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
-                        "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled()
+                        "actor_name": identity["name"],
+                        **({STEADY_ORDER: steady_order(db, actor)} if kind == "human" else {}),
+                        **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
                         **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
             if view_name == "operation":
@@ -845,6 +877,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         fence.verify()
         self._check_instance(db)
         kind = self._actor(db, actor)["kind"]
+        if self._outside_access is not None:
+            self._outside_request_topic(db, actor)
         answer, pairs, now = self._read_once(db, actor, kind, args, handler, marks)
         grows = message_edit.growing(db, actor, pairs) if kind == 'agent' else []
         first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args))
@@ -922,6 +956,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         if not isinstance(team, list):
             raise Refusal("INVALID_ARGUMENT", "Choose a bounded workspace team")
         team = self._recipients(db, [actor] + team)
+        for member in team:
+            require_admission(db, actor, member)
         if len(team) > LIMITS["workspace_members"]:
             raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
         coordinator = args.get("coordinator")
@@ -980,6 +1016,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         ended_count = db.execute("SELECT count(*) FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
                                  "WHERE m.actor_id=? AND " + ENDED, (actor,)).fetchone()[0]
 
+        routes = Routes(db, actor)
         totals = {}
         counts = self._unread(db, actor, workspaces=[row["id"] for row in rows[:limit]])
         for unread, addressed, workspace_id in counts.values():
@@ -997,13 +1034,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             facts = self._kind_facts(db, row)
             # Its conversation, so a press on it can open that (null for one made before version 28 and not yet started).
             conversation = self._conversation_of(db, row["id"])
+            uncovered = {}
+            waits = self._reader_wait_counts(db, actor, workspace_id=row["id"], routes=routes, uncovered=uncovered)
             return {"id": row["id"], "owner_id": row["owner_id"], "coordinator_id": row["coordinator_id"], "title": title, "conversation_id": conversation["id"] if conversation else None,
                     "title_truncated": truncated, "version": row["version"],
                     "unread": unread, "addressed": addressed, "build": build, "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
                     "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                    "wait_counts": self._sum_wait_counts(self._reader_wait_counts(db, actor, workspace_id=row["id"])),
+                    "wait_counts": self._sum_wait_counts(waits), **uncovered,
                     "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
@@ -1030,6 +1069,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                           % ",".join("?" * len(ids)), tuple(ids) + (actor, actor)).fetchall()
         if len(rows) != len(ids):
             raise Refusal("FORBIDDEN", "No permission for this workspace")
+        routes = Routes(db, actor)
         counts = self._unread(db, actor, workspaces=ids)
         totals = {}
         for unread, addressed, workspace_id in counts.values():
@@ -1045,13 +1085,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         for row in rows:
             workspace = row["id"]
             unread, addressed = totals.get(workspace, (0, 0))
-            waits = self._reader_wait_counts(db, actor, workspace_id=workspace)
+            uncovered = {}
+            waits = self._reader_wait_counts(db, actor, workspace_id=workspace, routes=routes, uncovered=uncovered)
             if include_folders:
                 topic_waits[workspace] = waits
             items.append({"id": workspace, "unread": unread, "addressed": addressed,
                           "build": self._build_counts(counts, self._open_build_topics(db, workspace)),
                           "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
-                          "wait_counts": self._sum_wait_counts(waits),
+                          "wait_counts": self._sum_wait_counts(waits), **uncovered,
                           "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])})
         answer = {"instance_id": self.instance_id, "items": items}
@@ -1077,6 +1118,23 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 room -= encoded_size
         return answer
 
+    def _command_dossier_order_set(self, db, actor, envelope):
+        if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can change their own dossier order preference")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"enabled"} or type(args["enabled"]) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Set the signed-in person's steady dossier order to true or false")
+        current = steady_order(db, actor)
+        revision, enabled = current["revision"], args["enabled"]
+        _revision(envelope["expected"], "order_revision", revision)
+        if enabled == current["enabled"]:
+            return dict(current, changed=False), []
+        revision += 1
+        set_steady_order(db, actor, enabled, revision)
+        self._change(db, "actor", actor, STEADY_ORDER, actor, revision)
+        return {"enabled": enabled, "revision": revision, "changed": True}, [
+            {"kind": STEADY_ORDER, "id": actor, "version": revision}]
+
     def _view_actors(self, db, actor, args):
         """The instance's enabled people and agents, in id order: who can be added to a team or topic.
 
@@ -1086,19 +1144,32 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         kind = args.get("kind")
         if kind is not None and kind not in ("human", "agent"):
             raise Refusal("INVALID_ARGUMENT", "An actor is a human or an agent")
+        directory_filter, filter_values = "", ()
+        if "ids" in args:
+            ids = args["ids"]
+            if not isinstance(ids, list) or len(ids) > LIMITS["recipients"]:
+                raise Refusal("INVALID_ARGUMENT", "Actor IDs must be a list within the recipient limit")
+            directory_filter = " AND id IN (SELECT value FROM json_each(?))"
+            filter_values = (_json([_identifier(value, "actor ID") for value in ids]),)
         runtime = kind == "agent" and args.get("with_runtime") is True
         hosted = ", EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=a.id) AS has_seat" if runtime else ""
         rows = db.execute("SELECT id,kind,substr(CAST(name AS BLOB),1,1025) AS name_prefix, "
                           + ACTOR_SEAT_ENDED + " AS seat_ended" + hosted + " FROM actors AS a "
-                          "WHERE enabled=1 AND id>?" + (" AND kind=?" if kind else "") + " ORDER BY id LIMIT ?",
-                          (args.get("cursor", ""),) + ((kind,) if kind else ()) + (limit + 1,)).fetchall()
+                          "WHERE enabled=1 AND id>?" + (" AND kind=?" if kind else "") +
+                          directory_filter + " ORDER BY id LIMIT ?",
+                          (args.get("cursor", ""),) + ((kind,) if kind else ()) + filter_values + (limit + 1,)).fetchall()
+
+        outside_by_id = outside_records(db, (row["id"] for row in rows if row["kind"] == "agent"))
 
         def item(row):
             name, truncated = _prefix(row["name_prefix"])
             result = {"id": row["id"], "kind": row["kind"], "name": name, "name_truncated": truncated}
             if row["seat_ended"]:
                 result["seat_ended"] = True
-            if runtime:
+            outside = outside_by_id.get(row["id"])
+            if outside is not None:
+                result.update(outside=True, outside_owner=outside["owner_label"])
+            elif runtime:
                 from .route_pins import RoutePinError
                 try:
                     hosted = row["has_seat"] or self._hosted_thread(db, row["id"]) is not None
@@ -1151,6 +1222,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         _revision(envelope["expected"], "workspace_revision", workspace["version"])
         present = args["present"]
         member = self._recipients(db, [args["actor_id"]], require_enabled=present)[0]
+        if present:
+            require_admission(db, actor, member)
         if member == workspace["owner_id"] and not present:
             raise Refusal("OWNER_REQUIRED", "The workspace owner cannot be removed")
         version = workspace["version"]
@@ -1179,6 +1252,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         if not present:
             # Corrections of messages they can no longer read go with them (message_edit.py).
             self._settle_unreadable_corrections(db, member)
+            self._cancel_dossier_deliveries(db, member, workspace_id=workspace["id"])
             # A topic they can no longer read, the conversation among them, stops waiting on them;
             # touching it advances the outcome too.
             for topic, question in self._unwait(db, actor, member, "workspace_id", workspace["id"]):

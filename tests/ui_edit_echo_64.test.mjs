@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activateEditEcho, makeEditEcho } from '../web/edit-echo.mjs';
+import { activateEditEcho, makeDossierEditEcho, makeEditEcho, paintCardEditHistory, placeDossierEditEcho } from '../web/edit-echo.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const target = { id: 'm1', seq: 17, topic_id: 't1', revision: 4 };
@@ -63,4 +63,63 @@ test('a held, moved or mismatched source cannot paint differences into a row', a
     assert.equal(panel.querySelector('del'), null);
     assert.equal(panel.textContent, 'Changes for this revision are unavailable.');
   }
+});
+
+test('dossier history follows an edited reply through a floating window and back to a folded row', async () => {
+  const doc = miniDocument(), create = doc.createElement;
+  doc.createElement = tag => {
+    const node = create(tag);
+    node.ownerDocument = doc;
+    Object.defineProperties(node, {
+      parentElement: { get() { return this.parent; } },
+      nextElementSibling: { get() { return this.parent?.children[this.parent.children.indexOf(this) + 1]; } },
+      previousElementSibling: { get() { return this.parent?.children[this.parent.children.indexOf(this) - 1]; } },
+    });
+    node.after = sibling => node.parent.insertBefore(sibling, node.nextElementSibling);
+    return node;
+  };
+  const open = doc.createElement('section'), folded = doc.createElement('section'), floating = doc.createElement('div');
+  open.className = folded.className = 'reply-stack';
+  open.root = folded.root = floating.root = true;
+  const card = doc.createElement('article'), author = doc.createElement('div'), windowControls = doc.createElement('span');
+  const update = doc.createElement('span');
+  update.className = 'message-update';
+  windowControls.className = 'message-window-controls';
+  author.append(update);
+  card.append(author);
+  open.append(card);
+  const edited = { ...target, revision: 2, edited_ms: 1797440000000, stack_position: { root_id: 'another' } };
+  const read = async () => ({ source_ref: { id: edited.id }, topic_id: edited.topic_id, revision: 2,
+    edit_history: { items: [[2, edited.edited_ms]], before: null } });
+  const panel = makeDossierEditEcho(doc, 'dossier-panel');
+  open.append(panel);
+  placeDossierEditEcho(author, open, panel, edited, read, () => {});
+  const dossierControl = author.querySelector('.message-edit-history-button');
+  assert.equal(dossierControl.getAttribute('aria-controls'), panel.id);
+  assert.equal(dossierControl.nextElementSibling, update);
+
+  floating.append(card);
+  update.remove();
+  author.append(windowControls);
+  paintCardEditHistory(author, edited, read);
+  const floatingControl = author.querySelector('.message-edit-history-button');
+  assert.ok(floatingControl, 'an edited reply still has Changes without a moved edit position');
+  assert.equal(author.children.indexOf(floatingControl) + 1, author.children.indexOf(windowControls));
+  floatingControl.onclick({ preventDefault() {}, stopPropagation() {} });
+  const floatingPanel = card.querySelector('.message-edit-history');
+  assert.equal(floatingPanel.hidden, false);
+
+  folded.append(card);
+  placeDossierEditEcho(author, folded, null, edited, read);
+  paintCardEditHistory(author, edited, read);
+  assert.equal(author.querySelector('.message-edit-history-button'), null);
+  assert.equal(card.querySelector('.message-edit-history'), null);
+  assert.equal(floatingPanel.isConnected, false);
+
+  open.append(card);
+  placeDossierEditEcho(author, open, panel, edited, read, () => {});
+  assert.equal(author.querySelector('.message-edit-history-button'), dossierControl);
+  folded.append(card);
+  placeDossierEditEcho(author, folded, null, edited, read);
+  assert.equal(dossierControl.isConnected, false);
 });

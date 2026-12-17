@@ -34,7 +34,7 @@ test('item 790 each variant immediately copies newly read facts, announces succe
   const f=fixture(); f.view.open();
   await f.view.choices.children[0].onclick();
   assert.deepEqual(f.reads[0],{name:'onboarding_prompt',args:{workspace_id:'w1',variant:'codex'}});
-  assert.equal(f.view.text.value,f.copies[0]); assert.equal(f.view.state.textContent,COPIED); assert.equal(f.view.toast.hidden,false);
+  assert.equal(f.view.text.value,f.copies[0]); assert.equal(f.view.state.textContent,COPIED); assert.equal(f.view.dialog.querySelector('#onboarding-toast'),f.view.toast);
   f.current='changed after choosing';
   await f.view.choices.children[1].onclick();
   assert.equal(f.copies[1],'changed after choosing'); assert.equal(f.reads[1].args.variant,'claude');
@@ -46,7 +46,7 @@ test('item 790 clipboard refusal keeps readable selected text, truthfully offers
   const f=fixture({copier:async text => {copied.push(await text);return okay;}});f.view.open();
   await f.view.copy('claude'); assert.equal(f.view.state.textContent,COPY_FAILED);
   assert.equal(f.view.text.value,'current one'); assert.equal(f.view.text.hidden,false);assert.equal(f.view.selected,true);
-  assert.equal(f.view.toast.hidden,true);assert.equal(f.view.retry.textContent,'Retry copy');
+  assert.equal(f.view.dialog.querySelector('#onboarding-toast'),null);assert.equal(f.view.retry.textContent,'Retry copy');
   f.current='new state on retry';okay=true;await f.view.retry.onclick();
   assert.equal(f.view.text.value,'new state on retry');assert.equal(f.view.state.textContent,COPIED);
   assert.deepEqual(copied,['current one','new state on retry']);
@@ -57,14 +57,14 @@ test('item 790 read refusal clears earlier text and never echoes transport or pr
   const f=fixture({read:async (_name,args) => {if(fail)throw Error('token=SYNTHETIC790');return {...args,prompt:'safe'};}});f.view.open();
   await f.view.copy('codex');fail=true;await f.view.retry.onclick();
   assert.equal(f.view.state.textContent,READ_FAILED);assert.equal(f.view.text.value,'');assert.equal(f.view.text.hidden,true);
-  assert.equal(f.view.toast.hidden,true);assert.equal(f.view.retry.textContent,'Try again');
+  assert.equal(f.view.dialog.querySelector('#onboarding-toast'),null);assert.equal(f.view.retry.textContent,'Try again');
 });
 
 test('item 790 closed, superseded and newly non-owner reads cannot copy or repaint', async () => {
   for(const invalidate of [f=>f.view.close(),f=>f.view.paint({id:'w1',owner_id:'member'})]) {
     const d=defer(),f=fixture({read:()=>d.promise});f.view.open();const pending=f.view.copy('codex');
     invalidate(f);d.resolve({workspace_id:'w1',variant:'codex',prompt:'stale'});await pending;
-    assert.deepEqual(f.copies,[]);assert.equal(f.view.text.value,'');assert.equal(f.view.toast.hidden,true);
+    assert.deepEqual(f.copies,[]);assert.equal(f.view.text.value,'');assert.equal(f.view.dialog.querySelector('#onboarding-toast'),null);
   }
   const d=defer(),f=fixture({read:(_n,args)=>args.variant==='codex'?d.promise:{...args,prompt:'new variant'}});f.view.open();
   const old=f.view.copy('codex');await f.view.copy('claude');d.resolve({workspace_id:'w1',variant:'codex',prompt:'old'});await old;

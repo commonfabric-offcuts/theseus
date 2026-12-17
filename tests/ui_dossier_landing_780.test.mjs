@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
-import { parseRoute, routeHref, routeKey, TopicNavigation } from '../web/topic-navigation.mjs';
+import { isKnowledgeRoute, parseRoute, routeHref, routeKey, TopicNavigation } from '../web/topic-navigation.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { checkedView } from '../web/freshness.mjs';
@@ -31,9 +31,9 @@ function app({loaded=false, readerOpen=false}={}) {
   if(loaded) views.messages.set('root',item);
   const presentation=readerOpen?{source:'existing',writing:'exact unsaved words'}:null;
   const registry={disposed:false,generation:0,current:presentation,cleanup:{foreground:()=>({read:job=>job({readClass:'foreground'}),release:()=>calls.push(['release'])})}};
-  const scope={desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,topicLinkNeedsLookup,resolveTopicLink,
+  const scope={singleDossier:null,desktopTopicBar:null,console,structuredClone,checkedView,document:doc,routeHref,isKnowledgeRoute,topicLinkNeedsLookup,resolveTopicLink,
     registry,topic:{id:'t',workspace_id:'w1'},views,topicUnavailable:false,listAccessEpoch:0,retired:null,landingSerial:0,windowReadSerial:0,windowTargets:new Set(),
-    linkOwnerScope:null,pageHereOutcome:null, messageWindows:null,
+    linkOwnerScope:null,pageHereOutcome:null, messageWindows:null, topicKnowledgeHost:null,
     messageEntries:{get:id=>views.messages.has(id)&&id===card.dataset.id?card:undefined},
     here:{page:false},reader:{dialog:{open:readerOpen}},
     $:id=>doc.byId(id),entries:()=>views.messages.has('root')?[{dataset:{id:'root'}}]:[],
@@ -50,7 +50,7 @@ function app({loaded=false, readerOpen=false}={}) {
       throw Error(name);
     }},bootstrap:{instance_id:'i'},
     topicNavigation:{serial:0,cancelPending(){this.serial++;},openTarget:async value=>{calls.push(['navigate',copy(value)]);return true;}},
-    showLine:()=>{},shell:{leave:href=>calls.push(['leave',href]),stayed:()=>calls.push(['stayed'])},stayedWhy:error=>{throw error;}
+    showLine:()=>{},shell:{route:()=>({kind:'topic',id:'t'}),leave:href=>calls.push(['leave',href]),stayed:()=>calls.push(['stayed'])},stayedWhy:error=>{throw error;}
   };
   // This route fixture models one loaded card. Supply that projection to the
   // real landing resolver; full-app 891 cases cover hidden structural roots.

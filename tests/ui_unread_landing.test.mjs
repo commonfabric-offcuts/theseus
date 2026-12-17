@@ -8,6 +8,7 @@ import { TopicRail, paintMarks } from '../web/topic-navigation.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { seenRanges } from '../web/card-reading.mjs';
+import { forgetSeenReplyOffers } from '../web/reply-stacks.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const source = app.slice(app.indexOf('async function loadToUnread()'), app.indexOf('// Where the oldest unread message is, read again'));
@@ -41,7 +42,7 @@ function fixture({ renewed = false, fold = 'folded' } = {}) {
     readThrough: { seen: (topic, from, through) => { readReports.push([from, through]); return Promise.resolve(null); } },
     halfShown: new Set([1, 2]), atMiddle: new Set(), seenEntries: new Map([[1, entry], [2, later]]), readingStopped: false,
     readingFeedTop: () => 0, messageWindows: null, messageEntries: new Map([['old', entry], ['later', later]]), newAbove: new Set(), seenRanges, bootstrap: { actor: 'fixture-person' },
-    sightNewArrivals() {}, paintNewBelow() {},
+    sightNewArrivals() {}, forgetSeenReplyOffers, paintNewBelow() {},
     cardIn: entry => ({ querySelector: () => entry }), drawnRevision: () => 1, revisionOf: () => 1,
     revealSelection() {}, marks, registry: { generation: 0, get disposed() { return !current; } }, document: doc, still: () => current,
     onScreen: node => visible && (node === card || node === (transient ? later : entry)) };

@@ -297,12 +297,12 @@ export class Shell {
       this.leave(href.href);
     });
     this.heed();
-    this.drawer = railDrawer(doc, this.win, listen, () => Boolean(this.drawerFocus?.()));
+    this.drawer = railDrawer(doc, this.win, listen, pointer => Boolean(this.drawerFocus?.(pointer)));
     for (const make of this.makers) make(doc, this.win);
   }
   // A run of app.mjs starts: from here, what it adds is its own. The place it
   // reads is the address as it starts; the rails forget the place before it.
-  // page: { open(target, title), retire(ids), updated(reload), refused(why) }.
+  // page: { open(target, title, options), retire(ids), updated(reload), refused(why) }.
   begin(page) {
     this.install();
     this.scope = new Scope();
@@ -400,6 +400,26 @@ export class Shell {
     if (this.begun && now && routeKey(now) !== routeKey(this.begun)) return;
     this.win.history.replaceState(this.win.history.state, '', routeHref(route) + hash);
     this.begun = route;
+  }
+  // A view inside the current topic has finished opening. During a history
+  // traversal the browser has already moved the address to that entry.
+  rememberTopicView(route, { explicit = false, current = () => true, remembered } = {}) {
+    if (!this.page || this.peopleFenced || !this.places || !current()) return;
+    if (this.restoringHistory) {
+      // Let the browser finish its history.go before writing a new entry.
+      if (explicit) this.owe({ topicView: { route, explicit, current, remembered }, index: this.places.restoring });
+      return;
+    }
+    const key = routeKey(route), address = this.route();
+    const atAddress = address && routeKey(address) === key;
+    if (this.popping && !atAddress && !explicit) return;
+    if (!atAddress) this.places.push(routeHref(route));
+    this.popping = null;
+    this.at = key;
+    this.placeOfRun = this.places.index;
+    this.begun = route;
+    if (this.handles) this.handles.route = route;
+    remembered?.();
   }
   // A move the keys did not begin in a rail ends as a load does: the focus
   // on the page reached, on its heading, which wears no ring (aim.css), so a
@@ -698,7 +718,7 @@ export class Shell {
     api.openingTiming = way.timing;
     const options = { signal: cancel.signal };
     const bootstrap = api.bootstrap(options).catch(() => null);
-    const snapshot = readTopicOpening(api, previous, topicId, options);
+    const snapshot = readTopicOpening(api, previous, topicId, options, this.forYouDismissals);
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
       noteOpening: way.noteOpening,
@@ -758,6 +778,9 @@ export class Shell {
     const current = () => wanted() && !this.peopleFenced && epoch === this.peopleMoveEpoch;
     let build = null;
     for (let delay = 250; current(); delay = Math.min(delay * 2, 4000)) {
+      const back = this.connectionGate?.();
+      if (back) await back;
+      if (!current()) break;
       const ended = timing?.read('build');
       try { build = await this.served(); }
       finally { ended?.(); }
@@ -925,6 +948,11 @@ export class Shell {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
     if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
+    if (owed.topicView) {
+      const { route, ...options } = owed.topicView;
+      this.rememberTopicView(route, options);
+      return;
+    }
     // A back or forward: the address may have moved on from the run's place.
     const to = this.route();
     if (!to) return;
@@ -943,7 +971,7 @@ export class Shell {
     if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
     if (this.between) { this.owe({ pop: true, index: said.to }); return; }
-    if (this.at === routeKey(to)) { this.placeOfRun = said.to; return; }
+    if (this.at === routeKey(to) && !this.popping) { this.placeOfRun = said.to; return; }
     await this.arrive(to, said);
   }
   // A back or forward the page did not take: the address goes back, once.
@@ -951,9 +979,13 @@ export class Shell {
   async arrive(to, said) {
     const page = this.page;
     this.popping = said;
-    try { await page.open(to, 'the page you went back to'); } finally { this.popping = null; }
-    // The page stayed: its guard refused (it says why), so the address goes back too.
-    if (this.page === page && !this.moving) this.refuse(said);
+    try { await page.open(to, 'the page you went back to', { popped: true }); } finally {
+      if (this.popping === said) {
+        this.popping = null;
+        // The same traversal stayed here, so its address returns too.
+        if (this.page === page && !this.moving && this.at !== routeKey(to)) this.refuse(said);
+      }
+    }
   }
   // The run that was the page goes as an unload ends it; the page's parts
   // are put back as index.html drew them; a fresh run reads the new place.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from .ask_guidance import open_answer_reason
 from .delegation import writer_for
 from .contract import Refusal, _identifier, _json, _revision
 from .cover_values import stored_value
@@ -218,6 +219,9 @@ class AskCover:
                 literal(default, 200, 'The default')
             if not options or default is None or reason is not None:
                 literal(reason, 300, 'The reason')
+            if not options and not snapshot.get('go_ahead') and not open_answer_reason(reason):
+                raise Refusal('CHOICES_NEEDED', 'Give the person choices or a reason they need to write their own answer. '
+                              'Nothing was sent.', recorded=False)
             literal(question['text'], LINKED_WAIT_TEXT_CHARS, 'The question')
             if not isinstance(question['actor_id'], str):
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
@@ -283,10 +287,13 @@ class AskCover:
         return self._write_linked_cover(db, actor, root, before, dict(before, waiting=waiting))
 
     def _set_linked_wait(self, db, actor, ask_id, active, *, by=None, notify_writer=True):
+        from .stale_asks import silence_closed
+
         # actor identifies the person asked. Withdrawal is the asker's act,
         # while the ordinary answer/recovery path belongs to that person.
         row = db.execute('SELECT * FROM ask_cover_links WHERE ask_id=? AND actor_id=?', (ask_id, actor)).fetchone()
-        if active and (self._question_closed(db, ask_id) is not None or self._withdrawal_value(db, ask_id) is not None):
+        if active and (self._question_closed(db, ask_id) or self._withdrawal_value(db, ask_id)
+                       or silence_closed(db, ask_id, actor)):
             return []
         if row is None or bool(row['active']) == active:
             return []

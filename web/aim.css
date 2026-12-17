@@ -126,7 +126,7 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 
 /* A topic's unread count leads to its oldest unread message (item 613): a press on it lands there, and on a phone it answers a finger 44px each way, reaching back over the title's end and never past the row's right. */.unread-count[data-lands]{cursor:pointer}@media(pointer:coarse),(max-width:760px){.unread-count[data-lands]{position:relative}.unread-count[data-lands]::after{content:'';position:absolute;top:50%;right:0;width:max(100%,44px);height:44px;transform:translateY(-50%)}}
 #sent-to-you h2{font-size:1rem;margin:0 0 .4rem}.sent-list{list-style:none;margin:0 0 1rem;padding:0}.sent-list li{padding:.35rem 0;border-bottom:1px solid var(--line)}.sent-list li.closed-topic button{margin-left:.4rem}
-/* A state stays one line; a long one ends in an ellipsis and its whole words are its title. */.topic-state{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:.45rem;padding:0 .45rem;border:1px solid var(--line);border-radius:1rem;color:var(--muted);font-size:.72rem;font-weight:600;line-height:1.35rem;vertical-align:middle}.topic-state[data-state=waiting]{color:var(--ink)}.topic-state.mine{border-color:var(--line);background:var(--highlight-soft);color:var(--highlight-text)}/* On a row shaded by hover or by being current, a plain state keeps a visible edge and readable words. */a.nav-item:is(:hover,[aria-current=page]) .topic-state:not(.mine):not([data-state=review]){border-color:var(--muted);color:var(--ink)}.topic-state[data-state=review]{border-color:var(--accent);color:var(--ink)}.opening-answers{margin:0 0 1rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}.opening-answers h2{font-size:.9rem;margin:0 0 .4rem}.opening-answers h3{font-size:.85rem;margin:.6rem 0 .3rem}.opening-answers blockquote{margin:0;color:var(--muted);overflow-wrap:anywhere}.started-topics{margin:0;padding-left:1.1rem}.started-topics li{margin:.25rem 0;overflow-wrap:anywhere}.responsibilities{margin:0 0 .5rem;padding:0;list-style:none;font-size:.9rem}.responsibilities li{margin:.15rem 0;overflow-wrap:anywhere}.responsibilities strong{margin-right:.15rem}.state-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.6rem;margin:.6rem 0}.state-fields input{min-width:12rem}.waiting-on-you{margin:0 0 1.5rem;padding:1rem 1.15rem;border:1px solid var(--accent);border-radius:.75rem;background:var(--panel)}.waiting-on-you h2{font-size:.9rem;margin:0 0 .5rem}.waiting-list{margin:0;padding-left:1.1rem}.waiting-list li{margin:.3rem 0;overflow-wrap:anywhere}
+.topic-state{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:.45rem;padding:0 .45rem;border:1px solid var(--line);border-radius:1rem;color:var(--muted);font-size:.72rem;font-weight:600;line-height:1.35rem;vertical-align:middle}.topic-state[data-state=waiting]{color:var(--ink)}.topic-state.mine{border-color:var(--line);background:var(--highlight-soft);color:var(--highlight-text)}/* On a row shaded by hover or by being current, a plain state keeps a visible edge and readable words. */a.nav-item:is(:hover,[aria-current=page]) .topic-state:not(.mine):not([data-state=review]){border-color:var(--muted);color:var(--ink)}.topic-state[data-state=review]{border-color:var(--accent);color:var(--ink)}.opening-answers{margin:0 0 1rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}.opening-answers h2{font-size:.9rem;margin:0 0 .4rem}.opening-answers h3{font-size:.85rem;margin:.6rem 0 .3rem}.opening-answers blockquote{margin:0;color:var(--muted);overflow-wrap:anywhere}.started-topics{margin:0;padding-left:1.1rem}.started-topics li{margin:.25rem 0;overflow-wrap:anywhere}.responsibilities{margin:0 0 .5rem;padding:0;list-style:none;font-size:.9rem}.responsibilities li{margin:.15rem 0;overflow-wrap:anywhere}.responsibilities strong{margin-right:.15rem}.state-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.6rem;margin:.6rem 0}.state-fields input{min-width:12rem}.waiting-on-you{margin:0 0 1.5rem;padding:1rem 1.15rem;border:1px solid var(--accent);border-radius:.75rem;background:var(--panel)}.waiting-on-you h2{font-size:.9rem;margin:0 0 .5rem}.waiting-list{margin:0;padding-left:1.1rem}.waiting-list li{margin:.3rem 0;overflow-wrap:anywhere}
 .people-add { display: flex; align-items: center; gap: .4rem; flex: 1 1 14rem; }
 .people-add input { flex: 1; min-width: 8rem; background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: .25rem; font-size: .85rem; }
 .people-add button { font-size: .8rem; min-height: 2rem; padding: .2rem .6rem; }
@@ -225,7 +225,7 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 .notebook-title-words>.md-pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 /* On Bookends' black ends a passage lit under the pointer, and words selected, lift the ink into the black: #2d2f2e,
    the ink at 20% over it (Tony's pick, Colors #14759). The words keep their own ink. */
-:root:not([data-look=paper]) :is(.rail,#things,dialog.notebook-sheet-dialog) .notebook-reading-words{--lit-field:#2d2f2e;--notebook-lit-ink:var(--ink)}
+:root:not([data-look=paper]) :is(.rail,#things,dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-reading-words{--lit-field:#2d2f2e;--notebook-lit-ink:var(--ink)}
 :root[data-look=paper] .notebook-reading-words{--lit-field:color-mix(in srgb,var(--accent) 22%,var(--paper));--notebook-lit-ink:var(--ink)}
 :root[data-look=paper] .notebook-reading-source {
   --pointer-lit-field:var(--light-field,color-mix(in srgb,var(--accent) 22%,var(--paper)));
@@ -419,10 +419,8 @@ button.choice-chip[aria-pressed=true]:hover{background:var(--accent);filter:brig
 /* The grey line under an outcome's name carries the light and its words; each piece stays whole, so a narrow row breaks only between them. */
 #workspaces a small.standing{margin-top:.25rem;font-size:.75rem}#workspaces a small.standing :is(.what,.when){white-space:nowrap}#workspaces a small.standing[data-light=waiting]{color:var(--ink);font-weight:650}#workspaces a small.standing[data-light=unknown]{color:var(--warn)}
 /* The peek: the light's name and time and its Last line, on pointer screens. It takes the pointer like any panel, so it can be read and its words selected. */
-.light-tip{position:fixed;z-index:30;width:max-content;max-width:min(23rem,calc(100vw - 16px));padding:.6rem .75rem;border:1px solid var(--line);border-radius:.6rem;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px rgb(0 0 0 / .18);font-size:.82rem;line-height:1.45;overflow-wrap:anywhere}.light-tip strong{display:flex;align-items:center;margin-bottom:.25rem}.light-tip ul{margin:0;padding-left:1.05rem}.light-tip li{margin:.1rem 0}.light-tip .foot{margin-top:.4rem;color:var(--muted);font-size:.75rem}
 /* Where it stands, at the top of an outcome's page: the light with its name and time, and one Last line, the topic's title cut to one line. What the light is made of opens in place from the small ⓘ. */
 .outcome-standing{margin:0 0 1.5rem;padding:.85rem 1.15rem 1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}.standing-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin:0 0 .35rem}.outcome-standing h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0}.outcome-standing .standing-info{flex:none;display:inline-grid;place-items:center;width:1.6rem;height:1.6rem;min-height:0;margin:-.2rem -.35rem -.2rem 0;padding:0;border-radius:50%;color:var(--muted);font:italic 600 .85rem/1 Georgia,serif}.outcome-standing .standing-info[aria-expanded=true]{background:var(--soft);color:var(--accent);border-color:var(--accent)}.outcome-standing .state-line{display:flex;align-items:center;flex-wrap:wrap;gap:.1rem .4rem;margin:0;font-size:1.15rem;font-weight:650;line-height:1.3}.outcome-standing .state-line .outcome-light{margin-right:.1rem}.outcome-standing .state-question{min-height:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:.2em}.outcome-standing .state-question:hover{text-decoration-color:currentColor}.standing-last{display:flex;min-width:0;margin:.3rem 0 0;white-space:nowrap;color:var(--muted);font-size:.95rem}.standing-last .label{margin-right:.3em;color:var(--ink);font-weight:600}.standing-last .title{min-width:0;overflow:hidden;text-overflow:ellipsis}.standing-more{margin-top:.75rem;padding-top:.65rem;border-top:1px solid var(--line)}.outcome-standing .lead{margin:0 0 .2rem;font-size:.92rem;overflow-wrap:anywhere}.standing-facts{margin:.2rem 0 0;padding-left:1.1rem}.standing-facts li{margin:.3rem 0;font-size:.92rem;overflow-wrap:anywhere}.standing-facts .muted{font-size:inherit}.outcome-standing .also{margin-top:.5rem;font-size:.86rem;color:var(--muted)}.outcome-standing .source{margin:.6rem 0 0;font-size:.8rem}.outcome-standing .retry{margin-top:.6rem;font-size:.85rem}
-.light-tip .standing-last{margin:0;font-size:.82rem}
 /* Other outcomes' questions on an outcome's page: one quiet line, each link kept whole. */
 .also-waiting{margin:0 0 1rem;font-size:.88rem;color:var(--muted);overflow-wrap:anywhere}.also-waiting a{color:var(--accent);white-space:nowrap}
 /* No header bar: the logo block tops the rail, or the main column on a page with no rail; the page's notices sit under it. */
@@ -446,7 +444,9 @@ main>#outcomes-home{margin-bottom:.4rem}
 .text-action{min-height:2.5rem;padding:0;border:0;border-radius:.25rem;background:none;color:var(--muted);font-size:.85rem;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:.2em}
 .text-action:hover{background:none;color:var(--ink);text-decoration-color:currentColor}
 /* One line gets something in (quick-create.mjs): a box about a sentence wide, then a quiet status, or the refusal in plain words. */
-.one-line{display:grid;gap:.3rem;margin:0 0 .75rem;min-width:0}
+.one-line,.ol-folder-rename{display:grid;gap:.3rem;min-width:0}
+.one-line{margin:0 0 .75rem}
+.ol-folder-rename input,
 .one-line input{width:100%;max-width:32rem;min-width:0;min-height:2.75rem;border:1px solid var(--line);border-radius:.5rem;background:var(--panel);color:var(--ink);padding:.45rem .7rem}
 .one-line input[id^="new-notebook-"]::placeholder{color:var(--muted);opacity:1}
 .one-line-state{margin:0;font-size:.85rem;color:var(--alert);overflow-wrap:anywhere}.one-line-state.quiet{color:var(--muted)}.one-line-state a{margin-left:.15rem}
@@ -513,7 +513,7 @@ textarea.whispering,textarea.whispering:focus{border:1px dashed var(--whisper-li
 .destination-chips{display:flex;flex-wrap:wrap;gap:.35rem}.destination-title{color:var(--ink)}
 .destination-chips .choice-chip,.audience .choice-chip{min-height:2.25rem;padding:.2rem .75rem;font-size:.85rem}
 /* Answered by: the team's names in the row, then a field a name wide that adds on Return. */
-.audience .answerer-chips{display:contents}.audience.answered-by input{flex:0 1 12rem;width:12rem;max-width:100%}.audience.answered-by>button:not(.someone){display:none}
+.audience .answerer-chips{display:contents}.audience.answered-by input{flex:0 1 12rem;width:12rem;max-width:100%}.audience.answered-by>button:not(.someone,.recipient-everyone){display:none}
 .feed-filter{display:flex;justify-content:flex-end;margin:0 0 .6rem}
 /* One row above the feed: "N messages marked unread · Read it" at its left when it shows, the view filters side by side at its right; it wraps only when the row cannot hold them, and takes no room when none shows. */
 .feed-filters{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.4rem .5rem;margin:0 0 .6rem}
@@ -534,6 +534,10 @@ html:has(#messages:hover){overscroll-behavior-x:none}
 .waiting-silence{display:inline-flex;align-items:center;justify-content:center;min-width:2.75rem;min-height:2.75rem;padding:0;border:0;background:transparent;color:inherit}
 .waiting-silence:has(>.item-waiting.is-silent){display:none}
 .message-card .item-link{text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.message-card .item-tags{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .9rem;margin-top:.55rem;color:var(--muted);font-size:.76rem}
+.message-card .item-tag-group{display:inline-flex;align-items:center;gap:.35rem;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.message-card .item-tag{flex-shrink:0;padding:0 .45rem;border:1px solid currentColor;border-radius:1rem;font-size:.7rem;font-weight:650;line-height:1.3rem;white-space:nowrap}
+.message-card[data-folded=true]>.item-tags,.message-card[data-earlier=true]>.item-tags,.message-card>.item-tags:empty{display:none}
 .message-card .asks-you{margin:0 .35rem 0 .4rem}
 .destination-note{font-size:.78rem;margin:-.2rem 0 0}
 /* The Reader's one-line notices, "Your writing for This topic is kept there." among them, are as wide as their words. */
@@ -819,7 +823,7 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* Marked unread, agent talk reads at full strength at once, so its Unread pill is never faint, even while the mark arrives. */
 .message-fold[data-talk=agents]:has(.unread-mark)>:is(.fold-line,.message-card),.message-card[data-talk=agents]:has(.unread-mark){opacity:1;transition:none}
 .replied-mark{position:relative;display:inline-flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;margin:-.4rem 0 -.4rem .2rem;vertical-align:middle;border-radius:.5rem;color:var(--muted);font-weight:400;cursor:pointer}
-@media(hover:hover){.replied-mark:hover{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}.replied-mark:hover .replied-words{width:max-content;height:auto;padding:.15rem .5rem;opacity:1}}
+@media(hover:hover){.replied-mark:hover{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}}
 .replied-mark[data-shown]{color:var(--ink);background:color-mix(in srgb,currentColor 12%,transparent)}
 .replied-icon{display:inline-flex}
 /* Hidden reply words still name the card for assistive reading, but their
@@ -842,7 +846,11 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 .md-heading{font-weight:700;line-height:1.3}.md-h1{font-size:1.2em}.md-h2{font-size:1.1em}.md-h3,.md-h4{font-size:1em}
 .md-rule{height:1px;background:var(--line);margin:.5rem 0}
 .md-pre{white-space:pre;overflow-x:auto;max-width:100%;width:fit-content;padding:.45rem .7rem;border-radius:.4rem;background:color-mix(in srgb,var(--ink) 6%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.84em;overflow-wrap:normal}
-.md-code{padding:0 .25em;border-radius:.25rem;background:color-mix(in srgb,var(--ink) 8%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em}
+.md-code{position:relative;padding:.08em .4em;border-radius:.3rem;background:color-mix(in srgb,var(--ink) 14%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em}
+.inline-code-click{cursor:pointer}
+.inline-code-editable.feed-fence-anchor{padding-inline-end:1.65rem}
+.md-code[data-copied]{outline:1px solid var(--code-copied-edge,#51b893)}
+.inline-code-badge{position:fixed;z-index:1000;transform:translateY(-100%);width:max-content;padding:.15rem .4rem;border-radius:.25rem;background:var(--code-copied-edge,#51b893);color:#071d17;font:600 .72rem/1.2 ui-sans-serif,system-ui,sans-serif;pointer-events:none;user-select:none}
 .md-quote{padding-left:.9rem;color:var(--muted);font-style:italic}
 .md-quote>.md-block+.md-block{margin-top:.35rem}
 /* A table drawn in box lines keeps its lines touching, as a terminal draws them. */
@@ -1104,7 +1112,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .release-day-list-heading{margin:.5rem 0 0;font-size:.8rem}
 .release-day-row {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,max-content);align-items:baseline;gap:.3rem .55rem;padding:.2rem 0;font-size:.8rem}
 .release-day-number {font:700 .8rem var(--mono,monospace)}
-.release-day-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.release-day-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .release-day-wait {
   border:1px solid var(--day-warning);border-radius:4px;padding:.1rem .35rem;color:var(--day-warning);
   font-size:.72rem;max-inline-size:clamp(5rem,36vw,12rem);overflow-wrap:anywhere;
@@ -1251,9 +1259,6 @@ body:has(.rail.open){overflow:hidden}
 /* Writing that goes elsewhere (In: Conversation) says so on a line of its own under the chip, while writing. */
 .composer>.compose-head{flex-wrap:wrap;row-gap:.2rem}
 .compose-head>.destination-note{flex:1 0 100%;margin:0;padding-left:.2rem}
-.compose-head>.visitor-addresses{flex:1 0 100%;min-width:0;overflow-wrap:anywhere}
-.visitor-addresses .chip{flex-wrap:wrap;max-width:100%;white-space:normal}
-@media (any-pointer:coarse){.visitor-addresses button{min-height:44px}}
 .composer>.reply-target{grid-area:title;margin:0 0 .3rem;min-width:0}
 .card-reply-composer>.reply-target{padding-right:2rem}
 .reply-target{color:var(--muted);font-size:.8rem;line-height:1.35;overflow-wrap:anywhere}
@@ -1266,6 +1271,9 @@ dialog.reply-target-confirm{box-sizing:border-box;width:min(26rem,calc(100vw - 2
 .reply-target-confirm button{min-height:2.75rem}
 /* Who the message goes to (docs/reader.md, "Naming who a message is to"): a quiet line of its own under the chip, while writing, following a leading @name as it is typed. */
 .compose-head>.to-note{flex:1 0 100%;margin:0;padding-left:.2rem;font-size:.75rem;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.compose-head>.to-note[data-dossier-wake]{flex:0 1 auto;min-width:0;max-width:30ch;padding-left:0}
+.mention-broadcast-note{margin-inline-start:.65em;color:var(--muted);font-size:.85em}
+@media(max-width:760px){.compose-head>.to-note[data-dossier-wake]{display:none}.compose-head>.who-chip[data-dossier-wake]{min-width:0;max-width:min(24ch,calc(100% - 8rem))}}
 /* The To line costs the message no more than its words (item 363): set at its own small line height close under the chip, it adds no gap of its own, and the head keeps its gap to the field, which the field's focus ring needs; on a phone the composer's padding gives a little more. So with a long reply a phone with the keyboard up still shows 7 lines of the message and a stacked laptop Reader 17 (docs/reader.md, "Naming who a message is to"). */
 .composer[data-compose=writing]>.compose-head:has(>.to-note:not([hidden])){row-gap:0}
 .composer>.image-strip{grid-area:strip;margin-bottom:.45rem}
@@ -1364,6 +1372,10 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 .plus-path-hint kbd{font-family:monospace}
 @media (pointer:coarse){.plus-path-hint{display:none}.plus-panel .tile{min-width:44px;min-height:44px}}
 .attachment-file-page{margin:12vh auto 2rem;max-width:36rem;padding:1.5rem;color:var(--ink);overflow-wrap:anywhere}
+.attachment-file-page[data-picture]{max-width:min(100%,72rem);margin-block:0;padding:1rem}
+.attachment-file-picture{display:block;max-width:100%;height:auto;margin:0 auto 1rem;border-radius:.4rem}
+.attachment-file-page[data-picture] h1{font-size:1rem;margin:0}
+@media(max-width:760px),(pointer:coarse){.attachment-file-page a{display:inline-flex;align-items:center;min-height:44px}}
 .attachment-file-page p{color:var(--muted)}
 :root{--sent-file-bg:#101010;--sent-file-line:#242525;--sent-file-ink:#e5e5e5}
 :root[data-look=paper]{--sent-file-bg:#1b1f20;--sent-file-line:#2e3333;--sent-file-ink:#e0e8e5}
@@ -1751,6 +1763,17 @@ textarea.message-edit-field:focus-visible{outline:none}
   --soft:color-mix(in srgb,currentColor 14%,transparent);
   --line:color-mix(in srgb,currentColor 30%,transparent)
 }
+.message-edit-asks{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .6rem;margin-block-start:.45rem;
+  min-inline-size:0;overflow-wrap:anywhere;color:var(--muted);
+  font:.75rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace
+}
+.message-edit-asks strong{color:var(--ink);font-weight:650}
+.message-edit-asks button{
+  min-block-size:44px;border:0;background:none;padding:0;font:inherit;color:inherit;
+  text-decoration:underline;text-underline-offset:.2em
+}
+.message-edit-to{display:block;font-size:.78rem;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .message-edit-bar{
   display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.4rem;min-width:0;
   font:.75rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace
@@ -1784,35 +1807,42 @@ textarea.message-edit-field:focus-visible{outline:none}
 .carry-reply{--carry:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 13.25l.6-2.85 7.4-7.4a1.5 1.5 0 0 1 2.1 2.1l-7.4 7.4z'/%3E%3Cpath d='M9.75 4l2.25 2.25'/%3E%3C/svg%3E")}
 @media(forced-colors:active){.carry{background-color:CanvasText}}
 
-/* Fenced text in reading views. The action lane is outside the horizontal
-   scroller; hover/focus changes visibility, never the payload's geometry. */
-.md-fence{position:relative;max-width:100%;width:fit-content;min-width:min(3.25rem,100%);padding-top:2rem;border-radius:.4rem}
+/* The Copy column sits beside the source scroller on both short and tall fences. */
+.md-fence{--fence-action-size:2.1rem;position:relative;display:grid;grid-template-columns:minmax(0,max-content) var(--fence-action-size);max-width:100%;width:fit-content;min-height:var(--fence-action-size);border-radius:.4rem}
 .md-fence:not(.hover-quote){background:color-mix(in srgb,var(--ink) 6%,transparent)}
 .hover-quote .md-fence{background:none}
-.md-fence>.md-pre{width:100%;margin:0;background:none;border-radius:0 0 .4rem .4rem}
+.md-fence>.md-pre{grid-column:1;grid-row:1;align-self:start;box-sizing:border-box;width:100%;margin:0;padding-inline-end:.3rem;background:none;border-radius:.4rem}
 .reading-pane article .md-fence>.md-pre{margin:0}
-.fence-copy,.fence-copy-unavailable{position:absolute;right:.25rem;top:0;font:500 .75rem/1.3 ui-sans-serif,system-ui,sans-serif;white-space:normal;text-align:center;user-select:none;-webkit-user-select:none;color:var(--ink)}
-.fence-copy{display:grid;place-items:center;width:2rem;min-width:2rem;min-height:2rem;border:0;border-radius:.25rem;padding:.25rem;color:var(--tip-ink);background:var(--tip-bg);opacity:0;pointer-events:none}
-.fence-copy:hover{color:var(--tip-ink);background:var(--tip-bg)}
-.fence-copy svg{width:1.1rem;height:1.1rem;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.fence-copy-unavailable{max-width:9rem;padding:.2rem .4rem;color:var(--muted)}
+.md-fence:has(>.fence-copy-unavailable){grid-template-columns:minmax(0,max-content);min-height:0}
+.md-fence:has(>.fence-copy-unavailable)>.md-pre{grid-row:2;padding-inline-end:.7rem}
+:is(.fence-copy,.inline-code-copy){box-sizing:border-box;display:grid;place-items:center;border:0;border-radius:.25rem;padding:0;color:var(--ink);background:transparent;user-select:none;-webkit-user-select:none}
+.fence-copy{position:absolute;inset-inline-end:0;top:0;width:2.1rem;height:2.1rem;opacity:.5;pointer-events:auto}
+.inline-code-copy{position:absolute;inset-inline-end:.12rem;top:50%;transform:translateY(-50%);width:1.35rem;height:1.2rem;opacity:0;pointer-events:none}
+.inline-code-editable>.inline-code-copy{position:static;display:inline-grid;transform:none;margin-inline-start:.18rem;height:1.1rem;vertical-align:middle}
+.linked-code-controls{position:relative;display:inline-block;width:0;height:0}
+.linked-code-controls>.inline-code-copy{inset-inline-end:auto;transform:none;z-index:2}
+:is(.fence-copy,.inline-code-copy) svg{width:1rem;height:1rem;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.inline-code-copy svg{box-sizing:content-box;width:.85rem;height:.85rem;padding:.15rem .2rem;border-radius:.22rem;background:var(--tip-bg);color:var(--tip-ink)}
+.fence-copy-unavailable{grid-column:1;grid-row:1;padding:.25rem .7rem 0;color:var(--muted);font:500 .75rem/1.3 ui-sans-serif,system-ui,sans-serif;user-select:none;-webkit-user-select:none}
 .fence-copy-unavailable::before{content:'Open message to copy'}
-.md-fence:hover>.fence-copy,.md-fence:focus-within>.fence-copy,.fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto}
-.fence-copy:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-@media(hover:none),(pointer:coarse){.md-fence{padding-top:2.75rem}.fence-copy{opacity:1;pointer-events:auto;min-width:2.75rem;min-height:2.75rem}.fence-copy-unavailable{padding-top:.6rem}}
+.md-fence:is(:hover,:focus-within)>.fence-copy,.fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
+.inline-code-editable:hover>.inline-code-copy,.inline-code-copy:focus-visible{opacity:1;pointer-events:auto}
+.inline-code-copy[data-linked-code][data-hover]{opacity:1;pointer-events:auto}
+:is(.fence-copy,.inline-code-copy):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+@media(hover:none),(pointer:coarse){.md-fence{--fence-action-size:44px}.fence-copy{width:44px;height:44px;opacity:1}.inline-code-editable>.inline-code-copy{opacity:1;pointer-events:auto}.inline-code-copy[data-linked-code]{display:none}}
 
 :is(.fence-copy-announcement,.deck-copy-status):not(.sr-only){position:fixed;z-index:1000;inset-inline:1rem;bottom:max(1rem,env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;padding:.45rem .75rem;border-radius:.4rem;background:var(--tip-bg);color:var(--tip-ink);font:500 .875rem/1.4 ui-sans-serif,system-ui,sans-serif;overflow-wrap:anywhere;pointer-events:none;user-select:none;-webkit-user-select:none}
 
 .reading-pane>.fence-copy-announcement:not(.sr-only){position:static;display:block;flex:none;max-width:100%;align-self:center;margin:.25rem 0}
-.md-fence:has(>.fence-copy-announcement){display:flex;flex-direction:column}
-.md-fence>.fence-copy-announcement:not(.sr-only){position:static;order:-1;display:block;margin:.25rem;max-width:calc(100% - .5rem);align-self:start;scroll-margin-block:.5rem}
+.md-fence>.fence-copy-announcement:not(.sr-only){grid-column:1/-1;grid-row:2;position:static;display:block;margin:.25rem;max-width:calc(100% - .5rem);align-self:start;scroll-margin-block:.5rem}
 .md-fence>.fence-copy-announcement[data-feedback]::before{content:attr(data-feedback)}
 
 .feed-fence-controls{position:relative;z-index:2;height:0;pointer-events:none}
-.feed-fence-copy{position:fixed;top:anchor(top);left:anchor(right);right:auto;margin-right:.25rem;transform:translateX(calc(-100% - .25rem));z-index:2}
+.feed-fence-copy{position:fixed;inset-inline-end:auto;transform:none;z-index:2}
 .feed-fence-copy[hidden]{display:none}
-.feed-fence-copy:is([data-hover],:hover,:focus-visible),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto}
-@media(hover:none),(pointer:coarse){.feed-fence-copy{opacity:1;pointer-events:auto}}
+.feed-fence-copy.fence-copy:is([data-hover],:hover,:focus-visible),.feed-fence-copy[data-label="Copy failed"]{opacity:1;pointer-events:auto;color:var(--tip-ink);background:var(--tip-bg)}
+.feed-fence-copy.inline-code-copy:is([data-editable][data-hover],:focus-visible){opacity:1;pointer-events:auto}
+@media(hover:none),(pointer:coarse){.feed-fence-copy.inline-code-copy[data-editable]{opacity:1;pointer-events:auto}}
 
 .feed-fence-anchor:has(>.fence-copy-announcement){min-width:min(17rem,100%)}
 
@@ -1827,6 +1857,26 @@ textarea.message-edit-field:focus-visible{outline:none}
 .card-image>img.image-thumb[hidden]{display:none}
 .card-image-name{display:none}
 .card-image:not([data-coming]):not(:has(>img))>.card-image-name{display:block;padding:.3rem;font-size:.66rem;line-height:1.25;color:var(--muted);overflow-wrap:anywhere;overflow:hidden}
+
+/* Human message pictures keep their own aspect ratios. Compact strips
+   keep their squares. */
+.card-images[data-whole-pictures]{--picture-minimum:160px;--picture-upright:260px;gap:.6rem;margin-top:.7rem;align-items:flex-start;width:100%}
+.card-images[data-whole-pictures]>.card-image{width:var(--picture-width,4.2rem);height:auto;min-height:var(--picture-height,4.2rem);max-width:100%;border:0;border-radius:.6rem;background:none;outline:1px solid var(--line);outline-offset:-1px}
+.card-images[data-whole-pictures]>.card-image>img.image-thumb{width:100%;height:var(--picture-height,4.2rem);object-fit:contain;border-radius:.6rem}
+.card-images[data-whole-pictures]>.card-image[data-picture-folded]{min-height:var(--picture-fold)}
+.card-images[data-whole-pictures]>.card-image[data-picture-folded]>img.image-thumb{height:var(--picture-fold);object-fit:cover;object-position:top}
+.card-images[data-whole-pictures]>.card-image:not([data-picture-loaded])>img{visibility:hidden}
+.card-picture-toggle{display:block;margin:.35rem 0 0;min-height:2.75rem;max-width:100%;border:0;background:transparent;color:var(--ink);font-size:.8rem}
+.card-image:not([data-picture-loaded])>.card-picture-toggle{display:none}
+.message-card:has(>.card-images[data-whole-pictures]>.card-image[data-picture-loaded])>.message-author .carry-image{display:none}
+@media (max-width:760px){.card-images[data-whole-pictures]{--picture-minimum:100px}}
+
+.image-page-view{max-width:100%;overflow:auto;touch-action:pan-x pan-y pinch-zoom}
+.image-page-view>img{display:block;max-width:100%;height:auto}
+.image-page-view[data-actual-size]{max-height:80dvh}
+.image-page-view[data-actual-size]>img{max-width:none}
+.image-page-zoom{display:none}
+@media (max-width:760px),(pointer:coarse){.image-page-zoom:not([hidden]){display:inline-block;margin-inline-start:.65rem;min-height:2.75rem}}
 
 /* "Theseus updated" (a move that found a new build while writing was not yet safe, in-place-navigation.mjs): one line, with Reload in it, a finger's size on a phone. */
 .updated-reload{margin-left:.35rem;padding:.15rem .6rem}
@@ -1894,9 +1944,11 @@ textarea.message-edit-field:focus-visible{outline:none}
 .attachment-control>img.image-thumb[hidden]{display:block!important}
 .reader-pictures{display:grid;gap:.9rem;margin-top:.75rem;user-select:none}
 .reader-picture{display:grid;gap:.35rem;min-width:0}
-.reader-picture>img.image-thumb{display:block;justify-self:center;width:100%;height:auto;max-width:min(100%,calc((80vh - 2px) * var(--inline-image-ratio,1000) + 2px));max-height:80vh;object-fit:contain;object-position:center;border:1px solid var(--line);border-radius:.45rem}
+.reader-picture>img.image-thumb{display:block;justify-self:center;width:100%;height:auto;max-width:min(100%,calc(var(--inline-image-width,100%) + 2px),calc((80vh - 2px) * var(--inline-image-ratio,1000) + 2px));max-height:80vh;object-fit:contain;object-position:center;border:1px solid var(--line);border-radius:.45rem}
 .reader-picture>img.image-thumb:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .reader-picture>img[hidden],.reader-picture:not(:has(>img:not([hidden])))>.reader-picture-open,.reader-picture:has(>img)>.reader-picture-retry{display:none}
+.reader-picture>img[data-inline-picture-size]{box-sizing:content-box;width:calc(100% - 2px);max-width:min(var(--inline-image-width),calc((80vh - 2px) * var(--inline-image-ratio)));max-height:calc(80vh - 2px);aspect-ratio:var(--inline-image-ratio)}
+.reader-picture>img[data-inline-picture-size][hidden]{display:block!important;visibility:hidden}
 .reader-picture>button{justify-self:end;max-width:100%;min-height:2rem;padding:.2rem .45rem;border:0;border-radius:.4rem;background:none;color:var(--muted);font-size:.82rem;white-space:normal;overflow-wrap:anywhere}
 .reader-picture>button:hover{background:var(--soft);color:var(--ink)}
 .reader-picture>button.reader-picture-open:hover{background:var(--row-hover);box-shadow:0 0 0 1px var(--muted)}
@@ -1921,7 +1973,10 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-card[data-card-reply]{max-height:none!important;overflow:visible;cursor:default}
 #messages .message-card[data-card-reply]{display:block;height:auto;min-height:0}
 #messages .message-card[data-card-reply]>#reader{display:block!important}
-.message-card[data-card-reply]:not(.show-full,[data-dossier-end])>.message-preview{display:block;max-height:var(--reply-message-height);overflow-y:auto;overscroll-behavior:auto}
+/* Keep the same source layout throughout an open reply, even when a new
+   arrival makes this card stop being the dossier's newest. */
+.message-card[data-card-reply]:not(.show-full)>.message-preview{display:block;max-height:var(--reply-message-height);overflow-y:auto;overscroll-behavior:auto}
+.message-card[data-card-reply][data-dossier-end]>.message-preview{max-height:none}
 #reader[data-card-reply]{position:relative;inset:auto;width:100%;max-width:none;height:auto;max-height:none;margin:.65rem 0 0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible;animation:none;cursor:default}
 #reader[data-card-reply] .reader-main{display:grid;height:auto;grid-template-areas:"header" "reading" "writing";grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
 #reader[data-card-reply] .reader-header{display:flex;flex-wrap:nowrap;min-height:0;padding:0 0 .25rem;border:0}
@@ -2024,6 +2079,32 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 .dossier-move-choices button { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .dossier-move button:focus-visible { outline: 2px solid var(--focus); }
 .dossier-move-status { color: var(--muted); max-width: 40rem; }
+.dossier-lift { width: min(28rem, calc(100vw - 24px)); height: fit-content; max-height: calc(var(--vv-height, 100dvh) - 24px); margin: auto; padding: 1.25rem; border-radius: .9rem; background: var(--panel); }
+.dossier-lift h2 { margin-block-end: .35rem; font-size: 1.2rem; }
+.dossier-lift-title { display: grid; gap: .35rem; margin-block-start: 1rem; color: var(--muted); font-size: .85rem; }
+.dossier-lift-title input { min-height: 44px; width: 100%; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--paper); color: var(--ink); font: inherit; font-size: 1rem; }
+.dossier-lift-summary, .dossier-lift-reason { font-size: .85rem; color: var(--muted); }
+.dossier-lift-followers { min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; }
+.dossier-lift-followers legend { width: 100%; padding: 0; font-size: .85rem; color: var(--muted); }
+.dossier-lift-count { float: inline-end; }
+.dossier-lift-followers > p { margin-block-start: .65rem; }
+.dossier-lift-followers-list { margin-top: .35rem; }
+.dossier-lift-follower { min-height: 44px; display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; align-items: center; gap: .45rem; padding: .25rem .4rem; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
+.dossier-lift-follower input { width: 1rem; height: 1rem; margin: 0; accent-color: #3d7a62; }
+.dossier-lift-follower span:first-of-type { grid-column: 2; }
+.dossier-lift-follower input + span, .dossier-lift-follower > span:first-child { font-weight: 600; }
+.dossier-lift-reason { text-align: end; max-width: min(12rem, 37vw); }
+.dossier-lift-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-block-start: 1rem; }
+.dossier-lift-actions button { min-width: 44px; padding-inline: .9rem; border: 1px solid var(--line); border-radius: .4rem; text-align: center; }
+.dossier-lift-actions button[type=submit]:enabled { border-color: var(--focus); font-weight: 650; }
+.dossier-lift .dossier-move-status button { padding-inline: .7rem; border: 1px solid var(--line); border-radius: .4rem; }
+.dossier-lift-actions button:disabled { color: var(--muted); }
+.dossier-lift-actions kbd { margin-inline-start: .4rem; color: var(--muted); font-size: .8em; }
+@media(max-width: 760px) {
+  .dossier-lift { padding: 1rem; }
+  .dossier-lift-actions kbd { display: none; }
+}
+
 /* Item 790: readable handoff, bounded by the device in both themes. */
 .onboarding-sheet { height: auto; overflow: auto; width: min(44rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); box-sizing: border-box; padding: 1rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: .7rem; }
 .onboarding-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
@@ -2032,7 +2113,6 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 #onboarding-text { display: block; width: 100%; height: min(52dvh, 32rem); box-sizing: border-box; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); color: var(--ink); border: 1px solid var(--line); padding: .75rem; font: inherit; }
 #onboarding-text[hidden] { display: none; }
 #onboarding-state { overflow-wrap: anywhere; }
-.onboarding-toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 3rem); padding: .6rem 1rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); color: var(--ink); z-index: 100; }
 
 #outcome-menu { min-width: 44px; min-height: 44px; flex: none; }
 
@@ -2175,30 +2255,73 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .card-document button:not(.sent-file-tile):hover{background:var(--file-chip-hover)}
 .card-document-notice{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
 
-/*1135 one release notice, outside the writing surfaces; never takes focus. */
-.release-toast { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:flex; align-items:center; gap:.7rem; max-width:min(28rem,calc(100vw - 2rem)); padding:.35rem .7rem; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:.5rem; box-shadow:0 .25rem 1rem color-mix(in srgb,var(--ink) 12%,transparent); }
-.release-toast a { display:flex; align-items:center; min-height:2.75rem; overflow-wrap:anywhere; }
-.release-toast button { flex:none; min-width:2.75rem; min-height:2.75rem; padding:0 .5rem; }
-.card-reply-undo-tray { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:grid; justify-items:end; gap:.4rem; }
-.card-reply-undo-tray > .release-toast { position:static; }
+/* Toasts share a stack and the connection notice's panel. */
+.toast-tray {
+  position:fixed; inset:auto var(--toast-right,1rem) var(--toast-bottom,calc(1rem + env(safe-area-inset-bottom))) auto;
+  z-index:95; display:grid; grid-template-columns:minmax(0,1fr); justify-items:end; gap:.4rem;
+  width:max-content; max-width:min(20.125rem,var(--toast-width,calc(100vw - 2rem))); margin:0;
+  padding:0; border:0; background:transparent; color:var(--ink); pointer-events:none;
+}
+.toast-tray[data-scroll] { max-height:var(--toast-max-height); overflow-y:auto; pointer-events:auto; }
+.toast-tray[popover]:not(:popover-open){display:none}
+.toast-tray::backdrop{pointer-events:none}
+.toast-tray > .release-toast {
+  display:flex; align-items:center; gap:.65rem; box-sizing:border-box; position:relative;
+  min-height:2.75rem; min-width:0; max-width:100%; margin:0; padding:.45rem .85rem;
+  border:1px solid var(--line); border-radius:.6rem; background:var(--panel); color:var(--ink);
+  font-size:.875rem; line-height:1.35; box-shadow:0 .25rem 1rem color-mix(in srgb,#000 28%,transparent);
+  pointer-events:auto;
+}
+.toast-tray > .release-toast::before { content:''; flex:none; width:9px; height:9px; border-radius:50%; background:var(--accent); }
+.toast-tray > .release-toast[data-tone=note]::before { background:var(--muted); }
+.toast-tray > .release-toast[data-tone=trouble]::before { background:#e6b655; }
+.toast-tray > .release-toast > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.toast-tray > .release-toast > .dossier-notice-with-title { white-space:pre; }
+.toast-tray > .release-toast[data-tone=trouble] > span,
+.toast-tray > .connection-toast > span { display:block; white-space:normal; overflow-wrap:anywhere; }
+.toast-tray button {
+  flex:none; min-height:1.9rem; min-width:0; padding:.15rem .65rem; border:1px solid var(--line); border-radius:.45rem;
+  background:transparent; color:inherit; font-weight:600; font-size:inherit; white-space:nowrap;
+}
+.toast-tray kbd { font:inherit; color:var(--muted); font-weight:500; }
+.toast-tray a { color:var(--muted); text-decoration:underline; text-underline-offset:3px; }
+.toast-tray .wiki-filing-done-notice {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; row-gap:.35rem;
+}
+.toast-tray .wiki-filing-done-notice .dossier-notice-line { grid-column:2 / -1; }
+.toast-tray .wiki-filing-done-notice button:first-of-type { grid-column:2; justify-self:end; }
+.toast-tray .connection-toast { flex-wrap:wrap; }
+.connection-copy { flex:1 1 8rem; }
+.connection-toast[data-connecting]::after {
+  content:''; border-radius:50%; position:absolute; left:calc(.85rem - 4px); top:calc(50% - 8.5px); width:17px; height:17px;
+  background:color-mix(in srgb,var(--accent) 24%,transparent); animation:connection-pulse 1.6s ease-in-out infinite; pointer-events:none;
+}
+@keyframes connection-pulse { 50% { transform:scale(1.16); opacity:.55; } }
+.toast-tray > .connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
+.connection-toast small { color:var(--muted); font-size:inherit; }
+.connection-toast button:last-child[aria-label="Dismiss update notice"] { border-color:transparent; }
+.connection-phone-copy { display:none; }
 @media (max-width:760px) {
-  .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
-}
-@media (min-width:761px) {
-  .for-you-window:not([hidden])[data-folded="true"] { anchor-name:--for-you-folded; }
-  body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
-  @supports (bottom:anchor(--for-you-folded top)) and (position-try-fallbacks:--reply-undo-below-for-you) {
-    body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray {
-      bottom:max(calc(4rem + env(safe-area-inset-bottom)), calc(anchor(--for-you-folded top) + .5rem));
-      position-try-fallbacks:--reply-undo-below-for-you;
-    }
-    @position-try --reply-undo-below-for-you {
-      top:calc(anchor(--for-you-folded bottom) + .5rem);
-      bottom:auto;
-    }
+  .toast-tray { justify-items:stretch; }
+  .toast-tray:not([data-local]) {
+    left:1rem; right:1rem; bottom:max(calc(4rem + env(safe-area-inset-bottom)), var(--toast-bottom, 0px)); width:auto; max-width:none;
   }
+  .toast-tray > .release-toast { font-size:.9375rem; }
+  .toast-tray button { min-height:2.75rem; min-width:2.75rem; margin-left:auto; }
+  .toast-tray a { display:inline-flex; align-items:center; min-height:2.75rem; }
+  .toast-tray kbd { display:none; }
+  .connection-desktop-copy { display:none; }
+  .connection-phone-copy { display:inline; }
 }
-.topic-participation-undo [role=status]{min-inline-size:0;overflow-wrap:anywhere}
+@media (prefers-reduced-motion:reduce) {
+  .connection-toast[data-connecting]::after { animation:none; }
+  .toast-tray > .connection-toast-fade { transition:none; }
+}
+html[data-reconnecting] :is([data-unreached], #topic-reconnecting) { display:none; }
+#updates-status[data-lagging] { background: var(--panel); color: var(--muted); border-color: var(--line); }
+#updates-status[data-lagging] .page-notice-close { display: none; }
+html:has(.toast-tray:popover-open .connection-toast) #updates-status[data-lagging] { display: none; }
+html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) { cursor:progress; }
 
 /* Notebook card actions occupy their own column. */
 .deck-card:has(>.notebook-card-actions){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.5rem}
@@ -2304,3 +2427,183 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .message-reactions>.reaction-count[data-thumb-few]{max-width:100%}
 .message-reactions>.reaction-count[data-thumb-few]>.reaction-who{display:block;overflow:hidden;text-overflow:ellipsis}
 .message-reactions>.reaction-count[data-thumb-few]>.reaction-number{display:none}
+
+.message-data-subjects { display: flex; flex-wrap: wrap; gap: .25rem; margin-block: .2rem .4rem; }
+.message-data-subject {
+  min-block-size: 24px;
+  padding: .12rem .4rem;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: .78rem;
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  .message-data-subject { min-block-size: 44px; }
+}
+
+:root {
+  /* Each place's own light or dark decides: Black is dark on a Light Mac too. */
+  --outside-ink: light-dark(#624009, #ffd086);
+  --outside-background: light-dark(#fff1d9, #241909);
+  --outside-border: light-dark(#956826, #bb8740);
+  --outside-panel: light-dark(#fffbf2, #171612);
+  --outside-panel-ink: light-dark(#2a2115, #f8f3e9);
+  --outside-panel-muted: light-dark(#5c5141, #c7c0b4);
+  --outside-cut-ink: light-dark(#791c15, #ffd3cb);
+  --outside-cut-background: light-dark(#ffe5e1, #3e1916);
+  --outside-cut-border: light-dark(#a64137, #e18779);
+}
+.outside-provenance {
+  display: inline-flex;
+  align-items: center;
+  gap: .3em;
+  margin-inline-start: .35em;
+  font-size: .85em;
+  color: inherit;
+}
+.outside-tag {
+  padding: .06em .32em;
+  border: 1px solid var(--outside-border);
+  border-radius: .25em;
+  background: var(--outside-background);
+  color: var(--outside-ink);
+  font-size: .9em;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+.outside-owner { font-weight: 550; }
+/* Where room is short the name gives way and the mark stays whole. The card and the message say whose agent it is. */
+:is(.stack-who, .floating-window-byline, .cover-wait-byline) .outside-owner { display: none; }
+.stack-who:has(> .outside-provenance) { display: inline-flex; align-items: center; }
+.stack-who > .stack-who-name { min-inline-size: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-who > .outside-provenance { flex: none; }
+.outside-topic-warning:not([hidden]) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem 1rem;
+  margin-block: .65rem 1rem;
+  padding: .5rem .75rem;
+  color: var(--outside-ink);
+  background: var(--outside-background);
+  border: 1px solid var(--outside-border);
+  border-radius: .6rem;
+}
+.outside-manage {
+  border: 0;
+  padding: .35em;
+  color: inherit;
+  background: transparent;
+  text-decoration: underline dotted;
+  text-underline-offset: .22em;
+}
+.outside-writing-hint {
+  display: block;
+  width: fit-content;
+  padding: .12em .42em;
+  border-radius: .25em;
+  color: var(--outside-ink);
+  background: var(--outside-background);
+  font-size: .85em;
+}
+.outside-agent-card {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 1000;
+  inline-size: max-content;
+  max-inline-size: min(30rem, calc(100vw - 24px));
+  max-block-size: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+  color: var(--outside-panel-ink);
+  background: var(--outside-panel);
+  border: 1px solid var(--outside-border);
+  border-radius: .75rem;
+  box-shadow: 0 6px 28px #0005;
+}
+.outside-card-details { min-block-size: 0; overflow: auto; }
+.outside-agent-card h2 { margin: 0; font-size: 1.12rem; }
+.outside-card-owner { margin: .3rem 0 0; }
+.outside-card-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .35rem .8rem;
+  margin: .8rem 0;
+}
+.outside-card-fields dd { margin: 0; }
+.outside-agent-card p, .outside-card-fields dt { color: var(--outside-panel-muted); }
+.outside-cut-off {
+  flex-shrink: 0;
+  min-block-size: 44px;
+  padding: .5rem .8rem;
+  font-weight: 700;
+  border-radius: .45rem;
+  border: 1px solid var(--outside-cut-border);
+  background: var(--outside-cut-background);
+  color: var(--outside-cut-ink);
+}
+.outside-card-status { margin: .55rem 0 0; }
+.outside-card-status:empty { display: none; }
+.outside-agent-card [hidden] { display: none; }
+
+.outside-invite {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  inline-size: min(32rem, calc(100vw - 24px));
+  block-size: fit-content;
+  max-block-size: calc(var(--vv-height, 100dvh) - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--line);
+  border-radius: .75rem;
+  box-shadow: 0 12px 48px #0006;
+}
+.outside-invite[open] { display: grid; align-content: start; gap: .75rem; }
+.outside-invite.outside-invite-anchored { inset: auto; margin: 0; }
+@media (max-width: 600px) {
+  .outside-invite {
+    inset-block: var(--vv-top, 0px) calc(100dvh - var(--vv-top, 0px) - var(--vv-height, 100dvh));
+  }
+}
+.outside-invite::backdrop { background: transparent; backdrop-filter: none; }
+.outside-invite h2 { font-size: 1.18rem; }
+.outside-invite form, .outside-invite label { display: grid; gap: .5rem; }
+.outside-invite form { gap: .8rem; }
+.outside-invite label > span, .outside-invite h3 {
+  color: var(--ink);
+  font-size: .8rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.outside-invite input {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: .55rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--paper);
+  font-size: 1rem;
+}
+.outside-invite ul { padding: 0; margin: 0; list-style: none; }
+.outside-invite li { display: flex; gap: .7rem; margin-block-end: .25rem; overflow-wrap: anywhere; }
+.outside-invite-allowed, .outside-invite-denied { flex: none; inline-size: 1rem; text-align: center; font-weight: 750; }
+.outside-invite-allowed { color: var(--ink); }
+.outside-invite-denied, .outside-invite-error { color: var(--outside-cut-ink); }
+.outside-invite-actions { display: flex; gap: .45rem; flex-wrap: wrap; }
+.outside-invite button { min-block-size: 44px; font-weight: 700; }
+.outside-invite .outside-invite-primary { background: var(--ink); color: var(--panel); }
+.outside-invite-muted, .outside-invite small { color: var(--muted); }
+.outside-invite p:empty { display: none; }
+.outside-invite-key { user-select: all; overflow-wrap: anywhere; padding: .65rem; background: var(--paper); }

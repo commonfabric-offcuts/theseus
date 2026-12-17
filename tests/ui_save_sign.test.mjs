@@ -137,7 +137,7 @@ test('the time beside the saving sign is the newest save, in the words for its d
   const first = at(2026, 10, 5, 4, 40);
   assert.deepEqual(shownBeside(status), [], 'no time before this page has seen a save');
   paintSaveTime(status, first);
-  assert.deepEqual(shownBeside(status), [{ tag: 'time', className: 'save-time', text: '4:40 AM', ms: String(first), title: '4:40 AM Thu Nov 5' }]);
+  assert.deepEqual(shownBeside(status), [{ tag: 'time', className: 'save-time', text: '4:40 AM', ms: String(first), title: undefined }]);
   assert.equal(status.textContent, 'Saved to Theseus', 'the time sits beside the words, not in them');
   const shown = status.parentElement.children[1];
   paintSaveTime(status, first);

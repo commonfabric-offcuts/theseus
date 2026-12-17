@@ -284,8 +284,10 @@ the message.
 
 The pencil's New message sheet instead floats at the bottom, over a clear,
 unblurred page (items 673, 670, 671). Its field starts at one line and grows
-with the text up to twelve lines or 40% of the window, then scrolls. The
-open sheet keeps the tallest height it has reached across Dossier, Note,
+with the text, then scrolls. With a desktop pointer, the Message and
+Conversation fields grow up to 80% of the visible window, with room for
+Send and Close (item 1248). Note and phone fields keep the twelve-line or
+40% limit. The open sheet keeps the tallest height it has reached across Dossier, Note,
 Search and Conversation. The current field, results or thread uses the
 held room. The bottom stays anchored as the top moves up over 120 ms, or
 instantly under reduced motion. Closing resets the held height. The sheet
@@ -297,6 +299,20 @@ only its content height on a phone (item 672); touch targets remain 44px.
 The Reader's own who panel and the separate phone naming sheet keep their
 existing layout. A Notebook page sharing the dialog keeps its full-height
 reading surface and backdrop.
+
+In the pencil, `#` followed by letters searches topics and outcomes where
+you can start a dossier. Return picks the first or highlighted result. You
+can use the arrow keys, click or tap a result, or press Escape to dismiss the
+list. Image searches, message numbers and Markdown headings keep their
+usual meaning. The chosen words leave the text, and the destination appears
+beside Send. Drafts keep that destination, including when a destination is
+unavailable and the post is refused.
+
+The `search` view accepts `{query, post_destinations: true, current_topic_id?, limit?}`.
+It returns `destinations` with `{kind, topicId, workspaceId, outcome, topic}` and
+a `partial` flag. Matches put the current topic first and then order by
+activity. An outcome match names its Conversation. The pencil keeps the
+chosen reference in its topic draft as `pencil_destination`.
 
 Shorter still, as on a 320-point phone with the keyboard up and an image
 whose Send was refused (its notice, the image's choices to Attach as
@@ -385,31 +401,33 @@ topic's people and the field, in the who panel; the sheet never opens there
 
 ## Naming who a message is to
 
-Writing in either composer (the Reader's reply and the topic's composer)
-that starts with one or more @names, each naming a member of the topic, goes
-to exactly those members, in place of the default: the author a reply
-answers, or everyone with nobody named. "@auditor can you reply here?",
-written as a reply to build-master's message, goes to auditor, not build-master. A member
-is someone the topic's messages can be sent to: its participants and the
-outcome's team, switched on, other than the writer, named by actor id or
-name in any case (an id wins over a name; a name two members share names
-nobody). The names are read from the start: each is "@" and a word of
-letters, digits, `_`, `.` and `-`, ended by a space, the end, or one of
-`, : ; ! ?` (a `.` ending it is not part of it). The first word that names no
-member ends them. The composer warns before Send when a leading @word
-matches nobody or matches more than one member. Choose opens To with the
-matching people first. The chosen person replaces the draft's recipients.
-If an ambiguous mention
-follows resolved leading names, the warning explains that those names
-must be removed before using Choose. The warning does not block sending.
-With no resolved leading name, the
-composer uses the names chosen in To or its default audience. The words
-stay in the message as written. Whether it whispers, tells or asks follows
-the composer's own rule (docs/whispers.md): a Tell unless the person presses
-Whisper or Ask, and a reply to a whisper, to its one agent, a whisper.
+An @name in the topic composer or Reader adds that member to the To list
+as you type. A reply to build-master that ends in `@auditor` addresses
+build-master and auditor. Choose **Everyone here** in the audience panel
+to send to the topic, or remove one recipient to leave them out. These
+selections are saved with the draft. If you add another member’s @name
+after choosing Everyone here, the new name appears in To. The message keeps the typed words.
+
+A name can address an active topic participant or an enabled outcome
+member other than you. A handle takes priority over a display name. If
+several members share a display name, choose the person in To. Handles
+and names match without regard to case. An @word can contain letters,
+digits, underscores, periods and hyphens. A final period ends the mention.
+Mentions in inline code, fenced code and quoted lines leave To as it was.
+The composer can help resolve an unmatched or ambiguous leading @word.
+
+With someone named, the composer offers Ask by default. A reply keeps its
+usual way of choosing Ask, Tell or Whisper (docs/whispers.md).
+
+During the dossier wake trial, a public message with nobody selected names
+the agents who will be notified in this dossier, or its coordinator when
+the dossier is empty of other eligible agents. People can still read the
+message in the topic. **Everyone here** puts `@everyone` into this draft's
+words. Removing it returns this send to dossier routing. Typing `@all` or
+`@here` has the same effect. A name is still required to ask a question.
 
 The message box on an agent's page keeps that agent as the first recipient.
-Leading @names can add recipients there. The preview and the prepared send
+Prose @names can add recipients there. The preview and the prepared send
 apply the same rule. If the selected agent becomes unavailable before
 preparation, the send is refused and the draft remains available.
 
@@ -419,12 +437,13 @@ Choose in To when people share a name or their names cannot be entered as
 one @word. The To picker uses the directory’s colors for people with the
 same name. If a selected suggestion changes during a roster refresh, choose
 the intended person again.
-A waiting agent who is outside the topic's roster has a dashed title pill.
-The numbered button still opens the agent's oldest wait. When the writer
-explicitly names that visitor, the composer shows the Add action to a person
-who manages the topic. Add uses the topic roster's participation command and
-Undo. The draft stays as written and can send after the add. Answering a
-visitor's question directly still uses the usual reply route.
+A waiting agent outside the topic roster has a dashed title pill. Its
+count opens the oldest wait. You can address an enabled outcome agent
+while they are visiting. Their To chip says they get this message and
+answer here. A topic manager can use **Have an agent follow this topic**
+in the topic’s + menu to give the agent every message. After sending, the
+mention notice leaves out outcome agents. It can still explain how to
+reach a person who is outside the topic.
 
 Agents’ readable handles remain available in the @ picker.
 If a choice changes while the picker is open, choosing it refreshes the
@@ -434,8 +453,8 @@ menu before it can change the writing.
 in the composer's quiet words: "To auditor", "To auditor and build-master", or the
 default, "To build-master" for a reply to build-master and "To everyone here" for the
 topic (`web/whisper-choice.mjs` `toWords`). The chip, Send's word and the
-who panel's sentence follow the same names; the who panel's chips still
-show who was named by a tap, and the name field still names them. On a phone,
+who panel's sentence follow the same names; the who panel's chips
+show the people named by a tap or by the message's prose. On a phone,
 the Reader shows the chip alone where this line would repeat it. With a long
 reply, a phone with the keyboard up still shows 7 lines of the message and a
 stacked laptop Reader 17
@@ -443,9 +462,11 @@ stacked laptop Reader 17
 stacked …" cases).
 
 **Core records it.** `submission.prepare`, which freezes the writing the
-page saved, records as its addressees the members its leading @names name
-(`aim_next/addressing.py`), whatever the draft named, so the message on the
-record goes where the line said. The person it is addressed to answers it in
+page saved, keeps its named addressees and adds the prose recipients
+(`aim_next/addressing.py`). The draft's `mention_exclusions` carries the
+recipient ids removed from the inferred list. **Everyone here** excludes
+the names already in the draft. The visible-reply snapshot and the saved
+draft use the same field. Prose @names stay as words in a Whisper. The person it is addressed to answers it in
 place, as anyone a message names (in the conversation, it is theirs to
 answer: docs/conversation.md); the members it is not addressed to are treated
 as for any message not addressed to them (docs/attention.md, "Messages

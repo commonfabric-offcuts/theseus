@@ -141,7 +141,6 @@ export function sharedLinkAnchor(doc, row, words = null) {
     words.textContent = row.title;
   }
   anchor.append(words);
-  anchor.title = row.title;
   if (anchor.target === '_blank') {
     const arrow = doc.createElement('span');
     arrow.className = 'cover-delivery-arrow';

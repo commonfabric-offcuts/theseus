@@ -41,22 +41,31 @@ try {
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
     await page.getByRole('button', { name: 'Harbor Field Guide Learns' }).click();
     const frame = page.locator('.wiki-page-frame');
+    const contents = frame.getByRole('button', { name: /^Contents · 6/ });
+    const showContents = async () => {
+      if (width === 390 && await contents.getAttribute('aria-expanded') !== 'true') await contents.tap();
+    };
     assert.deepEqual(modules, []);
     assert.ok(!reads.includes('knowledge_page_note_facts'));
-    await frame.getByRole('button', { name: seed.project_name + ' New ✓ done' }).click();
-    await frame.getByRole('tab', { name: 'Notes', exact: true }).waitFor();
+    await showContents();
+    await frame.getByRole('link', { name: seed.project_name + ' New ✓ done' }).click();
+    await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
     const offer = frame.getByRole('button', { name: '✦ Offer records (1)', exact: true });
     await offer.waitFor();
     assert.equal(modules.length, 1);
     assert.match(await frame.locator('.wiki-notes-meta').textContent(), /Notebook page · \d+ revisions · edited/);
     const editor = frame.locator('.wiki-notes-editor');
+    const view = async mode => {
+      await editor.getByRole('button', { name: 'This page', exact: true }).click();
+      await page.locator('[data-notebook-action="' + mode + '"]').click();
+    };
     assert.match(await editor.locator('.deck-opening').textContent(), /pier lantern/);
     const sheet = page.getByRole('dialog', { name: 'Offer records' });
     await offer.click();
     const selected = sheet.getByRole('checkbox');
     await selected.waitFor();
     assert.equal(await selected.count(), 1);
-    assert.ok(await sheet.getByText('Archivist found 1 new fact in these notes.').isVisible());
+    assert.ok(await sheet.getByText('The agent found 1 new fact in these notes.').isVisible());
     await page.screenshot({ path: join(output, `checklist-${width}-${look}.png`) });
     await sheet.getByRole('button', { name: 'from this line' }).click();
     const lit = editor.locator('[data-wiki-source-line]');
@@ -83,7 +92,7 @@ try {
     assert.ok(await isSecond('wiki-notes-recorded'), 'the record marks the same exact paragraph');
     await offer.waitFor({ state: 'hidden' });
     await page.screenshot({ path: join(output, `recorded-${width}-${look}.png`) });
-    await editor.getByRole('button', { name: 'Text', exact: true }).click();
+    await view('text');
     const textEditor = editor.getByLabel('Notebook writing', { exact: true });
     const beforeAppend = await textEditor.inputValue();
     const pauseAfterAppend = page.waitForResponse(response => response.url().endsWith('/api/command') &&
@@ -93,7 +102,7 @@ try {
     assert.equal(pauseResponse.request().postDataJSON().expected.item_revision, 3);
     assert.equal((await pauseResponse.json()).status, 'committed');
     assert.match(await frame.locator('.wiki-notes-meta').textContent(), /Notebook page · 3 revisions/);
-    await editor.getByRole('button', { name: 'Cards', exact: true }).click();
+    await view('cards');
     await editor.getByText('Check the tide again.', { exact: true }).waitFor();
     await marked.waitFor();
     assert.ok(await isSecond('wiki-notes-recorded'), 'an unrelated save preserves the cited paragraph');
@@ -108,7 +117,7 @@ try {
       const saved = await control({ method: 'agent_view', actor: seed.owner, name: 'memory_current', args: { item_id: seed.note } });
       assert.equal(saved.attachments[0].name, 'survey.txt');
       assert.equal(saved.attachments[0].inline, false);
-      await editor.getByRole('button', { name: 'Text', exact: true }).click();
+      await view('text');
       const boxes = editor.getByLabel('Notebook writing', { exact: true });
       const pending = page.waitForResponse(response => response.url().endsWith('/api/command') &&
         response.request().postDataJSON().kind === 'memory.revise').then(response => response.json());
@@ -118,7 +127,7 @@ try {
       const readBack = await control({ method: 'agent_view', actor: seed.owner, name: 'memory_current', args: { item_id: seed.note } });
       assert.equal(readBack.body, words);
     } else {
-      await editor.getByRole('button', { name: 'Text', exact: true }).click();
+      await view('text');
       const writing = editor.getByLabel('Notebook writing', { exact: true });
       const before = await writing.inputValue();
       const citedAt = before.lastIndexOf(seed.line);
@@ -128,7 +137,7 @@ try {
         response.request().postDataJSON().kind === 'memory.revise').then(response => response.json());
       await writing.fill(revised);
       assert.equal((await savedEdit).status, 'committed');
-      await editor.getByRole('button', { name: 'Cards', exact: true }).click();
+      await view('cards');
       await editor.getByText('The pier lantern glows green.', { exact: true }).waitFor();
       await offer.click();
       const oldSource = sheet.getByRole('link', { name: 'Notebook revision 2', exact: true });
@@ -150,15 +159,22 @@ try {
       assert.equal(await marked.count(), 0);
       await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }).click();
       await archived.waitFor({ state: 'detached' });
-      await frame.getByRole('button', { name: seed.name + ' New', exact: true }).click();
-      await frame.getByRole('tab', { name: 'Notes', exact: true }).click();
-      await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
-      await frame.getByRole('button', { name: 'Start Notes', exact: true }).click();
-      await frame.getByText('Archivist will offer records as you write', { exact: true }).waitFor();
-      await frame.getByText('The harbor notes were filed', { exact: true }).waitFor();
-      await frame.getByLabel('Notebook writing', { exact: true }).waitFor();
     }
-    report.checks.push({ width, look, offers: 1, recordAndUndo: true });
+    const press = target => width === 390 ? target.tap() : target.click();
+    await showContents();
+    await press(frame.getByRole('link', { name: seed.name + ' New', exact: true }));
+    await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
+    const factsInNotes = frame.locator('.wiki-notes-placed');
+    const placedFact = factsInNotes.locator('.wiki-prose-sentence').filter({ hasText: /^The harbor notes were filed$/ });
+    await placedFact.waitFor();
+    await press(frame.getByRole('button', { name: 'Start Notes', exact: true }));
+    await frame.getByText('The agent will offer records as you write', { exact: true }).waitFor();
+    await factsInNotes.getByRole('heading', { name: 'Facts in Notes', exact: true }).waitFor();
+    await placedFact.waitFor();
+    await frame.getByRole('button', { name: 'New card (Return)', exact: true }).waitFor();
+    await factsInNotes.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, `started-notes-${width}-${look}.png`) });
+    report.checks.push({ width, look, offers: 1, recordAndUndo: true, factsAfterStart: true });
     await page.close();
     await stopFixture();
     stopFixture = null;

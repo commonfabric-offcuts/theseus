@@ -83,6 +83,7 @@ class AnswerDelivery:
         if intent != 'ask' or self._actor_kind(db, actor) != 'agent' or not snapshot.get('reply_to'):
             return
         from .stacks import StackRoots
+        from .questions import QUESTION_BACK
         roots = StackRoots(db, actor)
         root = roots.root(snapshot['reply_to'])
         # Only this actor's pending work in this topic, never global history.
@@ -108,7 +109,9 @@ class AnswerDelivery:
                     answer, question_id = dict(receipt), receipt['message_id']
                 else:
                     reply = db.execute("SELECT r.id,r.author_id,r.private_to,r.reply_to,q.author_id AS asker,q.intent,q.addressees "
-                        "FROM messages r JOIN messages q ON q.id=r.reply_to WHERE r.id=?", (delivery['message_id'],)).fetchone()
+                        "FROM messages r JOIN messages q ON q.id=r.reply_to WHERE r.id=? "
+                        "AND NOT EXISTS (SELECT 1 FROM metadata k WHERE k.key=?||r.id)",
+                        (delivery['message_id'], QUESTION_BACK)).fetchone()
                     if (reply is None or reply['asker'] != actor or reply['intent'] != 'ask'
                             or reply['author_id'] not in json.loads(reply['addressees'])
                             or reply['private_to'] not in (None, actor)):

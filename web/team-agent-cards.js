@@ -9,6 +9,7 @@ import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
+import { TeamCardMessages } from './team-agent-messages.js';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouRow } from './for-you-row.mjs';
@@ -62,7 +63,6 @@ function initials(name) {
 function topicLink(doc, { topic_id, title }, className, at = null) {
   const link = element(doc, 'a', className, title);
   link.href = routeHref(topicTarget(topic_id, null, at));
-  link.title = title;
   return link;
 }
 
@@ -71,7 +71,6 @@ function topicRow(doc, item, viewer, openPost = false) {
   const link = topicLink(doc, item, 'agent-card-topic-link', openPost ? null : 'latest');
   if (openPost && item.post?.id) link.href = routeHref(topicTarget(item.topic_id, item.post.id));
   const words = element(doc, 'span', 'agent-card-topic-title', item.title);
-  words.title = item.title;
   link.replaceChildren(words);
   paintWork(link, item, viewer);
   const { post } = item;
@@ -80,7 +79,6 @@ function topicRow(doc, item, viewer, openPost = false) {
     if (post.opening) {
       const words = post.opening.replace(/\b([0-9a-f]{8})[0-9a-f]{32}\b/gi, '$1');
       const opening = element(doc, 'span', 'agent-card-opening', words);
-      opening.title = post.opening;
       preview.append(opening);
     }
     if (Number.isFinite(post.sent_ms)) preview.append(timeNode(post.sent_ms, doc));
@@ -146,7 +144,7 @@ export function mountAgentCardStyle(doc) {
 }
 
 export class TeamCardViews {
-  constructor({ host, workspace, reader, read, openPdf, readImage }) {
+  constructor({ host, workspace, reader, read, openPdf, readImage, messageActions }) {
     this.host = host;
     this.workspace = workspace;
     this.reader = reader;
@@ -158,6 +156,9 @@ export class TeamCardViews {
     this.mounts = new Map();
     this.observed = new Set();
     this.visible = new Set();
+    this.messages = messageActions && new TeamCardMessages({
+      doc: this.doc, host, workspace, reader, read, visible: this.visible, options: messageActions,
+    });
     this.cache = new Map();
     this.topicCounts = new Map();
     this.openSetups = new Set();
@@ -369,8 +370,10 @@ export class TeamCardViews {
     }
     if (!actions.childElementCount) actions.append(element(doc, gallery ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
     waiting.append(actions);
-    if (gallery) (entry.waitHost ?? view.where).after(waiting);
-    else card.append(waiting);
+    if (gallery) {
+      (entry.waitHost ?? view.where).after(waiting);
+      if (this.messages && !row.retired) view.where.after(this.messages.mount(page, row));
+    } else card.append(waiting);
     if (view) this.calendar.mount(card, row, { bars: gallery });
     const teams = row.holds?.teams;
     if (gallery && teams?.preview?.length) {
@@ -467,6 +470,10 @@ export class TeamCardViews {
   focusTarget(actor, previous) {
     const view = this.nodes.get(actor);
     if (!view?.card.isConnected) return null;
+    if (previous.closest('.agent-card-messages')) {
+      return this.messages?.focusTarget(view.card.querySelector('.agent-card-messages'), previous) ||
+        this.mounts.get(actor)?.buttons.get('agent');
+    }
     const exact = matchingCardControl(previous,
       [...view.card.querySelectorAll('[data-agent-card-focus]')].filter(node => !node.disabled));
     if (exact) return exact;
@@ -498,6 +505,7 @@ export class TeamCardViews {
       if (!grid.contains(mount.card)) this.mounts.delete(actor);
     }
     this.outputs.observe(grid);
+    this.messages?.retain(grid);
   }
 
   refresh() {
@@ -511,6 +519,7 @@ export class TeamCardViews {
   }
 
   schedule() {
+    this.messages?.schedule();
     void this.calendar.refresh();
     if (this.disposed || this.scheduled || this.reading || this.doc.visibilityState !== 'visible') return;
     this.scheduled = this.win.requestAnimationFrame(() => {
@@ -648,24 +657,23 @@ export class TeamCardViews {
       const row = element(doc, 'li', 'agent-card-topic agent-setup-topic');
       row.dataset.topicId = item.topic_id;
       const link = topicLink(doc, item, 'agent-card-topic-link');
-      link.title = item.title;
       link.setAttribute('aria-label', item.title);
-      link.replaceChildren(element(doc, 'span', 'agent-card-topic-title', item.title));
+      const title = element(doc, 'span', 'agent-card-topic-title', item.title);
+      link.replaceChildren(title);
       if (item.title_truncated) {
         let reading = false;
         const readTitle = async () => {
-          if (reading || link.title !== item.title || !current()) return;
+          if (reading || title.textContent !== item.title || !current()) return;
           reading = true;
           try {
             const { topic } = await membership.read('reply_destination', { topic_id: item.topic_id });
             if (current() && link.isConnected && topic?.id === item.topic_id) {
-              link.title = topic.title;
+              title.textContent = topic.title;
               link.setAttribute('aria-label', topic.title);
             }
-          } catch { /* Keep the bounded title until the next hover or focus. */ }
+          } catch { /* Keep the bounded title until the next focus. */ }
           finally { reading = false; }
         };
-        link.addEventListener('pointerenter', readTitle);
         link.addEventListener('focus', readTitle);
       }
       if (Number.isFinite(item.activity_ms)) link.append(timeNode(item.activity_ms, doc));
@@ -779,6 +787,7 @@ export class TeamCardViews {
 
   dispose() {
     this.disposed = true;
+    this.messages?.dispose();
     this.waits.dispose();
     this.calendar.dispose();
     this.observer.disconnect();
@@ -843,8 +852,9 @@ export class AgentCardWaits {
     const count = summary?.count ?? 0;
     const header = element(doc, 'div', 'agent-card-waits-head');
     const heading = element(doc, 'h3', 'agent-card-label agent-card-waits-title', count ? `For you · ${count}` : 'For you');
-    heading.title = waitWords(summary?.wait_counts);
     heading.tabIndex = -1;
+    const details = waitWords(summary?.wait_counts);
+    if (details) heading.setAttribute('aria-description', details);
     header.append(heading);
     const linkWords = total => total > 1 ? `All ${total} ›` : 'Agent view ›';
     const link = first ? element(doc, 'button', 'agent-card-wait-link agent-card-all', linkWords(count)) : null;
@@ -863,10 +873,9 @@ export class AgentCardWaits {
       const projected = (settled || toAccept) && counts?.questions > 0
         ? { questions: counts.questions - 1, to_accept: counts.to_accept + Number(toAccept) }
         : counts;
-      const detail = waitWords(projected);
+      heading.setAttribute('aria-description', waitWords(projected));
       const label = remaining ? `For you · ${remaining}` : 'For you';
       if (heading.textContent !== label) heading.textContent = label;
-      if (heading.title !== detail) heading.title = detail;
       const words = linkWords(remaining);
       if (link && link.textContent !== words) link.textContent = words;
     });

@@ -50,6 +50,7 @@ function fixture({ count = 3, only = false, records = new Map(), wrapped = false
   if (only) { list.classList.add('only-new'); state.only = () => true; }
   const feed = Object.assign(Object.create(StackFeed.prototype), { doc, list, undos: [], messages: () => messages,
     actsOf: id => messages.get(id).acts, entryFor: id => entries.get(id), remember(action) { this.undos.push(action); },
+    hold: paint => paint(),
     focusOn() {}, say(words) { notices.push(words); }, status(words) { notices.push(words); },
     act(kind, item, args) {
       assert.equal(kind, 'message.fold');
@@ -107,8 +108,18 @@ test('a saved fold closes a visible reply without sending another fold', async (
   const item=f.messages.get('m2'),card=f.card(item.id);
   card.setAttribute('data-card-reply','');f.draw();
   assert.equal(card.dataset.folded,'false');
-  f.feed.closeReplyToFold=async id=>{
-    assert.equal(id,item.id);card.removeAttribute('data-card-reply');return true;
+  let holdingFold=false;
+  f.feed.hold=(paint,act)=>{
+    holdingFold=Boolean(act?.folding);
+    try { return paint(); }
+    finally { holdingFold=false; }
+  };
+  f.feed.closeReplyToFold=async (id,finish)=>{
+    assert.equal(id,item.id);
+    return finish(()=>{
+      assert.equal(holdingFold,true,'the saved reply leaves inside the fold hold');
+      card.removeAttribute('data-card-reply');
+    });
   };
   assert.equal(await f.feed.setFold(item,true),true);
   assert.equal(card.dataset.folded,'true');

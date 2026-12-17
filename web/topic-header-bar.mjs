@@ -1,7 +1,8 @@
+import { discussionMark, paintDiscussionMark } from './discussion-mark.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
-import { waitTotal, waitWords } from './dossier-waits.mjs';
+import { waitTotal } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
-import { arrange } from './topic-navigation.mjs';
+import { arrange, followPlainLink } from './topic-navigation.mjs';
 import { activeAskFor } from './topic-state.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { dismissMenuIn, messageMenuContains } from './message-menu.mjs';
@@ -16,6 +17,12 @@ function sameChildren(host, nodes) {
     if (children[index] !== nodes[index]) return false;
   }
   return true;
+}
+
+export function answerCountWords(answers, waiting) {
+  if (!answers) return '';
+  const words = answers + (answers === 1 ? ' answer' : ' answers');
+  return waiting ? ' · ' + words : words + ' for you';
 }
 
 export function placeTopicPeople(ids, previous, waiting, unread, oldest, reader, promote) {
@@ -60,8 +67,12 @@ export function oldestCoverWait(destinations, sourceTime) {
 }
 
 export class TopicHeaderBar {
-  constructor({ header, title, people, team, reader, feed, agents, knowledge, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
-    Object.assign(this, { header, title, people, team, reader, feed, agents, knowledge, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
+  updateKnowledgeHref() {
+    if (this.knowledgeTab && this.knowledgeHref) this.knowledgeTab.href = this.knowledgeHref();
+  }
+
+  constructor({ header, title, people, team, reader, feed, agents, knowledge, knowledgeHref, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
+    Object.assign(this, { header, title, people, team, reader, feed, agents, knowledge, knowledgeHref, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
     this.doc = title.ownerDocument;
     this.win = this.doc.defaultView;
     this.phoneQuery = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
@@ -69,6 +80,7 @@ export class TopicHeaderBar {
     this.active = false;
     this.available = true;
     this.selected = 'feed';
+    this.knowledgePeople = [];
     this.order = [];
     this.pending = new Set();
     this.attention = null;
@@ -131,11 +143,14 @@ export class TopicHeaderBar {
     this.feedTab.setAttribute('aria-controls', 'messages');
     this.tabs.append(this.feedTab);
     if (this.knowledge) {
-      this.knowledgeTab = this.button('Knowledge', () => this.knowledge(this.knowledgeTab), 'topic-header-tab');
+      this.knowledgeTab = this.make('a', 'topic-header-tab', 'Knowledge');
+      this.updateKnowledgeHref();
+      this.knowledgeTab.onclick = event => followPlainLink(event, () => this.knowledge(this.knowledgeTab));
       this.knowledgeBadge = this.make('span', 'topic-knowledge-count');
       this.knowledgeBadge.hidden = true;
       this.knowledgeTab.prepend(glyph('knowledge', this.doc, 16));
-      this.knowledgeTab.append(this.knowledgeBadge);
+      this.knowledgeUnread = discussionMark(this.doc);
+      this.knowledgeTab.append(this.knowledgeBadge, this.knowledgeUnread);
       this.knowledgeTab.setAttribute('role', 'tab');
       this.knowledgeTab.setAttribute('aria-controls', 'topic-knowledge');
     }
@@ -144,7 +159,9 @@ export class TopicHeaderBar {
     this.actions.hidden = true;
     this.waitWords = this.make('span');
     this.waitCount = this.make('span');
-    this.waitWords.append(this.waitCount, this.make('span', 'topic-header-wait-detail', ' for you'));
+    this.waitDetail = this.make('span', 'topic-header-wait-detail', ' for you');
+    this.waitAnswers = this.make('span', 'for-you-answer-count');
+    this.waitWords.append(this.waitCount, this.waitDetail, this.waitAnswers);
     this.wait = this.button('', () => this.openWait(), 'topic-header-wait');
     this.wait.hidden = true;
     if (this.forYou) {
@@ -197,6 +214,12 @@ export class TopicHeaderBar {
       event.preventDefault(); event.stopPropagation(); this.closeMore(true);
     });
     this.tabs.addEventListener('keydown', event => {
+      if (event.target === this.knowledgeTab && event.key === ' ' && !event.defaultPrevented &&
+          !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) this.knowledgeTab.click();
+        return;
+      }
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const tabs = [...this.tabs.children];
@@ -342,7 +365,6 @@ export class TopicHeaderBar {
       this.team.removeAttribute('role');
       this.team.removeAttribute('aria-selected');
       this.team.removeAttribute('tabindex');
-      if (this.title.getAttribute('title') !== null) this.title.removeAttribute('title');
     }
     if (!movingFocus) return;
 
@@ -405,6 +427,7 @@ export class TopicHeaderBar {
 
   select(view) {
     this.selected = view;
+    if (view !== 'knowledge') this.setKnowledgePeople();
     if (!this.active) return;
     for (const [tab, name] of [[this.feedTab, 'feed'], [this.team, 'agents'], [this.knowledgeTab, 'knowledge']]) {
       if (!tab) continue;
@@ -415,10 +438,28 @@ export class TopicHeaderBar {
     }
   }
 
+  setKnowledgePeople(keeper, researcher) {
+    const next = [...new Set([keeper, researcher].filter(Boolean))];
+    if (next.length === this.knowledgePeople.length &&
+        next.every((id, index) => id === this.knowledgePeople[index])) return;
+    this.knowledgePeople = next;
+    this.needsLayout = true;
+    this.layoutSoon();
+  }
+
   setKnowledgeCount(value) {
     if (!this.knowledgeBadge) return;
     this.knowledgeBadge.textContent = value?.toLocaleString() ?? '';
     this.knowledgeBadge.hidden = value == null;
+  }
+
+  setAnswerCount(value) { this.answerCount = value; }
+
+  setKnowledgeUnread(value) {
+    if (!this.knowledgeUnread) return;
+    const words = paintDiscussionMark(this.knowledgeUnread, value);
+    if (words) this.knowledgeTab.setAttribute('aria-label', 'Knowledge, ' + words);
+    else this.knowledgeTab.removeAttribute('aria-label');
   }
 
   async openWait() {
@@ -436,11 +477,9 @@ export class TopicHeaderBar {
   paintTopic(topic, canDone, attention, waiting = waitTotal(topic.wait_counts)) {
     this.topic = topic;
     if (!this.active) return;
-    if (this.title.title !== topic.title) this.title.title = topic.title;
     if (this.compact.textContent !== topic.title) {
       this.compact.textContent = topic.title;
       this.compact.setAttribute('aria-label', `Back to top: ${topic.title}`);
-      this.compact.title = topic.title;
     }
     if (attention?.first_ask_id !== undefined) {
       this.askTarget = attention.first_ask_id;
@@ -452,20 +491,23 @@ export class TopicHeaderBar {
     }
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
-    const waitHidden = !waiting;
+    const answers = this.answerCount ?? 0;
+    const answerWords = answerCountWords(answers, waiting);
+    const waitHidden = !waiting && !answers;
     const waitingText = String(waiting);
-    const waitWordsText = `${waitingText} for you`;
+    const waitWordsText = waiting ? `${waitingText} for you${answerWords}` : answerWords;
     const reviewHidden = topic.state !== 'review' || !canDone;
     const actionsHidden = waitHidden && reviewHidden;
     const actionsChanged = this.wait.hidden !== waitHidden ||
-      (!waitHidden && this.waitCount.textContent !== waitingText) ||
+      (!waitHidden && (this.waitCount.textContent !== (waiting ? waitingText : '') || this.waitAnswers.textContent !== answerWords)) ||
       this.review.hidden !== reviewHidden;
     if (this.wait.hidden !== waitHidden) this.wait.hidden = waitHidden;
     if (!waitHidden) {
-      if (this.waitCount.textContent !== waitingText) this.waitCount.textContent = waitingText;
+      this.waitMark.hidden = this.waitDetail.hidden = !waiting;
+      this.wait.toggleAttribute('data-answer-only', !waiting);
+      if (this.waitCount.textContent !== (waiting ? waitingText : '')) this.waitCount.textContent = waiting ? waitingText : '';
+      if (this.waitAnswers.textContent !== answerWords) this.waitAnswers.textContent = answerWords;
       if (this.wait.getAttribute('aria-label') !== waitWordsText) this.wait.setAttribute('aria-label', waitWordsText);
-      const waitTitle = waiting === waitTotal(topic.wait_counts) ? waitWords(topic.wait_counts) : waitWordsText;
-      if (this.wait.title !== waitTitle) this.wait.title = waitTitle;
     }
     if (this.review.hidden !== reviewHidden) this.review.hidden = reviewHidden;
     if (this.actions.hidden !== actionsHidden) this.actions.hidden = actionsHidden;
@@ -483,6 +525,12 @@ export class TopicHeaderBar {
     const oldest = new Map(Object.entries(waiting).map(([id, wait], rank) =>
       [id, this.sourceTime(wait.first_message_id, this.topic) ?? rank + 1e15]));
     return placeTopicPeople([...this.pills.keys()], this.order, waiting, unread, oldest, this.reader, arrivals);
+  }
+
+  displayOrder(order) {
+    if (this.selected !== 'knowledge' || !this.knowledgePeople.length) return order;
+    const first = this.knowledgePeople.filter(id => order.includes(id));
+    return [...first, ...order.filter(id => !first.includes(id))];
   }
 
   layoutSignature(order) {
@@ -549,8 +597,9 @@ export class TopicHeaderBar {
       // once natively and ResizeObserver folds any overflow before first paint,
       // without forcing synchronous reflows in rAF #1 or rAF #2.
       if (!this.pending.size) {
-        const order = this.currentOrder(new Set());
-        if (this.attention) this.order = order;
+        const usual = this.currentOrder(new Set());
+        const order = this.displayOrder(usual);
+        if (this.attention) this.order = usual;
         const cap = Math.max(8, Math.ceil(((this.win.innerWidth || 1280) + GAP) / 24));
         const orderedPills = order.map(id => this.pills.get(id).chip);
         const initial = orderedPills.slice(0, cap);
@@ -574,9 +623,10 @@ export class TopicHeaderBar {
       return true;
     }
     if (this.hasLaidOut && !this.needsLayout && !this.bar.hidden && !pinned && !this.pending.size && !this.heldWidths && this.observedWidth !== null) {
-      const order = this.currentOrder(new Set());
+      const usual = this.currentOrder(new Set());
+      const order = this.displayOrder(usual);
       if (this.sameLaidOutChips(order) && this.layoutSignature(order) === this.laidOutSignature) {
-        if (this.attention) this.order = order;
+        if (this.attention) this.order = usual;
         return true;
       }
     }
@@ -627,7 +677,8 @@ export class TopicHeaderBar {
     const previous = new Map(arrivals.size && available > 0 ?
       [...this.chips.children].map(pill => [pill, pill.getBoundingClientRect().left]) : []);
     if (arrivals.size) this.cancelRosterMotion();
-    const order = this.currentOrder(arrivals);
+    const usual = this.currentOrder(arrivals);
+    const order = this.displayOrder(usual);
     const pills = order.map(id => this.pills.get(id).chip);
     for (let index = 0; index < pills.length; index++) {
       const width = this.heldWidths?.get(order[index]);
@@ -713,7 +764,7 @@ export class TopicHeaderBar {
     const focused = this.doc.activeElement;
 
     // A background read may arrive after the roster. Its first snapshot sets the opening order.
-    if (this.attention) this.order = order;
+    if (this.attention) this.order = usual;
     if (overflow.length && available > 0) {
       this.ensurePopup();
       const heading = `${overflow.length} more in this topic`;

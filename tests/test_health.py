@@ -56,6 +56,9 @@ class HealthCase(HostedFixture):
         """Theseus's notices, oldest first, as (topic, body)."""
         return self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' ORDER BY seq")
 
+    def notice_threads(self):
+        return self.sql("SELECT id,reply_to FROM messages WHERE author_id='theseus' ORDER BY seq")
+
     def miss(self, outcome="unavailable", reason="route_unavailable"):
         """One wake to agent-a that did not get through, then on to when the next is due."""
         claim = self.claim_now()
@@ -301,6 +304,69 @@ class NoticeCase(HealthCase):
         self.end("completed", turn_id="turn-through")
         self.assertEqual(self.notices()[1], (conversation, "Health: agent-a can be woken again: a wake got through." + NOTICE_TAIL))
         self.assertEqual(len(self.notices()), 2)
+        outage, recovery = self.notice_threads()
+        self.assertIsNone(outage[1])
+        self.assertEqual(recovery[1], outage[0])
+        self.assertEqual(self.deliveries_of("Health: agent-a can be woken again"),
+                         [("agent-a", "acknowledged"), ("owner", "acknowledged")])
+
+    def set_failed_wakes(self, agent, count):
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO wake_facts(recipient_id,failed_wakes,failing_since_ms,failed_outcome,failed_reason) "
+                       "VALUES (?,?,1000,'error','deadline') ON CONFLICT(recipient_id) DO UPDATE "
+                       "SET failed_wakes=excluded.failed_wakes", (agent, count))
+
+    def test_health_recovery_without_a_saved_outage_starts_a_dossier(self):
+        self.failing()
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE metadata SET value=? WHERE key='health_announced'",
+                       (json.dumps({"failing:agent-a": {"actor_id": "agent-a"}}),))
+        self.set_failed_wakes("agent-a", 0)
+        self.send_next("Observe recovery with legacy metadata")
+        self.assertEqual([parent for _, parent in self.notice_threads()], [None, None])
+
+    def test_health_recovery_after_an_unsent_outage_starts_a_dossier(self):
+        self.failing()
+        outage, = self.notice_threads()
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO message_removals VALUES (?,'unsent','theseus',?,'test-unsent-health')",
+                       (outage[0], self.now))
+        self.set_failed_wakes("agent-a", 0)
+        self.fresh_lease()
+        self.assertEqual([parent for _, parent in self.notice_threads()], [None, None])
+
+    def test_two_recoveries_from_the_same_outage_notice_share_its_dossier(self):
+        self.set_failed_wakes("agent-a", 3)
+        self.set_failed_wakes("agent-b", 3)
+        self.send_next("Both agents are failing together")
+        self.set_failed_wakes("agent-a", 0)
+        self.set_failed_wakes("agent-b", 0)
+        self.send_next("Both agents recovered")
+        outage, recovery = self.notice_threads()
+        self.assertEqual(recovery[1], outage[0])
+
+    def test_recoveries_from_different_outages_start_a_dossier(self):
+        self.set_failed_wakes("agent-a", 3)
+        self.send_next("The first agent is failing")
+        self.set_failed_wakes("agent-b", 3)
+        self.send_next("The other agent is also failing")
+        self.set_failed_wakes("agent-a", 0)
+        self.set_failed_wakes("agent-b", 0)
+        self.send_next("Both agents recovered")
+        self.assertEqual([parent for _, parent in self.notice_threads()], [None, None, None])
+
+    def test_a_clear_and_a_new_outage_start_a_dossier_the_new_clear_can_use(self):
+        self.set_failed_wakes("agent-a", 3)
+        self.send_next("The first agent is failing")
+        self.set_failed_wakes("agent-a", 0)
+        self.set_failed_wakes("agent-b", 3)
+        self.send_next("The first agent recovered as the other failed")
+        self.set_failed_wakes("agent-b", 0)
+        self.send_next("The other agent recovered")
+        first, mixed, recovery = self.notice_threads()
+        self.assertIsNone(first[1])
+        self.assertIsNone(mixed[1])
+        self.assertEqual(recovery[1], mixed[0])
 
     def test_a_notice_is_settled_for_whom_it_is_about_and_for_people_and_is_work_for_a_coordinator_it_is_not_about(self):
         self.failing()
@@ -1166,6 +1232,21 @@ class RunnerNoticeCase(HealthCase):
         self.assertEqual(self.light(), [])
         self.assertEqual(self.notices()[-1][1], "Health: The agent runner is running again, so wakes are going out." + NOTICE_TAIL)
         self.assertEqual(self.health()["runner"]["prior"]["why"], "an operator paused it", "the page says what it came back from")
+        outage, recovery = self.notice_threads()
+        self.assertEqual(recovery[1], outage[0])
+        self.assertEqual(self.deliveries_of("Health: The agent runner was paused"),
+                         [("agent-a", "acknowledged"), ("owner", "acknowledged")])
+        self.assertEqual(self.deliveries_of("Health: The agent runner is running again"),
+                         [("agent-a", "pending"), ("owner", "acknowledged")])
+        self.assertEqual(self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["new_items"], 0)
+
+    def test_runner_outage_delivers_work_to_a_coordinator_without_a_runner_route(self):
+        with mock.patch.object(self.store, "_health_routes", return_value={"agent-b": "codex_hosted"}):
+            paused = self.store.pause_runner(self.hosting, self.runner, "operator_pause")
+        self.assertEqual(paused["status"], "paused")
+        self.assertEqual(self.deliveries_of("Health: The agent runner was paused"),
+                         [("agent-a", "pending"), ("owner", "acknowledged")])
+        self.assertEqual(self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["new_items"], 0)
 
     def test_an_exit_is_told_with_how_it_ended(self):
         self.now += 7000

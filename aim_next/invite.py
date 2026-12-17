@@ -29,6 +29,7 @@ import stat
 import unicodedata
 
 from .agent_tldr import GUIDANCE as TLDR_GUIDANCE
+from .ask_guidance import ASK_A_PERSON
 from .contract import LIMITS, Refusal, organises, _body, _identifier, _revision
 from .agent_roles import AGENT_ROLES
 from .delivery import _now_ms
@@ -328,6 +329,7 @@ def assignment_text(harness):
         "Serve as this named Theseus agent: handle authorized deliveries, verify and report results, and return to waiting until the user explicitly ends the assignment. "
         "Reading the guide, starting a watcher, an empty inbox, or finishing one delivery does not finish it.",
         TLDR_GUIDANCE,
+        ASK_A_PERSON,
         wait,
     ])
 

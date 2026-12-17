@@ -331,16 +331,23 @@ settle the whole selected range.
 
 ## Images in a card (474)
 
-A message's images show as thumbnails in its card, after its words, on the
-topic page, in the Conversation and in a dossier (`web/card-images.mjs`). Each
-verified inline image (PNG, JPEG, GIF, WebP) is a square the right rail's
-thumbnail size (4.2rem, `.things-thumbs`), in the order it was sent; the
-squares wrap on a phone and never run past the card. Each is named for a
-screen reader ("Image: screen.png"). Its thumbnail offers to expand the image.
-A square holds its place, blank, from the moment it is drawn until
-its picture comes, also while it waits to come near the window before its
-picture is asked for; only one whose read brings nothing shows the image's
-name instead, so a picture on its way never looks refused.
+A message's images follow its words in send order on the topic page, in a
+dossier, in the Conversation and in popped-out message cards (`web/card-images.mjs`).
+Pictures from people keep their aspect ratio and fit the card, their natural
+size and a height of up to the smaller of 80% of the window and 46rem.
+Photos can share a row at a common height when each is at least 160px wide
+(100px on a phone). Other pictures use their own row if they are square or
+wider than tall. A portrait can share a row at 260px wide or more. Any
+picture more than 2.2 times as wide as it is tall gets its own row. A lone
+picture on the last row keeps the height of the preceding shared row when its
+size and the minimum width allow it. Pictures more than three times as tall as they are
+wide show their top at up to 26rem wide, with **Show all** to reveal the rest.
+
+Agents' pictures and compact previews use squares the right rail's thumbnail
+size (4.2rem, `.things-thumbs`). Each picture is named for a screen reader
+("Image: screen.png"). Before loading, the card leaves room for the image,
+using its dimensions when available. As it loads, the topic's reading anchor
+keeps the reader's place. A read that brings nothing shows the file name.
 
 Each thumbnail reads its bytes through the message that carries it
 (`/api/media/read` with that message as its source), so Theseus gives them
@@ -356,8 +363,8 @@ the topic becomes one the reader can no longer read, the thumbnails go at once
 with the right rail's pictures, and the page releases their bytes. A click,
 tap, Return or Space on a displayed thumbnail opens the image. A desktop with
 a fine pointer uses a floating window, and a phone or coarse pointer uses the
-full-screen viewer. See [Opening images](images.md#opening-images) for the
-window controls. A press elsewhere on the card opens the Reader. A message with
+full-screen viewer with an **Actual size** control. See
+[Opening images](images.md#opening-images) for the window controls. A press elsewhere on the card opens the Reader. A message with
 no image, a file that is not an image and a message shown as one row draw no
 thumbnails.
 
@@ -470,7 +477,11 @@ punctuation shows it as written, and before anything else stays.
 - **Code.** A fence closes only on a line of its own marker, at least as long,
   with nothing after it, so a line like `` ```js `` inside it stays code; its
   language is kept on the block (`data-lang`). Lines ending in CR LF read as
-  lines. Wide lines scroll inside the code block.
+  lines. Wide lines scroll inside the code block, beside the Copy control.
+  A clipped fence directs the reader to open the message to copy. A click
+  on inline code in a reading view copies the displayed code. Where a click
+  opens editing, the inline Copy button leaves editing closed. Dragging
+  over code still selects text for copying or quoting.
 - **Quotes** hold blocks (lists, headings, code, quotes) up to nine deep;
   deeper, the words are one paragraph.
 - **In a line** (a paragraph, a heading, a list item or a table cell) the
@@ -514,12 +525,46 @@ that is no address, or sit inside one, are words), so a
 hostile message costs work in proportion to its length, not to its square. What it draws is too: a table draws no more cells
 than were written, plus one a short row, never its rows times its columns.
 
-## No agent notified (676, 625)
+## Dossier wake trial
+
+`dossier_wake.set` names `{workspace_id}` and takes `{enabled}`. The
+outcome's owner or coordinator may set or read it with `dossier_wake`.
+Core keeps one `dossier_wake.v1:<workspace_id>` metadata row. The setting
+starts off. A change returns `workspace_id`, `enabled`, `by` and `at_ms`.
+The `topic` read includes `dossier_wake`, the flag for its outcome.
+
+With the setting on, a public send reaches agents named in it and agents
+who wrote or were named on the record in its dossier and can still reply
+in the topic. If nobody is named and no other agent in the dossier can
+receive the message, the enabled agent coordinator receives it if they can
+reply in this topic. Whispers never establish dossier participation.
+Human delivery and visibility, whispers, Health notices and corrections
+keep their existing rules. An outside agent can receive messages only in
+the topic they were invited to. The setting is read at send time.
+
+`@everyone`, `@all` and `@here` in the author's prose restore topic-wide
+delivery for just that send, apart from outside agents. These words do not
+add anyone to the recorded addressees. An outside agent's words, Markdown
+quotes, inline code and fenced code are literal. An Ask still needs a
+named recipient.
+
+`dossier_wake_audience` takes `{topic_id, reply_to?, addressees?}`. It
+returns `{instance_id, enabled, agents, coordinator, other_readers, everyone, broadcast_readers}`.
+`agents` lists eligible public dossier agents other than the writer and
+named recipients. `coordinator` is the fallback for an unnamed message,
+or null. `other_readers` counts who else can open the topic. `everyone`
+counts enabled topic participants an internal writer can reach with only
+`@everyone`, including the writer if they participate. `broadcast_readers`
+counts the other readers of a broadcast. The read checks access to the
+topic and source.
+
+## No agent notified (1206, 676, 625)
 On the reader's own public messages in either topic kind, where reply waiting
 already applies, `no_agent_notified` is true when publication delivered to no
 agent and addressed no agent. The delivery record preserves the audience at
-send time. The reply-status row shows “No agent notified” as text. People
-with access can still read the message and receive their usual deliveries.
+send time. A human sender sees “No agent notified” while they are the only
+human participant. People with access can still read the message and receive
+their usual deliveries.
 Waiting dots appear when an agent received the message and a reply is due.
 The same public-message rule applies in an outcome's Conversation.
 
@@ -535,12 +580,14 @@ The current phone header reserves no pinned-bar space.
 
 ## New arrivals above the reading place (785)
 
-At document top, an outside arrival that would enter between the visible
-header and the card being read waits behind the existing New above marker.
-Its real card stays connected but hidden, outside dossier layout; its record
-still contributes to header New and Only new. Nothing in view moves. The
-marker draws it and takes the reader to it. Scrolling until the insertion
-point is above the window draws it through the same reading hold. A deliberate
+While any of the topic header or cover is visible, incoming messages keep the
+feed in its current order and leave the page scroll position unchanged, even
+with a dossier hovered or focused. A new dossier waits outside the visible
+feed. A reply to a dossier already in the feed appears in that dossier and
+keeps its earlier place. New above counts the unseen arrivals waiting to move
+up. Clicking it restores the saved order and lands on the first offered
+message in that order. Scrolling past the header or cover restores the order
+while keeping the content being read in place. A deliberate
 view change draws it explicitly at its destination: opening a message,
 a confirmed own send to this topic, New, either More, or feed navigation.
 Feed navigation keys draw it only with focus in the feed, outside writing,
@@ -601,7 +648,7 @@ without shifting the reader's current position.
 
 ## Opening a topic by dossier
 
-`topic_opening {topic_id}` opens a canonical topic in one authenticated
+`topic_opening {topic_id}` opens a topic or outcome Conversation in one authenticated
 snapshot. `header` is the ordinary topic view, `feed` is its first dossier
 page, and `topic_changes` and `actor_changes` are the two cursorless changes
 views at that snapshot. The result includes the instance and topic id. Both
@@ -611,8 +658,8 @@ visibility, exposure and removal checks as the separate reads.
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
 submissions, or null when it cannot fit. The complete projection has one
 128 KiB JSON limit. If the required views cannot fit, Core refuses the combined
-read and the browser uses the separate reads. Conversation topics and links
-that first resolve a message or Notebook page retain their own opening paths.
+read and the browser uses the separate reads. Links that first resolve a
+message or Notebook page retain their own opening paths.
 
 `topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
 dossier order, starting with their highest-ranked dossiers. A cursor is the
@@ -691,12 +738,24 @@ when the topic or the choice itself refreshes. An omitted
 array leaves the projection pending for a delayed count refresh and preserves
 a complete array already read at the same commit.
 
-`topic_open_dossiers {topic_id, cursor?, limit?}` pages both the feed roots
+`topic_open_dossiers {topic_id, cursor?, limit?, include_notices?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
+With `include_notices: true`, an open public agent post that makes no ask
+and is the only visible message in its dossier carries
+`notice: {seq, aside_revision}`. This includes Theseus's runner notices.
+The sequence is the opening's, so a client can order notices by when they
+were posted and archive through the same message it showed.
+The first page in the ordinary feed also returns `notice_count` and
+`notice_unread` for the whole Dock. The feed uses these counts with the
+first 40 rows. Opening Notices loads the remaining Dock pages when needed.
+For an unnamed, wordless picture opening, `title_from` carries the sender
+identity and label, `sent_ms`, and the picture count. The client formats the
+timestamp in the reader's time zone. A wordless file uses its filename as
+`title`. A retracted or held opening supplies no attachment title.
 
 A row in the feed shows an outline open folder. A kept row shows a solid
 folder and starts its detail with “closed”. The accessible name ends with

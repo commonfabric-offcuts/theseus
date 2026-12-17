@@ -26,7 +26,7 @@ const marks = () => {
     for (let n; (n = walk.nextNode());) if (n.data.trim() && !n.parentElement.closest('.topic-state, .unread-count, .topic-work')) { const r = document.createRange(); r.selectNodeContents(n); lines.push(...r.getClientRects()); }
     const first = lines[0];
     return { row: { ...rect(a), paddingRight: getComputedStyle(a).paddingRight, color: getComputedStyle(a).color }, firstLine: first ? { top: +first.top.toFixed(2), bottom: +first.bottom.toFixed(2), right: +Math.max(...lines.map(r => r.right)).toFixed(2) } : null,
-      state: state && { ...rect(state), ...look(state), before: look(state, '::before'), text: state.textContent, title: state.title },
+      state: state && { ...rect(state), ...look(state), before: look(state, '::before'), text: state.textContent, title: state.getAttribute('title') },
       work: work && look(work), count: count && { ...rect(count), ...look(count), addressed: count.classList.contains('addressed') } }; };
   return { other: of('t940other'), mine: of('t940mine'), accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), rem: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 };
@@ -60,7 +60,7 @@ try {
       check(key, 'another\'s question is an open ring with an ellipsis', () => {
         assert.ok(Math.abs(m.other.state.width - size) < 0.6 && Math.abs(m.other.state.height - size) < 0.6);
         assert.ok(parseFloat(m.other.state.border) > 0); assert.equal(m.other.state.background, 'rgba(0, 0, 0, 0)'); assert.equal(m.other.state.before.content, '"…"');
-        assert.ok(m.other.state.title.includes(question), 'its hover names the question');
+        assert.equal(m.other.state.title, null, 'the wait mark has no tooltip');
       });
       check(key, 'no state words and no activity ring', () => {
         assert.equal(m.mine.state.text, '', 'the manually set wait has no count');

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from .contract import LIMITS, Refusal, _identifier, _json
+from .contract import LIMITS, Refusal, _identifier, _json, _revision
 
 
 PEOPLE_COMMANDS = {
@@ -41,16 +41,26 @@ COMMANDS = {
     "knowledge.page_notes_pause": "_command_knowledge_page_notes_pause",
     "knowledge.page_rename": "_command_knowledge_page_rename",
     "knowledge.page_retire": "_command_knowledge_page_retire",
+    "knowledge.page_restore": "_command_knowledge_page_restore",
     "knowledge.page_done": "_command_knowledge_page_done",
+    "knowledge.page_description_set": "_command_knowledge_page_description_set",
     "knowledge.page_link": "_command_knowledge_page_link",
     "knowledge.page_link_undo": "_command_knowledge_page_link_undo",
     "knowledge.page_view_set": "_command_knowledge_page_view_set",
+    "knowledge.page_picture_set": "_command_knowledge_page_picture_set",
+    "knowledge.page_picture_remove": "_command_knowledge_page_picture_remove",
+    "knowledge.page_picture_decide": "_command_knowledge_page_picture_decide",
+    "knowledge.page_picture_undo": "_command_knowledge_page_picture_undo",
     "knowledge.task_add": "_command_knowledge_task_add",
+    "knowledge.field_add": "_command_knowledge_field_add",
     "knowledge.task_done_set": "_command_knowledge_task_done_set",
     "knowledge.place": "_command_knowledge_place",
     "wiki.create": "_command_wiki_create",
     "wiki.update": "_command_wiki_update",
+    "wiki.archive": "_command_wiki_archive",
+    "wiki.restore": "_command_wiki_restore",
     "wiki.ran": "_command_wiki_ran",
+    "wiki.tell_keeper": "_command_wiki_tell_keeper",
     "wiki.file_dossier": "_command_wiki_file_dossier",
     "wiki.reading_mode_set": "_command_wiki_reading_mode_set",
     "knowledge.wiki_questions": "_command_knowledge_wiki_questions",
@@ -69,6 +79,7 @@ COMMANDS = {
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
     "for_you.release_ack": "_command_for_you_release_ack",
+    "for_you.wiki_deadline_ack": "_command_for_you_wiki_deadline_ack",
     "for_you.check": "_command_for_you_check", "for_you.uncheck": "_command_for_you_uncheck",
     "current_rule.update": "_command_current_rule_update",
     "pipeline.clock_record": "_command_pipeline_clock_record",
@@ -86,6 +97,9 @@ COMMANDS = {
     "workspace.delegation_set": "_command_workspace_delegation_set",
     "workspace.member_set": "_command_workspace_member_set",
     "workspace.agent_invite": "_command_workspace_agent_invite",
+    "outside_agent.invite": "_issue_outside_agent",
+    "outside_agent.revoke": "_command_outside_agent_revoke",
+    "outside_agent.reissue": "_reissue_outside_agent",
     "workspace.hosted_seat_add": "_command_workspace_hosted_seat_add",
     "workspace.hosted_seat_retry": "_command_workspace_hosted_seat_retry",
     "workspace.hosted_seat_end": "_command_workspace_hosted_seat_end",
@@ -106,7 +120,8 @@ COMMANDS = {
     "topic.create_and_send": "_command_topic_create_and_send",
     "message.send": "_command_message_send",
     "message.post": "_command_message_post",
-    "message.withdraw": "_command_message_withdraw", "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
+    "message.withdraw": "_command_message_withdraw", "message.keep_ask": "_command_message_keep_ask",
+    "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
     "message.resolve": "_command_message_resolve",
     "message.edit": "_command_message_edit",
     "message.design": "_command_message_design",
@@ -167,6 +182,9 @@ COMMANDS = {
     "outcome.end_set": "_command_outcome_end_set",
     "outline.order_set": "_command_outline_order_set",
     "rail.dimming_set": "_command_rail_dimming_set",
+    "outcome.unfollow_set": "_command_outcome_unfollow_set",
+    "dossier_order.set": "_command_dossier_order_set",
+    "stack.clear_new": "_command_stack_clear_new",
     "message.star": "_command_message_star", "message.deal": "_command_message_deal", "message.fold": "_command_message_fold",
     "message.fold_through": "_command_message_fold_through",
     "stack.archive_for": "_command_stack_archive_for",
@@ -174,6 +192,8 @@ COMMANDS = {
     "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag", "stack.batch": "_command_stack_batch",
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
+    "cover_trial.set": "_command_cover_trial_set",
+    "dossier_wake.set": "_command_dossier_wake_set",
     "stack.birth": "_command_stack_birth",
     "stack.cover_refresh": "_command_stack_cover_refresh",
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
@@ -183,7 +203,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
-            "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
+            "message.post": {"open_destination", "pencil_draft"}, "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
             "memory.create": {"item_revision"}, "memory.revise": {"item_revision"}, "memory.read": set(), "memory.star": {"star_revision"}, "memory.delete": {"item_revision"},
             "memory.batch": set(), "memory.batch_undo": set(),
@@ -192,6 +212,8 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "media.begin": {"media_revision"}, "media.publish": {"media_revision"},
             "workspace.member_set": {"workspace_revision"}, "workspace.owner_set": {"workspace_revision"},
             "workspace.agent_invite": {"workspace_revision"},
+            "outside_agent.invite": {"topic_revision"},
+            "outside_agent.reissue": {"topic_revision"},
             "workspace.hosted_seat_add": {"workspace_revision"},
             "workspace.hosted_seat_retry": {"seat_revision"},
             "workspace.hosted_seat_end": {"seat_revision"},
@@ -237,7 +259,10 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "outcome.end_set": {"workspace_revision"},
             "outline.order_set": {"order_revision"},
             "rail.dimming_set": {"dim_revision"},
-            "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision"},
+            "outcome.unfollow_set": {"unfollow_revision"},
+            "dossier_order.set": {"order_revision"},
+            "stack.clear_new": set(),
+            "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision", "place_revision"},
             "stack.archive_for": {"request_revision"},
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
             "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"}, "stack.batch": set(),
@@ -253,6 +278,8 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "media.begin": "media_revision", "media.publish": "media_revision",
                      "workspace.member_set": "workspace_revision", "workspace.owner_set": "workspace_revision",
                      "workspace.agent_invite": "workspace_revision",
+                     "outside_agent.invite": "topic_revision",
+                     "outside_agent.reissue": "topic_revision",
                      "workspace.hosted_seat_add": "workspace_revision",
                      "workspace.hosted_seat_retry": "seat_revision",
                      "workspace.hosted_seat_end": "seat_revision",
@@ -267,6 +294,8 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "responsibility.set": "responsibility_revision", "workspace.coordinator_set": "workspace_revision",
                      "outline.order_set": "order_revision",
                      "rail.dimming_set": "dim_revision",
+                     "outcome.unfollow_set": "unfollow_revision",
+                     "dossier_order.set": "order_revision",
                      "message.star": "star_revision", "message.deal": "deal_revision", "message.fold": "fold_revision", "message.fold_through": "fold_revision", "stack.aside": "aside_revision",
                      "stack.place": "place_revision", "stack.level": "level_revision", "stack.name": "name_revision", "stack.join": "join_revision",
                      "stack.trash": "trash_revision", "stack.tag": "tag_revision",
@@ -278,23 +307,28 @@ EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
+EXPECTED["for_you.wiki_deadline_ack"] = set()
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
+EXPECTED["message.keep_ask"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
+EXPECTED["outside_agent.revoke"] = set()
 for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo", "folder.edit_undo"):
     EXPECTED[kind] = set()
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
-EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = EXPECTED["wiki.file_dossier"] = set()
-for kind in ("wiki.update", "wiki.reading_mode_set"):
+EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = EXPECTED["wiki.tell_keeper"] = EXPECTED["wiki.file_dossier"] = set()
+for kind in ("wiki.update", "wiki.archive", "wiki.restore", "wiki.reading_mode_set"):
     EXPECTED[kind] = {"topic_revision"}
     REQUIRED_EXPECTED[kind] = "topic_revision"
 EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.research"] = set()
 EXPECTED["knowledge.page_notes_open"] = set()
+EXPECTED["knowledge.page_restore"] = {"page_revision"}
+REQUIRED_EXPECTED["knowledge.page_restore"] = "page_revision"
 EXPECTED["knowledge.page_notes_pause"] = {"item_revision"}
 REQUIRED_EXPECTED["knowledge.page_notes_pause"] = "item_revision"
 for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.wiki_page_create_undo",
@@ -302,15 +336,22 @@ for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.w
              "knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done",
              "knowledge.propose", "knowledge.record_proposed", "knowledge.record_undo",
              "knowledge.dismiss_wiki_suggestion", "knowledge.undo_wiki_suggestion_dismiss",
-             "knowledge.research_agent", "knowledge.task_add", "knowledge.wiki_questions"):
+             "knowledge.research_agent", "knowledge.task_add", "knowledge.field_add", "knowledge.wiki_questions"):
     EXPECTED[kind] = set()
+for kind in ("knowledge.page_rename", "knowledge.page_retire", "knowledge.page_done"):
+    EXPECTED[kind] = {"page_revision"}
 for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link",
+             "knowledge.page_description_set",
              "knowledge.confirm", "knowledge.mark_wrong", "knowledge.place",
              "knowledge.dismiss_proposed", "knowledge.keep_set_aside", "knowledge.task_done_set"):
     EXPECTED[kind] = {"fact_revision"}
     REQUIRED_EXPECTED[kind] = "fact_revision"
 EXPECTED["knowledge.page_view_set"] = {"view_revision"}
 REQUIRED_EXPECTED["knowledge.page_view_set"] = "view_revision"
+for kind in ("knowledge.page_picture_set", "knowledge.page_picture_remove",
+             "knowledge.page_picture_decide", "knowledge.page_picture_undo"):
+    EXPECTED[kind] = {"picture_revision"}
+    REQUIRED_EXPECTED[kind] = "picture_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_refresh"] = "day_cover_revision"
@@ -328,14 +369,25 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "outside_agent": {"agent_id"},
     "knowledge": {"topic_id", "cursor", "limit"},
+    "outcome_knowledge_facts": {"workspace_id", "cursor", "limit"},
+    "outcome_knowledge_wikis": {"workspace_id", "cursor", "limit"},
+    "outcome_knowledge_pages": {"workspace_id", "cursor", "limit", "recent_id"},
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
     "knowledge_subject_counts": {"topic_id", "kind", "refs"},
-    "knowledge_page": {"page_id", "wiki_id", "section", "history", "sources", "cursor", "limit"},
-    "knowledge_page_sources": {"page_id", "cursor", "limit"},
-    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit"},
+    "knowledge_subject_destination": {"topic_id", "kind", "ref"},
+    "knowledge_page": {"page_id", "wiki_id", "section", "history", "disputed", "sources", "discussions",
+                       "fact_id", "pinned", "page_subject", "fields", "cursor", "limit"},
+    "knowledge_page_discussion_counts": {"wiki_id", "page_id", "refs", "disputed"},
+    "knowledge_page_sources": {"page_id", "cursor", "limit", "documents"},
+    "knowledge_page_photos": {"wiki_id", "page_id", "cursor", "limit", "overview"},
+    "knowledge_page_source_facts": {"page_id", "kind", "ref", "cursor", "limit"},
+    "knowledge_question_answers": {"wiki_id", "page_id", "fact_id", "cursor", "limit"},
+    "knowledge_page_view": {"page_id", "section", "wiki_id", "cursor", "limit", "settings_only", "prefer_list", "preview",
+                            "timeline_day_ms"},
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
@@ -343,19 +395,23 @@ VIEWS = {
     "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
     "knowledge_page_linked_from": {"page_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit", "prefix", "wiki_id"},
+    "knowledge_page_destination": {"wiki_id", "from_page_id", "page_id"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
     "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "set_by", "query", "dossier_id", "table", "include_named_pages",
-                           "notes_page_id", "request_page_id", "task", "include_labels", "cursor", "limit"},
+                           "notes_page_id", "request_page_id", "placement", "fact_id", "task", "include_labels",
+                           "cursor", "limit"},
     "wiki_dossier_offer": {"wiki_id", "message_id"},
     "wiki_dossier_wikis": {"message_id", "done_only", "include_named_pages", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
+    "knowledge_wiki_check": {"wiki_id"},
     "knowledge_wiki_setup": {"topic_id"},
     "knowledge_wiki_suggestions": {"wiki_id", "cursor"},
-    "knowledge_wikis": {"topic_id", "cursor", "limit"},
-    "knowledge_wiki_contents": {"wiki_id", "cursor", "limit"},
-    "knowledge_wiki_sections": {"wiki_id", "page_id", "cursor", "limit"},
+    "knowledge_wikis": {"topic_id", "cursor", "limit", "unread_refs"},
+    "knowledge_wiki_contents": {"wiki_id", "cursor", "limit", "unread_refs"},
+    "knowledge_wiki_sections": {"wiki_id", "page_id", "disputed", "proposed", "overview", "delete_preview",
+                                "cursor", "limit", "unread_refs", "preview_kinds"},
     "knowledge_reading_mode": {"topic_id", "keeper_id"},
     "knowledge_kept": {"section", "cursor", "limit"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
@@ -363,8 +419,8 @@ VIEWS = {
     "agent_roles": {"actor_id", "before_version", "limit"},
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
-    "search": {"query", "workspace_id", "topic_id", "wiki_id", "everywhere", "kinds", "limit", "more",
-               "include_set_aside"},
+    "search": {"query", "workspace_id", "topic_id", "wiki_id", "all_wikis", "everywhere", "kinds", "limit", "more",
+               "include_set_aside", "post_destinations", "current_topic_id", "outcome_knowledge"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
@@ -377,9 +433,11 @@ VIEWS = {
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
-    "internal_link": {"kind", "id", "revision"},
+    "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
+    "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
+    "unfollowed_outcomes": set(), "unfollow_preview": {"workspace_id"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
     "hosted_seat_refresh": {"workspace_id", "actor_ids"},
     "hosted_seats": {"workspace_id", "cursor", "limit"},
@@ -395,13 +453,14 @@ VIEWS = {
     "outcome_light": {"workspace_id", "oldest_wait"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id", "order_scope"},
     "topic": {"topic_id"},
-    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id"},
+    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
-    "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
-    "topic_open_dossiers": {"topic_id", "cursor", "limit"},
+    "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
+    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
+    "topic_files": {"topic_id", "cursor", "limit"},
     "topic_files_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
@@ -420,8 +479,10 @@ VIEWS = {
     "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id", "workspace_waits"},
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
+    "workspace_team_card_messages": {"workspace_id", "actor_ids", "topic_id", "allow_missing", "include_overflow"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
-    "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only"},
+    "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only",
+                "answer_topic_id", "dismissed_answers", "answer_cursor", "wiki_deadlines", "deadline_time_zone"},
     "workspace_team_agent_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
@@ -431,7 +492,7 @@ VIEWS = {
     "agent_retirement_preview": {"workspace_id", "actor_id", "handoff_to"},
     "workspace_retired_name": {"workspace_id", "name"},
     "topic_author_history": {"topic_id", "message_ids"},
-    "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind", "with_runtime"},
+    "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind", "with_runtime", "ids"},
     "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id", "agent_attention"},
     "reactions": {"message_id"}, "emoji_suggestions": set(),
     "colors": {"cursor", "limit"},
@@ -454,6 +515,10 @@ VIEWS = {
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
     "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
+    "cover_trial": {"workspace_id", "actor_id"},
+    "dossier_wake": {"workspace_id"},
+    "dossier_wake_audience": {"topic_id", "reply_to", "addressees"},
+    "old_asks": {"recipients"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},
@@ -464,7 +529,7 @@ VIEWS = {
     "dossier_tag_names": {"workspace_id", "message_id", "media_id", "page_id", "topic_id", "link_seq", "prefix", "limit", "cursor", "include_applied"},
     "dossier_topic_tags": {"topic_id", "cursor"},
     "dossier_tagged": {"topic_id", "name", "cursor"},
-    "topic_open_dossiers_by_tag": {"topic_id", "name", "cursor", "limit"},
+    "topic_open_dossiers_by_tag": {"topic_id", "name", "cursor", "limit", "one_dossier"},
     "dossier_archive_by_tag": {"topic_id", "name", "cursor", "limit"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
@@ -514,6 +579,17 @@ def _command_envelope(envelope):
         if (kind, key) in {("stack.move", "source_topic_id"), ("for_you.uncheck", "checking_question_id")}:
             _identifier(value, key)
             continue
+        if (kind, key) == ("message.post", "pencil_draft"):
+            if not isinstance(value, dict) or set(value) != {"id", "generation", "revision"}:
+                raise Refusal("INVALID_ARGUMENT", "The pencil needs a saved draft identity and revision")
+            _identifier(value["id"], "draft")
+            _identifier(value["generation"], "draft generation")
+            _revision(value, "revision", value["revision"])
+            continue
+        if (kind, key) == ("message.post", "open_destination"):
+            if value not in ("topic", "conversation"):
+                raise Refusal("INVALID_ARGUMENT", "An open destination is a topic or Conversation")
+            continue
         if key == "authority" or (kind, key) == ("topic.update", "topic_fields"):
             continue
         if (kind, key) == ("submission.prepare", "reply_archive_confirmed"):
@@ -539,6 +615,9 @@ def _view_arguments(name, args):
         _identifier(args["reader"], "reader")
         if "workspace_id" in args:
             raise Refusal("INVALID_ARGUMENT", "Choose reader or workspace_id")
+    if name == "knowledge_page_photos" and "overview" in args:
+        if type(args["overview"]) is not bool or (args["overview"] and args.keys() & {"cursor", "limit"}):
+            raise Refusal("INVALID_ARGUMENT", "A photo overview does not take a cursor or limit")
     if name in ("topic_messages", "stack_positions") and "position_format" in args:
         from .dossier_positions import FORMAT
         if args["position_format"] != FORMAT:
@@ -571,6 +650,10 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "window_snapshot is true or false")
     if name == "topic_messages" and type(args.get("read_marks", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "read_marks is true or false")
+    if "one_dossier" in args and type(args["one_dossier"]) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "one_dossier is true or false")
+    if "include_notices" in args and type(args["include_notices"]) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "include_notices is true or false")
     if name == "topic_messages" and "dossier_branch" in args:
         _identifier(args["dossier_branch"], "dossier_branch")
         if "dossier_id" not in args or args["dossier_branch"] == args["dossier_id"] or set(args) & {"exchanges", "exchange_layout"}:
@@ -638,9 +721,9 @@ def _view_arguments(name, args):
         elif name == "topic_links":
             from .message_links import cursor_key
             cursor_key(cursor)
-        elif name == "topic_files_by_tag":
+        elif name in ("topic_files", "topic_files_by_tag"):
             from .file_tags import file_cursor
-            file_cursor(cursor)
+            file_cursor(cursor, message_boundary=name == "topic_files")
         elif name in ("dossier_archive", "dossier_archive_by_tag"):
             from .archive_projection import _cursor
             _cursor(args)
@@ -660,9 +743,10 @@ def _view_arguments(name, args):
             from .passkey_end import credential_bytes
             credential_bytes(cursor)
         elif name == "for_you" and args.get("releases") is True:
+            kinds = (0, 1, 2) if args.get("wiki_deadlines") is True else (0, 1)
             if (not isinstance(cursor, list) or len(cursor) != 3
                     or any(type(part) is not int or not -(2**63) < part < 2**63 for part in cursor)
-                    or cursor[0] > 0 or cursor[1] not in (0, 1) or cursor[2] >= 0):
+                    or cursor[0] > 0 or cursor[1] not in kinds or cursor[2] >= 0):
                 raise Refusal("INVALID_ARGUMENT", "Invalid For you release cursor")
         elif name in ("people_admin", "people_sessions", "workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
                     "workspace_team_holds"):
@@ -676,9 +760,17 @@ def _view_arguments(name, args):
         elif name in ("knowledge_wikis", "knowledge_wiki_contents", "knowledge_wiki_sections"):
             from .wiki_frame import frame_cursor
             frame_cursor(name, cursor)
-        elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources"):
+        elif name == "knowledge_page" and "fields" in args:
+            from .wiki_fields import fields_cursor, fields_options
+            fields_cursor(fields_options(args["fields"]), cursor)
+        elif name in ("knowledge_page", "knowledge_page_kinds", "knowledge_page_sources", "knowledge_page_source_facts"):
             from .knowledge_pages import page_cursor
-            page_cursor(name, cursor)
+            page_cursor(name, cursor, documents=args.get("documents") is True)
+        elif name == "knowledge_question_answers":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding answer choices")
+            _identifier(cursor[1], "answer cursor")
         elif name in ("knowledge_page_view", "knowledge_task_history"):
             from .wiki_views import wiki_view_cursor
             wiki_view_cursor(name, cursor)
@@ -693,18 +785,28 @@ def _view_arguments(name, args):
                     or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid Wiki proposal cursor")
             _identifier(cursor[1], "cursor fact ID")
-        elif name == "wiki_dossier_wikis":
+        elif name in ("wiki_dossier_wikis", "outcome_knowledge_wikis"):
             if not isinstance(cursor, list) or len(cursor) != 2:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Wiki list cursor")
             _identifier(cursor[0], "cursor topic ID")
             _identifier(cursor[1], "cursor Wiki ID")
-        elif name == "knowledge":
+        elif name in ("knowledge", "outcome_knowledge_facts"):
             if not isinstance(cursor, str) or len(cursor) > 230:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
-        elif name in ("knowledge_subject_messages", "knowledge_page_note_mentions", "knowledge_page_mentions_in"):
+        elif name == "knowledge_subject_messages":
+            if isinstance(cursor, str):
+                _identifier(cursor, "message cursor")
+            else:
+                if (not isinstance(cursor, list) or len(cursor) != 2
+                        or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
+                    raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding discussion messages")
+                _identifier(cursor[1], "message cursor")
+        elif name in ("knowledge_page_note_mentions", "knowledge_page_mentions_in"):
             _identifier(cursor, "message or Notebook cursor")
         elif name in ("knowledge_page_note_facts", "knowledge_page_linked_from"):
             _identifier(cursor, "fact cursor")
+        elif name == "knowledge_page_photos":
+            _identifier(cursor, "photo cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args

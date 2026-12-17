@@ -162,7 +162,10 @@ export class ArchiveTrash {
       }
       badge.textContent = fresh;
     }
-    action?.setAttribute('aria-label', 'Actions for ' + row.title + (fresh ? `, ${fresh}` : ''));
+    if (action) {
+      const title = row.querySelector('.archive-trash-title').textContent;
+      action.setAttribute('aria-label', 'Actions for ' + title + (fresh ? `, ${fresh}` : ''));
+    }
   }
 
   async load() {
@@ -189,7 +192,6 @@ export class ArchiveTrash {
         const name = item.name?.trim(), excerpt = item.excerpt?.split('\n', 1)[0].trim();
         const title = name || excerpt || 'Dossier';
         const row = element(this.doc, 'li');
-        row.title = title;
         const words = element(this.doc, 'span', 'archive-trash-title', title);
         words.dataset.sourceExcerpt = String(!name && Boolean(excerpt));
         const icon = glyph('trash', this.doc, 13);
