@@ -2842,7 +2842,10 @@ export class StackFeed {
       asideDone: position?.aside_done, trashed: position?.trashed,
       hasRecord: Boolean(stack && hasDossierRecord(this.state, stack)),
       found: Boolean(found), reader, phone, single, open: level === 'open', joined: stack?.joins.has(item.id), placed: stack?.placed != null,
-      splitSources: Boolean(found && this.readNamed),
+      // The position also sees older sources. The loaded map reflects a local
+      // join immediately, before its refreshed position arrives.
+      splitSources: Boolean(this.readNamed && (position?.joined_source_id || stack?.joins.size &&
+        stack.replies.some(row => stack.joins.has(row.id) && !row.withheld && !row.removal))),
       undo: this.undos.length > 0, foldable: stack && foldStep({ level }, 'fold'), openable: stack && foldStep({ level }, 'open'),
       cover: found?.head && firstCoverMenuItem(this.list.ownerDocument, stack) }, (key, value) => {
       if (key === 'star') return dossierStarred ? this.unstarDossier(item, stack) : this.star(item);

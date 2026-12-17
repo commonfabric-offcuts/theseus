@@ -7764,7 +7764,7 @@ function railDossierMenu(item, anchor, choose, notice) {
     position: true, below: position.below, asideDone: position.aside_done, trashed: position.trashed, found: true, reader: false,
     keepOnArchive: item.topic_id === topic?.id && Boolean(views?.dossierPaging && position.starred?.length),
     phone: Boolean(window.matchMedia?.('(max-width: 760px)').matches), open: false,
-    joined: Boolean(acts.joined), placed: position.placed != null, undo: true,
+    joined: Boolean(acts.joined), splitSources: position.joined_source_id, placed: position.placed != null, undo: true,
     foldable: true, openable: true,
   } } })];
 }
@@ -10728,7 +10728,9 @@ async function initialize() {
       run(loadUnread);
     }
   } : null;
-  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
+  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews,
+    invalidate: (key, version, force) => freshness?.invalidate(key, version, force),
+    requestRefresh: options => freshness?.request(options), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
     visitNew.arrive(items);
     // Keep live arrivals until the feed paints, including during a held press.
     arrivalsForFeed ??= new Set();
