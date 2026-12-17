@@ -122,8 +122,16 @@ def main():
             try:
                 for line in sys.stdin:
                     request = json.loads(line)
-                    assert request["method"] == "ready", request
-                    print(json.dumps({"id": request["id"], "answer": {"origin": server.origin, "seed": seed}}), flush=True)
+                    if request["method"] == "source":
+                        answer = command("message.post", "excerpt-" + str(request["id"]), {
+                            "body": request["body"], "divergence_reason": "Source for the message picker.",
+                        }, topic)["result"]
+                    elif request["method"] == "fact":
+                        answer = store().view(actor, "knowledge_fact", {"fact_id": request["fact_id"]})["fact"]
+                    else:
+                        assert request["method"] == "ready", request
+                        answer = {"origin": server.origin, "seed": seed}
+                    print(json.dumps({"id": request["id"], "answer": answer}), flush=True)
             finally:
                 server.shutdown()
                 thread.join()
