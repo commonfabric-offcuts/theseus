@@ -706,7 +706,7 @@ export class ThingsRail {
   isOpen() { return this.doc.documentElement.hasAttribute('data-things-open'); }
   // Whether the rail is on screen: beside the page, or open as a sheet or panel.
   knowledgeReplacesRail() {
-    return this.handles?.topic?.kind !== 'conversation' && this.doc.body?.hasAttribute('data-topic-knowledge');
+    return this.doc.body?.hasAttribute('data-topic-knowledge');
   }
   shows() { return !this.host.hidden && !this.knowledgeReplacesRail() && (this.wide?.matches || this.isOpen()); }
   open() {
@@ -747,6 +747,9 @@ export class ThingsRail {
     // need their own read before they can show a whole Notebook count.
     this.serial++;
     this.lastFound = null;
+    // Knowledge ignores the Feed tag. A failed read must not reuse Links
+    // from the other scope in either direction.
+    if (this.handles?.pickedTag?.()) this.links.resetScope();
     this.knowledgeResources = host;
     this.knowledgeResourceKeys = new AbortController();
     const signal = this.knowledgeResourceKeys.signal;
@@ -765,6 +768,8 @@ export class ThingsRail {
       if (!this.tagShortcut(event)) this.dossierSelection.key(event);
     }, { capture: true, signal });
     for (const [key, label] of KNOWLEDGE_SECTIONS) {
+      // The outcome owns a separately paged Notebook with its own write permission.
+      if (key === 'notebook' && this.handles?.topic?.kind === 'conversation') continue;
       const part = this.sections.get(key);
       part.name.firstChild.textContent = label;
       part.summary.tabIndex = -1;
@@ -772,6 +777,8 @@ export class ThingsRail {
       part.details.hidden = true;
       part.details.toggleAttribute('data-resource-expanded', expanded.includes(key));
       part.drawn = null;
+      part.railSlot = this.doc.createComment(key);
+      part.details.replaceWith(part.railSlot);
       host.append(part.details);
     }
     status.append(this.message, this.retry, announcement);
@@ -788,10 +795,16 @@ export class ThingsRail {
     this.knowledgeResources = null;
     this.imageMenus.reset();
     this.notebookMenus.reset();
-    this.links.close(false);
+    if (this.handles?.pickedTag?.()) this.links.resetScope();
+    else this.links.close(false);
     for (const [key] of KNOWLEDGE_SECTIONS) {
       const part = this.sections.get(key);
-      this.holder.append(part.details);
+      if (!part.railSlot) continue;
+      // The same records need different rows and controls back in the rail.
+      part.drawn = null;
+      part.details.hidden = true;
+      part.railSlot.replaceWith(part.details);
+      part.railSlot = null;
       part.name.firstChild.textContent = part.label;
       part.summary.removeAttribute('tabindex');
       delete part.details.dataset.resourceExpanded;
