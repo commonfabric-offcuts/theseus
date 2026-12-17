@@ -192,3 +192,21 @@ test('1310 at the header only an unrepresented root waits, even when the returni
   assert.equal(context.holdFeedArrivals(context.$('messages'), new Set(['arrival', 'fresh'])), true);
   assert.deepEqual([...waiting], ['fresh']);
 });
+
+test('1310 a previous arrival cannot resume scrolling after a newer dossier returns', () => {
+  const page = nearBottom(), { context } = page;
+  page.frame(0);
+  assert.equal(page.scrolls.length, 1, 'the first arrival starts a glide');
+  // A newer reply brings its dossier above the reading place. Its paint
+  // shifts the old destination while the first glide still has a frame queued.
+  const id = 'returning';
+  context.views.messages.set(id, { id, reply_to: 'b', author_id: 'agent', stack_position: { root_id: 'b' } });
+  context.messageEntries.set(id, { dataset: { id, seq: '3' }, isConnected: true,
+    getBoundingClientRect: () => ({ top: -350, bottom: -100, height: 250 }) });
+  const next = context.beforeRecordArrival(new Set([id]));
+  page.growCard(250);
+  context.afterRecordArrival(next);
+  page.frame(30);
+  assert.equal(page.scrolls.length, 1, 'the old glide must not retarget after the new paint');
+  assert.equal(page.pill(), '↓ 1 new', 'the earlier card is still offered below');
+});
