@@ -1977,13 +1977,16 @@ export class StackFeed {
   }
   // The archive shelf, at the foot of the right rail: none where the page has no right rail, and
   // there the feed keeps its own Archived (N).
+  trashChoice(stack, position) {
+    return { id: position.root_id, topic_id: stack.head.topic_id, body: stack.head.body,
+      acts: { trashed: position.trashed, trash_revision: position.trash_revision } };
+  }
   async trashStack(stack, dossierTitle) {
     const position = positionOf(stack);
     if (!position || this.gone) return;
     const id = position.root_id, topic_id = stack.head.topic_id;
     try {
-      let item = { id, topic_id, body: stack.head.body,
-        acts: { trashed: position.trashed, trash_revision: position.trash_revision } };
+      let item = this.trashChoice(stack, position);
       if (stack.archivedProjection) {
         const page = checkedView(await this.readNamed('topic_messages', { topic_id, message_ids: [id] }), this.instanceId);
         if (this.gone) return;
@@ -1994,7 +1997,7 @@ export class StackFeed {
       this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages), dossierTitle });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false } = {}) {
+  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false, settle } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
@@ -2015,8 +2018,9 @@ export class StackFeed {
           saved = { ...item, acts: { trashed: result.trashed, trash_revision: result.trash_revision } };
         else undo.discard();
       } : null,
-      refused: undo?.discard,
+      refused: () => { undo?.discard(); settle?.(false); },
       committed: result => {
+        settle?.(result.trashed);
         if (this.gone) return;
         if (!projected) this.shelf?.trashChanged(result);
         this.press.after('stacks', () => this.arrange());
@@ -2026,7 +2030,10 @@ export class StackFeed {
           restored?.(result);
         }
       },
-    }).catch(() => { if (!projected && !this.gone) this.shelf?.trash?.reload(); });
+    }).catch(error => {
+      if (!(error instanceof ActFailure)) settle?.(false);
+      if (!projected && !this.gone) this.shelf?.trash?.reload();
+    });
     return true;
   }
   trashPending(id, kind, field) {
@@ -2572,8 +2579,20 @@ export class StackFeed {
     if (target.closest('input,textarea,select,[contenteditable]')) return null;
     const current = () => !this.gone && view.enabled && view.root === root && view.section() === section &&
       section.isConnected && !writing(this.doc.activeElement);
+    if (this.doc.documentElement.dataset.foldOnSwipe === 'on') {
+      // Capture the card at gesture start. A swipe on the name bar always
+      // moves the dossier, even when the preference is on.
+      const gesture = this.gestureTarget(target);
+      if (gesture?.item && !gesture.whole) {
+        const { item } = gesture;
+        return Object.assign(() => {
+          if (current() && section.contains(target) && this.gestureTarget(target)?.item?.id === item.id)
+            this.setFold(item, true, { focus: false });
+        }, { horizontal: true });
+      }
+    }
     return oneDossierSwipe(section, {
-      current, desktop,
+      current, desktop, prepareTrash: () => this.prepareSingleDossierTrash(root),
       capture: node => this.departSingleDossier(node),
       putAway: options => { void workflow.putAway(options); },
     });
@@ -2598,6 +2617,27 @@ export class StackFeed {
       content.style.removeProperty('--one-dossier-swipe-x');
     }
     return departure;
+  }
+
+  prepareSingleDossierTrash(root) {
+    // A second swipe may wait for the previous put-away. Capture its
+    // revision and read boundary now, before another reply can arrive.
+    const stack = this.stackFor(root);
+    const position = stack && positionOf(stack);
+    if (position?.root_id !== root || position.trashed || stack.archivedProjection) return null;
+    const item = this.trashChoice(stack, position);
+    const through = this.observedThrough(root, position.at.messages);
+    return () => {
+      const latest = this.stackFor(root);
+      const now = latest && positionOf(latest);
+      if (now?.root_id !== root || now.trashed || latest.archivedProjection ||
+          now.trash_revision !== item.acts.trash_revision) return false;
+      // A busy or interrupted attempt can still commit on replay. Wait
+      // for the final callback that also owns the Undo notice.
+      return new Promise(settle => {
+        if (!this.setTrash(item, true, { through, settle })) settle(false);
+      });
+    };
   }
 
   archiveSingleDossier(root) {

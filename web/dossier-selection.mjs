@@ -159,7 +159,7 @@ export class DossierSelection {
     }
     if (!row) return;
     consume(event);
-    if (event.shiftKey) {
+    if (event.shiftKey && !(event.metaKey && target.section === 'open')) {
       const anchor = LINK_NOUNS[target.section] ? this.keyboardAnchor ?? this.pressed : this.pressed;
       this.range(target, row.key, anchor, rows);
     }
