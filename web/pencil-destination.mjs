@@ -1,3 +1,4 @@
+import { caretRect } from './notebook-caret.mjs';
 import { checkedView } from './freshness.mjs';
 import { revealSelection } from './reveal.mjs';
 
@@ -33,6 +34,20 @@ export class PencilDestination {
     this.list.hidden = true;
     this.list.addEventListener('mousedown', event => event.preventDefault());
     field.after(this.list);
+    this.place = () => {
+      if (this.list.hidden) return;
+      const box = field.parentElement.getBoundingClientRect();
+      const line = caretRect(field);
+      if (!line || !box.height) return;
+      const below = box.bottom - line.bottom - 5, above = line.top - box.top - 5;
+      const flip = below < Math.min(this.list.scrollHeight, 13 * parseFloat(doc.defaultView.getComputedStyle(doc.documentElement).fontSize))
+        && above > below;
+      this.list.toggleAttribute('data-above', flip);
+      this.list.style.top = (flip ? above : box.height - below) + 'px';
+      this.list.style.setProperty('--picker-space', Math.max(0, flip ? above : below) + 'px');
+    };
+    this.resize = new ResizeObserver(this.place);
+    field.addEventListener('scroll', this.place);
     field.addEventListener('blur', event => { if (!this.list.contains(event.relatedTarget)) this.close(); });
     field.addEventListener('click', () => this.update());
     field.addEventListener('keyup', event => {
@@ -49,6 +64,7 @@ export class PencilDestination {
     this.query = null;
     this.dismissed = null;
     if (this.list.hidden) return;
+    this.resize.disconnect();
     this.list.hidden = true;
     this.list.replaceChildren();
     if (this.field.getAttribute('aria-controls') !== this.list.id) return;
@@ -79,7 +95,7 @@ export class PencilDestination {
       } catch {
         if (current()) this.paint('Destinations could not be read.');
       }
-    }, 150);
+    }, 50);
   }
 
   paint(status) {
@@ -107,6 +123,8 @@ export class PencilDestination {
     }
     this.list.replaceChildren(...nodes);
     this.list.hidden = false;
+    this.resize.observe(this.field.parentElement);
+    this.place();
     this.field.setAttribute('aria-controls', this.list.id);
     this.field.setAttribute('aria-expanded', 'true');
     this.field.setAttribute('aria-autocomplete', 'list');
@@ -118,7 +136,7 @@ export class PencilDestination {
     if (!selected?.id) { this.field.removeAttribute('aria-activedescendant'); return; }
     for (const option of this.list.children) option.setAttribute('aria-selected', String(option === selected));
     this.field.setAttribute('aria-activedescendant', selected.id);
-    revealSelection(selected);
+    revealSelection(selected, { scroller: this.list });
   }
 
   key(event) {
@@ -149,5 +167,9 @@ export class PencilDestination {
     this.choose(row, query);
   }
 
-  dispose() { this.close(); this.list.remove(); }
+  dispose() {
+    this.close();
+    this.field.removeEventListener('scroll', this.place);
+    this.list.remove();
+  }
 }

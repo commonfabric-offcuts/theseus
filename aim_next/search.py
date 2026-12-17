@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from functools import lru_cache
 from itertools import chain
 from operator import itemgetter
 import secrets
@@ -13,6 +14,7 @@ from urllib.parse import urlencode
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json
 from .dossier_tags import PLACE_NAMES, _normalize, _tag_name, shown_tags
 from .file_tags import FILE_AVAILABLE, visible_file_carrier
+from .invite import name_key
 from .knowledge import RECALL_READABLE, SOURCE_LIMIT
 from .knowledge_pages import wiki_record_key
 from .message_edit import mark, plain, withheld
@@ -45,20 +47,27 @@ RESULT_COLUMNS = """
        t.title AS topic_title,t.archived,w.id AS workspace_id,w.title AS workspace_title,
        m.author_id,coalesce(edited.edited_ms,m.sent_ms) AS sent_ms
 """
+# Search titles only. Looking through the message index first can exhaust the
+# general search budget on the first letter. Build follows Pipeline._build_topics:
+# only agent-created topics with a piece in an enabled pipeline are Build topics.
 POST_DESTINATIONS = f'''
-SELECT d.source AS kind, t.id AS topic_id, w.id AS workspace_id, w.title AS outcome,
-       CASE WHEN d.source='outcome' THEN 'Conversation' ELSE t.title END AS topic
-FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
-JOIN topics t ON t.id=CASE d.source WHEN 'topic' THEN d.source_id ELSE (
-    SELECT c.id FROM topics c WHERE c.workspace_id=d.source_id AND c.kind='conversation') END
-JOIN workspaces w ON w.id=t.workspace_id
-WHERE search_fts MATCH :expression
-  AND ((d.source='topic' AND t.kind='topic') OR (d.source='outcome' AND w.coordinator_id IS NOT NULL))
-  AND NOT t.archived AND t.replaced_by IS NULL AND {READABLE}
-  AND (d.source='topic' OR w.owner_id=:actor OR EXISTS (
-      SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))
+WITH builds AS (
+    SELECT p.topic_id FROM pipeline_pieces p JOIN pipelines l ON l.workspace_id=p.workspace_id
+    WHERE l.enabled=1
+)
+SELECT CASE t.kind WHEN 'topic' THEN 'topic' ELSE 'outcome' END AS kind,
+       t.id AS topic_id, w.id AS workspace_id, w.title AS outcome,
+       CASE t.kind WHEN 'topic' THEN t.title ELSE 'Conversation' END AS topic,
+       destination_match(CASE t.kind WHEN 'topic' THEN t.title ELSE w.title END) AS title_rank
+FROM workspaces w CROSS JOIN topics t ON t.workspace_id=w.id
+WHERE t.archived=0 AND t.replaced_by IS NULL AND title_rank>0 AND {READABLE}
+  AND (t.kind='topic' OR (t.kind='conversation' AND w.coordinator_id IS NOT NULL
+      AND (w.owner_id=:actor OR EXISTS (
+          SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))))
   AND NOT ({ENDED}) AND NOT EXISTS (SELECT 1 FROM outcome_reached r WHERE r.workspace_id=w.id)
-ORDER BY (t.id=:current_topic_id) DESC, t.activity_ms DESC, t.id
+ORDER BY (t.id=:current_topic_id) DESC, t.state='done',
+         CASE WHEN t.creator_id IN (SELECT id FROM actors WHERE kind='agent') THEN t.id IN builds ELSE 0 END,
+         title_rank DESC, t.activity_ms DESC, t.id
 LIMIT :limit
 '''
 LATEST_EDIT = """
@@ -796,24 +805,29 @@ class Search:
         if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
             raise Refusal('INVALID_ARGUMENT', f'Search limit must be between 1 and {MAX_RESULTS}')
         topic_id = _identifier(args['current_topic_id'], 'current topic') if 'current_topic_id' in args else ''
-        expression = match_expression(args.get('query'))
-        answer = {'instance_id': self.instance_id, 'partial': False, 'destinations': []}
-        deadline = time.monotonic() + BUDGET_SECONDS
-        db.set_progress_handler(lambda: time.monotonic() >= deadline, 250)
-        try:
-            for row in db.execute(POST_DESTINATIONS, {'expression': expression, 'current_topic_id': topic_id,
-                                                       'actor': actor, 'limit': limit}):
-                answer['destinations'].append({
-                    'kind': row['kind'], 'topicId': row['topic_id'], 'workspaceId': row['workspace_id'],
-                    'outcome': _label(row['outcome']), 'topic': _label(row['topic']),
-                })
-        except sqlite3.OperationalError as error:
-            if str(error) != 'interrupted':
-                raise
-            answer['partial'] = True
-        finally:
-            db.set_progress_handler(None, 0)
-        return answer
+        match_expression(args.get('query'))  # Keep the search view's query validation.
+        needle = name_key(args['query'].strip())
+
+        # SQLite evaluates a matching title for both the filter and the sort.
+        @lru_cache(maxsize=1)
+        def rank(title):
+            text = name_key(title)
+            at = text.find(needle)
+            if at < 0:
+                return 0
+            while at > 0 and text[at - 1].isalnum():
+                at = text.find(needle, at + 1)
+                if at < 0:
+                    return 1
+            return 2
+
+        db.create_function('destination_match', 1, rank, deterministic=True)
+        rows = db.execute(POST_DESTINATIONS, {'current_topic_id': topic_id, 'actor': actor, 'limit': limit})
+        return {'instance_id': self.instance_id, 'partial': False, 'destinations': [
+            {'kind': row['kind'], 'topicId': row['topic_id'], 'workspaceId': row['workspace_id'],
+             'outcome': _label(row['outcome']), 'topic': _label(row['topic'])}
+            for row in rows
+        ]}
 
     def _view_search(self, db, actor, args):
         outcome_knowledge = args.get('outcome_knowledge', False)

@@ -4980,6 +4980,7 @@ function registerOneDossierWorkflow(view) {
         if (!p || !current()) return;
         const reply = replies.surface(p), field = reply?.field;
         if (!field) return;
+        reply.enableReplyDestinations(composer);
         resting = field.value === '' && reply.editor?.draft?.attachments?.length === 0;
         field.placeholder = `Reply in ${title}…`;
         field.setAttribute('aria-label', field.placeholder);

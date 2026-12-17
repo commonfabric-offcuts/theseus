@@ -68,6 +68,64 @@ class SearchCase(ReaderCase):
                                     expected={"topic_revision": topic["version"]}))
         self.assertEqual(first(current_topic_id="t2"), ["t1"])
 
+    def test_pencil_short_titles_ignore_message_index_and_rank_word_starts(self):
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id)"
+                           " VALUES (?,'t1','owner','Report review','[]','[]','[]',?)",
+                           ((f"report-{i}", f"report-op-{i}") for i in range(30001)))
+            self.assertGreater(db.execute("SELECT count(*) FROM search_fts WHERE search_fts MATCH 're*'").fetchone()[0], 30000)
+            db.executemany("INSERT INTO topics(id, workspace_id, title, creator_id, version, activity_ms, state) "
+                           "VALUES (?, 'w1', ?, ?, 1, ?, ?)", [
+                ("recent", "Readings", "owner", 20, "active"),
+                ("word", "Daily—Review", "owner", 10, "active"),
+                ("inside", "Spreadsheet", "owner", 40, "active"),
+                ("build", "Release", "agent-a", 80, "active"),
+                ("done", "Reports", "owner", 100, "done"),
+                ("accent", "École", "owner", 10, "active"),
+            ])
+            db.execute("INSERT INTO pipelines VALUES ('w1',1,'Build','item','items',1,0,'{}',1)")
+            db.executemany("INSERT INTO pipeline_pieces (id, workspace_id, kind, topic_id, version) "
+                           "VALUES (?, 'w1', 'piece', ?, 1)", [('p1', 'build'), ('p2', 'word')])
+
+        def matches(words, **extra):
+            result = self.store.view('owner', 'search', {'query': words, 'post_destinations': True, **extra})
+            self.assertFalse(result['partial'], result)
+            return [row['topicId'] for row in result['destinations']]
+
+        # A common letter used to compete with every matching message for the FTS budget.
+        with patch('aim_next.search.BUDGET_SECONDS', 0):
+            for query in ('R', 're', 'RE'):
+                self.assertEqual(matches(query), ['recent', 'word', 'inside', 'build', 'done'])
+            self.assertEqual(matches('re', current_topic_id='done', limit=2), ['done', 'recent'])
+            self.assertEqual(matches('é'), ['accent'])
+            self.assertEqual(matches('e\u0301'), ['accent'])
+            self.assertEqual(matches('pread'), ['inside'])
+
+    def test_pencil_destination_eligibility_for_topics_and_conversations(self):
+        def matches(actor='owner'):
+            result = self.store.view(actor, 'search', {'query': 't', 'post_destinations': True})
+            self.assertFalse(result['partial'], result)
+            return {(row['kind'], row['topicId']) for row in result['destinations']}
+
+        conversation, = self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0]
+        both = {('topic', 't1'), ('outcome', conversation)}
+        self.assertEqual(matches(), both)
+        self.assertEqual(matches('outsider'), set())
+        self.participation('other-reader', True)
+        self.assertEqual(matches('other-reader'), {('topic', 't1')})
+        self.sql("UPDATE topics SET replaced_by=? WHERE id='t1'", (conversation,))
+        self.assertEqual(matches(), {('outcome', conversation)})
+        self.sql("UPDATE topics SET replaced_by=NULL WHERE id='t1'")
+        self.sql("UPDATE workspaces SET coordinator_id=NULL WHERE id='w1'")
+        self.assertEqual(matches(), {('topic', 't1')})
+        self.sql("UPDATE workspaces SET coordinator_id='agent-a' WHERE id='w1'")
+        self.sql("INSERT INTO outcome_ends (workspace_id, seq, state, set_by, set_ms) VALUES ('w1',1,'archived','owner',1)")
+        self.assertEqual(matches(), set())
+        self.sql("INSERT INTO outcome_ends (workspace_id, seq, state, set_by, set_ms) VALUES ('w1',2,'open','owner',2)")
+        self.assertEqual(matches(), both)
+        self.sql("INSERT INTO outcome_reached (workspace_id, words, reached_by, reached_ms) VALUES ('w1','Done','owner',3)")
+        self.assertEqual(matches(), set())
+
     def test_pencil_post_checks_destination_and_audience_and_keeps_draft(self):
         topic = {"topic_id": "t1"}
         source = {"kind": "topic", "id": "t1"}
