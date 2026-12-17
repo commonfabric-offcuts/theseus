@@ -89,11 +89,11 @@ try {
         await page.mouse.move(barX, barY, { steps: Math.ceil(cardBox.y + 8 - barY) });
         assert.equal(await toolbar.isVisible(), true, 'the toolbar stays lit while the pointer crosses to it');
         await openEdit(toolbar.getByRole('button', { name: 'Edit', exact: true }));
-        await window.getByRole('button', { name: 'More for this message', exact: true }).click();
+        await window.getByRole('button', { name: 'More for this dossier', exact: true }).click();
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));
         await words.click({ button: 'right' });
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));
-        await window.getByRole('button', { name: 'More for this message', exact: true }).click();
+        await window.getByRole('button', { name: 'More for this dossier', exact: true }).click();
         await menu.getByRole('menuitem', { name: /^Tags…/ }).click();
         const picker = page.getByRole('dialog', { name: 'Tags', exact: true });
         const search = picker.getByRole('textbox', { name: 'Find or add a tag' });
