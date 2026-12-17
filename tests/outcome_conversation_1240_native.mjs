@@ -245,7 +245,7 @@ try {
         await cdp.detach();
       } else if (phone) {
         // Put-it-away is the touch alternative to the same swipe path.
-        await press(stack(pending).getByRole('button', { name: 'Put this dossier away' }));
+        await press(stack(pending).getByRole('button', { name: 'Put away' }));
       } else {
         await active.hover();
         await page.mouse.wheel(-91, 0);

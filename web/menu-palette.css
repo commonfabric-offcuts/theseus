@@ -24,3 +24,29 @@
   .message-menu-list.menu-palette button.palette-icon{min-height:2.75rem;width:3rem}
   .message-menu-list.menu-palette .palette-pair button,.message-menu-list.menu-palette .palette-keys button{min-height:2.75rem}
 }
+
+.message-menu-list.dossier-palette {
+  max-block-size:calc(var(--vv-height,100dvh) - 16px);
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.message-menu-list.dossier-palette.menu-sheet {
+  max-block-size:var(--vv-height,100dvh);
+}
+.dossier-palette .palette-reply-row {
+  display:flex;
+  justify-content:space-between;
+}
+.message-menu-list.dossier-palette .palette-reply-row button:not(.palette-retract) {
+  flex:1;
+}
+.dossier-palette .palette-marks button.palette-icon {
+  flex:0 1 2.6rem;
+  min-inline-size:0;
+}
+.dossier-palette .palette-pair .palette-seg button {
+  min-block-size:2rem;
+}
+@media(pointer:coarse){
+  .dossier-palette .palette-pair .palette-seg button {min-block-size:2.75rem}
+}

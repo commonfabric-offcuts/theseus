@@ -240,10 +240,8 @@ export class CardDesignPicker {
       const words = inline ? '✦' : (enabled ? '✦ Design: on' : '✦ Design: off');
       if (this.toggle.textContent !== words) this.toggle.textContent = words;
       if (inline) {
-        this.toggle.title = 'Design this message';
-        this.toggle.setAttribute('aria-label', this.toggle.title);
+        this.toggle.setAttribute('aria-label', 'Design this message');
       } else {
-        this.toggle.removeAttribute('title');
         this.toggle.removeAttribute('aria-label');
       }
     }

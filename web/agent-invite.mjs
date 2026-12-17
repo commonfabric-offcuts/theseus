@@ -97,8 +97,7 @@ export class AgentInvite {
   constructor({ host, invitation, workspace, invited = () => {}, copier = copyText, panel = null }) {
     Object.assign(this, { host, invitation, workspace, invited, copier, panel });
     this.manage = false; this.busy = false; this.harness = HARNESSES[0][0];
-    this.opener = element('button', { type: 'button', id: 'invite-agent', className: 'choice-chip add-chip',
-      title: 'Invite an agent to this outcome' }, element('span', { textContent: '+ Invite agent' }));
+    this.opener = element('button', { type: 'button', id: 'invite-agent', className: 'choice-chip add-chip' }, element('span', { textContent: '+ Invite agent' }));
     this.opener.setAttribute('aria-expanded', 'false');
     this.opener.onclick = () => this.toggle();
     this.input = element('input', { id: 'invite-agent-name', type: 'text', autocomplete: 'off', placeholder: 'Agent’s name', spellcheck: false });
@@ -113,7 +112,7 @@ export class AgentInvite {
     this.chips = element('div', { className: 'state-chips invite-harness' });
     this.chips.setAttribute('role', 'group'); this.chips.setAttribute('aria-label', 'The agent runs in');
     for (const [id, name] of HARNESSES) {
-      const chip = element('button', { type: 'button', className: 'choice-chip', textContent: name, title: `The agent runs in ${name}` });
+      const chip = element('button', { type: 'button', className: 'choice-chip', textContent: name });
       chip.dataset.harness = id;
       // The focus goes back to the name, so Return invites.
       chip.onclick = () => { if (this.busy) return; this.harness = id; this.paintChips(); this.input.focus(); };
@@ -126,7 +125,7 @@ export class AgentInvite {
     this.said.setAttribute('role', 'status');
     this.copyButton = glyphButton('invite-copy', 'Copy the prompt', COPY_PATH);
     this.copyButton.onclick = () => this.copy();
-    this.closeButton = element('button', { type: 'button', className: 'invite-close', textContent: '×', title: 'Close the prompt' });
+    this.closeButton = element('button', { type: 'button', className: 'invite-close', textContent: '×' });
     this.closeButton.setAttribute('aria-label', 'Close the prompt');
     this.closeButton.onclick = () => this.closePrompt();
     this.text = element('pre', { id: 'invite-prompt-text', className: 'invite-prompt-text', tabIndex: 0 });
@@ -240,7 +239,7 @@ export class AgentInvite {
 
 const COPY_PATH = 'M8 8h12v12H8z M16 8V4H4v12h4';
 function glyphButton(className, label, path) {
-  const button = element('button', { type: 'button', className, title: label });
+  const button = element('button', { type: 'button', className });
   button.setAttribute('aria-label', label);
   button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`;
   return button;

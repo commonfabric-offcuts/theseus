@@ -244,6 +244,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
   const api = { bootstrap: async () => bootstrap, view: async (name, args) => {
     calls.push({ name, args });
+    if (name === 'unfollowed_outcomes') return { instance_id: 'fixture', outcomes: [], stand_ins: {}, unfollow_revision: 0 };
     if (name === 'topic') return { instance_id: 'fixture', topic, participants: [],
       summary: { topic_id: topic.id, latest_message_id: [...views.messages.values()].at(-1)?.id ?? null } };
     if (name === 'topic_dossiers') return { instance_id: 'fixture', topic_id: args.topic_id, items: [],
@@ -1865,14 +1866,14 @@ test('a reply set aside with its words kept has a Set aside chip the guard does 
   const f = fixture();
   const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
   registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => [host.firstElementChild?.textContent, Boolean(host.firstElementChild?.title)]);
+  const shown = () => f.get('topic-pending').children.map(host => [host.firstElementChild?.textContent, Boolean(host.firstElementChild?.getAttribute('aria-label'))]);
   const page = (aside, items = []) => { f.registry.pending = () => ({ items, next_cursor: null, through: 5, aside }); f.changed(modal); return shown(); };
   const kept = (id, restored) => ({ id, restored, body: 'Words of ' + id, attachments: [], topic_id: 't1' });
-  assert.deepEqual(page([kept('a', false)]), [['Set aside 1', true]], 'its words kept only on its line: a named chip with a tooltip');
+  assert.deepEqual(page([kept('a', false)]), [['Set aside 1', true]], 'its words kept only on its line: a named chip');
   assert.deepEqual(f.registry.inDoubt, [], 'nothing is in doubt, so the guard names nothing');
   assert.deepEqual(page([kept('a', false), kept('b', true)]), [['Set aside 1', true]], 'one whose words went back into the writing is not counted');
   assert.deepEqual(page([kept('b', true)]), [], 'with every reply set aside back in the writing there is no chip');
-  assert.deepEqual(page([kept('a', false)], [{ id: 'other', send_status: 'unknown' }]), [['Review 1 reply', false]], 'a reply in doubt keeps its Review button, which opens the same list');
+  assert.deepEqual(page([kept('a', false)], [{ id: 'other', send_status: 'unknown' }]), [['Review 1 reply', true]], 'a reply in doubt keeps its Review button, which opens the same list');
 });
 
 // Item 118: "Review 2 replies" opens those two. A reply checked as sent
@@ -2596,11 +2597,11 @@ test('a creator can add and remove topic participants, and another reader can ad
   await creator.initialize();
   const opener = walk(creator.get('participants')).find(node => node['aria-label'] === 'Add to this topic');
   assert.ok(opener, 'its manager is offered Add to this topic');
-  assert.equal(opener.title, 'Add to this topic');
+  assert.equal(opener.getAttribute('aria-label'), 'Add to this topic');
   assert.equal(removeButton(creator.get('participants'), 'fable'), undefined);
   opener.onclick();
   assert.equal(opener['aria-label'], 'Done');
-  assert.equal(opener.title, 'Done');
+  assert.equal(opener.getAttribute('aria-label'), 'Done');
   assert.ok(removeButton(creator.get('participants'), 'fable'));
   opener.onclick();
   assert.equal(opener['aria-label'], 'Add to this topic');
@@ -2937,7 +2938,7 @@ test('a card in the topic log says when its message was sent, and a message from
   assert.deepEqual(parts('m2'), ['fable']);
   assert.deepEqual(parts('m3'), ['fable', ' · Yesterday 9:12 PM']);
   assert.deepEqual(parts('m4'), ['fable', ' · 7:41 AM Tue Nov 3'], 'earlier: dated as before');
-  assert.equal(times('m1').children[1].title, '5:44 AM Thu Nov 5', 'a time\'s title keeps its date');
+  assert.equal(times('m1').children[1].dateTime, new Date(sent).toISOString());
 });
 
 test('the page watches the viewer\'s day once, and at a new day repaints every shown time with the list held in place', async () => {
@@ -3236,6 +3237,7 @@ const lightAndLine = async (waits, listed) => {
     : { light: 'quiet', label: 'Quiet', short: { kind: 'since', ms: 1 }, unreadable: false };
   f.api.view = async (name, args) => {
     f.calls.push({ name, args });
+    if (name === 'unfollowed_outcomes') return { instance_id: 'fixture', outcomes: [], stand_ins: {}, unfollow_revision: 0 };
     if (name === 'attention') return { instance_id: 'fixture', unread: 0, addressed: 0, latest_addressed: [], waiting_on_me: 0, latest_waiting: [],
       waiting_outcomes: { count: state.waits.length, here: state.waits.includes(args?.workspace_id) } };
     if (name === 'workspaces') {
@@ -5159,7 +5161,7 @@ test('a covered dossier keeps its first sheet above every message through an edi
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
     assert.deepEqual(tools.children.map(button => button.dataset.tool ?? button.getAttribute('aria-label')),
-      ['reply', 'dossier-reply', 'Pop out dossier', 'menu', 'keep']);
+      ['reply', 'archive', 'menu', 'keep']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };
@@ -6249,6 +6251,7 @@ async function decisionPage889(options) {
 // to the app's existing callback. Only event/transport/device ports are fake.
 async function foldPage908(acts = {}) {
   const d = await decisionPage889(), { f } = d;
+  f.runObservation('globalThis.getComputedStyle = window.getComputedStyle;');
   f.views.ownAct = TopicViews.prototype.ownAct;
   const item = f.views.messages.get(d.item.id); item.acts = { fold_revision: 3, ...acts };
   d.presentation.source.topic_id = 't1';

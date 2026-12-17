@@ -679,20 +679,13 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   gap: 0 .35em;
 }
 .agent-send-destination {
-  display: flex;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-inline-size: 0;
   max-inline-size: 100%;
-  white-space: nowrap;
-}
-.agent-send-destination > span {
-  min-inline-size: 0;
-  max-inline-size: 40ch;
   overflow: hidden;
-  text-overflow: ellipsis;
-}
-.agent-send-destination > span:first-child {
-  flex-shrink: 0;
-  max-inline-size: min(40%, 24ch);
+  overflow-wrap: anywhere;
 }
 .agent-send-receipt a {
   color: var(--accent);
@@ -2063,7 +2056,7 @@ dialog.wiki-filing {
 .knowledge-materials { margin-block: 1.25rem; }
 .knowledge-materials-head { display: flex; flex-wrap: wrap; gap: .25rem .55rem; align-items: baseline; margin-block-end: .45rem; }
 .knowledge-materials-head > span { color: var(--knowledge-muted); font-size: .78125rem; }
-.knowledge-resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.knowledge-resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: .75rem; }
 .knowledge-resources .things-sec {
   margin: 0; padding: .25rem .7rem .4rem; min-inline-size: 0;
   border: 1px solid var(--knowledge-line); border-radius: .625rem; background: var(--knowledge-paper);
@@ -2083,6 +2076,7 @@ dialog.wiki-filing {
 .knowledge-resources .things-body { padding: .25rem 0 0; }
 .knowledge-resources .things-quiet { margin: .45rem 0; }
 .knowledge-resources .things-sec:not([data-resource-expanded]) :is(.things-list, .things-thumbs) > :nth-child(n+4) { display: none; }
+.knowledge-resources .things-sec:not([data-resource-expanded]) .knowledge-files-next { display: none; }
 .knowledge-resources .things-sec .things-thumbs { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .knowledge-resources :is(.things-list, .things-thumbs) > * + * { border-top: 1px solid var(--knowledge-line); }
 .knowledge-resources :is(.things-list a.row, .things-thumbs a.thumb, .outcome-link) {

@@ -631,7 +631,7 @@ try {
       await page.emulateMedia({ colorScheme: 'light' });
     }
     assert.equal(await page.evaluate(() => String(document.getSelection())), '');
-    await open(ids[1]).click({ modifiers: ['Meta'] });
+    await open(ids[1]).press('Space');
     await expectSelection(2);
     await page.keyboard.press('Space');
     await expectSelection(3);
@@ -765,7 +765,7 @@ try {
       }
       assert.ok(held, 'Core held the old selection reply');
       assert.ok((await page.evaluate(() => window.menuListenerCount())).some(key => key.endsWith(':cancelPendingSet')));
-      await open(ids[0]).click({ modifiers: ['Meta'] });
+      await open(ids[0]).press('Space');
       await expectSelection(2);
     } finally {
       await control({ method: 'read_release', hold_id: holdId });
@@ -774,7 +774,7 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await menu.count(), 0, 'a stale selection read exposes no menu');
     await expectSelection(2);
-    await open(ids[0]).click({ modifiers: ['Meta'] });
+    await open(ids[0]).press('Space');
     await expectSelection(3);
     // Change one revision after the menu read but before Core receives the batch.
     let refused = false;
@@ -832,7 +832,7 @@ try {
     const tagSwitch = name => page.locator('#things .tag-switch[data-tag-key="' + name + '"]');
     await tagSwitch('trail').click();
     const matching = open(surviving.message_id);
-    await matching.click({ modifiers: ['Shift'] });
+    await matching.click({ modifiers: ['Meta', 'Shift'] });
     await expectSelection(1);
     if (engine === 'chromium') await page.screenshot({ path: output + '/1280-tags.png' });
     await openSet(matching, 1);
@@ -864,9 +864,9 @@ try {
     await archive(archiveRight.message_id).click({ modifiers: ['Meta'] });
     await archive(archiveRight.message_id).waitFor({ state: 'detached' });
     assert.equal(await counts.count(), 0, 'idle Cmd-click keeps the restore behavior');
-    await open(archiveLeft.message_id).click({ modifiers: ['Shift'] });
+    await open(archiveLeft.message_id).click({ modifiers: ['Meta', 'Shift'] });
     await expectSelection(1);
-    await open(archiveRight.message_id).click({ modifiers: ['Meta'] });
+    await open(archiveRight.message_id).press('Space');
     await expectSelection(2);
     await openSet(open(archiveRight.message_id), 2);
     await menu.getByRole('menuitem', { name: 'Archive 2', exact: true }).click();

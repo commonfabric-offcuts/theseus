@@ -62,7 +62,10 @@ try {
       };
       const inspect = async (name, joined, floating = false) => {
         await reveal(root);
-        if (floating) await press(tools(root).locator('.message-pop-out'));
+        if (floating) {
+          await press(tools(root).locator('[data-tool=menu]'));
+          await press(choice('floating-window'));
+        }
         const panel = page.locator('.message-window:visible');
         await press(floating ? panel.locator('.message-window-actions .message-window-more') : tools(root).locator('[data-tool=menu]'));
         await menu.waitFor();
@@ -104,7 +107,6 @@ try {
       if (!phone) await inspect('floating-ordinary', false, true);
       await reveal(source);
       await press(tools(source).locator('[data-tool=menu]'));
-      if (phone) await press(choice('moves'));
       if (phone) await press(choice('join-up'));
       else await choice('join-up').press('Enter');
       await joinAndRefresh(choice('confirm-join'));

@@ -187,6 +187,7 @@ export class InlineComposer {
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
+      this.pencilReplyFocus = null;
       this.sheetHeight.close();
       this.resetSheetHeight();
       const sent = this.sentClosing; this.sentClosing = null;
@@ -424,7 +425,8 @@ export class InlineComposer {
     const button = this.$('kind-' + kind);
     button?.addEventListener('click', () => {
       const leavingSearch = this.mode === 'search' && kind !== 'search';
-      if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch) button.focus({ preventScroll: true });
+      if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch && !this.pencilOwnsTabFocus)
+        button.focus({ preventScroll: true });
     });
     button?.addEventListener('keydown', event => {
       if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -443,13 +445,15 @@ export class InlineComposer {
         : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : null;
       if (next === null) return;
       event.preventDefault(); event.stopPropagation();
-      if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true })) this.$('kind-' + kinds[next]).focus();
+      if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true }) && !this.pencilOwnsTabFocus)
+        this.$('kind-' + kinds[next]).focus();
     });
   }
   // Only the single-dossier center supplies a Reply destination.
   defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
   setDossierReply(target, { afterFirstPaint = false } = {}) {
     if (this.dossierReply?.root === target?.root) return;
+    this.pencilReplyFocus = null;
     this.dossierReply = target;
     const tab = this.$('kind-dossier-reply');
     if (target && !tab) {
@@ -498,13 +502,42 @@ export class InlineComposer {
   }
   dossierReplyReady(resting) {
     this.root.style.minBlockSize = '';
+    const field = this.hostedReplyField;
+    const request = this.pencilReplyFocus;
+    this.pencilReplyFocus = null;
+    if (field && request && this.dossierPencilOpen && this.opening === request.opening &&
+        this.root.ownerDocument.activeElement === request.active) this.focusPencilTab();
     // Learn the height when the editor is ready. Reusing it on put-away
     // avoids forcing the old and new boxes through layout in the gesture.
-    if (this.hostedReplyField) {
+    if (field) {
       const width = this.root.ownerDocument.defaultView.innerWidth;
       this.shownReplyFootprint = { width, height: this.root.offsetHeight };
       if (resting) this.replyFootprint = this.shownReplyFootprint;
     }
+  }
+  get dossierPencilOpen() { return Boolean(this.sheet?.open && this.callbacks.oneDossierMode?.()); }
+  get pencilOwnsTabFocus() {
+    return this.dossierPencilOpen && (this.mode !== 'conversation' || !this.conversation?.result);
+  }
+  focusWritingEnd(field) {
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(field.value.length, field.value.length);
+  }
+  focusPencilTab() {
+    if (this.mode !== 'dossier-reply') {
+      this.focusWritingEnd(this.mainField());
+      return;
+    }
+    const field = this.hostedReplyField;
+    if (!field) {
+      const tab = this.$('kind-dossier-reply');
+      tab.focus({ preventScroll: true });
+      this.pencilReplyFocus = { opening: this.opening, active: tab };
+      return;
+    }
+    // Reply can finish loading while its tab is hidden and be measured at width zero.
+    this.dossierReply.fit?.();
+    this.focusWritingEnd(field);
   }
   mainField() {
     if (this.mode === 'search') return this.search.input;
@@ -513,7 +546,7 @@ export class InlineComposer {
   get hostedReplyField() {
     if (this.mode === 'dossier-reply') {
       const host = this.$('center-dossier-reply');
-      return host?.hidden ? null : host?.querySelector('textarea:not([hidden])');
+      return host?.hidden ? null : host?.querySelector('textarea[id$="-writing-body"]:not([hidden])');
     }
     return this.mode === 'conversation' ? this.dossier?.reply.editingField : null;
   }
@@ -523,6 +556,7 @@ export class InlineComposer {
         this.pageBusy() || this.destinationClearing || this.postingSelected || this.conversation?.sending || !this.kinds.includes(kind) ||
         kind === 'note-card' && this.callbacks.notebook?.mayWrite !== true) return false;
     const previousField = this.mainField();
+    this.pencilReplyFocus = null;
     this.mode = kind;
     if (kind === 'dossier-reply') this.kind = 'message';
     else if (kind !== 'search' && kind !== 'conversation') this.kind = kind;
@@ -535,9 +569,12 @@ export class InlineComposer {
       this.callbacks.openConversation?.();
     }
     this.paintStatus();
-    const field = this.mainField();
-    if (!fromStrip && (field !== previousField || this.hostedReplyField)) field.focus({ preventScroll: true });
-    if (!fromStrip && kind === 'dossier-reply' && !this.hostedReplyField) this.dossierReply.focusWhenReady?.();
+    if (this.pencilOwnsTabFocus) this.focusPencilTab();
+    else if (!fromStrip) {
+      const field = this.mainField();
+      if (field !== previousField || this.hostedReplyField) field.focus({ preventScroll: true });
+      if (kind === 'dossier-reply' && !this.hostedReplyField) this.dossierReply.focusWhenReady?.();
+    }
     return true;
   }
   recoverConversationWriting() {
@@ -915,17 +952,19 @@ export class InlineComposer {
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     if (returnFocus === headerNote || returnFocus?.id === 'new-message') returnFocus?.setAttribute('aria-expanded', 'true');
     this.noteTarget = '';
-    this.chooseKind?.(kind ?? this.defaultKind());
+    const activated = this.chooseKind?.(kind ?? this.defaultKind());
     this.syncWidthPlacement?.({ opening: true });
     // Start at one line and fit the writing at the sheet’s current width.
     this.bar.fit();
     const result = this.conversation?.result;
     const postedLink = result?.target && this.destinationMode() ? this.$('post-destination-open')
       : result && this.mode === 'conversation' ? this.$('conversation-open') : null;
-    const field = this.hostedReplyField ?? postedLink ?? (kind === 'search' ? this.search.input : this.field);
-    field.focus();
-    if (this.mode === 'conversation' && this.conversation.result) this.dossier?.reply.focusWhenReady();
-    this.field.setSelectionRange(this.field.value.length, this.field.value.length);
+    if (!activated || !this.pencilOwnsTabFocus) {
+      const field = this.hostedReplyField ?? postedLink ?? (kind === 'search' ? this.search.input : this.field);
+      field.focus();
+      if (this.mode === 'conversation' && this.conversation.result) this.dossier?.reply.focusWhenReady();
+      this.field.setSelectionRange(this.field.value.length, this.field.value.length);
+    }
     if (!this.sheetHeight?.open()) this.trackSheetHeight();
     return true;
   }
@@ -1182,7 +1221,7 @@ export class InlineComposer {
       place: selected ? 'the destination' : null,
       send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
-      to: day || this.cardReply && !wake ? null : this.$('writing-to'),
+      to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply') ? null : this.$('writing-to'),
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
     const waitingForRecipient = !this.conversation?.pending?.target && choice.waitingForRecipient === true;
@@ -1304,9 +1343,8 @@ export class InlineComposer {
     if(state.readOnly||!active)this.input?.mentions?.close();
     this.$('save-state').textContent = this.presentation.availabilityUnconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message;
     this.$('save-state').dataset.save = this.presentation.availabilityUnconfirmed ? '' : state.sign;
-    const hoverHints = !this.root.closest?.('.for-you-reply');
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign
-      ? null : this.callbacks.savedAt(editor), { hoverHint: hoverHints });
+      ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
     this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
     this.$('retry').hidden = Boolean(editor.authorityRecovery || this.presentation.availabilityChecking ||
@@ -1324,7 +1362,6 @@ export class InlineComposer {
     if (review) {
       const button = this.$('review-versions');
       button.textContent = review.text;
-      if (hoverHints) button.title = review.title;
     }
     // Status updates do not touch text or caret, even when uploads finish.
     this.paintImages(); this.callbacks.renderPending(this.$('pending'), editor, this.presentation);
@@ -1527,7 +1564,13 @@ export class InlineComposer {
       editor.edit(choice);
       const draft = editor.draft;
       const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null);
-      if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
+      if (this.admits(p, editor) && editor.draft !== draft) {
+        this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
+        if (this.cardReply && this.root?.closest?.('#inline-center-dossier-reply')?.closest('#new-message-sheet')?.open)
+          this.focusWritingEnd(this.field);
+        else this.field.focus({ preventScroll: true });
+        this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached));
+      }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
       const completion = { p, editor, opening, version, cycle, noticeVersion, openSent, agentDay,
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
