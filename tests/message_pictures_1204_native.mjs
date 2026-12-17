@@ -311,13 +311,24 @@ try {
       const card = page.locator(`.message-card[data-id="${prepared.wide}"]`);
       const tile = card.locator('.card-image');
       await tile.waitFor();
-      await page.waitForFunction(id => document.querySelector(`.message-card[data-id="${id}"] .card-image`).clientWidth > 400, prepared.wide);
+      // A second waitForFunction poll can evaluate a string under the
+      // page's script policy. Check the changing tile from the test instead.
+      const waitForWidth = async matches => {
+        const deadline = Date.now() + 7500;
+        while (true) {
+          const width = await tile.evaluate(node => node.clientWidth);
+          if (matches(width)) return;
+          assert.ok(Date.now() < deadline, 'Unexpected picture tile width ' + width);
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+        }
+      };
+      await waitForWidth(width => width > 400);
       const reserved = await tile.boundingBox();
       closeEnough(reserved.width, reserved.height * 1758 / 706);
       assert.equal(await card.locator('.message-author .carry-image:visible').count(), 1);
       release();
       await tile.getByText('schedule.png', { exact: true }).waitFor();
-      await page.waitForFunction(id => document.querySelector(`.message-card[data-id="${id}"] .card-image`).clientWidth < 70, prepared.wide);
+      await waitForWidth(width => width < 70);
       assert.equal(await card.locator('.message-author .carry-image:visible').count(), 1);
       console.log(engine + ': known dimensions reserved space, and a refused read returned to a file-name tile.');
     } finally {
