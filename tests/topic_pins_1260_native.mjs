@@ -85,7 +85,7 @@ try {
           summaries: calls.filter(call => call.name === 'topic_pins').length };
       };
       const roundTrip = async count => {
-        const before = await page.evaluate(() => performance.timeOrigin);
+        const before = await page.evaluate(() => window.pinDocument = crypto.randomUUID());
         for (const id of ['pins-away', 't1']) {
           if (phone) await page.locator('#rail-open').tap();
           const link = page.locator(`#outline a[data-topic-id="${id}"]`);
@@ -93,7 +93,7 @@ try {
           await page.evaluate(() => { window.pinReadChecks.length = 0; });
           await press(link);
           await opened(id);
-          assert.equal(await page.evaluate(() => performance.timeOrigin), before, 'in-place topic switch');
+          assert.equal(await page.evaluate(() => window.pinDocument), before, 'in-place topic switch');
           if (id === 'pins-away') assert.equal(await strip.isVisible(), false, 'pins stay in their own topic');
         }
         await wantRows(count);
@@ -139,7 +139,10 @@ try {
       assert.equal(cover.status, 'committed');
       await set(roots[5], 'cover');
       await set(reply, 'message');
-      await control({ method: 'mark', operation_id: 'pins-unread', message_ids: [child], marked: true });
+      const reminder = await control({ method: 'agent_message', operation_id: 'pins-reminder',
+        reply_to: reply, reply_without_quote: 'A trail update.', body: 'The footbridge is open again.', read: true });
+      assert.equal(reminder.status, 'committed');
+      await control({ method: 'mark', operation_id: 'pins-unread', message_ids: [reminder.result.message_id], marked: true });
       await page.reload();
       await wantRows(3);
       assert.equal(await rowsShowing.nth(2).locator('.topic-pin-unread').innerText(), '1 new');
