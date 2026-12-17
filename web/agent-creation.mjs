@@ -4,7 +4,7 @@ import { ROLE_LABELS } from './role-chips.mjs';
 import { seatEfforts, seatModels } from './seat-journal.mjs';
 import { seatWords } from './headless-seat.mjs';
 import { flashAttention, revealSelection } from './reveal.mjs';
-import { agentCreationRecord } from './agent-creation-record.mjs';
+import { agentCreationRecord, confirmedAgent } from './agent-creation-record.mjs';
 
 const programs = [['hosted', 'Theseus'], ...HARNESSES];
 const isHosted = value => value === 'hosted';
@@ -54,8 +54,8 @@ export function roleWarnings(team, roles, resolvedRoles) {
 // step replaces it in the same storage write as its receipt. Reloading the
 // tab or returning to the grid can resume an exact, partially applied draft.
 export class AgentCreation {
-  constructor({ api, bootstrap, read, workspace, topicId = null, storage = sessionStorage, id = () => crypto.randomUUID() }) {
-    Object.assign(this, { api, read, storage, id, workspace, principal: bootstrap.actor_kind },
+  constructor({ api, bootstrap, read, workspace, colors, topicId = null, storage = sessionStorage, id = () => crypto.randomUUID() }) {
+    Object.assign(this, { api, read, storage, id, workspace, colors, principal: bootstrap.actor_kind },
       agentCreationRecord(bootstrap, workspace, topicId, storage));
     this.topicId = this.record?.topicId ?? topicId;
   }
@@ -88,6 +88,7 @@ export class AgentCreation {
       if (receipt.recorded === true && receipt.status === 'committed' && matches(receipt.result)) {
         if (kind === 'workspace.agent_invite' &&
             (receipt.sign_in?.written !== true || typeof receipt.sign_in.prompt !== 'string')) {
+          this.save({ ...this.record, invitation: receipt.result });
           throw Error(receipt.sign_in?.message || 'The agent was added. Retry the saved request to write its sign-in file.');
         }
         const value = { result: receipt.result, ...extra.take?.(receipt) };
@@ -165,8 +166,9 @@ export class AgentCreation {
       await this.step('prompt', 'agent_prompt.save', actor, { body: prompt }, { prompt_revision: 0 },
         value => value?.actor_id === agent.id && Number.isSafeInteger(value.version));
     }
-    await this.step('color', 'color.set', actor, { color }, { color_revision: 0 },
+    const choice = await this.step('color', 'color.set', actor, { color }, { color_revision: 0 },
       value => value?.actor_id === agent.id && value.color === color);
+    if (!this.current || this.current()) this.colors?.remember(agent.id, choice.result);
     let seat = result.seat;
     // An outcome draft can already have a seat setup retry recorded.
     const setup = this.record.pending;
@@ -356,7 +358,19 @@ export class AgentDraft {
     flashAttention(card, 'agent-draft', 600);
   }
 
-  get confirmed() { return this.creation.record?.receipts.agent?.result; }
+  get confirmed() { return confirmedAgent(this.creation.record); }
+
+  get setupColor() {
+    if (!this.creation.record?.receipts.color) return this.color;
+    return this.creation.colors?.color(this.confirmed.agent.id) ?? this.color;
+  }
+
+  paintSetupGear() {
+    // Initial roles, prompt and color are fenced at revision zero. A second
+    // editor must not write any of them ahead of the saved creation steps.
+    const gear = this.setupCard?.querySelector('[data-team-action=more]');
+    if (gear) gear.disabled = !this.creation.record.receipts.color;
+  }
 
   // Team can hear about a join before the Create receipt reaches this tab.
   // Delay only new rows until we can identify the agent without guessing by name.
@@ -390,9 +404,11 @@ export class AgentDraft {
 
   mountSetup(card = this.setupPlaceholder()) {
     this.setupCard = card;
+    this.paintSetupGear();
     card.tabIndex = -1;
     card.dataset.creationSetup = '';
-    for (const family of AGENT_PALETTE) card.classList.toggle('agent-' + family, family === this.color);
+    const color = this.setupColor;
+    for (const family of AGENT_PALETTE) card.classList.toggle('agent-' + family, family === color);
     if (this.footer.parentElement !== card) {
       this.submit.type = 'button';
       this.submit.onclick = () => void this.submitDraft();
@@ -593,7 +609,9 @@ export class AgentDraft {
 
   paint() {
     const hosted = isHosted(this.program), kept = this.creation.record;
-    for (const family of AGENT_PALETTE) this.card.classList.toggle('agent-' + family, family === this.color);
+    this.paintSetupGear();
+    const color = this.setupColor;
+    for (const family of AGENT_PALETTE) this.card.classList.toggle('agent-' + family, family === color);
     for (const toggle of this.card.querySelectorAll('[data-family], [data-program], [data-outcome], [data-role]')) {
       const { family, program, outcome, role } = toggle.dataset;
       const on = family ? family === this.color : program ? program === this.program :
@@ -643,6 +661,13 @@ export class AgentDraft {
     }
   }
 
+  foldConfirmed() {
+    if (!this.current() || this.setupCard) return;
+    this.paint();
+    this.repaint();
+    this.reveal();
+  }
+
   async submitDraft() {
     if (this.busy || !this.current()) return;
     if (this.choicesFailed) {
@@ -670,13 +695,7 @@ export class AgentDraft {
         this.creation.begin({ name, prompt, outside: this.outside, primary: this.primary(), outcomes: this.selected(),
           program: this.program, color: this.color, roles: [...this.roles], template: this.template.input.value,
           model: this.model.input.value, effort: this.effort.input.value });
-        this.created = await this.creation.create(() => {
-          if (!this.current()) return;
-          const folding = !this.setupCard;
-          this.paint();
-          this.repaint();
-          if (folding) this.reveal();
-        });
+        this.created = await this.creation.create(() => this.foldConfirmed());
         this.creation.save({ ...this.creation.record, configured: true });
       }
       if (!this.current()) return;
@@ -688,7 +707,9 @@ export class AgentDraft {
       this.state.dataset.phase = 'error';
       const code = errorCode(error);
       const record = this.creation.record;
-      if (record && !record.pending && !record.receipts.agent) this.creation.save(null);
+      if (this.retrySeat) this.done.hidden = Boolean(record.pending);
+      if (this.confirmed) this.foldConfirmed();
+      else if (record && !record.pending) this.creation.save(null);
       if (['NAME_TAKEN', 'NAME_MARKUP', 'SEAT_NAME_RESERVED'].includes(code)) {
         this.name.setAttribute('aria-invalid', 'true');
         this.nameNote.textContent = code === 'NAME_TAKEN' ? `“${name}” is taken. Pick another name.` : error.message;
@@ -708,7 +729,9 @@ export class AgentDraft {
 
   async observe(answer) {
     if (answer.workspace_id === this.workspace) this.teams.set(this.workspace, answer);
-    if (!this.created || this.settled || !this.current()) return;
+    // The roster may see a retry commit before its response reaches us.
+    // Keep Retry available until we have confirmed the saved request.
+    if (!this.created || this.settled || !this.current() || this.creation.record.pending) return;
     if (this.observing) {
       this.observeAgain = true;
       return;
@@ -718,7 +741,7 @@ export class AgentDraft {
       const { agent, seat } = this.created, primary = this.creation.record.form.primary.id;
       if (seat) {
         const value = await this.read('hosted_seat', { workspace_id: primary, seat_request_id: seat.id });
-        if (!this.current() || value.seat?.id !== seat.id || value.seat?.agent_id !== agent.id) return;
+        if (!this.current() || this.creation.record.pending || value.seat?.id !== seat.id || value.seat?.agent_id !== agent.id) return;
         if (value.seat.version < this.created.seat.version) return;
         this.created.seat = value.seat;
         if (value.seat.state === 'ready') this.ready('Ready · first task in Conversation');
@@ -739,7 +762,7 @@ export class AgentDraft {
         if (Number.isFinite(value.signed_in_ms)) this.ready('Signed in just now');
       }
     } catch (error) {
-      if (this.current()) {
+      if (this.current() && !this.creation.record.pending) {
         this.state.textContent = error.message;
         this.done.hidden = false;
       }
@@ -756,6 +779,7 @@ export class AgentDraft {
   }
 
   async retryHosted() {
+    this.done.hidden = true;
     const seat = this.retrySeat;
     const { primary } = this.creation.record.form;
     const { result } = await this.creation.step('seat-retry:' + seat.version, 'workspace.hosted_seat_retry',

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const engine = process.env.AIM_ENGINE ?? 'chromium';
@@ -49,7 +50,9 @@ async function withTeam(run, phone = false) {
     await page.locator('body[data-ready=true]').waitFor();
     const add = page.locator('.team-add-agent');
     const grid = page.locator('#team-page .team-grid').first();
+    let creations = 0;
     const create = async (name, { delayReceipt = false } = {}) => {
+      creations++;
       await add.click();
       const draft = grid.locator('[data-agent-draft]');
       await draft.getByRole('textbox', { name: 'Agent name' }).fill(name);
@@ -82,7 +85,7 @@ async function withTeam(run, phone = false) {
       return { card, transition, agent };
     };
     await run({ page, grid, create, capture, reload, requests });
-    assert.equal(requests.filter(r => r.kind === 'workspace.hosted_seat_add').length, 1);
+    assert.equal(requests.filter(r => r.kind === 'workspace.hosted_seat_add').length, creations);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
@@ -100,15 +103,16 @@ test('one card replaces Create, follows a delayed seat read through Ready and un
       const response = await route.fetch();
       const { seat } = await response.json();
       states.push(seat.state);
-      if (states.length === 1) { pending.resolve(); await release.promise; }
+      if (states.length === 1) { pending.resolve(seat.state); await release.promise; }
       await route.fulfill({ response });
     });
     const { card, transition, agent } = await create('Zinnia');
-    await pending.promise;
     const position = () => card.evaluate(node => [node === node.parentElement.firstElementChild,
       node.classList.contains('agent-violet'), node.offsetLeft, node.offsetTop]);
     try {
       await card.locator('.agent-card-gear').waitFor();
+      // Wait for the actual pending snapshot before changing the fixture.
+      assert.equal(await Promise.race([pending.promise, delay(12000, 'timeout', { ref: false })]), 'pending');
       await capture('pending');
       const before = await position();
       const duplicates = await grid.locator('[data-agent-draft], [data-team-actor="' + agent.id + '"]').count();
@@ -119,11 +123,12 @@ test('one card replaces Create, follows a delayed seat read through Ready and un
       // Let the newer roster paint before releasing the only pending status. No more commits.
       await card.getByText('Setting up seat', { exact: true }).waitFor({ state: 'hidden' });
       release.resolve();
-      await card.locator('.agent-creation-arrived').waitFor({ timeout: 4000 }).catch(() => {});
+      const arrived = await card.locator('.agent-creation-arrived').waitFor({ timeout: 4000 }).then(() => true, () => false);
       console.log({ duplicates, before, states, after: await position() });
       assert.equal(duplicates, 1);
       assert.deepEqual(before.slice(0, 2), [true, true]);
       assert.equal(states.at(-1), 'ready');
+      assert.ok(arrived, 'Ready appeared without a later commit');
       await card.getByText('Ready · first task in Conversation', { exact: true }).waitFor();
       await page.mouse.move(2, 2);
       await page.waitForTimeout(2000); // Beyond the old 1.8 second dismissal.
@@ -131,6 +136,13 @@ test('one card replaces Create, follows a delayed seat read through Ready and un
       await capture('ready');
       await card.locator('.agent-card-gear').click();
       await card.locator('.team-inline-setup .agent-setup-topics-button').waitFor();
+      const color = page.waitForResponse(r => command(r.request()) === 'color.set');
+      await card.locator('[data-color=peach]').click();
+      const changed = await (await color).json();
+      assert.equal(changed.status, 'committed', changed.error?.message);
+      await card.locator('[data-color=peach][aria-pressed=true]').waitFor();
+      await card.getByRole('button', { name: 'Done', exact: true }).click();
+      assert.ok(await card.evaluate(node => node.classList.contains('agent-peach')));
       await reload();
       await card.waitFor();
       assert.equal((await position())[0], false);
@@ -138,6 +150,37 @@ test('one card replaces Create, follows a delayed seat read through Ready and un
     } finally {
       release.resolve();
     }
+  });
+});
+
+test('an open settings editor follows Ready and another creation keeps both agents in place', async () => {
+  await withTeam(async ({ page, grid, create }) => {
+    const release = Promise.withResolvers();
+    await page.route('**/api/command', async route => {
+      if (command(route.request()) === 'color.set') await release.promise;
+      await route.continue();
+    });
+    const first = await create('Zinnia One');
+    const gear = first.card.locator('[data-team-action=more]');
+    try {
+      await gear.waitFor();
+      assert.ok(await gear.isDisabled(), 'settings cannot race the initial configuration');
+    } finally { release.resolve(); }
+    await gear.click();
+    const editor = first.card.locator('.team-inline-setup');
+    await editor.locator('.agent-setup-topics-button').waitFor();
+    await first.transition('ready');
+    await first.card.locator('.agent-creation-arrived').waitFor({ state: 'attached' });
+    await editor.getByText(/Seat: ready\./).waitFor();
+    await editor.getByRole('button', { name: 'Done', exact: true }).click();
+    await first.card.locator('.agent-creation-arrived').waitFor();
+    assert.equal(await first.card.getByText('Setting up seat', { exact: true }).count(), 0);
+    const second = await create('Zinnia Two');
+    await second.card.locator('.agent-card-gear').waitFor();
+    await second.transition('ready');
+    await second.card.locator('.agent-creation-arrived').waitFor();
+    assert.deepEqual(await grid.evaluate(el => Array.from(el.children, n => n.dataset.teamActor).slice(0, 2)),
+      [second.agent.id, first.agent.id]);
   });
 });
 
@@ -164,4 +207,47 @@ test('retry after reload uses the same seat and keeps the card in place on a pho
     assert.equal(await card.evaluate(el => el === el.parentElement.firstElementChild && el.scrollWidth <= el.clientWidth), true);
     await capture('phone-ready');
   }, true);
+});
+
+test('creating under a different filter and losing the retry response keeps an actionable card', async () => {
+  await withTeam(async ({ page, grid, create, requests }) => {
+    await page.getByRole('button', { name: /^On Tony's Mac ·/ }).click();
+    const { card, transition } = await create('Zinnia Filter');
+    await card.locator('.agent-card-header').waitFor();
+    await transition('refused');
+    const retry = card.getByRole('button', { name: 'Retry setup' });
+    await retry.waitFor();
+    // The host committed the retry. Lose only the response and let Team
+    // learn about Ready before the user checks that saved operation.
+    const kind = 'workspace.hosted_seat_retry';
+    let refused = false, committed;
+    await page.route('**/api/command', async route => {
+      if (command(route.request()) !== kind || committed) return route.continue();
+      if (!refused) {
+        refused = true;
+        const { instance_id, operation_id } = route.request().postDataJSON();
+        return route.fulfill({ json: { v: 1, kind, instance_id, operation_id, recorded: true,
+          status: 'rejected', error: { code: 'SEAT_LIMIT', message: 'Seat limit reached.' } } });
+      }
+      committed = await (await route.fetch()).json();
+      await route.abort();
+    });
+    await retry.click();
+    await card.getByText('Seat limit reached.').waitFor();
+    const done = card.getByRole('button', { name: 'Done', exact: true });
+    await done.waitFor();
+    await retry.click();
+    await card.locator('[data-phase=error]').waitFor();
+    assert.equal(committed.status, 'committed');
+    assert.ok(await done.isHidden(), 'an unknown retry needs its original request confirmed');
+    await transition('ready');
+    await card.locator('.agent-card-ask-chip').waitFor();
+    await retry.click();
+    await card.getByText('Ready · first task in Conversation', { exact: true }).waitFor();
+    assert.equal(await grid.locator(':scope > :first-child').getAttribute('data-team-actor'), 'zinnia-filter');
+    const retries = requests.filter(request => request.kind === kind);
+    assert.equal(retries.length, 3);
+    assert.notEqual(retries[0].operation_id, retries[1].operation_id);
+    assert.deepEqual(retries[1], retries[2]);
+  });
 });

@@ -23,6 +23,14 @@ export class AgentColors {
   color(id, kind = 'agent') { return this.chosen(id) ?? defaultColor(id, kind); }
   chosen(agentId) { return this.choices.get(agentId)?.color ?? null; }
 
+  // Creation and the picker both commit color.set. A replay can be older
+  // than a choice already read or made from the card.
+  remember(agentId, result) {
+    if (!revision(result?.color_revision) || this.choices.get(agentId)?.revision >= result.color_revision) return;
+    this.choices.set(agentId, { color: result.color, revision: result.color_revision });
+    this.emit();
+  }
+
   // Every page of the reader's choices; a load asked for while one runs runs
   // once more after it, in the foreground if any asker wanted that. A read the
   // person waits on (the page opening, a picker) is foreground; a read on
@@ -93,11 +101,7 @@ export class AgentColors {
     if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id &&
         this.envelopes.get(name)?.operation_id === envelope.operation_id) this.envelopes.delete(name);
     if (receipt?.status === 'committed') {
-      // A request sent again is answered with what Core recorded then, which
-      // a read since may have overtaken: as in readAll, the newer revision stays.
-      const result = receipt.result;
-      if (!(this.choices.get(agentId)?.revision >= result.color_revision)) this.choices.set(agentId, { color: result.color, revision: result.color_revision });
-      this.emit();
+      this.remember(agentId, receipt.result);
     } else if (receipt?.error?.code === 'REVISION_CONFLICT') await this.load('foreground').catch(() => {});
     return receipt;
   }

@@ -9,7 +9,7 @@ import { TeamManagement } from './team-management.mjs';
 import { TeamAgentEditor } from './team-agent-editor.mjs';
 import { finishPaint, finishUnpainted } from './action-timing.mjs';
 import { roleChips } from './role-chips.mjs';
-import { agentCreationRecord } from './agent-creation-record.mjs';
+import { agentCreationRecord, confirmedAgent } from './agent-creation-record.mjs';
 
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
@@ -453,16 +453,23 @@ export class TeamPage {
     try {
       const { AgentCreation, AgentDraft } = code;
       const creation = new AgentCreation({ ...this.createAgent, read: this.read, workspace: this.workspace,
-        topicId: this.topicRoster ? this.topicAgents.topicId : null });
-      if (resume && !creation.record?.receipts.agent) return;
+        colors: this.agentColors, topicId: this.topicRoster ? this.topicAgents.topicId : null });
+      if (resume && !confirmedAgent(creation.record)) return;
       const draft = this.draft = new AgentDraft({ doc: this.doc, workspace: this.workspace, answer: this.answer,
         outside: creation.record?.form.outside ?? outside, color: this.color, creation, read: this.read,
         current: () => this.current() && this.draft === draft, refresh: this.reload,
-        repaint: () => { this.paint(); this.additions?.paintCards(); },
+        repaint: () => {
+          if (draft.confirmed && !draft.setupCard) {
+            const kind = draft.confirmed.seat ? 'hosted' : 'mac';
+            if (this.filter.id !== kind) this.filter = filters[0];
+          }
+          this.paint();
+          this.additions?.paintCards();
+        },
         dismiss: () => this.closeCreation(),
         finished: (agent, words, color, onTeam) => {
           this.arrival = { agent, words, color, onTeam };
-          this.createdHere.unshift(agent.id);
+          this.createdHere.push(agent.id);
           this.closeCreation();
         },
       });
@@ -490,7 +497,8 @@ export class TeamPage {
 
   paintCreationArrival() {
     if (!this.arrival) return;
-    const { agent, words, color } = this.arrival;
+    const { agent, words } = this.arrival;
+    const color = this.agentColors?.color(agent.id) ?? this.arrival.color;
     const card = [...this.grid.children].find(card => card.dataset.teamActor === agent.id);
     if (!card) return;
     card.dataset.creationArrival = '';
@@ -550,7 +558,7 @@ export class TeamPage {
           saved = agentCreationRecord(this.createAgent.bootstrap, this.workspace,
             this.topicRoster ? this.topicAgents.topicId : null, this.createAgent.storage).record;
         } catch { /* Storage errors must not prevent Team from opening. */ }
-        if (saved?.receipts.agent && (saved.topicId ?? null) === (this.topicRoster ? this.topicAgents.topicId : null)) {
+        if (confirmedAgent(saved) && (saved.topicId ?? null) === (this.topicRoster ? this.topicAgents.topicId : null)) {
           await this.openCreation({ resume: true });
           if (!this.current()) return false;
         }
@@ -718,7 +726,7 @@ export class TeamPage {
     }
     // Keep this visit's arrivals ahead of normal activity sorting, including
     // when the user creates another agent without leaving Team.
-    for (const id of this.createdHere.slice().reverse()) {
+    for (const id of this.createdHere) {
       const index = rows.findIndex(row => row.actor_id === id);
       if (index > 0) rows.unshift(...rows.splice(index, 1));
     }
@@ -788,7 +796,7 @@ export class TeamPage {
   paintIdentityColors() {
     for (const dot of this.host.querySelectorAll('[data-team-identity], [data-team-agent]')) {
       const id = dot.dataset.teamIdentity ?? dot.dataset.teamAgent;
-      const color = id === this.draft?.confirmed?.agent.id ? this.draft.color :
+      const color = id === this.draft?.confirmed?.agent.id ? this.draft.setupColor :
         this.color(id, dot.dataset.teamIdentityKind ?? 'agent');
       for (const name of AGENT_PALETTE) dot.classList.toggle(`agent-${name}`, name === color);
     }

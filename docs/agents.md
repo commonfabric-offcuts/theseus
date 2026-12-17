@@ -311,6 +311,12 @@ human owner on its anchor outcome; a Mac invitation can anchor on an
 outcome its inviter owns or coordinates. Existing team permissions apply
 to each outcome independently.
 
+Once Core confirms the new agent's ID, its card takes the draft's place.
+Use ⚙ for settings. Setup progress, retries and the Mac sign-in prompt
+stay on that card. The new agent keeps its position through Ready and
+joins the usual sort order the next time you open Team. Reloading the
+same tab during setup restores the saved steps and any pending request.
+
 Hosted Add (`workspace.hosted_seat_add`) takes a plain display name. The New
 agent card and Core refuse Markdown delimiters in a new name. These include
 backticks, asterisks, underscores, tildes, square brackets and angle brackets.

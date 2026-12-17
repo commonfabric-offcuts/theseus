@@ -1,6 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AgentCreation } from '../web/agent-creation.mjs';
+import { AgentCreation, AgentDraft } from '../web/agent-creation.mjs';
+
+for (const hosted of [true, false]) {
+  test(`Team refreshes during a delayed ${hosted ? 'seat' : 'sign-in'} read cause one follow-up`, async () => {
+    const agent = { id: 'arrival' }, team = { workspace_id: 'work' };
+    const seat = { id: 'seat', agent_id: agent.id, version: 1, state: 'pending' };
+    const first = Promise.withResolvers();
+    const reads = [];
+    const draft = Object.assign(Object.create(AgentDraft.prototype), {
+      workspace: team.workspace_id, teams: new Map(), current: () => true,
+      creation: { record: { form: { primary: { id: team.workspace_id } } } },
+      created: { agent, seat: hosted ? seat : null }, done: {}, state: { dataset: {} },
+      paint() {}, finish() {},
+      read(view, target) {
+        reads.push([view, target]);
+        if (reads.length === 1) return first.promise;
+        return hosted ? { seat: { ...seat, version: 2, state: 'ready' } } : { ...target, signed_in_ms: 200 };
+      },
+    });
+    const pending = draft.observe(team);
+    await draft.observe(team);
+    await draft.observe(team);
+    assert.equal(reads.length, 1);
+    first.resolve(hosted ? { seat } : { ...team, actor_id: agent.id, signed_in_ms: null });
+    await pending;
+    assert.equal(reads.length, 2);
+    assert.deepEqual(reads[1], reads[0]);
+    assert.equal(draft.settled, true);
+  });
+}
 
 test('hosted creation writes the kickoff prompt with the seat and keeps the Core baseline', async () => {
   const requests = [];

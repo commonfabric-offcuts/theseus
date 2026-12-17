@@ -243,8 +243,37 @@ test('standalone Team retains the arrival when creation selects another outcome 
     await card.waitFor();
     assert.equal(await card.getByText('Signed in just now', { exact: true }).count(), 1);
     assert.equal(await card.getByText('Not on Release work’s team', { exact: true }).count(), 1);
-    assert.equal(await card.getByRole('button', { name: 'Add Other team arrival to team' }).isEnabled(), true);
+    assert.equal(await card.getByRole('button', { name: 'Add Other team arrival to this team' }).isEnabled(), true);
     assert.equal(await draft.count(), 0);
+  }, '?team=w1');
+});
+
+test('a committed invitation with an unwritten sign-in file keeps its identity on replay', async () => {
+  await withDraft(async ({ page, open }) => {
+    const requests = [];
+    await page.route('**/api/command', async route => {
+      const request = route.request().postDataJSON();
+      if (request.kind !== 'workspace.agent_invite') return route.continue();
+      requests.push(request);
+      if (requests.length > 1) return route.continue();
+      const response = await route.fetch();
+      const receipt = await response.json();
+      assert.equal(receipt.status, 'committed');
+      await route.fulfill({ response, json: { ...receipt, sign_in: { written: false, message: 'Retry the sign-in file.' } } });
+    });
+    const draft = await open();
+    await fillMac(draft, 'Ink test');
+    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    const setup = page.locator('[data-team-actor="ink-test"][data-creation-setup]');
+    await setup.getByText('Retry the sign-in file.').waitFor();
+    await open(true);
+    assert.equal(await draft.count(), 0);
+    await setup.getByRole('button', { name: 'Continue creation' }).click();
+    const profile = await promptFor(setup, 'ink-test');
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0], requests[1]);
+    signIn(profile);
+    await page.locator('[data-team-actor="ink-test"][data-creation-arrival]').waitFor();
   }, '?team=w1');
 });
 

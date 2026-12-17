@@ -1,3 +1,7 @@
+// Core can commit an invitation before the local sign-in file is written.
+// In that case we know which card to show, but still owe the same request.
+export const confirmedAgent = record => record?.receipts?.agent?.result ?? record?.invitation;
+
 // The Team page can resume a confirmed card without loading the creation
 // editor on every visit. Keep the same per-tab, authority and topic boundary.
 export function agentCreationRecord(bootstrap, workspace, topicId, storage = sessionStorage) {
