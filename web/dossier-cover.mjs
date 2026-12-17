@@ -1281,7 +1281,6 @@ export function coverSheet(doc, cover, context, previous = null) {
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const afterAnswer = waitContext.answering;
     if (inBlock) {
-      waitContext.defaultFirst = true;
       if (coverActions?.replyToChoice) {
         waitContext.otherLabel = 'Other…';
         waitContext.otherReply = (ask, opener) => {
