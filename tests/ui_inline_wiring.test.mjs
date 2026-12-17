@@ -1680,6 +1680,24 @@ test('superseded inline check cannot clear a newer check or accept for a replace
 // The writing registered under its key, as the registry holds it.
 const registered = (f, editor, underWay = () => false) => f.registry.sessions.set(editor.key, { editor, underWay });
 
+test('a newly confirmed reply forces an acts read alongside the topic, once per local version', () => {
+  for (const source of ['message', 'topic']) {
+    const f = fixture();
+    const confirm = (version, reply_to) => {
+      f.editor.submissions.push({ id: 'reply-' + version, status: 'confirmed', authority: f.bootstrap.authority,
+        snapshot: { reply_to }, receipt: { result: { topic: { version } } } });
+      f.events.length = 0;
+      f.changed(f.editor);
+      f.changed(f.editor);
+      return f.events.filter(([name]) => ['invalidate', 'request'].includes(name));
+    };
+    assert.deepEqual(confirm(1, null), [['invalidate', 'topic', 1], ['request']]);
+    f.editor.context.sourceRef = { kind: source, id: source === 'message' ? 'm1' : 't1' };
+    for (const version of [2, 3]) assert.deepEqual(confirm(version, source === 'message' ? null : 'm1'),
+      [['invalidate', 'acts', 0, true], ['invalidate', 'topic', version], ['request']]);
+  }
+});
+
 test('inline pending stays beside inline only; modal pending remains in the topic summary', () => {
   const f = fixture(); f.editor.submissions.push({ id: 'inline-submission' });
   f.registry.inline = null; f.changed(f.editor);
