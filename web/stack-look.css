@@ -324,16 +324,9 @@
      selectable and the row below available to its own controls. */
   .stack-pen::after{content:"";position:absolute;inset-block-end:0;inset-inline-start:-4px;inline-size:44px;block-size:44px}
 }
-/* The second line, one quiet run joined by "·": who started it, the marks of what the first message carries (item 127),
-   a minted name's Named by (item 479), New, the star, then the count, who replied and what is new. It never wraps to a
-   third: New, the star and the count keep their width, and the parts that can give way start from no width, so the line holds them all, and take
-   the room left in turn, by their weights: who began it first, then the marks, then who replied and what is new. On a
-   narrow tab who replied and what is new give way first, then the marks, whole glyphs dropped from the end (a mark
-   that does not fit wraps below the first line and is clipped; the empty first item holds that line at the run's
-   height and lets even the first mark go), then who began it, cut short;
-   the count always shows, as it did before the marks. What room the marks do not fill sits before them, a space before
-   the glyphs. The count, who replied and what is new are parts of the line themselves: .stack-meta, which holds them
-   as one run of words, lays out as its children (below). */
+/* New and the star keep their width. As the tab narrows, repliers give way
+   first, then the marks (whole glyphs clip off the end), then the author.
+   Let the reply count shorten too so “replies shown” cannot push New over Reply. */
 .stack-who{flex:10000 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink)}
 .stack-tab-details>.card-carries{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;align-self:center;flex:100 1 0;min-width:0;max-width:max-content;
   height:var(--stack-meta-lh);overflow:hidden}
@@ -348,7 +341,7 @@
 .stack-tab-details .refresh-request-line{flex:0 1 auto}
 /* A minted name (item 479) says who named it, after the marks of the first message. It keeps its own width ahead of
    the parts that give way, so short of room who began it, the marks and who replied give way first; only a name too
-   long for the tab is shortened by its ellipsis. The count, New and the star keep theirs. */
+   long for the tab is shortened by its ellipsis. New and the star keep theirs. */
 .stack-named{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink);font-style:italic}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
@@ -369,12 +362,12 @@
 .stack-star[data-starred=true]{color:var(--stack-star)}
 .stack-star:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .stack-meta{flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink)}
-/* On the full tab (a compact row keeps .stack-meta whole), the count keeps its width and who replied and what is
-   new give way, each a part of the line. */
+/* A full tab lays out the parts of .stack-meta separately. */
 .reply-stack:not([data-compact=true]) .stack-head>.stack-meta{display:contents}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta::before{content:none}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>*{margin-left:calc(.3em - .5rem)}
-.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count{flex:none}
+.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count{
+  flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>:is(.stack-repliers,.stack-fresh){flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis}
 .stack-fresh{color:var(--highlight-text);font-weight:700}
@@ -786,6 +779,28 @@
 @media(pointer:coarse){
   :root{--stack-folded-height:56px}
   .reply-stack:not(.only-new *) .folded-thumb{margin:0}
+}
+/* Keep the badge's 44px hit area below the title controls. The details can
+   use the space under the chevron when four tools leave a narrow tab. */
+@media (pointer:coarse){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+    --stack-tab-h:calc(var(--stack-name-lh) + .7rem + 44px);--stack-tab-pad:.4rem .4rem 0}
+  .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){
+    flex-basis:44px;align-items:center;margin-top:.3rem}
+  .reply-stack:not([data-compact=true]):has(>.stack-toggle) .stack-tab-details:has(.stack-new-action){
+    margin-left:calc(.4rem - var(--stack-toggle-size) - 2 * var(--stack-toggle-inset))}
+  .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
+    box-sizing:border-box;min-width:44px;min-height:44px;text-align:center;background-clip:content-box;
+    padding-block:calc((44px - var(--stack-meta-lh)) / 2)}
+}
+/* In the narrowest tabs the star and a multi-digit badge alone can exceed
+   the available width. Give New its own row inside the tab. */
+@media (max-width:23rem) and (pointer:coarse){
+  .reply-stack:not([data-compact=true],[data-unframed=true]):has(.stack-tab-details .stack-new-action){
+    --stack-tab-h:calc(var(--stack-name-lh) + .7rem + var(--stack-meta-lh) + 44px)}
+  .reply-stack:not([data-compact=true]) .stack-tab-details:has(.stack-new-action){flex-basis:var(--stack-meta-lh)}
+  .reply-stack:not([data-compact=true]) .stack-tab-details .stack-new-action{
+    position:absolute;bottom:0;inset-inline:.25rem;margin:0;overflow:hidden;text-overflow:ellipsis}
 }
 /* A touch screen: quiet line buttons keep full tap targets. */
 @media(pointer:coarse){:is(.stack-split,.stack-unplace){min-height:2.75rem;margin-block:-.5rem}}
