@@ -124,6 +124,19 @@ export const archiveDossierKey = event => event.key === 'ArrowRight' && event.me
 export const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
   !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
 
+// Reader accelerators target the same offered choices as the open palette.
+export function readerDossierKey(event) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.target?.closest?.('input, textarea, select, [contenteditable], [role="textbox"], .composer')) return null;
+  if (archiveDossierKey(event)) return 'aside';
+  if (fileDossierKey(event)) return 'File to wiki…';
+  if (event.ctrlKey) return null;
+  if (event.altKey) return !event.metaKey && !event.shiftKey && event.code === 'KeyT' ? 'Tags…' : null;
+  if (!event.metaKey) return null;
+  if (event.key === 'ArrowRight') return event.shiftKey ? 'mark-done' : 'keep-dossier';
+  return !event.shiftKey && event.key === 'Backspace' ? 'trash' : null;
+}
+
 export function keyAction(event) {
   if (!event || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || writing(event.target)) return null;
   const command = Boolean(event.metaKey);

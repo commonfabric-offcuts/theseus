@@ -110,15 +110,20 @@ the pane's gap under the header in each of its states, and the message keeps
 its own room after its end, under ↑ Previous · ↓ Next. A laptop's header, and
 a phone's of one row, keep their room as before.
 
-The message's own acts in the Reader's ⋯ come from the feed's shared list
-(861), with the1091 palette: mark icons, ordinary rows, separate Topic and
-Dossier starts, the offered destructive action, and grouped actionable keys.
-The Fold choice on a starred message explains why it stays open and offers Unstar.
-Rename uses the dossier's pencil. Joined | Broken out lives at the rail foot
-and keeps the same device preference and Reader redraw; close a modal Reader
-to reach the rail, then reopen the source with its reply kept. The Reader
-alone adds Quote selection (only while words are selected or a passage is
-lit) and Wide/Stacked where the window can choose.
+The Reader's ⋯ uses the dossier palette (1307). Reply, the message icons
+and Open in refer to the displayed message. Close (⌘→), Mark done (⇧⌘→),
+Archive (⌃⌘→), Move to Trash (⌘⌫), File to wiki (⌥K), Tags (⌥T) and Move
+dossier to belong to its dossier. These shortcuts leave text fields alone.
+Pin to top offers the whole dossier or cover card. A reply can also be pinned
+on its own with This message. Topic completion and archive stay in the topic
+header after the Reader closes. A Notebook page keeps its page menu.
+
+The footer follows the header arrows, close and reply. Fold on a starred
+message explains why it stays open and offers Unstar. Joined | Broken out
+lives at the rail foot and keeps the same device preference and Reader redraw.
+The Reader adds Quote selection while words are selected or a passage is lit.
+On a computer, Layout shows Wide and Stacked with the current one selected.
+On a phone the Reader is always stacked, so its sheet omits Layout.
 Start a new dossier quotes the full message and its link in New message,
 then moves any reply text and its effective audience; an occupied destination,
 image or unsettled writing refuses the move.

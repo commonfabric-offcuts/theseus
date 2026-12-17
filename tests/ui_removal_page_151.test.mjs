@@ -19,7 +19,7 @@ import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { questionOf, questionPill, Resolutions } from '../web/question-state.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { Freshness, checkedView, bindingOf } from '../web/freshness.mjs';
-import { dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../web/stack-look.css', import.meta.url), 'utf8');
@@ -44,7 +44,8 @@ function section(start, end) {
 const learnedCode = section('function learnMessageRemoval(', '// Who may edit which message here');
 const headCode = section('function observeReadEntry(', 'function revokeMedia()') + section('function refreshDossierHeads(', 'function stackMessages(');
 const authorCode = section('function paintCardAuthor(', '// Who the composers may whisper to');
-const readerCode = section('function readerMessageMenuItems(p)', '// A message\'s withdrawal is permanent');
+const readerCode = section('function dossierDestinations(', 'function openTopicDossierMenu(')
+  + section('function readerMessageMenuItems(p)', '// A message\'s withdrawal is permanent');
 const sharedCode = section('function sharedMessageMenuItems(', '// A feed action that needs the full source');
 const freshnessCode = section('function enableFreshness(', '// What could not be done for want of Theseus');
 const availabilityCode = section('async function checkAvailability(', 'async function checkInlineAvailability(');
@@ -374,6 +375,8 @@ function readerFixture(t, { loaded = true, command = async () => ({ status: 'rej
   if (loaded) views.messagesPage(page([item]), { initial: true });
   const registry = { current: p, runtime: { current: identity.authority }, cancelSave() {}, disposed: false };
   const shell = { page: {} }, sent = [], notices = [], anchor = doc.createElement('button'); let shown;
+  const stepping = doc.createElement('div');
+  stepping.append(doc.createElement('button'), doc.createElement('button'));
   const base = cardEnvironment(t, { views, registry, doc });
   const env = { ...base.env, shell, topic: { id: 'topic' }, removals: null, withdrawals: null, resolutions: null, Removals, Withdrawals, Resolutions,
     api: { command: async request => { sent.push(structuredClone(request)); return command(request); } },
@@ -384,7 +387,9 @@ function readerFixture(t, { loaded = true, command = async () => ({ status: 'rej
     mayStartFrom: () => false, textDisplayMenuItems: () => [],
     reader: { dialog: { open: true }, quotable: false, layoutChoice: null, notice: words => notices.push(words) },
     readerFeedItem: () => views.messages.get(registry.current?.source?.source_ref?.id) ?? null,
-    openMessageMenu: options => { shown = options; }, $: () => anchor,
+    location: { href: 'https://fixture/' }, messageLink: (topic, id) => `?topic=${topic}&message=${id}`,
+    ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS,
+    openMessageMenu: options => { shown = options; }, $: id => id === 'reader-stepping' ? stepping : anchor,
     attention: null, commitReload: null, status: words => notices.push(words),
   };
   const owner = evaluate(env, learnedCode + sharedCode + readerCode + removalConstruction,

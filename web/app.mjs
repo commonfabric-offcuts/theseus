@@ -33,7 +33,7 @@ import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 import { panes } from './panes.mjs';
-import { fileDossierKey } from './pane-keys.mjs';
+import { fileDossierKey, readerDossierKey } from './pane-keys.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
@@ -7951,18 +7951,13 @@ async function copyPageLink(source, revision, say) {
   const link = pageLink(source.owner_scope, source.source_ref.id, revision);
   if (await copyLinkOnPage(link) && say?.getClientRects().length) sayOn(say, 'Link copied');
 }
-// The Reader's ⋯ (docs/reader.md): Copy Link, the mark, Quote selection while
-// there is something to quote, Start a topic from this, Add to pipeline, and
-// Wide or Stacked; for a Notebook page, Copy Link, Copy Link to Revision N and,
-// for someone who may write it, Edit page (docs/notebook-writing.md).
-// The message's own acts live here, not in a row under it; on a phone the
-// menu opens as a sheet from the bottom.
-// The Reader's message descriptors also own Edit from a click on the words:
-// ending that edit keeps the Reader open and returns focus to its own More.
+// Reader message actions share the feed's descriptors. The Reader supplies
+// its own destinations, selection and layout. Notebook pages keep their menu.
 function readerMessageMenuItems(p) {
   const ref = p?.source?.source_ref, button = $('reader-menu');
   if (!p || p.sourceUnavailable || ref?.kind !== 'message' || !topic) return [];
-  const items = sharedMessageMenuItems({ ...p.source, ...readerFeedItem(), id: ref.id, author_id: p.source.author }, { say: button, anchor: button, presentation: p });
+  const shown = { ...p.source, ...readerFeedItem(), id: ref.id, author_id: p.source.author };
+  const items = sharedMessageMenuItems(shown, { say: button, anchor: button, presentation: p });
   const before = p.source.topic_id === topic.id && !topicUnavailable && p.dossierPosition;
   if (before && !before.trashed && !(before.below && before.aside_done) && !items.some(item => item.key === 'mark-done')) {
     items.unshift(markDoneMenuItem(() => run(async () => {
@@ -7982,15 +7977,107 @@ function readerMessageMenuItems(p) {
       });
     })));
   }
-  const current = topicState?.topic;
-  // Explicit topic labels keep these separate from the message's Archive.
-  // The normal departure guard retains Reader writing before it closes.
-  if (p.source.topic_id === topic.id && current?.id === topic.id && current.kind !== 'conversation' && !retired && !topicUnavailable) {
-    if (topicState.says && current.state !== 'done') items.push({ label: 'Mark topic done', glyph: 'kept', act: () => run(() => runTopicMenuAction(current, 'state')) });
-    if (topicState.controls?.managed && !current.archived) items.push({ label: 'Archive topic', glyph: 'archive', act: () => run(() => runTopicMenuAction(current, 'archive')) });
+  // Only a reply can be pinned separately. The other two targets, filing
+  // and tags always belong to the containing dossier, even on a reply.
+  const position = shown.stack_position ?? before ?? shown.dossier;
+  const root = position?.root_id;
+  if (shown.topic_id === topic.id && !topicUnavailable && !shown.withheld && !shown.removal && !shown.withdrawal) {
+    if (root && !position.trashed && !shown.acts?.trashed) {
+      if (root !== ref.id) {
+        const opening = feedMessages().get(root);
+        if (opening?.topic_id === topic.id && opening.stack_position?.root_id === root && !opening.acts?.trashed) {
+          if (stackFeed?.pinItems) items.push(...stackFeed.pinItems(opening));
+          if (!outcomeReached && bootstrap.actor_kind === 'human') {
+            items.push({ key: 'Tags…', label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(opening, { anchor: button }) });
+            const filing = !topic.archived && wikiFilingChoice(opening, button);
+            if (filing) items.push({ ...filing, key: filing.label });
+          }
+        }
+      } else if (items.some(choice => choice.key === 'pin-dossier')) {
+        items.push({ key: 'pin-message', label: 'This message', glyph: 'pin', disabled: true,
+          tooltip: 'Only replies can be pinned separately.' });
+      }
+    }
+    if (messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools')) {
+      const windows = messageWindows;
+      items.push({ key: 'floating-window', label: 'Floating window', glyph: 'openpage',
+        disabled: !windows.canPop(shown) || (!feedMessages().has(ref.id) && !root),
+        act: () => run(() => floatReaderMessage(p, windows, root, ref.id)) });
+    }
+    items.push(...dossierDestinations(new URL(messageLink(shown.topic_id, ref.id), location.href)));
+  }
+  for (const choice of items) {
+    if (choice.key === 'keep-dossier') {
+      choice.label = 'Close · stays in the Dock';
+      if (singleDossier?.enabled && singleDossier.root === root) choice.act = () => stackFeed.putDossierAway(root);
+    }
+    if (choice.key === 'aside' && choice.glyph === 'archive') choice.keys = ARCHIVE_KEYS;
+    if (choice.key === 'trash') choice.keys = '⌘⌫';
+    if (choice.key === 'File to wiki…') Object.assign(choice, { glyph: 'knowledge', keys: FILE_TO_WIKI_KEYS });
+    if (choice.key === 'Tags…') choice.keys = '⌥T';
+    if (choice.key === 'pin-message') choice.label = choice.glyph === 'unpin' ? 'Unpin this message' : 'This message';
+    if (choice.label === 'Retract' || choice.label === 'Unsend') Object.assign(choice, { key: 'retract-message', glyph: 'trash' });
+    if ((choice.key === 'Ask for update' || choice.key === COVER_REQUEST_KEY) && choice.state) {
+      const { pending, busy } = choice.state();
+      choice.awaiting = pending || busy;
+    }
+    if (choice.key === 'keep-dossier' || choice.key === 'trash') {
+      const act = choice.act, feed = stackFeed;
+      const sameDossier = () => feed === stackFeed && !topicUnavailable && feed.stackFor(ref.id)?.dossier === root;
+      choice.act = () => run(async () => {
+        if (await closeReaderForMenu(p, sameDossier)) return act();
+      });
+    }
   }
   return items;
 }
+
+// An explicit close takes one generation to start and one to commit.
+// A newer close can also leave an empty Reader, but does not own this act.
+async function closeReaderForMenu(p, current) {
+  if (!registry.isCurrent(p) || !registry.isSourceCurrent(p) || !current()) return false;
+  const generation = registry.generation;
+  await reader.close('close', { current });
+  return registry.generation === generation + 2 && !reader.dialog.open && !registry.current && current();
+}
+
+// A link may have opened a message outside the loaded feed. Read its
+// exact card before closing, so a missing card never costs someone the Reader.
+async function floatReaderMessage(p, windows, root, id) {
+  const generation = registry.generation;
+  const sameWindow = () => windows === messageWindows && windows.current();
+  const current = () => registry.generation === generation && registry.isCurrent(p) && registry.isSourceCurrent(p) && sameWindow();
+  if (!current() || (!windows.isPoppedOut(id) && !windows.canOpen())) return;
+  if (!feedMessages().has(id) && root) {
+    await loadDossierMembers(root, null, root === id ? null : id, current, { pin: id });
+    if (!current()) return;
+  }
+  const item = feedMessages().get(id);
+  if (!item || !messageEntries.get(id)?.isConnected || !windows.canPop(item))
+    return reader.notice('This message is no longer available in the feed.');
+  const rect = reader.dialog.getBoundingClientRect();
+  if (await closeReaderForMenu(p, sameWindow)) windows.open(id, { rect, save: true });
+}
+
+function readerPaletteControls(items) {
+  if (reader.layoutChoice) {
+    for (const mode of ['Wide', 'Stacked']) {
+      const shape = mode.toLowerCase();
+      items.push({ key: 'layout-' + shape, label: mode + ' layout', glyph: 'layout', checked: reader.layoutShape === shape,
+        act: () => { if (reader.layoutChoice && reader.layoutShape !== shape) reader.toggleLayout(); } });
+    }
+  }
+  const steps = $('reader-stepping').children;
+  for (const [index, direction] of ['above', 'below'].entries()) {
+    const step = steps[index];
+    items.push({ key: 'reader-' + direction, label: step.getAttribute('aria-label'), glyph: index ? 'down' : 'up',
+      keys: step.textContent, disabled: step.disabled, act: () => step.click() });
+  }
+  items.push({ key: 'reader-close', label: 'Close Reader', glyph: 'close', keys: 'esc', act: () => reader.close() });
+  const reply = items.find(choice => choice.key === 'reply');
+  if (reply) items.push({ ...reply, key: 'reader-reply', label: 'Reply to this message', keys: '⌘↵' });
+}
+
 // The Reader's text borrows the same Edit descriptor and More focus return.
 // Controls and whitespace keep their own gestures; eligibility is read anew.
 function readerTextEdit(event) {
@@ -8005,11 +8092,63 @@ function openReaderMenu() {
 }
 let readerCopyHeld = null;
 function openReaderMenuAt(at = null, host = null) {
-  const p = registry.current, ref = p?.source?.source_ref, button = $('reader-menu');
-  const cover = host?.closest('.dossier-cover') ?? null;
+  const p = registry.current;
   const held = readerCopyHeld; readerCopyHeld = null;
   const selected = !host && held && held.presentation === p && held?.source === p?.source ? held.selection : null;
+  return withReaderMenu(p, root => showReaderMenu(p, at, host, selected, root !== null));
+}
+
+function withReaderMenu(p, ready) {
+  const ref = p?.source?.source_ref;
+  // A source opened alone may not have its opening in the feed. Reuse the
+  // scoped window read, only on demand and only for the two named messages.
+  const root = p?.dossierPosition?.root_id ?? p?.source?.dossier?.root_id;
+  if (ref?.kind !== 'message' || !root || p.sourceUnavailable || p.source.topic_id !== topic?.id ||
+      topicUnavailable || !views?.dossierPaging || (feedMessages().has(ref.id) && feedMessages().has(root))) return ready();
+  return run(() => loadReaderMenu(p, root, ref.id, ready));
+}
+
+async function loadReaderMenu(p, root, id, show) {
+  const generation = registry.generation, controller = new AbortController();
+  const current = () => !controller.signal.aborted && registry.generation === generation &&
+    registry.isCurrent(p) && registry.isSourceCurrent(p) && !topicUnavailable;
+  for (const type of ['pointerdown', 'keydown']) {
+    document.addEventListener(type, () => controller.abort(), { capture: true, signal: controller.signal });
+  }
+  let confirmed = false;
+  try {
+    confirmed = await loadDossierMembers(root, null, id, current, { pin: id });
+  } catch (error) {
+    if (current()) reader.notice(error);
+  } finally {
+    const ready = current();
+    controller.abort();
+    if (ready) show(confirmed ? root : null);
+  }
+}
+
+function readerShortcut(p, key) {
+  return withReaderMenu(p, observedRoot => {
+    // A late read may reveal that the message moved into a different dossier.
+    if (observedRoot === null) return;
+    if (observedRoot && feedMessages().get(p.source.source_ref.id)?.stack_position?.root_id !== observedRoot) return;
+    const choice = readerMessageMenuItems(p).find(item => item.key === key);
+    if (!choice || choice.disabled || choice.awaiting || (key === 'aside' && choice.glyph !== 'archive')) return;
+    return choice.act();
+  });
+}
+
+function showReaderMenu(p, at, host, selected, confirmed) {
+  const ref = p?.source?.source_ref, button = $('reader-menu');
+  const cover = host?.closest('.dossier-cover') ?? null;
   const items = readerMessageMenuItems(p);
+  if (!confirmed) {
+    // Keep message actions available, but never use a cached dossier after
+    // a refused or mismatched read of its opening.
+    const scoped = new Set(['keep-dossier', 'mark-done', 'aside', 'trash', 'File to wiki…', 'Tags…',
+      'pin-dossier', 'pin-cover', 'Move dossier to a new topic', 'Move to topic…', COVER_REQUEST_KEY]);
+    for (const choice of items) if (scoped.has(choice.key)) choice.disabled = true;
+  }
   const copy = reader.copyMenuWords?.(p, { say: at ? null : button, cover, selected });
   if (ref?.kind === 'message' && copy) items.push(copy);
 
@@ -8029,8 +8168,10 @@ function openReaderMenuAt(at = null, host = null) {
     items.push(...notebookReaderMenuItems(source,act,copy));
   }
   if (reader.quotable) items.push({ label: 'Quote selection', glyph: 'quote', act: () => reader.quote() });
-  if (reader.layoutChoice) items.push({ label: reader.layoutChoice, glyph: 'layout', act: () => reader.toggleLayout() });
-  (ref?.kind==='memory'?openNotebookMenu:openMessageMenu)({ anchor: host ?? button, at, items, label: ref?.kind === 'memory' ? 'This page' : 'This message', sheet: true });
+  const message = ref?.kind === 'message';
+  if (message) readerPaletteControls(items);
+  else if (reader.layoutChoice) items.push({ label: reader.layoutChoice, glyph: 'layout', act: () => reader.toggleLayout() });
+  (ref?.kind==='memory'?openNotebookMenu:openMessageMenu)({ anchor: host ?? button, at, items, reader: message, fit: message, label: ref?.kind === 'memory' ? 'This page' : 'This message', sheet: true });
 }
 // Terminal state belongs to its exact message, even when a receipt arrives after a Reader step.
 function learnQuestionState({ message_id, question }) {
@@ -11739,6 +11880,13 @@ async function initialize() {
   for (const kind of ['pointercancel', 'keydown']) readerMore.addEventListener(kind, () => { readerCopyHeld = null; });
   readerMore.onclick = () => openReaderMenu();
   const readerDoor = $('reader');
+  readerDoor.addEventListener('keydown', event => {
+    if (!readerDoor.open || reader.editing || reader.pendingSource || event.target.closest('dialog, [role="dialog"], [role="menu"]') !== readerDoor) return;
+    const key = readerDossierKey(event);
+    if (!key || !readerMessage()) return;
+    event.preventDefault();
+    if (!event.repeat) readerShortcut(registry.current, key);
+  }, true);
   const readerMenuHost = target => target.closest('[data-attachment-menu], a, button, input, textarea, select, [contenteditable]') ? null : target.closest('.dossier-cover, #source-body');
   const cancelReaderHold = menuDoor(readerDoor, readerMenuHost, (host, at) => openReaderMenuAt(at, host), { context: false });
   readerDoor.addEventListener('contextmenu', event => {
