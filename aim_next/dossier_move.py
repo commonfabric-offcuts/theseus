@@ -336,6 +336,21 @@ class DossierMove:
             _, affected = self._place_opened_topic(db, source["workspace_id"], topic_id, home["folder_id"], operation)
         return self._topic(db, actor, topic_id), people - set(chosen), affected
 
+    def _settle_moved_copy(self, db, row):
+        if row["state"] != "held" and not (row["state"] == "pending" and row["active"]):
+            return
+        # Dropping a public Ask before an agent receives it is not an
+        # acknowledgment, even if the dossier later returns to this topic.
+        if row["kind"] in ("subscription", "dossier", "direct") and db.execute(
+                "SELECT 1 FROM messages m JOIN actors a ON a.id=? WHERE m.id=? "
+                "AND a.kind='agent' AND m.intent='ask' AND m.private_to IS NULL",
+                (row["recipient_id"], row["message_id"])).fetchone():
+            self._cancel_delivery_copy(db, row)
+        elif row["state"] == "pending":
+            self._acknowledge(db, row["recipient_id"], row)
+        else:
+            db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
+
     def _move_deliveries(self, db, ids, destination, omitted, public_ids):
         marks = ",".join("?" * len(ids))
         rows = db.execute("SELECT d.*,g.kind,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
@@ -343,14 +358,11 @@ class DossierMove:
         for row in rows:
             group = row["group_id"]
             lost_copy = row['state'] in ('pending', 'held') and not self._retirement_copy_readable(db, row)
-            if lost_copy:
-                self._cancel_retirement_copy(db, row)
             removed_follower = row["recipient_id"] in omitted and row["message_id"] in public_ids
-            if removed_follower:
-                if not lost_copy and row["state"] == "pending" and row["active"]:
-                    self._acknowledge(db, row["recipient_id"], row)
-                elif not lost_copy and row["state"] == "held":
-                    db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
+            if lost_copy:
+                self._cancel_delivery_copy(db, row)
+            elif removed_follower:
+                self._settle_moved_copy(db, row)
             elif row["kind"] in ("subscription", "dossier"):
                 recipient = row["recipient_id"]
                 participant = None
@@ -382,10 +394,8 @@ class DossierMove:
                                    "first_pending_seq=(SELECT seq FROM deliveries INDEXED BY pending_group_deliveries "
                                    "WHERE group_id=delivery_groups.id AND state='pending' ORDER BY seq LIMIT 1) WHERE id IN (?,?)",
                                    (row["group_id"], row["group_id"], group))
-                elif row["state"] == "pending" and row["active"]:
-                    self._acknowledge(db, row["recipient_id"], row)
-                elif row["state"] == "held":
-                    db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
+                else:
+                    self._settle_moved_copy(db, row)
             if (not removed_follower and row["kind"] in ("correction", "answer") and row["state"] == "pending"
                     and row["active"] and not self._correction_readable(db, row["recipient_id"], row)):
                 self._acknowledge(db, row["recipient_id"], row)

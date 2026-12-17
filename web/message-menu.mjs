@@ -739,7 +739,7 @@ export class MessageMenu {
       reply.append(glyph('reply', this.doc, 18));
     }
     const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
-    if (reply.title !== label) { reply.title = label; reply.setAttribute('aria-label', label); }
+    if (reply.getAttribute('aria-label') !== label) reply.setAttribute('aria-label', label);
     if (reply !== line.lastElementChild) line.append(reply);
   }
   paintThumbAction(button, item) {
@@ -756,8 +756,8 @@ export class MessageMenu {
     button.setAttribute('aria-pressed', String(ownThumb));
     const pending = this.pending?.(item.id) ?? null;
     button.disabled = pending !== null;
-    const name = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
-    button.setAttribute('aria-label', count ? `${name}, ${count} total` : name);
+    const action = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
+    button.setAttribute('aria-label', count ? `${action}, ${count} total` : action);
     paintThumbPending(button, pending);
     button.removeAttribute('title');
   }
@@ -786,7 +786,6 @@ export class MessageMenu {
         const control = this.doc.createElement('button');
         control.type = 'button';
         control.dataset.cardTool = act;
-        control.title = label;
         control.setAttribute('aria-label', label);
         return control;
       };
@@ -794,7 +793,6 @@ export class MessageMenu {
       show.append(glyph('full', this.doc, 14), 'Show all');
       const open = button('pop', 'Pop out message');
       open.className = 'message-pop-out';
-      open.title = 'Pop out (drag the header too)';
       open.textContent = '⧉';
       tools = this.doc.createElement('span');
       tools.className = 'message-card-tools';
@@ -1134,7 +1132,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
     if (item.key) button.dataset.menuKey = item.key;
     button.disabled = Boolean(item.disabled);
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
-    if (item.tooltip) button.title = item.tooltip;
+    if (item.tooltip) button.setAttribute('aria-description', item.tooltip);
     button.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
     if (item.submenu) button.setAttribute('aria-haspopup', 'menu');
     if (item.checked !== undefined) button.setAttribute('aria-checked', String(item.checked));

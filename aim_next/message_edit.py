@@ -987,24 +987,9 @@ class MessageEdit:
         if row is None:
             delivery_id = self._queue_delivery(db, message["id"], agent, message["topic_id"], {"addressed": None})
         else:
-            # Keep the delivery row and its order. A new identity prevents a late ack
-            # of the subscription or retirement copy from settling this new ask.
-            delivery_id = "d-" + uuid.uuid4().hex
-            if row["state"] == "pending" and row["active"]:
-                self._acknowledge(db, agent, row)
             db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'direct','',0) ON CONFLICT DO NOTHING", (agent,))
             group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='direct' AND topic_id='' AND participant_epoch=0", (agent,)).fetchone()[0]
-            held = holding(db, message["id"])
-            db.execute("DELETE FROM delivery_reasons WHERE delivery_id=?", (row["id"],))
-            db.execute("UPDATE deliveries SET id=?,group_id=?,state=?,retirement_id=NULL WHERE id=?",
-                       (delivery_id, group, "held" if held else "pending", row["id"]))
-            db.execute("INSERT INTO delivery_reasons VALUES (?,'addressed',?,NULL)", (delivery_id, message["topic_id"]))
-            self._ensure_recipient_schedule(db, agent)
-            if not held:
-                db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=min(coalesce(first_pending_seq,?),?) WHERE id=?",
-                           (row["seq"], row["seq"], group))
-                self._eligibility_changed(db, agent, 1, row["seq"])
-                self._rearm_released_deliveries(db, agent, row["seq"], now)
+            delivery_id = self._renew_agent_delivery(db, message, agent, row, group, "addressed", now)
         if not holding(db, message["id"]):
             self._change(db, "actor", agent, "delivery", delivery_id, 1)
         from .health_watchers import watch_edit
@@ -1199,7 +1184,7 @@ class MessageEdit:
         lowest, released = {}, 0
         for row in rows:
             if not self._retirement_copy_readable(db, row):
-                self._cancel_retirement_copy(db, row)
+                self._cancel_delivery_copy(db, row)
                 continue
             released += 1
             db.execute("UPDATE deliveries SET state='pending' WHERE id=?", (row["id"],))
@@ -1268,6 +1253,6 @@ class MessageEdit:
                             "AND d.state IN ('pending','held') AND g.active=1", (actor,)).fetchall()
         for row in copies:
             if not self._retirement_copy_readable(db, row):
-                self._cancel_retirement_copy(db, row)
+                self._cancel_delivery_copy(db, row)
                 settled += 1
         return settled

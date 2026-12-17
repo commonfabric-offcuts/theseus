@@ -151,7 +151,7 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
       await atRest(p);
       const phone = size !== 'laptop';
       for (const act of await acts(p)) {
-        assert.deepEqual([act.text, act.name, Boolean(act.tip), act.shown], ['Set aside', 'Set this reply aside', true, true], `${size} ${theme}`);
+        assert.deepEqual([act.text, act.name, Boolean(act.tip), act.shown], ['Set aside', 'Set this reply aside', false, true], `${size} ${theme}`);
         if (phone) assert.ok(act.height >= 44 && act.width >= 44, `${size}: Set aside is 44px to touch: ${JSON.stringify(act)}`);
       }
       let w = await wide(p); assert.ok(fits(w), `${size}: the Review list fits the window ${JSON.stringify(w)}`);
@@ -160,7 +160,7 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
       await until(async () => (await cardState(p, s))?.state === 'aside', 'set aside');
       // The composer held writing, so the words stay readable on the line, with Copy and Undo.
       assert.deepEqual((await cardState(p, s)).acts.map(act => [act.text, act.name, Boolean(act.tip)]),
-        [['Copy', 'Copy this reply\'s words', true], ['Undo', 'Undo set aside: this reply may not have sent', true]], `${size} ${theme}`);
+        [['Copy', 'Copy this reply\'s words', false], ['Undo', 'Undo set aside: this reply may not have sent', false]], `${size} ${theme}`);
       assert.equal(await p.evaluate(`document.querySelector(${q(card(s) + ' pre')})?.textContent`), s.body, 'its words stay readable on the line');
       for (const act of (await acts(p)).filter(act => act.text !== 'Set aside')) if (phone) assert.ok(act.height >= 44 && act.width >= 44, `${size}: ${act.text} is 44px to touch`);
       assert.deepEqual(await cardState(p, { submission: other.submission_id }).then(c => [c.state, c.acts.map(a => a.text)]), ['doubt', ['Set aside']], 'the other reply is still in doubt');
@@ -189,7 +189,7 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
       await until(async () => Boolean(await cardState(p, s)), 'the Review list shows the reply');
       const offered = await cardState(p, s);
       assert.deepEqual(offered.acts, [{ text: 'Set aside', name: 'Set this reply aside', tip: offered.acts[0]?.tip }], 'one light Set aside, named');
-      assert.ok(offered.acts[0].tip, 'Set aside has a tooltip');
+      assert.equal(offered.acts[0].tip, '');
       await p.point(`${card(s)} .aside-act`);
       await until(async () => (await cardState(p, s))?.state === 'aside', 'the reply is set aside');
       const aside = await cardState(p, s);
@@ -280,7 +280,8 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
     assert.equal(await p.evaluate(`document.querySelector('#inline-writing-body').value`), 'Mine, typed here', 'the composer is as typed');
     await settles(() => reviews(p), ['Set aside 1'], 'with the list closed, the reply set aside has a Set aside chip, and nothing is in doubt');
     const named = await chip(p);
-    assert.ok(named.name && named.tip, `the chip has its name and a tooltip: ${JSON.stringify(named)}`);
+    assert.ok(named.name);
+    assert.equal(named.tip, '');
     await pressReview(p);
     await until(async () => (await keptLine(p, s))?.words === s.body, 'the chip opens the list on its words');
     assert.deepEqual((await keptLine(p, s)).acts, ['Copy', 'Undo']);
@@ -466,7 +467,8 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
       await closeList(p);
       await settles(() => reviews(p), ['Set aside 2'], 'the Set aside chip counts both');
       const [chipped] = await touch(p, '#inline-pending button');
-      assert.ok(chipped.name && chipped.tip, `the chip has its name and a tooltip: ${JSON.stringify(chipped)}`);
+      assert.ok(chipped.name);
+      assert.equal(chipped.tip, '');
       big([chipped], size, phone);
       await fits(p, size);
       if (shot) await shot(p, `set-aside-kept-${size}-${theme}-chip`);

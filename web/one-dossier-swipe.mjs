@@ -2,24 +2,28 @@ import { glyph } from './glyphs.mjs';
 
 const SPRING = 'cubic-bezier(.2,.8,.3,1)';
 
-export function oneDossierSwipe(section, { current, capture, putAway, desktop }) {
+export function oneDossierSwipe(section, { current, capture, putAway, desktop, prepareTrash }) {
   const doc = section.ownerDocument, view = doc.defaultView;
   const band = doc.createElement('span');
   band.className = 'one-dossier-swipe-band';
   band.setAttribute('aria-hidden', 'true');
-  let archived = false, shift = 0, settling, tracking = false;
+  let action = 'Dock', shift = 0, settling, tracking = false;
 
   function words() {
-    band.replaceChildren(glyph(archived ? 'archive' : 'dossier', doc, 16), archived ? 'Archive' : 'Dock');
+    const icon = action === 'Trash' ? 'trash' : action === 'Archive' ? 'archive' : 'dossier';
+    band.replaceChildren(glyph(icon, doc, 16), action);
   }
 
-  function modifier(held) {
-    if (!desktop || archived === held) return;
-    archived = held;
-    words();
+  function modifier(meta, shifted) {
+    // The Notices page shares the band but never offers Trash.
+    if (!desktop && !prepareTrash) return;
+    const next = !meta ? 'Dock' : shifted && prepareTrash ? 'Trash' : 'Archive';
+    if (next === action) return;
+    action = next;
+    if (band.isConnected) words();
   }
 
-  const changeKey = event => modifier(event.metaKey);
+  const changeKey = event => modifier(event.metaKey, event.shiftKey);
 
   function detach() {
     if (!tracking) return;
@@ -49,7 +53,7 @@ export function oneDossierSwipe(section, { current, capture, putAway, desktop })
       });
       words();
       section.before(band);
-      if (desktop) {
+      if (desktop || prepareTrash) {
         tracking = true;
         doc.addEventListener('keydown', changeKey, true);
         doc.addEventListener('keyup', changeKey, true);
@@ -77,9 +81,11 @@ export function oneDossierSwipe(section, { current, capture, putAway, desktop })
 
   const act = () => {
     if (!current()) { clear(); return; }
-    const departure = archived ? null : capture(section);
+    const departure = action === 'Dock' ? capture(section) : null;
     clear();
-    putAway({ archived, departure });
+    const trash = action === 'Trash' ? prepareTrash() : null;
+    if (action === 'Trash' && !trash) return;
+    putAway({ archived: action === 'Archive', trash, departure });
   };
   return Object.assign(act, { horizontal: true, threshold: 80,
     drag: { end, move, modifier, stopPreview: end } });

@@ -1091,6 +1091,10 @@ The ⋯ menu offers:
 - Rename (on a head)
 - Show or Hide the full message
 - Split back out (on a joined stack's first message)
+- Split back out… (on a dossier with joined sources, including in its floating
+  window). The position carries the reader's join status across page boundaries.
+  Opening the menu makes no history read. Choosing a source checks the current
+  join and its revision again before splitting.
 - every move above, with its keys where applicable. Of Fold its stack and Open its
   stack (→), only the step there is from where the stack stands
 
@@ -1780,6 +1784,16 @@ in that topic and returns up to 24 files by default. Its cursor carries
 the message sequence and attachment ID. Notebook pages use their ordinary
 Notebook order and row shape. Saved Links use the outcome's visible saved
 rows and require outcome access.
+
+`topic_files` takes `topic_id` and optional `limit` and `cursor`. Each page
+considers up to 1,000 reader-visible messages and lists each media ID once
+at its newest eligible carrier in that window. Each result has the tagged
+Files fields and a `cursor` for that carrier. The first page returns `total`
+if it reaches the start of the visible
+history, or `total_at_least` for the files in the window. Continue through
+short or empty pages until `next_cursor` is null. Keep the first occurrence
+of each media ID across pages. A cursor is `[message sequence, media ID]`.
+A null media ID resumes below the entire message at the window boundary.
 
 The first Archived read carries the Tags panel in `tag_folds`. Its total
 counts names with eligible matches in the current topic, before the panel's

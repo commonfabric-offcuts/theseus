@@ -709,7 +709,6 @@ export class MessageWindows {
     if (row && !row.querySelector(':scope > .cover-window-tools')) {
       const actions = element(this.doc, 'div', 'cover-window-tools');
       const pop = element(this.doc, 'button', 'stack-tool cover-pop-out message-pop-out', '⧉');
-      pop.title = 'Pop out (drag the header too)';
       pop.setAttribute('aria-label', 'Pop out cover');
       pop.onclick = () => this.openCover(sheet, { opener: pop });
       const more = this.moreButton(rootId);
@@ -744,7 +743,6 @@ export class MessageWindows {
     const line = element(doc, 'div', 'message-window-reference');
     line.dataset.coverWindowReference = rootId;
     const jump = element(doc, 'button', 'message-window-jump', '↗ Cover · Popped out');
-    jump.title = 'Bring cover window to front';
     jump.onclick = () => this.raiseCover(index, true);
     const back = element(doc, 'button', 'message-window-return choice-chip', 'Bring back');
     back.onclick = () => this.close(key, true);
@@ -899,13 +897,11 @@ export class MessageWindows {
       if (newest) {
         const [, at, who, words] = newest;
         const author = element(doc, 'span', 'cover-window-author', who);
-        author.title = who;
         const writer = element(doc, 'span', 'cover-window-writer');
         writer.append('Newest: ', author);
         const date = element(doc, 'span', 'cover-window-time');
         date.append(' · ', timeNode(at, doc));
         const excerpt = element(doc, 'span', 'cover-window-excerpt', words && ' · ' + words);
-        excerpt.title = words;
         index.newest.replaceChildren(writer, date, excerpt);
       } else index.newest.textContent = 'No replies yet';
     }
@@ -1310,7 +1306,6 @@ export class MessageWindows {
         next = record.entry.nextElementSibling;
         const name = this.nameOf(messageWriter(item)), words = messagePreview(item);
         record.jump.textContent = record.root ? `↗ ${name} · ${shownTime(item.sent_ms)} · Popped out` : `${name}: ${words} ↗`;
-        record.jump.title = record.root ? 'Bring window to front' : 'Show reply in its window';
         this.paintFold?.(record.entry, item);
       }
       this.paint(index);
@@ -1334,7 +1329,6 @@ export class MessageWindows {
       const record = this.moved.get(index.id);
       if (record?.window === index) {
         record.jump.textContent = '↗ Dossier · Popped out';
-        record.jump.title = 'Bring dossier window to front';
         this.paintThumb(record.thumbs, item);
       }
     } else if (owner) {
@@ -1359,7 +1353,6 @@ export class MessageWindows {
         if (moved.entry.nextElementSibling !== index.since) index.body.insertBefore(moved.entry, index.since);
         const name = this.nameOf(messageWriter(opening));
         moved.jump.textContent = `↗ ${name} · In cover window`;
-        moved.jump.title = 'Show opening in its cover window';
         this.paintThumb(moved.thumbs, opening);
         this.paintFold?.(moved.entry, opening);
       }
@@ -1388,7 +1381,6 @@ export class MessageWindows {
         cardIn(record.entry).toggleAttribute('data-reply-parent-visible', item.reply_to === index.id);
         const windowName = index.first ? 'dossier' : 'cover';
         record.jump.textContent = `↗ ${name} · ${shownTime(item.sent_ms)} · In ${windowName} window`;
-        record.jump.title = `Show message in its ${windowName} window`;
         this.paintThumb(record.thumbs, item);
         this.paintFold?.(record.entry, item);
         row = record.entry;

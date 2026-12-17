@@ -194,14 +194,14 @@ try {
         const reportWindow = page.locator(`.message-window[data-window-message="${reportId}"]`);
         const request = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.refresh');
-        await reportWindow.locator('.message-window-update[title="Ask for update"]').click();
+        await reportWindow.locator('.message-window-update[aria-label="Ask for update"]').click();
         assert.equal((await (await request).json()).status, 'committed');
         await reportWindow.locator('.message-window-update .item-waiting[role="status"]').waitFor();
         const revision = await control({ method: 'agent_edit', sender: agent, message_id: reportId,
           operation_id: topic + '-updated', revision: 1, body: 'Registration opens at noon.' });
         assert.equal(revision.status, 'committed', JSON.stringify(revision));
         await reportWindow.locator('.message-preview').filter({ hasText: /opens at noon/ }).waitFor();
-        await reportWindow.locator('.message-window-update[title="Updated"]').waitFor();
+        await reportWindow.locator('.message-window-update[aria-label="Updated"]').waitFor();
       }
       assert.deepEqual(failures, []);
       console.log(variant + ' passed');

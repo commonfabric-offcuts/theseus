@@ -126,7 +126,7 @@ try {
             single ? 'Put away · stays in the Dock' : 'Close · stays in the Dock', 'Mark done', 'Archive',
             'Move to Trash', 'File to wiki…', 'Tags…', 'Start a new dossier',
             'Start a topic from this', 'Move dossier to a new topic', 'Move to topic…'];
-          assert.ok(!labels.includes('Split back out…'), 'a reply by itself is not a join');
+          assert.ok(!labels.includes('Split back out…'), 'replies alone do not make a joined dossier');
           let prior = -1;
           for (const label of ordered) {
             const next = labels.indexOf(label);

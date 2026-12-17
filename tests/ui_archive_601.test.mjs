@@ -248,7 +248,7 @@ test('601 actual Reader paint names Archive and Bring back with the exact messag
     const paint = new Function('$', 'readerAside', body);
     paint(() => button, () => ({ below, count }));
     const expected = `${below ? 'Bring back' : 'Archive'}: ${count} ${count === 1 ? 'message' : 'messages'}`;
-    assert.equal(button.getAttribute('aria-label'), expected); assert.equal(button.title, expected);
+    assert.equal(button.getAttribute('aria-label'), expected); assert.equal(button.getAttribute('aria-label'), expected);
     assert.equal(number.textContent, String(count)); assert.equal(button.getAttribute('aria-pressed'), String(below));
     paint(() => button, () => null); assert.equal(button.hidden, true);
   }

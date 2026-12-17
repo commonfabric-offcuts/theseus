@@ -62,6 +62,7 @@ from .outcome_rules import KIND_BEFORE_R21
 from .reactions import Reactions, REACTION_SCHEMA
 from .outline_order import OutlineOrder, ORDER_SCHEMA, TOPIC_POSITION_SCHEMA
 from .rail_dimming import RailDimming, DIM_SCHEMA
+from .unfollow import Routes, Unfollow
 from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
@@ -281,7 +282,7 @@ from .team_calendar import TeamCalendar
 from .team import Team
 
 
-class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
@@ -1015,6 +1016,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         ended_count = db.execute("SELECT count(*) FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
                                  "WHERE m.actor_id=? AND " + ENDED, (actor,)).fetchone()[0]
 
+        routes = Routes(db, actor)
         totals = {}
         counts = self._unread(db, actor, workspaces=[row["id"] for row in rows[:limit]])
         for unread, addressed, workspace_id in counts.values():
@@ -1032,13 +1034,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             facts = self._kind_facts(db, row)
             # Its conversation, so a press on it can open that (null for one made before version 28 and not yet started).
             conversation = self._conversation_of(db, row["id"])
+            uncovered = {}
+            waits = self._reader_wait_counts(db, actor, workspace_id=row["id"], routes=routes, uncovered=uncovered)
             return {"id": row["id"], "owner_id": row["owner_id"], "coordinator_id": row["coordinator_id"], "title": title, "conversation_id": conversation["id"] if conversation else None,
                     "title_truncated": truncated, "version": row["version"],
                     "unread": unread, "addressed": addressed, "build": build, "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
                     "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                    "wait_counts": self._sum_wait_counts(self._reader_wait_counts(db, actor, workspace_id=row["id"])),
+                    "wait_counts": self._sum_wait_counts(waits), **uncovered,
                     "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
@@ -1065,6 +1069,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                           % ",".join("?" * len(ids)), tuple(ids) + (actor, actor)).fetchall()
         if len(rows) != len(ids):
             raise Refusal("FORBIDDEN", "No permission for this workspace")
+        routes = Routes(db, actor)
         counts = self._unread(db, actor, workspaces=ids)
         totals = {}
         for unread, addressed, workspace_id in counts.values():
@@ -1080,13 +1085,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         for row in rows:
             workspace = row["id"]
             unread, addressed = totals.get(workspace, (0, 0))
-            waits = self._reader_wait_counts(db, actor, workspace_id=workspace)
+            uncovered = {}
+            waits = self._reader_wait_counts(db, actor, workspace_id=workspace, routes=routes, uncovered=uncovered)
             if include_folders:
                 topic_waits[workspace] = waits
             items.append({"id": workspace, "unread": unread, "addressed": addressed,
                           "build": self._build_counts(counts, self._open_build_topics(db, workspace)),
                           "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
-                          "wait_counts": self._sum_wait_counts(waits),
+                          "wait_counts": self._sum_wait_counts(waits), **uncovered,
                           "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])})
         answer = {"instance_id": self.instance_id, "items": items}

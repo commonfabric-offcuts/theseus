@@ -102,8 +102,6 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
     button.setAttribute('aria-label',item.label);
     const description = item.description || (arranged && item.tooltip);
     if (description) button.setAttribute('aria-description', description);
-    if (arranged || ['split', 'split-sources'].includes(keyOf(item))) button.removeAttribute('title');
-    else button.title=item.tooltip??item.label;
     return button;
   };
   const separator=()=>{const node=element('div','palette-sep');node.setAttribute('role','separator');return node;};
@@ -118,13 +116,12 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       button.classList.add('palette-link');
       button.setAttribute('aria-label', 'Copy link');
     } else button.setAttribute('aria-label',name);
-    if (!arranged) button.title=name;
     button.replaceChildren(glyphFor(item));return button;
   });
   marksRow.append(...markButtons);const linkButtons=[];
   if(parts.link){
     const button=buttonFor(parts.link);button.classList.add('palette-icon','palette-link');
-    button.setAttribute('aria-label','Copy link');button.title='Copy link';button.replaceChildren(glyphFor(parts.link));
+    button.setAttribute('aria-label','Copy link');button.replaceChildren(glyphFor(parts.link));
     marksRow.append(button);linkButtons.push(button);
   }
   const rowButtons=[],rows=element('div','palette-rows');

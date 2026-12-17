@@ -398,7 +398,7 @@ class TopicState:
         return newly
 
     def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None,
-                           skip_settled=False, with_revision=False, authors=None, before_ms=None):
+                           skip_settled=False, with_revision=False, authors=None, before_ms=None, uncovered_by=None):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -416,6 +416,9 @@ class TopicState:
             if is_conversation(topic):
                 settled += (" AND EXISTS (SELECT 1 FROM conversation_waits q "
                             "WHERE q.ask_id=m.id AND q.actor_id=:actor)")
+        if uncovered_by:
+            from .unfollow import COVERED_ASK
+            settled += " AND NOT " + COVERED_ASK
         outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"
                    if authors is not None else "JOIN workspaces w")
         rows = db.execute(
@@ -430,7 +433,7 @@ class TopicState:
             + (" AND m.sent_ms<:before_ms" if before_ms is not None else "")
             + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "after": after, "author": author,
                                   "before_ms": before_ms,
-                                  "authors": _json(authors)})
+                                  "authors": _json(authors), **(uncovered_by or {})})
         for row in rows:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):
                 yield row
@@ -517,7 +520,7 @@ class TopicState:
                 ask["checking"] = True
         return waits
 
-    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5):
+    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5, *, quiet=(), uncovered=None):
         """Count the reader's visible waiting topics and show the newest few."""
         from .dossier_feed import VisibleWaitDossiers
 
@@ -529,7 +532,13 @@ class TopicState:
         visible_topics, items, outcomes = [], [], set()
         for row in rows:
             ask_id, state_ms = row["ask_message_id"], row["state_ms"]
-            if ask_id is not None and not visibility.includes(row["id"], ask_id):
+            if row["workspace_id"] in quiet:
+                visible = uncovered.get(row["id"])
+                if visible is None:
+                    continue
+                ask_id, state_ms = visible["id"], visible["sent_ms"]
+                row = dict(row, said=False)
+            elif ask_id is not None and not visibility.includes(row["id"], ask_id):
                 visible = next((ask for ask in self._iter_waiting_asks(db, row, actor)
                                 if visibility.includes(row["id"], ask["id"])), None)
                 ask_id = visible["id"] if visible is not None else None

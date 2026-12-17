@@ -94,12 +94,11 @@ export class WikiQuestionRow {
       inline ? this.openEditor() : this.openPicker());
     if (!inline && !existing) {
       answer.disabled = true;
-      answer.title = emptyField;
     }
     this.ask = this.frame.button(keeper ? 'Ask ' + keeper.name : 'Ask keeper',
       canAsk ? () => this.askKeeper(keeper) : null);
-    if (!available) this.ask.title = 'This Wiki has no available keeper';
-    else if (!canAsk) this.ask.title = 'Ask is available in the question’s own outcome';
+    if (!available) this.ask.setAttribute('aria-description', 'This Wiki has no available keeper');
+    else if (!canAsk) this.ask.setAttribute('aria-description', 'Ask is available in the question’s own outcome');
     const more = this.frame.button('⋯', () => this.openMenu(more));
     more.setAttribute('aria-label', 'Question actions');
     more.setAttribute('aria-haspopup', 'menu');

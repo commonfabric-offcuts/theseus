@@ -170,6 +170,29 @@ for (const { signal, accept, releasedAt, distance = 90, delayed, tailDelay = 20 
   });
 }
 
+test('1263 Command-swipe momentum stays consumed across the rail', () => {
+  const doc = new EventTarget();
+  const surface = { ownerDocument: doc };
+  const options = { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true };
+  let archives = 0;
+  const wheel = (timeStamp, deltaX, onSurface = true) => {
+    const event = Object.assign(new Event('wheel', { cancelable: true }), {
+      deltaX, deltaY: 0, deltaMode: 0, metaKey: true,
+    });
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    doc.dispatchEvent(event);
+    if (onSurface) wheelSwipe(surface, event, () => () => { archives++; }, x => x < 0, options);
+    return event.defaultPrevented;
+  };
+
+  assert.equal(wheel(20, -90), true);
+  for (const stamp of [80, 140, 200, 260]) assert.equal(wheel(stamp, -16, false), false);
+  assert.equal(wheel(320, -90), true);
+  assert.equal(archives, 1, 'returning to the next dossier during the same gesture does not archive it');
+  assert.equal(wheel(570, -90), true);
+  assert.equal(archives, 2, 'a fresh gesture at the idle boundary can archive again');
+});
+
 test('item 648: short, left, vertical, zoom, control, selection and sideways scrolling fold nothing', t => {
   const f = setup(t);
   f.touch(79); f.touch(-100); f.touch(100, 41);
