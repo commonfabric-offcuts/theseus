@@ -43,7 +43,7 @@ import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { glyph, showGlyph, tagMark } from './glyphs.mjs';
-import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
+import { cardRevisionTime, makeDossierEditEcho, placeDossierEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
@@ -1289,35 +1289,50 @@ function paintAnswerPair(section, answer, { state, messages, nameOf, doc }) {
   return pair;
 }
 
-function paintEditEchoes(section, stack, { state, nameOf, colorOf, doc }) {
-  if (!state.on?.readEditEcho) return [];
-  const rows = [];
-  for (const item of [stack.head, ...stack.replies]) {
-    if (item.withheld || item.removal || item.withdrawal ||
-        (!state.showCoordination && state.coordination.has(stack.id) && !state.coordinationHere.has(item.id))) continue;
-    if (item.id === stack.dossier || editPlacement(item, stack.dossier)) continue;
-    for (const echo of [item.edit_echo, ...(item.previous_edit_echoes ?? [])]) {
-      if (!echo) continue;
-      rows.push({ item, echo, latest: echo === item.edit_echo });
-    }
-  }
-  rows.sort((a, b) => a.echo.edited_ms - b.echo.edited_ms || a.item.seq - b.item.seq || a.echo.revision - b.echo.revision);
-  return rows.map(({ item, echo, latest }) => {
-    const key = `edit-echo:${item.id}:${echo.group_revision}`;
-    const row = line(section, key, () => makeEditEcho(doc, key, makeEchoButton(doc)));
-    const jump = row.firstElementChild.firstElementChild, parts = echoParts.get(jump);
-    const name = nameOf(item.author_id);
-    parts.parent = item;
-    parts.author.dataset.words = name;
-    parts.detail.dataset.words = ` revised #${item.seq} · ${shownTime(echo.edited_ms)}`;
-    parts.excerpt.dataset.words = echo.summary;
-    paintEchoColor(jump, colorOf);
-    jump.setAttribute('aria-label', `Go to message #${item.seq}, revised by ${name}`);
-    jump.setAttribute('aria-description', echo.summary);
-    jump.onclick = () => state.on.landReply?.(item.id);
-    activateEditEcho(row, item, echo, latest, state.on.readEditEcho);
-    return row;
+const hasRevision = item => Number.isSafeInteger(cardRevisionTime(item));
+
+function paintRevision(section, entry, item, visible, { state, doc }) {
+  const read = state.on?.readEditEcho;
+  if (!read) return null;
+  const key = `edit-echo:${item.id}`, revised = hasRevision(item);
+  if (!revised && !parts.get(section).lines.has(key)) return null;
+  const author = cardIn(entry).querySelector(':scope > .message-author');
+  if (!author) return null;
+  const whole = visible && !state.folded.has(item.id) && !state.earlierRows.has(item.id);
+  const showsChanges = whole && revised &&
+    !entry.dataset.windowReference && !Object.hasOwn(entry.dataset, 'exchangePlaceholder');
+  const panel = showsChanges
+    ? line(section, key, () => makeDossierEditEcho(doc, `dossier-changes-${item.id}`)) : null;
+  placeDossierEditEcho(author, section, panel, item, read, () => state.again());
+  return panel;
+}
+
+function paintRecordRevisions(section, stack, items, { state, nameOf, doc, moved }) {
+  const revisions = items.flatMap(item => {
+    const at = cardRevisionTime(item);
+    const visible = state.showCoordination || !state.coordination.has(stack.id) || state.coordinationHere.has(item.id);
+    return visible && Number.isSafeInteger(at) ? [{ item, at }] : [];
   });
+  if (!revisions.length) return null;
+  const rows = line(section, 'record-edits', () => element(doc, 'div', 'stack-record-edits'));
+  rows.id = `stack-record-edits-${stack.id}`;
+  const jumps = revisions.sort((a, b) => a.at - b.at || a.item.seq - b.item.seq).map(({ item, at }) => {
+    const button = line(section, `record-edit:${item.id}`, () => {
+      const node = element(doc, 'button', 'stack-record-edit');
+      node.type = 'button';
+      node.append(element(doc, 'span'), element(doc, 'span'));
+      return node;
+    });
+    const author = messageWriter(item);
+    detailText(button.firstElementChild, `${author === state.viewer ? 'You' : nameOf(author)} revised #${item.seq} · `);
+    const time = button.lastElementChild;
+    if (time.firstElementChild?.dataset.ms !== String(at))
+      time.replaceChildren(timeNode(at, doc));
+    button.onclick = () => state.on?.landReply?.(item.id, { highlight: true });
+    return button;
+  });
+  reconcile(rows, jumps, moved);
+  return { rows, jumps };
 }
 
 function editMarker(section, item, placement, { doc, nameOf, state }) {
@@ -2617,17 +2632,23 @@ function paintStack(section, stack, byId, context) {
   const replyContext = grouped || pendingPair
     ? { ...context, exchange: grouped?.view, coveredSource: pendingPair ? pending.id : null } : context;
   const headEcho = paintReplyEcho(section, head, null, replyContext, headVisible && !state.recordRows.has(stack.id), echoParents, !arrival || arrivalOpen && rootInRecord);
+  const headRevision = paintRevision(section, head, stack.head, headVisible, context);
+  const answerRevision = answerPeek ? paintRevision(section, answerPeek, answer, true, context) : null;
   if (answerPeek) paintReplyEcho(section, answerPeek, null, replyContext, false, echoParents);
   let previous = headVisible ? head : null;
   const withEchoes = [], openedQuestions = [];
   for (const entry of desired) {
-    if (heldQuestion(entry.dataset.id)) {
+    const id = entry.dataset.id, heldOpen = heldQuestion(id);
+    if (pendingPair && id === pending.id && !heldOpen) entry.hidden = true;
+    const item = context.messages.get(id);
+    const revision = item ? paintRevision(section, entry, item, !entry.hidden, context) : null;
+    if (heldOpen) {
       paintReplyEcho(section, entry, null, replyContext, false, echoParents);
       openedQuestions.push(entry);
+      if (revision) openedQuestions.push(revision);
       if (entry === pendingPeek) openedQuestions.push(pendingPair);
       continue;
     }
-    if (pendingPair && entry.dataset.id === pending.id) entry.hidden = true;
     if (entry.dataset.id && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) {
       if (!grouped) delete entry.dataset.dossierExchange;
       const inRecord = arrivalOpen && arrival.ids.has(entry.dataset.id);
@@ -2638,11 +2659,16 @@ function paintStack(section, stack, byId, context) {
     }
     if (!entry.hidden) previous = entry.dataset.id && !state.recordRows.has(entry.dataset.id) ? entry : null;
     withEchoes.push(entry);
+    if (revision) withEchoes.push(revision);
   }
-  const editEchoes = level === 'open' && !state.only ? paintEditEchoes(section, grouped || arrival
-    ? { ...stack, replies: stack.replies.filter(item => !byId.get(item.id)?.hidden) } : stack, context) : [];
-  withEchoes.push(...editEchoes);
-  const used = new Set([...withEchoes, ...coverRows, headEcho, recordToggle, coverDisclosure, answerPair, pendingPair]);
+  const recordEdits = record && coverRecord
+    ? paintRecordRevisions(section, stack, [stack.head, ...stack.replies], context) : null;
+  if (recordEdits) {
+    const controls = recordToggle.getAttribute('aria-controls');
+    recordToggle.setAttribute('aria-controls', `${controls} ${recordEdits.rows.id}`);
+  }
+  const used = new Set([...withEchoes, ...coverRows, ...openedQuestions, headEcho, headRevision, answerRevision,
+    recordToggle, recordEdits?.rows, ...(recordEdits?.jumps ?? []), coverDisclosure, answerPair, pendingPair]);
   for (const [key, node] of p.lines) if (!used.has(node)) { node.remove(); p.lines.delete(key); }
   if (p.coverChanges) reconcile(p.coverChanges, coverRows, moved);
   reconcile(p.replies, withEchoes, moved);
@@ -2682,7 +2708,7 @@ function paintStack(section, stack, byId, context) {
     rootId, section, name: shown.name, cover, head: stack.head, replies: stack.replies,
   }) ?? p.cover);
   // The cover precedes every message; adjacent message faces overlap as usual.
-  let previousFace = whole ? head : null;
+  let previousFace = whole && (!headRevision || headRevision.hidden) ? head : null;
   for (const entry of withEchoes) {
     if (entry.hidden) continue;
     if (record) continue;
@@ -2706,9 +2732,10 @@ function paintStack(section, stack, byId, context) {
   paintFolderColor(section, stack, colorOf);
   reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
-    ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
+    ...(recordEdits ? [recordEdits.rows] : []), ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
+    ...(headRevision ? [headRevision] : []),
     ...(pendingPeek === head ? [pendingPair] : []),
-    ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []),
+    ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []), ...(answerRevision ? [answerRevision] : []),
     ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
     ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
     ...(stack.placed !== null ? [p.placed] : [])], moved);

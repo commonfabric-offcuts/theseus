@@ -1641,15 +1641,26 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 
 @media(prefers-color-scheme:dark){.reply-stack:not(.only-new *) .message-card:not(.own-message,.agent-card,.person-card):hover{--message-card-surface:#353f41}}
 
-/* Edit echoes sit below the messages and use the reply echo's face. */
+/* Dossier changes follow their message. Record keeps a jump to that message. */
 .edit-echo{min-width:0;margin-top:var(--stack-sheet-gap)}
 .edit-echo-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem}
 .edit-echo-controls>.reply-echo{margin:0}
-.edit-echo .reply-echo-heading::before{content:'↻'}
 .edit-echo-toggle{--echo-hover:var(--row-hover);padding-inline:.7rem;-webkit-tap-highlight-color:transparent}
 .edit-echo-toggle[aria-expanded=true]{--echo-fill:var(--row-current);--echo-hover:var(--row-current);color:var(--ink)}
+.edit-echo-earlier,.stack-record-edit{
+  display:inline-block;min-height:2rem;padding:.25rem .2rem;border:0;border-radius:.25rem;background:transparent;
+  color:var(--ink);font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.edit-echo-earlier{text-decoration:underline;text-underline-offset:.14em}
+.edit-echo-earlier:hover,.stack-record-edit:hover{background:var(--row-hover)}
+.edit-echo-earlier:focus-visible,.stack-record-edit:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.stack-record-edits{display:grid;gap:0;margin:0 .8rem var(--stack-sheet-gap)}
+.stack-record-edit{padding-inline:.5rem;color:var(--muted);font-size:.78rem;text-align:start;overflow-wrap:anywhere}
+@media(pointer:coarse){
+  .edit-echo-earlier,.stack-record-edit{min-height:2.75rem}
+}
 .edit-echo-diff{margin:.25rem 0 0;padding:.55rem .8rem;border-radius:var(--stack-r-sheet);
   background:var(--stack-read-sheet);color:var(--ink);font-size:.82rem;overflow-wrap:anywhere}
+.dossier-edit-echo{margin-inline:.8rem;margin-bottom:var(--stack-sheet-gap)}
 .edit-echo-change{display:grid;grid-template-columns:3.3rem minmax(0,1fr);gap:.45rem;margin:.15rem 0;white-space:pre-wrap}
 .edit-echo-change strong{color:var(--muted);font-size:.76rem}
 .message-edit-history-button{display:inline-block;margin-inline-start:.45rem;font-size:.78rem;
@@ -1689,7 +1700,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 #messages>.reply-stack[data-unframed=true] > .message-card > .message-author{touch-action:pan-y pinch-zoom}
 #messages:has(>[data-feed-dossier-swipe]){overflow-x:clip;overflow-clip-margin:4px}
 .reply-stack[data-feed-dossier-swipe] :is(.stack-head-card>.stack-head,.stack-toggle){translate:var(--feed-swipe-x) 0}
-.reply-stack[data-unframed=true][data-feed-dossier-swipe] > :is([data-id],.stack-tools){translate:var(--feed-swipe-x) 0}
+.reply-stack[data-unframed=true][data-feed-dossier-swipe] > :is([data-id],.stack-tools,.dossier-edit-echo){translate:var(--feed-swipe-x) 0}
 .reply-stack[data-feed-dossier-swipe] .stack-head-card>.stack-head{background:var(--stack-folder)}
 .dossier-swipe-band.feed-dossier-swipe-band{inset:auto;overflow:hidden;border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;
   box-shadow:inset 0 1px 4px color-mix(in srgb,var(--ink) 20%,transparent);box-sizing:border-box;align-items:flex-start;
