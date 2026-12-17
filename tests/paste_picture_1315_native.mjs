@@ -159,7 +159,9 @@ async function check(name, held, { reopen = false, slow = false } = {}) {
     const published = page.waitForResponse('**/api/media/upload').catch(() => null);
     if (!held) {
       release();
-      await page.locator('.image-choice:visible').filter({ hasText: /station.png · Ready/ }).first().waitFor();
+      // Cover Ask renders a file chip with readiness in its accessible name.
+      if (name === 'cover') await page.locator('.cover-ask-chips .image-open[aria-label*="station.png · Ready"]').first().waitFor();
+      else await page.locator('.image-choice:visible').filter({ hasText: /station.png · Ready/ }).first().waitFor();
     }
     assert.equal(await field.evaluate(node => node === document.activeElement), true, 'paste kept focus');
     const sent = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
