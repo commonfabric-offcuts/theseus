@@ -2,7 +2,7 @@ import { afterPaint } from './after-paint.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { paintAddress, visitingAddressTip } from './people.mjs';
 import { paintOutsideWriting } from './outside-agent.mjs';
-import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
+import { recipientChoices, writingState, imagesReadyForSend, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, whisperDraft } from './whisper-choice.mjs';
@@ -25,7 +25,7 @@ import { PencilConversation } from './pencil-conversation.mjs';
 import { destinationName, PencilDestination } from './pencil-destination.mjs';
 import { dossierOccupied, dossierImage } from './dossier-writing.mjs';
 import { SheetDossier } from './sheet-dossier.mjs';
-import { holdsWriting, noWriting, written, WRITING_FIELDS } from './editor.mjs';
+import { holdsWriting, noWriting, written } from './editor.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { CardDesignPicker } from './card-design-picker.mjs';
 import { isPictureAttachment } from './api.mjs';
@@ -33,8 +33,6 @@ import { dossierPreview } from './message-preview.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
-
-const imageSendFields = [...WRITING_FIELDS, 'wiki_subject'].filter(field => field !== 'attachments' && field !== 'caret');
 
 function draftNames(editor, firstOfferEditor) {
   if (!editor) return [];
@@ -343,12 +341,16 @@ export class InlineComposer {
   pageBusy() { return this.pageJobs().some(job => job.busy); }
   waitingImageSend() {
     const send = this.imageSend;
-    return Boolean(send && this.sheet?.open &&
-      send.opening === this.opening && send.presentation === this.presentation);
+    return Boolean(send && send.opening === this.opening && send.presentation === this.presentation &&
+      send.editor === this.editor && send.mode === this.mode && !this.root.hidden &&
+      this.root.isConnected !== false && send.sheetOpen === this.sheet?.open &&
+      (!send.host || (send.host.opening === send.hostOpening && send.host.sheet.open === send.hostOpen &&
+        send.host.hostedReplyField === this.field)));
   }
   // A card reply can also live outside the sheet. Only the currently hosted
   // field has a Dossier tab to move to.
   enableReplyDestinations(pencil) {
+    this.replyPencil = pencil;
     if (this.destinationPick || !pencil.conversation) return;
     const { api, bootstrap } = pencil.callbacks.conversation;
     this.destinationPick = new PencilDestination({
@@ -457,9 +459,16 @@ export class InlineComposer {
     const note = this.kind === 'note-card' && !conversing, busy = waiting || this.destinationClearing === this.editor || this.pageBusy() ||
       posting && (this.conversation.sending || this.conversation.checking || this.postingSelected === this.editor);
     const active = this.admits(), writable = active && this.callbacks.writable?.(this.editor) !== false;
-    const canWait = writable && !busy && this.sheet?.open &&
-      (posting ? !this.conversation.pending : this.mode === 'message');
-    const imageWork = canWait ? this.callbacks.uploads?.(this.editor)?.selectionWork?.() : null;
+    const canWait = writable && !busy && (!posting || !this.conversation.pending);
+    let imageWork = canWait ? this.callbacks.uploads?.(this.editor)?.selectionWork?.() : null;
+    // The Conversation field can take a paste before its destination read
+    // finishes. Wait for that same read, even if the picture finished first.
+    if (canWait && conversing && !selected && this.conversation.loading && this.conversation.destinationRead &&
+        (imageWork || this.editor.draft.attachments.length && !imageBarrier(this.editor))) {
+      const { destinationRead } = this.conversation;
+      imageWork = { selections: currentImages(this.editor), destinationRead,
+        tasks: [...(imageWork?.tasks ?? []), destinationRead] };
+    }
     const state = writingState(this.editor, { active, writable, note, imageWork: Boolean(imageWork),
       status: this.callbacks.status, sign: this.callbacks.sign });
     state.imageWork = imageWork;
@@ -467,10 +476,10 @@ export class InlineComposer {
       state.message = waiting ? 'Sending…' : 'Uploading images…';
       state.sign = '';
     }
-    if (note && this.noteTarget && !this.editor.draft.body.trim() && !this.editor.draft.attachments.length)
+    if (note && this.noteTarget && !imageWork && !this.editor.draft.body.trim() && !this.editor.draft.attachments.length)
       state.sendDisabled = true;
     const barrier = note && imageBarrier(this.editor);
-    if (barrier) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
+    if (barrier && !imageWork) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
     state.sendDisabled ||= Boolean(busy || (note && (this.noteDestinationUnconfirmed() || this.callbacks.notebook?.mayWrite !== true ||
       state.readOnly || !this.editor.context.topicId || this.editor.submissions.some(s => s.status === 'preparing' && !s.detached))));
     state.readOnly ||= Boolean(busy); state.addDisabled ||= Boolean(busy);
@@ -479,8 +488,8 @@ export class InlineComposer {
       const verifyingConversation = loading && !selected;
       if (pending) state.sendDisabled = Boolean(!this.admits() || state.readOnly || verifyingConversation || result ||
         this.editor.authorityRecovery || this.editor.unavailable);
-      else state.sendDisabled ||= Boolean(verifyingConversation || result ||
-        !selected && (!destination || this.editor.draft.whisper));
+      else state.sendDisabled ||= Boolean(result || !selected && (this.editor.draft.whisper ||
+        (verifyingConversation || !destination) && !imageWork?.destinationRead));
     }
     if (this.conversation?.pending?.target) {
       // Other writing can resume after this exact post's receipt is settled.
@@ -1568,21 +1577,23 @@ export class InlineComposer {
   }
 
   async waitForImageSend(imageWork, p, editor, opening) {
-    const send = { presentation: p, opening };
-    const cycle = editor.clientCycleId, mode = this.mode;
-    const writing = () => JSON.stringify(imageSendFields.map(field => editor.draft[field]));
-    const before = writing();
-    const destination = mode === 'conversation' ? this.conversation.destination : null;
+    const { mode, noteTarget } = this;
+    const host = this.replyPencil?.hostedReplyField === this.field ? this.replyPencil : null;
+    const send = { presentation: p, opening, editor, mode, sheetOpen: this.sheet?.open,
+      host, hostOpening: host?.opening, hostOpen: host?.sheet.open };
+    // A # destination belongs to the draft. A background read of the
+    // default Conversation has no bearing on that explicit choice.
+    const defaultConversation = mode === 'conversation' && !this.selectedPost();
+    const destination = defaultConversation && this.conversation.destination;
     this.imageSend = send;
     this.paintStatus();
     try {
-      const results = await Promise.allSettled(imageWork.tasks);
-      if (this.imageSend !== send || !this.waitingImageSend() || !this.admits(p, editor) ||
-          editor.clientCycleId !== cycle || this.mode !== mode || writing() !== before ||
-          (mode === 'conversation' && this.conversation.destination !== destination)) return false;
-      const selections = currentImages(editor);
-      return results.every(result => result.status === 'fulfilled') && !imageBarrier(editor) &&
-        selections.length === imageWork.selections.length && selections.every((entry, index) => entry === imageWork.selections[index]);
+      if (!await imagesReadyForSend(editor, imageWork) || this.imageSend !== send ||
+          !this.waitingImageSend() || !this.admits(p, editor)) return false;
+      if (mode === 'note-card' && this.noteTarget !== noteTarget) return false;
+      if (!defaultConversation) return true;
+      if (imageWork.destinationRead && this.conversation.destinationRead !== imageWork.destinationRead) return false;
+      return destination ? this.conversation.destination === destination : Boolean(this.conversation.destination);
     } finally {
       if (this.imageSend === send) {
         this.imageSend = null;
