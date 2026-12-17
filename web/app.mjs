@@ -4974,6 +4974,7 @@ function registerOneDossierWorkflow(view) {
       return () => target() && dossierIntent === gesture && landingSerial === serial;
     },
     archive: root => target() && feed.archiveSingleDossier(root),
+    trashedRoots: () => feed.state.trashedRoots,
     undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
     }, { kind: 'put-dossier-away', ready }),
@@ -5025,7 +5026,7 @@ function registerOneDossierWorkflow(view) {
         caught = null;
         return;
       }
-      const count = view.rows().length;
+      const count = workflow.rows().length;
       const summary = row => [row.root_id, row.title, row.wait_counts?.questions];
       const title = topicDisplayTitle(topic);
       const key = JSON.stringify([title, count, choices.next && summary(choices.next), choices.passed.map(summary)]);
