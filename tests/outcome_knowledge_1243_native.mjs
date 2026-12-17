@@ -107,6 +107,7 @@ try {
           assert.equal(await panel.locator('.topic-wiki-choice').count(), 4);
           await assertKnowledgeWidth(page, 'Regular');
           if (!phone) {
+            await page.locator('#rail .rail-prefs > summary').click();
             const spacing = page.getByRole('group', { name: 'Rail spacing' });
             await spacing.getByRole('button', { name: 'Compact', exact: true }).click();
             await assertKnowledgeWidth(page, 'Compact');
