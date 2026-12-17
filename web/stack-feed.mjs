@@ -469,6 +469,7 @@ export class StackFeed {
       star: stack => this.starDossier(stack), nextStar: (stack, ids) => this.nextStar(stack, ids),
       split: item => this.split(item), unplace: stack => this.unplace(stack), unfold: id => this.unfoldId(id), fold: id => this.foldId(id),
       level: (stack, level) => this.setDossierLevel(stack, level),
+      centerFold: (stack, level) => this.foldCenterDossier(stack, level),
       folded: (stack, was) => {
         // Explicitly collapsing this dossier handles its loaded arrivals.
         // Expanding or restoring its view must not clear unrelated marks.
@@ -1585,11 +1586,27 @@ export class StackFeed {
         this.split(source, { anchorId: item.id });
       } });
   }
+  foldCenterDossier(stack, level, focus = false) {
+    const state = this.state;
+    if (state.only || levelOf(state, stack.id) === level ||
+        !stack.replies.length && !this.earlierReplies?.(stack.dossier)) return false;
+    this.hold(() => {
+      setLevel(state, stack, level);
+      this.arrange();
+      if (focus) state.sections.get(stack.id)?.querySelector(':scope > .stack-toggle')?.focus({ preventScroll: true });
+    }, null, { centerFold: stack.dossier });
+    this.say(level === 'open' ? 'Dossier open' : 'Dossier folded');
+    return true;
+  }
+
   // Step its stack's fold. False at either end leaves the key to the panes.
   fold(entry, way) {
     const found = stackOf(this.list, entry);
-    if (!found?.section || !found.stack.replies.length) return false;
+    if (!found?.section) return false;
     const { stack } = found, state = this.state;
+    if (this.singleDossierRoot && stack.dossier === this.singleDossierRoot)
+      return this.foldCenterDossier(stack, way === 'fold' ? 'folded' : 'open', true);
+    if (!stack.replies.length) return false;
     const now = { level: levelOf(state, stack.id) };
     const hasRecord = hasDossierRecord(state, stack);
     const next = foldStep(hasRecord && now.level === 'head' ? { level: 'folded' } : now, way);
@@ -1615,7 +1632,7 @@ export class StackFeed {
 
   closedRecordFor(id) {
     const stack = id && this.stackFor(id);
-    return stack && levelOf(this.state, stack.id) !== 'open' &&
+    return stack && stack.dossier !== this.singleDossierRoot && levelOf(this.state, stack.id) !== 'open' &&
       !this.state.recordOpen.has(stack.id) && hasDossierRecord(this.state, stack) ? stack : null;
   }
   keepClosedReplySource(id) {
@@ -2831,6 +2848,7 @@ export class StackFeed {
     // star and join are still authoritative even without a rendered stack.
     const entry = !messageOnly && this.entryFor(item.id), found = entry && stackOf(this.list, entry);
     const stack = found?.stack, level = stack && levelOf(this.state, stack.id), position = stack && positionOf(stack);
+    const centerDossier = Boolean(this.singleDossierRoot && stack?.dossier === this.singleDossierRoot);
     const line = () => at ?? lineOf(this.entryFor(item.id) && cardIn(this.entryFor(item.id)));
     const dossierStarred = found?.head && position?.starred?.length > 0;
     const acts = this.actsOf(item.id, item);
@@ -2840,7 +2858,9 @@ export class StackFeed {
       keepDossier: !reader && this.keepArchivedStarred && this.canKeepDossier(stack),
       dockShortcuts: this.dockShortcuts, dockMoves: sourceAnchor?.matches?.('button[data-open-dossier]'),
       keepOnArchive: reader && this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
-      head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
+      head: found?.head, centerDossier,
+      hasReplies: Boolean(stack?.replies.length || centerDossier && this.earlierReplies?.(stack.dossier)),
+      position, below: position?.below,
       asideDone: position?.aside_done, trashed: position?.trashed,
       hasRecord: Boolean(stack && hasDossierRecord(this.state, stack)),
       found: Boolean(found), reader, phone, single, messageOnly, open: level === 'open', placed: stack?.placed != null,
@@ -2849,7 +2869,8 @@ export class StackFeed {
       // join immediately, before its refreshed position arrives.
       splitSources: Boolean(this.readNamed && (position?.joined_source_id || stack?.joins.size &&
         stack.replies.some(row => stack.joins.has(row.id) && !row.withheld && !row.removal))),
-      undo: this.undos.length > 0, foldable: stack && foldStep({ level }, 'fold'), openable: stack && foldStep({ level }, 'open'),
+      undo: this.undos.length > 0, foldable: centerDossier ? level === 'open' : stack && foldStep({ level }, 'fold'),
+      openable: centerDossier ? level === 'folded' : stack && foldStep({ level }, 'open'),
       cover: found?.head && firstCoverMenuItem(this.list.ownerDocument, stack) }, (key, value) => {
       if (key === 'star') return dossierStarred ? this.unstarDossier(item, stack) : this.star(item);
       if (key === 'rename') return rename(() => this.startRename(stack));
@@ -2861,7 +2882,11 @@ export class StackFeed {
         ? toggleDossierArchive(this.state, stack) : this.setAside(stack, value, { at: line(), focus: !reader });
       if (key === 'trash') return this.trashStack(stack);
       if (key === 'fold') return this.setFold(item, value, { focus: !reader, readerView });
-      if (key === 'level') { setLevel(this.state, stack, value, { save: true }); this.arrange(); this.focusOn(stack.id); return; }
+      if (key === 'level') {
+        if (this.singleDossierRoot && stack.dossier === this.singleDossierRoot)
+          return this.foldCenterDossier(stack, value === 'open' ? 'open' : 'folded', true);
+        setLevel(this.state, stack, value, { save: true }); this.arrange(); this.focusOn(stack.id); return;
+      }
       if (key === 'split') return this.split(item);
       if (key === 'split-sources') return this.splitSources(item, more);
       if (key === 'move-up' || key === 'move-down') return this.move(entry, value);

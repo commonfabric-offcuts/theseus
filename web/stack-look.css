@@ -166,7 +166,8 @@
   display:flex;align-items:baseline;column-gap:.5rem;margin:0;padding:var(--stack-tab-pad);
   border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;background:var(--stack-folder);color:var(--stack-folder-ink);
   font-size:.78rem;font-weight:400;line-height:var(--stack-meta-lh);text-align:left;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.reply-stack:not(.only-new *) .stack-head-card:not(.stack-frame-head)>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
+.reply-stack:not(.only-new *) .stack-head-card:not(.stack-frame-head)>.stack-head,
+.reply-stack:is([data-center-dossier],[data-prepared-dossier]):has(>.stack-toggle)>.stack-frame-head>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
 .stack-frame-head .stack-name:focus-visible,
 .stack-frame-head .stack-name[data-dossier-focus=keyboard]:focus{outline:2px solid var(--focus);outline-offset:1px}
 .reply-stack :is(.stack-toggle,.stack-name)[data-dossier-focus=pointer]:focus-visible{outline:none}
