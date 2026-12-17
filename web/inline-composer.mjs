@@ -19,7 +19,7 @@ import { PencilHeight } from './pencil-height.mjs';
 import { ReaderLayout } from './layout.mjs';
 import { reach } from './arrow-reach.mjs';
 import { departing, landingIn, land, rowAppears, settle } from './paper-flight.mjs';
-import { pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
+import { bindPencilReplyTab, pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
 import { PencilSearch } from './pencil-search.mjs';
 import { PencilConversation } from './pencil-conversation.mjs';
 import { destinationName, PencilDestination } from './pencil-destination.mjs';
@@ -272,6 +272,8 @@ export class InlineComposer {
       }
     });
     if (!cardReply) {
+      const host = this.$('center-dossier-reply');
+      if (host) bindPencilReplyTab(host, this);
       this.pencilKey = event => pencilKey(event, this);
       this.root.ownerDocument.addEventListener('keydown', this.pencilKey, true);
     }
