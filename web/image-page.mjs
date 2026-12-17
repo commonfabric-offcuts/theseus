@@ -1,3 +1,4 @@
+import { imageDensity } from './image-view.mjs';
 import { verifiedImage } from './image-rail-menu.mjs';
 import { messageLink } from './links.mjs';
 
@@ -14,6 +15,8 @@ export class ImagePage {
       const media = await verifiedImage(this.handles, { source_ref: { kind: 'message', id: this.route.message }, attachment: { id: this.route.id } }, current, this.cached);
       if (!current()) return;
       if (this.cached && this.url && this.cached.attachment.sha256 === media.attachment.sha256) return true;
+      const density = await imageDensity(media.blob);
+      if (!current()) return;
       this.resize?.disconnect();
       if (this.url) URL.revokeObjectURL(this.url);
       this.url = URL.createObjectURL(media.blob); this.cached = media;
@@ -22,16 +25,19 @@ export class ImagePage {
       const view = doc.createElement('div'); view.className = 'image-page-view';
       view.append(image);
       const zoom = doc.createElement('button'); zoom.className = 'image-page-zoom'; zoom.type = 'button';
-      zoom.textContent = 'Actual size'; zoom.setAttribute('aria-pressed', 'false'); zoom.hidden = true;
+      zoom.textContent = 'Screen size'; zoom.setAttribute('aria-pressed', 'false'); zoom.hidden = true;
       zoom.onclick = () => {
         const actual = view.toggleAttribute('data-actual-size');
         zoom.setAttribute('aria-pressed', String(actual));
-        zoom.textContent = actual ? 'Fit' : 'Actual size';
+        zoom.textContent = actual ? 'Fit' : 'Screen size';
+        image.style.width = actual ? image.naturalWidth / density + 'px' : '';
         if (!actual) view.scrollLeft = view.scrollTop = 0;
         updateZoom();
       };
       const updateZoom = () => {
-        zoom.hidden = !view.hasAttribute('data-actual-size') && image.naturalWidth <= view.clientWidth;
+        const width = image.naturalWidth;
+        zoom.hidden = !width || (!view.hasAttribute('data-actual-size') &&
+          Math.abs(width / density - Math.min(width, view.clientWidth)) < .5);
       };
       this.resize = new doc.defaultView.ResizeObserver(updateZoom);
       this.resize.observe(view);

@@ -33,6 +33,9 @@ try {
     divergence_reason: 'Separate illustration.', attachments: [{ name: 'Workshop.png', png: [1600, 1100] }] });
   const { message_id: short } = await post('short', { body: 'A short note for the workshop.',
     divergence_reason: 'Separate short note.' });
+  // Keep both test messages in the Feed instead of grouping them under Notices.
+  for (const id of [imageMessage, short]) await post('reply-to-' + id, { reply_to: id,
+    reply_without_quote: 'Keep this example in a dossier.', body: 'On the shelf.' });
   for (let n = 0; n < 10; n++) await post('reply-' + n, { reply_to: root, reply_without_quote: 'Workshop record.',
     body: `Workshop detail ${n + 1}.\n\n` + lines.slice(0, 280) });
 
@@ -84,7 +87,9 @@ try {
     };
     const image = page.locator('.image-window');
     const imageBody = image.locator('.floating-window-body');
-    await page.locator('#things [data-rail-image] img').first().click();
+    await page.getByRole('tab', { name: /^Knowledge/ }).click();
+    await page.locator('.knowledge-resources [data-rail-image] img').first().click();
+    await page.getByRole('tab', { name: 'Feed', exact: true }).press('Enter');
     await imageBody.locator('img').waitFor();
     await page.evaluate(() => scrollTo(0, 140));
     await settled();
@@ -92,7 +97,7 @@ try {
     await wheel(imageBody, -130, 0, 'Fit image contains a sideways swipe');
     await wheel(image.locator('.floating-window-header'), 0, 230, 'image header contains a wheel');
     await wheel(image.locator('.floating-window-footer'), 45, -220, 'image footer contains a diagonal');
-    await image.getByRole('button', { name: 'Actual size' }).click();
+    await image.getByRole('button', { name: 'Screen size' }).click();
     const transform = () => imageBody.locator('img').evaluate(el => el.style.transform);
     const before = await transform();
     await wheel(imageBody, 140, 170, '100 percent image pans');
@@ -140,7 +145,8 @@ try {
     await settled();
     await wheel(shortWindow.locator('.message-window-body'), 0, 200, 'short message does not pass the wheel through');
     await wheel(shortWindow.locator('.message-window-body'), 180, 0, 'short message left swipe folds nothing');
-    await shortWindow.locator('.message-preview').hover();
+    const original = shortWindow.locator('.message-card[data-id="' + short + '"]');
+    await original.locator('.message-preview').hover();
     const windowBar = page.locator('.message-bar[data-window-controls]:visible');
     await wheel(windowBar, 0, 180, 'floating message toolbar contains a wheel');
     await windowBar.getByRole('button', { name: 'More for this message' }).click();
@@ -148,7 +154,7 @@ try {
     await wheel(windowMenu, 0, 180, 'floating message menu contains a wheel');
     await page.keyboard.press('Escape');
     await windowMenu.waitFor({ state: 'hidden' });
-    await shortWindow.locator('.author-name').click();
+    await original.locator('.author-name').click();
     const agentCard = page.locator('.window-agent-card');
     await wheel(agentCard, 0, 150, 'floating message agent card contains a wheel');
     await page.keyboard.press('Escape');
@@ -195,7 +201,8 @@ try {
     const outside = await top();
     await page.mouse.move(300, 360);
     await page.mouse.wheel(0, 230);
-    await page.waitForFunction(before => scrollY > before, outside);
+    await settled();
+    assert.ok(await top() > outside);
     reports.push({ look, name: 'feed scrolls again outside the windows', before: outside, after: await top() });
 
     if (notebook) {
@@ -250,7 +257,8 @@ try {
     await rail.evaluate(el => { el.scrollTop = 0; });
     await point(rail, .4, .25);
     await page.mouse.wheel(0, 230);
-    await page.waitForFunction(() => document.querySelector('#rail').scrollTop > 0);
+    await settled();
+    assert.ok(await rail.evaluate(el => el.scrollTop > 0));
     reports.push({ look, name: 'pencil passes the wheel to the rail', before: 0, after: await rail.evaluate(el => el.scrollTop) });
     assert.deepEqual(runtime, []);
     await context.close();

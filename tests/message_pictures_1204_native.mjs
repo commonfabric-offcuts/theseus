@@ -142,7 +142,7 @@ try {
             await images.first().tap();
             const viewer = page.locator('#image-page');
             await viewer.locator('img').waitFor();
-            const size = viewer.getByRole('button', { name: 'Actual size' });
+            const size = viewer.getByRole('button', { name: 'Screen size' });
             await size.tap();
             assert.ok(await viewer.locator('img').evaluate(image => image.clientWidth > innerWidth));
             await viewer.getByRole('button', { name: 'Fit', exact: true }).tap();
@@ -182,7 +182,7 @@ try {
           if (width === 390 && who === 'reader') {
             await images.first().tap();
             await page.locator('#image-page img').waitFor();
-            assert.ok(!await page.getByRole('button', { name: 'Actual size' }).isVisible());
+            assert.ok(!await page.getByRole('button', { name: 'Screen size' }).isVisible());
           }
         }
         if (name === 'icon-photo') {
@@ -261,6 +261,11 @@ try {
     try {
       await page.goto(origin + '/?conversation=w1');
       await checkCard(page, conversationPicture);
+      // The pop-out button lives on cards inside a dossier, not a lone message.
+      const reply = await control({ method: 'agent_message', sender: 'person', operation_id: '1204-reply',
+        topic_id: topicId('wide'), source: 'topic', reply_to: prepared.wide, reply_without_quote: 'Test the image in its dossier.',
+        body: 'The first boat works.' });
+      assert.equal(reply.status, 'committed');
       await page.goto(origin + '/?topic=' + topicId('wide'));
       const card = await checkCard(page, prepared.wide);
       await card.locator('.message-author').hover();

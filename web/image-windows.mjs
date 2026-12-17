@@ -1,4 +1,5 @@
 import { FloatingWindow, clamp, raiseWindowGroup, windowDrag } from './floating-window.mjs';
+import { imageDensity, stepZoom, zoomKey } from './image-view.mjs';
 import { wheelDeltas } from './window-scroll.mjs';
 import { imageTabGesture, imageWindowHref, openImageTab } from './image-window-links.mjs';
 import { verifiedImage } from './image-rail-menu.mjs';
@@ -11,11 +12,22 @@ const desktop = '(min-width: 761px) and (pointer: fine)';
 const limit = 6;
 const lifetime = 30 * 24 * 60 * 60 * 1000;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+function button(doc, text, action, label) {
+  const control = doc.createElement('button');
+  control.type = 'button';
+  control.textContent = text;
+  control.onclick = action;
+  if (label) control.setAttribute('aria-label', label);
+  return control;
+}
+
+const geometry = state => state && [state.x, state.y, state.width, state.height].every(Number.isFinite) &&
+  state.width > 0 && state.height > 0;
 const keyOf = ref => JSON.stringify([ref.source_ref.id, ref.attachment.id]);
 
 class ImageWindow {
   constructor(owner, ref, saved, opener) {
-    Object.assign(this, { owner, ref, opener, serial: 0, x: 0, y: 0 });
+    Object.assign(this, { owner, ref, opener, serial: 0, zoom: null });
     const { layer, win } = owner, doc = layer.ownerDocument;
     const offset = owner.windows.size * 24;
     const width = Math.min(640, Math.round(win.innerWidth * .65));
@@ -29,6 +41,15 @@ class ImageWindow {
     });
     frame.panel.classList.add('image-window');
     frame.more.setAttribute('aria-label', 'More image actions');
+    this.expand = button(doc, '', () => this.toggleHeight());
+    this.expand.className = 'floating-window-action image-window-expand';
+    frame.header.insertBefore(this.expand, frame.closeButton);
+    frame.undock = () => {
+      delete frame.state.beforeFullHeight;
+      this.paintHeight();
+    };
+    if (!geometry(frame.state.beforeFullHeight)) delete frame.state.beforeFullHeight;
+    this.paintHeight();
     this.image = doc.createElement('img');
     this.image.draggable = false;
     this.image.hidden = true;
@@ -74,45 +95,69 @@ class ImageWindow {
     this.status.textContent = 'Opening image…';
     frame.body.append(this.image, this.status);
     this.link = doc.createElement('a');
-    this.link.textContent = 'Open message ›';
+    const message = doc.createElement('span');
+    message.textContent = ' message';
+    this.link.append('Open', message, ' ›');
+    this.link.setAttribute('aria-label', 'Open message ›');
     this.link.onclick = event => {
       if (!this.media || !plainClick(event)) return;
       event.preventDefault();
       owner.openMessage(this.destination(), this.link);
     };
     this.dimensions = doc.createElement('span');
-    this.toggle = doc.createElement('button');
-    this.toggle.type = 'button';
-    this.toggle.textContent = 'Fit';
-    this.toggle.setAttribute('aria-label', 'Actual size');
-    this.toggle.setAttribute('aria-pressed', 'false');
-    this.toggle.disabled = true;
-    this.toggle.onclick = () => this.zoom();
-    frame.footer.append(this.link, this.dimensions, this.toggle);
+    this.dimensions.className = 'image-window-dimensions';
+    this.minus = button(doc, '−', () => this.step(-1), 'Zoom out');
+    this.percent = doc.createElement('span');
+    this.percent.className = 'image-window-percent';
+    this.plus = button(doc, '+', () => this.step(1), 'Zoom in');
+    this.fit = button(doc, 'Fit', () => this.setZoom(null));
+    this.screen = button(doc, 'Screen size', () => this.setZoom(1));
+    const sizes = doc.createElement('div');
+    sizes.className = 'image-window-sizes';
+    sizes.append(this.fit, this.screen);
+    frame.footer.append(this.link, this.dimensions, this.minus, this.percent, this.plus, sizes);
+    this.controls = [this.expand, this.minus, this.plus, this.fit, this.screen];
+    for (const control of this.controls) control.disabled = true;
     frame.layout = () => this.layout();
+    frame.panel.addEventListener('keydown', event => {
+      if (this.image.hidden || frame.state.folded) return;
+      const action = zoomKey(event);
+      if (!action) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (action === 'fit' || action === 'screen') this.setZoom(action === 'fit' ? null : 1);
+      else this.step(action === 'in' ? 1 : -1);
+    });
+    // Clicking the picture must keep keyboard zoom local to this window.
+    frame.body.tabIndex = -1;
     frame.body.ondblclick = event => {
-      if (!plainClick(event) || this.justPanned()) return;
+      if (!plainClick(event) || this.justPanned() || this.image.hidden) return;
       const box = frame.body.getBoundingClientRect();
-      this.zoom(event.clientX - box.left, event.clientY - box.top);
+      this.setZoom(this.zoom === 1 ? null : 1, event.clientX - box.left, event.clientY - box.top, true);
     };
     frame.body.addEventListener('wheel', event => {
-      if (!this.actual || this.image.hidden || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+      if (this.image.hidden || event.defaultPrevented || event.metaKey) return;
       const { x, y } = wheelDeltas(event, frame.body);
-      this.x -= x;
-      this.y -= y;
-      this.layout();
-    }, { passive: true });
+      if (event.ctrlKey) {
+        event.preventDefault();
+        const box = frame.body.getBoundingClientRect();
+        const zoom = this.view.zoom;
+        const next = clamp(zoom * Math.exp(-y * .01), Math.min(.25, zoom), Math.max(4, zoom));
+        if (next !== zoom) this.setZoom(next, event.clientX - box.left, event.clientY - box.top);
+      } else if (this.canPan) {
+        event.preventDefault();
+        this.layout(this.view.left - x, this.view.top - y);
+      }
+    }, { passive: false });
     let panX, panY;
-    windowDrag(frame.body, event => plainClick(event) && this.actual && this.image.naturalWidth > 0, {
+    windowDrag(frame.body, event => plainClick(event) && this.canPan, {
       start: () => {
-        panX = this.x;
-        panY = this.y;
+        panX = this.view.left;
+        panY = this.view.top;
         frame.body.classList.add('image-window-panning');
       },
       move: (x, y) => {
-        this.x = panX + x;
-        this.y = panY + y;
-        this.layout();
+        this.layout(panX + x, panY + y);
       },
       end: () => {
         this.panEnded = win.performance.now();
@@ -123,9 +168,10 @@ class ImageWindow {
       if (!owner.current() || !this.url) return;
       this.frame.aspect = this.image.naturalWidth / this.image.naturalHeight;
       this.dimensions.textContent = `${this.image.naturalWidth} × ${this.image.naturalHeight}`;
+      if (this.density > 1) this.dimensions.textContent += ' · ' + Number(this.density.toFixed(2)) + '×';
       this.status.hidden = true;
       this.image.hidden = false;
-      this.toggle.disabled = false;
+      for (const control of this.controls) control.disabled = false;
       this.frame.place();
       owner.changed();
     };
@@ -141,7 +187,10 @@ class ImageWindow {
       const media = await verifiedImage(this.owner.handles, this.ref, current, this.media);
       if (!current()) return;
       const unchanged = this.url && media.attachment.sha256 === this.media?.attachment.sha256;
+      const density = unchanged ? this.density : await imageDensity(media.blob);
+      if (!current()) return;
       this.media = media;
+      this.density = density;
       const { source, attachment } = media;
       this.frame.setName(attachment.name || 'Image');
       const author = this.owner.nameOf(messageWriter(source));
@@ -165,7 +214,13 @@ class ImageWindow {
     this.url = null;
     this.image.removeAttribute('src');
     this.image.hidden = true;
-    this.toggle.disabled = true;
+    this.zoom = this.view = null;
+    this.canPan = false;
+    this.frame.body.removeAttribute('data-pannable');
+    this.percent.textContent = '';
+    this.fit.removeAttribute('aria-pressed');
+    this.screen.removeAttribute('aria-pressed');
+    for (const control of this.controls) control.disabled = true;
     this.dimensions.textContent = '';
     this.status.hidden = false;
   }
@@ -191,34 +246,71 @@ class ImageWindow {
     ] });
   }
 
-  zoom(x = this.frame.body.clientWidth / 2, y = this.frame.body.clientHeight / 2) {
-    if (this.toggle.disabled) return;
-    this.actual = !this.actual;
-    const { naturalWidth, naturalHeight } = this.image;
-    const { clientWidth, clientHeight } = this.frame.body;
-    if (this.actual) {
-      const scale = Math.min(clientWidth / naturalWidth, clientHeight / naturalHeight);
-      const atX = clamp((x - (clientWidth - naturalWidth * scale) / 2) / scale, 0, naturalWidth);
-      const atY = clamp((y - (clientHeight - naturalHeight * scale) / 2) / scale, 0, naturalHeight);
-      this.x = clientWidth / 2 - atX;
-      this.y = clientHeight / 2 - atY;
-    }
-    this.toggle.textContent = this.actual ? '100%' : 'Fit';
-    this.toggle.setAttribute('aria-pressed', String(this.actual));
-    this.frame.body.dataset.actualSize = String(this.actual);
-    this.layout();
+  paintHeight() {
+    const full = Boolean(this.frame.state.beforeFullHeight);
+    this.expand.textContent = full ? '⤡' : '⤢';
+    this.expand.setAttribute('aria-label', full ? 'Back to its size' : 'Full height');
+    this.expand.setAttribute('aria-pressed', String(full));
   }
 
-  layout() {
+  toggleHeight() {
+    const { state } = this.frame;
+    if (state.beforeFullHeight) {
+      const { x, y, width, height } = state.beforeFullHeight;
+      Object.assign(state, { x, y, width, height });
+      delete state.beforeFullHeight;
+    } else {
+      const { x, y, width, height } = state;
+      state.beforeFullHeight = { x, y, width, height };
+    }
+    state.folded = false;
+    this.paintHeight();
+    this.frame.place();
+    this.owner.changed();
+  }
+
+  step(direction) {
+    const next = stepZoom(this.view.zoom, direction);
+    if (next !== this.view.zoom) this.setZoom(next);
+  }
+
+  // Only Fit follows the frame size. Other zooms are multiples of Screen
+  // size. Keep the chosen point under the pointer, or centre it on double-click.
+  setZoom(zoom, x = this.view.width / 2, y = this.view.height / 2, centre = false) {
+    // A step can land exactly on Fit. If Fit lights up it must also resize
+    // with the frame. Explicit 100% always means Screen size.
+    this.zoom = zoom === this.view.fit && zoom !== 1 ? null : zoom;
+    const { left, top, width, height } = this.view;
+    const factor = zoom / this.view.zoom;
+    this.layout((centre ? width / 2 : x) - (x - left) * factor,
+      (centre ? height / 2 : y) - (y - top) * factor);
+  }
+
+  layout(left, top) {
     if (this.image.hidden || this.frame.state.folded) return;
     const { naturalWidth, naturalHeight } = this.image;
-    const { clientWidth, clientHeight } = this.frame.body;
-    const scale = this.actual ? 1 : Math.min(clientWidth / naturalWidth, clientHeight / naturalHeight);
-    const width = naturalWidth * scale, height = naturalHeight * scale;
-    const left = width <= clientWidth || !this.actual ? (clientWidth - width) / 2 : clamp(this.x, clientWidth - width, 0);
-    const top = height <= clientHeight || !this.actual ? (clientHeight - height) / 2 : clamp(this.y, clientHeight - height, 0);
-    if (this.actual) { this.x = left; this.y = top; }
-    Object.assign(this.image.style, { width: width + 'px', height: height + 'px', transform: `translate(${left}px, ${top}px)` });
+    const { clientWidth: width, clientHeight: height } = this.frame.body;
+    const fit = Math.min(width / naturalWidth, height / naturalHeight) * this.density;
+    const zoom = this.zoom ?? fit;
+    const w = naturalWidth * zoom / this.density, h = naturalHeight * zoom / this.density;
+    // Resizing keeps the centre of a zoomed picture in view.
+    left ??= this.view && this.view.left + (width - this.view.width) / 2;
+    top ??= this.view && this.view.top + (height - this.view.height) / 2;
+    left = this.zoom == null || w <= width ? (width - w) / 2 : clamp(left, width - w, 0);
+    top = this.zoom == null || h <= height ? (height - h) / 2 : clamp(top, height - h, 0);
+    this.view = { left, top, width, height, zoom, fit };
+    this.canPan = this.zoom != null && (w > width || h > height);
+    this.frame.body.toggleAttribute('data-pannable', this.canPan);
+    Object.assign(this.image.style, { width: w + 'px', height: h + 'px', transform: `translate(${left}px, ${top}px)` });
+    this.percent.textContent = Math.round(zoom * 100) + '%';
+    this.fit.setAttribute('aria-pressed', String(this.zoom == null));
+    this.screen.setAttribute('aria-pressed', String(this.zoom === 1));
+    // Disabling a focused button would send the next keystroke to the page.
+    const active = this.frame.panel.ownerDocument.activeElement;
+    if ((active === this.minus && zoom <= .25) || (active === this.plus && zoom >= 4))
+      this.frame.body.focus({ preventScroll: true });
+    this.minus.disabled = zoom <= .25;
+    this.plus.disabled = zoom >= 4;
   }
 
   dispose() {
@@ -324,7 +416,7 @@ export class ImageWindows {
       const { ref, state, seen } = record ?? {};
       if (seen > threshold && ref?.source_ref?.kind === 'message' &&
           typeof ref.source_ref.id === 'string' && typeof ref.attachment?.id === 'string' &&
-          state && [state.x, state.y, state.width, state.height].every(Number.isFinite))
+          geometry(state))
         this.open(ref, null, state);
     }
     this.restoring = false;

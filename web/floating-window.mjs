@@ -174,8 +174,15 @@ export class FloatingWindow {
     const minWidth = Math.min(minimumWidth, maxWidth);
     const minHeight = Math.min(Math.max(chrome + 1, this.minimumHeight()), maxHeight);
     const widthFromHeight = this.aspect ? (maxHeight - chrome) * this.aspect : maxWidth;
+    // Keep full height even when a wide picture hits the horizontal limit.
+    const full = this.aspect && state.beforeFullHeight;
+    if (full) width = maxWidth;
     width = clamp(width, minWidth, Math.min(maxWidth, Math.max(minWidth, widthFromHeight)));
-    height = this.aspect ? width / this.aspect + chrome : height;
+    if (this.aspect) height = full ? maxHeight : width / this.aspect + chrome;
+    if (full) {
+      state.x = full.x + (full.width - width) / 2;
+      state.y = 0;
+    }
     height = clamp(height, minHeight, maxHeight);
     state.width = width;
     state.height = height;

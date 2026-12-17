@@ -39,7 +39,7 @@ try {
   const window = page.locator('.image-window');
   const body = window.locator('.floating-window-body');
   const image = body.locator('img');
-  const zoomButton = window.getByRole('button', { name: 'Actual size' });
+  const zoomButton = window.getByRole('button', { name: 'Screen size' });
   const closeButton = window.getByRole('button', { name: 'Close window' });
 
   await thumbnail.click();
@@ -157,7 +157,7 @@ try {
   assert.ok(await pictureLeft() > beforePan + 40,
     'plain primary drag still pans at 100%');
   assert.equal(await zoomButton.getAttribute('aria-pressed'), 'true');
-  await zoomButton.click();
+  await window.getByRole('button', { name: 'Fit', exact: true }).click();
   assert.equal(await zoomButton.getAttribute('aria-pressed'), 'false');
   await page.screenshot({ path: join(out, 'floating-picture-fit.png') });
   checks.push({ gesture: 'plain click, double-click, and pan', passed: true });

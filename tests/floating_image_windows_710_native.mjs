@@ -3,10 +3,10 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out] = process.argv.slice(2);
+const [out, engine = 'chromium'] = process.argv.slice(2);
 assert.ok(out);
 await mkdir(out, { recursive: true });
-const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = [];
@@ -39,7 +39,7 @@ try {
     } } });
   const href = origin + '/?topic=' + topic;
   const imageURL = new RegExp('image=710-image-media-0&message=' + reply + '$');
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const mode of ['light', 'dark', 'drawer', 'phone', 'coarse']) {
     const small = mode === 'phone', touch = small || mode === 'coarse';
     const width = small ? 390 : mode === 'drawer' ? 1024 : 1280, height = small ? 844 : 950;
@@ -119,8 +119,10 @@ try {
       await drag({ x: stage.x + stage.width / 2, y: stage.y + stage.height / 2 }, 76, 0);
       assert.ok((await image.evaluate(node => node.getBoundingClientRect().x)) > left + 40);
       await page.screenshot({ path: out + '/' + mode + '-pan.png' });
-      await window.getByRole('button', { name: 'Actual size' }).click();
-      assert.equal(await window.getByText('Fit', { exact: true }).count(), 1);
+      assert.equal(await window.getByRole('button', { name: 'Screen size' }).getAttribute('aria-pressed'), 'true');
+      const fit = window.getByRole('button', { name: 'Fit', exact: true });
+      await fit.click();
+      assert.equal(await fit.getAttribute('aria-pressed'), 'true');
       await title.click();
       const saved = await bounds();
       await page.reload();
@@ -155,25 +157,25 @@ try {
       assert.equal(await sourceLink.evaluate(node => node === document.activeElement), true, 'image close returns to the Reader’s opener');
       await window.getByRole('button', { name: 'Close window' }).click();
 
-      const file = page.locator('#things a[data-rail-image="710-image-media-0"] img');
-      const openDrawer = async () => { if (mode === 'drawer') await page.locator('#things-open').click(); };
-      await openDrawer();
-      await file.click();
+      // Files now live in the Knowledge tab.
+      await page.getByRole('tab', { name: /^Knowledge/ }).click();
+      const file = page.locator('.knowledge-resources a[data-rail-image="710-image-media-0"]');
+      await file.locator('img').click();
       await image.waitFor();
-      const detail = page.locator('#things a[data-rail-image="710-image-media-1"] img');
-      await openDrawer();
-      await detail.click();
+      const detail = page.locator('.knowledge-resources a[data-rail-image="710-image-media-1"]');
+      // The first window can cover the next file, so open it by keyboard.
+      await detail.press('Enter');
       const second = page.locator('.image-window').filter({ has: page.getByText('Detail.png', { exact: true }) });
       await second.locator('.floating-window-body img').waitFor();
       const stack = () => page.locator('#message-windows .image-window').evaluateAll(panels =>
         panels.sort((a, b) => Number(a.style.zIndex) - Number(b.style.zIndex)).map(node => node.getAttribute('aria-label')));
       assert.deepEqual(await stack(), ['Exhibition.png', 'Detail.png']);
-      await openDrawer();
-      await file.click();
+      await file.press('Enter');
       assert.deepEqual(await stack(), ['Detail.png', 'Exhibition.png'], 'a second press raises the existing image');
       await window.getByRole('button', { name: 'Close window' }).click();
-      if (mode === 'drawer') assert.equal(await page.locator('#things-open').evaluate(node => node === document.activeElement), true);
+      assert.ok(await file.evaluate(node => node === document.activeElement));
       await second.getByRole('button', { name: 'Close window' }).click();
+      await page.getByRole('tab', { name: 'Feed', exact: true }).click();
       await thumb.evaluate(node => {
         window.modifiedImagePresses = [];
         for (const type of ['click', 'auxclick', 'contextmenu']) {
