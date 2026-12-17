@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { loadavg } from 'node:os';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine, only] = process.argv.slice(2);
@@ -13,7 +12,6 @@ const rows = [];
 let browser;
 
 try {
-  assert.ok(loadavg()[0] < 12, 'Wait for the native browser load limit');
   browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
     const label = [engine, width, look].join('-');
@@ -52,6 +50,7 @@ try {
         localStorage.setItem('theseus-look', look);
         localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
         window.pinReadChecks = [];
+        window.pinWrites = new Set();
         const fetchRead = window.fetch;
         window.fetch = function(url, options) {
           if (String(url).endsWith('/api/view')) {
@@ -60,12 +59,46 @@ try {
               window.pinReadChecks.push({ name, args, ready: document.body.dataset.ready === 'true' });
             } catch {}
           }
-          return fetchRead.apply(this, arguments);
+          const request = fetchRead.apply(this, arguments);
+          if (String(url).endsWith('/api/command')) {
+            window.pinWrites.add(request);
+            const done = () => window.pinWrites.delete(request);
+            request.then(done, done);
+          }
+          return request;
         };
       }, { look, instance: facts.instance_id, actor: facts.actor });
       page = await context.newPage();
       page.setDefaultTimeout(12000);
-      page.on('pageerror', error => row.errors.push(error.message));
+      // Correlate WebKit's departing-document errors with actual cancelled
+      // requests on that reload. A failed content command always fails the test.
+      const viewURL = facts.origin + '/api/view', commandURL = facts.origin + '/api/command';
+      let departing = null;
+      page.on('pageerror', error => {
+        const detail = error.stack?.split('\n')[0];
+        if (engine === 'webkit' && departing && detail === 'Fetch API cannot load ' + viewURL + ' due to access control checks.')
+          departing.views++;
+        else if (engine === 'webkit' && departing && detail === 'Fetch API cannot load ' + commandURL + ' due to access control checks.')
+          departing.commands++;
+        else row.errors.push(error.message);
+      });
+      page.on('requestfailed', request => {
+        const failure = request.failure()?.errorText;
+        const cancelled = departing && (failure === 'cancelled' || failure === 'net::ERR_ABORTED');
+        if (request.url() === commandURL) {
+          const kind = request.postDataJSON()?.kind;
+          if (cancelled && kind === 'performance.record') departing.timingReports++;
+          else row.errors.push([kind, failure]);
+        } else if (cancelled && request.url() === viewURL) departing.cancelledReads.push(request.postDataJSON()?.name);
+      });
+      const reload = async () => {
+        await page.waitForFunction(() => window.pinWrites.size === 0);
+        const report = departing = { views: 0, commands: 0, cancelledReads: [], timingReports: 0 };
+        try { await page.reload(); } finally { departing = null; }
+        (row.reloads ??= []).push(report);
+        assert.ok(!report.views || report.cancelledReads.length, 'WebKit confirmed a cancelled read on this reload');
+        assert.ok(report.commands <= report.timingReports, 'only a timing report may be cancelled on reload');
+      };
       const target = facts.origin + '/?topic=t1';
       const strip = page.locator('#topic-pins');
       const rowsShowing = strip.locator('.topic-pin:visible');
@@ -112,7 +145,7 @@ try {
         const card = stack.locator('.message-card:visible').last();
         await card.locator('.message-author').tap();
         await card.and(page.locator('.lit')).waitFor();
-      } else await menuButton.locator('..').hover();
+      } else await menuButton.focus();
       await press(menuButton);
       const menu = page.getByRole('menu', { name: 'This dossier', exact: true });
       const whole = menu.getByRole('menuitem', { name: 'Whole dossier', exact: true });
@@ -124,6 +157,25 @@ try {
       await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
       await press(title(new RegExp(long)));
       await strip.getByText('Meet at the west gate.', { exact: true }).waitFor({ state: 'detached' });
+
+      const childCard = stack.locator(`.message-card[data-id="${child}"]:visible`);
+      const bar = page.locator('.message-bar:visible');
+      for (const [name, count] of [['Pin to top', 2], ['Unpin', 1]]) {
+        const preview = childCard.locator('.message-preview');
+        if (phone) {
+          if (!await childCard.evaluate(el => el.classList.contains('lit')) || !await bar.count()) await childCard.locator('.message-author').tap();
+        } else await preview.hover();
+        await press(bar.locator('[data-act=more]'));
+        const palette = page.locator('.message-menu-list:visible');
+        const action = palette.locator('[data-menu-key=pin-message]');
+        await action.waitFor();
+        assert.equal(await action.getAttribute('aria-label'), name);
+        assert.equal(await palette.locator('[data-menu-key=pin-dossier],[data-menu-key=pin-cover]').count(), 0);
+        if (count === 2) await page.screenshot({ path: out + '/' + label + '-reply-menu.png' });
+        await press(action);
+        await wantRows(count);
+        assert.equal(await title(/Meet at the west gate/).count(), count - 1);
+      }
 
       const { authority_id, authority_epoch } = authority;
       const command = async (kind, target, args, expected = {}) => {
@@ -147,7 +199,7 @@ try {
         reply_to: reply, reply_without_quote: 'A trail update.', body: 'The footbridge is open again.', read: true });
       assert.equal(reminder.status, 'committed');
       await control({ method: 'mark', operation_id: 'pins-unread', message_ids: [reminder.result.message_id], marked: true });
-      await page.reload();
+      await reload();
       await wantRows(3);
       assert.equal(await rowsShowing.nth(2).locator('.topic-pin-unread').innerText(), '1 new');
       await strip.scrollIntoViewIfNeeded();
@@ -160,7 +212,7 @@ try {
       await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
       await press(title(/Where should we meet\?/));
       for (const root of roots.slice(0, 4)) await set(root, 'dossier');
-      await page.reload();
+      await reload();
       await wantRows(5);
       row.sevenReads = await measure();
       row.sevenSwitch = await roundTrip(5);
@@ -181,15 +233,12 @@ try {
 
       const edited = await command('message.edit', { message_id: reply }, { body: 'Meet outside the west gate' }, { message_revision: 1 });
       assert.equal(edited.result.message_revision ?? edited.result.revision, 2);
-      await page.reload();
-      await title(/Meet outside the west gate/).waitFor();
-      await command('message.retract', { message_id: child }, {});
-      await page.reload();
       await press(title(/Meet outside the west gate/));
+      await strip.getByText('Meet at the west gate.', { exact: true }).waitFor();
+      await command('message.retract', { message_id: child }, {});
       await strip.getByText('Retracted message', { exact: true }).waitFor();
 
       await command('message.retract', { message_id: reply }, {});
-      await page.reload();
       const retracted = title(/Retracted message/);
       await retracted.waitFor();
       assert.equal(await title(/Meet outside the west gate/).count(), 0);
@@ -200,7 +249,7 @@ try {
       assert.equal(pins.pins.length, 6);
       const preferences = await control({ method: 'agent_view', actor: facts.actor, name: 'capabilities', args: {} });
       await command('dossier_order.set', {}, { enabled: true }, { order_revision: preferences.steady_dossier_order.revision });
-      await page.reload();
+      await reload();
       await page.locator('#messages[data-single-dossier-view]').waitFor();
       await wantRows(5);
       for (const [index, chosen] of [[2, roots[0]], [0, roots[5]]]) {

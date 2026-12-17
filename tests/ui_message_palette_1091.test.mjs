@@ -159,3 +159,19 @@ test('1260 dossier pin choices keep independent acts and have no title tooltips'
   assert.equal(group.getAttribute('aria-label'), 'Unpin');
   assert.deepEqual(names(group), ['Whole dossier', 'Cover card']);
 });
+
+test('1260 a reply card offers Pin and Unpin alongside Reader, with no dossier actions', t => {
+  const calls = [];
+  for (const [label, glyph] of [['Pin to top', 'pin'], ['Unpin', 'unpin']]) {
+    const { menu } = opening(t, { card: true, items: [
+      item('open-reader', 'Open in Reader', 'full'),
+      item('pin-message', label, glyph, { act: () => calls.push(label) }),
+      item('pin-dossier', 'Whole dossier', 'pin'),
+      item('pin-cover', 'Cover card', 'pin'),
+      item('Start a new dossier', 'Start a new dossier', 'new-dossier'),
+    ] });
+    assert.deepEqual(names(menu.root), ['Reader', label, 'This topic']);
+    press(buttons(menu.root)[1]);
+  }
+  assert.deepEqual(calls, ['Pin to top', 'Unpin']);
+});

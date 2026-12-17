@@ -8,9 +8,10 @@ import { routeHref, topicTarget } from './topic-navigation.mjs';
 
 const keyFor = (id, kind) => JSON.stringify([id, kind]);
 const INITIAL_ROWS = 5;
-const summaryChanges = new Set(['acts', 'topic', 'dossier_move', 'delivery', 'whisper', 'mark', 'edit', 'removal', 'withdrawal']);
+const topicChanges = new Set(['acts', 'topic', 'dossier_move', 'whisper', 'source_cover']);
+const summaryChanges = new Set([...topicChanges, 'delivery', 'mark', 'edit', 'removal', 'withdrawal']);
 const lostContent = new Set(['whisper', 'removal', 'withdrawal', 'dossier_move']);
-const panelChanges = new Set([...lostContent, 'acts', 'topic', 'edit']);
+const panelChanges = new Set([...lostContent, ...topicChanges, 'edit']);
 
 export class TopicPins {
   constructor({ host, topicId, bootstrap, read, send, current, nameOf, displayRules, openTopic, openMessage,
@@ -61,13 +62,16 @@ export class TopicPins {
     this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, 160);
   }
 
+  // No item means the changes cursor expired. Recheck every open panel.
   changed(item) {
-    if (!summaryChanges.has(item.resource_kind)) return;
+    if (item && !summaryChanges.has(item.resource_kind)) return;
+    if (item && topicChanges.has(item.resource_kind) && item.resource_id !== this.topicId) return;
     for (const row of this.rows.values()) {
-      const relevant = row.items.has(item.resource_id) || item.resource_id === row.pin.root_id || item.resource_id === this.topicId;
-      if (!row.open || !relevant || !panelChanges.has(item.resource_kind)) continue;
+      if (!row.open) continue;
+      if (item && (!panelChanges.has(item.resource_kind) ||
+          !(row.items.has(item.resource_id) || item.resource_id === row.pin.root_id || item.resource_id === this.topicId))) continue;
       row.refreshPanel = true;
-      if (lostContent.has(item.resource_kind)) {
+      if (!item || lostContent.has(item.resource_kind)) {
         row.read++;
         if (row.panel.contains(this.doc.activeElement)) row.button.focus({ preventScroll: true });
         row.items.clear();

@@ -103,6 +103,13 @@ test('an expanded pin reloads its content with explicit unread marks', async t =
   f.pins.changed({ resource_kind: 'edit', resource_id: 'one' });
   await changed;
   assert.deepEqual(painted, ['Old words', 'Edited words']);
+  f.pins.changed({ resource_kind: 'acts', resource_id: 'another-topic' });
+  assert.equal(f.pins.timer, null, 'acts in a different topic do not start a read');
+  body = 'Rechecked after a gap';
+  const recovered = new Promise(resolve => { finish = resolve; });
+  f.pins.changed();
+  await recovered;
+  assert.equal(painted.at(-1), body);
 });
 
 
