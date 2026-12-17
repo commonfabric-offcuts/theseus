@@ -1,55 +1,11 @@
 from __future__ import annotations
 
-"""Shared operation eligibility for Team's last write and hourly activity."""
+"""Reader-visible hourly activity for Team cards."""
 
 from .contract import READABLE, _json
 from .removal import VISIBLE
+from .team import CHANGED_WRITE, MESSAGE_WRITES, WRITE_SOURCES
 
-
-MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "opening.publish", "message.edit",
-                  "message.withdraw", "message.retract", "release_card.create", "release_card.update",
-                  "stack.name", "stack.birth", "stack.cover")
-
-# Only shared command receipts with an attributable source can establish activity.
-# Drafts, read receipts and private settings are independently recorded commands.
-WRITE_SOURCES = {
-    **dict.fromkeys(MESSAGE_WRITES, "message"),
-    **dict.fromkeys(("memory.create", "memory.revise", "memory.move", "memory.copy"), "memory"),
-    **dict.fromkeys(("topic.update", "participation.set"), "topic"),
-    **dict.fromkeys(("pipeline.piece_start", "pipeline.freeze", "pipeline.piece_move", "pipeline.stage_enter",
-                     "pipeline.stage_note", "pipeline.combine", "pipeline.piece_finish"), "piece"),
-    **dict.fromkeys(("workspace.create", "workspace.update", "workspace.member_set", "workspace.owner_set",
-                     "workspace.coordinator_set", "workspace.link_set", "workspace.link_batch_remove",
-                     "workspace.link_batch_undo", "pipeline.item_add", "pipeline.source_add", "pipeline.item_edit",
-                     "pipeline.item_move", "pipeline.configure", "pipeline.stages_set", "outcome.kind_set",
-                     "target.propose", "target.settle", "check.define", "check.report", "check.accept_worse"),
-                    "workspace"),
-}
-
-CHANGED_WRITE = """
-      json_extract(outcome,'$.status')='committed' AND json_type(outcome,'$.result')='object'
-      AND json_extract(outcome,'$.result.changed') IS NOT 0
-      AND (kind!='check.report' OR json_extract(outcome,'$.result.recorded')=1
-          OR json_extract(outcome,'$.result.base_recorded')=1)
-      AND (kind NOT IN ('workspace.update','workspace.member_set','workspace.owner_set','workspace.coordinator_set')
-          OR json_array_length(outcome,'$.affected')>0)
-      AND (kind!='pipeline.piece_move' OR json_extract(outcome,'$.result.from_topic_id')
-          IS NOT json_extract(outcome,'$.result.topic_id'))
-      AND (kind NOT IN (SELECT value FROM json_each(:messages)) OR EXISTS (
-          SELECT 1 FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
-          WHERE m.id=json_extract(operations.outcome,'$.result.message_id') AND m.private_to IS NULL
-          AND """ + READABLE + " AND " + VISIBLE + """
-      ))
-"""
-
-WRITE_CANDIDATES = """
-    SELECT kind,recorded_ms,json_extract(outcome,'$.result') AS result
-    FROM operations INDEXED BY operations_actor_recorded
-    WHERE actor_id=:member AND recorded_ms IS NOT NULL
-      AND kind IN (SELECT value FROM json_each(:kinds))
-      AND """ + CHANGED_WRITE + """
-    ORDER BY recorded_ms DESC,rowid DESC
-"""
 
 ACTIVE_SLOT_MS = 600_000
 HOURS = 12
