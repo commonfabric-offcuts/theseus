@@ -49,28 +49,22 @@ export async function desktopOutcomeDisclosure944Checks(
         await show();
         assert.equal(await expanded(a), false, 'unclicked outcome starts folded');
         await press(chevron(b)); await until(async () => await expanded(b), 'explicit chevron opens the other outcome');
-        const beforeChoices = await choices(), beforeUrl = await p.evaluate('location.href');
-        if (phone) {
-          await press(link(a));
-          await until(async () => await expanded(a), 'first phone tap expands');
-          assert.equal(await p.evaluate('location.href'), beforeUrl, 'first phone tap does not navigate');
-          assert.equal((await drawer(p)).open, true, 'first phone tap keeps drawer open');
-          phases.push('first native phone tap expands in place');
-        }
-        await press(balloon(a));
-        await arrives(a); await show();
-        assert.equal(await expanded(a), phone, 'the balloon keeps the desktop folded choice and the phone open choice');
+        const beforeChoices = await choices();
+        await press(phone ? link(a) : balloon(a));
+        await arrives(a);
+        if (phone) assert.equal((await drawer(p)).open, false, 'a name tap closes the drawer on navigation');
+        await show();
+        assert.equal(await expanded(a), phone, 'the desktop balloon keeps its fold and a phone name tap opens the topics');
         assert.equal(await expanded(b), true, 'another manually open outcome stays open');
         if (!phone) assert.deepEqual(await choices(), beforeChoices, 'desktop navigation does not write disclosure preferences');
-        phases.push('native balloon opens the Conversation while keeping desktop folds');
+        phases.push(phone ? 'the name opens the page and topics' : 'the balloon keeps the desktop fold');
         await reload(); await show();
         assert.equal(await expanded(a), phone, 'reload keeps the chosen disclosure');
         assert.equal(await expanded(b), true);
         if (!phone) assert.deepEqual(await choices(), beforeChoices, 'desktop reload does not write disclosure preferences');
         phases.push('reload retains both choices');
 
-        // A chevron remains the explicit desktop control; phone first-tap
-        // semantics have already opened this same outcome.
+        // The chevron opens the desktop topics without leaving the page.
         if (!await expanded(a)) { await press(chevron(a)); await until(async () => await expanded(a), 'chevron opens its children'); }
         await press(`#outline a[data-topic-id="${topic}"]`);
         await until(() => p.evaluate(`document.body?.dataset.ready==='true'&&new URL(location.href).searchParams.get('topic')===${JSON.stringify(topic)}`), 'actual child topic opens');

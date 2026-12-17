@@ -248,17 +248,13 @@ export function messageWindowUpdate(doc, item, context, existing) {
   if (!mayAskForUpdate(item, context.viewer)) return null;
   return activity(doc, messageTarget(item), { ...context, writer: item.author_id ?? item.author }, existing);
 }
-// The header and all dossier menus use this same admission and request owner.
+// The request line and dossier menus share the first-cover request owner.
 export function firstCoverTarget(stack) {
   const cover = stackCover(stack, { alone: true });
   if (stack.id !== stack.dossier || writtenCover(cover)) return null;
   const acts = stack.head.acts ?? {};
   return { type: 'cover', first: true, id: stack.id, revision: cover?.revision ?? acts.cover_revision ?? 0,
     refresh: cover?.refresh ?? acts.cover_refresh, refresh_revision: cover?.refresh_revision ?? acts.cover_refresh_revision ?? 0 };
-}
-export function firstCoverControl(doc, stack, context) {
-  const target = firstCoverTarget(stack);
-  return target ? activity(doc, target, context) : null;
 }
 export function firstCoverMenuItem(doc, stack) {
   const target = firstCoverTarget(stack), request = target && refreshRequest(doc, target);
@@ -267,7 +263,7 @@ export function firstCoverMenuItem(doc, stack) {
   if (pending && refresh.request_id) return null;
   return pending ? { label: 'Open the cover request', glyph: 'link',
     act: () => requestLink(doc, stack.head.topic_id, refresh.request_message_id, 'Open the cover request').click() }
-    : { label: 'Ask for a cover', glyph: 'coverplus', act: () => request.send() };
+    : { label: 'Ask for a cover', glyph: 'coverplus', act: request.send, state: request.state };
 }
 const refreshGlyph = 'refresh';
 export function updateMenuItem(doc, item, context) {
