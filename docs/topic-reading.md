@@ -580,11 +580,12 @@ The current phone header reserves no pinned-bar space.
 
 ## New arrivals above the reading place (785)
 
-While any of the topic header or cover is visible, incoming messages keep the
-feed in its current order and leave the page scroll position unchanged, even
-with a dossier hovered or focused. A new dossier waits outside the visible
-feed. A reply to a dossier already in the feed appears in that dossier and
-keeps its earlier place. New above counts the unseen arrivals waiting to move
+While any of the topic header or cover is visible, replies keep open feed
+dossiers in place, even offscreen, and leave the page scroll position
+unchanged. Hover and focus do not change this. A new dossier waits outside
+the visible feed. Archived and hidden dossiers have no place held for them.
+A reply that reopens an archived dossier brings it straight to the top,
+even when More is open. New above counts the unseen arrivals waiting to move
 up. Clicking it restores the saved order and lands on the first offered
 message in that order. Scrolling past the header or cover restores the order
 while keeping the content being read in place. A deliberate
