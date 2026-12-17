@@ -47,17 +47,19 @@ function watchHeader() {
   requestAnimationFrame(function paint() { sample(); requestAnimationFrame(paint); });
 }
 
-const ticks = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+const ticks = page => page.evaluate(() => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error('No animation frames while loading the header')), 5000);
+  requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
+}));
 async function hold(page, pattern) {
-  let resume;
+  let resume, arrived;
   const gate = new Promise(resolve => { resume = resolve; });
-  let held = false, expired = false;
-  const timer = setTimeout(() => { expired = true; resume(); }, 12000);
-  await page.route(pattern, async route => { held = true; await gate; await route.continue(); }, { times: 1 });
-  return () => {
-    clearTimeout(timer);
-    resume();
-    assert.ok(held && !expired, 'paused ' + pattern);
+  const pending = new Promise(resolve => { arrived = resolve; });
+  await page.route(pattern, async route => { arrived(true); await gate; await route.continue(); }, { times: 1 });
+  const timer = setTimeout(() => arrived(false), 10000);
+  return {
+    async wait() { assert.ok(await pending, 'paused ' + pattern); },
+    release() { clearTimeout(timer); resume(); },
   };
 }
 
@@ -109,20 +111,31 @@ async function check(width, look) {
     await page.locator('html[data-things-open]').waitFor({ state: 'detached' });
   };
 
-  const releaseEntry = await hold(page, '**/app.mjs');
-  const releaseBootstrap = await hold(page, '**/api/bootstrap');
+  const entry = await hold(page, '**/app.mjs');
+  const bootstrap = await hold(page, '**/api/bootstrap');
   try {
     await page.goto(origin + '/?conversation=w1', { waitUntil: 'commit' });
+    await entry.wait();
     await page.locator('body[data-starting-page] #rail-open').waitFor({ state: 'attached' });
-    await page.waitForFunction(() => [...document.querySelectorAll('link[rel=stylesheet]')].every(link => link.sheet),
-      null, { polling: 20 });
-    await page.evaluate(() => window.sampleHeader());
+    // The parser can reach the controls before render-blocking stylesheets load.
+    await page.evaluate(async () => {
+      await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(link => {
+        if (link.sheet) return;
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Stylesheet did not load: ' + link.href)), 5000);
+          link.addEventListener('load', () => { clearTimeout(timer); resolve(); }, { once: true });
+        });
+      }));
+      window.sampleHeader();
+    });
     if (engine === 'chromium') await shot('html');
-    releaseEntry();
+    entry.release();
+    await bootstrap.wait();
     await page.locator('html[data-rails] #things-open').waitFor({ state: 'attached' });
     await shot('rails');
   } finally {
-    releaseBootstrap();
+    entry.release();
+    bootstrap.release();
   }
   await phone();
   await shot('conversation');
@@ -133,13 +146,14 @@ async function check(width, look) {
   await open();
   const disclosure = page.locator('#outline .ol-outcome[data-workspace-id="w1"] .ol-disclosure');
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.tap();
-  const releaseNext = await hold(page, '**/api/bootstrap');
+  const next = await hold(page, '**/api/bootstrap');
   try {
     await page.locator('#outline a.nav-item[data-topic-id="t1"]').tap();
+    await next.wait();
     await page.waitForURL(url => url.searchParams.get('topic') === 't1', { waitUntil: 'commit' });
     await page.locator('body:not([data-ready]) #things-open').waitFor({ state: 'attached' });
     await shot('moving');
-  } finally { releaseNext(); }
+  } finally { next.release(); }
   await phone();
   assert.ok(await page.evaluate(() => window.initialHeaderDocument === document), 'moved in the original document');
   await shot('topic');
@@ -182,12 +196,13 @@ async function check(width, look) {
   }
 
   for (const path of ['/?health', '/']) {
-    const release = await hold(page, '**/api/bootstrap');
+    const opening = await hold(page, '**/api/bootstrap');
     try {
       await page.goto(origin + path, { waitUntil: 'commit' });
+      await opening.wait();
       await page.locator('body:not([data-starting-page])').waitFor({ state: 'attached' });
       await ticks(page);
-    } finally { release(); }
+    } finally { opening.release(); }
     await ready();
     await shot(path === '/' ? 'home' : 'health');
     await record(path);
