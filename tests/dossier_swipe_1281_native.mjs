@@ -35,7 +35,7 @@ try {
     page.on('response', response => {
       const cmd = command(response);
       if (['message.fold', 'stack.trash', 'stack.aside', 'stack.clear_new'].includes(cmd?.kind))
-        actions.push([cmd.kind, cmd.target.message_id, cmd.args.trashed ?? cmd.args.below ?? cmd.args.folded]);
+        actions.push([cmd.kind, cmd.target.message_id, cmd.args.trashed ?? cmd.args.keep ?? cmd.args.folded ?? cmd.args.through]);
     });
     let step = 'setup';
     const act = async (kind, fire) => {
@@ -111,7 +111,19 @@ try {
         const box = await node.boundingBox();
         const x = Math.round(box.x + Math.min(box.width / 2, 65)), y = Math.round(box.y + Math.min(box.height / 2, 12));
         const metaKey = action === 'Archive' || action === 'Trash', shiftKey = action === 'Trash';
-        const band = page.locator('.one-dossier-swipe-band');
+        const band = page.locator('#messages .one-dossier-swipe-band');
+        const checkBand = async () => {
+          assert.equal(await band.textContent(), action);
+          assert.equal(await band.locator('svg').count(), 1);
+          if (await band.evaluate(node => node.classList.contains('feed-dossier-swipe-band'))) {
+            assert.equal(await bar.evaluate(tab => {
+              const tools = tab.closest('.reply-stack').querySelector(':scope > .stack-tools');
+              return getComputedStyle(tools).translate === getComputedStyle(tab).translate &&
+                document.documentElement.scrollWidth <= window.innerWidth;
+            }), true, 'title controls follow the tab without widening the page');
+            await shot('band-' + action + (starred ? '-starred' : ''));
+          }
+        };
         if (!phone) {
           await page.mouse.move(x, y);
           if (metaKey) await page.keyboard.down('Meta');
@@ -119,9 +131,12 @@ try {
           try {
             if (action === 'Fold') await page.mouse.wheel(-92, 0);
             else {
-              await page.mouse.wheel(-55, 0);
-              assert.equal(await band.textContent(), action);
-              await page.mouse.wheel(-42, 0);
+              await page.mouse.wheel(-74, 0);
+              await checkBand();
+              // A screenshot can outlast the wheel burst. Let the preview
+              // spring back, then exercise a fresh full swipe.
+              await band.waitFor({ state: 'detached' });
+              await page.mouse.wheel(-94, 0);
             }
           } finally {
             if (shiftKey) await page.keyboard.up('Shift');
@@ -147,8 +162,8 @@ try {
         };
         await send('touchStart', 0);
         await send('touchMove', 50);
-        if (action !== 'Fold') assert.equal(await band.textContent(), action);
         await send('touchMove', 94);
+        if (action !== 'Fold') await checkBand();
         await send('touchEnd', 94);
         if (start) await start.dispose();
       };
@@ -172,6 +187,54 @@ try {
       };
       await mode(false);
       assert.equal(await page.locator('#messages .reply-stack:visible').count(), 1);
+      const undo = text => page.locator('.kept-dossier-toast').filter({ hasText: text }).getByRole('button', { name: 'Undo' });
+      // Feed closes into the Dock via an explicit keep. Only Archive clears
+      // New via stack.aside. Undo must restore the same dossier each time.
+      await page.evaluate(root => {
+        window.departures = [];
+        new MutationObserver(records => {
+          for (const record of records) for (const node of record.addedNodes)
+            if (node.dataset?.dossier === root && node.inert) window.departures.push(node.classList.contains('shelf-ghost'));
+        }).observe(document.body, { childList: true });
+      }, root);
+      let starred = false;
+      for (const [index, action] of ['Dock', 'Dock', 'Archive', 'Trash'].entries()) {
+        if (index === 1 || index === 2) {
+          starred = index === 1;
+          const star = await control({ method: 'stack_act', sender: actor, topic_id: topic, message_id: root,
+            kind: 'message.star', operation_id: topic + '-star-' + index, args: { starred } });
+          assert.equal(star.status, 'committed');
+          await bar.locator(`.stack-star[data-starred="${starred}"]`).waitFor({ state: 'attached' });
+        }
+        const kind = action === 'Trash' ? 'stack.trash' : 'stack.aside';
+        const before = actions.length;
+        const moved = await act(kind, () => swipe(bar, action));
+        assert.equal(moved.message_id, root);
+        if (action === 'Trash') assert.equal(moved.trashed, true);
+        else {
+          assert.equal(moved.keep === true, action === 'Dock');
+          assert.ok(moved.through > 0);
+        }
+        await section.waitFor({ state: 'hidden' });
+        const label = { Dock: 'Closed', Archive: 'Archived', Trash: 'to Trash' }[action];
+        await undo(label).waitFor();
+        if (action === 'Dock') {
+          if (!phone) {
+            await page.locator(`#things button[data-open-dossier="${root}"][data-kept]`).waitFor();
+            const copies = await page.evaluate(() => window.departures.splice(0));
+            assert.deepEqual(copies, look === 'black' ? [] : [true], 'one flight to the Dock, no second fading copy');
+          }
+          assert.equal(await page.locator(`#archive-shelf .shelf-dossier[data-id="${root}"]`).count(), 0);
+        }
+        assert.equal(actions.length, before + 1);
+        await shot('feed-' + action + (starred ? '-starred' : ''));
+        const back = await act(kind, () => press(undo(label)));
+        assert.equal(back.message_id, root);
+        if (action === 'Trash') assert.equal(back.trashed, false);
+        else assert.equal(back.through, null);
+        await section.waitFor();
+        await frames();
+      }
       await prefer('On', 'Off');
       const toggle = section.locator(':scope > .stack-toggle');
       if (await toggle.getAttribute('data-state') !== 'open') await press(toggle);
@@ -181,7 +244,6 @@ try {
       await fold(first, 'single-first');
       await fold(last, 'single-last');
       const caught = page.locator('.one-dossier-caught-up:visible');
-      const undo = text => page.locator('.kept-dossier-toast').filter({ hasText: text }).getByRole('button', { name: 'Undo' });
       const reopen = async () => {
         if (!await section.isVisible()) await dock(page.locator(`button[data-open-dossier="${root}"]:visible`));
         await section.waitFor();

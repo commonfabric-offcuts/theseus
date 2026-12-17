@@ -64,7 +64,7 @@ try {
     const releasedBand = page.locator('.feed-dossier-swipe-release > .feed-dossier-swipe-band');
     const toast = page.locator('.kept-dossier-toast');
     const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : null;
-    async function finger(surface) {
+    async function finger(surface, metaKey = false) {
       await surface.scrollIntoViewIfNeeded();
       const box = await surface.boundingBox();
       assert.ok(box);
@@ -73,18 +73,18 @@ try {
         const at = { x: origin.x + dx, y: origin.y + dy };
         if (cdp) {
           const touchPoints = type === 'touchEnd' || type === 'touchCancel' ? [] : [at];
-          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints, modifiers: metaKey ? 4 : 0 });
         } else {
           // Playwright WebKit exposes taps, but no touch-drag protocol.
-          await surface.evaluate((target, { type, x, y }) => {
+          await surface.evaluate((target, { type, x, y, metaKey }) => {
             const touch = { identifier: 1, target, clientX: x, clientY: y };
             const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true });
             Object.defineProperties(event, {
               touches: { value: type === 'touchEnd' || type === 'touchCancel' ? [] : [touch] },
-              changedTouches: { value: [touch] },
+              changedTouches: { value: [touch] }, metaKey: { value: metaKey },
             });
             target.dispatchEvent(event);
-          }, { type, ...at });
+          }, { type, ...at, metaKey });
         }
       }
       await dispatch('touchStart');
@@ -101,10 +101,10 @@ try {
     const folderAtRest = await plain.boundingBox();
     await pull.move(65);
     await band(plain).waitFor();
-    assert.equal(await band(plain).textContent(), 'Archive');
-    assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Archive is readable at 65 px');
+    assert.equal(await band(plain).textContent(), 'Dock');
+    assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Dock is readable at 65 px');
     assert.equal(await band(plain).getAttribute('data-ready'), null);
-    assert.deepEqual(await band(plain).boundingBox(), tabAtRest, 'the well fills the tab’s original footprint');
+    assert.deepEqual(await band(plain).boundingBox(), { ...tabAtRest, width: 65 }, 'the band fills the exposed width');
     assert.deepEqual(await plain.boundingBox(), folderAtRest, 'the dossier holds still during the pull');
     assert.equal((await tab.boundingBox()).x - tabAtRest.x, 65, 'only the tab shifts across');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -120,7 +120,7 @@ try {
     pull = await finger(title(plain));
     await pull.move(65);
     await band(plain).waitFor();
-    assert.deepEqual(await band(plain).boundingBox(), tabAtRest, 'a second pull brings the well back');
+    assert.deepEqual(await band(plain).boundingBox(), { ...tabAtRest, width: 65 }, 'a second pull brings the well back');
     await pull.lift(65);
     await band(plain).waitFor({ state: 'detached' });
 
@@ -167,8 +167,9 @@ try {
       assert.equal(archives().length, 0, 'a second contact cancels or prevents release');
     }
 
-    pull = await finger(title(plain));
+    pull = await finger(title(plain), true);
     await pull.move(80);
+    assert.equal(await band(plain).textContent(), 'Archive');
     await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
     assert.equal(archives().length, 0, 'meeting the threshold waits for lift');
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-archive.png`) });
@@ -216,20 +217,19 @@ try {
     pull = await finger(title(starred));
     await pull.move(96);
     await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
-    assert.equal(await band(starred).textContent(), 'Keep');
+    assert.equal(await band(starred).textContent(), 'Dock');
     assert.equal(archives().length, 2);
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-keep.png`) });
     const keep = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
     if (alongsideRail) await flight.waitFor();
-    assert.equal((await keep).status, 'committed');
-    await toast.waitFor({ state: 'hidden' });
-    if (!alongsideRail) assert.equal(await flight.count(), 0, 'Keep holds the dossier on the phone');
+    assert.equal((await keep).result.keep, true);
+    await toast.getByRole('status', { name: 'Closed “Creek crossing”', exact: true }).waitFor();
     const restore = outcome('stack.aside', kept.message_id);
     await page.keyboard.press('Meta+z');
     assert.equal((await restore).result.through, null);
 
-    // This page still predicts Keep when the other tab removes the star.
+    // The explicit Dock placement survives another tab removing the star.
     const otherTab = await context.newPage();
     await otherTab.goto(origin + '/?topic=' + topic_id + '&message=' + kept.message_id);
     const otherStar = otherTab.locator('#reader[open] #reader-star');
@@ -251,13 +251,13 @@ try {
     pull = await finger(title(starred));
     await pull.move(96);
     await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
-    assert.equal(await band(starred).textContent(), 'Keep');
-    const racedArchive = outcome('stack.aside', kept.message_id);
+    assert.equal(await band(starred).textContent(), 'Dock');
+    const racedDock = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
-    assert.equal((await racedArchive).status, 'committed');
+    assert.equal((await racedDock).result.keep, true);
     await page.unroute('**/api/command', unstarBeforeAside);
     await otherTab.close();
-    await toast.getByRole('status', { name: 'Archived “Creek crossing”', exact: true }).waitFor();
+    await toast.getByRole('status', { name: 'Closed “Creek crossing”', exact: true }).waitFor();
     const racedRestore = outcome('stack.aside', kept.message_id);
     await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
     assert.equal((await racedRestore).result.through, null);
@@ -305,7 +305,9 @@ try {
       await moveFrom.focus();
       await title(plain).hover();
       const wheelArchive = outcome('stack.aside', unstarred.message_id);
+      await page.keyboard.down('Meta');
       await page.mouse.wheel(-160, 0);
+      await page.keyboard.up('Meta');
       assert.equal((await wheelArchive).status, 'committed');
       const wheelTarget = page.locator(feedTitle);
       await wheelTarget.waitFor();

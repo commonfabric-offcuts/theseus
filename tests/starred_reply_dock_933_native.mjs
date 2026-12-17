@@ -107,7 +107,7 @@ try {
       await Promise.all([closeSaved, swipe(card(starred).locator('.message-preview'), async () => {
         if (!reduced) {
           await band.waitFor({ timeout: 230 });
-          assert.match(await band.textContent(), /Keep/);
+          assert.equal(await band.textContent(), 'Dock');
         }
       })]);
       assert.equal((await (await closeSaved).json()).status, 'committed');

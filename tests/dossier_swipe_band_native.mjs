@@ -57,6 +57,7 @@ try {
         first.end();
         const cleared = section.querySelector('.feed-dossier-swipe-band') === null;
         const next = feedDossierSwipe(section, false, () => true);
+        next.modifier(true, false);
         next.move(80, true);
         const after = positions();
         const caught = section.querySelector('.feed-dossier-swipe-band')?.hasAttribute('data-ready');
@@ -83,6 +84,7 @@ try {
       });
       const rest = draw(section);
       const drag = feedDossierSwipe(section, false, () => true);
+      drag.modifier(true, false);
       drag.move(80, true);
       const before = draw(section);
       const well = box(section.querySelector('.feed-dossier-swipe-band'));

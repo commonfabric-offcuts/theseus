@@ -1,4 +1,4 @@
-import { glyph } from './glyphs.mjs';
+import { dossierSwipeChoice } from './one-dossier-swipe.mjs';
 import { CLOSE_EASE } from './fold-motion.mjs';
 
 const spring = 'cubic-bezier(.2,.8,.3,1)';
@@ -7,16 +7,17 @@ const returning = new WeakMap();
 const fadeBand = band => band.animate([{ opacity: 1 }, { opacity: 0 }],
   { duration: 100, easing: CLOSE_EASE, fill: 'forwards' });
 
-export function feedDossierSwipe(section, kept, current) {
+export function feedDossierSwipe(section, starred, current, options = {}) {
   const doc = section.ownerDocument, view = doc.defaultView;
   const band = doc.createElement('span');
-  band.className = 'dossier-swipe-band feed-dossier-swipe-band';
+  band.className = 'one-dossier-swipe-band feed-dossier-swipe-band';
   band.setAttribute('aria-hidden', 'true');
-  band.append(glyph(kept ? 'dossier' : 'archive', doc, 14), kept ? 'Keep' : 'Archive');
+  const choice = dossierSwipeChoice(band, doc, options);
 
   let shift = 0, motion, fading;
   const animate = () => typeof section.animate === 'function' && !view.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const clear = () => {
+    choice.detach();
     if (returning.get(section) === finish) returning.delete(section);
     motion?.cancel();
     fading?.cancel();
@@ -38,26 +39,31 @@ export function feedDossierSwipe(section, kept, current) {
       const tab = section.querySelector(unframed ? ':scope > [data-id]' : '.stack-head-card > .stack-head');
       if (!tab) return;
       const rect = section.getBoundingClientRect(), tabRect = tab.getBoundingClientRect();
+      const top = unframed ? Math.max(0, tabRect.top) : tabRect.top;
+      const bottom = unframed ? Math.min(view.innerHeight, tabRect.bottom) : tabRect.bottom;
       Object.assign(band.style, {
-        left: `${tabRect.left - rect.left}px`, top: `${tabRect.top - rect.top}px`,
-        width: `${tabRect.width}px`, height: `${tabRect.height}px`,
+        left: `${tabRect.left - rect.left}px`, top: `${top - rect.top}px`,
+        height: `${bottom - top}px`,
       });
+      choice.show();
       section.prepend(band);
     }
     shift = distance;
+    band.style.width = `${distance}px`;
     section.style.setProperty('--feed-swipe-x', `${shift}px`);
     section.dataset.feedDossierSwipe = '';
     band.toggleAttribute('data-ready', ready);
   };
 
   const springBack = (accepted = false) => {
-    if (!band.isConnected || motion) return;
+    choice.detach();
+    if (!band.isConnected || motion || accepted) return;
     if (!current() || !animate()) { clear(); return; }
     returning.set(section, finish);
     // The tab slides back over the stationary well.
     motion = section.animate([{ '--feed-swipe-x': `${shift}px` }, { '--feed-swipe-x': '0px' }],
       { duration: 300, easing: spring, fill: 'forwards' });
-    if (!accepted) fading = fadeBand(band);
+    fading = fadeBand(band);
     motion.finished.then(clear, () => {});
   };
 
@@ -65,6 +71,7 @@ export function feedDossierSwipe(section, kept, current) {
   // travel to the rail or slide away while the well fades in place.
   const release = (arrival = null) => {
     if (!band.isConnected || !animate()) { clear(); return null; }
+    const kept = choice.action === 'Dock' || starred;
     const background = band.cloneNode(true), bandRect = band.getBoundingClientRect();
     const ghost = arrival?.ghost ?? (kept ? null : section.cloneNode(true));
     ghost?.querySelector(':scope > .feed-dossier-swipe-band')?.remove();
@@ -105,5 +112,6 @@ export function feedDossierSwipe(section, kept, current) {
     };
   };
 
-  return { move, end: springBack, stopPreview: springBack, release };
+  return { move, end: springBack, stopPreview: springBack, release, clear,
+    modifier: choice.modifier, get action() { return choice.action; } };
 }

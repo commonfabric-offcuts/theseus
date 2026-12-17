@@ -114,9 +114,10 @@ try {
     }
     const command = page.waitForRequest(request => request.url().endsWith('/api/command') &&
       request.postDataJSON()?.kind === 'stack.aside').then(value => ({ value }), error => ({ error }));
+    if (!kept && !phone) await page.keyboard.down('Meta');
     if (phone) {
       const touch = (type, dx) => input.send('Input.dispatchTouchEvent', {
-        type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx, y }],
+        type, modifiers: 4, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx, y }],
       });
       await touch('touchStart', 0);
       await touch('touchMove', 26);
@@ -129,8 +130,10 @@ try {
       await page.mouse.wheel(-29, 0);
       await page.mouse.wheel(-42, 0);
     }
+    if (!kept && !phone) await page.keyboard.up('Meta');
     const { value, error } = await command;
     assert.ok(value, error?.message);
+    assert.equal(value.postDataJSON().args.keep === true, kept);
     const response = await value.response();
     assert.equal((await response.json()).status, 'committed');
     await page.waitForFunction(() => {
@@ -162,7 +165,7 @@ try {
       assert.equal(land, undefined);
       assert.equal(slide, undefined);
     } else {
-      assert.ok(fade && !fade.settings.delay && fade.settings.duration === 100, 'the green band fades on release');
+      assert.ok(fade && !fade.settings.delay && fade.settings.duration === 100, 'the swipe band fades on release');
       assert.ok(summary.bandVisibleUntil === null || summary.bandVisibleUntil <= 120, JSON.stringify(summary));
       if (phone || narrow || closed) {
         assert.equal(land, undefined, 'there is no rail flight when the rail is away');
