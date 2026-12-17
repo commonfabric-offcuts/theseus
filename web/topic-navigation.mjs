@@ -662,7 +662,7 @@ export class TopicRail {
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       const showWaitBadge = hasReaderWait(item, this.reader);
-      if (showWaitBadge || alias || aliasesTruncated) {
+      if (this.outline || showWaitBadge || alias || aliasesTruncated) {
         const title = document.createElement('span');
         title.className = 'topic-rail-title';
         title.textContent = item.title;
