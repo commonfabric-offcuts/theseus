@@ -12,8 +12,23 @@ const { control, exit } = fixtureControl(fixture);
 let browser, page;
 const states = {};
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, agent, token, instance_id } = await control({ method: 'ready' });
+  const headers = { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' };
+  const setMode = async enabled => {
+    const bootstrap = await (await fetch(origin + '/api/bootstrap', { headers })).json();
+    const { authority: { authority_id, authority_epoch }, steady_dossier_order } = bootstrap;
+    if (steady_dossier_order.enabled === enabled) return;
+    const receipt = await (await fetch(origin + '/api/command', { method: 'POST', headers, body: JSON.stringify({
+      v: 1, instance_id, operation_id: 'selection-fixture-mode-' + enabled, kind: 'dossier_order.set',
+      target: {}, args: { enabled }, expected: {
+        order_revision: steady_dossier_order.revision, authority: { authority_id, authority_epoch },
+      },
+    }) })).json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    assert.equal(receipt.result.enabled, enabled);
+  };
   const topic = 'dossier-selection-1331';
+  const topicUrl = origin + '/?topic=' + topic;
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail log' }] });
   let seed = 0;
   const fixtureMessage = async (body, reply_to) => {
@@ -32,17 +47,11 @@ try {
   await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
   page = await context.newPage();
   page.setDefaultTimeout(10_000);
-  await page.goto(origin + '/?topic=' + topic);
-  await page.locator('body[data-ready=true]').waitFor();
-  const committed = (...kinds) => page.waitForResponse(response => response.url().endsWith('/api/command') &&
-    kinds.includes(response.request().postDataJSON()?.kind)).then(response => response.json());
   const single = page.locator('#messages[data-single-dossier-view]');
-  const setMode = async enabled => {
-    const button = page.getByRole('button', { name: enabled ? 'One dossier at a time' : 'Every dossier in the feed' });
-    if (!await button.isVisible()) await page.locator('#things-open').click();
-    const changed = committed('dossier_order.set');
-    await button.click();
-    assert.equal((await changed).result.enabled, enabled);
+  const openMode = async enabled => {
+    await setMode(enabled);
+    await page.goto(topicUrl);
+    await page.locator('body[data-ready=true]').waitFor();
     await single.waitFor({ state: enabled ? 'attached' : 'detached' });
   };
   const dossier = root => page.locator('#messages .reply-stack[data-dossier="' + root + '"]:visible');
@@ -81,7 +90,7 @@ try {
     await wholeSelection(label + '-keyboard-hover', section);
   };
 
-  await setMode(true);
+  await openMode(true);
   await page.locator('#new-message').click();
   await page.locator('#inline-kind-message').click();
   const words = 'A new dossier about the south trail';
@@ -100,7 +109,7 @@ try {
   await page.locator('button[data-open-dossier="' + older + '"]:visible').click();
   await exercise('single-existing', dossier(older));
 
-  await setMode(false);
+  await openMode(false);
   await exercise('feed', dossier(older));
   await dossier(older).locator('.stack-count:visible').click();
   await wholeSelection('feed-tab-metadata', dossier(older));
