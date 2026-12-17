@@ -37,6 +37,7 @@ import os
 from pathlib import Path
 import re
 import select
+import stat
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, mkdtemp
@@ -246,6 +247,59 @@ def record(evidence, name, data):
 
 def run(argv, **kw):
     return subprocess.run(argv, capture_output=True, text=True, **kw)
+
+
+def checked_hash_bytecode(path):
+    # PEP 552 flags after the magic number: hash-based and check_source.
+    with path.open("rb") as stream:
+        return stream.read(8)[4:] == b"\x03\0\0\0"
+
+
+def warm_cli_bytecode(live):
+    """A cold CLI is safe. A cache failure must not strand stopped services."""
+    try:
+        live = live.resolve()
+        package = live / "aim_next"
+        cache = live.parent / "pycache"
+        if not package.is_dir() or package.is_symlink():
+            return {"warmed": False, "reason": "missing or linked aim_next directory"}
+        cache.mkdir(mode=0o700, exist_ok=True)
+        info = cache.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o700 or cache.samefile(live)):
+            return {"warmed": False, "reason": "unsafe CLI cache directory"}
+
+        # pycache_prefix mirrors absolute source paths. Only prune the live
+        # package's bytecode, leaving the interpreter's own cache alone.
+        # Drop timestamp and unchecked entries before either subprocess:
+        # a timeout must not expose stale code on a same-size source edit.
+        mirror = cache / package.relative_to(package.anchor)
+        pruned = 0
+        for entry in cache.rglob("*"):
+            if entry.is_symlink():
+                return {"warmed": False, "reason": "link inside CLI cache"}
+            if entry.suffix == ".pyc" and mirror in entry.parents:
+                name, tag, _ = entry.name.rpartition(".cpython-")
+                source = package / entry.parent.relative_to(mirror) / (name + ".py")
+                if tag and entry.is_file() and (not source.is_file() or not checked_hash_bytecode(entry)):
+                    entry.unlink()
+                    pruned += 1
+
+        # The launcher can use a different Python from the server. Its
+        # prefix redirects stdlib imports too. Force replacement even if
+        # compileall would otherwise accept an existing timestamp cache.
+        stdlib = run([PYTHON, "-I", "-B", "-c", "import sysconfig; print(sysconfig.get_path('stdlib'))"],
+                     check=True, timeout=10).stdout.strip()
+        if not os.path.isabs(stdlib) or not Path(stdlib).is_dir():
+            return {"warmed": False, "reason": "missing launcher standard library"}
+        # -B keeps the compiler's own startup imports from writing timestamp bytecode.
+        compiled = run([PYTHON, "-I", "-B", "-X", "pycache_prefix=" + str(cache), "-m", "compileall",
+                        "-q", "-f", "--invalidation-mode", "checked-hash", "-x", r"(^|/)site-packages(/|$)",
+                        str(package), stdlib], timeout=30)
+        return {"warmed": compiled.returncode == 0, "cache": str(cache), "pruned": pruned,
+                "exit": compiled.returncode, "stdout": compiled.stdout, "stderr": compiled.stderr}
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return {"warmed": False, "reason": str(error)}
 
 
 def identity(pid):
@@ -1439,6 +1493,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     record(evidence, "05-fast-forward", {"exit": merge.returncode, "stdout": merge.stdout, "stderr": merge.stderr,
                                          "head": run(["git", "-C", str(config.live), "rev-parse", "HEAD"]).stdout.strip()})
     require(merge.returncode == 0, "the fast-forward failed")
+    record(evidence, "05-cli-bytecode", warm_cli_bytecode(config.live))
 
     # 5. Migrate with the new code; the runner guard is free because the runner is stopped.
     db = str(config.instance / "data.sqlite3")
