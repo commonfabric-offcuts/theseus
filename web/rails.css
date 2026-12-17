@@ -612,23 +612,11 @@ html body .message-menu-list.dock-join-menu{z-index:96}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work){visibility:hidden}
 #outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true]) :is(.ol-folder-title,.glyph){color:var(--dim-ink)}
 .rail-dim{display:inline-flex;align-items:center;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
-.rail-dim>span{padding:0 .35rem;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button{min-height:2.75rem;min-width:2.75rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button:hover{color:var(--ink);background:transparent}
 .rail-foot .rail-dim button[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:600}
 @media(pointer:fine) and (min-width:761px){.rail-foot .rail-dim button{min-height:0;min-width:0;height:1.25rem;padding:0 .45rem}}
-@media(pointer:fine) and (min-width:761px){
-  .rail-dim{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));box-sizing:border-box;width:var(--rail-dim-width,auto)}
-  .rail-foot .rail-dim button{padding-inline:0}
-}
 
-/* Keep footer controls inside the rail, with a full grid row for each group on a phone. */
-.rail .rail-foot :is(.look-switch,.look-light-row,.rail-dim){max-inline-size:100%;flex-wrap:wrap}
-.rail .rail-foot .look-light-row{min-inline-size:0}
-@media(max-width:760px){
-  .rail .rail-foot>:is(.look-switch,.look-light-row,.rail-dim){grid-column:1/-1;justify-self:start}
-  .rail .rail-foot .look-light-row{left:auto;transform:none;justify-content:flex-start;width:auto}
-}
 
 /* 1020: a send notice uses the same visible phone/desktop rail host. */
 .mention-notice { overflow-wrap: anywhere; }

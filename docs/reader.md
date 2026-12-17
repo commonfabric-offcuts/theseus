@@ -114,7 +114,7 @@ The message's own acts in the Reader's ⋯ come from the feed's shared list
 (861), with the1091 palette: mark icons, ordinary rows, separate Topic and
 Dossier starts, the offered destructive action, and grouped actionable keys.
 The Fold choice on a starred message explains why it stays open and offers Unstar.
-Rename uses the dossier's pencil. Joined | Broken out lives at the rail foot
+Rename uses the dossier's pencil. Joined | Broken out lives under Prefs → Reading at the rail foot
 and keeps the same device preference and Reader redraw; close a modal Reader
 to reach the rail, then reopen the source with its reply kept. The Reader
 alone adds Quote selection (only while words are selected or a passage is
@@ -653,3 +653,15 @@ interrupted preparation staying open. An unavailable composer keeps its
 reason and Retry on separate rows; Retry replaces the failed presentation,
 and the pencil then opens the restored composer. They run on a topic and Conversation,
 at 320, 375, 390 and laptop, light and dark, in Chromium and WebKit.
+
+## Prefs in the left rail
+
+Open Prefs below Health in the rail or the phone drawer. Its summary shows
+the look, density and typeface. This device remembers whether it is open.
+Layout includes the current Dim view. Colors includes the middle tint
+except in Black. Reading holds the typeface, paragraph display and passage
+lighting. Gestures controls Fold on swipe.
+
+Reset to defaults applies the new-person choices, including Paper, Regular,
+Editorial, Vivid and Broken out. It selects Dim 0 without erasing either
+saved view. Undo restores the previous choices. The panel stays open.

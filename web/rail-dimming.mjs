@@ -35,7 +35,9 @@ export class RailDimming {
   }
   bind(instance, actor, handles = null) {
     if (handles?.api && handles.bootstrap?.authority) this.sync.connect(handles);
-    else { this.sync.disconnect(); this.choices.bind(instance,actor); this.paint(); }
+    else { this.sync.disconnect(); this.choices.bind(instance,actor); }
+    // A new footer needs listeners even when the synced value is unchanged.
+    this.paint();
   }
   target(target) {
     const row = target?.closest?.(`a.ol-name[data-workspace-id], a.nav-item[data-topic-id], ${folderRow}`);
@@ -94,13 +96,13 @@ export class RailDimming {
       let group = foot.querySelector('.rail-dim');
       if (!group) {
         group = this.doc.createElement('span'); group.className = 'rail-dim'; group.setAttribute('role','group'); group.setAttribute('aria-label','Dim view');
-        const label = this.doc.createElement('span'); label.textContent = 'Dim'; group.append(label);
+        group.setAttribute('aria-describedby','pref-dim');
         for (const choice of [0,1,2]) {
           const button = this.doc.createElement('button'); button.type = 'button'; button.textContent = String(choice); button.dataset.dimSet = String(choice);
           button.setAttribute('aria-label', choice ? `Dim view ${choice}` : 'Show all rows');
           group.append(button);
         }
-        const density = foot.querySelector('.rail-density'); if (density) density.after(group); else foot.append(group);
+        (foot.querySelector('[data-pref=dim]') ?? foot).append(group);
       }
       const description = this.sync.key ? this.sync.status
         : this.choices.kept ? 'Dim views are kept in this browser' : 'This browser could not keep dim views; they last for this page';
