@@ -794,6 +794,7 @@ export class TeamPage {
   }
 
   paintIdentityColors() {
+    if (this.draft?.current()) this.draft.creation.keepLatestColor();
     for (const dot of this.host.querySelectorAll('[data-team-identity], [data-team-agent]')) {
       const id = dot.dataset.teamIdentity ?? dot.dataset.teamAgent;
       const color = id === this.draft?.confirmed?.agent.id ? this.draft.setupColor :

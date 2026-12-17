@@ -26,7 +26,7 @@ async function withDraft(use, route = '?topic=t1', touch = false) {
       if (engine === 'webkit' && navigating && ['view', 'command'].some(path =>
         line === 'Fetch API cannot load ' + origin + '/api/' + path + ' due to access control checks.')) {
         console.log('WebKit cancelled during navigation', line);
-      } else errors.push(line);
+      } else errors.push(line || { message: error.message, stack: error.stack, navigating });
     });
     const open = async (resume = false) => {
       navigating = true;

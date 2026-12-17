@@ -23,6 +23,11 @@ export class AgentColors {
   color(id, kind = 'agent') { return this.chosen(id) ?? defaultColor(id, kind); }
   chosen(agentId) { return this.choices.get(agentId)?.color ?? null; }
 
+  snapshot(agentId) {
+    const choice = this.choices.get(agentId);
+    return choice && { actor_id: agentId, color: choice.color, color_revision: choice.revision };
+  }
+
   // Creation and the picker both commit color.set. A replay can be older
   // than a choice already read or made from the card.
   remember(agentId, result) {

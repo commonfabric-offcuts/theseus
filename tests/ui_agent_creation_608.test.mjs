@@ -10,7 +10,8 @@ test('resuming setup restores only the confirmed agent’s color and keeps newer
     instance_id: 'fixture', actor: 'owner', actor_kind: 'human',
     authority: { authority_id: 'authority', authority_epoch: 'epoch' },
   };
-  const colors = new AgentColors({ api: {}, instanceId: 'fixture', authority: () => bootstrap.authority });
+  const fresh = () => new AgentColors({ api: {}, instanceId: 'fixture', authority: () => bootstrap.authority });
+  const colors = fresh();
   const options = { bootstrap, storage, colors, workspace: 'work' };
   const creator = new AgentCreation(options);
   const save = actor_id => creator.save({ configured: true, receipts: {
@@ -28,6 +29,15 @@ test('resuming setup restores only the confirmed agent’s color and keeps newer
   colors.remember('zinnia', { color: 'peach', color_revision: 2 });
   new AgentCreation(options);
   assert.equal(colors.chosen('zinnia'), 'peach');
+  const reloaded = new AgentCreation({ ...options, colors: fresh() });
+  assert.equal(reloaded.colors.chosen('zinnia'), 'peach');
+  assert.equal(reloaded.colors.envelope('zinnia', 'green').envelope.expected.color_revision, 2);
+  assert.equal(reloaded.record.receipts.color.result.color, 'violet');
+  reloaded.colors.remember('zinnia', { color: null, color_revision: 3 });
+  reloaded.keepLatestColor();
+  const reset = new AgentCreation({ ...options, colors: fresh() });
+  assert.equal(reset.colors.chosen('zinnia'), null);
+  assert.equal(reset.colors.envelope('zinnia', 'green').envelope.expected.color_revision, 3);
 });
 
 for (const hosted of [true, false]) {

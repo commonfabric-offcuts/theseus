@@ -59,10 +59,32 @@ export class AgentCreation {
       agentCreationRecord(bootstrap, workspace, topicId, storage));
     this.topicId = this.record?.topicId ?? topicId;
     // A configured draft can skip create() and paint before the colors read succeeds.
-    const agent = confirmedAgent(this.record)?.agent;
-    const choice = this.record?.receipts?.color?.result;
-    if (agent?.id && choice?.actor_id === agent.id && AGENT_PALETTE.includes(choice.color)) {
-      colors?.remember(agent.id, choice);
+    const choice = this.savedColor;
+    if (choice) {
+      colors?.remember(choice.actor_id, choice);
+      this.keepLatestColor();
+    }
+  }
+
+  get savedColor() {
+    const id = confirmedAgent(this.record)?.agent?.id;
+    const initial = this.record?.receipts?.color?.result;
+    if (!id || initial?.actor_id !== id) return;
+    const latest = this.record.latestColor;
+    if (latest?.actor_id === id && Number.isSafeInteger(latest.color_revision) &&
+        latest.color_revision > initial.color_revision && (latest.color === null || AGENT_PALETTE.includes(latest.color))) return latest;
+    if (AGENT_PALETTE.includes(initial.color)) return initial;
+  }
+
+  // Settings may change while a seat is pending. Preserve the original
+  // creation receipt and keep any later confirmed choice alongside it.
+  keepLatestColor() {
+    const saved = this.savedColor;
+    if (!saved) return;
+    const latestColor = this.colors?.snapshot(saved.actor_id);
+    if (latestColor?.color_revision > saved.color_revision) {
+      try { this.save({ ...this.record, latestColor }); }
+      catch { /* A full tab store must not turn a committed picker change into a failure. */ }
     }
   }
 
