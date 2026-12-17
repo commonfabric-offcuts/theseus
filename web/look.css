@@ -11,18 +11,7 @@
 dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 .look-switch{display:none}
 .rail .rail-foot { max-inline-size: 230px; }
-.rail-foot .look-appearance {
-  display: flex;
-  flex: 0 0 100%;
-  flex-direction: column;
-  align-items: flex-start;
-  max-inline-size: 100%;
-  grid-column: 1 / -1;
-}
-.rail-foot .look-light-row{display:flex;align-items:center;justify-content:center;gap:.25rem;position:relative;left:50%;transform:translateX(-50%);width:100%;min-width:max-content;max-width:100%;grid-column:1/-1}
-.rail-foot .look-light-row>.look-switch{flex-shrink:0}
 .rail-foot .look-switch[hidden]{display:none}
-:root .rail-foot .look-light-row .look-switch.look-switch button{padding-inline:.1rem}
 @media all{
   .rail-foot .look-switch{display:inline-flex;gap:1px;margin-top:.35rem;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
   :root .rail-foot .look-switch.look-switch button{min-height:0;height:1.25rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}
@@ -106,10 +95,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     :root[data-look=paper][data-bench=umber]{--look-floor:#f7f2e8}
   }
   /* The switch: the look's name, then a swatch for each of its three colours. */
-  .rail-foot .look-switch[data-switch=foldOnSwipe]{align-items:center}
-  .rail-foot .look-switch[data-switch=foldOnSwipe]>span{padding-inline:.45rem .15rem;color:var(--muted);font-size:.68rem}
-  .rail-foot .look-switch[data-switch=bench]{align-items:center;gap:.2rem;padding:1px .2rem 1px 0}
-  .rail-foot .look-switch[data-switch=bench]>.look-switch-name{padding:0 .3rem 0 .45rem;color:var(--muted);font-size:.68rem}
+  .rail-foot .look-switch[data-switch=bench]{align-items:center;gap:.2rem;padding:1px .2rem}
   :root .rail-foot .look-switch.look-switch>button.look-swatch{display:inline-grid;place-items:center;width:1.25rem;padding:0}
   .rail-foot .look-swatch::before{content:"";width:.8rem;height:.8rem;border-radius:50%;background:var(--swatch);box-shadow:0 0 0 1px rgb(255 255 255/.18)}
   :root .rail-foot .look-switch.look-switch>button.look-swatch[aria-pressed=true]{background:transparent}
@@ -309,18 +295,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   ) { color: #222a30; }
 }
 
-.rail-foot .look-switch[data-switch=highlight] {
-  flex-direction: column;
-  align-items: flex-start;
-  padding: .2rem .3rem;
-}
-.highlight-palette-label {
-  padding-inline: .15rem;
-  color: var(--muted);
-  font-size: .68rem;
-  font-variant-caps: all-small-caps;
-}
-.highlight-palette-swatches { display: flex; align-items: center; }
+.rail-foot .look-switch[data-switch=highlight] { padding: .15rem .3rem; }
 :root .rail-foot .look-switch.look-switch button.highlight-swatch {
   display: grid;
   place-items: center;
@@ -662,3 +637,77 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     font-size: 16px;
   }
 }
+
+/* Prefs shares the rail's own scroll area and type scale. */
+.rail-prefs {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  flex: 0 0 auto;
+  grid-column: 1/-1;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: .78rem;
+  line-height: 1.35;
+}
+.rail-prefs summary {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  cursor: pointer;
+  padding: .35rem .2rem;
+  list-style: none;
+  font-size: .72rem;
+  font-weight: 600;
+}
+.rail-prefs summary::-webkit-details-marker { display: none; }
+.rail-prefs summary::before {
+  content: "";
+  width: .32rem;
+  height: .32rem;
+  flex: none;
+  border: solid var(--muted);
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(-45deg);
+}
+.rail-prefs[open] summary::before { transform: rotate(45deg); }
+.rail-prefs summary:focus-visible { outline: 2px solid var(--focus); border-radius: .25rem; }
+.rail-prefs summary > :first-child, .rail-prefs .prefs-group h3 {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+}
+.rail-prefs .prefs-summary { color: var(--muted); font-weight: 500; overflow-wrap: anywhere; }
+.rail-prefs .prefs-group { margin: 0 .3rem; padding: .24rem 0 .75rem; }
+.rail-prefs .prefs-group + .prefs-group { border-top: 1px solid var(--line); padding-top: .55rem; }
+.rail-prefs .prefs-group h3 { margin: 0 0 .22rem; color: var(--muted); font-size: .61rem; }
+.rail-prefs .pref-row { display: flex; flex-direction: column; align-items: flex-start; gap: .2rem; }
+.rail-prefs .pref-row + .pref-row { margin-top: .58rem; }
+.rail-prefs .pref-row strong { font-size: .78rem; font-weight: 600; }
+.rail-prefs .pref-row > [id], .rail-prefs .prefs-footer { font-size: .72rem; color: var(--muted); }
+.rail-prefs .pref-row:not(:has([role=group]:not([hidden]))) { display: none; }
+.rail-prefs .pref-row > [role=group] {
+  margin: .1rem 0 0;
+  box-sizing: border-box;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.rail-prefs .pref-row .rail-dim button { min-width: 1.75rem; padding-inline: .35rem; }
+.rail-prefs .prefs-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin: .25rem .3rem .7rem;
+}
+.rail-foot .prefs-footer button {
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+.rail-foot .prefs-footer button:hover { color: var(--ink); }
