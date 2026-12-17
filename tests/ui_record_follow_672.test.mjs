@@ -182,3 +182,13 @@ test('1210 a near-bottom arrival cannot follow past a partly visible topic heade
     : element(id);
   assert.equal(vm.runInContext('canFollowRecord()', context), false);
 });
+
+test('1310 at the header only an unrepresented root waits, even when the returning dossier was archived', () => {
+  const { context } = nearBottom(), waiting = new Set();
+  context.topicHeaderInView = () => true;
+  context.stackState = () => ({ stacks: [{ id: 'dossier', dossier: 'dossier' }], below: new Set(['dossier']), waiting });
+  context.views.messages.get('arrival').reply_to = 'dossier';
+  context.views.messages.set('fresh', { id: 'fresh', topic_id: 'topic', author_id: 'agent' });
+  assert.equal(context.holdFeedArrivals(context.$('messages'), new Set(['arrival', 'fresh'])), true);
+  assert.deepEqual([...waiting], ['fresh']);
+});

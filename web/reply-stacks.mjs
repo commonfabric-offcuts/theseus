@@ -2964,6 +2964,11 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
   } finally { restoreFocus(); }
 }
 
+// Only open dossiers in this feed have a place to protect. Even when More
+// shows an archived dossier, its next qualifying reply returns it at the top.
+const canHoldReplyPlace = (state, view, stack) =>
+  !state.apart.has(stack.id) && !state.below.has(stack.id) && !view.hidden(stack);
+
 // A live reply can change the order key before it is painted. Capture only
 // the dossiers receiving those replies, while their old sections are in place.
 export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewer, { includeOffscreen = false } = {}) {
@@ -2979,13 +2984,13 @@ export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewe
     }
   }
   if (!roots.size) return;
-  const line = state.newLine;
+  const view = shownView(state), line = state.newLine;
   if (line?.dataset.line === 'new' && !line.inert && !state.replyLineHeld && replyPlaceVisible(list, line))
     state.replyLineHeld = line;
   for (const stack of state.stacks) {
     const root = stack.dossier;
     const replies = roots.get(root);
-    if (!replies || state.apart.has(stack.id)) continue;
+    if (!replies || !canHoldReplyPlace(state, view, stack)) continue;
     const hold = state.replyPlaces.get(root);
     if (hold) {
       for (const id of replies) hold.arrivals.add(id);
@@ -3042,10 +3047,12 @@ export function releaseReplyPlaces(list, { offscreen = false, offerAbove = null 
 
 function heldReplyOrder(state, stacks) {
   if (!state.replyPlaces.size) return stacks;
-  const holds = state.replyPlaces, retained = new Set();
+  // The previous paint still identifies archived dossiers here. Reawakening
+  // can change the order key without changing either manual revision.
+  const view = shownView(state), holds = state.replyPlaces, retained = new Set();
   const result = stacks.map(stack => {
     const place = holds.get(stack.dossier);
-    if (!place || state.apart.has(stack.id)) return stack;
+    if (!place || !canHoldReplyPlace(state, view, stack)) return stack;
     const position = positionOf(stack);
     if ((position?.place_revision ?? 0) !== place.placeRevision || (position?.aside_revision ?? 0) !== place.asideRevision) return stack;
     retained.add(stack.dossier);

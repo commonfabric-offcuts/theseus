@@ -285,3 +285,62 @@ test('1210 a partially scrolled header keeps only unseen replies eligible for Ne
   f.draw();
   assert.equal(order(f)[0], 'low');
 });
+
+function positioned(id, seq, replyTo = null, below = false) {
+  return { ...message(id, seq, replyTo), stack_position: {
+    root_id: replyTo ?? id, order_key: seq, order_tie: seq, at: { acts: 1, messages: seq },
+    place_revision: 1, aside_revision: 1, below,
+  } };
+}
+
+function holdAtHeader(f, replies) {
+  const messages = new Map(f.messages);
+  for (const item of replies) messages.set(item.id, item);
+  holdVisibleReplyPlaces(f.list, new Set(replies.map(item => item.id)), messages, f.card, 'reader', { includeOffscreen: true });
+}
+
+for (const moreOpen of [false, true]) {
+  test('1310 a reply lifts an archived dossier past open dossiers held at the header, More open = ' + moreOpen, () => {
+    const f = fixture(), state = stackState(f.list);
+    f.doc.defaultView = { innerHeight: 800 };
+    state.moreOpen = moreOpen;
+    f.add([positioned('a', 20), positioned('b', 21, null, true), positioned('c', 22)]);
+    assert.ok(state.below.has('b'));
+    state.sections.get('a').getBoundingClientRect = () => ({ top: 30, bottom: 150, height: 120 });
+    state.sections.get('c').getBoundingClientRect = () => ({ top: 850, bottom: 970, height: 120 });
+    // Reawakening advances the saved order without a manual place or archive revision.
+    const returning = positioned('b3', 23, 'b');
+    holdAtHeader(f, [returning]);
+    assert.equal(state.replyPlaces.has('b'), false);
+    f.add([returning]);
+    assert.deepEqual(order(f), ['b', 'c', 'a']);
+    assert.ok(!state.below.has('b') && !state.replyPlaces.has('b'));
+    const replies = [positioned('a2', 24, 'a'), positioned('c2', 25, 'c')];
+    holdAtHeader(f, replies);
+    f.add(replies);
+    assert.deepEqual(order(f), ['b', 'c', 'a'], 'both visible and offscreen open dossiers stay put');
+    assert.deepEqual(new Set(state.replyPlaces.keys()), new Set(['a', 'c']));
+    releaseReplyPlaces(f.list);
+    f.draw();
+    assert.deepEqual(order(f), ['c', 'a', 'b'], 'release reads the saved positions');
+  });
+}
+
+test('1310 a previously captured place cannot pin a returning archived dossier', () => {
+  const f = fixture(), state = f.add([positioned('b', 21, null, true), positioned('c', 22)]);
+  state.replyPlaces.set('b', { orderKey: 21, orderTie: 21, placeRevision: 1, asideRevision: 1, arrivals: new Set() });
+  f.add([positioned('b3', 23, 'b')]);
+  assert.deepEqual(order(f), ['b', 'c']);
+  assert.equal(state.replyPlaces.size, 0);
+});
+
+test('1310 hidden coordination gains no header hold when a public reply brings it into view', () => {
+  const f = fixture(), state = f.add([message('b', 21), message('c', 22)]);
+  arrangeStacks(f.list, f.messages, { viewer: 'reader', quiet: item => item.id === 'b' });
+  assert.ok(state.coordination.has('b') && !state.showCoordination);
+  const reply = message('b3', 23, 'b');
+  holdAtHeader(f, [reply]);
+  assert.equal(state.replyPlaces.size, 0);
+  f.add([reply]);
+  assert.deepEqual(order(f), ['b', 'c']);
+});
