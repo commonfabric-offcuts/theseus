@@ -153,6 +153,57 @@ class SeatCase(unittest.TestCase):
         self.assertEqual(entry['seat_snapshot']['state'],'ready');self.assertIsNotNone(entry['seat_snapshot']['first_message_id'])
         EVIDENCE['preservation'].append({'whole_bytes_equal':True,'control':control,'plan':old,'snapshot':entry['seat_snapshot'],'source_request':entry['source_request_bytes']})
 
+    def test_v1_legacy_and_current_snapshots_keep_their_own_digests_and_manifest_rows(self):
+        request = copy.deepcopy(self.request)
+        request['seats'] = copy.deepcopy(self.case['entries'])
+        legacy, current = request['seats']
+        for key in ('model', 'reasoning_effort'):
+            self.assertIsNone(legacy['seat_snapshot'].pop(key))
+            self.assertIsNone(current['seat_snapshot'][key])
+        self.rejected(request, code='SEATS_INVALID_REQUEST')  # Still carries the current shape's digest.
+        legacy['seat_digest'] = io.digest_record(legacy['seat_snapshot'])
+        original = copy.deepcopy(request)
+        self.assertEqual(seats.inspect_destination_seats(request)['status'], 'not_started')
+        self.call(request)
+        self.assertEqual(request, original)
+        manifest = json.loads((self.output()/'manifest.json').read_text())
+        self.assertEqual(manifest['request'], original)
+        for entry in original['seats']:
+            self.assertEqual(manifest['observations'][entry['seat_id']]['row'], entry['seat_snapshot'])
+        self.assertEqual(seats.inspect_destination_seats(original)['status'], 'cold_seats_observed')
+
+    def test_v1_snapshot_shape_is_exact_even_with_a_matching_digest(self):
+        for missing, extra in [(key, {}) for key in ('model', 'reasoning_effort', 'template_id')] + [
+                (None, {'unknown': None}), (None, {'model': False}), (None, {'reasoning_effort': 1}),
+                (None, {'model': 'x' * 201}), (None, {'reasoning_effort': 'hi\0gh'})]:
+            with self.subTest(missing=missing, extra=extra):
+                request = copy.deepcopy(self.request)
+                entry = request['seats'][0]
+                if missing:
+                    del entry['seat_snapshot'][missing]
+                entry['seat_snapshot'].update(extra)
+                entry['seat_digest'] = io.digest_record(entry['seat_snapshot'])
+                self.rejected(request, code='SEATS_INVALID_REQUEST')
+                self.assertFalse(self.output().exists())
+
+    def test_seat_settings_cannot_be_changed_or_hidden_by_a_legacy_snapshot(self):
+        self.use(self.new_case('settings', named_controller=True))
+        snapshot = self.request['seats'][0]['seat_snapshot']
+        self.assertEqual((snapshot['model'], snapshot['reasoning_effort']), ('retained-model', 'high'))
+        for change in ({'model': 'other'}, {'reasoning_effort': 'low'}, {}):
+            with self.subTest(change=change):
+                request = copy.deepcopy(self.request)
+                entry = request['seats'][0]
+                if change:
+                    entry['seat_snapshot'].update(change)
+                else:
+                    del entry['seat_snapshot']['model'], entry['seat_snapshot']['reasoning_effort']
+                entry['seat_digest'] = io.digest_record(entry['seat_snapshot'])
+                self.rejected(request, code='SEATS_SNAPSHOT_STALE')
+                self.assertFalse(self.output().exists())
+        self.call()
+        self.assertEqual(seats.inspect_destination_seats(self.request)['status'], 'cold_seats_observed')
+
     def test_ready_eligibility_family_rejects_genuine_delivery_stage_with_complete_witnesses(self):
         self.use(self.new_case('delivery-only',ready=False));row=self.request['seats'][0]['seat_snapshot']
         self.assertEqual((row['state'],row['stage'],row['first_message_id'],row['ready_seq']),('preparing','delivery',None,None))

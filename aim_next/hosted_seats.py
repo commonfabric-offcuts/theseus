@@ -672,7 +672,8 @@ class HostedSeats:
                 'Use your bound Theseus CLI, read back your reply and acknowledge this delivery separately.' %
                 (row['agent_id'], row['role']))
         result, _ = self._command_message_post(db, workspace['owner_id'], {'operation_id': 'seat-hello-' + row['id'],
-            'target': {'topic_id': conversation['id']}, 'args': {'body': body, 'addressees': [row['agent_id']], 'intent': 'tell',
+            'target': {'topic_id': conversation['id']}, 'expected': {},
+            'args': {'body': body, 'addressees': [row['agent_id']], 'intent': 'tell',
                 'divergence_reason': 'The newly invited headless seat receives its first Conversation task.'}})
         return result['message_id']
 
