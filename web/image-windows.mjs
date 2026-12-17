@@ -43,7 +43,7 @@ class ImageWindow {
     frame.more.setAttribute('aria-label', 'More image actions');
     this.expand = button(doc, '', () => this.toggleHeight());
     this.expand.className = 'floating-window-action image-window-expand';
-    frame.header.insertBefore(this.expand, frame.closeButton);
+    frame.header.insertBefore(this.expand, frame.more);
     frame.undock = () => {
       delete frame.state.beforeFullHeight;
       this.paintHeight();

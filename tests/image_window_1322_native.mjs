@@ -99,7 +99,7 @@ try {
     await image.waitFor();
     assert.equal(await panel.locator('footer').getByText('2160 × 1500 · 2×').count(), 1);
     await check('59%', fit);
-    assert.deepEqual(await panel.locator('header .floating-window-action').allTextContents(), ['⋯', '⤢', '✕']);
+    assert.deepEqual(await panel.locator('header .floating-window-action').allTextContents(), ['⤢', '⋯', '✕']);
     const original = await panel.boundingBox();
     const restored = async () => {
       const box = await panel.boundingBox();
