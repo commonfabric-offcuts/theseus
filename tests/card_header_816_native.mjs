@@ -3,8 +3,7 @@
 // 1. Pressed ↻ places the request line left-aligned under the name row with waiting dots inline before it and 0 overlap.
 // 2. Agent edit renders "· revised <time> ✓ ☆ Changes" with an actual rendered space before the time, and the
 //    "Builder updated this message · …" line left-aligned under the name row (exercised twice in a row).
-// 3. At 1280 (and 390) with ✕ visible in the hover bar, the bar's ⋯ menu omits "Close" (while
-//    right-click / dossier menu keeps it); at 320, ⋯ starts with "Ask for update", then "Close".
+// 3. The bar and context menu offer the same message actions, even with a narrow bar.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -67,7 +66,7 @@ for (const [device, width, scheme] of [
     await updateBtn.waitFor({ state: 'visible' });
     await keepBtn.waitFor({ state: 'visible' });
 
-    // Check 3a: With ✕ visible in the hover bar, the bar's ⋯ menu has NO "Close" and NO "Ask for update".
+    // Check 3a: The ⋯ menu always offers the agent update and leaves Close on the bar.
     if (touch) await moreBtn.tap();
     else await moreBtn.click();
     const menu = page.locator('.message-menu-list');
@@ -76,20 +75,20 @@ for (const [device, width, scheme] of [
       nodes.map(n => n.dataset.menuLabel ?? n.textContent.trim()));
     assert.equal(barMenuLabels.includes('Close'), false,
       `${device}: hover bar ⋯ must not duplicate Close (${barMenuLabels})`);
-    assert.equal(barMenuLabels.includes('Ask for update'), false,
-      `${device}: hover bar ⋯ must not duplicate Ask for update (${barMenuLabels})`);
+    assert.equal(barMenuLabels.includes('Ask for update'), true,
+      `${device}: hover bar ⋯ must offer Ask for update (${barMenuLabels})`);
     if (device === '1280-light') await page.screenshot({ path: join(out, `${device}-more-menu.png`) });
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
 
-    // On desktop, right-clicking the card directly (not via the hover bar's ⋯) still offers Close.
+    // On desktop, right-clicking the card directly (not via the hover bar's ⋯) has the same message-only actions.
     if (!touch && scheme === 'light') {
       await agentCard.locator('.message-preview').click({ button: 'right' });
       await menu.waitFor({ state: 'visible' });
       const contextLabels = await menu.locator('button[data-menu-key]').evaluateAll(nodes =>
         nodes.map(n => n.dataset.menuLabel ?? n.textContent.trim()));
-      assert.equal(contextLabels.includes('Close'), true,
-        'right-click context menu keeps Close');
+      assert.deepEqual(contextLabels, barMenuLabels,
+        'right-click and bar actions agree');
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
     }
@@ -157,7 +156,8 @@ for (const [device, width, scheme] of [
         await page.screenshot({ path: join(out, `${device}-pending.png`) });
       }
 
-      // Agent edits the message -> check "· revised 5:19 PM ✓ ☆ Changes" space & updated line alignment.
+      // The date, accept control, Star and Changes retain their byline alignment.
+      // A press on Changes opens its diff below the message.
       const body = revision === 1
         ? 'The workshop opening is confirmed for Friday morning.'
         : 'Deliver the signed workshop schedule on Thursday afternoon.';
@@ -208,7 +208,7 @@ for (const [device, width, scheme] of [
           revisedToTimeGapPx: Number((timeRect.left - wordRect.right).toFixed(2)),
           hasToggle: Boolean(toggle),
           hasStar: Boolean(star),
-          hasChanges: historyBtn?.textContent.trim() === 'Changes',
+          bylineShowsChanges: Boolean(historyBtn?.getClientRects().length),
           authorLeft: authorRect.left,
           lineLeft: lineRect.left,
           lineTop: lineRect.top,
@@ -222,8 +222,11 @@ for (const [device, width, scheme] of [
         `${device}: rendered pixel space between "revised" and time is >= 2px (got ${updatedMetrics.revisedToTimeGapPx}px)`);
       assert.equal(updatedMetrics.hasToggle, true);
       assert.equal(updatedMetrics.hasStar, true);
-      assert.equal(updatedMetrics.hasChanges, true);
+      assert.equal(updatedMetrics.bylineShowsChanges, true);
       assert.match(updatedMetrics.tailWords, /^· revised .+ ✓ ☆ Changes$/);
+      const control = agentCard.getByRole('button', { name: /Show changes to message/ });
+      await control.waitFor();
+      assert.equal(await control.getAttribute('aria-controls'), `dossier-changes-${agent}`);
       assert.ok(Math.abs(updatedMetrics.lineLeft - updatedMetrics.authorLeft) <= 2,
         `${device}: updated line starts at card left content edge (${updatedMetrics.lineLeft} vs ${updatedMetrics.authorLeft})`);
       assert.ok(updatedMetrics.lineTop >= updatedMetrics.firstRowBottom - 1,
@@ -248,10 +251,9 @@ for (const [device, width, scheme] of [
       await menu.waitFor({ state: 'visible' });
       const narrowLabels = await menu.locator('button[data-menu-key]').evaluateAll(nodes =>
         nodes.map(n => n.dataset.menuLabel ?? n.textContent.trim()));
-      assert.deepEqual(narrowLabels.slice(0, 2), ['Ask for update', 'Close'],
-        `320: ⋯ starts with Ask for update, then Close (${narrowLabels})`);
+      assert.equal(narrowLabels[0], 'Reply');
       assert.equal(narrowLabels.filter(l => l === 'Ask for update').length, 1);
-      assert.equal(narrowLabels.filter(l => l === 'Close').length, 1);
+      assert.equal(narrowLabels.filter(l => l === 'Close').length, 0);
       await page.screenshot({ path: join(out, '320-folded-more-menu.png') });
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });

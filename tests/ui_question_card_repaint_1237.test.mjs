@@ -23,13 +23,24 @@ const terminal = state => ({ state, by: 'asker', at_ms: 1795579200000,
 
 function fixture(t, state = 'superseded') {
   const doc = miniDocument(), priorDocument = globalThis.document, priorNow = clock.now;
+  const create = doc.createElement;
+  doc.createElement = tag => {
+    const node = create(tag);
+    node.ownerDocument = doc;
+    Object.defineProperties(node, {
+      parentElement: { get() { return this.parent; } },
+      nextElementSibling: { get() { return this.parent?.children[this.parent.children.indexOf(this) + 1]; } },
+      previousElementSibling: { get() { return this.parent?.children[this.parent.children.indexOf(this) - 1]; } },
+    });
+    node.after = sibling => node.parent.insertBefore(sibling, node.nextElementSibling);
+    return node;
+  };
   globalThis.document = doc; clock.now = () => 1795579200000;
   configureQuestionStates(new QuestionStates());
   t.after(() => { globalThis.document = priorDocument; clock.now = priorNow; configureQuestionStates(null); });
   const card = doc.createElement('article'), author = doc.createElement('span'), reactions = doc.createElement('span');
   author.className = 'message-author'; reactions.className = 'message-reactions'; reactions.textContent = 'Thumbs: person';
   card.append(author, reactions);
-  Object.defineProperty(author, 'parentElement', { get: () => author.parent });
   const item = { id: 'ask', topic_id: 'topic', author_id: 'asker', sent_ms: 1795575600000, revision: 2,
     edited_ms: 1795575700000, attachments: [{ content_type: 'image/png' }], yours: { note: true, reply: true },
     question: terminal(state) };

@@ -16,6 +16,7 @@ import { WikiQuestionRow } from './wiki-question-row.mjs';
 import { placeWikiInlineOffers, refreshWikiInlineOffers } from './wiki-inline-offers.mjs';
 import { wikiReceipt } from './wiki-receipt.mjs';
 import { WikiSearch } from './wiki-search.mjs';
+import { linkNode } from './links.mjs';
 import { followPlainLink, routeHref, topicWikiTarget } from './topic-navigation.mjs';
 import { paintWikiLinkNotice, readWikiLink } from './wiki-links.mjs';
 import {
@@ -612,6 +613,7 @@ export class WikiPageFrame {
     this.offerOpening = null;
     this.tellButton = null;
     this.tellHint = null;
+    this.tellAction = null;
     this.projectStatus = null;
     this.projectStatusRow = null;
     this.pageAbort?.abort();
@@ -1040,10 +1042,9 @@ export class WikiPageFrame {
     this.tellButton = this.button('', () => this.tellArchivist(page, { opener: this.tellButton }), 'knowledge-outline wiki-tell');
     this.tellHint = this.node('small', 'wiki-keeper-hint', 'No one keeps this wiki yet');
     this.tellHint.id = 'wiki-keeper-hint';
+    this.tellAction = this.node('div', 'wiki-tell-action');
     this.paintTell();
-    const telling = this.node('div', 'wiki-tell-action');
-    telling.append(this.tellButton, this.tellHint);
-    actions.append(telling);
+    actions.append(this.tellAction);
     this.readMode = this.button('Read', () => this.setFields(false));
     this.fieldsMode = this.button('Fields', () => this.setFields(true));
     const modes = this.node('div', 'wiki-reading-modes');
@@ -1138,10 +1139,20 @@ export class WikiPageFrame {
     const keeper = this.wiki.keeper;
     const button = this.tellButton;
     const shared = this.page.topic_id !== this.wiki.topic_id;
+    const away = this.writing?.topicId && this.writing.topicId !== this.wiki.topic_id;
+    if (away && !shared && keeper && this.writing.tell && keeper.id !== this.writing.bootstrap.actor) {
+      const words = `Tell ${keeper.name} in this wiki's topic ›`;
+      const route = topicWikiTarget(this.wiki.topic_id, this.wiki.id, this.page.id);
+      const link = this.tellAction.firstElementChild;
+      if (link?.textContent !== words || link.getAttribute('href') !== routeHref(route)) {
+        this.tellAction.replaceChildren(linkNode(this.doc, words, { route, written: true }));
+      }
+      return;
+    }
+    if (this.tellAction.firstElementChild !== button) this.tellAction.replaceChildren(button, this.tellHint);
     const label = '✦ Tell ' + (keeper?.name ?? 'keeper') + ' about ' + this.page.name + '…';
     // Rewriting the words under a held press loses it in Safari.
     if (button.textContent !== label) button.textContent = label;
-    const away = this.writing?.topicId && this.writing.topicId !== this.wiki.topic_id;
     const hint = shared ? sharedPageTellHint : !keeper ? 'No one keeps this wiki yet' :
       away ? 'Tell the keeper from this wiki’s topic.' : '';
     button.disabled = !available;
@@ -1179,7 +1190,7 @@ export class WikiPageFrame {
           host.hidden = true;
           this.pageOffer?.dispose();
           this.pageOffer = null;
-          this.tellButton?.focus({ preventScroll: true });
+          this.tellAction?.firstElementChild?.focus({ preventScroll: true });
         },
       });
       this.pageOffer = offer;

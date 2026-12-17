@@ -469,6 +469,7 @@ export class StackFeed {
       star: stack => this.starDossier(stack), nextStar: (stack, ids) => this.nextStar(stack, ids),
       split: item => this.split(item), unplace: stack => this.unplace(stack), unfold: id => this.unfoldId(id), fold: id => this.foldId(id),
       level: (stack, level) => this.setDossierLevel(stack, level),
+      centerFold: (stack, level) => this.foldCenterDossier(stack, level),
       folded: (stack, was) => {
         // Explicitly collapsing this dossier handles its loaded arrivals.
         // Expanding or restoring its view must not clear unrelated marks.
@@ -1585,11 +1586,27 @@ export class StackFeed {
         this.split(source, { anchorId: item.id });
       } });
   }
+  foldCenterDossier(stack, level, focus = false) {
+    const state = this.state;
+    if (state.only || levelOf(state, stack.id) === level ||
+        !stack.replies.length && !this.earlierReplies?.(stack.dossier)) return false;
+    this.hold(() => {
+      setLevel(state, stack, level);
+      this.arrange();
+      if (focus) state.sections.get(stack.id)?.querySelector(':scope > .stack-toggle')?.focus({ preventScroll: true });
+    }, null, { centerFold: stack.dossier });
+    this.say(level === 'open' ? 'Dossier open' : 'Dossier folded');
+    return true;
+  }
+
   // Step its stack's fold. False at either end leaves the key to the panes.
   fold(entry, way) {
     const found = stackOf(this.list, entry);
-    if (!found?.section || !found.stack.replies.length) return false;
+    if (!found?.section) return false;
     const { stack } = found, state = this.state;
+    if (this.singleDossierRoot && stack.dossier === this.singleDossierRoot)
+      return this.foldCenterDossier(stack, way === 'fold' ? 'folded' : 'open', true);
+    if (!stack.replies.length) return false;
     const now = { level: levelOf(state, stack.id) };
     const hasRecord = hasDossierRecord(state, stack);
     const next = foldStep(hasRecord && now.level === 'head' ? { level: 'folded' } : now, way);
@@ -1615,7 +1632,7 @@ export class StackFeed {
 
   closedRecordFor(id) {
     const stack = id && this.stackFor(id);
-    return stack && levelOf(this.state, stack.id) !== 'open' &&
+    return stack && stack.dossier !== this.singleDossierRoot && levelOf(this.state, stack.id) !== 'open' &&
       !this.state.recordOpen.has(stack.id) && hasDossierRecord(this.state, stack) ? stack : null;
   }
   keepClosedReplySource(id) {
@@ -1989,10 +2006,11 @@ export class StackFeed {
         if (page.items?.length !== 1 || item?.id !== id || item.topic_id !== topic_id || item.withheld ||
             item.stack_position?.root_id !== id) throw Error('The dossier changed. Open its menu again.');
       }
-      this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages), dossierTitle });
+      const center = stack.archivedProjection ? null : this.singleDossierWorkflow?.dismissal(id);
+      this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages), dossierTitle, center });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false, settle } = {}) {
+  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false, center, settle } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
@@ -2001,9 +2019,10 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || dossierPreview(item) || 'Dossier');
     const undo = undoable ? this.remember((_at, report) => {
       dismiss?.();
-      this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: report && (result => {
-        report(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, title);
-      }) });
+      this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: result => {
+        if (!result.trashed) center?.restored();
+        report?.(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, title);
+      } });
       return false; // Trash announces the reversal on confirmation.
     }, { kind: undoKind, ready: () => Boolean(saved) }) : null;
     this.act('stack.trash', item, { trashed, ...(through !== undefined && { through }) }, [], {
@@ -2012,8 +2031,17 @@ export class StackFeed {
         if (result.changed && Number.isSafeInteger(result.trash_revision) && !this.gone)
           saved = { ...item, acts: { trashed: result.trashed, trash_revision: result.trash_revision } };
         else undo.discard();
+        // Settling the act can remove the section and clear the selection
+        // before committed runs. Start from this same durable receipt.
+        if (result.trashed && !this.gone) center?.commit(result).catch(this.status);
       } : null,
-      refused: () => { undo?.discard(); settle?.(false); },
+      refused: () => {
+        undo?.discard();
+        settle?.(false);
+        // A fresh read may have removed the section during the write.
+        // Projected refusals do not force a reread to revisit that fallback.
+        if (center && !this.gone) this.singleDossierWorkflow?.view.notify();
+      },
       committed: result => {
         settle?.(result.trashed);
         if (this.gone) return;
@@ -2141,8 +2169,10 @@ export class StackFeed {
   }
   prepareDoneChoice(askId, group, current) {
     const stack = this.stackFor(askId), before = stack && positionOf(stack);
-    if (!before || before.below || before.trashed) return null;
+    if (!before || before.trashed) return null;
     const root = before.root_id;
+    const center = this.singleDossierWorkflow?.dismissal(root);
+    if (before.below && !center) return null;
     const focus = this.doc.activeElement;
     const handOff = group?.contains(focus) && this.list.contains(group) ? this.focusAfterDossier(root) : null;
     const departure = this.archiveShelf()?.departing(this.state.sections?.get(stack.id));
@@ -2172,42 +2202,45 @@ export class StackFeed {
         }
         shelf?.putAway(stack.id);
         closeUp(this.list, () => this.arrange());
-        if ([focus, this.doc.body].includes(this.doc.activeElement)) handOff?.();
+        if (!center && [focus, this.doc.body].includes(this.doc.activeElement)) handOff?.();
         shelf?.fly(departure, stack.id);
       });
       finishReading?.();
+      center?.commit(archived).catch(this.status);
 
       const undo = this.remember(() => {
         dismiss?.();
         const at = this.doc.activeElement;
-        void this.undoDoneChoice(stack, before, done, archived.aside_revision, at, current);
+        void this.undoDoneChoice(stack, before, done, archived.aside_revision, at, current, center);
         return false;
       });
       const dismiss = this.showDossierUndo(`Marked done “${title}”`, undo, title, root, false, result.wiki_offer);
     };
   }
 
-  async undoDoneChoice(stack, before, done, revision, focus, current) {
+  async undoDoneChoice(stack, before, done, revision, focus, current, center) {
     const found = this.rootOf(stack);
     if (!found || this.gone) return;
     const { item, position } = found, root = before.root_id;
     if (position.aside_revision >= revision && !matchesDone(position, done)) return;
-    const args = { through: null, key: before.order_key };
+    const args = { through: before.below ? before.through : null, key: before.order_key,
+      ...(before.below && before.aside_keep && { keep: true }) };
     const restore = asideRevision => this.confirmedAct('stack.aside',
       { ...item, acts: { ...item.acts, aside_revision: asideRevision } }, args, undefined, true);
     try {
       const result = await restoreDone({ write: restore,
         read: () => readDonePosition(this.readNamed, this.instanceId, stack.head.topic_id, root),
         revision: Math.max(revision, position.aside_revision), root, done, current: () => !this.gone && current() });
-      if (this.gone || !current() || result?.through !== null) return;
+      if (this.gone || !current() || result?.through !== args.through) return;
       const placements = this.railPlacements ??= new Map();
       if ((placements.get(root)?.aside_revision ?? 0) <= result.aside_revision) {
-        placements.set(root, { ...args, aside_revision: result.aside_revision });
+        placements.set(root, { ...args, aside_keep: args.keep, aside_revision: result.aside_revision });
       }
       const from = this.shelf?.replicaRect(stack.id);
       this.shelf?.broughtBack(stack.id);
       closeUp(this.list, () => this.arrange());
-      if ([focus, this.doc.body].includes(this.doc.activeElement)) this.focusOn(stack.id);
+      if (center) center.restored();
+      else if ([focus, this.doc.body].includes(this.doc.activeElement)) this.focusOn(stack.id);
       const section = this.state.sections?.get(stack.id);
       if (from && section) this.shelf.back(from, section);
       this.say('Put back');
@@ -2233,12 +2266,19 @@ export class StackFeed {
     return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
-  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false } = {}) {
+  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false, restoreCenter } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
-    const view = this.singleDossierWorkflow?.view;
-    const archivingCenter = below && !position.below && !keep && !done && view?.enabled && view.root === root;
+    // A swipe already owns its advance. Direct actions use the same queue
+    // once their own receipt arrives, without issuing another write.
+    const center = below && (done || !position.below) && !keep && undoable && !restoreCenter
+      ? this.singleDossierWorkflow?.dismissal(root) : null;
+    if (center) {
+      focus = false;
+      noticeWhenKept = true;
+    }
+    const reopen = restoreCenter ?? center?.restored;
     const kept = below && (keep || this.keepArchivedStarred && this.state.starred.has(root));
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
@@ -2281,11 +2321,11 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
-      if (archivingCenter && view.enabled) {
+      if (!done && reopen) {
         return this.setAside(stack, position.through !== null, {
           undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
           keep: position.aside_keep === true, focus: false, at, undoRevision: asideRevision,
-          committed: this.reopenArchivedDossier(root, position.through),
+          committed: result => { if (result.through === position.through) reopen(); },
         });
       }
       if (!done && !report && !landInRail) return this.setAside(stack, position.through !== null, {
@@ -2314,6 +2354,10 @@ export class StackFeed {
         current: () => !this.gone }) : write(asideRevision);
       restored.then(result => {
         if (done && position.below && !this.gone) this.shelf?.refresh();
+        if (done && reopen) {
+          if (!this.gone && result?.through === position.through) reopen();
+          return;
+        }
         if (!undoFocus || this.gone || !result) return;
         if (result.through !== null && !(done && (!position.below || returnFocus))) return;
         const at = this.doc.activeElement;
@@ -2367,6 +2411,7 @@ export class StackFeed {
           }
         }
         if (done && position.below && !this.gone) this.shelf?.refresh();
+        if (result.through !== null) center?.commit(result).catch(this.status);
         committed?.(result);
       };
     }
@@ -2499,9 +2544,8 @@ export class StackFeed {
     }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
-  installOneDossierWorkflow(workflow, reopenArchivedDossier) {
+  installOneDossierWorkflow(workflow) {
     this.singleDossierWorkflow = workflow;
-    this.reopenArchivedDossier = reopenArchivedDossier;
     const { doc } = this;
     this.dossierKeysFromPage = event => {
       const at = doc.activeElement;
@@ -2648,11 +2692,11 @@ export class StackFeed {
     };
   }
 
-  archiveSingleDossier(root) {
+  archiveSingleDossier(root, restoreCenter) {
     const stack = this.stackFor(root);
     if (!stack) return Promise.resolve(false);
     return new Promise((resolve, reject) => {
-      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, committed: () => resolve(true), refused: reject }))
+      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, restoreCenter, committed: resolve, refused: reject }))
         resolve(false);
     });
   }
@@ -2826,11 +2870,14 @@ export class StackFeed {
   // same and each item's glyph (glyphs.mjs, items 602 and 601); on a phone,
   // the stack's moves and joins sit behind "Move or join…".
   // first: what the message offers; last: its stack's moves and joins.
-  menuItems(item, { phone = false, single = false, more = () => {}, reader = false, readerView = null, at = null, sourceAnchor = null, rename = act => act() } = {}) {
-    const entry = this.entryFor(item.id), found = entry && stackOf(this.list, entry);
+  menuItems(item, { phone = false, single = false, messageOnly = false, more = () => {}, reader = false, readerView = null, at = null, sourceAnchor = null, rename = act => act() } = {}) {
+    // A card can be torn out or shown under a supplemental opening. Its own
+    // star and join are still authoritative even without a rendered stack.
+    const entry = !messageOnly && this.entryFor(item.id), found = entry && stackOf(this.list, entry);
     const stack = found?.stack, level = stack && levelOf(this.state, stack.id), position = stack && positionOf(stack);
+    const centerDossier = Boolean(this.singleDossierRoot && stack?.dossier === this.singleDossierRoot);
     const line = () => at ?? lineOf(this.entryFor(item.id) && cardIn(this.entryFor(item.id)));
-    const dossierStarred = found?.head && positionOf(stack)?.starred?.length > 0;
+    const dossierStarred = found?.head && position?.starred?.length > 0;
     const acts = this.actsOf(item.id, item);
     const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id));
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
@@ -2838,12 +2885,19 @@ export class StackFeed {
       keepDossier: !reader && this.keepArchivedStarred && this.canKeepDossier(stack),
       dockShortcuts: this.dockShortcuts, dockMoves: sourceAnchor?.matches?.('button[data-open-dossier]'),
       keepOnArchive: reader && this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
-      head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
+      head: found?.head, centerDossier,
+      hasReplies: Boolean(stack?.replies.length || centerDossier && this.earlierReplies?.(stack.dossier)),
+      position, below: position?.below,
       asideDone: position?.aside_done, trashed: position?.trashed,
       hasRecord: Boolean(stack && hasDossierRecord(this.state, stack)),
-      found: Boolean(found), reader, phone, single, open: level === 'open', joined: stack?.joins.has(item.id), placed: stack?.placed != null,
-      splitSources: Boolean(found && this.readNamed),
-      undo: this.undos.length > 0, foldable: stack && foldStep({ level }, 'fold'), openable: stack && foldStep({ level }, 'open'),
+      found: Boolean(found), reader, phone, single, messageOnly, open: level === 'open', placed: stack?.placed != null,
+      joined: messageOnly ? !item.withheld && !item.removal && acts.joined?.into : stack?.joins.has(item.id),
+      // The position also sees older sources. The loaded map reflects a local
+      // join immediately, before its refreshed position arrives.
+      splitSources: Boolean(this.readNamed && (position?.joined_source_id || stack?.joins.size &&
+        stack.replies.some(row => stack.joins.has(row.id) && !row.withheld && !row.removal))),
+      undo: this.undos.length > 0, foldable: centerDossier ? level === 'open' : stack && foldStep({ level }, 'fold'),
+      openable: centerDossier ? level === 'folded' : stack && foldStep({ level }, 'open'),
       cover: found?.head && firstCoverMenuItem(this.list.ownerDocument, stack) }, (key, value) => {
       if (key === 'star') return dossierStarred ? this.unstarDossier(item, stack) : this.star(item);
       if (key === 'rename') return rename(() => this.startRename(stack));
@@ -2855,7 +2909,11 @@ export class StackFeed {
         ? toggleDossierArchive(this.state, stack) : this.setAside(stack, value, { at: line(), focus: !reader });
       if (key === 'trash') return this.trashStack(stack);
       if (key === 'fold') return this.setFold(item, value, { focus: !reader, readerView });
-      if (key === 'level') { setLevel(this.state, stack, value, { save: true }); this.arrange(); this.focusOn(stack.id); return; }
+      if (key === 'level') {
+        if (this.singleDossierRoot && stack.dossier === this.singleDossierRoot)
+          return this.foldCenterDossier(stack, value === 'open' ? 'open' : 'folded', true);
+        setLevel(this.state, stack, value, { save: true }); this.arrange(); this.focusOn(stack.id); return;
+      }
       if (key === 'split') return this.split(item);
       if (key === 'split-sources') return this.splitSources(item, more);
       if (key === 'move-up' || key === 'move-down') return this.move(entry, value);

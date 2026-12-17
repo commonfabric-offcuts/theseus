@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .contract import LIMITS, Refusal, _bounded_page, _identifier, _json, _page_size
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .data_subjects import contents_unread, sections_unread, wiki_unread
 from .knowledge_pages import PAGE_COLUMNS
 from .knowledge import RECALL_READABLE, _knowledge_text
@@ -23,6 +23,13 @@ CROSS JOIN workspaces w ON w.id=p.workspace_id
 CROSS JOIN knowledge_facts f INDEXED BY knowledge_page_facts
   ON f.about=p.id AND f.state='current' AND f.workspace_id=p.workspace_id
 WHERE """ + RECALL_READABLE + " GROUP BY wanted.value"
+OUTCOME_WIKIS = f"""
+FROM topics t INDEXED BY workspace_topics
+CROSS JOIN knowledge_wikis wiki INDEXED BY knowledge_wiki_topic
+  ON wiki.topic_id=t.id AND wiki.workspace_id=t.workspace_id AND wiki.state='current'
+CROSS JOIN workspaces w ON w.id=t.workspace_id
+WHERE t.workspace_id=:workspace AND {READABLE}
+"""
 PAGE_COLUMNS_WITH_POSITION = ','.join('p.' + name for name in PAGE_COLUMNS.split(',')) + ',c.position'
 # The reader needs access to both the containing Wiki and the page's origin.
 PAGE_LINK_WIKIS = """
@@ -172,7 +179,7 @@ class WikiFrameViews:
         ).fetchall()
         ids = [row['id'] for row in rows[:limit]]
         unread = wiki_unread(db, actor, topic_id, ids)
-        fact_counts = dict(db.execute(WIKI_FACT_COUNTS, {'wikis': _json(ids), 'actor': actor})) if ids else {}
+        project = self._wiki_cards(db, actor, ids)
         workspace = topic['workspace_id']
         researcher = self._research_agent(db, workspace) if rows or cursor else None
         keeper_groups = db.execute(
@@ -183,11 +190,6 @@ class WikiFrameViews:
         keeper_id = keeper_groups[0]['keeper'] if len(keeper_groups) == 1 else None
         shared_keeper = self._available_wiki_keeper(db, keeper_id, workspace)
 
-        def project(row):
-            keeper = self._wiki_message_keeper(db, row)
-            return {'id': row['id'], 'name': row['name'], 'purpose': row['mode'],
-                    'keeper': dict(keeper) if keeper else None, 'fact_count': fact_counts.get(row['id'], 0)}
-
         return _bounded_page({
             'instance_id': self.instance_id, 'topic_id': topic_id,
             'can_create': self._wiki_may_create(db, topic, actor),
@@ -195,6 +197,42 @@ class WikiFrameViews:
             'shared_keeper': dict(shared_keeper) if shared_keeper else None,
             **_discussion_marks(db, unread),
         }, rows, limit, project, 'id', pack=lambda page: _pack_discussion_marks(page, 'id'))
+
+    def _wiki_cards(self, db, actor, ids):
+        counts = dict(db.execute(WIKI_FACT_COUNTS, {'wikis': _json(ids), 'actor': actor})) if ids else {}
+
+        def project(row):
+            keeper = self._wiki_message_keeper(db, row)
+            return {'id': row['id'], 'name': row['name'], 'purpose': row['mode'],
+                    'keeper': dict(keeper) if keeper else None, 'fact_count': counts.get(row['id'], 0)}
+
+        return project
+
+    def _view_outcome_knowledge_wikis(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get('workspace_id'))
+        limit = _page_size(args)
+        topic_id, wiki_id = args.get('cursor', ('', ''))
+        scope = {'workspace': workspace['id'], 'actor': actor}
+        rows = db.execute(
+            "SELECT wiki.id,wiki.name,wiki.mode,wiki.keeper_id,wiki.workspace_id,t.id AS topic_id "
+            + OUTCOME_WIKIS + " AND t.id>=:topic AND (t.id,wiki.id)>(:topic,:wiki) "
+            "ORDER BY t.id,wiki.id LIMIT :limit",
+            dict(scope, topic=topic_id, wiki=wiki_id, limit=limit + 1),
+        ).fetchall()
+        answer = {'instance_id': self.instance_id, 'workspace_id': workspace['id']}
+        if 'cursor' not in args:
+            conversation = db.execute(
+                "SELECT t.creator_id,w.id AS workspace_id,w.owner_id,w.coordinator_id FROM topics t "
+                "JOIN workspaces w ON w.id=t.workspace_id WHERE t.workspace_id=? AND t.kind='conversation'",
+                (workspace['id'],),
+            ).fetchone()
+            answer.update(
+                wiki_count=db.execute("SELECT count(*) " + OUTCOME_WIKIS, scope).fetchone()[0],
+                can_create=bool(conversation and self._wiki_may_create(db, conversation, actor)),
+            )
+        project = self._wiki_cards(db, actor, [row['id'] for row in rows[:limit]])
+        return _bounded_page(answer, rows, limit, lambda row: dict(project(row), topic_id=row['topic_id']),
+                             lambda item: [item['topic_id'], item['id']])
 
     def _wiki_frame_page(self, db, actor, wiki_id, page_id):
         wiki = self._wiki(db, actor, wiki_id)

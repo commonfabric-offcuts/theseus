@@ -371,6 +371,9 @@ VIEWS = {
     **PEOPLE_VIEWS,
     "outside_agent": {"agent_id"},
     "knowledge": {"topic_id", "cursor", "limit"},
+    "outcome_knowledge_facts": {"workspace_id", "cursor", "limit"},
+    "outcome_knowledge_wikis": {"workspace_id", "cursor", "limit"},
+    "outcome_knowledge_pages": {"workspace_id", "cursor", "limit", "recent_id"},
     "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_research": {"wiki_id", "section", "cursor"},
     "knowledge_subject_messages": {"topic_id", "kind", "ref", "cursor", "limit"},
@@ -417,7 +420,7 @@ VIEWS = {
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "wiki_id", "all_wikis", "everywhere", "kinds", "limit", "more",
-               "include_set_aside", "post_destinations", "current_topic_id"},
+               "include_set_aside", "post_destinations", "current_topic_id", "outcome_knowledge"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
@@ -782,12 +785,12 @@ def _view_arguments(name, args):
                     or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid Wiki proposal cursor")
             _identifier(cursor[1], "cursor fact ID")
-        elif name == "wiki_dossier_wikis":
+        elif name in ("wiki_dossier_wikis", "outcome_knowledge_wikis"):
             if not isinstance(cursor, list) or len(cursor) != 2:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Wiki list cursor")
             _identifier(cursor[0], "cursor topic ID")
             _identifier(cursor[1], "cursor Wiki ID")
-        elif name == "knowledge":
+        elif name in ("knowledge", "outcome_knowledge_facts"):
             if not isinstance(cursor, str) or len(cursor) > 230:
                 raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
         elif name == "knowledge_subject_messages":

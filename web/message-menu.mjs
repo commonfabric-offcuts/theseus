@@ -53,20 +53,6 @@ const BAR_COMPACT_WIDTH = 360;
 const BAR_OPTIONAL_ACTIONS = ['update', 'keep'];
 const WINDOW_BAR_INSET = 12;
 
-export function barMoreMenuItems(choices, { fromBar = false, overflow = [], keepShown = false } = {}) {
-  const activeOverflow = fromBar ? overflow : [];
-  const overflowKeys = activeOverflow.map(name => name === 'update' ? 'Ask for update' : 'keep-dossier');
-  const hideKeep = fromBar && keepShown && !activeOverflow.includes('keep');
-  const leading = overflowKeys.flatMap(key => {
-    const choice = choices.find(each => each.key === key);
-    return choice ? [{ ...choice, toolbarOverflow: true }] : [];
-  });
-  return [...leading, ...choices.filter(choice =>
-    choice.key !== 'Ask for update' &&
-    (!hideKeep || choice.key !== 'keep-dossier') &&
-    !overflowKeys.includes(choice.key))];
-}
-
 // How the page's last press was made, kept for the whole page past its moves
 // (in-place-navigation.mjs): the light a move makes afresh knows that a
 // finger's tap began the move (item 613: a tap on a topic's count lands on
@@ -213,8 +199,7 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
-      if (event.target.closest?.('.message-changes-toggle, .designed-card-toggle') ||
-          event.target.closest?.('.message-edit-history-button')?.closest('.message-card[data-designed]')) return;
+      if (event.target.closest?.('.message-changes-toggle, .message-edit-history-button, .designed-card-toggle')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
       if (this.touch && !event.target.closest?.('.stack-head, .fold-line, .stack-earlier')) this.acted(entry.dataset.id);
@@ -773,6 +758,7 @@ export class MessageMenu {
     const action = ownThumb ? 'Remove thumbs up' : 'Thumbs up';
     button.setAttribute('aria-label', count ? `${action}, ${count} total` : action);
     paintThumbPending(button, pending);
+    button.removeAttribute('title');
   }
   cardToolState(card, item) {
     const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
@@ -1113,7 +1099,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', card = false, heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, onBack = null, markExpanded = true, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -1166,7 +1152,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     return button;
   };
   const dossier = label === 'This dossier';
-  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier,
+  const palette = dossier || label === 'This message' ? renderMessagePalette({ doc, root, items, makeButton, dossier, card,
     glyphFor: item => glyphs[items.indexOf(item)], showRename: Boolean(anchor.closest?.('.reply-stack[data-unframed=true]')) }) : null;
   const swatches = new Map();
   const buttons = palette?.buttons ?? items.map((item, index) => {
@@ -1204,7 +1190,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     .map(focusTarget).find(Boolean);
   const keys = event => {
     event.stopPropagation();
-    if (dossier && (archiveDossierKey(event) || fileDossierKey(event))) {
+    if ((dossier && archiveDossierKey(event)) || ((dossier || card) && fileDossierKey(event))) {
       const key = archiveDossierKey(event) ? ARCHIVE_KEYS : FILE_TO_WIKI_KEYS;
       const choice = buttons.find(button => button.dataset.menuKeys === key);
       if (choice) {

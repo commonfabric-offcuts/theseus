@@ -704,9 +704,12 @@ export class ThingsRail {
   focus() { return this.tree.focus(); }
   isOpen() { return this.doc.documentElement.hasAttribute('data-things-open'); }
   // Whether the rail is on screen: beside the page, or open as a sheet or panel.
-  shows() { return !this.host.hidden && !this.doc.body?.hasAttribute('data-topic-knowledge') && (this.wide?.matches || this.isOpen()); }
+  knowledgeReplacesRail() {
+    return this.handles?.topic?.kind !== 'conversation' && this.doc.body?.hasAttribute('data-topic-knowledge');
+  }
+  shows() { return !this.host.hidden && !this.knowledgeReplacesRail() && (this.wide?.matches || this.isOpen()); }
   open() {
-    if (this.host.hidden || this.doc.body?.hasAttribute('data-topic-knowledge')) return;
+    if (this.host.hidden || this.knowledgeReplacesRail()) return;
     this.doc.documentElement.setAttribute('data-things-open', '');
     this.backdrop.hidden = false;
     this.cover(!this.wide?.matches);
@@ -849,7 +852,8 @@ export class ThingsRail {
     // A new Notebook page starts from the pencil beside this section's heading
     // (docs/notebook-pages.md): always this topic's. It goes as the next run begins.
     const details = this.sections.get('notebook').details, make = handles.notebookCreate;
-    if (make) this.creators.set('topic', make(details, { kind: 'topic', id: handles.topic.id }));
+    if (make && handles.topic.kind !== 'conversation')
+      this.creators.set('topic', make(details, { kind: 'topic', id: handles.topic.id }));
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.stale = true;
     if (this.readingVisible()) this.reload();
@@ -997,7 +1001,8 @@ export class ThingsRail {
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;
     const tag = this.knowledgeResources ? null : handles.pickedTag?.();
-    if (this.host.getAttribute('data-topic-dock') !== null && !tag && !this.knowledgeResources) {
+    const conversation = handles.topic?.kind === 'conversation';
+    if (!conversation && this.host.getAttribute('data-topic-dock') !== null && !tag && !this.knowledgeResources) {
       for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
       this.lastFound = null;
       this.holder.removeAttribute('aria-busy');
@@ -1008,7 +1013,7 @@ export class ThingsRail {
     const pipeline = settle(tag || this.knowledgeResources ? Promise.resolve(null) : this.readPipeline(view, workspace));
     const tools = tag || !readable(topicId) ? settle(Promise.resolve(null))
       : settle(view('topic_tools', { topic_id: topicId }).then(answer => answer.linked.map(tool => ({ ...tool, home: tool.home_workspace_id }))));
-    const notebook = !readable(topicId) ? settle(Promise.resolve(null)) :
+    const notebook = conversation || !readable(topicId) ? settle(Promise.resolve(null)) :
       settle(this.readNotebook(view, { kind: 'topic', id: topicId },
         this.knowledgeResources ? Infinity : this.notebookWant, openingNotebook, tag));
     const links = this.links ? settle(readable(topicId) ? this.links.read(handles, view, tag) : Promise.resolve(null)) : settle(Promise.resolve(undefined));

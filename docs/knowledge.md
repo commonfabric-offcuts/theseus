@@ -786,6 +786,33 @@ still require a query.
 
 In this scope, `kinds` can select `knowledge_page`, `knowledge`, or both.
 Set-aside search remains scoped to a single Wiki.
+
+### Outcome Knowledge
+
+The outcome's Knowledge tab reads across its topics. Each read requires
+current outcome access and excludes outside agents. Use the cursor returned
+by the same view and outcome.
+
+| View | Required scope | Page contents |
+| --- | --- | --- |
+| `outcome_knowledge_wikis` | `workspace_id` | Current Wiki cards ordered by topic and Wiki ID. Each includes its topic, keeper and readable fact count. The first page also gives `wiki_count` and `can_create`. A new Wiki belongs to the outcome's Conversation. |
+| `outcome_knowledge_facts` | `workspace_id` | Readable current and disputed facts in newest-first order, including across page boundaries. The first page gives `current_count` and `unplaced_count` for current facts. |
+| `outcome_knowledge_pages` | `workspace_id` | The outcome's current Notebook entries in Notebook order. Each entry gives its title, revision, last author and edit time when available. The first page gives `total`. Each page gives `reader_may_write`. |
+
+Use `search` with `workspace_id` and `outcome_knowledge: true` to search
+readable Wiki pages, Notebook pages and current facts. A Wiki page match
+includes `wiki_id`, `wiki_name` and `wiki_topic_id` for the Wiki that opens
+it. The existing outcome tag read supplies the Tags section.
+
+When a Wiki belongs to another topic, the Conversation cannot compose a
+Tell about that Wiki. On a page from the Wiki's own topic, the keeper link
+opens the same page in that topic. Tell there addresses the keeper with
+the page as its subject.
+
+Pass `recent_id` on the first Notebook page to include the exact entry
+in `recent` when a newly created page falls beyond the preview. Here
+`recent` is null when that entry is unavailable in the outcome.
+
 ## Wiki page frame
 
 `knowledge_wikis` lists the current wikis in a readable topic, with

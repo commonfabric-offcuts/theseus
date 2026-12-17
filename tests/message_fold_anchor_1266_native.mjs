@@ -170,9 +170,20 @@ try {
               assert.ok(Math.abs(reading.top - before.top) <= 1 && reading.focused, JSON.stringify(evidence));
             }
             if (atStart && mode === 'feed') {
+              checkpoint = 'top room release';
+              // A paint may consume the scroll before the scroll event runs.
+              // Measure the row against each wheel distance across both paths.
               await page.mouse.move(width / 2, 300);
-              await page.mouse.wheel(0, 160);
+              await page.mouse.wheel(0, 5);
+              await page.waitForFunction(initial => document.querySelector('#messages').style.paddingTop !== initial, after.roomAbove);
+              evidence.partial = await read(last);
+              assert.ok(Math.abs(evidence.partial.top - (after.top - 5)) <= 1, JSON.stringify(evidence));
+              assert.ok(parseFloat(evidence.partial.roomAbove) > 0, JSON.stringify(evidence));
+              evidence.wheel = Math.max(160, Math.ceil(parseFloat(after.roomAbove)) + 30);
+              await page.mouse.wheel(0, evidence.wheel);
               await page.waitForFunction(() => !document.querySelector('#messages').style.paddingTop);
+              evidence.released = await read(last);
+              assert.ok(Math.abs(evidence.released.top - (evidence.partial.top - evidence.wheel)) <= 1, JSON.stringify(evidence));
             }
           } catch (error) {
             throw new Error(`${checkpoint}: ${error.message}`, { cause: error });

@@ -150,7 +150,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, barMoreMenuItems, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -219,7 +219,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -2500,10 +2500,10 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   const landing = saved.dossierLanding;
   const section = landing && landing === savedDossierHold && landing.serial === landingSerial && dossierSection(landing.root);
   const afterAct = acted && actedListCard(acted.mark);
-  const foldRoom = afterAct && roomy?.folding === afterAct.mark;
-  // Keep a saved dossier's room and the current fold's room through automatic
-  // paints. Animated content can temporarily extend the scroll range.
-  if (!section && !foldRoom && roomy) { roomy(); roomy = null; }
+  // A wheel gesture ends the fold's anchor before the first scroll event.
+  // Keep unconsumed top room through passive paints on either side of it.
+  const keepRoom = afterAct ? roomy?.folding === afterAct.mark : roomy?.keepTop;
+  if (!section && !keepRoom && roomy) { roomy(); roomy = null; }
   const landed = control && last ? loadedAfter(list, present, last) : null;
   if (landed && !section) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
   if (acted && !afterAct && listActAnchor === acted.mark) listActAnchor = null;
@@ -2515,10 +2515,9 @@ function restoreListAnchor(saved, { painted = false } = {}) {
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
     const top = section ? landing.offset : interaction?.top ?? (line ? line.top : tops.get(anchor));
     const atNaturalLimit = afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
-    const previousRoom = roomy;
     const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction),
-      Boolean(section || interaction || foldRoom), { naturalLimit: atNaturalLimit });
-    if (roomy && roomy !== previousRoom && afterAct?.mark.folding) roomy.folding = afterAct.mark;
+      Boolean(section || interaction || keepRoom),
+      { naturalLimit: atNaturalLimit, folding: afterAct?.mark.folding ? afterAct.mark : null });
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
       // A whole-pixel scroll port can truncate fractional deltas. Round to
@@ -2607,11 +2606,20 @@ function clearScrolledRoom() {
     roomy.scrollY = window.scrollY;
     return;
   }
-  roomy(); roomy = null;
+  // Give back top room and the matching scroll offset together. Restoring
+  // the styles may already have clamped the page to its new end.
+  const y = window.scrollY, scroll = { y };
+  roomy = roomy(scroll) ?? null;
+  if (scroll.y !== y) {
+    const target = Number.isInteger(y) ? Math.round(scroll.y) : scroll.y;
+    const delta = target - window.scrollY;
+    if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+  }
+  if (roomy) roomy.scrollY = window.scrollY;
   anchorHold = listEndHold = null;
   anchorWatch?.interaction.rebase();
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -2645,7 +2653,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     }
 
     // Nested stack arrangements belong to the same repaint and the same hold.
-    if (anchorDepth || anchorActing && !act && !preserveReading) return paint();
+    if (anchorDepth || anchorActing && !act && !centerFold && !preserveReading) return paint();
     if (holdHeader) {
       anchorHold = listEndHold = null;
       anchorDepth++;
@@ -2681,7 +2689,15 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       saved.baseline = true;
       saved.retryEnd = true;
     }
-    const landing = act || interaction ? null : savedDossierHold;
+    // A folded center can be shorter than the viewport's current scroll
+    // range. Use the dossier landing hold so later paints keep that room.
+    if (centerFold) {
+      const section = dossierSection(centerFold);
+      if (section?.hasAttribute('data-center-dossier'))
+        savedDossierHold = { root: centerFold, offset: section.getBoundingClientRect().top, y: window.scrollY,
+          serial: landingSerial };
+    }
+    const landing = centerFold || !act && !interaction ? savedDossierHold : null;
     if (landing) {
       if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root))
         saved.dossierLanding = landing;
@@ -3652,7 +3668,7 @@ function watchListAnchor() {
 // list's end for a hold below it. The
 // next hold gives that room back, and keeps only what it needs.
 function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false,
-  { naturalLimit = false } = {}) {
+  { naturalLimit = false, folding = null } = {}) {
   const moved = position() - top;
   if (naturalLimit) return moved;
   let previous = retainRoom ? roomy : null;
@@ -3673,14 +3689,37 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       set(probe);
       set(probe + wantedEnd - (document.documentElement.scrollHeight - innerHeight));
     }
-    const installed = room.style.getPropertyValue(side), installedPriority = room.style.getPropertyPriority(side);
-    const release = () => {
+    // The added space includes any uncollapsed margin, but excludes padding
+    // already owned by an earlier hold. Measure while the card is still here.
+    let added = side === 'padding-top' ? position() - top - moved : 0;
+    let installed = room.style.getPropertyValue(side);
+    const installedPriority = room.style.getPropertyPriority(side);
+    const release = scroll => {
       if (roomy !== release || room.style.getPropertyValue(side) !== installed ||
           room.style.getPropertyPriority(side) !== installedPriority) return;
+      if (scroll && added > 0) {
+        if (scroll.y < added - .5) {
+          // Only shed what the reader has scrolled past. Keep the margin
+          // uncollapsed until there is room to give it back as well.
+          const padding = parseFloat(installed);
+          const consumed = Math.min(scroll.y, padding - 1);
+          if (consumed > 0) {
+            set(padding - consumed);
+            installed = room.style.getPropertyValue(side);
+            added -= consumed;
+            scroll.y -= consumed;
+          }
+          release.keepTop = true;
+          return release;
+        }
+        scroll.y = Math.max(0, scroll.y - added);
+      }
       if (before) room.style.setProperty(side, before, priority);
       else room.style.removeProperty(side);
-      if (retained) { roomy = retained; retained(); }
+      if (retained) { roomy = retained; return retained(scroll); }
     };
+    release.folding = folding;
+    release.keepTop = retained?.keepTop || Boolean(folding && added > 0);
     release.scrollY = window.scrollY;
     release.field = typingField(hold) ? hold : null;
     roomy = previous = release;
@@ -3705,7 +3744,8 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
   const home = $('new-message-sheet'), resting = home.parentElement === list && !home.open && home.contains(hold);
   if (!(short > 0) || !resting && !list.contains(hold) && !(list.compareDocumentPosition(hold) & Node.DOCUMENT_POSITION_FOLLOWING)) return moved;
   const [room, side] = resting ? [home, '--hold-room'] : [list, list.contains(hold) ? 'padding-top' : 'padding-bottom'];
-  keep(room, side, short);
+  const existing = previous && side === 'padding-top' ? parseFloat(getComputedStyle(list).getPropertyValue(side)) || 0 : 0;
+  keep(room, side, existing + short);
   return position() - top;
 }
 function inView(node) { const box = node.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }
@@ -4974,8 +5014,12 @@ function registerOneDossierWorkflow(view) {
       const gesture = dossierIntent, serial = landingSerial;
       return () => target() && dossierIntent === gesture && landingSerial === serial;
     },
-    archive: root => target() && feed.archiveSingleDossier(root),
+    sameSelection: () => {
+      const serial = landingSerial;
+      return () => target() && landingSerial === serial;
+    },
     trashedRoots: () => feed.state.trashedRoots,
+    archive: (root, departure, restored) => target() && feed.archiveSingleDossier(root, restored),
     undo: (restore, ready) => feed.remember(() => {
       if (target() && view.enabled) void Promise.resolve(restore()).catch(status);
     }, { kind: 'put-dossier-away', ready }),
@@ -5018,7 +5062,10 @@ function registerOneDossierWorkflow(view) {
       if (view.enabled && feed.list.hidden) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
-      if (choices && view.enabled && view.root && !root && !feed.noticePage && !workflow.pending) {
+      // A live read may learn Trash before its command response. Let the
+      // pending dismissal choose the next dossier once the receipt arrives.
+      if (choices && view.enabled && view.root && !root && !feed.noticePage && !workflow.pendingDeparture &&
+          !feed.trashPending(view.root, 'stack.trash', 'trashed')) {
         view.clear();
         return;
       }
@@ -5043,14 +5090,7 @@ function registerOneDossierWorkflow(view) {
     },
     failed: status,
   });
-  feed.installOneDossierWorkflow(workflow, (root, through) => {
-    const center = view.root, atUndo = landingSerial, gesture = readingGesture;
-    const still = () => target() && view.enabled && view.root === center && readingGesture === gesture;
-    return result => {
-      if (result.through === through && still() && landingSerial === atUndo)
-        void Promise.resolve(view.open(root, { still })).catch(status);
-    };
-  });
+  feed.installOneDossierWorkflow(workflow);
   workflow.start();
 }
 
@@ -5172,11 +5212,28 @@ function feedOf() {
 function exchangeDestination(summary) {
   return { ...topicTarget(summary.continues_topic ?? topic.id, summary.continues_in), land: 'dossier' };
 }
-function openTopicDossierMenu(item, anchor, first = [], at = null) {
+function dossierDestinations(target, closeFloating) {
+  const open = popup => {
+    if (!closeFloating) return window.open(target.href, '_blank', popup ? 'popup,noopener,noreferrer' : 'noopener,noreferrer');
+    // With noopener, even a successful open returns null. Keep the floating
+    // dossier on a blocked open and sever the opener before navigating.
+    const other = window.open('about:blank', '_blank', popup ? 'popup' : '');
+    if (!other) return status('Allow pop-ups to open this dossier.');
+    other.opener = null;
+    other.location.replace(target.href);
+    closeFloating();
+  };
+  return [
+    { key: 'open-tab', label: 'Tab', glyph: 'openpage', act: () => open(false) },
+    { key: 'open-window', label: 'Window', glyph: 'openpage', act: () => open(true) },
+  ];
+}
+function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating = null) {
   const stack = stackFeed?.stackFor(item.id);
   if (!stack || stack.dossier !== item.id) return;
   const putAway = singleDossier?.enabled && singleDossier.root === stack.dossier;
-  const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover') ??
+  const cover = anchor.closest('.message-window')?.querySelector('[data-cover-window-source]') ??
+    anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover') ??
     messageWindows?.findCover(item.id);
   const items = sharedMessageMenuItems(item, { anchor, dossier: true });
   const coverRecord = !topicUnavailable && !outcomeReached && !topic?.archived &&
@@ -5218,15 +5275,12 @@ function openTopicDossierMenu(item, anchor, first = [], at = null) {
     if (latest) choices.push({ ...latest, key: 'reply' });
   }
   if (!item.withheld && !item.removal && !item.withdrawal) {
-    if (messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools')) {
+    if (!closeFloating && messageWindows?.desktop.matches && !document.documentElement.hasAttribute('data-touch-card-tools')) {
       const canFloat = cover || messageWindows.hasDossierWindow(item.id) || messageWindows.canOpenLoadedDossier(item.id);
       choices.push({ key: 'floating-window', label: 'Floating window', glyph: 'openpage', disabled: !canFloat,
         act: () => messageWindows.openDossierFromDock(item.id, undefined, anchor) });
     }
-    choices.push(
-      { key: 'open-tab', label: 'Tab', glyph: 'openpage', act: () => window.open(target.href, '_blank', 'noopener,noreferrer') },
-      { key: 'open-window', label: 'Window', glyph: 'openpage', act: () => window.open(target.href, '_blank', 'popup,noopener,noreferrer') },
-    );
+    choices.push(...dossierDestinations(target, closeFloating));
   }
   return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), label: 'This dossier', sheet: true, fit: true });
 }
@@ -7181,25 +7235,25 @@ async function toggleMark() {
 // A message's ⋯ menu, from the ⋯ on its bar (message-menu.mjs) or a
 // right-click (docs/links.md, "A message's menu").
 // On a phone it opens as a sheet from the bottom, as a long press does.
-function openMessageMore(item, more, floating = null) {
+function openMessageMore(item, more, anchor = more, at = null) {
   clearVisitNew(item.id);
-  const copy = menu?.copyChoice?.(item, { say: more });
-  const choices = messageMenuItems(item, more, more, copy ? [copy] : []);
-  const fromBar = more === menu?.buttons?.more;
-  const items = barMoreMenuItems(choices, {
-    fromBar,
-    overflow: menu?.barFit?.overflow ?? [],
-    keepShown: Boolean(menu?.barActions?.keep && !menu?.buttons?.keep?.hidden),
-  });
-  if (floating?.folded && !topic.archived && !outcomeReached) {
-    const choice = floating.cover ? coverUpdateMenuItem(document, floating.cover)
-      : updateMenuItem(document, item, updateContext(item.topic_id));
-    if (choice) {
-      const { pending, busy } = choice.state();
-      items.unshift({ ...choice, awaiting: pending || busy, tooltip: pending ? 'Update requested' : undefined });
-    }
+  const copy = menu?.copyChoice?.(item, { say: anchor === more ? more : null });
+  const choices = sharedMessageMenuItems(item, { say: more, anchor, messageOnly: true });
+  if (copy) choices.push(copy);
+  return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message', sheet: true, fit: true });
+}
+function openWindowMenu(item, anchor, at = null) {
+  const root = stackFeed?.stackFor(item.id)?.dossier ?? item.stack_position?.root_id ?? item.id;
+  const dossier = feedMessages().get(root);
+  const close = messageWindows?.closeForMenu(anchor);
+  if (dossier && stackFeed?.stackFor(root)?.dossier === root) {
+    return openTopicDossierMenu(dossier, anchor, [], at, close);
   }
-  openMessageMenu({ anchor: more, items, label: floating?.cover ? 'This cover' : 'This message', sheet: true });
+  // A torn-out reply can outlive the page holding its opening message.
+  // Keep the dossier link usable without binding root actions to the reply.
+  if (!close || item.withheld || item.removal || item.withdrawal) return;
+  const target = new URL(routeHref({ ...topicTarget(item.topic_id, root), land: 'dossier' }), location.href);
+  return openMessageMenu({ anchor, at, items: dossierDestinations(target, close), label: 'This dossier', fit: true });
 }
 // Capture before any menu callback mutates pending acts, folds or content.
 // Include the title bar's phone-only items and the second Move or join sheet.
@@ -7236,11 +7290,11 @@ async function openDossierReply(item, anchor, presentation = null) {
 }
 // Every message menu consumes this list. Only arrangement and clipped-card
 // expansion belong to the feed; the Reader adds its selection and layout.
-function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null, dossier = false } = {}) {
+function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null, dossier = false, messageOnly = false } = {}) {
   const inReader = Boolean(presentation), phone = Boolean(window.matchMedia?.('(max-width: 760px)').matches);
   const available = remote ? Boolean(item.stack_position) : !topicUnavailable, ended = remote ? false : outcomeReached;
   const rights = remote ? { ...editRights(), unavailable: !available, reached: false } : editRights();
-  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { phone: phone && !dossier, single: dossier && singleDossier?.enabled, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
+  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { messageOnly, phone: phone && !dossier, single: dossier && singleDossier?.enabled, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
     rename: act => inReader ? run(() => leaveReaderForRename(presentation, act)) : act(),
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
   const move = [];
@@ -7254,7 +7308,8 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
     items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
   }
   items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) });
-  const filing = available && !ended && (remote || !topic?.archived) && wikiFilingChoice(item, anchor);
+  const filing = available && !ended && (remote || !topic?.archived) &&
+    (messageOnly ? cardFilingChoice(item, anchor) : wikiFilingChoice(item, anchor));
   if (filing) items.push(filing);
   const replyTopic = presentation?.editors?.reply?.context?.topicId ?? item.topic_id;
   if (!remote && available && bootstrap.actor_kind === 'human' && !item.removal && !item.withheld &&
@@ -7274,16 +7329,20 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const edit = messageEditChoice(item, anchor, { rights, inReader, remote });
   if (edit) items.push(edit);
   if (!inReader && !remote && anchor && canManageCardDesign(item, rights)) items.push(...cardDesignChoices(item, anchor));
-  if (!inReader && !remote && item.author_id === bootstrap.actor && mayEdit(item, rights)) {
+  if (messageOnly ? available && !item.withheld && !item.removal && !item.withdrawal :
+      !inReader && !remote && item.author_id === bootstrap.actor && mayEdit(item, rights)) {
     const card = () => cardIn(messageEntries.get(item.id)) ?? anchor;
-    items.push({ label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.id, card())) });
+    items.push({ key: messageOnly ? 'open-reader' : undefined, label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.id, card())) });
   }
   const update = available && !ended && updateMenuItem(document, item, updateContext(item.topic_id));
-  if (update) items.push(update);
+  if (messageOnly && update) {
+    const { pending, busy } = update.state();
+    items.push({ ...update, awaiting: pending || busy });
+  } else if (update) items.push(update);
   const withdraw = withdrawalItem(item, rights, item => run(() => withdrawals.withdraw(item)));
   if (withdraw) items.push(withdraw);
   const remove = removalItem(item, rights, item => run(() => removals.remove(item)));
-  if (remove) items.push(remove);
+  if (remove) items.push(messageOnly ? { ...remove, key: 'retract-message', glyph: 'trash' } : remove);
   if ((remote || marks) && item.author_id !== bootstrap.actor && available) {
     // A source read carries no mark revision. Offer both explicit choices
     // until the current destination owner can confirm the mark.
@@ -7303,6 +7362,15 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,
     ...(remote ? { act: () => remote.choose(choice.key ?? choice.label, choice.label) } : {}) }));
+}
+function cardFilingChoice(item, anchor) {
+  if (item.whisper || item.withheld || item.removal || item.withdrawal || item.stack_position?.trashed) return null;
+  const root = item.stack_position?.root_id ?? item.id;
+  const dossier = root === item.id ? item : feedMessages().get(root);
+  if (!dossier || dossier.topic_id !== item.topic_id || dossier.acts?.trashed) return null;
+  const choice = wikiFilingChoice(dossier, anchor, stackFeed?.dossierName(root));
+  return choice && { ...choice, key: 'File to wiki…', glyph: 'knowledge', keys: FILE_TO_WIKI_KEYS,
+    label: root === item.id ? choice.label : 'File its dossier to wiki…' };
 }
 function wikiFilingChoice(item, anchor, title) {
   const position = item?.stack_position;
@@ -7764,7 +7832,7 @@ function railDossierMenu(item, anchor, choose, notice) {
     position: true, below: position.below, asideDone: position.aside_done, trashed: position.trashed, found: true, reader: false,
     keepOnArchive: item.topic_id === topic?.id && Boolean(views?.dossierPaging && position.starred?.length),
     phone: Boolean(window.matchMedia?.('(max-width: 760px)').matches), open: false,
-    joined: Boolean(acts.joined), placed: position.placed != null, undo: true,
+    joined: Boolean(acts.joined), splitSources: position.joined_source_id, placed: position.placed != null, undo: true,
     foldable: true, openable: true,
   } } })];
 }
@@ -7819,8 +7887,8 @@ function messageContextMenu(event) {
   const card = cardIn(entry), shown = !card.hidden, anchor = cover ?? (shown ? card : entry.querySelector('.fold-line') ?? entry);
   const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
   if (header) return openTopicDossierMenu(item, anchor, [], at);
-  const copy = menu?.copyChoice?.(item, { cover });
-  openMessageMenu({ anchor, at, items: messageMenuItems(item, menu?.moreFor(entry) ?? null, anchor, copy ? [copy] : []), label: 'This message', sheet: true });
+  if (floatingCover) return openWindowMenu(item, anchor, at);
+  return openMessageMore(item, menu?.moreFor(entry) ?? null, anchor, at);
 }
 async function copyOutcomeLink(id) {
   const link = new URL(routeHref({ kind: 'workspace', id }), location.href).href;
@@ -9377,6 +9445,7 @@ function trashOpenDossier(root, row) {
   const feed = feedOf();
   return feed.setTrash(item, true, {
     through: feed.observedThrough(root, placement.observed_through), undoKind: 'kept-dossier', dossierTitle: title, projected: true,
+    center: feed.singleDossierWorkflow?.dismissal(root),
   });
 }
 
@@ -10728,7 +10797,9 @@ async function initialize() {
       run(loadUnread);
     }
   } : null;
-  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
+  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews,
+    invalidate: (key, version, force) => freshness?.invalidate(key, version, force),
+    requestRefresh: options => freshness?.request(options), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
     visitNew.arrive(items);
     // Keep live arrivals until the feed paints, including during a held press.
     arrivalsForFeed ??= new Set();
@@ -10762,6 +10833,7 @@ async function initialize() {
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, title: topic.outcome_title ?? topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
+  document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
   } : null;
@@ -11385,7 +11457,7 @@ async function initialize() {
         if (hasPendingSendCards($('messages'))) paintSubmittedWriting();
       }), nameOf: displayActor, unread: dossierForYou,
       writing: id => Boolean(cardReplies.shown(id) || messageEdit?.id === id || stackState($('messages')).on?.writingSource?.(id)),
-      more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
+      more: (id, button) => { const item = feedMessages().get(id); if (current() && item) openWindowMenu(item, button); },
       update: (item, existing, windowStatus) => current() && !topic.archived && !outcomeReached
         ? messageWindowUpdate(document, item, { ...updateContext(item.topic_id), windowStatus }, existing) : null,
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
@@ -13536,9 +13608,21 @@ function showTopicKnowledge(restoreScroll = false) {
     if (!stillOpening()) return;
     const current = () => topicKnowledge === shown && placeCurrent();
     const controls = knowledgeControls(current);
+    const outcome = topic.kind === 'conversation';
     let keeper, researcher;
     const shown = new TopicKnowledge({
       host, topic, ...controls, discussion: wikiDiscussionControls(current),
+      outcome: outcome ? {
+        makePage: notebookCreator,
+        openPage: (id, opener) => run(() => openNotebook(id, { opener })),
+        openTag: bootstrap.actor_kind === 'human' ? (name, opener) => {
+          if (!current()) return;
+          inline?.pop('search', { returnFocus: opener });
+          if (!$('new-message-sheet').open) return;
+          inline?.search?.setEverywhere(false);
+          inline?.search?.chooseTag(name);
+        } : null,
+      } : null,
       beginWikiChoice,
       rememberWiki: (wiki, page, explicit) => {
         if (!current()) return;
@@ -13548,18 +13632,45 @@ function showTopicKnowledge(restoreScroll = false) {
       },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
-      updateKeeper: id => {
+      updateKeeper: outcome ? null : id => {
         if (!current()) return;
         keeper = id;
         desktopTopicBar?.setKnowledgePeople(keeper, researcher);
       },
     });
     topicKnowledge = shown;
-    const resources = panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
-    return Promise.all([shown.load(), shown.loadWikis()]).then(async () => {
+    const sections = shown.outcomeSections;
+    const resources = outcome ? null :
+      panes.things?.mountKnowledgeResources(shown.resources, shown.resourceStatus, topicTabScroll.expandedResources);
+    if (sections) {
+      const changes = new OutcomeChanges({ api, bootstrap, workspaceId: topic.workspace_id, current });
+      const baseline = changes.baseline().catch(() => false);
+      const refresh = reloader(async () => {
+        await baseline;
+        if (!current()) return true;
+        try {
+          const { dirty, accept } = await changes.next();
+          const updated = await Promise.all([
+            dirty.has('knowledge') ? shown.reread(shown.view.bind(shown)) : null,
+            dirty.has('references') ? sections.loadPages() : null,
+            dirty.has('tags') ? sections.tags?.load() : null,
+          ]);
+          if (updated.some(result => result === false)) return false;
+          accept();
+          return true;
+        } catch (error) {
+          if (current() && readFailure(error).kind === 'forbidden') closeTopicKnowledge(true);
+          return false;
+        }
+      });
+      sections.stopWatching = live?.listen(event => {
+        if (current() && refreshesContent(event)) void refresh();
+      });
+    }
+    return Promise.all([shown.load(), shown.loadWikis(), sections?.loadPages(), sections?.tags?.load()]).then(async () => {
       if (!current()) return;
       if (restoreScroll && topicTabScroll.factsOpen) shown.showFacts(true, false);
-      void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
+      if (!outcome) void controls.read('knowledge_wiki_setup', { topic_id: topicId }, shown.abort.signal, current, 'background')
         .then(answer => {
           if (!current() || answer.topic_id !== topicId) return;
           researcher = answer.research_agent?.id;
@@ -15221,7 +15332,10 @@ function notebookWindowsOf() {
     readSource: ref => pipelineView('source', ref),
     created: (id, scope) => {
       if (scope.kind === 'topic' && scope.id === topic?.id) panes.things?.createdNotebookPage?.(id);
-      else if (scope.kind === 'workspace' && scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);
+      else if (scope.kind === 'workspace') {
+        if (scope.id === topicKnowledge?.outcomeSections?.workspace) void topicKnowledge.outcomeSections.createdPage(id);
+        else if (scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);
+      }
     },
   });
   shell.guard(() => windows.holds());
