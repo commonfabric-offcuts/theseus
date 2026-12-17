@@ -2,6 +2,7 @@ import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
 import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { glyph } from './glyphs.mjs';
+import { withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
 import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
@@ -603,7 +604,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
     if (showQuestion) {
       const question = doc.createElement('p');
       question.className = 'ask-choice-question';
-      question.textContent = row.text;
+      question.textContent = withoutInlineEmphasis(row.text);
       panel.append(question);
     }
     if (review?.line && review.position === 'before') panel.append(review.line);
@@ -640,7 +641,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
   const otherActionable = actionable || (edited && row.actor_id === viewer && !answer && Boolean(owner));
   const defaultOrdinal = row.options.indexOf(row.default), defaultWords = '\u00a0· default';
-  group.setAttribute('role', 'group'); group.setAttribute('aria-label', row.text);
+  group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text));
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [];
   let other, close, reopen;
