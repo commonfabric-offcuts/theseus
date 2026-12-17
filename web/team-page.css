@@ -2136,6 +2136,10 @@ dialog.wiki-filing {
 :root[data-look=paper] .knowledge-resources {
   [aria-selected=true] { background: var(--row-current); box-shadow: inset 2px 0 var(--accent); }
   [data-dossier-selection-count] { font-size: 0; }
+  /* WebKit can omit :focus-visible when Shift+Arrow moves focus to the next row. */
+  @media (pointer: fine) {
+    [aria-selected=true]:focus { outline: 2px solid var(--focus); outline-offset: 3px; }
+  }
 }
 .knowledge-resources [data-dossier-selection-count]::after {
   content: attr(data-dossier-selection-count); color: var(--knowledge-accent); font-size: .6875rem;

@@ -149,6 +149,7 @@ async function inspect(browser, origin, conversation, look, colorScheme, phone =
             style.outlineColor === 'rgb(35, 105, 94)';
         });
         if (!ring) issues.push(name + ' ' + key + ' missing keyboard focus ring');
+        if (key === 'images') await photo(shelf, 'focus');
       }
       const counter = card.locator('[data-dossier-selection-count]');
       assert.equal(await counter.getAttribute('data-dossier-selection-count'), '2 selected');
