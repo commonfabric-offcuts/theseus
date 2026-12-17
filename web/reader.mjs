@@ -277,7 +277,7 @@ export class Reader {
     for (const where of ['above', 'below']) {
       const neighbor = neighborAt(where), button = this.$(`${neighbor}-message`);
       const words = `${where === 'above' ? 'Previous' : 'Next'} message (${where})`;
-      button.textContent = STEPPING[where].glyph; button.setAttribute('aria-label', words); button.title = words;
+      button.textContent = STEPPING[where].glyph; button.setAttribute('aria-label', words);
       button.onclick = () => this.stepTo(where);
       this.$('reader-stepping').append(button);
     }
@@ -1215,7 +1215,7 @@ export class Reader {
     const toggle = this.$('toggle-note'), writing = this.mode === 'note';
     const has = !writing && Boolean(this.sessions?.note?.draft.body.trim());
     toggle.textContent = writing ? 'Back to reply' : has ? 'Show note' : 'Add note';
-    toggle.title = writing ? 'Back to your reply' : has ? 'Your private note on this message, which only you can see' : 'A private note on this message that only you can see';
+    toggle.setAttribute('aria-description', writing ? 'Back to your reply' : has ? 'Your private note on this message, which only you can see' : 'A private note on this message that only you can see');
     toggle.toggleAttribute('data-has-note', has);
   }
 
@@ -1469,10 +1469,9 @@ export class Reader {
     const dossier = this.callbacks.dossierName?.(source), words = dossier || topic.title;
     let open = title.firstElementChild;
     if (!open?.matches('.reader-topic') || title.childNodes.length !== 1) {
-      open = node('button', words, 'reader-topic'); open.type = 'button'; open.title = 'Open this topic';
+      open = node('button', words, 'reader-topic'); open.type = 'button';
       title.replaceChildren(open);
     } else if (open.textContent !== words) open.textContent = words;
-    open.title = dossier ? 'Open this dossier' : 'Open this topic';
     open.onclick = () => this.close('parent');
   }
 

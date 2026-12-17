@@ -106,6 +106,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     :root[data-look=paper][data-bench=umber]{--look-floor:#f7f2e8}
   }
   /* The switch: the look's name, then a swatch for each of its three colours. */
+  .rail-foot .look-switch[data-switch=foldOnSwipe]{align-items:center}
+  .rail-foot .look-switch[data-switch=foldOnSwipe]>span{padding-inline:.45rem .15rem;color:var(--muted);font-size:.68rem}
   .rail-foot .look-switch[data-switch=bench]{align-items:center;gap:.2rem;padding:1px .2rem 1px 0}
   .rail-foot .look-switch[data-switch=bench]>.look-switch-name{padding:0 .3rem 0 .45rem;color:var(--muted);font-size:.68rem}
   :root .rail-foot .look-switch.look-switch>button.look-swatch{display:inline-grid;place-items:center;width:1.25rem;padding:0}

@@ -104,7 +104,7 @@ try {
         await prompt.waitFor();
         assert.equal((await prompt.textContent()).trim(), question);
         assert.equal(await prompt.evaluate(node => getComputedStyle(node).webkitLineClamp), 'none');
-        for (const option of options) assert.equal(await row.getByTitle(option, { exact: true }).isEnabled(), true);
+        for (const option of options) assert.equal(await row.getByRole('button', { name: new RegExp('^' + option) }).isEnabled(), true);
         const lead = row.locator('.cover-wait-lead');
         const size = () => lead.evaluate(node => ({ client: node.clientHeight, full: node.scrollHeight,
           max: 4 * parseFloat(getComputedStyle(node).lineHeight) }));

@@ -77,7 +77,7 @@ export class OutcomeReferences {
       row.textContent = item.title || 'Notebook item';
       if (this.viewPreference) {
         const mode = this.viewPreference.get(item.id), label = document.createElement('span'), line = document.createElement('span');
-        label.className = 'notebook-document-title'; label.textContent = item.title || 'Notebook item'; label.title = label.textContent;
+        label.className = 'notebook-document-title'; label.textContent = item.title || 'Notebook item';
         line.className = 'notebook-document-label'; line.append(label); paintChanged(line, item);
         const opening = pageOpening(item.body, item.title);
         if (opening) {

@@ -21,7 +21,7 @@ export function finishPageNotice(notice, onClose) {
   if (!state.button) {
     const doc = notice.ownerDocument, button = doc.createElement('button');
     button.type = 'button'; button.className = 'page-notice-close';
-    button.textContent = '×'; button.title = 'Close notice';
+    button.textContent = '×'; button.setAttribute('aria-label', 'Close notice');
     button.setAttribute('aria-label', 'Close notice');
     button.onclick = () => {
       const focused = doc.activeElement === button;

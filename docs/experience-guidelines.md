@@ -162,10 +162,12 @@ and the writing. Focus stays visible and follows what the person did.
   the outline keeps it).
 - Touch: see "A phone by touch" below.
 - `tests/outcome_rail_native.mjs` (`native-rail`, `native-webkit-rail`): the
-  "rail item 654 …" cases tap an outcome's name, then its balloon. The name
-  expands its topics and keeps the drawer, page and scroll in place. The
-  balloon opens its Conversation. The cases also check topic navigation at
-  320, 375, 390 and 1280 px in light and dark.
+  "rail item 654 …" cases expand the topics with the chevron, open the
+  Conversation with its balloon and toggle topics with the current name.
+  They check topic navigation at 320, 375, 390 and 1280 px in light and dark.
+  `tests/outcome_balloon_1239_native.mjs` also checks that tapping another
+  outcome's name or pressing Return opens its page and unfolds the topics.
+  Only navigation closes the phone drawer.
 
 ## Dismiss without losing work
 

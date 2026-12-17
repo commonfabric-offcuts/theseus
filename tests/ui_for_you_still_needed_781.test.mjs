@@ -286,11 +286,14 @@ test('781: keepReply guard, retry operation reuse vs recorded failure reset, and
   const pill = upgraded.querySelector('.for-you-still-needed');
   assert.ok(pill);
 
-  // Cancelling keepReply aborts before calling for_you.check
+  // Cancelling the save for a reply hosted in For you aborts the check.
+  const composer = upgraded.ownerDocument.createElement('div');
+  composer.className = 'card-reply-composer';
+  upgraded.querySelector('.for-you-reply').append(composer);
   env.setKeepReply(async () => false);
   await pill.onclick();
   assert.equal(env.checkCalls.length, 0);
-  env.setKeepReply(async () => true);
+  composer.remove();
 
   // Unrecorded network error reuses operation_id on retry; recorded rejection resets operation_id
   const ops = [];

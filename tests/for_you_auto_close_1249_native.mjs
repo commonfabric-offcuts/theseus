@@ -53,14 +53,7 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const panel = page.locator('.for-you-window');
       const row = id => panel.locator(`.for-you-list-row[data-dossier="${id}"]`);
-      const answer = async id => {
-        const item = row(id);
-        // If the dossier is already open, For you leaves its answer controls there.
-        const target = await item.locator('.for-you-open-now').isVisible()
-          ? page.locator(`#messages .reply-stack[data-dossier="${id}"] > .dossier-cover .cover-wait`)
-          : item;
-        await target.getByRole('button', { name: 'Yes', exact: true }).click();
-      };
+      const answer = id => row(id).getByRole('button', { name: 'Yes', exact: true }).click();
       let opener;
       if (fromAgents) {
         if (!team) await page.getByRole('tab', { name: 'Agents', exact: true }).click();

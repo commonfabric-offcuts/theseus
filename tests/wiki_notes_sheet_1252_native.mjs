@@ -50,7 +50,7 @@ try {
       await header.getByRole('button', { name: 'Star', exact: true }).waitFor();
       assert.equal(await notes.getByRole('group', { name: 'Notebook view' }).isVisible(), false);
       assert.equal(await frame.getByText('Drop or paste images, links and files', { exact: false }).isVisible(), false);
-      assert.equal(await header.locator('button[title]').count(), 0);
+      assert.equal(await notes.locator('[title]').count(), 0, 'inline Notes has no native hover titles');
       assert.equal(await frame.evaluate(node => node.scrollWidth <= node.clientWidth), true);
       if (width === 1440) await assertShortcutLine();
       result.sheet = true;
@@ -82,6 +82,8 @@ try {
         const docked = page.locator('dialog.notebook-docked[open]');
         await field(docked).waitFor();
         assert.equal(await field(docked).inputValue(), draft);
+        assert.equal(await docked.locator('.notebook-sheet-close').getAttribute('aria-label'), 'Close, keeping your writing');
+        assert.equal(await docked.locator('[title]').count(), 0, 'docked Notes keeps the accessible name without hover titles');
         const showHere = frame.getByRole('button', { name: 'Show Notebook here', exact: true });
         await press(showHere);
         assert.equal(await field(notes).inputValue(), draft);
@@ -90,6 +92,7 @@ try {
         const window = page.locator('.floating-window[data-notebook-page]');
         await field(window).waitFor();
         assert.equal(await field(window).inputValue(), draft);
+        assert.equal(await window.locator('[title]').count(), 0, 'floating Notes has no native hover titles');
         await press(frame.getByRole('tab', { name: 'About', exact: true }));
         await press(frame.getByRole('tab', { name: 'Notes', exact: true }));
         await field(notes).waitFor();

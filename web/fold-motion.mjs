@@ -6,6 +6,17 @@
 // Where the page lays a node out, or null for one it does not draw (or a page that does not lay out: no motion there).
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
+const foldTranslations = new WeakSet();
+
+// A second fold takes over the visible position of its entry. Under the
+// scroll hold, retire earlier fold translations on the entry and its dossier.
+export function stopFoldTranslation(entry) {
+  for (let node = entry; node; node = node.parentElement) {
+    for (const animation of node.getAnimations?.() ?? []) {
+      if (foldTranslations.has(animation)) animation.cancel();
+    }
+  }
+}
 
 // The opening card is already being read. Apply the unfolding motion only
 // to the surrounding pieces as they appear, leaving the card at its anchor.
@@ -43,19 +54,31 @@ const under = (entry, view) => {
 };
 
 // change() redraws the page; entryOf() finds the message's entry before and after.
-export function foldInMotion(doc, entryOf, change, folding) {
+export function foldInMotion(doc, entryOf, change, folding, { afterHold = false } = {}) {
   const view = doc.defaultView, entry = entryOf(), from = box(entry);
   if (!view || !from || typeof entry.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return change();
   const below = under(entry, view);
   // Folding, a still copy of the message as it was closes up over its new row.
   const ghost = folding ? entry.cloneNode(true) : null;
   const result = change();
-  const after = entryOf(), to = box(after);
-  if (!to || typeof after.animate !== 'function') return result;
+  const animate = () => animateFold(doc, entryOf(), from, below, ghost, folding);
+  // A menu choice can be inside an existing card act. Measure after that
+  // hold restores the scroll position, before the browser paints.
+  if (afterHold) queueMicrotask(animate);
+  else animate();
+  return result;
+}
+
+function animateFold(doc, after, from, below, ghost, folding) {
+  const to = box(after);
+  if (!to || typeof after.animate !== 'function') return;
   for (const [node, top] of below) {
     const now = box(node); if (!now) continue;
     const dy = top - now.top;
-    if (Math.abs(dy) > 0.5) node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: folding ? FOLD : UNFOLD, easing: EASE });
+    if (Math.abs(dy) > 0.5) {
+      foldTranslations.add(node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
+        { duration: folding ? FOLD : UNFOLD, easing: EASE }));
+    }
   }
   const floatingHeader = after.querySelector?.('.message-window-header');
   if (folding) {
@@ -91,7 +114,6 @@ export function foldInMotion(doc, entryOf, change, folding) {
       card.animate([{ opacity: .25 }, { opacity: 1 }], { duration: UNFOLD, easing: 'ease-out' });
     }
   }
-  return result;
 }
 
 // The feed closing up where a dossier left it, or opening where one comes back (1054, Tony: "no sense of a void").

@@ -32,13 +32,13 @@ test('871 default dock, Wide preference, resize and close retain one page and un
   const f=notebookFixture(t);await f.sheet.open('p');
   const edit=f.doc.createElement('textarea');edit.value='Exact unsaved card';f.page.host.append(edit);f.page.editing={field:edit};f.page.host.scrollTop=421;
   assert.equal(f.sheet.docked,true,'eligible opening defaults beside Dossiers');
-  assert.equal(f.sheet.dockButton.title,'Side by side');f.sheet.dockButton.onclick();
-  assert.equal(f.sheet.docked,false);assert.equal(f.sheet.dockButton.title,'Side by side');assert.equal(f.storage.get('notebook-docked'),'false');
+  assert.equal(f.sheet.dockButton.getAttribute('aria-label'),'Side by side');f.sheet.dockButton.onclick();
+  assert.equal(f.sheet.docked,false);assert.equal(f.sheet.dockButton.getAttribute('aria-label'),'Side by side');assert.equal(f.storage.get('notebook-docked'),'false');
   f.sheet.close();await f.sheet.open('p');assert.equal(f.sheet.docked,false);assert.equal(f.page.host.scrollTop,421);
   f.sheet.dockButton.onclick();f.media.matches=false;f.media.changed();assert.equal(f.sheet.docked,false);
   f.media.matches=true;f.media.changed();assert.equal(f.sheet.docked,true);assert.ok(f.sheet.current===f.page);assert.equal(edit.value,'Exact unsaved card');
   f.sheet.closer.onclick();assert.equal(f.sheet.showing,false,'docked Close must dismiss, not undock');assert.equal(f.sheet.dialog.open,false);
-  assert.equal(f.doc.body.classList.contains('notebook-docked'),false);assert.equal(f.sheet.closer.title,'Close, keeping your writing');
+  assert.equal(f.doc.body.classList.contains('notebook-docked'),false);assert.equal(f.sheet.closer.getAttribute('aria-label'),'Close, keeping your writing');
   await f.sheet.open('p');f.emit('keydown',event(edit,'Escape'));assert.equal(f.sheet.showing,false);assert.equal(edit.value,'Exact unsaved card');
 });
 for(const options of [{wide:false},{feed:false},{storage:new Map([['notebook-docked','false']])}])test('871 narrow/non-topic/explicit Wide stays modal '+JSON.stringify(options),async t=>{

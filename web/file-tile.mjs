@@ -17,9 +17,8 @@ export function fileSize(bytes) {
   return `${Number((bytes / 1024 ** 2).toFixed(1))} MB`;
 }
 
-export function paintFileTile(doc, link, { name, kind, words = name, time, hoverHint = true }) {
+export function paintFileTile(doc, link, { name, kind, words = name, time }) {
   link.className = 'thumb file-tile';
-  if (hoverHint) link.title = name;
   link.setAttribute('aria-label', name);
   const type = doc.createElement('span'), label = doc.createElement('span');
   type.className = 'file-kind';
