@@ -206,6 +206,11 @@ try {
       await page.screenshot({ path: out + '/' + label + '-three.png' });
       await press(rowsShowing.nth(1).locator('.topic-pin-open'));
       await strip.getByText('The west gate opens at nine. Bring a trail map.', { exact: true }).waitFor();
+      const inset = await strip.locator('.topic-pin-cover > .dossier-cover').evaluate(sheet => {
+        const style = getComputedStyle(sheet);
+        return Math.min(parseFloat(style.paddingInlineStart), parseFloat(style.paddingBlockStart));
+      });
+      assert.ok(inset >= 8, 'cover text has space inside its own background');
       await page.screenshot({ path: out + '/' + label + '-cover.png' });
       await press(rowsShowing.nth(1).locator('.topic-pin-open'));
       await press(title(/Where should we meet\?/));

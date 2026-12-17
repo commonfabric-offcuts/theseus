@@ -3013,6 +3013,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   border-top: 1px solid var(--line);
 }
 .topic-pin-panel > .message-card + .message-card { margin-top: .35rem; }
+.topic-pin-panel > .topic-pin-cover { padding: 0; }
+.topic-pin-cover > .dossier-cover { padding: .7rem .9rem .75rem; border-radius: inherit; }
 .topic-pin-panel .topic-pin-source { display: block; margin-top: .35rem; }
 .topic-pins-more:not([hidden]) { width: 100%; border-top: 1px solid var(--line); text-align: start; }
 @media (max-width: 760px) {
