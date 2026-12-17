@@ -123,6 +123,9 @@ export class AskChoices {
     if (!this.current() || row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
     const followUp = this.choiceFollowUp?.(row, ordinal);
+    // For you settles on the receipt and removes the row. It won't necessarily
+    // paint the saved reply, so don't leave its navigation waiting for learn().
+    const followOnCommit = Boolean(committed && followUp);
     const complete = followUp ? async receipt => {
       const follow = await followUp(receipt);
       await answered?.(receipt, { followUp: Boolean(follow) });
@@ -253,7 +256,8 @@ export class AskChoices {
     if (reply) {
       // An unsend can reach this page before the old choice receipt does.
       if (accepted) {
-        saved = { reply, ordinal, changed, anchor, afterPaint: confirmedReply === reply ? null : afterPaint, feedback: pending.feedback };
+        saved = { reply, ordinal, changed, anchor,
+          afterPaint: confirmedReply === reply || followOnCommit ? null : afterPaint, feedback: pending.feedback };
         this.states.set(key, saved);
       } else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
@@ -285,7 +289,7 @@ export class AskChoices {
       if (this.state(row)?.refused !== undefined && pressed?.isConnected &&
           (doc.activeElement === doc.body || doc.activeElement === pressed)) pressed.focus({ preventScroll: true });
       this.refresh(row.ask_id);
-      if (accepted && (confirmedReply === reply || settledDuringHold)) return afterPaint?.();
+      if (accepted && (followOnCommit || confirmedReply === reply || settledDuringHold)) return afterPaint?.();
     }
   }
 

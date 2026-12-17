@@ -569,7 +569,7 @@ If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
 The card preview shows up to three such topics with a public post in the
 last 14 days. All Topics can continue past that window.
 
-`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?, include_overflow?}`.
+`workspace_team_card_messages` takes `{workspace_id, actor_ids, topic_id?, allow_missing?, include_overflow?, limit?}`.
 Request it when the agent cards are visible. It checks the same outcome and
 agent roster as `workspace_team_cards`, accepts up to 32 agents
 (`limits.team_card_message_agents`), and returns `{instance_id, items}` in request order. Each item has
@@ -590,8 +590,10 @@ It counts the agent's other open public waits, including previews, after
 excluding the Asks shown on that card. The overflow count and linked For you
 list cover the outcome even when `topic_id` is given.
 
-`latest` contains the two newest readable public messages in the outcome, or
-in the selected topic when `topic_id` is given. Each has `message_id`,
+`latest` contains up to five of the newest readable public messages in the
+outcome or the selected `topic_id`. Set `limit` to an integer from 1 to 10
+to change only this list. A card can request ten once and show the first
+five until the reader chooses More. Each has `message_id`,
 `topic_id`, `topic_title`, `sent_ms`, and a plain `excerpt` of up to 180
 characters. Entries use message order, newest first. Both sections exclude
 whispers and withdrawn or removed messages.
@@ -715,6 +717,16 @@ boundaries and separately counts posts from the fixed legacy range. It counts
 readable files, current cover payloads, dated Notebook pages and attributed
 releases across the requested range. Each Notebook page contributes once per
 local day. A day with neither posts nor outputs has two zero counts.
+
+Each `workspace_team_card_calendar` item also has `activity`. Its `hours`
+array holds 12 entries with `start_ms` and `act_count`, oldest first. It
+ends with the current local hour, even when viewing earlier weeks. Counts
+include the same shared writes and commands as `last_recorded_act`, plus
+first acknowledgements of public deliveries with a readable message.
+Read-through, thumbs and repeat acknowledgements do not count.
+The overall `act_count` sums the bars. `work_ms` credits ten minutes for
+each distinct ten-minute interval containing an act. This estimate of
+active time is independent of the runner status in `now`.
 
 Each row has `kind`, `title` and `recorded_ms`, which is null for undated
 outputs. The destination fields depend on the row kind.

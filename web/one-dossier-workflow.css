@@ -102,8 +102,11 @@
     "strip strip strip strip strip"
     "field field field field field"
     "footer footer footer footer footer";
-  grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(3.4rem, 1fr) auto;
+  grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(var(--reply-field-floor, 3.4rem), 1fr) auto;
 
+  &:has(.card-reply-composer .pencil-post-options:not([hidden])) {
+    --reply-field-floor: min(16.5rem, calc(var(--vv-height, 100dvh) * .45));
+  }
   > #inline-mode-panel, .card-reply-composer > .compose-head { display: contents; }
   #inline-center-dossier-reply > div > .card-reply-composer {
     --sheet-quiet: inherit;
@@ -155,7 +158,19 @@
       "strip strip strip strip"
       "field field field field"
       "footer footer footer footer";
-    grid-template-rows: repeat(6, minmax(min-content, auto)) minmax(3.4rem, 1fr) auto;
+    grid-template-rows: repeat(6, minmax(min-content, auto)) minmax(var(--reply-field-floor, 3.4rem), 1fr) auto;
+    /* A long recipient and the device-save notice share this narrow row. */
+    .card-reply-composer > .compose-head {
+      > .who-chip { max-width: 100%; }
+      > .to-note { min-width: 0; }
+      > .save-status {
+        max-width: 35cqi;
+        > span:not(:is([data-save=saved], [data-save=saving])) {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+      }
+    }
     > .pencil-destination { min-width: 0; }
     .pencil-kinds { flex-wrap: wrap; }
     .pencil-kinds button { padding-inline: .45rem; }
