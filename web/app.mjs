@@ -1121,6 +1121,29 @@ const submittedPlacements = new Map();
 const FOLD_DOSSIER_AFTER_SEND = true;
 const dossierSends = new WeakMap();
 
+// Keep a new post tied to the selection at Send. Ordinary input and a
+// repaint of this topic do not choose a different dossier.
+function captureCenterPost(topicId) {
+  const workflow = stackFeed?.singleDossierWorkflow;
+  if (!workflow?.view.enabled || workflow.topic !== topicId) return;
+  const post = workflow.capturePostSelection(), access = listAccessEpoch, generation = registry.generation;
+  const still = () => workflow === stackFeed?.singleDossierWorkflow && workflow.view.enabled &&
+    access === listAccessEpoch && generation === registry.generation && canReadOpenDossiers();
+  return async id => {
+    if (!id || !post.current() || !still()) return false;
+    const open = () => {
+      const opening = workflow.view.open(id, { restore: false, fromPost: true, still });
+      // open starts its own navigation synchronously, even for a cold root.
+      post.current = workflow.sameSelection();
+      return opening;
+    };
+    // A newer live view can make a dossier page stale during its read.
+    try { if (await open()) return true; }
+    catch (error) { if (error.code !== 'RESOURCE_NOT_CURRENT') throw error; }
+    return post.current() && still() && open();
+  };
+}
+
 function captureDossierSend(card, field) {
   if (bootstrap.actor_kind !== 'human') return;
   const place = captureWritingPlace(field);
@@ -1162,6 +1185,18 @@ function placeSubmittedWriting(editor, item) {
   const task = (async () => {
     const id = item.receipt.result.message_id;
     if (!current()) return false;
+    // The dossier read admits the confirmed root even if it is outside the
+    // resident message window. A superseded opening uses normal placement.
+    const openCenter = dossierSends.get(item)?.openCenter;
+    if (openCenter) {
+      dossierSends.delete(item);
+      try { await openCenter(id); }
+      catch (error) {
+        // A failed dossier read still leaves the normal send receipt usable.
+        if (current()) status(error);
+      }
+      if (!current()) return false;
+    }
     const regroup = () => {
       const kept = stackFeed?.keepClosedReplyReceipt(pendingSendReplyTo(item), views.messages.get(id));
       const grouped = item.sourceRef?.kind === 'message' && regroupDossierAfterReply($('messages'), item.sourceRef.id);
@@ -1186,11 +1221,6 @@ function placeSubmittedWriting(editor, item) {
       views.paintMessages();
     } else if (regroup() || writingPlace?.item === item && !drawnSubmitted(id)) {
       keepListAnchor(() => stackFeed?.arrange());
-    }
-    const openInCenter = dossierSends.get(item)?.openCenter;
-    if (openInCenter && current() && views.messages.has(id)) {
-      dossierSends.delete(item);
-      await openInCenter(id, current);
     }
     if (current()) {
       if (stackFeed?.state.sentRows.size && messageEntries.get(id)?.isConnected)
@@ -9036,7 +9066,7 @@ function ensureSingleDossier(root, current, cached) {
 }
 
 async function openSingleDossier(root, { restore = true, focus = true, still = () => true, fromPins = false,
-  savedPlace = null, serial = ++landingSerial } = {}) {
+  fromPost = false, savedPlace = null, serial = ++landingSerial } = {}) {
   const view = singleDossier, access = listAccessEpoch;
   const current = () => view?.enabled && view === singleDossier && canReadOpenDossiers() &&
     serial === landingSerial && access === listAccessEpoch && still();
@@ -9075,7 +9105,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     anchor === strip ? Math.min(landingTop, bounds.top + window.scrollY) : landingTop;
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   if (roomy) roomy.scrollY = window.scrollY;
-  if (focus) {
+  if (focus && !(fromPost && inline?.writingDossier)) {
     title.tabIndex = -1;
     (atCard ? cardIn(oldEntry) ?? title : title).focus({ preventScroll: true });
   }
@@ -11344,16 +11374,16 @@ async function initialize() {
     send: (editor, p, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee) => registry.send(editor, {
       presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, timing: beginTiming('send'),
     }),
+    captureCenterPost,
     pending: (_p, _editor, item) => {
       const single = stackFeed?.singleDossierWorkflow?.view;
       if (!single?.enabled && !pendingSendCard(item.id)?.getClientRects().length) return false;
-      if (item.sourceRef?.kind === 'topic') {
+      if (item.sourceRef?.kind === 'topic' && single?.enabled) {
+        dossierSends.set(item, { openCenter: captureCenterPost(item.topicId) });
+      } else if (item.sourceRef?.kind === 'topic') {
         const gesture = readingGesture;
-        const still = current => current() && readingGesture === gesture;
-        if (single?.enabled) dossierSends.set(item, { openCenter: (id, current) =>
-          single.enabled && still(current) && single.open(id, { restore: false, still: () => still(current) }) });
-        else dossierSends.set(item, (id, current) => {
-          if (!still(current)) return;
+        dossierSends.set(item, (id, current) => {
+          if (!current() || readingGesture !== gesture) return;
           const entry = messageEntries.get(id);
           if (!entry || !$('messages').contains(entry)) return;
           revealLanding(cardIn(entry));
