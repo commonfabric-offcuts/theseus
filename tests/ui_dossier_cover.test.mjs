@@ -312,6 +312,24 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.equal(coverPills(doc, { ...COVER, payload: null, waiting: [] }, context()), null, 'stands alone gives no pill');
 });
 
+test('ordinary web links in Knowledge leave the cover and its link count unchanged', () => {
+  const rows = [];
+  configureCoverActions({ sharedLinks: () => rows });
+  try {
+    const empty = coverKey(COVER, context());
+    rows.push({ kind: 'WEB', url: 'https://example.test/notes', title: 'Notes' });
+    assert.equal(coverKey(COVER, context()), empty);
+    assert.equal(of(coverSheet(miniDocument(), COVER, context()), 'cover-links').length, 0);
+    rows.push({ kind: 'PR', url: 'https://github.com/example/garden/pull/27', title: 'Planting' });
+    const mixed = coverKey(COVER, context());
+    assert.notEqual(mixed, empty);
+    rows.shift();
+    assert.equal(coverKey(COVER, context()), mixed);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('a release keeps its live link separate from acceptance and never prompts the owner', () => {
   const doc = miniDocument();
   const shipment = { release: 9, workspace_id: 'w1', topic_id: 't-release', message_id: 'm-release' };

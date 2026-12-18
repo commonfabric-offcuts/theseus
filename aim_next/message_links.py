@@ -9,25 +9,38 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .contract import LIMITS, Refusal, _bounded_page
 
 
+def _link_schema(suffix, kinds):
+    table = "message_links" + suffix
+    return [
+        f"CREATE TABLE {table} (topic_id TEXT NOT NULL REFERENCES topics(id), "
+        "message_id TEXT NOT NULL REFERENCES messages(id), url TEXT NOT NULL, title TEXT, "
+        f"kind TEXT NOT NULL CHECK(kind IN ({kinds})), "
+        "position INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(message_id,url)) WITHOUT ROWID",
+        f"CREATE INDEX topic_message_links{suffix} ON {table}(topic_id,message_id)",
+        f"CREATE INDEX topic_links_in_order{suffix} ON {table}(topic_id,seq DESC,position)",
+        f"CREATE INDEX topic_links_by_url{suffix} ON {table}(topic_id,url,seq DESC,position)",
+        f"CREATE TRIGGER move_message_links{suffix} AFTER UPDATE OF topic_id ON messages "
+        "WHEN OLD.topic_id!=NEW.topic_id BEGIN "
+        f"UPDATE {table} SET topic_id=NEW.topic_id WHERE message_id=NEW.id; END",
+    ]
 
-MESSAGE_LINK_SCHEMA = [
-    "CREATE TABLE message_links (topic_id TEXT NOT NULL REFERENCES topics(id), "
-    "message_id TEXT NOT NULL REFERENCES messages(id), url TEXT NOT NULL, title TEXT, "
-    "kind TEXT NOT NULL CHECK(kind IN ('ARTIFACT','PR','PREVIEW','PAGE')), "
-    "position INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(message_id,url)) WITHOUT ROWID",
-    "CREATE INDEX topic_message_links ON message_links(topic_id,message_id)",
-    "CREATE INDEX topic_links_in_order ON message_links(topic_id,seq DESC,position)",
-    "CREATE INDEX topic_links_by_url ON message_links(topic_id,url,seq DESC,position)",
-    "CREATE TRIGGER move_message_links AFTER UPDATE OF topic_id ON messages "
-    "WHEN OLD.topic_id!=NEW.topic_id BEGIN "
-    "UPDATE message_links SET topic_id=NEW.topic_id WHERE message_id=NEW.id; END",
-]
+
+_ORIGINAL_KINDS = "'ARTIFACT','PR','PREVIEW','PAGE'"
+MESSAGE_LINK_SCHEMA = _link_schema("", _ORIGINAL_KINDS)
 MESSAGE_LINK_DOWN = ["DROP TRIGGER move_message_links", "DROP TABLE message_links"]
+MESSAGE_LINK_SCHEMA_V2 = _link_schema("_v2", _ORIGINAL_KINDS + ",'WEB'")
+MESSAGE_LINK_DOWN_V2 = ["DROP TRIGGER move_message_links_v2", "DROP TABLE message_links_v2"]
 
+# Match the opener of a named link or the whole run of a bare address.
 _LINK = re.compile(
-    r"""\[([^\]\n]{1,200})\]\(((?:https?://|[^\s\ufeff)#]*\?)[^\s\ufeff)]+)\)"""
-    r"""|(https?://[^\s\ufeff<>"'`]+|(?<![^\s\ufeff(<])[^\s\ufeff<>"'`()?#]*\?[^\s\ufeff<>"'`]+)"""
+    r"""\[([^\]\n]{1,200})\]\((?=<?(?ai:https?://)|[^\s\ufeff)#]*\?)"""
+    r"""|((?ai:https?://)[^\s\ufeff<>"'`]+|(?<![^\s\ufeff(<])[^\s\ufeff<>"'`()?#]*\?[^\s\ufeff<>"'`]+)"""
 )
+# Feed allows spaces and escaped brackets up to the first unescaped >).
+# On a malformed boundary skip the address run so it cannot reappear as a bare prefix.
+_ANGLE = re.compile(r"<(?:((?:[^\\<>\r\n]|\\[^\r\n])+)>\)|[^\s\ufeff<>]*)")
+_HTTP = re.compile(r"https?://", re.IGNORECASE | re.ASCII)
+_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _PR = re.compile(r"(https://github\.com/[^/]+/[^/]+/pull/[0-9]+)(?:[/?#]|$)")
 _PREVIEW = re.compile(r"/(?:previews?|mockups?)(?:/|$)", re.IGNORECASE | re.ASCII)
 _ARTIFACT = re.compile(r"/(?:code/)?artifact/[^/]")
@@ -41,8 +54,10 @@ def _kind(raw):
     if not raw or unsafe_text(raw) or any(char.isspace() or char in "\\\ufeff" for char in raw):
         return None
 
-    absolute = raw.startswith(("http://", "https://", "//"))
-    authored = re.sub(r"^(https?:)/+", r"\1//", "https:" + raw if raw.startswith("//") else raw)
+    explicit = _HTTP.match(raw) is not None
+    absolute = explicit or raw.startswith("//")
+    authored = re.sub(r"^(https?:)/+", r"\1//", "https:" + raw if raw.startswith("//") else raw,
+                      flags=re.IGNORECASE | re.ASCII)
     url, authority = raw, ""
     if absolute:
         try:
@@ -80,22 +95,67 @@ def _kind(raw):
     if host != "github.com" and (host.endswith(".ts.net") or host in ("localhost", "127.0.0.1", "::1")
                                  or _PREVIEW.search(parsed.path)):
         return "PREVIEW", url
+    if explicit:
+        return "WEB", url
     return None
+
+
+def _written_end(body, start):
+    # Match the Feed's Markdown rules, including escaped parentheses.
+    depth = 1
+    i = start
+    while i < len(body):
+        char = body[i]
+        if char.isspace() or char == "\ufeff":
+            break
+        if char == "\\" and _ESCAPE.match(body, i):
+            i += 2
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if not depth:
+                return i
+        i += 1
+    return None
+
+
+def _raw_links(body):
+    pos = 0
+    while match := _LINK.search(body, pos):
+        pos = match.end()
+        if match[1] is not None:
+            if body[pos] == "<":
+                angle = _ANGLE.match(body, pos)
+                pos = angle.end()
+                if angle[1]:
+                    yield _ESCAPE.sub(r"\1", angle[1]).rstrip(" ").replace(" ", "%20"), match[1]
+                continue
+            end = _written_end(body, pos)
+            if end is not None:
+                yield _ESCAPE.sub(r"\1", body[pos:end]), match[1]
+                pos = end + 1
+            # Without a closing delimiter the URL can still be a bare link.
+            continue
+        raw = match[2].rstrip(".,;:!?…")
+        trim = min(raw.count(")") - raw.count("("), len(raw) - len(raw.rstrip(")")))
+        yield raw[:-trim] if trim > 0 else raw, None
 
 
 def message_links(body):
     """Canonical URL, explicit title if present, kind, and position in the message."""
+    # The backfill visits every message. Only explicit HTTP(S) addresses
+    # and query routes can match the shared-link pattern.
+    if "://" not in body and "?" not in body:
+        return []
     found = {}
-    for match in _LINK.finditer(body):
-        raw = (match[2] or match[3]).rstrip(".,;:!?…")
-        trim = min(raw.count(")") - raw.count("("), len(raw) - len(raw.rstrip(")")))
-        if trim > 0:
-            raw = raw[:-trim]
+    for raw, label in _raw_links(body):
         link = _kind(raw)
         if not link:
             continue
         kind, url = link
-        title = re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", match[1] or "") or None
+        title = re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", label or "") or None
         if url not in found:
             found[url] = (url, title, kind, len(found))
         elif title and found[url][1] is None:
@@ -103,27 +163,52 @@ def message_links(body):
     return list(found.values())
 
 
-def write_message_links(db, message_id, words, *, replace=False):
-    """Index the latest words and report whether the stored links changed."""
-    rows = message_links(words)
+def _original_links(rows):
+    # The original index numbers only the four specialized kinds, without gaps.
+    kept = (row for row in rows if row[2] != "WEB")
+    return [(url, title, kind, pos) for pos, (url, title, kind, _) in enumerate(kept)]
+
+
+def _write_rows(db, table, message_id, rows, replace=False):
     if replace:
         prior = [tuple(row) for row in db.execute(
-            "SELECT url,title,kind,position FROM message_links WHERE message_id=? ORDER BY position", (message_id,))]
+            f"SELECT url,title,kind,position FROM {table} WHERE message_id=? ORDER BY position", (message_id,))]
         if prior == rows:
             return False
-        db.execute("DELETE FROM message_links WHERE message_id=?", (message_id,))
+        db.execute(f"DELETE FROM {table} WHERE message_id=?", (message_id,))
     if rows:
-        db.executemany("INSERT INTO message_links(topic_id,message_id,url,title,kind,position,seq) "
+        db.executemany(f"INSERT INTO {table}(topic_id,message_id,url,title,kind,position,seq) "
                        "SELECT topic_id,id,?,?,?,?,seq FROM messages WHERE id=?",
                        [(*link, message_id) for link in rows])
     return bool(rows) or replace
 
 
-def backfill_message_links(db):
+def write_message_links(db, message_id, words, *, replace=False):
+    """Keep rollback current in the same transaction. Only the full index drives refreshes."""
+    rows = message_links(words)
+    changed = _write_rows(db, "message_links_v2", message_id, rows, replace)
+    if changed:
+        _write_rows(db, "message_links", message_id, _original_links(rows), replace)
+    return changed
+
+
+def _latest_links(db):
     from .message_edit import words
 
     for message_id, body in db.execute("SELECT m.id," + words(plain=True) + " FROM messages m"):
-        write_message_links(db, message_id, body)
+        yield message_id, message_links(body)
+
+
+def backfill_message_links(db):
+    for message_id, rows in _latest_links(db):
+        if rows:
+            _write_rows(db, "message_links", message_id, _original_links(rows))
+
+
+def backfill_message_links_v2(db):
+    for message_id, rows in _latest_links(db):
+        if rows:
+            _write_rows(db, "message_links_v2", message_id, rows)
 
 
 def cursor_key(value):
@@ -163,7 +248,7 @@ def link_page(store, db, actor, topic, limit, cursor):
     seq, position = cursor_key(cursor)
     select, eligible = _read_sql()
     scope = dict(actor=actor, topic=topic, seq=seq, position=position)
-    pending = db.execute(select + "message_links l INDEXED BY topic_links_in_order "
+    pending = db.execute(select + "message_links_v2 l INDEXED BY topic_links_in_order_v2 "
                          "CROSS JOIN messages m ON m.id=l.message_id AND m.topic_id=l.topic_id "
                          "WHERE l.topic_id=:topic AND l.seq<=:seq AND (l.seq<:seq OR l.position>:position) AND "
                          + eligible + " ORDER BY l.seq DESC,l.position", scope)
@@ -181,7 +266,7 @@ def link_page(store, db, actor, topic, limit, cursor):
         # to find each winner and the first explicit words in either scope.
         if urls:
             copies = db.execute(
-                select + "json_each(:urls) u CROSS JOIN message_links l INDEXED BY topic_links_by_url "
+                select + "json_each(:urls) u CROSS JOIN message_links_v2 l INDEXED BY topic_links_by_url_v2 "
                 "ON l.topic_id=:topic AND l.url=u.value CROSS JOIN messages m ON m.id=l.message_id AND m.topic_id=l.topic_id "
                 "WHERE " + eligible + " ORDER BY l.url,l.seq DESC,l.position",
                 dict(scope, urls=json.dumps(urls)))

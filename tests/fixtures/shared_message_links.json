@@ -44,6 +44,12 @@
         "title": null,
         "kind": "PREVIEW",
         "position": 3
+      },
+      {
+        "url": "https://another.test/previewing",
+        "title": null,
+        "kind": "WEB",
+        "position": 4
       }
     ]
   },
@@ -58,10 +64,16 @@
         "position": 0
       },
       {
+        "url": "https://github.com/team/repo/preview",
+        "title": null,
+        "kind": "WEB",
+        "position": 1
+      },
+      {
         "url": "https://github.com/team/repo/pull/13",
         "title": null,
         "kind": "PR",
-        "position": 1
+        "position": 2
       }
     ]
   },
@@ -121,6 +133,18 @@
         "title": "Explained",
         "kind": "PREVIEW",
         "position": 1
+      },
+      {
+        "url": "https://claude.ai/artifact/",
+        "title": null,
+        "kind": "WEB",
+        "position": 2
+      },
+      {
+        "url": "https://example.net/docs",
+        "title": null,
+        "kind": "WEB",
+        "position": 3
       }
     ]
   },
@@ -174,6 +198,173 @@
         "url": "https://github.com/team/repo/pull/11",
         "title": null,
         "kind": "PR",
+        "position": 0
+      }
+    ]
+  },
+  {
+    "name": "ordinary links retain titles, query and fragment after normalization",
+    "body": "https://EXAMPLE.test:443/a/../garden?sort=new#spring. [Garden](https://example.test/garden?sort=new#spring) http://example.test [Details](https://fa\u00df.test/notes)",
+    "items": [
+      {
+        "url": "https://example.test/garden?sort=new#spring",
+        "title": "Garden",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "http://example.test/",
+        "title": null,
+        "kind": "WEB",
+        "position": 1
+      },
+      {
+        "url": "https://fa\u00df.test/notes",
+        "title": "Details",
+        "kind": "WEB",
+        "position": 2
+      }
+    ]
+  },
+  {
+    "name": "invalid and non-web addresses stay outside the index",
+    "body": "https://name@example.test/a https://example.test:99999/no https://xn--a.test/path https://fa\u200dss.test/no https://a.test/\u202eunsafe ftp://other.test/example //other.test/?x=1 ?search=link",
+    "items": []
+  },
+  {
+    "name": "written destinations keep balanced parentheses, queries and punctuation",
+    "body": "[Map](https://elsewhere.example/a(b)?x=1&y=2). [Yahoo!](https://en.wikipedia.org/wiki/Yahoo!) [Guide](HTTPS://example.org/guide)",
+    "items": [
+      {
+        "url": "https://elsewhere.example/a(b)?x=1&y=2",
+        "title": "Map",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "https://en.wikipedia.org/wiki/Yahoo!",
+        "title": "Yahoo!",
+        "kind": "WEB",
+        "position": 1
+      },
+      {
+        "url": "https://example.org/guide",
+        "title": "Guide",
+        "kind": "WEB",
+        "position": 2
+      }
+    ]
+  },
+  {
+    "name": "nested written destinations stop at their own close and bare addresses trim prose",
+    "body": "[A](HtTp://example.org/a(b(c)d))[B](https://example.org/next?ok!) (HTTPS://example.org/b(c)).",
+    "items": [
+      {
+        "url": "http://example.org/a(b(c)d)",
+        "title": "A",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "https://example.org/next?ok!",
+        "title": "B",
+        "kind": "WEB",
+        "position": 1
+      },
+      {
+        "url": "https://example.org/b(c)",
+        "title": null,
+        "kind": "WEB",
+        "position": 2
+      }
+    ]
+  },
+  {
+    "name": "escaped parentheses in written addresses and mixed-case authority checks",
+    "body": "[Left](https://example.org/one\\(two) [Right](HTTPS://example.org/one\\)two) HtTPs://name@example.org/hidden [Angled](<HTTPS://example.org/map(!>)",
+    "items": [
+      {
+        "url": "https://example.org/one(two",
+        "title": "Left",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "https://example.org/one)two",
+        "title": "Right",
+        "kind": "WEB",
+        "position": 1
+      },
+      {
+        "url": "https://example.org/map(!",
+        "title": "Angled",
+        "kind": "WEB",
+        "position": 2
+      }
+    ]
+  },
+  {
+    "name": "angle destinations keep spaces, parentheses and query punctuation",
+    "body": "[Map](<https://elsewhere.example/a path(b)?x=1&y=2!>)",
+    "items": [
+      {
+        "url": "https://elsewhere.example/a%20path(b)?x=1&y=2!",
+        "title": "Map",
+        "kind": "WEB",
+        "position": 0
+      }
+    ]
+  },
+  {
+    "name": "angle escapes and existing percent escapes keep their meaning",
+    "body": "[Plan](<HTTPS://example.org/a%20b  c\\<d\\>?q=two words#page 1>) [Next](https://example.org/next)",
+    "items": [
+      {
+        "url": "https://example.org/a%20b%20%20c%3Cd%3E?q=two%20words#page%201",
+        "title": "Plan",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "https://example.org/next",
+        "title": "Next",
+        "kind": "WEB",
+        "position": 1
+      }
+    ]
+  },
+  {
+    "name": "rejected angle targets never contribute a bare prefix",
+    "body": "[Bad](<https://bad host.example/a path>) [Tab](<https://example.org/tab\tname>) [Good](<https://example.org/good>)",
+    "items": [
+      {
+        "url": "https://example.org/good",
+        "title": "Good",
+        "kind": "WEB",
+        "position": 0
+      }
+    ]
+  },
+  {
+    "name": "broken angle boundaries do not hide independent links or contribute a prefix",
+    "body": "[Break](<https://example.org/broken\npath>) [Early](<https://example.org/early> ) [Open](<https://example.org/lost path) [Next](https://example.org/next)",
+    "items": [
+      {
+        "url": "https://example.org/next",
+        "title": "Next",
+        "kind": "WEB",
+        "position": 0
+      }
+    ]
+  },
+  {
+    "name": "angle destinations follow Feed trimming of trailing spaces",
+    "body": "[Map](<https://elsewhere.example/end space >)",
+    "items": [
+      {
+        "url": "https://elsewhere.example/end%20space",
+        "title": "Map",
+        "kind": "WEB",
         "position": 0
       }
     ]

@@ -498,7 +498,7 @@ def payload_images(db, actor, covers):
         if payload.get("link"):
             from .message_links import _kind
             shared_link = _kind(payload["link"])
-            if shared_link:
+            if shared_link and shared_link[0] in ("ARTIFACT", "PR", "PREVIEW", "PAGE"):
                 payload["shared_link_url"] = shared_link[1]
         if source in images:
             payload["image"] = images[source]
