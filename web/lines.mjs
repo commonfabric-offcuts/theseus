@@ -1,4 +1,4 @@
-import { unreached, unanswered, answeredAfter, attemptOf, heard, isBusy } from './api.mjs';
+import { unreached, unanswered, answeredAfter, attemptOf, heard, isBusy, readMessage } from './api.mjs';
 import { finishPageNotice, reportScriptFault } from './page-notices.mjs';
 
 // The lines the page writes what went wrong into: its status line, the
@@ -25,7 +25,7 @@ const words = part => typeof part === 'string' || failure(part);
 
 export const lineText = what => [...new Set(parts(what).filter(words).map(part => {
   if (part.code === 'REQUEST_UNCONFIRMED' || part.details?.error?.code === 'REQUEST_UNCONFIRMED')
-    return 'Theseus couldn’t confirm the request.';
+    return part.view ? readMessage(part.view) : 'Theseus couldn’t confirm the request.';
   if (isBusy(part) && (!part.cause || part.message === part.cause.message)) return 'Try again in a moment.';
   return failure(part) ? part.message : part;
 }))].join(' ');

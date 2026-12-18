@@ -3,6 +3,7 @@ import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
+import { displayRead } from './read-notices.mjs';
 // The outline on the left of a topic (pipeline
 // items 272 and 902; docs/rails.md): every outcome, with its own remembered
 // disclosure. The chevron always toggles topics. The name opens the page
@@ -675,7 +676,10 @@ export class OutlineRail {
   // The outline is how a person moves, so it reads in the foreground lane, as
   // the side rail did. A run's own reads go through that run (handles.view):
   // one still waiting for its turn when the run goes is never sent.
-  own(handles) { return (name, args) => handles.view(name, args, 'foreground'); }
+  own(handles) {
+    return (name, args) => displayRead(handles.api, name, args,
+      () => handles.view(name, args, 'foreground'), { whileBusy: () => handles === this.handles });
+  }
   followedItems() {
     const items = this.pages?.items ?? [];
     return this.following?.included(items) ?? items;
@@ -1712,11 +1716,12 @@ export class OutlineRail {
         let conversation;
         const view = async (name, query) => {
           if (!current()) throw new Superseded();
-          const handles = this.handles;
+          let handles = this.handles;
           if (handles?.topicRail === outcome.rail && handles?.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
           const background = openingTrigger === 'folder-sync';
-          const answer = await this.read(name, query, background ? 'background' : 'foreground',
-            current, background ? undefined : openingTrigger);
+          const answer = await displayRead(() => (handles ??= this.handles)?.api, name, query,
+            () => this.read(name, query, background ? 'background' : 'foreground', current, background ? undefined : openingTrigger),
+            { whileBusy: () => handles === this.handles && current() });
           if (!current()) throw new Superseded();
           return answer;
         };
@@ -1800,7 +1805,11 @@ export class OutlineRail {
       const owns = each => current() && each.folderRefreshToken === pending;
       const counted = new Set();
       const max = handles.bootstrap.limits?.page_max ?? PAGE;
-      const read = workspace_ids => handles.view('workspace_counts', { workspace_ids, folder_counts: true }, 'background');
+      const read = workspace_ids => {
+        const args = { workspace_ids, folder_counts: true };
+        return displayRead(handles.api, 'workspace_counts', args,
+          () => handles.view('workspace_counts', args, 'background'), { whileBusy: current });
+      };
       try {
         for (let start = 0; start < countable.length && current(); start += max) {
           const outcomes = countable.slice(start, start + max);

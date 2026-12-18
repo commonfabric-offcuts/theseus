@@ -1,0 +1,209 @@
+import { attemptOf, isReadCancellation, isBusy, readMessage, readSubject } from './api.mjs';
+import { showLine } from './lines.mjs';
+import { finishPageNotice } from './page-notices.mjs';
+
+// Admission, authorization and cancelled reads already have owners.
+export function failedRead(error) {
+  const attempt = attemptOf(error);
+  if (!attempt || isBusy(error) || isReadCancellation(error) || isReadCancellation(attempt.cause)) return false;
+  const code = attempt.details?.error?.code;
+  return code === 'REQUEST_UNCONFIRMED' && attempt.status >= 500 ||
+    !code && (attempt.status === 0 || attempt.status >= 500 && attempt.status < 600);
+}
+const cancelled = () => new DOMException('The read was cancelled.', 'AbortError');
+
+export class ReadNotices {
+  constructor(host, current) {
+    this.host = host; this.current = current;
+    this.rows = new Map();
+  }
+  place(host) {
+    if (this.host === host) return;
+    this.host = host;
+    for (const row of this.rows.values()) if (!row.line.hidden) host.append(row.line);
+  }
+  clear(key) {
+    const row = this.rows.get(key);
+    if (!row) return;
+    this.rows.delete(key);
+    clearTimeout(row.timer);
+    const doc = row.line.ownerDocument, focused = doc.activeElement === row.button;
+    row.line.remove();
+    if (focused) doc.getElementById(this.host.id === 'reader-updates' ? 'source-body' : 'main')?.focus({ preventScroll: true });
+  }
+  dispose() {
+    for (const [key, row] of this.rows) { this.clear(key); row.cancel(); }
+  }
+  offer(key, name, retry, cancel) {
+    const doc = this.host.ownerDocument;
+    const line = doc.createElement('div'), button = doc.createElement('button');
+    line.className = 'notice read-notice';
+    line.setAttribute('role', 'status');
+    button.type = 'button'; button.textContent = 'Try again';
+    const row = { line, button, cancel };
+    this.rows.set(key, row);
+    this.host.append(line);
+    showLine(line, [readMessage(name), button]);
+    row.run = async () => {
+      if (row.busy || this.rows.get(key) !== row || !this.current()) return;
+      row.busy = true;
+      button.setAttribute('aria-disabled', 'true');
+      try { await retry(); }
+      finally { row.busy = false; button.removeAttribute('aria-disabled'); }
+    };
+    button.onclick = row.run;
+    // Closing the notice hides it for this outage. Do not turn dismissal
+    // into a renderer failure or interrupt automatic recovery.
+    finishPageNotice(line);
+    return row;
+  }
+}
+
+// Opt in only at display reads, outside transport and shell admission. Each
+// renderer retains its own cancellation even when the API shared the request.
+export function displayView(api, name, args, options) {
+  // During cold opening there may be no other background reads yet to
+  // confirm HTTP recovery. Let the retry itself supply that confirmation.
+  return displayRead(api, name, args, retry => api.view(name, args,
+    retry && api.connectionGate?.() ? { ...options, readClass: 'background' } : options), options);
+}
+
+export function displayRead(api, name, args, read, { signal, whileBusy } = {}) {
+  if (!readSubject(name)) return read();
+  // The outline may queue a list before the shell has a page. Resolve the
+  // page owning that read when it answers, then keep that owner for retries.
+  const manager = () => (typeof api === 'function' ? api() : api)?.readNotices;
+  const valid = () => !signal?.aborted && (!whileBusy || whileBusy());
+  const key = JSON.stringify([name, args]);
+  return read().then(value => {
+    const notices = manager();
+    if (notices?.current() && valid()) notices.rows.get(key)?.settle(value);
+    return value;
+  }, error => {
+    const notices = manager();
+    const current = () => notices?.current() && valid();
+    if (!current() || !failedRead(error)) throw error;
+    let row = notices.rows.get(key);
+    if (!row) {
+      const waiting = new Set();
+      const settle = (value, failure) => {
+        if (notices.rows.get(key) === row) notices.clear(key);
+        for (const owner of waiting) owner.finish(value, failure);
+      };
+      // A serialized list may itself be waiting for this read to finish
+      // before it can take another refresh. Give it a fresh turn on recovery.
+      const later = () => {
+        row.timer = setTimeout(() => {
+          if (notices.rows.get(key) !== row) return;
+          if (notices.current()) void row.run();
+          else later(); // A temporary identity check can fence this turn.
+        }, 5000);
+      };
+      const retry = async () => {
+        clearTimeout(row.timer);
+        for (const owner of waiting) if (!owner.current()) owner.finish(null, cancelled());
+        const owner = [...waiting].at(-1);
+        if (!owner) return;
+        try {
+          const value = await owner.read(true);
+          if (owner.current()) settle(value);
+          else owner.finish(null, cancelled());
+        } catch (failure) {
+          if (!owner.current()) owner.finish(null, cancelled());
+          else if (!failedRead(failure)) settle(null, failure);
+        }
+        if (waiting.size) later();
+      };
+      row = notices.offer(key, name, retry, () => settle(null, cancelled()));
+      Object.assign(row, { waiting, settle });
+      later();
+    }
+    return new Promise((resolve, reject) => {
+      const abort = () => owner.finish(null, cancelled());
+      const owner = { read, current, finish(value, failure) {
+        if (!row.waiting.delete(owner)) return;
+        signal?.removeEventListener('abort', abort);
+        if (!row.waiting.size && notices.rows.get(key) === row) notices.clear(key);
+        if (failure || !current()) reject(failure ?? cancelled());
+        else resolve(value);
+      } };
+      row.waiting.add(owner);
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+  });
+}
+
+// A live resource can need several reads. Suspend just the failed call,
+// leaving its earlier answers in the renderer. Yield the pass to Freshness so
+// other resources can run and its normal backoff can retry the exact call too.
+export class LiveReads {
+  constructor(notices, read, current) {
+    this.notices = notices;
+    this.read = read;
+    this.current = current;
+    this.waiting = new Set();
+  }
+  async view(name, args) {
+    if (!this.active()) throw cancelled();
+    try {
+      const answer = await this.read(name, args);
+      if (!this.active()) throw cancelled();
+      return answer;
+    }
+    catch (error) {
+      if (!this.active() || !readSubject(name) || !failedRead(error)) throw error;
+      return new Promise((resolve, reject) => {
+        const finish = (value, failure) => {
+          this.waiting.delete(entry);
+          this.notices.clear(entry);
+          if (failure) reject(failure);
+          else resolve(value);
+        };
+        const entry = { cancel: () => finish(null, cancelled()), retry: async () => {
+          if (!this.active()) return entry.cancel();
+          try {
+            const answer = await this.read(name, args);
+            if (this.active()) finish(answer);
+            else entry.cancel();
+          }
+          catch (failure) {
+            if (this.active() && failedRead(failure)) this.failed(failure);
+            else finish(null, failure);
+          }
+        } };
+        this.waiting.add(entry);
+        entry.row = this.notices.offer(entry, name, entry.retry, entry.cancel);
+        this.failed(error);
+      });
+    }
+  }
+  active() { return !this.stopped && this.current() && this.notices.current(); }
+  async run(refresh) {
+    // Keep a single listener on the renderer even through a long outage.
+    // A manual retry can complete between passes, so retain its result.
+    if (!this.result) {
+      await new Promise((resolve, reject) => {
+        this.failed = reject;
+        this.resume = resolve;
+        if (!this.task) {
+          const finish = result => {
+            this.result = result;
+            for (const entry of this.waiting) entry.cancel();
+            this.resume();
+          };
+          this.task = Promise.resolve().then(() => refresh((name, args) => this.view(name, args)))
+            .then(value => finish({ value }), error => finish({ error }));
+        } else for (const entry of this.waiting) {
+          if (this.active()) void entry.row.run();
+          else entry.cancel();
+        }
+      });
+    }
+    if ('error' in this.result) throw this.result.error;
+    return this.result.value;
+  }
+  stop() {
+    this.stopped = true;
+    for (const entry of this.waiting) entry.cancel();
+  }
+}

@@ -1202,7 +1202,7 @@ test('a line a caller put into words goes once the page reaches Theseus, and a p
 // for one still out when the feed came back; for one begun after, at the next
 // answer of any kind, never only at a reconnection.
 test('a connection line shows only while the page is not connected and nothing has answered since; what it held up goes at the next answer', async () => {
-  const timedOut = 'Reader request timed out. Your writing is kept.', lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const timedOut = 'Reader request timed out. Your writing is kept.', lost = 'Couldn’t refresh this topic.';
   const renewals = [], { f, live } = restartable(renewals);
   await f.initialize(); await drain();
   const said = id => f.get(id).hidden ? '' : f.get(id).textContent;
@@ -1339,7 +1339,7 @@ test('a request that gets no answer while the feed still reads live says so, and
   const { f, sockets, pages, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const lost = 'Couldn’t refresh this item.';
   f.registry.open = () => new RealApi('fixture-session', async () => { throw new TypeError('Failed to fetch'); }).view('source', {});
   f.registry.current = null;
   await f.openSource({ kind: 'message', id: 'm1' }); await drain();
@@ -1357,7 +1357,7 @@ test('a connection line hidden while the feed was up shows again when it goes do
   const { f, sockets, held, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const lost = 'Couldn’t refresh this item.';
   // A request still out when the feed named a commit (and the reads the commit
   // asked for were answered), which then gets no answer.
   const gate = defer();
@@ -1484,8 +1484,8 @@ test('property: after every step of any interleaving of requests, the live feed 
     proxy: () => new Response('', { status: 502 }),
     session: () => new Response(JSON.stringify({ recorded: false, error: { code: 'SESSION_REQUIRED', message: 'Open this instance to establish a session.' } }), { status: 401 }),
   };
-  const words = { refusal: 'This topic is closed.', nothing: 'Connection interrupted. Confirmation is unknown; your writing is kept.',
-    proxy: 'Theseus returned an unreadable response. Confirmation is unknown.', session: 'Open this instance to establish a session.', ranOut: timedOut };
+  const words = { refusal: 'This topic is closed.', nothing: 'Couldn’t refresh this topic.',
+    proxy: 'Couldn’t refresh this topic.', session: 'Open this instance to establish a session.', ranOut: timedOut };
   // Leave one of the document's four foreground places for renewal/bootstrap.
   // Held reads still overlap; an arbitrary queued read cannot finish before
   // the earlier gates which this same sequential driver alone can release.
