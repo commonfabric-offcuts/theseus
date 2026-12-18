@@ -111,6 +111,17 @@ for (const width of [1280, 390]) {
     };
     await boundaryPage.route('**/api/view', async route => {
       const request = route.request().postDataJSON();
+      // Current message waits carry the cover writer's instructions. Recreate
+      // the legacy clipped excerpt here, with real source reads and edits.
+      if (request.name === 'for_you') {
+        const response = await route.fetch();
+        const answer = await response.json();
+        for (const { wait } of answer.items ?? []) {
+          const target = Object.values(boundary).find(item => item.id === wait.message_id);
+          if (target) wait.text = target.excerpt;
+        }
+        return route.fulfill({ response, json: answer });
+      }
       const id = request.name === 'source' && request.args?.source_ref?.id;
       if (!Object.values(boundary).some(source => source.id === id)) return route.continue();
       sources.set(id, (sources.get(id) ?? 0) + 1);

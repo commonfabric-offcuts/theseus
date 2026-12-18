@@ -56,16 +56,15 @@ class TeamPreview(TeamCase):
         with patch("aim_next.conversation._now_ms", return_value=ms):
             return self.committed(self.timed_command(ms, "message.post", {"body": body, **fields}, topic, actor))["message_id"]
 
-    def for_you_resources(self):
-        now = int(time.time() * 1000)
+    def for_you_files(self, prefix, filename="workshop.txt", pictures=5):
         picture = b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
         )
-        files = [(f"preview-{index}.png", "image/png", picture) for index in range(1, 6)]
-        files.append(("workshop.txt", "text/plain", b"Fixture workshop notes"))
+        files = [(f"preview-{index}.png", "image/png", picture) for index in range(1, pictures + 1)]
+        files.append((filename, "text/plain", b"Fixture workshop notes"))
         attachments = []
-        for name, content_type, data in files:
-            media_id = "for-you-" + name
+        for index, (name, content_type, data) in enumerate(files):
+            media_id = f"for-you-{prefix}-{index}"
             publish = "publish-" + media_id
             self.committed(self.command("media.begin", {
                 "name": name, "content_type": content_type, "size_bytes": len(data),
@@ -77,6 +76,36 @@ class TeamPreview(TeamCase):
                 "expected": {"media_revision": 1, "authority": self.pin},
             }, BytesIO(data)))
             attachments.append({"id": media_id})
+        return attachments
+
+    def for_you_deliveries(self):
+        now = int(time.time() * 1000)
+        rows = {}
+        for index, kind in enumerate(("message", "decision", "answer", "page", "preview")):
+            root = self.post("Original request for " + kind + " https://example.test/root", ms=now + index * 2)
+            filename = "x" * 296 + ".txt" if kind == "decision" else kind + ".txt"
+            files = self.for_you_files(kind, filename, 5 if kind == "preview" else 1)
+            link = "https://example.test/report" if kind == "answer" else "?topic=t1&message=" + root
+            body = "See [Map](https://example.test/map) [Notes](https://example.test/notes) " \
+                   f"[Original]({link}) [More](https://example.test/more)"
+            source = self.post(body, ms=now + index * 2 + 1, actor="agent-a", reply_to=root,
+                               reply_without_quote="All of the original request.", intent="tell",
+                               addressees=["owner"], attachments=files)
+            cover = self.store.view("agent-a", "dossier_cover", {"message_id": root})
+            if kind == "message":
+                fields = {"waiting": [{"text": "Read [Context](https://example.test/context)",
+                                       "default": "Wait", "message_id": source}]}
+            else:
+                fields = {"payload": {"kind": kind, "message_id": source, "link": link,
+                                      "text": "Last night at a glance" if kind == "preview" else kind.title()}}
+            self.committed(self.command("stack.cover", {"nature": "Build", **fields}, {"message_id": root},
+                                        {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+            rows[kind] = {"root": root, "source": source, "link": link, "filename": filename, "file": files[-1]["id"]}
+        return rows
+
+    def for_you_resources(self):
+        now = int(time.time() * 1000)
+        attachments = self.for_you_files("ask")
 
         def ask(text, body, offset, files=(), root=None, **extra):
             return self.post(body, ms=now + offset, actor="agent-a", addressees=["owner"], intent="ask",
@@ -857,6 +886,8 @@ def main():
                     answer = {"preview": preview}
                 elif request["method"] == "for-you-resources":
                     answer = case.for_you_resources()
+                elif request["method"] == "for-you-deliveries":
+                    answer = case.for_you_deliveries()
                 elif request["method"] == "for-you-resource-edit":
                     ref = {"kind": "message", "id": request["source"]}
                     source = case.store.view("agent-a", "source", {"source_ref": ref})
@@ -904,7 +935,7 @@ def main():
                         case.committed(case.command("stack.cover",
                             {"waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}]},
                             {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
-                        answer[kind] = {"id": source, "url": url}
+                        answer[kind] = {"id": source, "url": url, "excerpt": " ".join(body[:280].split())}
                 elif request["method"] == "for-you-link-edit":
                     answer = case.committed(case.command("message.edit", {"body": "Read   " + request["url"]},
                         {"message_id": request["source"]}, {"message_revision": 1}, actor="agent-a"))
