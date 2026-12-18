@@ -1497,7 +1497,8 @@ export class OutlineRail {
         this.tree.say('Your order changed on another device; this shows it now.');
         this.readOrder(scope, target, level);
       }
-      else if (result.failed && !reportScriptFault(result.failed)) this.tree.say(`Your order could not be saved, so it is back as it was: ${result.failed.message}`);
+      else if (result.failed && !result.failed.checking && !reportScriptFault(result.failed))
+        this.tree.say(`Your order could not be saved, so it is back as it was: ${result.failed.message}`);
       return result;
     });
   }

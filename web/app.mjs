@@ -33,6 +33,7 @@ import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-targe
 import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
+import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
 import { fileDossierKey, readerDossierKey } from './pane-keys.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
@@ -5007,7 +5008,9 @@ function registerOneDossierWorkflow(view) {
         args: { through_message_id: through } };
       pendingClears.set(key, envelope);
     }
-    const receipt = await api.command(envelope);
+    const receipt = await api.command(envelope, { onChecked: () => {
+      if (pendingClears.get(key) === envelope) pendingClears.delete(key);
+    } });
     if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) pendingClears.delete(key);
     if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
         receipt.result?.topic_id !== topicId || receipt.result?.message_id !== root)
@@ -5078,7 +5081,8 @@ function registerOneDossierWorkflow(view) {
     }
     composer.setDossierReply(root && {
       root, show,
-      fit() { replies.surface(owner.cards.get(root))?.bar.fit(); },
+      get composer() { return replies.surface(owner.cards.get(root)); },
+      fit() { this.composer?.bar.fit(); },
       focusWhenReady() { opening.focus = document.activeElement; },
     }, { afterFirstPaint });
   }
@@ -5200,8 +5204,8 @@ function feedOf() {
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     beginTiming,
-    send: async (envelope, timing) => {
-      const receipt = await api.command(envelope, { timing });
+    send: async (envelope, timing, recovery) => {
+      const receipt = await api.command(envelope, { timing, ...recovery });
       if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result);
       return receipt;
     },
@@ -5824,7 +5828,9 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
       args: { from_seq: item.seq, seq: item.seq, seen_revisions: { [item.id]: revision } } };
     dossierNewReads.set(key, envelope);
   }
-  const receipt = await api.command(envelope);
+  const receipt = await api.command(envelope, { onChecked: () => {
+    if (dossierNewReads.get(key) === envelope) dossierNewReads.delete(key);
+  } });
   // A recorded refusal ends this operation too; a later explicit press is
   // a new act. Only an unconfirmed attempt retains its exact request.
   if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) dossierNewReads.delete(key);
@@ -7308,6 +7314,7 @@ async function toggleMark() {
   let receipt;
   try { receipt = await marks.send(ref.id, !state.marked, state.mark_revision); }
   catch (error) {
+    if (error.checking) return;
     const { kind, why } = notTaken({ error });
     const words = kind === 'unreached' ? 'Connection interrupted; whether the mark was saved is unknown.' : kind === 'refused' ? `The mark was not saved${why ? `: ${why}` : ''}.`
       : kind === 'unconfirmed' ? `Not known whether the mark was saved: ${NOT_TAKEN[kind]}.` : `The mark was not saved: ${NOT_TAKEN[kind]}.`;
@@ -8010,6 +8017,7 @@ async function markFromMenu(messageId, marked) {
     if (receipt?.error?.code === 'REVISION_CONFLICT' && now?.marked === marked) return;
     if (!state && receipt?.error?.code === 'REVISION_CONFLICT' && now) receipt = await marks.send(messageId, marked, now.mark_revision);
   } catch (error) {
+    if (error.checking) return;
     if (notTaken({ error }).kind === 'unreached') status(Error('Connection interrupted; whether the mark was saved is unknown. Choose it again to send the same request.', { cause: error }));
     else markRefused(messageId, marked, { error });
     return;
@@ -9545,7 +9553,7 @@ async function openDockNotices({ restorePrevious = true } = {}) {
   }
 }
 
-async function changeDockNotices(archive) {
+async function changeDockNotices(archive, checked = null) {
   const feed = stackFeed, dock = openDossiers, page = feed?.noticePage, owner = registry, access = listAccessEpoch;
   if (!page || page.busy || !canReadOpenDossiers()) return;
   const current = () => feed === stackFeed && dock === openDossiers && owner === registry && access === listAccessEpoch &&
@@ -9561,8 +9569,20 @@ async function changeDockNotices(archive) {
       page.requests.set(key, request);
     }
     let receipt;
-    try { receipt = await api.command(request); }
-    catch (error) { receipt = error.details; }
+    if (checked) {
+      receipt = checked;
+      checked = null;
+    } else try {
+      const offset = action.offset;
+      receipt = await api.command(request, { onChecked: answer => {
+        if (kind === 'stack.batch' && current() && feed.noticePage === page && page.action === action &&
+            action.offset === offset && page.requests.get(key) === request)
+          run(() => changeDockNotices(archive, answer));
+      } });
+    } catch (error) {
+      if (error.checking) throw Object.assign(error, { uncertain: true });
+      receipt = error.details;
+    }
     if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id ||
         receipt.kind !== kind || receipt.recorded !== true || !['rejected', 'committed'].includes(receipt.status) ||
         receipt.error?.code === 'INTERNAL_ERROR')
@@ -9581,7 +9601,8 @@ async function changeDockNotices(archive) {
   };
   const target = { topic_id: page.topicId };
   if (page.action && archive !== page.action.archive) {
-    status(page.action.archive ? 'Retry Archive to confirm the earlier request.' : 'Retry Put away to confirm the earlier request.');
+    if (page.action.checking) page.controls[Number(page.action.archive)].focus();
+    else status(page.action.archive ? 'Retry Archive to confirm the earlier request.' : 'Retry Put away to confirm the earlier request.');
     return;
   }
   const action = page.action ??= { archive, offset: 0, archived: [],
@@ -9614,10 +9635,12 @@ async function changeDockNotices(archive) {
       ?.focus({ preventScroll: true });
   } catch (error) {
     finished = !error.uncertain;
+    action.checking = error.checking;
     throw error;
   } finally {
     page.busy = false;
-    for (const button of page.controls) button.disabled = false;
+    // While this batch is unresolved only its own action can resume it.
+    for (const [index, button] of page.controls.entries()) button.disabled = !finished && index !== Number(archive);
     if (finished) page.action = null;
     if (finished && archived.length && current()) {
       const count = archived.reduce((total, receipt) => total + receipt.result.changes.length, 0);
@@ -10026,6 +10049,7 @@ function placeUpdateStatus(dialog) {
   const notice = $('updates-status'), inReader = dialog.open && dialog.matches(':modal');
   const home = inReader ? $('reader-updates') : $('page-notices');
   if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
+  api?.commandChecks?.place(home);
   repaintChoiceNotices(document);
   releaseToasts?.place();
 }
@@ -10692,6 +10716,8 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
+  const client = api;
+  api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
   const openTiming = shell.openingTiming?.(thisRun);
   api.openingTiming = openTiming;
   openTiming?.modulesRan(openTiming.kind === 'cold' ?
