@@ -127,7 +127,6 @@ function display(part) {
 }
 
 function fit(sheet, groups, win) {
-  if (!sheet.isConnected) return;
   // Never hide the row someone just opened. Closed sections do not count.
   if (groups.some(group => group.expanded && group.node.getClientRects().length) ||
       [...sheet.querySelectorAll('.cover-evidence-row:not([hidden])')].some(row => row.getClientRects().length)) return;
@@ -170,7 +169,9 @@ function fit(sheet, groups, win) {
 }
 
 export function prepareCoverVisuals(doc, sheet) {
-  observers.get(sheet)?.observer.disconnect();
+  const previous = observers.get(sheet);
+  previous?.observer.disconnect();
+  previous?.visibility?.disconnect();
   observers.delete(sheet);
   const groups = [];
   for (const node of sheet.querySelectorAll('[data-cover-shape],.cover-bar-figure')) {
@@ -200,16 +201,38 @@ export function prepareCoverVisuals(doc, sheet) {
       for (const cover of doc.querySelectorAll('.dossier-cover')) observers.get(cover)?.schedule();
     });
   }
-  let frame;
+  let frame, enteringAt;
   const schedule = () => {
     if (frame) return;
     frame = win.requestAnimationFrame(() => {
       frame = null;
-      if (observers.get(sheet)?.observer === observer) fit(sheet, groups, win);
+      if (observers.get(sheet)?.observer !== observer || !sheet.isConnected) return;
+      // Let the swipe settle before fitting a preview that just entered view.
+      if (enteringAt !== undefined) {
+        const top = sheet.getBoundingClientRect().top;
+        if (top !== enteringAt) {
+          enteringAt = top;
+          return schedule();
+        }
+        enteringAt = undefined;
+      }
+      fit(sheet, groups, win);
     });
   };
   const observer = new win.ResizeObserver(schedule);
-  observers.set(sheet, { observer, schedule });
+  // A mounted cover can enter at a different height on each visit without
+  // resizing. A positive threshold also catches movement past edge contact.
+  const visibility = win.IntersectionObserver && new win.IntersectionObserver(entries => {
+    const entry = entries.at(-1);
+    if (win.innerWidth > 640 || !entry.isIntersecting) {
+      enteringAt = undefined;
+      return;
+    }
+    enteringAt = entry.boundingClientRect.top;
+    schedule();
+  }, { threshold: [0, 0.001] });
+  observers.set(sheet, { observer, visibility, schedule });
+  visibility?.observe(sheet);
   observer.observe(sheet);
   for (const { node } of groups) observer.observe(node);
 }
