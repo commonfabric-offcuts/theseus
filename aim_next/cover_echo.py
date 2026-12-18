@@ -69,7 +69,7 @@ def _fence_open(line, following):
     return opening
 
 
-def _heading_labels(words):
+def _heading_labels(words, *, keep_fold_marker=False):
     words = words.rstrip(" \t")
     stem = words.rstrip("#")
     if not stem or stem.endswith((" ", "\t")):
@@ -77,6 +77,8 @@ def _heading_labels(words):
     marker = _BAR_HEADING.search(words)
     if marker:
         return words, words[:marker.start()].lower()
+    if keep_fold_marker:
+        return words, None
     unfolded = words.removesuffix("{folded}")
     label = unfolded.rstrip(" \t") if unfolded.endswith((" ", "\t")) else words
     return label, None
@@ -137,7 +139,7 @@ def _list_continuation(line):
             not _QUOTE.match(line) and not _RULE.fullmatch(line))
 
 
-def _sections(field, text):
+def _sections(field, text, *, keep_fold_marker=False):
     """Keep source line numbers and mask literal blocks while scanning headings."""
     label, bar_label, lines, tables = field, None, [], []
     fence, box, block_end = None, False, 0
@@ -167,7 +169,7 @@ def _sections(field, text):
         head = _HEADING.match(line)
         if head:
             yield label, bar_label, lines, tables
-            heading, bar_label = _heading_labels(head[1])
+            heading, bar_label = _heading_labels(head[1], keep_fold_marker=keep_fold_marker)
             label = heading or field
             lines, tables = [], []
             in_list = False

@@ -49,35 +49,40 @@ def visual_parts():
     return [dict(zip(_PART_FIELDS, part)) for part in _PARTS]
 
 
-def parts_written(sections, *, payload_image=None, hero=None, hero_written=False):
+def parts_written(sections, *, payload_image=None, hero_image=None, hero_written=False):
     """Match authored cover blocks, excluding quoted and fenced examples."""
     used = set()
-    if hero and hero_written:
+    if hero_image and hero_written:
         used.add("hero")
-    if payload_image and (not hero or payload_image["id"] != hero["media_id"]):
-        used.add("payload-picture")
+    if payload_image:
+        digest = payload_image.get("sha256")
+        same_picture = hero_image and (payload_image["id"] == hero_image["id"] or
+                                       digest and digest == hero_image.get("sha256"))
+        if not same_picture:
+            used.add("payload-picture")
     for field, text in sections.items():
         if not text:
             continue
-        for label, bars, lines, tables in _sections(field, text):
+        for label, bars, lines, tables in _sections(field, text, keep_fold_marker=True):
             goal = _GOAL_HEADING.search(label)
             chart = bars is not None or goal and math.isfinite(float(goal[1]))
             if not tables and _checks(lines):
                 used.add("checks")
             for header, rows in tables:
-                aligned = [cells for _, cells in rows if len(cells) == len(header)]
                 if chart and _bar_table(header, rows, allow_units=True):
                     used.add("chart")
                     chart = False
                 elif header[0] == "Slot":
-                    if len(header) >= 2 and any(row[0].casefold() in ("now", "next") and row[1] for row in aligned):
+                    if any(row[0].casefold() in ("now", "next") and any(row[1:]) for _, row in rows):
                         used.add("now-next")
+                elif "Step" in header and "State" in header:
+                    continue
                 elif field == "when" and header[0].casefold() in ("time", "when") and len(header) >= 2:
-                    if any(row[0] and row[1] for row in aligned):
+                    if any(len(row) >= 2 and row[0] and row[1] for _, row in rows):
                         used.add("timeline")
-                elif field == "what" and "State" in header and "Step" not in header:
+                elif field == "what" and "State" in header:
                     state = header.index("State")
-                    if any(row[state] for row in aligned):
+                    if any(len(row) > state and row[state] for _, row in rows):
                         used.add("status-table")
     return used
 

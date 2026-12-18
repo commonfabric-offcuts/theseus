@@ -86,12 +86,38 @@ class VisualPartCase(test_dossier_covers.CoverCase):
         self.committed(self.cover(public, {"sections": {"what": quoted, "when": "```\n" + TIMELINE + "\n```"}}))
         self.assertEqual(self.usage("owner", "agent-a"), dict.fromkeys(PARTS, 0))
 
+    def test_step_edits_attribute_only_the_strip_to_the_writer(self):
+        root = self.post("Check the release")
+        how = "## Verify\n\n- [ ] Check\n\n## Progress\n\n" + STEPS
+        self.committed(self.cover(root, {"sections": {"how": how}}))
+        for invalid in (None, {}, {"other": "Write"}, {"next": 5}, {"now": " "}):
+            self.rejected(self.cover(root, {"steps": invalid}, revision=1, actor="agent-b"), "INVALID_ARGUMENT")
+        code, output, error = self.run_cli("cover", root, "--now", "Compare", actor="agent-b")
+        self.assertEqual(code, 0, error)
+        self.assertNotIn("untouched sections: How", output)
+        self.committed(self.command("cover_trial.set", {"enabled": True},
+                                    target={"workspace_id": "w1", "actor_id": "agent-b"}))
+        self.post("Review started.", actor="agent-b", reply_to=root, cover_check={
+            "root_id": root, "cover_revision": 2, "update": {"now": "Review"},
+        })
+        current = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.assertEqual(current["cover_revision"], 3)
+        sections = {row["key"]: row["text"] for row in current["cover"]["sections"]}
+        self.assertEqual(sections["how"], how.replace("| Now | Check |", "| Now | Review |"))
+        self.assertEqual(self.usage("owner", "agent-b"), dict.fromkeys(PARTS, 0) | {"now-next": 2})
+        self.assertEqual(self.usage("agent-a"), dict.fromkeys(PARTS, 0) | {"checks": 1, "now-next": 1})
+        self.committed(self.cover(root, {"sections": {"how": how}, "steps": {"now": "Verify"}},
+                                  revision=3, actor="agent-b"))
+        self.assertEqual(self.usage("agent-b"), dict.fromkeys(PARTS, 0) | {"checks": 1, "now-next": 3})
+
     def test_hero_counts_once_when_the_payload_names_the_same_image(self):
-        hero = {"message_id": "opening", "media_id": "picture"}
-        image = {"id": "picture"}
-        self.assertEqual(parts_written({}, payload_image=image, hero=hero, hero_written=True), {"hero"})
-        self.assertEqual(parts_written({}, payload_image=image, hero=hero), set())
-        self.assertEqual(parts_written({}, payload_image={"id": "second"}, hero=hero, hero_written=True),
+        hero = {"id": "picture", "sha256": "same"}
+        image = {"id": "picture", "sha256": "same"}
+        self.assertEqual(parts_written({}, payload_image=image, hero_image=hero, hero_written=True), {"hero"})
+        self.assertEqual(parts_written({}, payload_image=image, hero_image=hero), set())
+        self.assertEqual(parts_written({}, payload_image={"id": "second", "sha256": "same"}, hero_image=hero), set())
+        self.assertEqual(parts_written({}, payload_image=image, hero_written=True), {"payload-picture"})
+        self.assertEqual(parts_written({}, payload_image={"id": "second"}, hero_image=hero, hero_written=True),
                          {"hero", "payload-picture"})
 
     def test_charts_keep_the_table_when_values_do_not_share_a_numeric_scale(self):
@@ -99,4 +125,16 @@ class VisualPartCase(test_dossier_covers.CoverCase):
         self.assertEqual(parts_written({"what": CHART + "\n| Feed | 2 s |"}), set())
         self.assertEqual(parts_written({"what": CHART.replace("| Time |", "| Time (s) |")}), set())
         self.assertEqual(parts_written({"what": CHART.replace("217 ms", "217oops")}), set())
+        self.assertEqual(parts_written({"what": CHART.replace("goal=300}", "goal=300} {folded}")}), set())
+        self.assertEqual(parts_written({"what": CHART.replace("goal=300}", "goal=300} ###")}), {"chart"})
         self.assertEqual(parts_written({"when": TIMELINE.replace("Time", "when")}), {"timeline"})
+
+    def test_visible_cells_survive_ragged_rows_and_step_tracks_take_precedence(self):
+        status = "| Work | State | Evidence |\n| --- | --- | --- |\n| Reader | Ready |"
+        self.assertEqual(parts_written({"what": status}), {"status-table"})
+        timeline = "| When | Event | Evidence |\n| --- | --- | --- |\n| 09:00 | Check |"
+        self.assertEqual(parts_written({"when": timeline}), {"timeline"})
+        track = "| When | Step | State |\n| --- | --- | --- |\n| 09:00 | Check | now |"
+        self.assertEqual(parts_written({"when": track, "what": track}), set())
+        steps = "| Slot | Task | Details |\n| --- | --- | --- |\n| Now | | Check |"
+        self.assertEqual(parts_written({"how": steps}), {"now-next"})
