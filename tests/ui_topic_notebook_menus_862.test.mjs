@@ -76,8 +76,8 @@ test('862 a starred Notebook row opens the existing list from one named read', a
   assert.equal(f.shown[0].items, choices); assert.deepEqual(f.sent, []);
 });
 
-// Keep the case name used by the release comparison.
-test('Title buttons leave New dossier to the rail on a topic and keep the outcome pencil', () => {
+// Keep the release case names. Item 1394 moves New message out of the topic title row.
+test('893 title buttons use New message, settings, overflow order for Topic Tab and arrow reach; outcomes keep their order', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   assert.match(html, /id="topic-menu"[^>]*aria-label="This topic"[^>]*aria-haspopup="menu"/);
   const row = html.match(/<div class="title-row">([\s\S]*?)<\/div><p id="topic-description"/)[1];
@@ -116,7 +116,7 @@ test('Title buttons leave New dossier to the rail on a topic and keep the outcom
   }
 });
 
-test('A renaming reader reaches the title, pencil and topic menu in Tab order', () => {
+test('893/805 a renaming reader reaches title, pencil, New message, settings, overflow in template Tab order', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const row = html.match(/<div class="title-row">([\s\S]*?)<\/div><p id="topic-description"/)[1];
   const r = renderer799(), doc = r.list.ownerDocument, header = doc.createElement('header');

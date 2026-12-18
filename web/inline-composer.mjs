@@ -168,7 +168,7 @@ export class InlineComposer {
     this.bar = new ComposeBar({ root: this.root, field: this.field, notice: this.$('notice'), panels: { who: this.$('who-panel'), plus: this.$('plus-panel') },
       openers: { who: this.$('who-chip'), plus: this.$('plus-button') }, taller: this.$('taller-field'), editor: () => this.editor, naming: this.naming,
       changed: (_state, panel) => { if (panel === 'who' && this.editor) this.paintRecipients(); } });
-    // New message at the top of a topic page pops this composer up on its
+    // New dossier in the Dossiers heading pops this composer up on its
     // own, ready to type; Escape, ✕ or a press outside puts it back in its
     // place in the feed, just above More (reply-stacks.mjs), its writing kept. Shown only where the composer is
     // (aim.css), so it is never one more row of buttons.

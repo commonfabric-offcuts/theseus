@@ -132,16 +132,12 @@ export class OpenDossiers {
       newMessage.dataset.pagePart = '';
       newMessage.className = 'floating-window-action new-dossier-action';
       newMessage.setAttribute('aria-label', 'New dossier');
-      const create = element(doc, 'button', newMessage.className);
+      const create = this.popupCreate = element(doc, 'button', newMessage.className);
       create.type = 'button';
       create.setAttribute('aria-label', 'New dossier');
       create.setAttribute('aria-haspopup', 'dialog');
       create.setAttribute('aria-controls', 'new-message-sheet');
       create.append(glyph('new-dossier', doc));
-      create.onclick = () => {
-        this.close(true);
-        newMessage.click();
-      };
       this.popupHead.append(create);
     }
     this.popup.append(this.popupHead, this.popList.box, this.popupSaid);
@@ -341,7 +337,8 @@ export class OpenDossiers {
     if (this.hideDossiers) {
       if (!this.popupHide) {
         this.popupHide = this.hideQuietButton();
-        this.heading.after(this.popupHide);
+        if (this.popCount) this.popCount.before(this.popupHide);
+        else this.popupHead.append(this.popupHide);
       }
       this.rail.hideQuiet = this.hideQuietButton();
       part.summary.append(this.rail.hideQuiet);
@@ -651,7 +648,7 @@ export class OpenDossiers {
     if (this.viewSwitchAvailable && !this.popViewSwitch) {
       this.popViewSwitch = this.makeViewSwitch();
       this.popCount = element(this.doc, 'span', 'dock-popup-count');
-      this.popupHead.append(this.popViewSwitch, this.popCount);
+      this.popupHead.append(this.popViewSwitch, ...(this.popupHide ? [this.popupHide] : []), this.popCount);
     }
     if (this.viewSwitchAvailable && this.rail && !this.rail.viewSwitch) {
       this.rail.viewSwitch = this.makeViewSwitch();

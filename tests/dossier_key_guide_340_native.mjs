@@ -25,6 +25,9 @@ try {
     const guide = page.getByRole('dialog', { name: 'Pointer, keys and taps' });
     await guide.waitFor();
     const help = term => guide.locator('dt').filter({ hasText: term }).locator('xpath=following-sibling::dd[1]');
+    const reply = await help(/^Reply$/).innerText();
+    assert.match(reply, /press New dossier in the Dossiers heading or press ⌘Return/);
+    assert.doesNotMatch(reply, /✎ beside a topic/);
     const keys = await help(/^Dossier shortcuts$/).innerText();
     assert.match(keys, /⌘→ closes a dossier into Dossiers.*closed row in Dossiers to archive it.*⌘⌫ moves it to Trash/);
     assert.match(keys, /⌘↑ and ⌘↓ move the dossier up or down, as in the feed/);

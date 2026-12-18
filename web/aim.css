@@ -1514,7 +1514,7 @@ button.sent-file-tile:hover{border-color:var(--muted)}
   .image-choice>button[data-method=remove]::before{display:grid;place-items:center;width:1.5rem;height:1.5rem;border-radius:50%;border:1px solid var(--line);background:var(--panel)}
   .quote-pill{min-height:2.75rem}
 }
-/* The topic's new message: a quiet mark beside the title opens the composer on its own; at rest, in the feed just above More, it is the same composer, one line until written in. */
+/* The shared button stays in the outcome title row. Topics move it to Dossiers. */
 .new-message{flex:0 0 auto;display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;padding:0;color:var(--muted);border-color:transparent;background:transparent}
 .new-message:hover{color:var(--ink);background:var(--soft)}
 .topic-header #new-message:not([data-outcome-pencil]),

@@ -11400,7 +11400,8 @@ async function initialize() {
     read: async () => (await readTopic()).participants });
   teamLink.onclick = event => followPlainLink(event, () => openAgentsTab(teamLink));
   const headerNote = topic.kind === 'conversation' ? null : $('phone-note');
-  for (const button of [$('new-message'), headerNote]) {
+  const popupCreate = openDossiers?.popupCreate;
+  for (const button of [$('new-message'), popupCreate, headerNote]) {
     button?.addEventListener('click', event => {
       if (button !== headerNote && openDossiers) {
         // A button inside the disclosure never folds it. On a phone, release
@@ -11413,6 +11414,11 @@ async function initialize() {
       event.stopImmediatePropagation();
     }, { capture: true });
   }
+  if (popupCreate) popupCreate.onclick = () => {
+    // Return to the count that opened Dossiers, even with a visible rail.
+    openDossiers.close(true);
+    inline?.pop('message', { returnFocus: document.activeElement });
+  };
   // The joined wake/member reads inform the topic's participants and who can receive a message.
   paintParticipants(topic, result.participants);
   // The topic as the topic view gives it, read once after a change that was not confirmed.

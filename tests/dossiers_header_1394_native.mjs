@@ -46,11 +46,12 @@ try {
       assert.equal(await rail.locator('#new-message > [data-pencil-glyph]').count(), 1);
       assert.equal(await rail.locator('#new-message > [data-pencil-glyph]').isVisible(), false);
     };
-    const close = async () => {
+    const close = async (escape = false) => {
       await writing.waitFor();
       assert.equal(await page.locator('dialog:modal').count(), 1);
       assert.equal(await page.locator('#main').evaluate(main => main.inert), false);
-      await press(sheet.locator('#new-message-close'));
+      if (escape) await page.keyboard.press('Escape');
+      else await press(sheet.locator('#new-message-close'));
       await sheet.waitFor({ state: 'hidden' });
       await page.locator('#messages #new-message-sheet:not([open]) #inline-composer').waitFor({ state: 'attached' });
     };
@@ -72,6 +73,22 @@ try {
       assert.ok(geometry.fits && geometry.beforeSwitch && geometry.center, JSON.stringify(geometry));
       assert.ok(geometry.width >= (phone ? 44 : 28) && geometry.height >= (phone ? 44 : 28));
       await page.screenshot({ path: out + '/' + look + '-' + width + '-' + name + '.png' });
+      const quiet = header.getByRole('button', { name: 'Hide quiet' });
+      assert.ok(await quiet.evaluate(button => {
+        const row = button.parentElement, box = button.getBoundingClientRect();
+        return box.left >= row.querySelector('.dock-view-switch').getBoundingClientRect().right - 1 &&
+          box.right <= row.querySelector('.sum, .dock-popup-count').getBoundingClientRect().left + 1;
+      }), 'Hide quiet follows the switch and precedes the count');
+      await press(quiet);
+      await quiet.locator('.open-dossiers-hide-answer').filter({ hasText: /^(1 hidden|Nothing quiet)$/ }).waitFor();
+      const feedback = await header.evaluate(row => {
+        const answer = row.querySelector('.open-dossiers-hide-answer');
+        return { width: row.clientWidth, content: row.scrollWidth, answer: answer.textContent,
+          fits: row.scrollWidth <= row.clientWidth + 1 && answer.scrollWidth <= answer.clientWidth + 1 };
+      });
+      cell.headers.at(-1).feedback = feedback;
+      assert.ok(feedback.fits, JSON.stringify(feedback));
+      if (!phone && name === 'rail') await page.screenshot({ path: out + '/' + look + '-feedback.png' });
       const folded = await rail.evaluate(row => row.parentElement.open);
       await press(button);
       await writing.waitFor();
@@ -81,16 +98,16 @@ try {
       await field.waitFor();
       if (name === 'rail') await field.fill(draft);
       else assert.equal(await field.inputValue(), draft);
-      await close();
+      await close(name === 'sheet');
+      const opener = name === 'sheet' ? pinned : phone ? drawer : button;
+      await page.waitForFunction(node => node === document.activeElement, await opener.elementHandle(), { timeout: 2500 });
     };
     if (phone) await press(drawer);
     await fromHeader(rail, 'rail');
-    if (phone) {
-      assert.equal(await drawer.getAttribute('aria-expanded'), 'false');
-      await press(pinned);
-      assert.equal(await popup.getAttribute('aria-label'), 'Dossiers');
-      await fromHeader(popup.locator('.open-dossiers-head'), 'sheet');
-    }
+    if (phone) assert.equal(await drawer.getAttribute('aria-expanded'), 'false');
+    await press(pinned);
+    assert.equal(await popup.getAttribute('aria-label'), 'Dossiers');
+    await fromHeader(popup.locator('.open-dossiers-head'), 'sheet');
     await page.keyboard.press('Meta+n');
     await writing.waitFor();
     assert.equal(await sheet.locator('#inline-writing-body').inputValue(), draft);
