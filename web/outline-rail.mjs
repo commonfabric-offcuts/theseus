@@ -333,7 +333,7 @@ export class OutlineRail {
   // a topic and a Conversation, and stays put while the run reads. The place
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed) {
-    this.topicRename?.cancelPending();
+    this.topicRename?.begin(feed);
     if (!feed) {
       this.renameClick?.clear();
       this.topicRename?.closeIdle();

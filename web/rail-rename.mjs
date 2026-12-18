@@ -123,8 +123,18 @@ export class RailTopicRename {
   }
 
   request(outcome, topic, row) {
-    if (this.outline.handles) return this.start(outcome, topic, row);
-    this.pending = { outcome, topic, row, session: sessionOf({ bootstrap: this.outline.bootstrap }) };
+    const handles = this.outline.handles;
+    if (handles?.route?.kind === 'topic' && handles.route.id === topic.id)
+      return this.start(outcome, topic, row);
+    this.pending = { outcome, topic, row, from: handles, session: sessionOf(handles ?? { bootstrap: this.outline.bootstrap }) };
+  }
+
+  begin(feed) {
+    this.opening = null;
+    // The browser's second click can arrive before the first click retires
+    // its old page. Carry that press across exactly one navigation.
+    if (feed && this.pending?.from && this.pending.from === this.outline.handles) this.pending.from = null;
+    else this.cancelPending();
   }
 
   cancelPending(target = null) {

@@ -94,3 +94,23 @@ test('cancelled full-title reads never open a late editor or report a late error
   await bad;
   assert.deepEqual(errors, []);
 });
+
+test('a second click before navigation retires its old page waits for the new topic', () => {
+  const bootstrap = { instance_id: 'i', actor: 'reader', authority: { authority_id: 'a', authority_epoch: 1 } };
+  const here = id => ({ bootstrap, route: { kind: 'topic', id } });
+  const outline = { doc: {}, bootstrap, handles: here('a') };
+  const rename = new RailTopicRename(outline);
+  const topic = { id: 'b' }, outcome = { id: 'w' }, row = { isConnected: true }, starts = [];
+  rename.start = (...args) => starts.push(args);
+  rename.request(outcome, topic, row);
+  assert.deepEqual(starts, []);
+  rename.begin(true);
+  rename.resume(here('b'));
+  assert.deepEqual(starts, [[outcome, topic, row]]);
+  rename.request(outcome, topic, row);
+  rename.begin(true);
+  outline.handles = null;
+  rename.begin(true);
+  rename.resume(here('b'));
+  assert.equal(starts.length, 1);
+});
