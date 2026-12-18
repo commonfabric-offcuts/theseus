@@ -319,14 +319,23 @@ try {
     assert.deepEqual(request.args.addressees, [agent]);
     assert.ok(request.args.body.includes(longName));
     await panel.waitFor({ state: 'detached' });
+    // Wait for the live feed to render the committed reply before reloading.
+    // WebKit cancels background reads if we reload during that update.
+    const reply = page.locator('.message-card[data-id="' + receipt.result.message_id + '"]');
+    await reply.waitFor();
+    assert.ok((await reply.textContent()).includes('Please redraw'));
     await thumbs.first().click();
-    await header.locator('.item-waiting').waitFor();
+    const waiting = async () => {
+      await header.locator('.item-waiting').waitFor();
+      await more();
+      assert.ok(await menu.getByRole('menuitem', { name: 'Waiting for an image update' }).isDisabled());
+      await page.keyboard.press('Escape');
+    };
+    await waiting();
+    await capture(look + '-before-reload');
     await page.reload();
-    await header.locator('.item-waiting').waitFor();
+    await waiting();
     await capture(look + '-waiting');
-    await more();
-    assert.ok(await menu.getByRole('menuitem', { name: 'Waiting for an image update' }).isDisabled());
-    await page.keyboard.press('Escape');
     const answer = await control({ method: 'agent_message', sender: agent, operation_id: '1381-answer-' + look,
       topic_id: topic, reply_to: receipt.result.message_id, reply_without_quote: 'Responding to the image request.',
       addressees: [actor], intent: 'tell', body: 'The schedule is up to date.' });
