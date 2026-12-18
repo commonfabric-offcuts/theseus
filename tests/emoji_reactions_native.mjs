@@ -61,18 +61,6 @@ try {
       if (phone) {
         const box = await add.boundingBox();
         assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
-        if (engine === 'chromium') {
-          const touch = await context.newCDPSession(page);
-          await rocket.scrollIntoViewIfNeeded();
-          const bounds = await rocket.boundingBox();
-          const hit = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-          await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [hit] });
-          try { await page.locator('.reaction-names-popover').waitFor(); }
-          finally { await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
-          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-          assert.equal(writes.length, 0, 'holding shows names and does not react');
-          await touch.detach();
-        }
       }
       await press(add);
       const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
@@ -106,6 +94,11 @@ try {
         assert.equal(await frequent.nth(1).evaluate(node => node === document.activeElement), true);
       }
       await picker.screenshot({ path: join(output, label + '-picker.png') });
+      const animals = picker.getByRole('button', { name: 'Animals & Nature', exact: true });
+      await press(animals);
+      assert.equal(await animals.getAttribute('aria-pressed'), 'true');
+      assert.ok(await picker.locator('.emoji-picker-scroll').evaluate(node => node.scrollTop > 0));
+      await press(picker.getByRole('button', { name: 'Frequent', exact: true }));
       if (phone) {
         await press(search);
         await add.evaluate(node => {
@@ -143,14 +136,18 @@ try {
       const authored = card.locator('[data-emoji="🎉"][aria-pressed="true"]');
       try {
         if (phone) await press(party);
-        else await page.keyboard.press('Enter');
+        else {
+          await page.keyboard.press('ArrowDown');
+          assert.equal(await party.evaluate(node => node === document.activeElement), true);
+          await page.keyboard.press('Enter');
+        }
         await picker.waitFor({ state: 'hidden' });
         await authored.waitFor();
         assert.equal(await authored.getAttribute('aria-busy'), 'true');
         await authored.and(card.locator('[data-emoji-pending]')).waitFor();
       } finally {
         gate.resolve();
-        await page.unroute(routePath, hold);
+        await page.unrouteAll({ behavior: 'wait' });
       }
       await authored.and(card.locator('[aria-busy=false]')).waitFor();
       assert.match(await authored.textContent(), /You$/);
@@ -192,7 +189,7 @@ try {
         assert.equal(await card.locator('[data-emoji="🦊"]').count(), 0);
       } finally {
         refusal.resolve();
-        await page.unroute(routePath, reject);
+        await page.unrouteAll({ behavior: 'wait' });
       }
       await press(add);
       await press(search);
@@ -207,7 +204,7 @@ try {
       await page.keyboard.press('Escape');
       await picker.waitFor({ state: 'hidden' });
       assert.equal(await add.evaluate(node => node === node.ownerDocument.activeElement), true);
-      const words = card.locator('.message-preview');
+      const words = card.locator('.message-preview.formatted');
       await press(words);
       await card.locator('.card-reply-composer').getByRole('textbox', { name: 'Reply', exact: true }).waitFor();
       await press(words);
@@ -301,11 +298,26 @@ try {
       await add.scrollIntoViewIfNeeded();
       await press(add);
       await picker.waitFor();
-      await press(otherCard.locator('.message-preview'));
+      await press(otherCard.locator('.message-preview.formatted'));
       await picker.waitFor({ state: 'hidden' });
       assert.equal(await otherCard.locator('.card-reply-composer').count(), 0, 'dismissing the picker leaves the other card idle');
       assert.equal(await page.locator('#reader').evaluate(node => node.open), false, 'the dismissal does not open Reader');
       await page.screenshot({ path: join(output, label + '-picker-dismissed.png') });
+      if (phone && engine === 'chromium') {
+        // Finish with the CDP hold. Chrome's next Playwright tap after that
+        // separate touch sequence does not produce a click on the control.
+        const touch = await context.newCDPSession(page);
+        await rocket.scrollIntoViewIfNeeded();
+        const bounds = await rocket.boundingBox();
+        const hit = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+        const count = writes.length;
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [hit] });
+        try { await page.locator('.reaction-names-popover').waitFor(); }
+        finally { await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(writes.length, count, 'holding shows names and does not react');
+        await touch.detach();
+      }
       assert.deepEqual(errors, []);
       completed.push(label);
       console.log(label);
