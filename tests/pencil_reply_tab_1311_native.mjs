@@ -59,7 +59,7 @@ try {
   const id = arrival.result.message_id;
   const card = stack.locator('.message-card[data-id="' + id + '"]');
   await card.locator('.message-author').hover();
-  await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
+  await card.getByRole('button', { name: 'Pop out message', exact: true }).press('Enter');
   const panel = feed.locator('[data-window-message="' + id + '"]');
   await nativeTab(panel);
   console.log(engine, 'Feed and pop-out Tab and Shift+Tab retained native focus movement');
