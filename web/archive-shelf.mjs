@@ -326,7 +326,8 @@ export class ArchiveShelf {
         this.tags?.learn(answer.tag_folds);
         if (tag && answer.tag_folds?.selected_count) this.learnTagCount?.(answer.tag_folds.selected_count);
         const total = answer.tag_folds?.total;
-        if (this.tagCount) this.tagCount.textContent = Number.isSafeInteger(total) && total >= 0 ? String(total) : '';
+        const count = Number.isSafeInteger(total) && total >= 0 ? String(total) : '';
+        if (this.tagCount && this.tagCount.textContent !== count) this.tagCount.textContent = count;
       }
       for (const item of answer.items) {
         if (!this.projected.has(item.message_id)) firstAdded ??= item.message_id;
@@ -356,14 +357,17 @@ export class ArchiveShelf {
     }
   }
   paintPaging() {
-    this.more.hidden = !(this.cursor || this.pageError);
+    const hideMore = !(this.cursor || this.pageError);
+    if (this.more.hidden !== hideMore) this.more.hidden = hideMore;
     this.more.disabled = this.pending === true;
     const count = this.list.every(({ stack }) => this.projected.has(dossierOf(stack))) ? this.remaining : null;
-    this.more.textContent = this.pageError ? 'Retry archives' : count == null ? 'Show more' : `Show ${count} more`;
+    const more = this.pageError ? 'Retry archives' : count == null ? 'Show more' : `Show ${count} more`;
+    if (this.more.textContent !== more) this.more.textContent = more;
     this.more.setAttribute('aria-label', this.pageError ? 'Retry loading archived dossiers'
       : count == null ? 'Show more archived dossiers' : `Show ${count} more archived dossiers`);
-    this.notice.textContent = this.pending ? 'Loading archives…' : this.pageError ? 'Could not load archived dossiers.'
+    const notice = this.pending ? 'Loading archives…' : this.pageError ? 'Could not load archived dossiers.'
       : this.pickedTag && this.archiveReady && !this.list.length && !this.cursor ? noTagMatches(this.pickedTag) : '';
+    if (this.notice.textContent !== notice) this.notice.textContent = notice;
   }
   paint(given, suppress = new Set(), notify = false) {
     if (this.gone) return;
@@ -418,7 +422,8 @@ export class ArchiveShelf {
     const fresh = looks.reduce((sum, look) => sum + look.fresh, 0);
     const total = (this.pickedTag ? null : this.dossierCount) ?? (!this.read ? list.length : this.remaining === null ? null :
       [...this.projected.keys()].filter(id => !suppress.has(id)).length + this.remaining);
-    this.count.textContent = [total || '', fresh ? `${fresh} new` : ''].filter(Boolean).join(' · ');
+    const words = [total || '', fresh ? `${fresh} new` : ''].filter(Boolean).join(' · ');
+    if (this.count.textContent !== words) this.count.textContent = words;
     this.showView();
   }
   // The shelf's two views (1055, Tony): Grid, the replicas as now, and List, one row each like the left rail's topics.

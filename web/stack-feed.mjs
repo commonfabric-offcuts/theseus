@@ -603,18 +603,21 @@ export class StackFeed {
   sameReadingMembers(messages) {
     return this.readingMembers?.size === messages.size && [...messages.keys()].every(id => this.readingMembers.has(id));
   }
-  updateReading(ids) {
+  updateReading(ids, fallback = () => this.arrange()) {
     if (!this.list.isConnected) return;
     const messages = this.messages(), before = this.arrangeMessages;
     this.arrangeMessages = messages;
     try {
-      if (!this.sameReadingMembers(messages) || (this.preparedDossier &&
-          [...ids].some(id => this.preparedDossier.contains(this.entryFor(id))))) return this.arrange();
+      // Archiving the topic can remove cover waits and change Reply in
+      // the same read. A partial paint reuses the last tool callbacks.
+      if (this.state.on?.canReplyToDossier !== (this.canReplyToDossier?.() !== false) ||
+          !this.sameReadingMembers(messages) || (this.preparedDossier &&
+          [...ids].some(id => this.preparedDossier.contains(this.entryFor(id))))) return fallback();
       let painted;
       // A receipt can paint a name that arrived before the acts repaint.
       this.hold(() => { painted = repaintStackReading(this.list, ids, this.shownMessages()); },
         null, { openingActs: ids });
-      if (!painted) return this.arrange();
+      if (!painted) return fallback();
     } finally { this.arrangeMessages = before; }
   }
   // A 👍 on a folded message's row (item 390), before "Folded": the same
@@ -709,11 +712,12 @@ export class StackFeed {
         this.arrange();
       };
     }
-    button.textContent = `Show agent coordination (${count})`;
+    const words = `Show agent coordination (${count})`;
+    if (button.textContent !== words) button.textContent = words;
     button.setAttribute('aria-pressed', String(this.state.showCoordination));
     button.dataset.news = String(news);
     button.setAttribute('aria-label', `Show agent coordination (${count})${news ? ', new messages' : ''}`);
-    this.filterHost.hidden = count === 0;
+    if (this.filterHost.hidden !== (count === 0)) this.filterHost.hidden = count === 0;
   }
   // Says what just happened, for a screen reader.
   say(words) { this.said.textContent = ''; this.said.textContent = words; }

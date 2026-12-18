@@ -288,7 +288,12 @@ const review = $('version-review');
 let comparison = null, reviewSerial = 0, reviewOpener = null, redrawPendingReview = null;
 // Whether each agent's wakes are getting through, said on its name where it is not.
 const wakeLights = new WakeLights({ read: async () => checkedView(await api.view('wakes', {}, { readClass: 'background' }), bootstrap.instance_id),
-  painted: () => { const words = wakeLights.notice(); $('wakes-status').textContent = words ?? ''; $('wakes-status').hidden = !words; finishPageNotice($('wakes-status')); } });
+  painted: () => {
+    const words = wakeLights.notice() ?? '', status = $('wakes-status');
+    if (status.textContent !== words) status.textContent = words;
+    if (status.hidden !== !words) status.hidden = !words;
+    finishPageNotice(status);
+  } });
 const wakeLight = person => !person.seat_ended && (person.kind === 'agent' || person.kind === undefined) ? wakeLights.words(person.actor_id) : null;
 const sourceIdentity = ref => JSON.stringify(ref);
 const validate = answer => {
@@ -4410,8 +4415,16 @@ function paintViews(kind, reactionId = null) {
   // An act changes marks/positions, not the admitted original's body. Keep
   // its entry for the acted-card anchor; sync retires only changed membership.
   if (kind === 'acts') {
-    keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null,
-      { coverChange: true, openingActs: true });
+    const coverIds = reactionId;
+    keepListAnchor(() => {
+      let affected = coverIds;
+      const redraw = () => { affected = null; stackMessages(); };
+      if (coverIds) feedOf().updateReading(coverIds, redraw);
+      else redraw();
+      paintMessageUpdates(affected);
+      if (affected) paintReaderTitle();
+      menu?.paint(affected?.map(id => messageWindows?.entryOf(id) ?? messageEntries.get(id)).filter(Boolean));
+    }, null, { coverChange: true, openingActs: coverIds ?? true });
     forYouWindow?.syncPoppedOut();
     return;
   }
@@ -4716,7 +4729,8 @@ function paintWindowGaps() {
       .map(stack => stack.dossier)).size;
     // A confirmed return can draw the dossier before the counts read lands.
     if (shown <= total) {
-      count.textContent = `${shown} of ${total} shown`;
+      const words = `${shown} of ${total} shown`;
+      if (count.textContent !== words) count.textContent = words;
       controls.unshift(count);
     }
   }
@@ -4756,7 +4770,8 @@ function paintWindowGaps() {
     controls.push(button);
   }
   if (controls.length !== windowGapHost.children.length || controls.some((control, n) => control !== windowGapHost.children[n])) windowGapHost.replaceChildren(...controls);
-  windowGapHost.hidden = topicUnavailable || !controls.length;
+  const hideGaps = topicUnavailable || !controls.length;
+  if (windowGapHost.hidden !== hideGaps) windowGapHost.hidden = hideGaps;
 }
 const movedDossiers = new MovedDossiers({ doc: document, actorName: displayActor,
   href: (topicId, rootId) => routeHref(rootId ? topicTarget(topicId, rootId) : { kind: 'topic', id: topicId }) });
@@ -10044,8 +10059,10 @@ function paintUpdateNotice() {
     : state.message + ' ';
   const message = $('updates-message');
   if (message.textContent !== words) message.textContent = words;
-  $('updates-retry').textContent = state.kind === 'reconnect' ? 'Reconnect' : state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
-  $('updates-retry').hidden = lagging || state.kind === 'manual';
+  const retry = state.kind === 'reconnect' ? 'Reconnect' : state.kind === 'authority' ? 'Review saved writing' : 'Retry updates';
+  if ($('updates-retry').textContent !== retry) $('updates-retry').textContent = retry;
+  const hideRetry = lagging || state.kind === 'manual';
+  if ($('updates-retry').hidden !== hideRetry) $('updates-retry').hidden = hideRetry;
   showLineVisibility(notice, !quiet || lagging, { dismissible: !lagging });
 }
 function updateStatus(state) {

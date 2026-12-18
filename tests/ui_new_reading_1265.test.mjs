@@ -155,3 +155,71 @@ test('1265 read paint preserves the selected body node and the later writing val
 test('1265 a loaded supplemental root reads through the current feed provider, not only canonical page records',t=>{
  const f=appFixture(t);const canonical=new Map(f.messages);canonical.delete('a');f.context.views.messages=canonical;const before=f.arrangements();f.owner.openedHere('a');f.flush();assert.equal(f.entry('a').dataset.read,'');assert.equal(f.section('a').querySelector('.stack-new'),null);assert.equal(f.arrangements(),before);
 });
+
+test('1350 a new cover snapshot keeps the same placement without redrawing the next dossier', t => {
+  const items = records();
+  for (const item of items) item.stack_position.has_other_messages = true;
+  const f = fixture(t, items), before = f.arrangements(), next = f.section('b');
+  for (const version of [2, 3, 4]) {
+    const cover = version === 3 ? null : { revision: version, waiting: [], stands: 'Latest ' + version };
+    const facts = { cover, cover_read_seq: [version, 0, 0], cover_revision: version };
+    f.messages.get('a').acts = { ...facts, ...(!cover && { cover_nature: 'Tracking' }) };
+    for (const id of ['a', 'a2']) {
+      const item = f.messages.get(id), { has_other_messages, ...place } = item.stack_position;
+      item.stack_position = { ...place, ...facts, at: { messages: 2, acts: version } };
+    }
+    f.update(['a', 'a2']);
+    assert.equal(f.arrangements(), before);
+    assert.equal(f.section('b'), next);
+    assert.equal(f.section('a').querySelector('.cover-stands')?.text, cover?.stands);
+  }
+});
+
+test('1350 a partial paint samples the current reply hold just as a full arrangement does', t => {
+  const f = fixture(t);
+  let held = 'a2';
+  f.state.on.heldReply = () => held;
+  f.update(['a', 'a2']);
+  assert.equal(f.state.heldReply, 'a2');
+  held = undefined;
+  f.update(['a', 'a2']);
+  assert.equal(f.state.heldReply, undefined);
+});
+
+test('1350 a permission change rebuilds Reply controls even when only cover waits changed', t => {
+  const f = fixture(t), before = f.arrangements();
+  let allowed = false;
+  f.feed.canReplyToDossier = () => allowed;
+  f.update(['a']);
+  assert.equal(f.arrangements(), before + 1);
+  assert.equal(f.state.on.canReplyToDossier, false);
+  allowed = true;
+  f.update(['a']);
+  assert.equal(f.arrangements(), before + 2);
+  assert.equal(f.state.on.canReplyToDossier, true);
+});
+
+test('1350 a cover update refreshes the open Reader and targets only affected card menus', t => {
+  const f = appFixture(t), titles = [], menus = [], before = f.arrangements();
+  const source = { source_ref: { kind: 'message', id: 'a' } };
+  f.context.registry.current = { source };
+  Object.assign(f.context, {
+    questionStates: null, forYouWindow: null,
+    reader: { source, dialog: { open: true }, paintOrigin() {}, paintTitle: item => titles.push(item.acts?.cover) },
+    readerFeedItem: () => f.messages.get('a'),
+  });
+  f.context.menu.paint = cards => menus.push(cards && Array.from(cards, card => card.dataset.id));
+  vm.runInContext(slice('function paintViews(', '// Each admitted canonical message') +
+    slice('function paintReaderTitle(', 'function asideFromReader('), f.context);
+  for (const cover of [{ revision: 2, waiting: [], stands: 'New reading' }, null]) {
+    f.messages.get('a').acts = { cover };
+    f.context.paintViews('acts', ['a', 'a2']);
+    assert.equal(titles.at(-1), cover);
+    assert.deepEqual(menus.at(-1), ['a', 'a2']);
+    assert.equal(f.arrangements(), before);
+  }
+  assert.equal(titles.length, 2);
+  f.context.paintViews('acts');
+  assert.equal(f.arrangements(), before + 1);
+  assert.equal(menus.at(-1), undefined);
+});

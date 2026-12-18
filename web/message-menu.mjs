@@ -707,9 +707,9 @@ export class MessageMenu {
     return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
-  paint() {
+  paint(affected = this.cardEntries()) {
     const cards = [];
-    for (const entry of this.cardEntries()) {
+    for (const entry of affected) {
       if (entry.dataset.windowReference) continue;
       const item = this.item(entry.dataset.id);
       if (!item) continue;
