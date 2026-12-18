@@ -177,8 +177,8 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         assert.equal(sheet.querySelector('.md-heading').text, example.shape.heading);
         const rows = parsed.at(-1).rows;
         const readout = row => row.cells.map(cell => cell.text.trim()).join(' · ');
-        assert.equal(marks[0].querySelector('button').getAttribute('aria-label'), readout(rows[0]));
-        assert.equal(marks.at(-1).querySelector('button').getAttribute('aria-label'), readout(rows.at(-1)));
+        assert.equal(marks[0].querySelectorAll('.md-cell').map(node => node.text).join(' · '), readout(rows[0]));
+        assert.equal(marks.at(-1).querySelectorAll('.md-cell').map(node => node.text).join(' · '), readout(rows.at(-1)));
         const ends = cells => {
           const first = cells[0].childNodes[0], last = cells.at(-1).childNodes.at(-1);
           return [sourcePosition(first, 0), sourcePosition(last, last.data.length, true)];
@@ -782,4 +782,64 @@ test('736 an open receipt decision becomes quotable on the first eligible cover 
   assert.deepEqual(coverQuoteSource(words), { kind: 'cover', id: context.rootId, revision: 3,
     part: 'decision.reply-736' });
   assert.deepEqual(coverPeekSpan(words), { start: 0, end: question.text.length + 3 + answer.option.length });
+});
+
+test('1388 When keeps the latest events and Next in source order and expands in place', () => {
+  const { paint, doc } = fixture();
+  for (const header of ['Time', 'When']) {
+    const text = '| ' + header + ' | Event |\n| --- | --- |\n| 08:00 | Start |\n| 09:00 | Draft |\n| 10:00 | Check |\n| 11:00 | Finish |\n| Next | Send |';
+    const sections = [{ key: 'when', text }];
+    const sheet = paint('', context, { sections });
+    const table = sheet.querySelector('[data-cover-shape=timeline]');
+    assert.ok(sheet.querySelector('.cover-structured-section').open);
+    const rows = table.querySelector('tbody').children;
+    assert.deepEqual(rows.map(row => row.hidden), [true, true, false, false, false]);
+    assert.equal(rows[3].dataset.event, 'latest');
+    assert.equal(rows[4].dataset.event, 'next');
+    const more = sheet.querySelector('.cover-visual-more');
+    assert.equal(more.textContent, '2 more ›');
+    more.onclick({ stopPropagation() {} });
+    assert.ok(rows.every(row => !row.hidden));
+    coverSheet(doc, { ...cover, revision: 2, sections, stands: 'Updated.' }, context, sheet);
+    assert.equal(sheet.querySelector('.cover-visual-more'), more);
+    assert.equal(more.getAttribute('aria-expanded'), 'true');
+    more.onclick({ stopPropagation() {} });
+    assert.equal(rows.filter(row => !row.hidden).length, 3);
+    assert.equal(paint('', context, { sections: [{ key: 'what', text }] }).querySelector('[data-cover-shape=timeline]'), null);
+  }
+});
+
+test('1388 What decorates State cells, keeps link offsets and leaves Step and Slot tables alone', () => {
+  const { paint } = fixture();
+  const status = '| Work | State |\n| --- | --- |\n| Run | [Done](https://example.test/log) |\n| Inspect | Working |\n| Sign | Waiting |\n| Leave | Later |';
+  const other = '\n\n| Step | State |\n| --- | --- |\n| Walk | now |\n\n| Slot | Work |\n| --- | --- |\n| Now | Look |';
+  const sheet = paint('', context, { sections: [{ key: 'what', text: status + other }] });
+  const pills = sheet.querySelectorAll('.cover-state-pill');
+  assert.equal(pills.length, 4);
+  assert.equal(pills[1].dataset.state, 'working');
+  assert.equal(pills[0].querySelector('a').href, 'https://example.test/log');
+  assert.equal(sourcePosition(pills[0].querySelector('a').childNodes[0], 0), status.indexOf('[Done]'));
+  assert.ok(sheet.querySelector('.cover-track'));
+  assert.ok(sheet.querySelector('[data-cover-now]'));
+  assert.equal(sheet.querySelector('.cover-visual-more').textContent, '1 more ›');
+  assert.equal(paint('', context, { sections: [{ key: 'how', text: status }] }).querySelector('.cover-state-pill'), null);
+});
+
+test('1388 bars keep the title and units, mark only over-goal values and fall back on invalid input', () => {
+  const { paint } = fixture();
+  const draw = (goal, last = '385 ms') => paint('', context, { sections: [{ key: 'what',
+    text: '## Cycle time {bars' + goal + '}\n\n| Route | Time (ms) |\n| --- | --- |\n| Inbox | 217 ms |\n| Search | 300 ms |\n| Feed | ' + last + ' |' }] });
+  const sheet = draw(' goal=300');
+  assert.ok(sheet.querySelector('.cover-structured-section').open);
+  assert.equal(sheet.querySelector('.md-heading').text, 'Cycle time');
+  assert.equal(sheet.querySelector('.cover-bar-goal').textContent, '300 ms goal');
+  const marks = sheet.querySelectorAll('.cover-bar-mark');
+  assert.deepEqual(marks.map(mark => mark.dataset.overGoal), [undefined, undefined, '']);
+  assert.equal(sheet.querySelector('.cover-bar-readout').querySelectorAll('.md-cell')[1].text, '217 ms');
+  assert.equal(sheet.querySelector('.cover-visual-more').hidden, true);
+  assert.equal(draw('').querySelector('.cover-bar-goal'), null);
+  for (const invalid of [draw(' goal=Infinity'), draw(' goal=abc'), draw(' goal=4', '1e999 s'), draw(' goal=300', '1 s')]) {
+    assert.equal(invalid.querySelector('.cover-bars-chart'), null);
+    assert.ok(invalid.querySelector('.md-table'));
+  }
 });

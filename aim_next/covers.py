@@ -19,10 +19,11 @@ fenced on.
 import json
 import re
 
+from . import cover_echo
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_pictures, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from .for_you_checks import pending_checks
@@ -32,6 +33,7 @@ from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_a
 from .standing_conversation import is_conversation
 from .whispers import STAYS, VISIBLE
 from .removal import ACTIVE
+from .visual_parts import VisualParts, parts_written, record_part_use
 
 
 COVER_WAIT_SCHEMA = [
@@ -75,7 +77,7 @@ def dossier_wait_kind(authors):
     return "questions" if next(dossier_question_ids(authors), None) is not None else "to_accept"
 
 
-class Covers:
+class Covers(VisualParts):
     def _validate_cover_quote(self, db, actor, topic_id, reply_to, quote, private_to):
         from .whispers import quote_allowed
 
@@ -731,6 +733,28 @@ class Covers:
             recorded.pop("section_written_ms", None)
         return self._record_act(db, "cover", message, "", actor, recorded, revision, tell=tell, at_ms=at_ms)
 
+    def _cover_receipt_acts(self, db, actor, root, *, include_payload=True):
+        acts = current_acts(db, actor, [root]).get(root, EMPTY)
+        cover = acts["cover"] or {}
+        if include_payload:
+            payload_images(db, actor, [cover])
+        # Command receipts bypass the view exposure boundary. Account for both
+        # pictures they actually return, including a shared source only once.
+        ids = sorted({part["message_id"] for part in (cover.get("hero"), cover.get("payload"))
+                      if part and part.get("image")})
+        if ids:
+            from .message_edit import growing
+            from .removal import first_exposures
+            db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)",
+                           [(mid, actor, _now_ms()) for mid in first_exposures(db, actor, ids)])
+            if self._actor_kind(db, actor) == "agent":
+                pairs = db.execute("SELECT m.id," + revision() + " FROM messages m "
+                                   "WHERE m.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)).fetchall()
+                db.executemany("INSERT INTO message_exposures(actor_id,message_id,revision) VALUES (?,?,?) "
+                               "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)",
+                               [(actor, mid, number) for mid, number in growing(db, actor, pairs)])
+        return acts
+
     def _command_stack_birth(self, db, actor, envelope):
         root, topic = self._acted_message(db, actor, envelope["target"])
         args, expected = envelope["args"], envelope["expected"]
@@ -777,10 +801,12 @@ class Covers:
             name = _value("name", {"name": args["name"], "minted": True})
             self._record_act(db, "name", root, "", actor, name, 1, tell=False)
             revisions["name_revision"] = 1
+        if stands and not before["stands"]:
+            record_part_use(db, topic["workspace_id"], actor, parts_written({"stands": stands}))
         revisions["cover_revision"] += 1
         version = self._record_cover(db, actor, root, before, value, revisions["cover_revision"])
         version = self._cover_refreshed(db, actor, root, before, value, revisions["cover_revision"], version)
-        cover = current_acts(db, actor, [root["id"]])[root["id"]]["cover"]
+        cover = self._cover_receipt_acts(db, actor, root["id"], include_payload=False)["cover"]
         return dict(revisions, message_id=root["id"], topic_id=root["topic_id"], cover=cover, acts_version=version), [
             {"kind": "acts", "id": root["topic_id"], "version": version}]
 
@@ -788,8 +814,13 @@ class Covers:
         message, topic = self._acted_message(db, actor, envelope["target"])
         args = dict(envelope["args"])
         note = _line(args.pop("note"), "The revision note", 300) if "note" in args else None
-        fields = written(args) if args or note is None else {}
-        changes_cover = bool(fields)
+        steps = args.pop("steps", None)
+        if "steps" in envelope["args"] and (not isinstance(steps, dict) or not steps or
+                                             set(steps) - {"now", "next"} or
+                                             any(not isinstance(words, str) for words in steps.values())):
+            raise Refusal("INVALID_ARGUMENT", "Cover steps name Now or Next with text")
+        fields = written(args) if args or (note is None and not steps) else {}
+        changes_cover = bool(fields or steps)
         # A cover is the dossier's, on its first message as the writer's Core finds it.
         if StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
@@ -800,17 +831,36 @@ class Covers:
         if envelope["expected"]["cover_revision"] != current:
             raise Refusal("REVISION_CONFLICT", "This cover changed since it was read; nothing was changed", {"cover_revision": current})
         before = stored_value(self._act_value(db, message["id"], "cover", ""))
-        if note is not None and not fields and current == 0:
+        if note is not None and not changes_cover and current == 0:
             raise Refusal("INVALID_ARGUMENT", "Write the first cover before adding a note on its own")
         if "waiting" in fields:
             fields["waiting"] += [w for w in before["waiting"] if w.get("ask_id")]
-        section_patch = fields.pop("sections", None)
+        authored_sections = fields.pop("sections", None)
+        section_patch = authored_sections
+        if steps:
+            section_patch = dict(authored_sections or {})
+            how = section_patch.get("how", before.get("sections", {}).get("how")) or ""
+            try:
+                how = cover_echo.write_cover_steps(how, steps.get("now"), steps.get("next"))
+            except ValueError as error:
+                raise Refusal("INVALID_ARGUMENT", str(error)) from error
+            section_patch["how"] = written({"sections": {"how": how}})["sections"]["how"]
         nature = fields.pop("nature", None)
         if "chart_asks" in fields:
             release_by_workspace = {}
             fields["chart_asks"] = [ref for ref in fields["chart_asks"]
                                     if self._chart_ask_ref(db, actor, ref, release_by_workspace)]
         value = dict(before, **fields)
+        if "hero_from" in fields:
+            source_id = value.pop("hero_from")
+            if source_id is None:
+                value.pop("hero", None)
+            else:
+                self._cover_payload(db, actor, message, source_id, what="hero picture")
+                picture = next(cover_pictures(db, actor, [source_id]), None)
+                if not picture:
+                    raise Refusal("INVALID_ARGUMENT", "Choose a dossier message with an available picture")
+                value["hero"] = {"message_id": source_id, "media_id": picture[1]["id"]}
         if "stands" in fields and not fields.get("chart_asks"):
             value.pop("chart_asks", None)
         if nature is not None:
@@ -851,17 +901,30 @@ class Covers:
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
         restates_section = section_patch and any(section_patch.values())
         if value == before and note is None and not restates_section:
-            acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
-            payload_images(db, actor, [acts["cover"]])
+            acts = self._cover_receipt_acts(db, actor, message["id"])
             if "cover_nature" in acts:
                 result["nature"] = acts["cover_nature"]
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
         version = self._record_cover(db, actor, message, before, value, current + 1, note, section_patch=section_patch)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
-        acts = current_acts(db, actor, [message["id"]])[message["id"]]
-        payload_images(db, actor, [acts["cover"]])
+        acts = self._cover_receipt_acts(db, actor, message["id"])
         if "cover_nature" in acts:
             result["nature"] = acts["cover_nature"]
+        if message["private_to"] is None:
+            authorship = dict(authored_sections or {})
+            if steps and "how" in authorship:
+                authorship["how"] = section_patch["how"]
+            if "stands" in fields:
+                authorship["stands"] = fields["stands"]
+            cover = acts["cover"] or {}
+            payload = cover.get("payload") if "payload" in fields else None
+            hero = cover.get("hero") or {}
+            used = parts_written(authorship, payload_image=payload.get("image") if payload else None,
+                                 hero_image=hero.get("image"), hero_written="hero_from" in fields)
+            if steps and "how" not in authorship:
+                # The patch changes the one aligned Slot table accepted by the step editor.
+                used |= parts_written({"how": section_patch["how"]}, aligned_slots=True) & {"now-next"}
+            record_part_use(db, topic["workspace_id"], actor, used)
         return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
             {"kind": "acts", "id": message["topic_id"], "version": version}]
 

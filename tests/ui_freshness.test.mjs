@@ -179,7 +179,7 @@ test('actor catch-up advances over a partial page of hidden keys', async () => {
 });
 
 test('411 actor catch-up applies off-topic file and workspace changes before advancing', async () => {
-  const events = [], { f } = fixture({
+  const events = [], { f, paints } = fixture({
     actorCheckpoint: actorCursor(2), actorTarget: 7,
     fileChange: (id, seq) => events.push([id, seq]),
     fileWorkspaceChange: (id, seq) => events.push([id, seq]),
@@ -201,6 +201,8 @@ test('411 actor catch-up applies off-topic file and workspace changes before adv
     } },
   });
   await f.request();
+  assert.deepEqual(paints.filter(({ key }) => key === 'acts'), [{ key: 'acts', version: 0 }],
+    'file availability changes refresh this topic’s cover pictures');
   assert.deepEqual(events, [
     ['other-message', 8], ['other-topic', 7], ['t1', 5], ['third-topic', 9], ['fourth-topic', 10],
     ['other-workspace', 6], 10,

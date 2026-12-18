@@ -13,7 +13,7 @@ import shlex
 import time
 
 from .contract import StoreError
-from .cover_echo import COVER_FIRST, cover_echo, cover_heading_warning, cover_next_words, write_cover_steps
+from .cover_echo import COVER_FIRST, cover_echo, cover_heading_warning, cover_next_words
 from .cover_values import COVER_NATURES, COVER_SECTIONS, PAYLOAD_KINDS
 from .release_chart import snapshot, update_stands
 
@@ -78,6 +78,9 @@ def register(verb):
     cover.add_argument("--waits", action="append", default=[])
     cover.add_argument("--default", dest="defaults", action="append", default=[])
     cover.add_argument("--no-waits", dest="no_waits", action="store_true")
+    hero = cover.add_mutually_exclusive_group()
+    hero.add_argument("--hero-from", metavar="MESSAGE", help="Choose the first picture on this dossier message")
+    hero.add_argument("--no-hero", action="store_true", help="Clear the cover picture")
     # What the dossier produced, the message that delivered it, and its link and kind.
     cover.add_argument("--payload")
     cover.add_argument("--from", dest="payload_from")
@@ -135,6 +138,8 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
         if wait.get('reason'):
             details.append(wait['reason'])
         lines.append("  waits on %s: %s (%s)" % (wait.get('actor_id', owner), wait['text'], '; '.join(details)))
+    if hero := cover.get("hero"):
+        lines.append("  hero: %s  [%s]" % (hero["image"]["name"], hero["message_id"]))
     payload = cover["payload"]
     if payload:
         lines.append("  payload%s: %s  [%s #%s]%s" % (" (%s)" % payload["kind"] if payload.get("kind") else "", payload["text"],
@@ -245,6 +250,8 @@ class CoverVerbs:
             args["nature"] = options.nature
         if options.note is not None:
             args["note"] = options.note
+        if options.hero_from is not None or options.no_hero:
+            args["hero_from"] = options.hero_from
         if options.stands is not None:
             args["stands"] = options.stands
         sections = {key: getattr(options, key) for key in COVER_SECTIONS if getattr(options, key) is not None}
@@ -292,13 +299,7 @@ class CoverVerbs:
         found = self.view("dossier_cover", {"message_id": self.options.message})
         now, next_step = self.options.now, self.options.next_step
         if now is not None or next_step is not None:
-            sections = args.setdefault("sections", {})
-            current = next((row["text"] for row in (found["cover"] or {}).get("sections", ())
-                            if row["key"] == "how"), "")
-            try:
-                sections["how"] = write_cover_steps(sections.get("how", current), now, next_step)
-            except ValueError as error:
-                self.refuse("INVALID_ARGUMENT", str(error))
+            args["steps"] = {key: words for key, words in (("now", now), ("next", next_step)) if words is not None}
         if self.options.release_chart_on_change and not self.options.release_chart:
             self.refuse("INVALID_ARGUMENT", "--release-chart-on-change accompanies --release-chart")
         if self.options.release_chart_since is not None and not self.options.release_chart:
@@ -365,7 +366,9 @@ class CoverVerbs:
         if not self.out.as_json:
             for line in cover_echo(cover, self.actor):
                 self.out.plain(line)
-            supplied = args.get("sections", {})
+            supplied = set(args.get("sections", {}))
+            if "steps" in args:
+                supplied.add("how")
             untouched = [section["key"].title() for section in (cover or {}).get("sections", ())
                          if section["key"] not in supplied]
             if untouched:

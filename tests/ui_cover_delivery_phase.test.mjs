@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { copyOfCover, coverKey, coverPreview, coverSheet, coverSummary } from '../web/dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverKey, coverPreview, coverSheet, coverSummary } from '../web/dossier-cover.mjs';
 import { DOSSIER_KINDS } from '../web/dossier-kind.mjs';
 import { makeDossierListRow, paintDossierListRow } from '../web/dossier-list-row.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -49,12 +49,32 @@ test('the shared cover puts payload first, folds ordered authored fields, and ke
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
   assert.equal(find(view, 'cover-section-peek')[0].text, 'For readers');
   assert.equal(find(view, 'cover-section-peek')[1].text, 'Item, State · 1 row');
-  assert.ok(find(view, 'cover-structured-section').every(node => node.open === false));
+  assert.deepEqual(find(view, 'cover-structured-section').map(node => node.open), [false, true, false]);
+  assert.equal(find(view, 'cover-state-pill')[0].text, 'Ready');
   assert.equal(find(view, 'md-table').length, 1);
   assert.match(copyOfCover(view)(), /^Payload: Cover preview.*\n\nHow do we ship\?/);
   assert.match(copyOfCover(view)(), /\n\nLog\nFirst update$/);
   assert.notEqual(coverKey(cover, context), coverKey({ ...cover, owner_name: 'Tonia' }, context));
   assert.notEqual(coverKey(cover, context), coverKey({ ...cover, sections: [] }, context));
+});
+
+test('1386 a cover picture follows the kind and linked title for the owner and other readers', t => {
+  const doc = miniDocument();
+  configureCoverActions({ payloadImage: () => doc.createElement('img') });
+  t.after(() => configureCoverActions(null));
+  const payload = { ...proposal, image: { id: 'photo' } };
+  for (const viewer of ['reader', 'owner']) {
+    const view = sheet({ ...base, payload }, { ...context, viewer });
+    const row = find(view, 'cover-payload')[0];
+    const kind = find(row, 'cover-delivery-kind')[0], link = find(row, 'cover-delivery-link')[0];
+    assert.equal(kind?.text, 'PREVIEW');
+    assert.equal(link.href, proposal.link);
+    assert.equal(find(link, 'cover-payload-text')[0].text, proposal.text);
+    const parts = [...row.descendants()];
+    assert.ok(parts.indexOf(kind) < parts.indexOf(link));
+    assert.ok(parts.indexOf(link) < parts.indexOf(row.querySelector('img')));
+    assert.equal(find(row, 'cover-accept').length, viewer === 'owner' ? 1 : 0);
+  }
 });
 
 test('field peeks summarize the first block in plain words', () => {

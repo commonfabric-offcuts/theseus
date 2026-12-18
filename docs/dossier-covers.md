@@ -37,8 +37,38 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   payload shows its release text and link without waiting for the owner. The
   owner can still accept it on its message. A verified release card used as
   the delivery or linked from the payload supplies its Live status.
+- **Hero picture**. Use `aim-next cover ROOT --hero-from MESSAGE` to choose
+  the first available verified picture on a message in this dossier. Use
+  `--no-hero` to clear it. The corresponding `stack.cover` field is
+  `hero_from` (message ID or `null`). Omit it to leave the choice alone.
+  The cover remembers the source and the selected media ID. Each reader
+  gets `hero: {message_id, image}` only while that picture is still
+  available to them on that message. Removing it does not select a
+  replacement. The picture opens from under the header. A matching payload
+  picture appears there once, with the payload text and actions kept below.
 
 A cover with every field clear is no cover, and the page shows none.
+
+### Visual parts
+
+The authenticated `visual_parts` view with empty arguments returns the
+ordered `parts` registry. Each part has an `id`, `title`, `data_shape`,
+`presentation`, `when_to_use`, and `example`. Covers, wiki, Wheelhouse,
+For you, CLI help, and cover quality checks can use this same read.
+
+Send `workspace_id` to also read `usage` for yourself, or send that ID and
+`actor_id` to read a writer's usage as the outcome owner or coordinator.
+The read requires membership or ownership of the outcome. It provides
+`workspace_id`, `actor_id`, and `counts` keyed by part ID. Counts start
+with writes recorded after this feature is installed. A committed public
+cover revision counts each visual part the writer supplies at most once.
+Writing a nonempty section again counts its parts. For an update to the
+Now/Next strip alone, `stack.cover` accepts `steps` with a `now` or
+`next` line, or both. CLI cover edits and checked replies use this patch.
+The patch credits the updated table when it renders as a strip. Literal
+Stands words around a complete HTML fence add no Markdown part usage.
+Untouched sections, cleared parts, note-only revisions, automatic changes, and
+whispers add no usage. Replaying a command keeps its original count.
 
 ### Cover changes in the Record
 
@@ -237,7 +267,7 @@ carries the reply's `message_id` and `seq`.
 `stack.cover` names the dossier's first message as
 `target: {"message_id": "m-…"}`. It is fenced on
 `expected: {"cover_revision": N}`, and its `args` hold any of `stands`,
-`waiting` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
+`waiting`, `hero_from` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
 `kind` and `done_by` as it has them. A field given as `null`, `""` or `[]` is cleared, and
 a field left out is kept. A message that is not the dossier's first now is
 refused with `STACK_CHANGED`. A late write is refused with
@@ -288,8 +318,8 @@ refused reply until a checked reply lands there.
 ### Reading it
 
 Each message's `acts` (on `topic_messages` and `message_acts`) carry `cover`,
-null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}`, and
-`cover_revision`. `by` and `at_ms` say who wrote the cover last and when, and
+null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}` with an optional
+`hero`, and `cover_revision`. `by` and `at_ms` say who wrote the cover last and when, and
 `owner` is the outcome's owner, whose 👍 or named reply gives Done. A reader
 is told Done, not the `done_by` the writer named. Only the dossier's first
 message carries a cover in its acts.
@@ -308,7 +338,10 @@ A payload whose source carries an available image includes `payload.image`
 with the same attachment descriptor as the feed. Use the payload message ID
 and the normal image reader to open its verified bytes. Core checks the
 reader's access and picks the first available image in attachment order,
-using one lookup for the covers projected together.
+using one lookup for the covers projected together. Source credits include the
+source sequence in `source_seq`. If any files were removed, the payload includes
+their zero-based `removed_file_indices` so a loaded list can show the removal
+notices as soon as the cover refreshes.
 
 A cover with chart links returns `chart_asks` only for the reader's
 own open Asks in topics they can read. Each projected link gives the item
@@ -323,7 +356,7 @@ tells everyone who reads the dossier, as any act about a message does.
 ## For agents
 
 `aim-next cover MESSAGE` prints the cover of the dossier MESSAGE is in. With
-`--stands`, `--waits TEXT --default TEXT`, `--payload TEXT --from MESSAGE`
+`--stands`, `--waits TEXT --default TEXT`, `--hero-from MESSAGE`, `--no-hero`, `--payload TEXT --from MESSAGE`
 (with `--link` and `--kind`), `--no-waits` or `--no-payload` it writes those
 fields ([agent-cli.md](agent-cli.md)). When to write the cover is in
 [agent-guide.md](agent-guide.md), "Keeping a dossier's cover".
@@ -376,8 +409,11 @@ The Reader keeps its cover above the source body.
 The sheet shows:
 
 - where the dossier stands;
-- its payload, in one boxed row. The kind tag or first image thumbnail
-  precedes its title. When it has an address, the title opens that address.
+- its payload, in one box. The kind tag precedes the title. When the payload
+  has an address, the title opens it. The first available picture appears
+  below the title in a bordered frame as wide as the box and at most half
+  the viewport height. The whole picture fits without cropping. Selecting
+  it opens the image viewer.
   The source credit opens the message that delivered it. The owner can
   Accept, other readers see who is expected to accept, and acceptance shows
   its time and opens the accepting reply if the reader can see it;
@@ -435,6 +471,31 @@ the step. The page is covered by the `reading covers …` cases in
 message is more than a page behind its newest reply, the Reader's sheet
 opening only where it is pressed (at 320, 375 and 390 and on a laptop), and the
 open Reader's line following a rewrite and the owner's 👍.
+
+## Visual tables on the cover
+
+In **When**, start a table with a `Time` or `When` column and put the
+events in chronological order. Use `Next` in that column for a future
+event. The timeline opens on the latest entries and the upcoming event.
+In **What**, a `State` column gives each state a pill. The existing
+`Step` and `State` track and `Slot` strip keep their own layouts.
+
+To draw horizontal bars, end a heading with `{bars}` and follow it with a
+two-column table of labels and values. Add a numeric goal to mark the
+threshold and highlight values above it. The value can include a unit.
+
+```markdown
+## Cycle time {bars goal=300}
+
+| Route | Time (ms) |
+| --- | --- |
+| Inbox | 217 ms |
+| Feed | 385 ms |
+```
+
+Each preview shows up to three entries. On phones it can shrink to one
+entry to keep the next action in view. Press **N more ›** to read all
+the entries in place, then **Show less** to return to the preview.
 
 ## Evidence beneath a cover row
 
@@ -637,7 +698,7 @@ width of a lit table row. An authored passage under a mouse or trackpad
 can be copied with Command+C or quoted with Return from the feed or Reader.
 The quote opens the dossier root's inline reply and appends to its draft.
 Native selection and focused controls keep their keyboard actions. An open
-heading or bar button yields Return when the pointer lights the passage it
+heading or **N more ›** button yields Return when the pointer lights the passage it
 reveals. Folded peeks offer Light for displayed words that map to a
 contiguous authored range.
 The same root and stored cover revision identify a quote from `done_when`

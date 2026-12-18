@@ -508,3 +508,51 @@ test('Cover changes names sections whose words were restated', () => {
     restated_fields: ['section.what', 'section.who'],
   }), ['How', 'What restated', 'Who restated']);
 });
+
+test('the cover hero owns a matching payload picture and keeps the payload actions through live changes', t => {
+  const doc = miniDocument();
+  const image = { id: 'photo', sha256: 'image-digest' };
+  const hero = { message_id: 'm-picture', image };
+  const cover = { ...COVER, birth: { nature: 'Build' }, waiting: [],
+    payload: { ...COVER.payload, kind: 'preview', image, has_other_attachments: true } };
+  let heroPaints = 0;
+  const render = (file, message, topic, className = 'cover-payload-image') => {
+    if (className === 'cover-hero-image') heroPaints++;
+    const host = doc.createElement('span');
+    host.className = className;
+    host.textContent = [message, topic, file.id].join('/');
+    return host;
+  };
+  const files = [];
+  configureCoverActions({ accept() {}, payloadImage: render, payloadFiles: (_, ...args) => files.push(args) });
+  t.after(() => configureCoverActions(null));
+  for (const viewer of ['owner', 'agent-b']) {
+    const ctx = context(viewer);
+    assert.notEqual(coverKey(cover, ctx), coverKey({ ...cover, hero }, ctx));
+    const sheet = coverSheet(doc, cover, ctx);
+    assert.equal(of(sheet, 'cover-payload-image').length, 1);
+    const shown = coverSheet(doc, { ...cover, hero }, ctx, sheet);
+    const children = [...shown.children];
+    const row = children[children.indexOf(of(shown, 'cover-header')[0]) + 1];
+    assert.ok(row.classList.contains('cover-hero'));
+    assert.equal(of(row, 'cover-hero-image')[0].textContent, 'm-picture/t-1/photo');
+    assert.equal(of(shown, 'cover-payload-image').length, 0);
+    assert.equal(of(shown, 'cover-payload-text')[0].textContent, cover.payload.text);
+    assert.equal(of(shown, 'cover-payload-acceptance').length, 1);
+    assert.deepEqual(files.at(-1), ['m-answer', 't-1', 'photo', image, undefined]);
+    const count = heroPaints;
+    coverSheet(doc, { ...cover, hero, stands: 'A text change' }, ctx, sheet);
+    assert.equal(heroPaints, count);
+    assert.equal(of(sheet, 'cover-hero')[0], row);
+    const uploadedAgain = { ...hero, image: { ...image, id: 'another-upload' } };
+    coverSheet(doc, { ...cover, hero: uploadedAgain }, ctx, sheet);
+    assert.equal(of(sheet, 'cover-payload-image').length, 0);
+    const other = { ...hero, image: { id: 'other', sha256: 'different' } };
+    coverSheet(doc, { ...cover, hero: other }, ctx, sheet);
+    assert.equal(of(sheet, 'cover-payload-image').length, 1);
+    assert.equal(of(sheet, 'cover-hero-image').length, 1);
+    coverSheet(doc, cover, ctx, sheet);
+    assert.equal(of(sheet, 'cover-hero-image').length, 0);
+    assert.equal(of(sheet, 'cover-payload-image').length, 1);
+  }
+});

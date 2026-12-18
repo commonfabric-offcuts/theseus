@@ -124,10 +124,14 @@ try {
       const thumbnail = main.locator('.cover-payload-image img:visible');
       await thumbnail.waitFor();
       const imageBox = await thumbnail.boundingBox();
-      assert.deepEqual([imageBox.width, imageBox.height], [40, 40]);
+      assert.ok(imageBox.width > (await main.boundingBox()).width * .75);
+      assert.ok(imageBox.height <= page.viewportSize().height / 2);
+      assert.equal(await thumbnail.evaluate(img => getComputedStyle(img).objectFit), 'contain');
       const tap = control => width === 390 ? control.tap() : control.click();
+      // Keep this topic open for the shared read checks. Plain clicks and
+      // taps use the image viewer, covered by cover_picture_1386_native.
       const image = context.waitForEvent('page');
-      await tap(thumbnail);
+      await thumbnail.click({ modifiers: ['Meta'] });
       await (await image).close();
       await main.screenshot({ path: join(output, variant + '-image-payload.png'), animations: 'disabled' });
       await single.screenshot({ path: join(output, variant + '-link-payload.png'), animations: 'disabled' });
