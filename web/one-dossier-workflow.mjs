@@ -375,9 +375,11 @@ export class OneDossierWorkflow {
           return true;
         }
         if (advance && !pendingUndo && this.centered(root)) pendingUndo = this.undo(restoreDossier);
-        // A newer Dock selection can be the same root we just swiped.
-        // Record the clear without displacing that explicit choice.
-        if (advance && selected && !selected()) return true;
+        // Closing a preview invalidates the swipe's selection. If Undo cancels
+        // that Close and then the swipe, the second Undo has its own newer
+        // interaction. Recheck it after the preview settles below.
+        const undoingPreview = preview && undoRequested && this.centered(preview) && stillPreviewing();
+        if (advance && selected && !selected() && !undoingPreview) return true;
         if (!preview && undoRequested && stillPreviewing() && this.centered(root)) {
           this.restoreSource();
           pendingUndo?.();

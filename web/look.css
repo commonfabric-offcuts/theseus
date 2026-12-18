@@ -319,7 +319,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 
 /* The same fill is used by the projected palette button and the page's signals. */
 :is(:root, .highlight-swatch)[data-highlight=red] {
-  --highlight: #e5484d; --highlight-ink: #fff;
+  --highlight: #e5484d;
   --highlight-text-dark: #ff7b7f; --highlight-soft-dark: #3d1f21;
   --highlight-text-light: #c91d22; --highlight-soft-light: #fbe2e3;
 }

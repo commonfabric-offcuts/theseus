@@ -259,26 +259,47 @@ for (const undoSwipe of [false, true]) test(
   assert.equal(flow.queue.putAwayByTopic.size, 0);
 });
 
-test('Undo cancels a queued Close before it can undo the preceding swipe', async () => {
-  const { feed, view, flow, first, open, clears } = center();
-  feed.undos = [];
-  feed.say = () => {};
-  flow.undo = (restore, ready) => feed.remember(restore, { ready });
-  view.rows = () => [{ root_id: 'next', unread: 1 }];
-  view.open = open;
-  flow.preloaded = () => true;
-  const saving = flow.putAway();
-  assert.equal(view.root, 'next');
-  await feed.putDossierAway('next');
-  feed.undo();
-  first.resolve(1);
-  await saving;
-  assert.equal(view.root, 'next');
-  assert.deepEqual(clears, [['posted', 'posted']]);
-  assert.equal(feed.undos.length, 1);
-  feed.undo();
-  assert.equal(view.root, 'posted');
-});
+for (const { name, early, selection, motion = true } of [
+  { name: 'Undo after the clear restores the previous dossier without motion', motion: false },
+  { name: 'Undo after the clear restores the swiped dossier' },
+  { name: 'Undo before the clear restores the swiped dossier', early: true },
+  { name: 'a later Dock selection wins over early Undo', early: true, selection: 'other' },
+  { name: 'reselecting the preview wins over early Undo', early: true, selection: 'next' },
+]) {
+  test('Undo cancels a queued Close, then ' + name, async () => {
+    const { feed, view, flow, first, open, clears, section } = center();
+    feed.undos = [];
+    feed.say = () => {};
+    flow.undo = (restore, ready) => feed.remember(restore, { ready });
+    view.rows = () => [{ root_id: 'next', unread: 1 }];
+    view.open = open;
+    flow.preloaded = () => true;
+    flow.leaving = () => Promise.resolve(true);
+    const saving = flow.putAway({ departure: motion ? { swipe: section } : null });
+    if (motion) await flow.flight;
+    assert.equal(view.root, 'next');
+    await feed.putDossierAway('next');
+    feed.undo();
+    assert.equal(feed.undos.length, 1);
+    if (early) feed.undo();
+    if (selection) open(selection);
+    first.resolve(1);
+    await saving;
+    assert.deepEqual(clears, [['posted', 'posted']]);
+    if (!early) {
+      assert.equal(view.root, 'next');
+      feed.undo();
+    }
+    if (selection) {
+      assert.equal(view.root, selection);
+      assert.equal(feed.undos.length, 1);
+    } else {
+      assert.equal(view.root, 'posted');
+      assert.equal(flow.queue.putAwayByTopic.size, 0);
+      assert.equal(feed.undos.length, 0);
+    }
+  });
+}
 
 for (const undoClose of [false, true]) test(
   'Close during a cold swipe shares its flight and receipt' + (undoClose ? ' and keeps one early Undo' : ''), async () => {
