@@ -2033,6 +2033,31 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await keyedAt(p), row, `${what}: and ${back === 'ArrowDown' ? '↓' : '↑'} comes back to it`);
   };
 
+  // Keep the pointer contract independent of older checks for the order
+  // of the creation actions and the destination of an outcome's name.
+  await check('rail desktop pointer focus stays quiet on current and newly opened rows', async () => {
+    const p = await open('rail-pointer-focus', '/?workspace=w1');
+    const name = '#outline .ol-outcome[data-workspace-id="w1"] .ol-name';
+    const topic = '#outline a[data-topic-id="t1"]';
+    await until(() => p.evaluate("document.body?.dataset.ready==='true' && !!document.querySelector('#outline .ol-name[aria-current=page]')"), 'the current outcome is ready');
+    await press(p, name);
+    await pressedRow(p, 'name:w1', 'the current outcome');
+    await p.key('ArrowDown');
+    assert.equal(await p.evaluate("document.activeElement.matches('.ol-conversation-control')"), true);
+    await p.key('ArrowUp');
+    assert.equal(await keyedAt(p), 'name:w1');
+    assert.equal((await keyTree(p)).ring, 'solid', 'the keys outline the row');
+    await press(p, name);
+    await pressedRow(p, 'name:w1', 'a click clears the keyboard ring');
+    if (!await p.evaluate(`document.querySelector('${name}').getAttribute('aria-expanded') === 'true'`)) await p.key('ArrowRight');
+    await until(() => p.evaluate(`!!document.querySelector('${topic}')?.getClientRects().length`), 'the topic is visible');
+    await press(p, topic);
+    await until(() => p.evaluate(`document.querySelector('${topic}')?.getAttribute('aria-current') === 'page'`), 'the topic opens');
+    await pressedRow(p, 'topic:t1', 'the newly opened topic');
+    assert.deepEqual(p.errors, []);
+    await p.close();
+  });
+
   await check('rail on desktop a press opens its place in place with the keys kept on the row without a ring: ↑ and ↓ go on from it and → into the page; back lands on the heading with no ring', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-ring-o', title: 'Ring outcome', topic: { id: 'rail-ring-t', title: 'Ring topic' } });
     const p = await open('rail-ring', '/?topic=t1');

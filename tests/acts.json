@@ -11672,7 +11672,7 @@
    ],
    "check": {
     "native": "rail",
-    "case": "rail on desktop a press opens its place in place with the keys kept on the row"
+    "case": "rail desktop pointer focus stays quiet on current and newly opened rows"
    }
   },
   {
@@ -11687,7 +11687,7 @@
    ],
    "check": {
     "native": "rail",
-    "case": "rail on desktop a press opens its place in place with the keys kept on the row"
+    "case": "rail desktop pointer focus stays quiet on current and newly opened rows"
    }
   },
   {
@@ -11702,7 +11702,7 @@
    ],
    "check": {
     "native": "rail",
-    "case": "rail on desktop a press opens its place in place with the keys kept on the row"
+    "case": "rail desktop pointer focus stays quiet on current and newly opened rows"
    }
   },
   {
@@ -11842,7 +11842,7 @@
    ],
    "check": {
     "native": "rail",
-    "case": "rail on desktop a press opens its place in place with the keys kept on the row"
+    "case": "rail desktop pointer focus stays quiet on current and newly opened rows"
    }
   },
   {
