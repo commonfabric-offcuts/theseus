@@ -41,7 +41,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, bindPencilLink, optionCompose, pencilTarget, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -264,8 +264,7 @@ export class OutlineRail {
         scrollport.addEventListener(type, ownScroll, { capture: true, passive: true });
       }
     }
-    this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles),
-      composeTopics: () => Boolean(this.handles?.compose) });
+    this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles) });
     this.menus = new OutlineMenus(this);
     this.starMove = 0;
     this.starPages = new OutlineStarPages(this);
@@ -918,7 +917,7 @@ export class OutlineRail {
     };
     bindPencilLink(balloon, composeConversation);
     balloon.addEventListener('click', event => {
-      if (optionCompose(event)) {
+      if (this.handles?.compose && isPencilClick(event)) {
         event.preventDefault();
         return composeConversation();
       }
@@ -1668,6 +1667,7 @@ export class OutlineRail {
       },
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
+      canCompose: () => Boolean(this.handles?.compose),
       compose: (item, opener) => this.handles?.compose?.(pencilTarget(outcome.item, item), opener),
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
       denied: error => {

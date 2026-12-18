@@ -8,19 +8,9 @@ the page on a page with no rail (`web/interaction-guide.mjs`, the same words;
 docs/rails.md, "The rail's foot"). Each rule there names
 the pointer's way, the keys' and the phone's.
 
-## Writing to a topic
-
-On a topic, Conversation or outcome page, Option-click a topic in the rail,
-an outcome’s topic card or a Conversation balloon to open the Dossier
-pencil addressed there. Your current page stays open. Clear the destination
-with ×. Selecting the current topic opens Dossier without a destination pill.
-
 ## Dimming the left rail
 
-Use a topic’s row menu to dim or undim it. Option-click an outcome name to
-dim or undim it. Option-Shift-click keeps only that topic and its outcome,
-or the clicked outcome’s branch, bright. Command-click an outcome to open
-it in a new tab.
+Option-click a topic or outcome name in the left rail to dim or undim it. Option-Shift-click keeps only that topic and its outcome, or the clicked outcome’s branch, bright. Command-click opens the link in a new tab.
 The current Dim choices and inverse keep their existing scope; editing with Dim0
 selects1. The rail menu uses the same choice writer.
 
@@ -339,6 +329,7 @@ the usual marks and waits. Follow restores the global counts immediately.
 
 ## Writing
 
+- ⇧⌘-click a topic to write to it in the pencil sheet.
 - **Composer width.** Drag the left or right outer edge of the Reader or New
   message sheet: both sides grow or shrink equally, staying centred, with no
   vertical resize or movement. Returning to the starting position in the same

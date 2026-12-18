@@ -58,6 +58,8 @@ try {
       console.log('Cancelled during navigation', error.message);
     else errors.push(error.message);
   });
+  const popups = [];
+  page.context().on('page', popup => popups.push(popup.url()));
   page.on('download', download => downloads.push(download.suggestedFilename()));
   const post = request => new URL(request.url()).pathname === '/api/command' && request.postDataJSON()?.kind === 'message.post';
   page.on('request', request => {
@@ -88,12 +90,14 @@ try {
   const address = async (link, title, expectedBody = '', outcome = 'Isolated wiring') => {
     const before = page.url();
     await page.evaluate(() => {
-      window.optionClick = null;
-      window.addEventListener('click', event => { window.optionClick = event; }, { capture: true, once: true });
+      window.pencilClick = null;
+      window.addEventListener('click', event => { window.pencilClick = event; }, { capture: true, once: true });
     });
-    await link.click({ modifiers: ['Alt'] });
-    assert.equal(await page.evaluate(() => window.optionClick?.defaultPrevented), true, 'Option-click cancels the browser download');
-    assert.deepEqual(dimWrites, [], 'Option-click must not also change a Dim choice');
+    await link.click({ modifiers: ['Meta', 'Shift'] });
+    assert.equal(await page.evaluate(() => window.pencilClick?.defaultPrevented), true, 'Shift-Command-click cancels the browser’s new tab');
+    assert.deepEqual(dimWrites, []);
+    assert.deepEqual(popups, []);
+    assert.notEqual(await link.getAttribute('aria-selected'), 'true');
     await sheet.waitFor();
     await sheet.locator('#inline-kind-message[aria-selected=true]').waitFor();
     await sheet.locator('#inline-writing-body:focus:not([readonly])').waitFor();
@@ -140,9 +144,10 @@ try {
   await shot('folder');
   // With a modal already open the browser sends this gesture to its backdrop.
   const bounds = await row(root).boundingBox();
-  await page.keyboard.down('Alt');
+  await page.keyboard.down('Meta');
+  await page.keyboard.down('Shift');
   try { await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2); }
-  finally { await page.keyboard.up('Alt'); }
+  finally { await page.keyboard.up('Shift'); await page.keyboard.up('Meta'); }
   await sheet.getByRole('button', { name: 'Clear destination Isolated wiring › Timetable' }).waitFor();
   assert.equal(await field.inputValue(), 'Keep these words');
   assert.equal(await field.evaluate(node => node === document.activeElement), true);
@@ -175,15 +180,34 @@ try {
   await address(row(source), 'Station notes');
   await chip.click();
   await sheet.locator('#inline-kind-conversation[aria-selected=true]').waitFor();
+  assert.equal(await sheet.locator('#inline-kind-message').isVisible(), false);
   await close();
   await row(root).click();
   await page.waitForURL(url => url.searchParams.get('topic') === root);
   await page.locator('body[data-ready=true]').waitFor();
   assert.equal(await sheet.count(), 0);
-  assert.deepEqual(downloads, []);
   assert.deepEqual(dimWrites, []);
+  // Both existing Option gestures must still save a Dim view without composing.
+  for (const modifiers of [['Alt'], ['Shift', 'Alt']]) {
+    const before = page.url();
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+      response.request().postDataJSON()?.kind === 'rail.dimming_set');
+    const inverse = modifiers.includes('Shift');
+    await row(inverse ? root : source).click({ modifiers });
+    const receipt = await (await saved).json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+    const { value } = await api.view('rail_dimming', {});
+    const set = value.sets[value.selected - 1];
+    if (inverse) assert.deepEqual(set.focus, ['w1', root]);
+    else assert.ok(set.topics.some(([workspace, id, dim]) => workspace === 'w1' && id === source && dim));
+    assert.equal(await sheet.count(), 0);
+    assert.equal(page.url(), before);
+  }
+  assert.equal(dimWrites.length, 2);
+  assert.deepEqual(downloads, []);
+  assert.deepEqual(popups, []);
   assert.deepEqual(errors, []);
-  console.log(engine, 'no downloads, navigation on plain click only');
+  console.log(engine, 'no popups or downloads, plain click navigated, both Option gestures saved Dim');
 } finally {
   await browser?.close();
   fixture.stdin.end();

@@ -12195,7 +12195,7 @@ async function initialize() {
     }
   });
   readyRails(topic.workspace_id, { initialRoute: route,
-    topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
+    compose: composeFromTopic, topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
     deferOutlineStars: true,
     // A second move may already be owed while recovery still owns this run.
@@ -12475,7 +12475,6 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
-    compose: inline || outcomePencil ? composeFromTopic : null,
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background', openingTrigger) => checkedView(await api.view(name, args, { readClass, openingTrigger }), bootstrap.instance_id),
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
@@ -13373,7 +13372,7 @@ async function initializeOutcomePage(route) {
     },changes,before,true);
     await before;
     if (retired) return;
-    readyRails(route.id, { outcomeChanges: changes, outcomeList: paintOutcomes, workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted, outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {
+    readyRails(route.id, { compose: composeFromTopic, outcomeChanges: changes, outcomeList: paintOutcomes, workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted, outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {
       const choice = outcomeChoices(onboarding.workspace).find(choice => choice.key === key);
       return choice ? choice.act() !== false : false;
     } });

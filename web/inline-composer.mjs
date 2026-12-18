@@ -667,8 +667,14 @@ export class InlineComposer {
     }
     return this.mode === 'conversation' ? this.dossier?.reply.editingField : null;
   }
+  // The normal Outcome pencil still offers Conversation and Search.
+  // Its Dossier tab belongs only to this addressed opening.
+  get addressedDossier() {
+    return this.opening && this.targetedOpening === this.opening &&
+      Boolean(this.editor?.draft.pencil_destination || this.conversation?.pending?.target || this.conversation?.result?.target);
+  }
   chooseKind(kind, { fromStrip = false } = {}) {
-    if (this.outcome && kind === 'message' && !this.editor?.draft.pencil_destination) return false;
+    if (this.outcome && kind === 'message' && !this.addressedDossier) return false;
     if (this.agentDay || (!this.callbacks.notebook && !this.search && !this.conversation && !this.dossierReply) ||
         kind === 'dossier-reply' && !this.dossierReply || !this.admits() || this.waitingImageSend() ||
         this.pageBusy() || this.destinationClearing || this.postingSelected || this.conversation?.sending || !this.kinds.includes(kind) ||
@@ -785,7 +791,7 @@ export class InlineComposer {
     for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
       button.setAttribute('aria-selected', String(kind === mode)); button.tabIndex = kind === mode ? 0 : -1;
-      button.hidden = kind === 'message' && this.outcome && !this.editor?.draft.pencil_destination ||
+      button.hidden = kind === 'message' && this.outcome && !this.addressedDossier ||
         kind === 'note-card' && !canNote || kind === 'dossier-reply' && !this.dossierReply;
       button.disabled = this.pageBusy() || button.hidden;
     }
@@ -1117,7 +1123,7 @@ export class InlineComposer {
       editor.edit({ pencil_destination: local ? null : target });
       Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
     }
-    this.optionOpening = this.opening;
+    this.targetedOpening = this.opening;
     this.notice('');
     this.chooseKind('message');
     this.focusWritingEnd(this.field);
@@ -1841,9 +1847,9 @@ export class InlineComposer {
         try {
           this.conversation.published(confirmedPost, confirmedPending, { keepForRecovery });
           const result = this.conversation.result;
-          // Option-click keeps the original page. Close only the opening
+          // The topic shortcut keeps the original page. Close only the opening
           // that sent, after its successor draft is safe and still empty.
-          const fromRail = opening && this.optionOpening === opening && this.opening === opening && this.sheet?.open &&
+          const fromRail = opening && this.targetedOpening === opening && this.opening === opening && this.sheet?.open &&
             editor.clientCycleId === cycle && !holdsWriting(editor.draft) && !imageBarrier(editor) && owns();
           if ((fromRail || openCenter && await openCenter(confirmedPost.message_id)) && !keepForRecovery &&
               this.admits(p, editor) && this.conversation.result === result) {

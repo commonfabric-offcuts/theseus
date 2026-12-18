@@ -1,4 +1,4 @@
-import { arrange, bindPencilLink, hasPlacement, paintMarks } from './topic-navigation.mjs';
+import { arrange, bindPencilLink, isPencilClick, hasPlacement, paintMarks } from './topic-navigation.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { datedTime, timeNode } from './times.mjs';
 import { revealSelection } from './reveal.mjs';
@@ -114,7 +114,7 @@ export class OutcomeTopicCards {
         card.onclick = event => {
           const touch = event?.detail > 0 && this.touchCard === card;
           this.touchCard = null;
-          if (!this.selectTopic?.(item, card, event, { touch })) return activate(event);
+          if ((compose && isPencilClick(event)) || !this.selectTopic?.(item, card, event, { touch })) return activate(event);
         };
         card.onfocus = () => { this.lastTopicId = item.id; };
         const latest = item.latest_message;

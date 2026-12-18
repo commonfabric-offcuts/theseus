@@ -502,8 +502,8 @@ export function revealTopicGroup(group) {
   group.open = true;
 }
 
-export function optionCompose(event) {
-  return !event.defaultPrevented && event.button === 0 && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey;
+export function isPencilClick(event) {
+  return !event.defaultPrevented && event.button === 0 && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey;
 }
 
 // Match the labels and identities returned by search(post_destinations).
@@ -522,7 +522,7 @@ export function bindPencilLink(link, compose) {
   if (compose) pencilLinks.set(link, compose);
 }
 export function topicBehindPencil(doc, event) {
-  if (!optionCompose(event)) return;
+  if (!isPencilClick(event)) return;
   const selector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
   for (const link of doc.querySelectorAll(selector)) {
     if (!pencilLinks.has(link)) continue;
@@ -530,7 +530,7 @@ export function topicBehindPencil(doc, event) {
     if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
     const href = link.href;
     return click => {
-      if (!optionCompose(click) || link.href !== href ||
+      if (!isPencilClick(click) || link.href !== href ||
           doc.elementFromPoint(click.clientX, click.clientY)?.closest(selector) !== link) return;
       pencilLinks.get(link)(link);
     };
@@ -543,8 +543,8 @@ export function topicBehindPencil(doc, event) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, compose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, compose, levelOrder, foldersAtLevel });
+  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, compose, canCompose, levelOrder, foldersAtLevel });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -741,7 +741,7 @@ export class TopicRail {
   activate(id, event) {
     const link = this.links.get(id);
     const item = this.rowItems.get(link);
-    if (this.compose && optionCompose(event)) {
+    if (this.compose && isPencilClick(event) && this.canCompose?.() !== false) {
       event.preventDefault();
       if (item) this.compose(item, event.currentTarget ?? link);
       return;
