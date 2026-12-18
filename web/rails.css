@@ -52,7 +52,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-disclosure[aria-expanded=true] svg{transform:rotate(90deg)}
 .ol-name{display:block;flex:1;min-width:0;min-height:2.75rem;padding:.45rem .55rem;border:1px solid transparent;border-radius:.5rem;color:var(--ink);text-decoration:none;overflow-wrap:anywhere;font-size:.9rem}
 .ol-name:not([aria-current=page]):hover{background:var(--rail-hover,var(--row-hover))}
-.ol-name[aria-current=page]{background:var(--row-current);border-color:var(--line);color:var(--ink)}
+.ol-name[aria-current=page]{color:var(--ink)}
 .ol-name[aria-current=page]>.standing{color:var(--ink)}
 .ol-name-line{display:flex;align-items:center;min-width:0;font-weight:600}
 .ol-name-line>.outcome-light{flex:none}
@@ -233,8 +233,14 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-key{display:none;font-size:.78rem;margin:.8rem 0 0}
 /* The keys move through the outline and the right rail as trees (key-tree.mjs): the row the keys are on wears the ring. */
 [role=tree] [role=treeitem]:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+/* The outcome link occupies only the name. Folder and topic links already
+   span their rows. A sibling control keeps its own smaller treeitem ring. */
+#outline .ol-name:focus-visible{outline:none}
+#outline .ol-row:has(>.ol-name:focus-visible),
+#outline :is(.ol-folder-name,a.nav-item[data-topic-id]):focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 /* Pointer selection in the feed leaves the rail's DOM focus in place. It
    must not draw a second selection; the next key restores the focused pane. */
+body:has(#messages .lit) #outline .ol-row:has(>.ol-name:focus-visible),
 body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-header-bar) :focus-visible{outline:none}
 /* The keys, in plain words, under the outline (pane-keys.mjs). */
 .ol-keys{margin:.8rem 0 0;font-size:.78rem}

@@ -431,10 +431,9 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   place the outline keeps its place and the messages' is the new page's.
   Escape in the Reader gives the focus back to the message, so the arrows
   work again. However the Reader closes, what opened it gets the focus back
-  wearing the ring it wore as the Reader opened, read at each opening: Waiting
-  on you, pressed or chosen with the keys in the outline, is ringed again when
-  the question it opened is closed, and a message the keys opened once and the
-  mouse opens next wears no ring when the mouse closes it.
+  with the ring it wore at this opening. Waiting on you in the outline
+  gets its ring back after a keyboard opening. Opening by mouse or tap
+  leaves it without a ring when the Reader closes.
 - **Selection in Notebook, Files and Links.** Shift+Up and Shift+Down start
   or extend a set within one section. In Files they add the whole adjacent
   grid row and move focus to its matching column, or its last tile if the
@@ -512,16 +511,18 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   Page pickers and nested naming dialogs keep their own Return.
 - **Where a move leaves the focus.** Return on a row keeps the keys on that
   row, drawn again for the page reached, and so does a click or a tap on a
-  row of the outline: the page opens and the row wears the keys' ring, so ↑
-  and ↓ go on from it and → goes into the messages. A press on such a row
+  row of the outline. ↑ and ↓ go on from it and → goes into the messages.
+  Keyboard focus outlines the full outcome, folder or topic row. Each
+  button beside its name has its own small ring. Clicks and taps leave
+  focus without a ring. A press on such a row
   whose move goes nowhere (the place already being read, or a move the guard
   refuses) keeps the keys on it too. A press on a control inside a row keeps
   its own way, and what a row opens itself (a pencil's title line, the
   Reader on a waiting question) has the focus as after Return on the row. On
   a phone the drawer closes as the page moves, so the focus is on the page's
-  heading, and the drawer opens again on the row tapped, ringed; after a move
-  begun elsewhere (back, forward, a link in the page) it opens on the place
-  being read, with no ring, as a fresh page has it. A row drawn again (a
+  heading. The drawer opens again on the row tapped. After a move begun
+  elsewhere (back, forward, a link in the page) it opens on the place
+  being read. Only opening with the keyboard rings the row. A row drawn again (a
   section of the right rail after Unstar, say) takes the focus back wearing
   the ring the row that went wore, so a press that rang nothing rings nothing
   after it either. A press or a
@@ -829,7 +830,7 @@ outline as a tree …", "rail ⇧⌘← and ⇧⌘→ fold and open every outcom
 "rail ⌘↑ ⌘↓ move an outcome, and a topic within its outcome, …" and "rail
 → and ← move between the outline, the messages and the right rail, …"; where
 a move leaves the focus: "rail a press on an outline row opens its place in
-place with the keys kept on the row, wearing their ring: …", "rail a press on
+place with the keys kept on the row without a ring: …", "rail a press on
 the row of the page being read moves nothing and keeps the keys on the row,
 …", "rail a press on a row whose move the page refuses keeps the keys on the
 row pressed, …", "rail a press in the outline on what opens there keeps its

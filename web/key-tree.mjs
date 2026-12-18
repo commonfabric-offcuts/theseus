@@ -10,14 +10,12 @@
 // is the row they were last on, kept by what it stands for (its key), not by
 // its element: a row drawn again (the page's topic list after a move in place)
 // takes the place back, and the focus with it when the focus was in the pane
-// and went with the old element, wearing the ring the row that went wore:
-// the keys' ring after the keys or a press that selected the row (the
-// outline's), and none after a press that rang nothing (the right rail's).
+// and went with the old element. A replacement keeps the keyboard ring
+// after key navigation and stays unringed after a pointer press.
 //
 // A pane may choose that a press on a row (a click or a tap) selects it as the
-// keys would (selectOnPress, the outline's, item 462): the row becomes the
-// pane's place and holds the focus with the keys' ring, so ↑ ↓ and → go on
-// from it; the row's own act then runs as it always did.
+// keys would (selectOnPress, the outline's, item 462). The row keeps focus
+// without a ring so ↑ ↓ and → go on from it after its own act runs.
 import { keyAction } from './pane-keys.mjs';
 import { afterPaint } from './after-paint.mjs';
 import { revealSelection } from './reveal.mjs';
@@ -53,7 +51,7 @@ export class KeyTree {
   // page's column the tree stands in (the side rail's logo block, its Keys;
   // arrow-reach.mjs), else the tree's own root, where nothing lies beyond.
   constructor({ root, rows, act = () => false, label = null, also = [], column = root, doc = root.ownerDocument, selectOnPress = false, fallback = null, syncRows = null }) {
-    Object.assign(this, { root, rows, act, column, doc, also, fallback, syncRows });
+    Object.assign(this, { root, rows, act, column, doc, also, fallback, syncRows, selectOnPress });
     this.current = null; this.currentKey = null; this.wanted = false; this.queued = false; this.chosen = false; this.placing = false; this.marked = new Set();
     // ringed: whether the focus in the pane wears a ring. standing: whether
     // the row chosen is still the person's last choice (away, show).
@@ -179,10 +177,7 @@ export class KeyTree {
     if (!place) return;
     this.visit(place, this.chosen && !kept && !replacement);
     // The focus was on the row that went, or on the one standing in for it: it
-    // goes to the row in its place, wearing the ring the row that went wore. A
-    // browser rings no focus a script gives after a press unless asked to (the
-    // outline's row pressed); a press that rang nothing (an Unstar in the right
-    // rail) leaves the browser's own way, which rings nothing then.
+    // goes to the row in its place with the same focus treatment.
     if (replaceFocus && this.wanted && this.doc.activeElement === focused && place.el.isConnected) {
       this.placing = true;
       try {
@@ -197,10 +192,7 @@ export class KeyTree {
     this.refresh();
     const rows = this.list(), row = (prefer && rows.find(prefer)) ?? rows.find(each => each.el === this.current) ?? rows.find(each => !each.aside) ?? rows[0];
     if (!row) return false;
-    this.visit(row);
-    if (ring) this.ring(row.el);
-    else row.el.focus({ preventScroll: true });
-    revealSelection(row.el);
+    this.go(row, { ring });
     return true;
   }
   // A press on a row: the main button, no modifier, made by the pointer or a
@@ -209,36 +201,39 @@ export class KeyTree {
   pressed(event) {
     if (event.button !== 0 || event.detail === 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const row = this.rowOf(event.target.closest?.(CONTROLS));
-    if (row) this.ring(row.el);
+    if (row) this.focusRow(row.el, false);
   }
-  // The focus on a row, wearing the keys' ring. A browser rings no focus a
-  // press gave (Chrome's, on its mousedown), nor one a script gives while a
-  // press was the person's last act, unless asked to, and not then for an
-  // element that already has the focus.
-  ring(el) {
+  // A click can land on the row that already has keyboard focus. Reapply
+  // focus in that case because focus() alone leaves its old ring untouched.
+  focusRow(el, focusVisible) {
     if (this.doc.activeElement === el) el.blur();
+    if (!focusVisible) return el.focus({ preventScroll: true, focusVisible: false });
     el.focus({ preventScroll: true, focusVisible: true });
   }
   // A move begun elsewhere (back, forward, a link in the page, the right
   // rail): the row chosen is no longer the person's last choice (show).
   away() { this.standing = false; }
-  // The pane comes into view (the phone's drawer opening): the focus on the
-  // row the person chose there (the keys or a press), ringed, while that is
-  // still their last choice; else on the row of the place being read with no
-  // ring, as a fresh page has it, which is no choice and becomes the pane's
-  // place. Answers whether a row took the focus.
-  show() {
+  // Restore the last choice or start at the place being read. The way
+  // the drawer opens determines whether the row gets a keyboard ring.
+  show(pointer = false) {
     this.refresh();
     const rows = this.list(), chosen = this.chosen && this.standing && rows.find(each => each.el === this.current);
-    if (chosen) { this.ring(chosen.el); return true; }
+    if (chosen) { this.focusRow(chosen.el, !pointer); return true; }
     const row = rows.find(each => each.el.getAttribute('aria-current') === 'page') ?? rows.find(each => each.el === this.current);
     if (!row) return false;
     this.visit(row);
     this.placing = true;
-    try { row.el.focus({ preventScroll: true }); } finally { this.placing = false; }
+    try { this.focusRow(row.el, !pointer); } finally { this.placing = false; }
     return true;
   }
-  go(row) { if (!row) return; this.visit(row); row.el.focus({ preventScroll: true }); revealSelection(row.el); }
+  // Touch WebKit can keep hiding focus after a tap even when the next
+  // move came from the keyboard. Ask for the ring on Outline key moves.
+  go(row, { ring = this.selectOnPress } = {}) {
+    if (!row) return;
+    this.visit(row);
+    if (ring) { this.focusRow(row.el, true); revealSelection(row.el); }
+    else { row.el.focus({ preventScroll: true }); revealSelection(row.el); }
+  }
   say(words) { this.status.textContent = ''; this.status.textContent = words; }
   key(event) {
     const action = keyAction(event);
