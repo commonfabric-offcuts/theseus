@@ -522,6 +522,7 @@ VIEWS = {
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "cover_trial": {"workspace_id", "actor_id"},
     "visual_parts": {"workspace_id", "actor_id"},
+    "cover_review": {"topic_id"},
     "dossier_wake": {"workspace_id"},
     "dossier_wake_audience": {"topic_id", "reply_to", "addressees"},
     "old_asks": {"recipients"},

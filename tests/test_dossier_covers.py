@@ -611,7 +611,7 @@ class VerbCase(CoverCase):
         stands = "Discussed: cabin\nDecisions: none\nNext: choose"
         code, out, err = self.run_cli("cover", answer, "--nature", "Question", "--stands", stands, "--waits", "Choose?", "--default", "wait",
                                       "--payload", "Cabin plan", "--from", answer)
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((code, err), (0, "Try Status table for this comparison. See aim-next cover --parts.\n"))
         self.assertIn("  stands: " + stands + "\n", out)
         self.assertEqual(self.rows()[-1][0]["stands"], stands)
         before = self.shown(root)
