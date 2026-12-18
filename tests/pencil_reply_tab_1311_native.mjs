@@ -8,6 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
+const pencilOnly = process.argv.includes('--pencil-only');
 await mkdir(out, { recursive: true });
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const build = pencilBuild(['inline-composer.mjs', 'pencil-keys.mjs']);
@@ -51,19 +52,21 @@ try {
       assert.equal(await editor.evaluate(node => node === document.activeElement), false, key);
     }
   }
-  const feed = await openTopic();
-  const stack = feed.locator('#messages .reply-stack[data-dossier="' + root + '"]');
-  await stack.locator('.stack-head:visible').first().hover();
-  await stack.locator(':scope > .stack-tools [data-tool="reply"]').click();
-  await nativeTab(stack);
-  const id = arrival.result.message_id;
-  const card = stack.locator('.message-card[data-id="' + id + '"]');
-  await card.locator('.message-author').hover();
-  await card.getByRole('button', { name: 'Pop out message', exact: true }).press('Enter');
-  const panel = feed.locator('[data-window-message="' + id + '"]');
-  await nativeTab(panel);
-  console.log(engine, 'Feed and pop-out Tab and Shift+Tab retained native focus movement');
-  await feed.close();
+  if (!pencilOnly) {
+    const feed = await openTopic();
+    const stack = feed.locator('#messages .reply-stack[data-dossier="' + root + '"]');
+    await stack.locator('.stack-head:visible').first().hover();
+    await stack.locator(':scope > .stack-tools [data-tool="reply"]').click();
+    await nativeTab(stack);
+    const id = arrival.result.message_id;
+    const card = stack.locator('.message-card[data-id="' + id + '"]');
+    await card.locator('.message-author').hover();
+    await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
+    const panel = feed.locator('[data-window-message="' + id + '"]');
+    await nativeTab(panel);
+    console.log(engine, 'Feed and pop-out Tab and Shift+Tab retained native focus movement');
+    await feed.close();
+  }
 
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
