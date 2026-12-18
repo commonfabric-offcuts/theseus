@@ -30,7 +30,10 @@ transitions; a report and its completion record commit together.
   neither changes. The fingerprint includes the instance/actor, home, executable,
   CLI, working directory, model settings and exact assessment instructions. The
   same request resumes that thread; a second thread is refused. A new request
-  requires a fresh thread, never a fork of the target's history.
+  requires a fresh thread, never a fork of the target's history. Core
+  serializes attachment with rollout retirement. A thread already reserved
+  for retirement is refused with `ASSESSMENT_THREAD_REUSED`, including when
+  the runner restarts before removing the file.
 - `assessment.finish` targets `assessment_id`. It supplies the bound thread,
   report text, recommendation, evidence source ids and proposed next checkpoint.
   Core posts the report in the original topic, addressed to requester and operator,
