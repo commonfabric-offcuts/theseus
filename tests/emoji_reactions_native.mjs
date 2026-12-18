@@ -298,8 +298,12 @@ try {
       await add.scrollIntoViewIfNeeded();
       await press(add);
       await picker.waitFor();
-      await press(otherCard.locator('.message-preview.formatted'));
+      const routeBeforeDismiss = page.url();
+      const outside = phone ? page.locator('a:visible, button:visible').filter({ hasText: /^Agents$/ }).first()
+        : otherCard.locator('.message-preview.formatted');
+      await press(outside);
       await picker.waitFor({ state: 'hidden' });
+      assert.equal(page.url(), routeBeforeDismiss, 'dismissing the sheet does not follow the link behind it');
       assert.equal(await otherCard.locator('.card-reply-composer').count(), 0, 'dismissing the picker leaves the other card idle');
       assert.equal(await page.locator('#reader').evaluate(node => node.open), false, 'the dismissal does not open Reader');
       await page.screenshot({ path: join(output, label + '-picker-dismissed.png') });
