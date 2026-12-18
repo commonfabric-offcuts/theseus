@@ -26,7 +26,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
 export function followPlainLink(event, open) {
@@ -34,6 +34,7 @@ export function followPlainLink(event, open) {
   event.preventDefault();
   return open();
 }
+export const topicAgentsTarget = id => ({ kind: 'topic', id, view: 'agents' });
 export const topicWikiTarget = (id, wiki = null, page = null, section = null) => ({
   kind: 'topic', id, ...(wiki === null ? { knowledge: '1' } : { wiki, ...(page === null ? {} : { wikiPage: page }) }),
   ...(section === null ? {} : { wikiSection: section }),
@@ -55,6 +56,7 @@ export function routeKey(route) {
   if ('wikiPage' in route && (!route.wiki || !/^kp-.+$/u.test(route.wikiPage))) badRoute();
   if ('wikiSection' in route && !route.wikiPage) badRoute();
   if ('wiki' in route && !/^wiki-.+$/u.test(route.wiki)) badRoute();
+  if (route.kind === 'topic' && 'view' in route && (route.view !== 'agents' || optional.length !== 1)) badRoute();
   if ('knowledge' in route && (route.knowledge !== '1' || route.wiki)) badRoute();
   if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage', 'wikiSection'].includes(key))) badRoute();
   // Landing links name a message. A waiting landing may need its Reader.
@@ -80,6 +82,7 @@ export function routeHref(route) {
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
     ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) }) + menuRouteHash(route);
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
+  if (route.kind === 'topic' && route.view === 'agents') return '?' + new URLSearchParams({ topic: route.id, view: route.view });
   if (isKnowledgeRoute(route)) return '?' + new URLSearchParams({
     topic: route.id, ...(route.wiki ? { wiki: route.wiki, ...(route.wikiPage ? { page: route.wikiPage } : {}),
       ...(route.wikiSection ? { section: route.wikiSection } : {}) } : { view: 'knowledge' }),
@@ -115,6 +118,7 @@ export function parseRoute(url) {
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
+  else if (keys.length===2 && p.has('topic') && p.get('view')==='agents') route=topicAgentsTarget(p.get('topic'));
   else if (keys.length===2 && p.has('topic') && p.get('view')==='knowledge') route=topicWikiTarget(p.get('topic'));
   else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page','section'].includes(key))) {
     if (p.has('page') && p.has('wiki_page')) badRoute();
@@ -502,14 +506,49 @@ export function revealTopicGroup(group) {
   group.open = true;
 }
 
+export function isPencilClick(event) {
+  return !event.defaultPrevented && event.button === 0 && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey;
+}
+
+// Match the labels and identities returned by search(post_destinations).
+export function pencilTarget(workspace, item) {
+  const label = text => [...text.trim().replace(/\s+/gu, ' ')].slice(0, 160).join('');
+  const conversation = item.kind === 'conversation';
+  return { kind: conversation ? 'outcome' : 'topic', topicId: item.id, workspaceId: workspace.id,
+    outcome: label(workspace.title), topic: conversation ? 'Conversation' : label(item.title) };
+}
+
+// Modal dialogs make the links below them inert. Remember the pressed
+// link by geometry, then check the real hit after the backdrop drops.
+// Never replay a click or follow a link that moved under the pointer.
+const pencilLinks = new WeakMap();
+export function bindPencilLink(link, compose) {
+  if (compose) pencilLinks.set(link, compose);
+}
+export function topicBehindPencil(doc, event) {
+  if (!isPencilClick(event)) return;
+  const selector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
+  for (const link of doc.querySelectorAll(selector)) {
+    if (!pencilLinks.has(link)) continue;
+    const rect = link.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
+    const href = link.href;
+    return click => {
+      if (!isPencilClick(click) || link.href !== href ||
+          doc.elementFromPoint(click.clientX, click.clientY)?.closest(selector) !== link) return;
+      pencilLinks.get(link)(link);
+    };
+  }
+}
+
 // The topic list: the topics neither done nor archived, then a "Done (N)" line
 // and an "Archived (N)" line that each open to list theirs. Whether each line
 // is open is kept per person on this browser; a closed one is not read.
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, levelOrder, foldersAtLevel });
+  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -675,6 +714,7 @@ export class TopicRail {
       // The row and its unread count share the oldest-unread destination (1174).
       // Without unread, a topic waiting on the reader lands on its question in the feed.
       link.onclick = event => this.activate(item.id, event);
+      if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener));
       this.links.set(item.id, link);
     }
     // A row drawn again with what it already shows is left alone, so the
@@ -730,15 +770,41 @@ export class TopicRail {
   activate(id, event) {
     const link = this.links.get(id);
     const item = this.rowItems.get(link);
+    if (this.compose && isPencilClick(event) && this.canCompose?.() !== false) {
+      event.preventDefault();
+      if (item) this.compose(item, event.currentTarget ?? link);
+      return;
+    }
     if (this.selectTopic?.(item, link, event)) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const badge = landsOnWaiting(event.target);
-    if (!badge && (hasUnread(item) || landsOnUnread(event.target, event)))
-      return this.open(id, this.title(id), null, 'unread');
-    const message = this.question(id, true);
-    if (badge || message || hasReaderWait(item, this.reader)) return this.open(id, this.title(id), message, 'waiting');
-    return this.open(id, this.title(id), null);
+    const badge = landsOnWaiting(event.target), unread = landsOnUnread(event.target, event);
+    const open = () => {
+      const now = this.rowItems.get(link);
+      if (!badge && (hasUnread(now) || unread)) return this.open(id, this.title(id), null, 'unread');
+      const message = this.question(id, true);
+      if (badge || message || hasReaderWait(now, this.reader)) return this.open(id, this.title(id), message, 'waiting');
+      return this.open(id, this.title(id), null);
+    };
+    if (this.activateTopic) return this.activateTopic(item, link, event, open);
+    return open();
+  }
+
+  // Apply a fenced title receipt to each loaded appearance of the topic.
+  renameTopic({ topic_id: id, title, version }) {
+    const renamed = item => ({ ...item, title, version, title_truncated: false });
+    if (this.selected?.id === id && this.selected.version < version) this.selected = renamed(this.selected);
+    for (const { pages } of this.lists) {
+      const item = pages.loaded.get(id);
+      if (item && item.version < version) pages.loaded.set(id, renamed(item));
+      if (pages.current?.id === id && pages.current.version < version) pages.current = renamed(pages.current);
+    }
+    const link = this.links.get(id), item = link && this.rowItems.get(link);
+    if (item && item.version < version) {
+      this.invalidate();
+      const clipped = topicListTitle(title, this.pages.titleLimit);
+      this.row({ ...renamed(item), title: clipped, title_truncated: clipped !== title });
+    }
   }
   // Use the order this rail drew, including rows held under the pointer.
   rows(list) {
@@ -779,6 +845,7 @@ export class TopicRail {
         more: list.more.hidden || list.details && !list.details.open ? null : () => this.load(list),
         rows: (list.details && !list.details.open ? [] : this.rows(list)).map(({ item, link }) => ({
           item: structuredClone(item), href: link.href, activate: event => this.activate(item.id, event),
+          compose: pencilLinks.get(link),
         })),
       })),
     };
