@@ -1,4 +1,5 @@
 import { dismissPopoverOnPress } from './dismiss.mjs';
+import { glyph } from './glyphs.mjs';
 
 const defaults = [
   ['❤️', 'red heart'], ['😂', 'face with tears of joy'], ['🎉', 'party popper'], ['🙌', 'raising hands'],
@@ -48,13 +49,15 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
   search.setAttribute('aria-label', 'Search emoji');
   const scroll = node(doc, 'div', 'emoji-picker-scroll');
   const browse = node(doc, 'div', 'emoji-picker-browse');
+  const resultsHeading = node(doc, 'h2', 'emoji-picker-heading');
+  resultsHeading.hidden = true;
   const results = node(doc, 'div', 'emoji-choices');
   results.hidden = true;
   const empty = node(doc, 'div', 'emoji-picker-empty');
   empty.setAttribute('role', 'status');
   empty.hidden = true;
   const footer = node(doc, 'footer', 'emoji-picker-name');
-  scroll.append(browse, results, empty);
+  scroll.append(browse, resultsHeading, results, empty);
   root.append(toolbar, search, scroll, footer);
 
   const openingBox = anchor.getBoundingClientRect();
@@ -120,7 +123,10 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     return { section, grid };
   };
   const tabs = categoryNames.map((title, index) => {
-    const tab = node(doc, 'button', 'emoji-category', categoryIcons[index]);
+    const tab = node(doc, 'button', 'emoji-category');
+    const icon = node(doc, 'span', 'emoji-category-icon', categoryIcons[index]);
+    icon.setAttribute('aria-hidden', 'true');
+    tab.append(icon);
     tab.type = 'button';
     tab.title = title;
     tab.setAttribute('aria-label', title);
@@ -137,7 +143,8 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     };
     return tab;
   });
-  const searchButton = node(doc, 'button', 'emoji-search-toggle', '🔍');
+  const searchButton = node(doc, 'button', 'emoji-search-toggle');
+  searchButton.append(glyph('search', doc, 16));
   searchButton.type = 'button';
   searchButton.setAttribute('aria-label', 'Search emoji');
   searchButton.setAttribute('aria-expanded', 'false');
@@ -154,6 +161,8 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     browse.hidden = querying;
     results.hidden = !querying;
     const matches = querying ? emojiMatches(catalog ?? [], search.value) : [];
+    resultsHeading.hidden = !querying || !catalog;
+    resultsHeading.textContent = `Results · ${matches.length}`;
     results.replaceChildren(...matches.map(choice));
     empty.hidden = !querying || matches.length > 0;
     empty.textContent = loadFailed ? 'Could not load emoji. Close the picker and try again.'
@@ -179,7 +188,7 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
   }
   function clearSearch(restore = true) {
     search.value = '';
-    search.hidden = results.hidden = empty.hidden = true;
+    search.hidden = resultsHeading.hidden = results.hidden = empty.hidden = true;
     browse.hidden = false;
     searchButton.setAttribute('aria-expanded', 'false');
     scroll.scrollTop = priorScroll;
@@ -266,7 +275,7 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
   frequent.grid.firstElementChild.tabIndex = 0;
   if (!touch) setFocus(frequent.grid.firstElementChild);
 
-  const data = import('./emoji-picker-data.mjs').then(({ categories }) => {
+  const data = import('./data/emoji-picker-data.mjs').then(({ categories }) => {
     if (!root.isConnected) return [];
     catalog = categories.flatMap(([, entries]) => entries);
     for (const [title, entries] of categories) {

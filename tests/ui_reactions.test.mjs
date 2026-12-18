@@ -13,7 +13,7 @@ import { adoptWordsRevision } from '../web/message-format.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { AttemptError } from '../web/api.mjs';
 import { emojiMatches, refreshEmojiPicker } from '../web/emoji-picker.mjs';
-import { categories } from '../web/emoji-picker-data.mjs';
+import { categories } from '../web/data/emoji-picker-data.mjs';
 
 const reactions = more => ({ version: 3, thumbs: [], answers: [], thumb_revision: 1, answer_revision: 0, ...more });
 

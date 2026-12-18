@@ -2420,13 +2420,19 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .emoji-picker button:focus-visible,.emoji-picker-search:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .emoji-picker-tabs button{min-height:2rem;font-size:1rem;line-height:1}
 .emoji-picker-tabs button[aria-pressed=true],.emoji-picker-tabs button[aria-expanded=true]{background:var(--soft)}
+.emoji-category-icon{display:inline-block;filter:grayscale(1);opacity:.5}
+.emoji-category[aria-pressed=true] .emoji-category-icon{filter:none;opacity:1}
+.emoji-picker .emoji-search-toggle{display:grid;place-items:center;color:var(--muted)}
 .emoji-picker-scroll{overflow:auto;overscroll-behavior:contain;min-height:0;padding:0 .45rem .3rem;scroll-padding-top:1.8rem}
 .emoji-picker-heading{position:sticky;top:0;z-index:1;margin:0;padding:.3rem .35rem;background:var(--panel);color:var(--muted);
   font-size:.8rem;line-height:1.1rem;font-variant:all-small-caps;letter-spacing:.045em}
 .emoji-choices{display:grid;grid-template-columns:repeat(8,minmax(0,1fr))}
 .emoji-picker .emoji-choice{font-size:1.5rem;line-height:1;min-height:2.55rem;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
 .emoji-choice[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--highlight,var(--accent))}
-@media(hover:hover){.emoji-picker button:hover{background:var(--soft)}}
+@media(hover:hover){
+  .emoji-picker button:hover{background:var(--soft)}
+  .emoji-category:hover .emoji-category-icon{filter:none;opacity:1}
+}
 .emoji-picker-search{box-sizing:border-box;margin:.4rem .5rem .15rem;padding:.28rem .55rem;color:var(--ink);
   background:var(--paper);border:1px solid var(--line);border-radius:.4rem;min-height:2.25rem;font:inherit}
 .emoji-picker-name,.emoji-picker-empty{padding:.3rem .7rem;color:var(--muted);font-size:.8rem;line-height:1.25rem}

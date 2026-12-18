@@ -37,7 +37,8 @@ try {
       const receipt = await control({ method: 'agent_thumb', sender, message_id: message, operation_id: topic + '-thumb-' + sender });
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     }
-    const context = await browser.newContext({ viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone, colorScheme });
+    const context = await browser.newContext({ viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone,
+      colorScheme, reducedMotion: 'reduce' });
     try {
       await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       const page = await context.newPage(), errors = [], writes = [];
@@ -81,6 +82,17 @@ try {
       assert.equal(await input.isVisible(), false);
       assert.equal(await picker.locator('.emoji-category').count(), 10);
       assert.equal(await frequent.count(), 8);
+      const frequentTab = picker.getByRole('button', { name: 'Frequent', exact: true });
+      const animals = picker.getByRole('button', { name: 'Animals & Nature', exact: true });
+      const tabStyle = tab => tab.locator('.emoji-category-icon').evaluate(node => {
+        const { filter, opacity } = getComputedStyle(node);
+        return [filter, opacity];
+      });
+      assert.deepEqual(await tabStyle(frequentTab), ['none', '1']);
+      assert.deepEqual(await tabStyle(animals), ['grayscale(1)', '0.5']);
+      assert.equal(await search.locator('svg[data-glyph="search"] path[stroke="currentColor"]').count(), 1);
+      assert.equal(await search.evaluate(node => getComputedStyle(node).color),
+        await picker.locator('.emoji-picker-heading').first().evaluate(node => getComputedStyle(node).color));
       const pickerBox = await picker.boundingBox(), cell = await frequent.first().boundingBox();
       assert.ok(pickerBox.x >= 0 && pickerBox.y >= 0 && pickerBox.x + pickerBox.width <= width + 1 &&
         pickerBox.y + pickerBox.height <= 851, 'picker fits in the viewport');
@@ -94,11 +106,15 @@ try {
         assert.equal(await frequent.nth(1).evaluate(node => node === document.activeElement), true);
       }
       await picker.screenshot({ path: join(output, label + '-picker.png') });
-      const animals = picker.getByRole('button', { name: 'Animals & Nature', exact: true });
+      if (!phone) {
+        await animals.hover();
+        assert.deepEqual(await tabStyle(animals), ['none', '1']);
+      }
       await press(animals);
       assert.equal(await animals.getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await tabStyle(animals), ['none', '1']);
       assert.ok(await picker.locator('.emoji-picker-scroll').evaluate(node => node.scrollTop > 0));
-      await press(picker.getByRole('button', { name: 'Frequent', exact: true }));
+      await press(frequentTab);
       if (phone) {
         await press(search);
         await add.evaluate(node => {
@@ -124,6 +140,7 @@ try {
       const party = picker.locator('.emoji-choices:visible [data-emoji="🎉"]');
       await party.waitFor();
       assert.equal(await picker.locator('.emoji-choice:visible').count(), 1, 'finds a CLDR word absent from the name');
+      assert.equal(await picker.getByRole('heading', { name: 'Results · 1', exact: true }).isVisible(), true);
       await picker.screenshot({ path: join(output, label + '-search.png') });
       const routePath = '**/api/command';
       const gate = Promise.withResolvers();
