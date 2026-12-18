@@ -246,10 +246,12 @@ test('1350 a hold released during a different cover update keeps visibility and 
   assert.equal(f.entry('a2').hidden, true);
 });
 
-test('1350 a supplemental dossier head cannot mask a change in the loaded members’ winning position', t => {
+for (const withdrawn of [false, true]) test('1350 a supplemental head cannot mask the loaded sort key with a ' +
+    (withdrawn ? 'withdrawn' : 'visible') + ' reply', t => {
   const items = records();
   items[0].dossierSource = true;
   items.splice(2, 0, message('a3', 7, 'a'));
+  if (withdrawn) Object.assign(items[2], { author_id: 'reader', intent: 'ask', withdrawal: {} });
   for (const [i, acts, order_key] of [[0, 4, 30], [1, 1, 5], [2, 2, 30]]) {
     Object.assign(items[i].stack_position, { at: { messages: 7, acts }, order_key });
   }

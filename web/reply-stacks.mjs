@@ -2823,9 +2823,11 @@ function readingPosition(stack) {
   const effective = placement(positionOf(stack));
   // A fetched head is added after sorting. Its newer observation must
   // not hide a change to the key that ordered the loaded members.
-  if (!stack.sourceHead || !stack.replies.length) return JSON.stringify(effective);
-  const [head, ...replies] = stack.replies;
-  return JSON.stringify([effective, placement(positionOf({ dossier: stack.dossier, head, replies }))]);
+  // The original members include the author's now-hidden withdrawn asks.
+  const source = stack.sourceStack ?? stack;
+  if (!source.sourceHead || !source.replies.length) return JSON.stringify(effective);
+  const [head, ...replies] = source.replies;
+  return JSON.stringify([effective, placement(positionOf({ dossier: source.dossier, head, replies }))]);
 }
 function readingProjection(item) {
   const { unread, reactions, replied, awaiting_reply, body, acts, stack_position, ...other } = item;
