@@ -205,7 +205,10 @@ export class RailTopicFold {
     const onlyNew = this.area.closest?.('.outline')?.dataset?.only === 'new';
     const all = [...(this.host?.children ?? [])].filter(node =>
       node.matches?.('a[data-topic-id]') && (!node.hidden || node.dataset.railFold === 'folded'));
-    if (onlyNew || all.length <= TOPICS_AT_REST) {
+    // The outcome pencil occupies a quiet slot until the link takes its
+    // place. A folder pencil is nested and never uses a root-level slot.
+    const limit = TOPICS_AT_REST - (this.editing?.isConnected ? 1 : 0);
+    if (onlyNew || all.length <= limit) {
       for (const row of all) this.unfoldNode(row);
       this.syncDossiers();
       this.area.removeAttribute?.('data-rail-folded');
@@ -219,7 +222,7 @@ export class RailTopicFold {
       this.afterMeasure?.();
       return;
     }
-    const ideal = chooseVisibleTopics(all, TOPICS_AT_REST);
+    const ideal = chooseVisibleTopics(all, limit);
     const wantedIds = new Set(ideal.map(row => row.dataset.topicId));
     const presentIds = new Set(all.map(row => row.dataset.topicId));
     // Between publish and admission the new link replaces the title

@@ -109,9 +109,21 @@ try {
         if (density === 'regular' && await name.getAttribute('aria-expanded') === 'true') await name.click();
         await name.hover();
       }
+      const lowerRail = () => disclosure.evaluate(el => {
+        const outcome = el.closest('.ol-outcome');
+        const more = outcome.querySelector('.ol-topic-more');
+        const next = outcome.nextElementSibling;
+        assertVisible(more); assertVisible(next);
+        function assertVisible(row) {
+          if (!row?.getClientRects().length) throw Error('Missing lower rail reference');
+        }
+        return [more.offsetTop, next.offsetTop];
+      });
+      const beforePencil = await lowerRail();
       await pencil.click();
       if (filed) assert.equal(await name.getAttribute('aria-expanded'), 'true');
       await box.fill(title);
+      if (!filed) assert.deepEqual(await lowerRail(), beforePencil, 'the pencil uses one of seven rows');
       await page.locator('#rail').evaluate(rail => { rail.scrollTop = 42; });
       trial.inputInk = await ink(box);
       await page.screenshot({ path: out + '/' + level + '-' + density + '-input.png' });
@@ -120,9 +132,12 @@ try {
         const parent = input.closest(folder ? '.ol-folder' : '.ol-outcome');
         const host = parent.querySelector(folder ? '.ol-folder-children' : '.ol-topic-list');
         const neighbor = host.firstElementChild;
+        const outcome = input.closest('.ol-outcome'), more = outcome.querySelector('.ol-topic-more');
+        const following = outcome.nextElementSibling;
+        const moreY = more.getBoundingClientRect().top, followingY = following.getBoundingClientRect().top;
         const trace = window.measuring = {
           start: performance.now(), title, folder, reads: [], frames: 0, missing: 0, duplicates: 0,
-          shift: 0, bounce: 0, resize: 0, scroll: 0, stages: {},
+          shift: 0, bounce: 0, resize: 0, scroll: 0, foldShift: 0, outcomeShift: 0, stages: {},
         };
         const first = input.getBoundingClientRect(), style = getComputedStyle(input);
         const x = Math.round(first.x + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft));
@@ -163,6 +178,8 @@ try {
           }
           trace.scroll = Math.max(trace.scroll, Math.abs(rail.scrollTop - scroll));
           trace.bounce = Math.max(trace.bounce, Math.abs(neighbor.getBoundingClientRect().y - next));
+          trace.foldShift = Math.max(trace.foldShift, Math.abs(more.getBoundingClientRect().top - moreY));
+          trace.outcomeShift = Math.max(trace.outcomeShift, Math.abs(following.getBoundingClientRect().top - followingY));
           trace.frames++;
           window.tracing = requestAnimationFrame(sample);
         };
@@ -231,7 +248,7 @@ try {
         assert.ok(trial[time] >= trial.publish && trial[time] < trial.released, JSON.stringify(trial));
       }
       assert.equal(trial.reads.filter(v => v === 'topic_opening').length, 1);
-      for (const metric of ['missing', 'duplicates', 'shift', 'bounce', 'resize', 'scroll']) assert.equal(trial[metric], 0, JSON.stringify(trial));
+      for (const metric of ['missing', 'duplicates', 'shift', 'bounce', 'resize', 'scroll', 'foldShift', 'outcomeShift']) assert.equal(trial[metric], 0, JSON.stringify(trial));
       await page.screenshot({ path: out + '/' + level + '-' + density + '.png' });
     }
     if (density !== 'compact') {
@@ -260,6 +277,11 @@ try {
       if (fold === disclosure) await disclosure.click();
       await refusal.waitFor();
       assert.match(await refusal.textContent(), /This title was refused/);
+      if (fold === name) {
+        await name.click();
+        assert.equal(await name.getAttribute('aria-expanded'), 'true');
+        assert.match(await refusal.textContent(), /This title was refused/);
+      }
       await name.hover();
       await page.locator('#ol-pencil-' + folder.id).click();
       assert.equal(await draft.inputValue(), 'Keep the refused title');

@@ -15,6 +15,19 @@ function fixture(t, options = {}) {
   const input = f.openLine(); input.value = 'A new topic'; return f;
 }
 
+test('1336 settling an empty pencil immediately restores its quiet row', t => {
+  const f = fixture(t), fold = f.outcome.fold;
+  assert.equal(fold.editing, f.input().parent);
+  const measures = [];
+  fold.measure = force => measures.push([force, fold.editing]);
+  f.input().value = '';
+  f.outcome.newTopic.onclick();
+  assert.equal(f.input(), null);
+  assert.deepEqual(measures, [[true, null]]);
+  assert.equal(f.doc.activeElement, f.outcome.newTopic);
+  assert.equal(f.commands.length, 0);
+});
+
 test('1165 confirmed rail creation focuses its in-page editor', async t => {
   const f = fixture(t); f.press('Enter'); await settle();
   assert.equal(f.sheet.open, false, 'confirmed rail creation leaves the sheet closed');

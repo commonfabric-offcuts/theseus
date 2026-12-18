@@ -170,8 +170,8 @@ export function pendingRailNameWrites(doc) {
 }
 
 export class OneLine {
-  constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '', listen }) {
-    Object.assign(this, { submit, cancel, open, listen });
+  constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '', listen, beforeList }) {
+    Object.assign(this, { submit, cancel, open, listen, beforeList });
     this.input = element('input', { id, type: 'text', autocomplete: 'off', enterKeyHint: 'go', placeholder, value, spellcheck: true });
     this.input.setAttribute('aria-label', label);
     this.state = element('p', { className: 'one-line-state', hidden: true });
@@ -259,7 +259,7 @@ export function saveRailNameOnExit(root, leave, pencil = null, listen = (node, .
 }
 
 // The pencil opens its title line. Pressing it again settles the title in place.
-export function lineFromButton({ button, after, before, line }) {
+export function lineFromButton({ button, after, line }) {
   let stop;
   const close = (restoreFocus = true) => {
     stop?.(); stop = null;
@@ -268,17 +268,17 @@ export function lineFromButton({ button, after, before, line }) {
   };
   const settle = (fromPencil = false) => {
     // Opening a folded ancestor is not consent to retry a hidden draft.
-    if (line.busy || line.pendingTopic || line.root.closest?.('[hidden]')) return;
+    if (line.busy || line.pendingTopic || line.awaitingFocus || line.root.closest?.('[hidden]')) return;
     if (hasTitle(line.input.value)) {
       void line.go(true);
       if (fromPencil) button.focus();
-    } else close(fromPencil);
+    } else line.cancel(fromPencil);
   };
   line.cancel = close;
   button.setAttribute('aria-expanded', 'false');
   button.onclick = () => {
     if (line.root.isConnected) { settle(true); return; }
-    const list = before?.();
+    const list = line.beforeList?.();
     if (list) list.before(line.root);
     else after.after(line.root);
     button.setAttribute('aria-expanded', 'true');

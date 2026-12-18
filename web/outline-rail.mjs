@@ -1894,9 +1894,13 @@ export class OutlineRail {
     const owner = folder ?? outcome, button = owner.newTopic, heading = folder?.button ?? outcome.row;
     const folderId = folder?.folder.id ?? null;
     const label = () => `Title of the new topic in ${folder ? folder.folder.name : outcome.item.title}`;
-    let starter = null, choice = 0, edits = 0, revealDraft = false;
+    let starter = null, choice = 0, edits = 0;
     const line = new OneLine({ id: `ol-new-topic-${folderId ?? outcome.id}`, label: label(), placeholder: 'New topic title',
       className: 'rail-line rail-topic-line', listen: this.listen,
+      // In the phone drawer the outcome field belongs directly under
+      // its heading. Desktop editors line up with the first visible link.
+      beforeList: () => !outcome.topics.hidden &&
+        (folder ? !folder.body.hidden && folder.children : !this.phone && outcome.parts.host),
       submit: async (title, inBackground) => {
         const handles = this.handles, run = this.run, selected = choice, submittedEdit = edits;
         const navigationCurrent = handles?.navigationCurrent?.() ?? (() => false);
@@ -1907,10 +1911,11 @@ export class OutlineRail {
         if (this.sessionFenced()) return false;
         if (folder && (!handles || outcome.folders.rows.get(folderId) !== folder)) throw Error('This folder is no longer available.');
         const rail = folder ? folder.rail ??= this.folderRail(outcome, folder) : this.ownRail(outcome);
-        const { api, bootstrap } = handles ?? this.sender;
-        starter ??= new TopicStart({ api, bootstrap, workspace: outcome.id, folderId });
+        if (folder) starter ??= new TopicStart({ api: handles.api, bootstrap: handles.bootstrap, workspace: outcome.id, folderId });
+        else if (this.handles) starter ??= new TopicStart({ api: this.handles.api, bootstrap: this.handles.bootstrap, workspace: outcome.id });
+        else starter ??= new TopicStart({ ...this.sender, workspace: outcome.id });
         const entry = { title: title.trim(), confirmed: false };
-        revealDraft = false;
+        line.awaitingFocus = false;
         const submittedId = starter.topic;
         rail.creating.set(submittedId, entry);
         if (inBackground) {
@@ -1930,7 +1935,7 @@ export class OutlineRail {
           // and draft beside its heading without reversing that choice.
           if (line.root.closest?.('[hidden]')) {
             heading.after(line.root);
-            revealDraft = true;
+            line.awaitingFocus = true;
           }
           if (current() || inBackground) throw error;
           line.show(error.message, error.links ?? []);
@@ -1940,6 +1945,7 @@ export class OutlineRail {
         starter = null;
         const open = !inBackground && current();
         if (sameLine()) {
+          if (!folder) outcome.fold.editing = null;
           line.input.value = '';
           line.show('');
           if (inBackground && !folder) outcome.pendingTopic = { id, done: () => close(false) };
@@ -1967,15 +1973,22 @@ export class OutlineRail {
         }
         return false;
       } });
-    line.input.addEventListener('input', () => { edits++; revealDraft = false; line.show(''); });
-    const closeLine = lineFromButton({ button, after: heading, line,
-      before: () => !outcome.topics.hidden &&
-        (folder ? !folder.body.hidden && folder.children : outcome.parts.host) });
-    const close = restoreFocus => { owner.pendingTopic = null; closeLine(restoreFocus); };
+    line.input.addEventListener('focus', () => { line.awaitingFocus = false; });
+    line.input.addEventListener('input', () => { edits++; line.awaitingFocus = false; line.show(''); });
+    const closeLine = folder ? lineFromButton({ button, after: heading, line })
+      : lineFromButton({ button: outcome.newTopic, after: outcome.row, line });
+    const close = restoreFocus => {
+      owner.pendingTopic = null;
+      closeLine(restoreFocus);
+      if (!folder && outcome.fold.editing === line.root) {
+        outcome.fold.editing = null;
+        outcome.fold.measure(true);
+      }
+    };
     const toggle = button.onclick;
     button.onclick = () => {
-      if (line.root.isConnected && revealDraft) {
-        revealDraft = false;
+      if (line.root.isConnected && line.awaitingFocus) {
+        line.awaitingFocus = false;
         line.focus();
         return;
       }
@@ -1986,14 +1999,19 @@ export class OutlineRail {
         return button.onclick();
       }
       line.input.setAttribute('aria-label', label());
-      if (!line.root.isConnected) {
+      const opening = !line.root.isConnected;
+      if (opening) {
         choice++;
         if (folder) outcome.folders.setOpen(folder, true);
       }
       toggle();
+      if (!folder && opening && line.root.isConnected) {
+        outcome.fold.editing = line.root;
+        outcome.fold.measure(true);
+      }
     };
     owner.closeTopicLine = close;
-    line.cancel = () => { choice++; close(); };
+    line.cancel = (restoreFocus = true) => { choice++; close(restoreFocus); };
   }
   // New outcome, the heading's pencil: one title line under the heading; Return creates it and opens its page.
   newOutcomeLine() {
