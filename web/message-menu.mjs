@@ -1,3 +1,4 @@
+import { swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
@@ -28,7 +29,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { archiveDossierKey, fileDossierKey, readerDossierKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
+import { archiveDossierKey, fileDossierKey, readerMessageKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
@@ -154,7 +155,7 @@ export class MessageMenu {
       const still = pointer ? pointer.x === event.screenX && pointer.y === event.screenY : this.touch;
       pointer = { x: event.screenX, y: event.screenY };
       // While the bar's ⋯ menu is open the light stays on its message.
-      if (still || this.menuOpen()) return;
+      if (still || this.menuOpen() || swipeLanding(doc.defaultView)) return;
       cardToolInput(false);
       if (focusedDossier(this.host, doc.activeElement)) return;
       const header = this.cardLayer?.contains(event.target) && event.target.closest?.('.message-window-header');
@@ -332,25 +333,28 @@ export class MessageMenu {
     }, true);
     const toolEntries = new Set();
     let toolFrame = null, resizeTools = false;
+    const paintTools = () => {
+      const landing = swipeLanding(doc.defaultView);
+      if (landing) { landing.then(paintTools); return; }
+      toolFrame = null;
+      const changed = resizeTools ? this.cardEntries() : [...toolEntries];
+      toolEntries.clear();
+      resizeTools = false;
+      const tools = [];
+      for (const entry of changed) {
+        if (!entry.isConnected || entry.dataset.windowReference) continue;
+        const item = this.item(entry.dataset.id);
+        if (!item) continue;
+        const card = cardIn(entry);
+        tools.push([card, this.cardToolState(card, item)]);
+      }
+      for (const [card, state] of tools) this.paintCardTools(card, state);
+      this.place();
+    };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
       else resizeTools = true;
-      toolFrame ??= doc.defaultView.requestAnimationFrame(() => {
-        toolFrame = null;
-        const changed = resizeTools ? this.cardEntries() : [...toolEntries];
-        toolEntries.clear();
-        resizeTools = false;
-        const tools = [];
-        for (const entry of changed) {
-          if (!entry.isConnected || entry.dataset.windowReference) continue;
-          const item = this.item(entry.dataset.id);
-          if (!item) continue;
-          const card = cardIn(entry);
-          tools.push([card, this.cardToolState(card, item)]);
-        }
-        for (const [card, state] of tools) this.paintCardTools(card, state);
-        this.place();
-      });
+      toolFrame ??= doc.defaultView.requestAnimationFrame(paintTools);
     };
     doc.defaultView.addEventListener('resize', () => refreshTools());
     doc.fonts?.addEventListener('loadingdone', () => refreshTools());
@@ -1211,12 +1215,11 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   const keys = event => {
     event.stopPropagation();
     if (reader) {
-      const action = readerDossierKey(event) ?? (event.metaKey && event.key === 'Enter' && !event.shiftKey &&
-        !event.ctrlKey && !event.altKey && !event.isComposing ? 'reply' : null);
+      const action = readerMessageKey(event, { menu: true });
       if (action) {
         event.preventDefault();
         const choice = buttons.find(button => button.dataset.menuKey === action);
-        if (choice && !event.repeat && (action !== 'aside' || choice.dataset.menuKeys === ARCHIVE_KEYS)) choice.click();
+        if (choice && !event.repeat) choice.click();
         return;
       }
     }

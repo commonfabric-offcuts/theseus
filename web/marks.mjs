@@ -116,11 +116,10 @@ export class Marks {
   async send(messageId, marked, at) {
     if (typeof marked !== 'boolean' || !revision(at)) throw Error('A mark is sent with its state and the revision it was seen at.');
     const { name, envelope } = this.envelope(messageId, marked, at);
-    this.sending.set(messageId, (this.sending.get(messageId) ?? 0) + 1); this.emit();
-    try {
-      const receipt = await this.api.command(envelope);
+    const accept = receipt => {
       if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id) return receipt;
-      if (this.envelopes.get(name)?.operation_id === envelope.operation_id) this.envelopes.delete(name);
+      if (this.envelopes.get(name)?.operation_id !== envelope.operation_id) return receipt;
+      this.envelopes.delete(name);
       const result = receipt.result;
       if (receipt.status === 'committed' && result?.message_id === messageId) {
         this.learn(messageId, result.mark_revision, { topicId: result.topic_id, seq: result.seq }, true);
@@ -129,6 +128,10 @@ export class Marks {
       if (receipt.error?.code === 'REVISION_CONFLICT' && revision(current)) this.learn(messageId, current, {}, true);
       this.recorded(receipt);
       return receipt;
+    };
+    this.sending.set(messageId, (this.sending.get(messageId) ?? 0) + 1); this.emit();
+    try {
+      return accept(await this.api.command(envelope, { onChecked: receipt => { accept(receipt); this.emit(); } }));
     } finally {
       const left = this.sending.get(messageId) - 1;
       if (left) this.sending.set(messageId, left); else this.sending.delete(messageId);

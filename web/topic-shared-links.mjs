@@ -91,7 +91,7 @@ export class TopicSharedLinks {
             typeof row.url !== 'string' || typeof row.title !== 'string' || !Number.isSafeInteger(row.seq) ||
             !Number.isSafeInteger(row.position) || !Number.isSafeInteger(row.sent_ms) ||
             typeof row.author_id !== 'string' || typeof row.topic_first !== 'boolean' ||
-            !['ARTIFACT', 'PR', 'PREVIEW', 'PAGE'].includes(row.kind))
+            !['ARTIFACT', 'PR', 'PREVIEW', 'PAGE', 'WEB'].includes(row.kind))
           throw Error('Could not confirm a shared link.');
         const previous = rows.at(-1);
         if (previous && (row.seq > previous.seq || row.seq === previous.seq && row.position <= previous.position))
