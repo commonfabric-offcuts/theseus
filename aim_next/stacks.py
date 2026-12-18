@@ -360,8 +360,8 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
     from .preview_answers import preview_answers
     roots = context.setdefault('roots', StackRoots(db, actor))
     # Keep the saved reference out of every response unless the same picture
-    # is still visible on that message in this dossier. A later edit can
-    # reorder the attachments, remove the picture or move the source away.
+    # is still visible on that message in this dossier. Removing a picture
+    # or moving a reply out of the dossier must not substitute a new hero.
     if heroes:
         sources = sorted({mid for _, mid, _ in heroes if not withheld(mid)})
         roots.prefetch(sources)

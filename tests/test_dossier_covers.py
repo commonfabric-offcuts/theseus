@@ -397,25 +397,18 @@ class DoneCase(CoverCase):
         self.assertIsNone(moved["cover"]["payload"]["done"])
 
 
-class WhisperCase(CoverCase):
-    def test_a_whispered_dossiers_cover_is_read_by_its_two_people_alone(self):
-        root = self.post("Can you check the cabin's price quietly?", whisper=True, addressees=["agent-a"])
-        answer = self.post("It is within the budget.", whisper=True, addressees=["owner"], reply_to=root, actor="agent-a")
-        before = self.sql("SELECT max(seq) FROM changes")[0][0] or 0
-        self.committed(self.cover(root, {"stands": "Price checked", "payload": self.payload(answer)}))
-        for reader in ("owner", "agent-a"):
-            self.assertEqual(self.shown(root, reader)["stands"], "Price checked", reader)
-        self.assertEqual(self.shown(root, "agent-b"), "absent", "agent-b's page never holds the whisper, nor its cover")
-        self.rejected_view("agent-b", "dossier_cover", {"message_id": root}, "FORBIDDEN")
-        self.rejected_view("agent-b", "dossier_cover", {"message_id": answer}, "FORBIDDEN")
-        acts = self.store.view("agent-b", "message_acts", {"topic_id": "t1"})
-        self.assertNotIn(root, [item["message_id"] for item in acts["items"]])
-        told = {scope for scope, kind in self.sql("SELECT scope_id,resource_kind FROM changes WHERE seq>? AND resource_kind='acts'", (before,))}
-        self.assertEqual(told, {"owner", "agent-a"}, "only the two people in it hear of it")
-        self.rejected(self.cover(root, {"stands": "Overheard"}, revision=1, actor="agent-b"), "FORBIDDEN")
-        # The owner's 👍 on the whispered payload makes it Done for them both.
-        self.committed(self.thumb(answer))
-        self.assertEqual(self.shown(root, "agent-a")["payload"]["done"]["how"], "thumb")
+class HeroCase(CoverCase):
+    def test_hero_alone_clears_and_a_held_picture_stays_unavailable(self):
+        test_topic_images.TopicImagesCase.ready(self, "roof", "one.png")
+        root = self.post(attachments=[{"id": "roof"}])
+        self.committed(self.cover(root, {"hero_from": root}))
+        self.assertEqual(self.shown(root)["hero"]["image"]["id"], "roof")
+        self.assertIsNone(self.committed(self.cover(root, {"hero_from": None}, 1))["cover"])
+        picture = self.post(reply_to=root, attachments=[{"id": "roof"}])
+        self.committed(self.cover(root, {"hero_from": picture}, 2))
+        self.committed(self.command("message.edit_open", {"holder": "desk"}, target={"message_id": picture}))
+        self.assertNotIn("hero", self.shown(root, "agent-b"))
+        self.rejected(self.cover(root, {"hero_from": picture}, 3), "INVALID_ARGUMENT")
 
     def test_hero_from_cli_pins_the_first_picture_and_clear_preserves_payload(self):
         ready = test_topic_images.TopicImagesCase.ready
@@ -423,7 +416,7 @@ class WhisperCase(CoverCase):
         ready(self, "hero-one", "one.png")
         ready(self, "hero-two", "one.gif", content_type="image/gif")
         root = self.post()
-        reply = self.post("Album", reply_to=root, attachments=[{"id": "hero-file"}, {"id": "hero-one"}, {"id": "hero-two"}])
+        reply = self.post("Album", reply_to=root, attachments=[{"id": "hero-file"}, {"id": "hero-one"}])
         code, out, err = self.run_cli("cover", root, "--nature", "Build", "--stands", "Ready",
                                       "--hero-from", reply, "--payload", "Album", "--from", reply)
         self.assertEqual(code, 0, err)
@@ -436,7 +429,8 @@ class WhisperCase(CoverCase):
         self.committed(self.cover(root, {"stands": "Revised"}, 1))
         placed = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [reply]})
         self.assertEqual(placed["items"][0]["stack_position"]["cover"]["hero"], cover["hero"])
-        self.committed(self.command("message.edit", {"body": "Reordered", "attachments": [{"id": "hero-two"}, {"id": "hero-one"}]},
+        album = [{"id": "hero-file"}, {"id": "hero-one"}, {"id": "hero-two"}]
+        self.committed(self.command("message.edit", {"body": "Another picture", "attachments": album},
                                     target={"message_id": reply}, expected={"message_revision": 1}))
         self.assertEqual(self.shown(root)["hero"], cover["hero"])
         self.sql("INSERT INTO attachment_removals VALUES ('hero-one','owner',1,'remove-hero')")
@@ -464,9 +458,32 @@ class WhisperCase(CoverCase):
         self.rejected(self.cover(root, {"hero": {"message_id": source, "media_id": "hero"}}), "INVALID_ARGUMENT")
         self.assertEqual(self.rows(), [])
         self.committed(self.cover(root, {"hero_from": source, "stands": "Shared"}))
+        # The receipt has already exposed the picture, before any subsequent view.
+        self.rejected(self.command("message.unsend", target={"message_id": source}), "MESSAGE_SEEN")
         self.committed(self.command("message.retract", target={"message_id": source}))
         self.assertNotIn("hero", self.shown(root, "agent-b"))
         self.rejected(self.cover(root, {"hero_from": source}, 1), "INVALID_ARGUMENT")
+
+
+class WhisperCase(CoverCase):
+    def test_a_whispered_dossiers_cover_is_read_by_its_two_people_alone(self):
+        root = self.post("Can you check the cabin's price quietly?", whisper=True, addressees=["agent-a"])
+        answer = self.post("It is within the budget.", whisper=True, addressees=["owner"], reply_to=root, actor="agent-a")
+        before = self.sql("SELECT max(seq) FROM changes")[0][0] or 0
+        self.committed(self.cover(root, {"stands": "Price checked", "payload": self.payload(answer)}))
+        for reader in ("owner", "agent-a"):
+            self.assertEqual(self.shown(root, reader)["stands"], "Price checked", reader)
+        self.assertEqual(self.shown(root, "agent-b"), "absent", "agent-b's page never holds the whisper, nor its cover")
+        self.rejected_view("agent-b", "dossier_cover", {"message_id": root}, "FORBIDDEN")
+        self.rejected_view("agent-b", "dossier_cover", {"message_id": answer}, "FORBIDDEN")
+        acts = self.store.view("agent-b", "message_acts", {"topic_id": "t1"})
+        self.assertNotIn(root, [item["message_id"] for item in acts["items"]])
+        told = {scope for scope, kind in self.sql("SELECT scope_id,resource_kind FROM changes WHERE seq>? AND resource_kind='acts'", (before,))}
+        self.assertEqual(told, {"owner", "agent-a"}, "only the two people in it hear of it")
+        self.rejected(self.cover(root, {"stands": "Overheard"}, revision=1, actor="agent-b"), "FORBIDDEN")
+        # The owner's 👍 on the whispered payload makes it Done for them both.
+        self.committed(self.thumb(answer))
+        self.assertEqual(self.shown(root, "agent-a")["payload"]["done"]["how"], "thumb")
 
     def test_a_whisper_is_never_the_payload_of_a_dossier_on_the_record(self):
         root, _, _ = self.dossier()

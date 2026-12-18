@@ -246,7 +246,7 @@ carries the reply's `message_id` and `seq`.
 `stack.cover` names the dossier's first message as
 `target: {"message_id": "m-…"}`. It is fenced on
 `expected: {"cover_revision": N}`, and its `args` hold any of `stands`,
-`waiting` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
+`waiting`, `hero_from` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
 `kind` and `done_by` as it has them. A field given as `null`, `""` or `[]` is cleared, and
 a field left out is kept. A message that is not the dossier's first now is
 refused with `STACK_CHANGED`. A late write is refused with
@@ -297,8 +297,8 @@ refused reply until a checked reply lands there.
 ### Reading it
 
 Each message's `acts` (on `topic_messages` and `message_acts`) carry `cover`,
-null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}`, and
-`cover_revision`. `by` and `at_ms` say who wrote the cover last and when, and
+null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}` with an optional
+`hero`, and `cover_revision`. `by` and `at_ms` say who wrote the cover last and when, and
 `owner` is the outcome's owner, whose 👍 or named reply gives Done. A reader
 is told Done, not the `done_by` the writer named. Only the dossier's first
 message carries a cover in its acts.
@@ -332,7 +332,7 @@ tells everyone who reads the dossier, as any act about a message does.
 ## For agents
 
 `aim-next cover MESSAGE` prints the cover of the dossier MESSAGE is in. With
-`--stands`, `--waits TEXT --default TEXT`, `--payload TEXT --from MESSAGE`
+`--stands`, `--waits TEXT --default TEXT`, `--hero-from MESSAGE`, `--no-hero`, `--payload TEXT --from MESSAGE`
 (with `--link` and `--kind`), `--no-waits` or `--no-payload` it writes those
 fields ([agent-cli.md](agent-cli.md)). When to write the cover is in
 [agent-guide.md](agent-guide.md), "Keeping a dossier's cover".

@@ -731,6 +731,17 @@ class Covers:
             recorded.pop("section_written_ms", None)
         return self._record_act(db, "cover", message, "", actor, recorded, revision, tell=tell, at_ms=at_ms)
 
+    def _cover_receipt_acts(self, db, actor, root):
+        acts = current_acts(db, actor, [root]).get(root, EMPTY)
+        hero = (acts["cover"] or {}).get("hero")
+        if hero:
+            # Command responses do not go through the view exposure boundary.
+            # A descriptor in the receipt discloses the picture just as a read does.
+            from .removal import first_exposures
+            for mid in first_exposures(db, actor, [hero["message_id"]]):
+                db.execute("INSERT INTO message_first_exposures VALUES (?,?,?)", (mid, actor, _now_ms()))
+        return acts
+
     def _command_stack_birth(self, db, actor, envelope):
         root, topic = self._acted_message(db, actor, envelope["target"])
         args, expected = envelope["args"], envelope["expected"]
@@ -780,7 +791,7 @@ class Covers:
         revisions["cover_revision"] += 1
         version = self._record_cover(db, actor, root, before, value, revisions["cover_revision"])
         version = self._cover_refreshed(db, actor, root, before, value, revisions["cover_revision"], version)
-        cover = current_acts(db, actor, [root["id"]])[root["id"]]["cover"]
+        cover = self._cover_receipt_acts(db, actor, root["id"])["cover"]
         return dict(revisions, message_id=root["id"], topic_id=root["topic_id"], cover=cover, acts_version=version), [
             {"kind": "acts", "id": root["topic_id"], "version": version}]
 
@@ -861,14 +872,14 @@ class Covers:
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
         restates_section = section_patch and any(section_patch.values())
         if value == before and note is None and not restates_section:
-            acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
+            acts = self._cover_receipt_acts(db, actor, message["id"])
             payload_images(db, actor, [acts["cover"]])
             if "cover_nature" in acts:
                 result["nature"] = acts["cover_nature"]
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
         version = self._record_cover(db, actor, message, before, value, current + 1, note, section_patch=section_patch)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
-        acts = current_acts(db, actor, [message["id"]])[message["id"]]
+        acts = self._cover_receipt_acts(db, actor, message["id"])
         payload_images(db, actor, [acts["cover"]])
         if "cover_nature" in acts:
             result["nature"] = acts["cover_nature"]

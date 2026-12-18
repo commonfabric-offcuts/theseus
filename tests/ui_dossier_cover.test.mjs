@@ -515,7 +515,9 @@ test('the cover hero owns a matching payload picture and keeps the payload actio
   const hero = { message_id: 'm-picture', image };
   const cover = { ...COVER, birth: { nature: 'Build' }, waiting: [],
     payload: { ...COVER.payload, kind: 'preview', image, has_other_attachments: true } };
+  let heroPaints = 0;
   const render = (file, message, topic, className = 'cover-payload-image') => {
+    if (className === 'cover-hero-image') heroPaints++;
     const host = doc.createElement('span');
     host.className = className;
     host.textContent = [message, topic, file.id].join('/');
@@ -538,6 +540,13 @@ test('the cover hero owns a matching payload picture and keeps the payload actio
     assert.equal(of(shown, 'cover-payload-text')[0].textContent, cover.payload.text);
     assert.equal(of(shown, 'cover-payload-acceptance').length, 1);
     assert.deepEqual(files.at(-1), ['m-answer', 't-1', 'photo', image]);
+    const count = heroPaints;
+    coverSheet(doc, { ...cover, hero, stands: 'A text change' }, ctx, sheet);
+    assert.equal(heroPaints, count);
+    assert.equal(of(sheet, 'cover-hero')[0], row);
+    const uploadedAgain = { ...hero, image: { ...image, id: 'another-upload' } };
+    coverSheet(doc, { ...cover, hero: uploadedAgain }, ctx, sheet);
+    assert.equal(of(sheet, 'cover-payload-image').length, 0);
     const other = { ...hero, image: { id: 'other', sha256: 'different' } };
     coverSheet(doc, { ...cover, hero: other }, ctx, sheet);
     assert.equal(of(sheet, 'cover-payload-image').length, 1);

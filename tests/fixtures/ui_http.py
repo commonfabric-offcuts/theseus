@@ -2462,6 +2462,8 @@ def main():
                         answer = tools_seed(request)
                     elif freshness and request["method"] == "agent_message":
                         answer = agent_message(request)
+                    elif freshness and request["method"] == "retract_message":
+                        answer = command("message.retract", request["operation_id"], {}, {"message_id": request["message_id"]})
                     elif freshness and request["method"] == "facts_citing_files":
                         sent = agent_message({"operation_id": "cited-files", "source": "topic", "sender": "person", "body": "Harbor papers.",
                                               "attachments": request["attachments"]})

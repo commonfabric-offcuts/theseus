@@ -27,7 +27,7 @@ try {
   const { message_id: root } = await post('root', {
     join: true, member: true, divergence_reason: 'Separate garden dossier.', body: 'How should the shed look?',
   });
-  const { message_id: reply } = await post('picture', { reply_to: root, reply_without_quote: 'Sharing the drawing.',
+  const { message_id: reply } = await post('picture', { reply_to: root, sender: 'person', addressees: [agent],
     body: 'A roof with a skylight.', attachments: [{ name: 'Skylight.png', png: [960, 1280] }] });
   const act = (id, args, kind = 'stack.cover') => commit({
     method: 'stack_act', kind, message_id: root, operation_id: 'garden-' + id, args });
@@ -87,6 +87,12 @@ try {
     await act(id + '-set', { hero_from: reply });
     await hero.waitFor();
     assert.equal(await cover.locator('.cover-payload-image').count(), 0);
+    if (phone && look === 'paper') {
+      await commit({ method: 'retract_message', operation_id: 'retract-garden-picture', message_id: reply });
+      await hero.waitFor({ state: 'detached' });
+      assert.equal(await cover.locator('.cover-payload-image').count(), 0);
+      assert.equal(await cover.locator('.cover-payload-text').textContent(), 'Review the drawing');
+    }
     assert.deepEqual(faults, []);
     report.push({ engine, look, width, geometry, opens: 2, clearedAndRestored: true });
     await context.close();

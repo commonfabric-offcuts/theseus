@@ -1969,7 +1969,8 @@ function drawCoverImage(attachment, messageId, topicId, className = 'cover-paylo
 }
 
 function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero) {
-  const additional = file => file.id !== imageId && !sameCoverPicture(hero, file);
+  const additional = file => file.id !== imageId &&
+    (file.removal || !isPictureAttachment(file) || !sameCoverPicture(hero, file));
   const known = views && feedMessages().get(messageId);
   const host = node('span', undefined, 'attachments cover-payload-files');
   const page = shell.page, source = { kind: 'message', id: messageId };
@@ -2006,7 +2007,7 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero) {
       const focused = document.activeElement === reveal;
       reveal.remove();
       paint(item.attachments ?? []);
-      if (!item.attachments?.length) showLine(line, 'No attachments.');
+      if (!item.attachments?.some(additional)) showLine(line, 'No attachments.');
       if (focused) {
         const target = host.querySelector('button, img');
         (target ?? line).focus();

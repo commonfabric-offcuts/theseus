@@ -60,7 +60,7 @@ function writtenSections(cover) {
 }
 
 export function structuredCover(cover) {
-  return Boolean(cover && (cover.birth || cover.sections?.length || cover.owner_name));
+  return Boolean(cover && (cover.birth || cover.hero || cover.sections?.length || cover.owner_name));
 }
 
 function firstLine(text, doc) {
@@ -1005,8 +1005,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     sheet.append(node); return node;
   };
   const hero = cover.hero;
-  const heroControl = hero?.image && coverActions?.payloadImage?.(hero.image, hero.message_id, ctx.topicId, 'cover-hero-image');
-  const heroImage = heroControl && hero.image;
+  const heroImage = coverActions?.payloadImage && hero?.image;
   const payload = cover.payload;
   const canAccept = pendingPayload(payload) && !ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner &&
     payload.message_id && coverActions;
@@ -1148,7 +1147,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     sheet.dataset.coverLayout = view.nature;
     line('cover-header', [view, cover.writer ?? cover.by]).append(coverHeader(doc, cover, view, ctx));
   }
-  if (heroControl) line('cover-hero', hero).append(heroControl);
+  const heroRow = heroImage && line('cover-hero', hero);
   const readerWait = Boolean(canAccept && !payloadReceipt || waitState.receipts.size ||
     waits.some((wait, index) => !wait.met && isReaderWait(wait) && !waitState.settled.has(waitSource(wait, index))));
   const choiceCard = readerWait;
@@ -1523,6 +1522,11 @@ export function coverSheet(doc, cover, context, previous = null) {
   return sheet;
 
   function finishWaits(host, keptRows) {
+    // Only paint the row that survived reconciliation. A throwaway cached
+    // thumbnail would retain a blob URL without ever entering the document.
+    if (heroRow && keptRows.has(heroRow)) {
+      heroRow.append(coverActions.payloadImage(heroImage, hero.message_id, ctx.topicId, 'cover-hero-image'));
+    }
     // Freshness can confirm the answer before the press has shown its receipt.
     // Keep that control in place for the current Ask and originating cover.
     for (const prior of sameScope ? kept.readerWaits : []) {
