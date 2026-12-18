@@ -41,12 +41,13 @@ export class RailMenuCommands {
     const request = this.pending.get(key) ?? envelope; this.pending.set(key, request);
     const task = (async () => {
       let receipt;
-      try { receipt = await handles.api.command(request, { timing }); }
+      const forget = () => { if (this.pending.get(key) === request) this.pending.delete(key); };
+      try { receipt = await handles.api.command(request, { timing, onChecked: forget }); }
       catch (error) {
         if (error.checking) throw error;
         throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.', { cause: error });
       }
-      if (receipt?.recorded === true || receipt?.status === 'committed') this.pending.delete(key);
+      if (receipt?.recorded === true || receipt?.status === 'committed') forget();
       if (receipt?.status !== 'committed') throw Object.assign(
         Error(receipt?.error?.message ?? 'The action was not confirmed. Choose it again to retry the same request.'),
         { receipt });

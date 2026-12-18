@@ -4966,7 +4966,9 @@ function registerOneDossierWorkflow(view) {
         args: { through_message_id: through } };
       pendingClears.set(key, envelope);
     }
-    const receipt = await api.command(envelope);
+    const receipt = await api.command(envelope, { onChecked: () => {
+      if (pendingClears.get(key) === envelope) pendingClears.delete(key);
+    } });
     if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) pendingClears.delete(key);
     if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
         receipt.result?.topic_id !== topicId || receipt.result?.message_id !== root)
@@ -5783,7 +5785,9 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
       args: { from_seq: item.seq, seq: item.seq, seen_revisions: { [item.id]: revision } } };
     dossierNewReads.set(key, envelope);
   }
-  const receipt = await api.command(envelope);
+  const receipt = await api.command(envelope, { onChecked: () => {
+    if (dossierNewReads.get(key) === envelope) dossierNewReads.delete(key);
+  } });
   // A recorded refusal ends this operation too; a later explicit press is
   // a new act. Only an unconfirmed attempt retains its exact request.
   if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) dossierNewReads.delete(key);
@@ -7267,6 +7271,7 @@ async function toggleMark() {
   let receipt;
   try { receipt = await marks.send(ref.id, !state.marked, state.mark_revision); }
   catch (error) {
+    if (error.checking) return;
     const { kind, why } = notTaken({ error });
     const words = kind === 'unreached' ? 'Connection interrupted; whether the mark was saved is unknown.' : kind === 'refused' ? `The mark was not saved${why ? `: ${why}` : ''}.`
       : kind === 'unconfirmed' ? `Not known whether the mark was saved: ${NOT_TAKEN[kind]}.` : `The mark was not saved: ${NOT_TAKEN[kind]}.`;
@@ -9985,6 +9990,7 @@ function placeUpdateStatus(dialog) {
   const notice = $('updates-status'), inReader = dialog.open && dialog.matches(':modal');
   const home = inReader ? $('reader-updates') : $('page-notices');
   if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
+  api?.commandChecks?.place(home);
   repaintChoiceNotices(document);
   releaseToasts?.place();
 }

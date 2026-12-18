@@ -611,7 +611,9 @@ export class FolderSelection {
     this.busy = true;
     this.paint();
     this.say(checking ? 'Checking the folder change…' : 'Saving…');
+    if (checking) handles.api.commandChecks?.checking(action.envelope.operation_id, true);
     const answer = await this.receipt(handles, action.envelope, checking, automatic);
+    if (!answer) handles.api.commandChecks?.checking(action.envelope.operation_id, false);
     if (this.pending !== action) return;
     this.busy = false;
     this.pending = answer ? null : action;

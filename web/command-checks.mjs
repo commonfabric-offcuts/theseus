@@ -112,6 +112,17 @@ export class CommandChecks {
     this.pending = new Map();
   }
 
+  place(host) {
+    if (host === this.host) return;
+    for (const line of this.host.querySelectorAll('.command-check')) host.append(line);
+    this.host = host;
+  }
+
+  checking(id, checking) {
+    const row = this.pending.get(id);
+    if (row) this.paint(row, checking);
+  }
+
   observe(id, answer, scope = {}) {
     const row = this.pending.get(id);
     if (!row || row.for_actor !== scope.for_actor || row.for_workspace !== scope.for_workspace || !matches(row, answer)) return;
@@ -119,6 +130,7 @@ export class CommandChecks {
     row.receipt = answer;
     const { line, action } = row;
     const doc = line.ownerDocument, focused = doc.activeElement === row.button;
+    const destination = line.parentElement?.id === 'reader-updates' ? 'source-body' : 'main';
     // The feed checks whether another tab already saved the requested
     // fold and explains any remaining conflict on the card.
     if (answer.status === 'committed' || row.feedFold && answer.error.code === 'REVISION_CONFLICT') line.remove();
@@ -126,7 +138,7 @@ export class CommandChecks {
       const why = answer.error.code === 'REVISION_CONFLICT' ? 'It changed on another tab or device.' : 'Please try again.';
       showLine(line, `Theseus couldn’t finish ${action}. ${why}`);
     }
-    if (focused) doc.getElementById('main')?.focus({ preventScroll: true });
+    if (focused) doc.getElementById(destination)?.focus({ preventScroll: true });
   }
 
   notice(request, action, checkAgain) {
@@ -149,7 +161,10 @@ export class CommandChecks {
       else if (row.resume) row.resume();
       else if (!row.reading) {
         this.paint(row, true);
-        void this.lookup(row).then(() => this.paint(row, false));
+        void this.lookup(row).then(() => {
+          this.paint(row, false);
+          if (row.receipt && this.current()) row.onChecked?.(row.receipt);
+        });
       }
     };
     this.paint(row, true);
@@ -230,6 +245,10 @@ export class CommandChecks {
       this.observe(operation_id, retry, request);
       if (matches(request, retry)) return retry;
     }
+    // After this point the original caller has unwound. A later button
+    // press must also retire its retained request, particularly a read
+    // boundary which must be captured afresh next time.
+    row.onChecked = options.onChecked;
     this.paint(row, false);
     throw failure;
   }

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Api, AttemptError } from '../web/api.mjs';
 import { CommandChecks, commandAction } from '../web/command-checks.mjs';
 import { lineText, showLine } from '../web/lines.mjs';
+import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const wire = { code: 'REQUEST_UNCONFIRMED', message: 'The request could not be confirmed; reconcile its operation.' };
@@ -96,6 +97,36 @@ test('1338 operator posts ask only under the saved principal, outcome and exact 
   assert.equal(host.children.length, 1);
   api.commandChecks.observe('original', receipt(sending), sending);
   assert.equal(host.children.length, 0);
+});
+
+test('1338 checking from a modal Reader retires a saved rail boundary before the next Mark all read', async () => {
+  const rail = new RailMenuCommands();
+  let original, last = 1;
+  const { api, host, doc, calls } = fixture(data => {
+    if (data.kind && last === 1) { original ??= data; return missing(); }
+    if (data.kind) return response(receipt(data));
+    return response(last === 1 ? unknown(original) : receipt(original));
+  });
+  const handles = { api, bootstrap: { instance_id: 'home', actor: 'person', authority: {} },
+    view: async () => ({ instance_id: 'home', items: [{ topic_id: 't', seq: last }] }) };
+  const read = () => rail.readTopic(handles, 't', () => true);
+  // Let the saved mark and its one allowed replay both lose their answers.
+  await assert.rejects(read());
+  const button = host.querySelector('button'), reader = doc.byId('reader-updates');
+  api.commandChecks.place(reader);
+  assert.equal(reader.querySelector('button'), button);
+  assert.equal(host.children.length, 0);
+  last = 2;
+  button.focus();
+  button.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reader.children.length, 0);
+  assert.equal(doc.activeElement, doc.byId('source-body'));
+  assert.equal(rail.pending.size, 0);
+  assert.equal(await read(), true);
+  assert.equal(original.args.seq, 1);
+  assert.equal(calls.at(-1).args.seq, 2);
+  assert.notEqual(calls.at(-1).operation_id, original.operation_id);
 });
 
 test('1338 only the exact recorded answer settles the action, without publishing unknown writing', async () => {

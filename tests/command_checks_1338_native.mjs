@@ -29,6 +29,7 @@ try {
     ['refusal', 'folder.create', 'creating the folder'],
     ['read', 'topic.read_through', 'marking the topic read'],
     ['manual', 'topic.read_through', 'marking the topic read'],
+    ['reader', 'message.mark', 'marking the message unread'],
     ['reply', 'message.send', 'sending your reply'],
   ]) {
     if (only && name !== only) continue;
@@ -49,6 +50,7 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
     const result = { name, writes: [], reads: 0, errors: [] };
+    const manual = name === 'manual' || name === 'reader';
     results.push(result);
     const gate = Promise.withResolvers();
     const capture = key => page.screenshot({ path: join(out, name + '-' + key + '.png'), animations: 'disabled' });
@@ -83,12 +85,12 @@ try {
         if (read.name === 'operation' && read.args.operation_id === result.writes[0]?.operation_id) {
           ++result.reads;
           await gate.promise;
-          if (name === 'manual' && result.reads <= 2) return route.fulfill(unconfirmed);
+          if (manual && result.reads <= 2) return route.fulfill(unconfirmed);
         }
         return route.continue();
       });
       const rail = kind === 'topic.read_through' || folder;
-      await page.goto(origin + '/?topic=' + (rail ? 't1' : topic));
+      await page.goto(origin + '/?topic=' + (rail ? 't1' : topic) + (name === 'reader' ? '&message=' + id : ''));
       await page.locator('body[data-ready=true]').waitFor();
       await page.evaluate(() => {
         window.rawErrors = [];
@@ -102,7 +104,12 @@ try {
       });
       const section = page.locator('#messages .reply-stack[data-dossier="' + root + '"]');
       const card = section.locator('.message-card[data-id="' + id + '"]');
-      if (rail) {
+      if (name === 'reader') {
+        const mark = page.locator('#reader[open] #mark-unread');
+        await mark.waitFor();
+        armed = true;
+        await mark.click();
+      } else if (rail) {
         const outcome = page.locator('#outline .ol-outcome[data-workspace-id=w1]');
         const disclosure = outcome.locator('.ol-disclosure').first();
         if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
@@ -132,7 +139,8 @@ try {
           await page.mouse.wheel(-100, 0);
         }
       }
-      const notice = page.locator('#page-notices > .notice:visible').filter({ hasText: action });
+      const host = name === 'reader' ? '#reader-updates' : '#page-notices';
+      const notice = page.locator(host + ' > .notice:visible').filter({ hasText: action });
       const check = notice.getByRole('button', { name: 'Check again', exact: true });
       await check.waitFor();
       result.text = await notice.innerText();
@@ -142,7 +150,7 @@ try {
       await capture('checking');
       if (name === 'lost') await check.click();
       gate.resolve();
-      if (name === 'manual') {
+      if (manual) {
         await notice.filter({ hasText: 'Check again to see whether it saved' }).waitFor();
         await check.click();
       }
@@ -152,12 +160,28 @@ try {
       } else await notice.waitFor({ state: 'hidden' });
       if (kind === 'message.fold') await card.locator('.message-folded').waitFor();
       if (name === 'reply') await page.locator('#messages .message-card[data-id="' + result.first.result.message_id + '"]').waitFor();
-      if (name === 'manual') assert.equal(result.reads, 3);
+      if (manual) assert.equal(result.reads, 3);
+      if (name === 'reader') {
+        await page.locator('#mark-unread[aria-pressed=true]').waitFor();
+        assert.doesNotMatch(await page.locator('#reader').innerText(), /Press again to send the same request/);
+      }
       assert.equal(result.writes.length, ['message.fold', 'stack.aside'].includes(kind) ? 2 : 1);
       for (const write of result.writes) assert.deepEqual(write, result.writes[0]);
       const receipt = await control({ method: 'agent_view', actor, name: 'operation',
         args: { operation_id: result.writes[0].operation_id } });
       assert.deepEqual(receipt, result.first);
+      if (name === 'manual') {
+        const later = await control({ method: 'agent_message', sender: agent, topic_id: topic, join: true, read: true,
+          source: 'topic', operation_id: topic + '-later', reply_to: root, reply_without_quote: 'Fixture observation.',
+          body: 'One more lamp arrived.', addressees: [actor] });
+        const next = page.waitForRequest(request => request.url().includes('/api/command') &&
+          request.postDataJSON().kind === kind);
+        await page.locator('#outline a[data-topic-id="' + topic + '"]').click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Mark all read', exact: true }).click();
+        const second = (await next).postDataJSON();
+        assert.notEqual(second.operation_id, result.writes[0].operation_id);
+        assert.equal(second.args.seq, later.result.seq);
+      }
       assert.deepEqual(await page.evaluate(() => window.rawErrors), []);
       assert.deepEqual(result.errors, []);
       await capture(name === 'refusal' ? 'refused' : 'confirmed');
