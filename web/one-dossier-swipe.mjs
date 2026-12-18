@@ -89,10 +89,12 @@ export function oneDossierSwipe(section, { current, capture, putAway, desktop, p
     if (!current()) { clear(); return; }
     const { action } = choice;
     const departure = action === 'Dock' ? capture(section) : null;
-    clear();
-    const trash = action === 'Trash' ? prepareTrash() : null;
-    if (action === 'Trash' && !trash) return;
-    putAway({ archived: action === 'Archive', trash, departure });
+    // Hand the shifted section to the flight before releasing the pull.
+    try {
+      const trash = action === 'Trash' ? prepareTrash() : null;
+      if (action === 'Trash' && !trash) return;
+      putAway({ archived: action === 'Archive', trash, departure });
+    } finally { clear(); }
   };
   return Object.assign(act, { horizontal: true, threshold: 80,
     drag: { end, move, modifier: choice.modifier, stopPreview: end } });

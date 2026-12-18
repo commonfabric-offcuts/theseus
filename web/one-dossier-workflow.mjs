@@ -109,8 +109,31 @@ export class OneDossierWorkflow {
     return this.queue.choose(this.topic, this.rows(), this.view.root);
   }
 
+  // Scroll, intersection observers and live reads can all request the
+  // same work. Keep the last request per kind, scoped to this page.
+  defer(key, work) {
+    if (!this.flight) return false;
+    if (!this.deferred) {
+      this.deferred = new Map();
+      this.flight.then(() => {
+        const jobs = this.deferred;
+        this.deferred = null;
+        for (const job of jobs.values()) if (!this.disposed) job();
+      });
+    }
+    this.deferred.set(key, work);
+    return true;
+  }
+
+  restoreSource() {
+    if (!this.hiddenSource) return;
+    this.hiddenSource.style.visibility = this.previousVisibility;
+    this.hiddenSource = null;
+  }
+
   changed() {
-    if (this.disposed) return;
+    if (this.hiddenSource && !this.centered(this.pendingRoot)) this.restoreSource();
+    if (this.disposed || this.defer('changed', () => this.changed())) return;
     const { view } = this;
     if (view.enabled && view.root && view.root === this.pendingPreview) {
       this.preloading = null;
@@ -208,10 +231,14 @@ export class OneDossierWorkflow {
     const follow = post?.current();
     const opening = this.view.open(next, { focus: false });
     if (follow) post.current = this.sameSelection();
+    // A resident selection paints synchronously. Start its fade before the
+    // outgoing copy moves, without waiting for the clear receipt.
+    const ready = departure?.swipe && this.centered(next);
+    if (ready) this.arrived(departure);
     if (await opening === false) return false;
     if (!this.centered(next)) return true;
-    this.arrived(departure);
-    if (!removed) this.leaving(root, departure);
+    if (!ready) this.arrived(departure);
+    if (!removed && !departure?.swipe) this.leaving(root, departure);
     return true;
   }
 
@@ -286,7 +313,8 @@ export class OneDossierWorkflow {
         let closeCurrent;
         this.pendingClear = (boundary, flight) => {
           advance = false;
-          departure = flight;
+          // An outgoing swipe has already launched its one copy at lift.
+          if (!departure?.swipe) departure = flight;
           // Close can interrupt a cold destination read after the receipt.
           // Reuse the swipe's Undo unless the reader already consumed it.
           if (confirmed) {
@@ -296,7 +324,7 @@ export class OneDossierWorkflow {
               this.undo(restoreDossier);
             }
             view.clear();
-            this.leaving(root, flight);
+            if (!departure?.swipe) this.leaving(root, flight);
             return true;
           }
           undoRequested = false;
@@ -306,16 +334,36 @@ export class OneDossierWorkflow {
         };
         if (!advance) this.pendingClear(through, departure);
         const next = advance && this.choices().next?.root_id;
-        if (next && this.preloaded(next)) {
+        if (next && this.preloaded(next, departure)) {
           // Only Core's receipt changes the queue. The resident center can
           // draw while it waits, with its Undo reserved ahead of older acts.
           this.pendingPreview = preview = next;
+          this.promotingSwipe = Boolean(departure?.swipe);
           previewing = this.advance(root, preview, departure, false);
-          stillPreviewing = this.sameInteraction();
-          pendingUndo = reserveUndo();
+          this.promotingSwipe = false;
           previewing.catch(() => {});
         }
-        const observed = await saving;
+        const selected = departure?.swipe && this.sameSelection();
+        if (preview || departure?.swipe) {
+          stillPreviewing = this.sameInteraction();
+          pendingUndo = reserveUndo();
+        }
+        // Even without a warm destination, leave at lift. A quick receipt
+        // must not rebuild the page (or roll back a failed preview) mid-air.
+        if (departure?.swipe) {
+          if (this.centered(root)) {
+            // A cold center stays in the layout until the replacement is
+            // ready. Never carry its invisibility into Feed or a later visit.
+            this.hiddenSource = departure.swipe;
+            this.previousVisibility = departure.swipe.style.visibility;
+            departure.swipe.style.visibility = 'hidden';
+          }
+          this.flight = this.leaving(root, departure);
+          this.flight?.then(() => { this.flight = null; });
+        }
+        let observed;
+        try { observed = await saving; }
+        finally { if (this.flight) await this.flight; }
         if (!Number.isSafeInteger(observed) || observed < 1)
           throw Error('Putting this dossier away was not confirmed. Try again.');
         confirmed = true;
@@ -327,6 +375,14 @@ export class OneDossierWorkflow {
           return true;
         }
         if (advance && !pendingUndo && this.centered(root)) this.undo(restoreDossier);
+        // A newer Dock selection can be the same root we just swiped.
+        // Record the clear without displacing that explicit choice.
+        if (advance && selected && !selected()) return true;
+        if (!preview && undoRequested && stillPreviewing() && this.centered(root)) {
+          this.restoreSource();
+          pendingUndo?.();
+          return true;
+        }
         if (advance && previewing) {
           await previewing;
           if (!advance) return true;
@@ -341,7 +397,7 @@ export class OneDossierWorkflow {
       if (next) await this.advance(root, next.root_id, departure, removed);
       else {
         view.clear();
-        if (!removed) this.leaving(root, departure);
+        if (!removed && !departure?.swipe) this.leaving(root, departure);
       }
       return true;
     } catch (error) {
@@ -355,6 +411,7 @@ export class OneDossierWorkflow {
       if (!this.disposed && view.enabled) this.failed(error);
       return false;
     } finally {
+      this.restoreSource();
       this.postDuringDeparture = null;
       const followUp = this.followUp;
       this.pendingRoot = this.pendingClear = null;
@@ -372,6 +429,7 @@ export class OneDossierWorkflow {
   }
 
   dispose() {
+    this.restoreSource();
     this.disposed = true;
     this.preloading = null;
     this.prepareLayout(null);

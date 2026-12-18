@@ -279,3 +279,35 @@ test('Undo cancels a queued Close before it can undo the preceding swipe', async
   feed.undo();
   assert.equal(view.root, 'posted');
 });
+
+for (const undoClose of [false, true]) test(
+  'Close during a cold swipe shares its flight and receipt' + (undoClose ? ' and keeps one early Undo' : ''), async () => {
+  const { feed, view, flow, first, section, clears, open } = center();
+  const landing = Promise.withResolvers(), flights = [];
+  feed.undos = [];
+  feed.say = () => {};
+  flow.undo = (restore, ready) => feed.remember(restore, { ready });
+  flow.leaving = (root, departure) => { flights.push(departure); return landing.promise; };
+  view.rows = () => [{ root_id: 'next', unread: 1 }];
+  view.open = open;
+  const departure = { swipe: section };
+  const saving = flow.putAway({ departure });
+  assert.equal(section.style.visibility, 'hidden');
+  first.resolve(1);
+  await first.promise;
+  await feed.putDossierAway('posted');
+  assert.equal(feed.undos.length, 1);
+  if (undoClose) feed.undo();
+  assert.equal(view.root, 'posted');
+  assert.equal(flow.queue.putAwayByTopic.size, 0, 'the receipt waits for landing');
+  landing.resolve(true);
+  assert.equal(await saving, true);
+  assert.equal(view.root, undoClose ? 'posted' : null);
+  assert.deepEqual(clears, [['posted', 'posted']]);
+  assert.deepEqual(flights, [departure]);
+  assert.equal(section.style.visibility, undefined);
+  if (!undoClose) feed.undo();
+  assert.equal(view.root, 'posted');
+  assert.equal(flow.queue.putAwayByTopic.size, 0);
+  assert.equal(feed.undos.length, 0);
+});

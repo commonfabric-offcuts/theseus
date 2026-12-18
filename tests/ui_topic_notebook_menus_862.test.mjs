@@ -59,7 +59,7 @@ test('862 a Conversation row from the actual topic list opens no empty menu', as
   }, { workspace_id: 'w' });
   const pages = new TopicPages('i', 'w', null);
   assert.equal(pages.accept(answer), true); assert.equal(pages.items.length, 1);
-  const row = TopicRail.prototype.row.call({ links: new Map(), rowItems: new Map(), reader: 'reader', pages,
+  const row = TopicRail.prototype.row.call({ links: new Map(), creating: new Map(), rowItems: new Map(), reader: 'reader', pages,
     question: () => null, activate() { assert.fail('menu opening navigated'); } }, pages.items[0]);
   f.outline.list.append(row);
   assert.equal(row.dataset.topicId, 't'); assert.equal(f.menus.row(row), row);

@@ -20,8 +20,8 @@ A refused write restores the previous state. The card flies to its row in
 440 ms and returns in 300 ms. With reduced motion
 the move happens at once.
 Swiping a starred message closes its dossier. Swiping another message folds it for you. The menu offers Archive
-and Bring back. In a topic, the Reader's More menu describes the Archive
-action for a starred dossier as “Close · it stays in the Dock”. Command-Z
+and Bring back. The dossier menu describes what happens to a starred
+dossier when closed. The Reader’s ⋯ omits this action. Command-Z
 reverses the act. More works even with no older page. On desktop with the
 Dock open, swiping a dossier into the Dock from the feed makes its rail row current
 at release. Focus moves to that row when the flight lands, using only the
