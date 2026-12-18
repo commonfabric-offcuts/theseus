@@ -172,7 +172,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintEditAskTo, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { captureRecordFolds, recordFoldAnchor, animateRecordFolds } from './fold-motion.mjs';
+import { captureRecordFolds, recordFoldAnchor, animateRecordFolds, closeCoverGap } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply, holdVisibleReplyPlaces, forgetSeenReplyOffers, releaseReplyPlaces, replyPlaceVisible } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, layoutCardPictures, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
@@ -2427,6 +2427,9 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   const held = [anchor, ...following, ...preceding], backward = new Set(preceding);
   const box = anchor?.getBoundingClientRect();
   const coverStack = anchor?.classList?.contains('dossier-cover') ? anchor.closest('.reply-stack')?.dataset.stack : null;
+  const coverAbove = coverChange && anchor?.classList?.contains('message-card') &&
+    anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
+  const coverHeight = coverAbove ? coverAbove.getBoundingClientRect().height : 0;
   // Read the drawn window in one pass before painting. If the owner vanishes,
   // its neighbor keeps its own near edge, even when several cards go away.
   const tops = new Map([[anchor, acted ? acted.mark.top : box?.top]]);
@@ -2448,7 +2451,7 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
     }
   }
   const edge = control?.getBoundingClientRect().top, last = cards.at(-1), present = control ? new Set(entries(list)) : null;
-  return { list, anchor, coverStack, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
+  return { list, anchor, coverStack, coverAbove, coverHeight, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
     topicViews: views,
     acted, interaction: interaction ? captureInteraction(interaction) : null, baseline: Boolean(interaction || writing || field || acted || control || coverReply || recordReply || anchor !== cards[0] || tops.get(anchor) < 0),
     height: document.documentElement.scrollHeight,
@@ -2553,9 +2556,7 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   const range = roomy?.coverRange;
   const keepRoom = afterAct ? roomy?.folding === afterAct.mark : roomy?.keepTop ||
     (range && range.limit === document.documentElement.scrollHeight - innerHeight);
-  // A removed first cover can need space above its successor even at
-  // scrollY zero. Keep it through passive paints until the reader scrolls.
-  const coverRoom = saved.coverStack != null || (range != null && saved.y > 0);
+  const coverRoom = saved.y > 0 && (saved.coverStack != null || range != null);
   if (!section && !keepRoom && roomy) { roomy(); roomy = null; }
   const landed = control && last ? loadedAfter(list, present, last) : null;
   if (landed && !section) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
@@ -2575,17 +2576,24 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     const owner = hold === replacement ? anchor : hold;
     const top = section ? landing.offset : afterAct ? afterAct.mark.top : interaction?.top ?? line?.top ?? tops.get(owner);
     const atNaturalLimit = afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
+    // A cover can disappear or shrink by more than the feed can scroll
+    // back. Close just that remainder, without leaving space above the list.
+    const closeAtTop = !section && !afterAct && !backward.has(hold) &&
+      ((saved.coverStack && !anchor.isConnected && !replacement) ||
+       (saved.coverAbove && (!saved.coverAbove.isConnected || saved.coverAbove.getBoundingClientRect().height < saved.coverHeight)));
     // At the end of the last dossier, shortening the cover can remove the
     // page's own scroll range. Keep enough room for the sheet or successor.
     const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction || coverRoom),
       Boolean(section || interaction || keepRoom),
-      { naturalLimit: atNaturalLimit, folding: afterAct?.mark.folding ? afterAct.mark : null, coverRoom });
+      { naturalLimit: atNaturalLimit, folding: afterAct?.mark.folding ? afterAct.mark : null, coverRoom, closeAtTop });
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
       // A whole-pixel scroll port can truncate fractional deltas. Round to
       // the nearest available pixel so consecutive paints do not add drift.
-      const requested = Number.isInteger(y) ? Math.round(wanted) : wanted;
+      const target = closeAtTop ? Math.max(0, wanted) : wanted;
+      const requested = Number.isInteger(y) ? Math.round(target) : target;
       if (requested !== y) window.scrollBy({ top: requested - y, behavior: 'instant' });
+      if (closeAtTop && wanted < -.5) closeCoverGap(hold, -wanted);
       if (roomy) roomy.scrollY = window.scrollY;
       // A bounded feed can add its next gap control after the message paint.
       // Reuse the same reading position if that paint restores scroll range.
@@ -3734,9 +3742,9 @@ function watchListAnchor() {
 // list's end for a hold below it. The
 // next hold gives that room back, and keeps only what it needs.
 function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false,
-  { naturalLimit = false, folding = null, coverRoom = false } = {}) {
+  { naturalLimit = false, folding = null, coverRoom = false, closeAtTop = false } = {}) {
   const moved = position() - top;
-  if (naturalLimit) return moved;
+  if (naturalLimit || (closeAtTop && window.scrollY + moved < 0)) return moved;
   let previous = retainRoom ? roomy : null;
   const keep = (room, side, padding, wantedEnd = 0) => {
     const retained = previous;
@@ -3791,7 +3799,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       if (retained) { roomy = retained; return retained(scroll); }
     };
     release.folding = folding;
-    release.keepTop = retained?.keepTop || Boolean((folding || coverRoom) && added > 0);
+    release.keepTop = retained?.keepTop || Boolean(folding && added > 0);
     release.scrollY = window.scrollY;
     release.field = typingField(hold) ? hold : null;
     roomy = previous = release;

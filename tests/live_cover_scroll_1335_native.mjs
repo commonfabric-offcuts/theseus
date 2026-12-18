@@ -36,8 +36,8 @@ try {
       ...Array.from({ length: count }, (_, i) => 'Entry ' + (i + 1) + '. Check the evening count against the signed register.')].join('\n\n') } });
   await update(1);
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  async function openPage(mode, land) {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  async function openPage(mode, land, reducedMotion = 'reduce') {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion });
     page.setDefaultTimeout(9500);
     page.on('pageerror', error => failures.push(error.message));
     await page.goto(origin + '/?topic=' + topic + (land ? '&message=' + root + '&land=dossier' : ''));
@@ -53,7 +53,7 @@ try {
     const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const successor = stack.locator('.message-card[data-id="' + root + '"]:visible');
     const top = () => successor.evaluate(node => node.getBoundingClientRect().top);
-    return { page, stack, cover, card, settle, top };
+    return { page, stack, cover, card, successor, settle, top };
   }
   for (const mode of ['feed', 'single']) {
     if (mode === 'single') {
@@ -175,39 +175,89 @@ try {
     await page.screenshot({ path: join(output, mode + '-after-clear.png') });
     await page.close();
     if (mode !== 'feed') continue;
-    for (const y of [0, 40]) {
-      // A fresh Feed starts at its natural top. A reaction on a reply
-      // triggers another live repaint without changing the first message.
+    for (const [motion, y, pointed] of [['reduce', 0], ['reduce', 40], ['no-preference', 0], ['no-preference', 40], ['no-preference', 40, true]]) {
+      // The first cover starts at the natural top, with no extra space
+      // above it. Keep just enough length below to test a deliberate scroll.
       await update(1);
-      const { page, cover, card, settle, top } = await openPage(mode, false);
+      const { page, stack, cover, card, successor, settle, top } = await openPage(mode, false, motion);
+      const label = 'top-' + y + '-' + (pointed ? 'pointed' : motion);
       await page.mouse.move(4, 5);
       await page.evaluate(y => { document.activeElement.blur(); window.scrollTo({ top: y, behavior: 'instant' }); }, y);
       await settle();
       const padding = () => page.locator('#messages').evaluate(list => list.style.paddingTop);
       assert.equal(await padding(), '');
       assert.equal(await page.evaluate(() => scrollY), y);
+      // The opening transition must finish before measuring the cover.
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.all(document.getAnimations().filter(a => a.playState === 'running' &&
+          Number.isFinite(a.effect.getComputedTiming().endTime)).map(a => a.finished.catch(() => {})));
+      });
+      if (pointed) { await card.hover(); await page.waitForTimeout(550); }
       const start = await top();
-      await page.screenshot({ path: join(output, 'top-' + y + '-before.png') });
+      const geometry = () => stack.evaluate((section, id) => {
+        const edge = selector => section.querySelector(selector).getBoundingClientRect().top;
+        const header = ['.stack-head', ':scope > .stack-toggle', ':scope > .stack-tools'].map(edge);
+        return { header, reply: edge('.message-card[data-id="' + id + '"]') };
+      }, reply);
+      const originalEdges = await geometry();
+      await page.screenshot({ path: join(output, label + '-before.png') });
+      // Hold the real animation at a known frame while a second paint
+      // arrives. Count restarts and check its first and final positions.
+      await successor.evaluate(node => {
+        const slides = new Set();
+        const watch = new MutationObserver(() => {
+          for (const animation of node.closest('.reply-stack').getAnimations({ subtree: true })) {
+            if (!animation.effect.getKeyframes().some(key => key.marginTop) || slides.has(animation)) continue;
+            slides.add(animation);
+            animation.pause();
+            animation.currentTime = 0;
+          }
+        });
+        watch.observe(document.querySelector('#messages'), { subtree: true, childList: true });
+        window.coverMotion = { watch, slides };
+      });
       await commit({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root, args: { stands: null } });
       await cover.waitFor({ state: 'detached' });
       await settle();
-      const cleared = await top();
-      const thumbed = y === 0;
-      await commit({ method: 'agent_thumb', sender: actor, message_id: reply, thumbed });
-      await card.locator('.reaction-count[data-react=thumb]').waitFor({ state: thumbed ? 'visible' : 'hidden' });
+      const cleared = await top(), firstEdges = await geometry();
+      const offset = await page.evaluate(() => scrollY);
+      const gap = await padding();
+      await page.evaluate(() => { for (const a of window.coverMotion.slides) a.currentTime = 65; });
       await settle();
+      const during = await top(), middleEdges = await geometry();
+      const react = async thumbed => {
+        await commit({ method: 'agent_thumb', sender: actor, message_id: reply, thumbed });
+        await card.locator('.reaction-count[data-react=thumb]').waitFor({ state: thumbed ? 'visible' : 'hidden' });
+        await settle();
+      };
+      await react(true);
       const painted = await top();
-      await page.screenshot({ path: join(output, 'top-' + y + '-repaint.png') });
+      if (motion !== 'reduce') await page.screenshot({ path: join(output, label + '-during.png') });
+      await page.evaluate(async () => {
+        for (const a of window.coverMotion.slides) { a.play(); await a.finished; }
+      });
+      await settle();
+      const destination = await top();
+      await react(false);
+      const settled = await top(), lastEdges = await geometry();
+      const count = await page.evaluate(() => {
+        window.coverMotion.watch.disconnect();
+        return window.coverMotion.slides.size;
+      });
+      await page.screenshot({ path: join(output, label + '-after.png') });
       await page.evaluate(() => window.scrollBy({ top: 24, behavior: 'instant' }));
       await settle();
-      const scrolled = await top();
-      await page.evaluate(() => window.scrollBy({ top: 300, behavior: 'instant' }));
-      await settle();
-      const released = await top(), remaining = await padding();
-      const label = 'top-' + y;
-      results.push({ mode, label, start, cleared, painted, scrolled, released, remaining });
-      if ([cleared, painted, scrolled + 24, released + 324].some(at => Math.abs(at - start) > .51) || remaining)
-        failures.push(mode + ' ' + label);
+      const scrolled = await top(), remaining = await padding();
+      const groupStable = [[cleared, firstEdges], [during, middleEdges], [settled, lastEdges]].every(([at, edges]) =>
+        Math.abs(edges.reply - at - (originalEdges.reply - start)) <= .51 &&
+        edges.header.every((value, i) => Math.abs(value - originalEdges.header[i] - y) <= .51));
+      results.push({ mode, label, start, cleared, offset, gap, during, painted, destination, settled, count, scrolled, remaining,
+        groupStable, originalEdges, firstEdges, middleEdges, lastEdges });
+      const moving = motion === 'no-preference';
+      if (!groupStable || gap || remaining || offset !== 0 || count !== Number(moving) || start - destination < 150 ||
+          (moving ? Math.abs(cleared - start) > .51 || !(cleared > during && during > destination) : cleared !== destination) ||
+          during !== painted || destination !== settled || scrolled !== settled - 24) failures.push(mode + ' ' + label);
       await page.close();
     }
   }

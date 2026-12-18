@@ -140,6 +140,20 @@ export function closeUp(list, change, { holdFor = CLOSE_HOLD } = {}) {
 }
 
 
+// Slide the in-flow part of the folder as a unit. Transforming the first
+// card would also move the tab it positions against the folder. The flex
+// column keeps this temporary margin inside the folder, below its header.
+export function closeCoverGap(entry, distance) {
+  const view = entry.ownerDocument.defaultView;
+  if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const head = entry.closest('.reply-stack')?.querySelector(':scope > [data-id]');
+  const first = box(head) ? head : entry;
+  if (typeof first.animate !== 'function') return;
+  const margin = parseFloat(view.getComputedStyle(first).marginTop) || 0;
+  foldTranslations.add(first.animate([{ marginTop: (margin + distance) + 'px' }, { marginTop: margin + 'px' }],
+    { duration: CLOSE_SLIDE, easing: CLOSE_EASE }));
+}
+
 export function fadeQuietReturn(node, view = node.ownerDocument?.defaultView, rect = box(node)) {
   if (!view || !rect || rect.bottom <= 0 || rect.top >= view.innerHeight ||
       typeof node.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;

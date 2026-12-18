@@ -204,33 +204,37 @@ test('1335 a scrolled first card holds through repeated cover-only paints',()=>{
     assert.equal(first.getBoundingClientRect().top,before);
   }
 });
-for (const y of [0, 40]) test(`1335 first cover cleared at scrollY ${y} keeps its room through a second paint`, () => {
+for (const y of [0, 40, 300]) test(`1335 first cover cleared at scrollY ${y} uses natural scroll before closing up`, () => {
   const f = fixture(), sheet = f.sheet(), first = f.cards.get('m1');
   f.cards.get('prefix').remove();
   f.win.scrollY = y;
   f.context.getComputedStyle = node => node.style;
   sheet.y = 100 + y;
   first.y = 340 + y;
-  const padding = () => parseFloat(f.list.style.getPropertyValue('padding-top')) || 0;
   const rect = first.getBoundingClientRect;
-  first.getBoundingClientRect = () => ({ ...rect(), top: rect().top + padding() });
-  const top = () => first.getBoundingClientRect().top;
+  first.getBoundingClientRect = () => {
+    const box = rect();
+    return { ...box, top: box.top + (parseFloat(f.list.style.getPropertyValue('padding-top')) || 0) };
+  };
+  const slides = [];
+  f.context.closeCoverGap = (entry, distance) => {
+    assert.equal(entry, first);
+    slides.push(distance);
+  };
   const passive = paint => f.api.keepListAnchor(paint, null, { coverChange: true });
   assert.equal(f.api.captureListAnchor().anchor, sheet);
   passive(() => { sheet.remove(); first.y -= 240; });
-  assert.equal(f.win.scrollY, 0);
-  assert.equal(top(), 340);
-  assert.equal(padding(), 240 - y);
-  assert.equal(f.api.captureListAnchor().baseline, false);
+  assert.equal(f.win.scrollY, Math.max(0, y - 240));
+  const top = () => first.getBoundingClientRect().top;
+  assert.equal(top(), Math.min(340, 100 + y));
+  assert.equal(f.list.style.getPropertyValue('padding-top'), '');
+  const destination = top();
   passive(() => paintSharedCoverLinks(f.doc, {}));
-  assert.equal(top(), 340, 'a passive paint cannot give the space back');
+  assert.equal(top(), destination);
+  assert.deepEqual(slides, y < 240 ? [240 - y] : [], 'only the part beyond the top moves, once');
   f.win.scrollY += 24;
   passive(() => {});
-  assert.equal(top(), 316, 'only the reader’s scroll moves the message');
-  assert.equal(padding(), 240 - y - 24);
-  f.win.scrollY += 260;
-  passive(() => {});
-  assert.equal(top(), 56);
+  assert.equal(top(), destination - 24);
   assert.equal(f.list.style.getPropertyValue('padding-top'), '');
 });
 test('1276 changed viewer/dossier scope does not reuse the old sheet or its controls',()=>{
