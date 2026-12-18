@@ -96,8 +96,11 @@ try {
       assert.equal(await view.locator('.floating-window-name').textContent(), second);
       assert.ok((await view.getByRole('link', { name: 'Open message ›' }).getAttribute('href')).includes(root));
       await view.getByRole('button', { name: 'More image actions' }).click();
-      await page.getByRole('menuitem', { name: /Previous picture/ }).waitFor();
+      const back = page.getByRole('menuitem', { name: /Previous picture/ });
+      await back.waitFor();
+      assert.equal(await back.locator('[data-glyph]').getAttribute('data-glyph'), 'back');
       assert.equal(await page.getByRole('menuitem', { name: /Next picture/ }).isDisabled(), true);
+      if (width === 1280) await page.screenshot({ path: `${out}/menu-${look}-${width}.png` });
       await page.keyboard.press('Escape');
       await view.locator('.floating-window-body').hover();
     }

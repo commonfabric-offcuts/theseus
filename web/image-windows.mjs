@@ -395,7 +395,7 @@ class ImageWindow {
       { label: 'Open message ›', glyph: 'chevron', disabled: !this.media,
         act: () => this.media && this.owner.openMessage(this.destination(), anchor) },
       ...(this.run.pictures.length > 1 ? [
-        item(this.arrows.previous, 'Previous picture', 'chevron', '←'),
+        item(this.arrows.previous, 'Previous picture', 'back', '←'),
         item(this.arrows.next, 'Next picture', 'chevron', '→'),
       ] : []),
       { ...item(this.expand, this.expand.getAttribute('aria-label'), 'full'), separator: true },
