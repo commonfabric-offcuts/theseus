@@ -192,7 +192,7 @@ Repeat the same operation to recover the original receipt. A stale revision
 returns `REVISION_CONFLICT` with the current `pulse_revision`. Unchanged
 words and moves at the current revision keep the original writer and time.
 
-Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, relevant_versions}`.
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, relevant_versions}`.
 `relevant_versions.topic_pulse` tracks the stored revision, starting at zero.
 A dossier move, join or unsend can change which links are visible without
 changing that revision. Before the first write, `pulse` is null.
@@ -201,3 +201,21 @@ Otherwise it contains `revision`,
 whose roots have left the topic, become unavailable or joined another
 dossier. Core keeps the original revisions in the append-only
 `topic_pulses` table. The schema can roll back while the table is empty.
+
+The same read returns live `activity` and `asks` alongside `pulse`, even before
+the first written summary. These fields belong to the current reader and
+can change without a new Pulse revision.
+
+- `activity.start_ms` and `activity.end_ms` span the last 24 elapsed hours
+  through the instant of the read. `activity.buckets` holds 24 message
+  counts, oldest first. Each hour includes its start. The last also
+  includes the exact read time. The client can label those instants in
+  local time, including a skipped or repeated hour.
+- `activity.dossier_births_ms` gives the send times of the counted messages
+  that currently open dossiers, oldest first. Joined roots are replies.
+- Core walks the topic's messages newest first. Unsent messages are absent.
+  A whisper contributes only to its recipient. Only the newest 3,000
+  eligible messages in the window count. `activity.capped` is true when
+  another eligible message falls in that window.
+- `asks` contains the reader's own open entries from `topic.asks`, including
+  each `since_ms`. Older asks remain until answered, even outside the chart.
