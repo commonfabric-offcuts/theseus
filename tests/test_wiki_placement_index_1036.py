@@ -55,6 +55,9 @@ class WikiPlacementIndexCase(ReaderCase):
         self.assertEqual(everything(self.path), records)
         params = {"workspace": "w1", "page": page, "cutoff": 300}
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100)])
+        # The writer opens only the current schema. Keep the index delta above
+        # pinned to its original step, then exercise new writes on the head.
+        self.migrate_to(STEPS[-1][1])
         self.place(page, "Weather", 200)
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100), ("Weather", 200)])
 

@@ -44,6 +44,12 @@
         "title": null,
         "kind": "PREVIEW",
         "position": 3
+      },
+      {
+        "url": "https://another.test/previewing",
+        "title": null,
+        "kind": "WEB",
+        "position": 4
       }
     ]
   },
@@ -58,10 +64,16 @@
         "position": 0
       },
       {
+        "url": "https://github.com/team/repo/preview",
+        "title": null,
+        "kind": "WEB",
+        "position": 1
+      },
+      {
         "url": "https://github.com/team/repo/pull/13",
         "title": null,
         "kind": "PR",
-        "position": 1
+        "position": 2
       }
     ]
   },
@@ -121,6 +133,18 @@
         "title": "Explained",
         "kind": "PREVIEW",
         "position": 1
+      },
+      {
+        "url": "https://claude.ai/artifact/",
+        "title": null,
+        "kind": "WEB",
+        "position": 2
+      },
+      {
+        "url": "https://example.net/docs",
+        "title": null,
+        "kind": "WEB",
+        "position": 3
       }
     ]
   },
@@ -177,5 +201,34 @@
         "position": 0
       }
     ]
+  },
+  {
+    "name": "ordinary links retain titles, query and fragment after normalization",
+    "body": "https://EXAMPLE.test:443/a/../garden?sort=new#spring. [Garden](https://example.test/garden?sort=new#spring) http://example.test [Details](https://fa\u00df.test/notes)",
+    "items": [
+      {
+        "url": "https://example.test/garden?sort=new#spring",
+        "title": "Garden",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "http://example.test/",
+        "title": null,
+        "kind": "WEB",
+        "position": 1
+      },
+      {
+        "url": "https://fa\u00df.test/notes",
+        "title": "Details",
+        "kind": "WEB",
+        "position": 2
+      }
+    ]
+  },
+  {
+    "name": "invalid and non-web addresses stay outside the index",
+    "body": "https://name@example.test/a https://example.test:99999/no https://xn--a.test/path https://fa\u200dss.test/no https://a.test/\u202eunsafe ftp://other.test/example //other.test/?x=1 ?search=link",
+    "items": []
   }
 ]

@@ -9,12 +9,14 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .contract import LIMITS, Refusal, _bounded_page
 
 
+def _link_table(kinds):
+    return ("CREATE TABLE message_links (topic_id TEXT NOT NULL REFERENCES topics(id), "
+            "message_id TEXT NOT NULL REFERENCES messages(id), url TEXT NOT NULL, title TEXT, "
+            f"kind TEXT NOT NULL CHECK(kind IN ({kinds})), "
+            "position INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(message_id,url)) WITHOUT ROWID")
 
-MESSAGE_LINK_SCHEMA = [
-    "CREATE TABLE message_links (topic_id TEXT NOT NULL REFERENCES topics(id), "
-    "message_id TEXT NOT NULL REFERENCES messages(id), url TEXT NOT NULL, title TEXT, "
-    "kind TEXT NOT NULL CHECK(kind IN ('ARTIFACT','PR','PREVIEW','PAGE')), "
-    "position INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(message_id,url)) WITHOUT ROWID",
+
+_INDEXES_AND_MOVE = [
     "CREATE INDEX topic_message_links ON message_links(topic_id,message_id)",
     "CREATE INDEX topic_links_in_order ON message_links(topic_id,seq DESC,position)",
     "CREATE INDEX topic_links_by_url ON message_links(topic_id,url,seq DESC,position)",
@@ -22,6 +24,9 @@ MESSAGE_LINK_SCHEMA = [
     "WHEN OLD.topic_id!=NEW.topic_id BEGIN "
     "UPDATE message_links SET topic_id=NEW.topic_id WHERE message_id=NEW.id; END",
 ]
+_ORIGINAL_KINDS = "'ARTIFACT','PR','PREVIEW','PAGE'"
+MESSAGE_LINK_SCHEMA_96 = [_link_table(_ORIGINAL_KINDS), *_INDEXES_AND_MOVE]
+MESSAGE_LINK_SCHEMA = [_link_table(_ORIGINAL_KINDS + ",'WEB'"), *_INDEXES_AND_MOVE]
 MESSAGE_LINK_DOWN = ["DROP TRIGGER move_message_links", "DROP TABLE message_links"]
 
 _LINK = re.compile(
@@ -80,11 +85,17 @@ def _kind(raw):
     if host != "github.com" and (host.endswith(".ts.net") or host in ("localhost", "127.0.0.1", "::1")
                                  or _PREVIEW.search(parsed.path)):
         return "PREVIEW", url
+    if raw.startswith(("http://", "https://")):
+        return "WEB", url
     return None
 
 
-def message_links(body):
+def message_links(body, *, include_web=True):
     """Canonical URL, explicit title if present, kind, and position in the message."""
+    # The backfill visits every message. Only explicit HTTP(S) addresses
+    # and query routes can match the shared-link pattern.
+    if "://" not in body and "?" not in body:
+        return []
     found = {}
     for match in _LINK.finditer(body):
         raw = (match[2] or match[3]).rstrip(".,;:!?…")
@@ -95,6 +106,8 @@ def message_links(body):
         if not link:
             continue
         kind, url = link
+        if not include_web and kind == "WEB":
+            continue  # Rebuild the original dense positions on rollback.
         title = re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", match[1] or "") or None
         if url not in found:
             found[url] = (url, title, kind, len(found))
@@ -103,9 +116,9 @@ def message_links(body):
     return list(found.values())
 
 
-def write_message_links(db, message_id, words, *, replace=False):
+def write_message_links(db, message_id, words, *, replace=False, include_web=True):
     """Index the latest words and report whether the stored links changed."""
-    rows = message_links(words)
+    rows = message_links(words, include_web=include_web)
     if replace:
         prior = [tuple(row) for row in db.execute(
             "SELECT url,title,kind,position FROM message_links WHERE message_id=? ORDER BY position", (message_id,))]
@@ -119,11 +132,15 @@ def write_message_links(db, message_id, words, *, replace=False):
     return bool(rows) or replace
 
 
-def backfill_message_links(db):
+def backfill_message_links(db, *, include_web=True):
     from .message_edit import words
 
     for message_id, body in db.execute("SELECT m.id," + words(plain=True) + " FROM messages m"):
-        write_message_links(db, message_id, body)
+        write_message_links(db, message_id, body, include_web=include_web)
+
+
+def backfill_message_links_96(db):
+    backfill_message_links(db, include_web=False)
 
 
 def cursor_key(value):

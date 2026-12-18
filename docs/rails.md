@@ -458,13 +458,17 @@ when those words came from a different message. Moves and joins resolve the root
 the reader. Whispers, withdrawn or removed messages, and messages agents
 cannot read during an edit follow the source's access rules.
 
-The derived schema 96 index stores the message sequence for ordered reads and updates on publication and on each saved edit.
-The step up backfills the latest revision of each message. The step down
-drops the index and leaves the messages and their revisions in place.
+The derived `message_links` index stores the message sequence for ordered
+reads and updates on publication and each saved edit. Schema 106 rebuilds
+the index from each message's latest words. Rolling back to 105 rebuilds the
+four earlier kinds in their original order. Neither step changes messages
+or revisions.
 Kinds are `ARTIFACT` for Claude artifacts, `PR` for GitHub pull requests,
-`PREVIEW` for local, tailnet and explicit preview or mockup routes, and
-`PAGE` for a Theseus topic query naming a Notebook page. A Theseus topic
-or message link never counts as a preview, regardless of its host.
+`PREVIEW` for local, tailnet and explicit preview or mockup routes,
+`PAGE` for a Theseus topic query naming a Notebook page, and `WEB` for other
+valid HTTP and HTTPS addresses. Theseus topic and message links stay out
+of the index on every host. Only the four earlier kinds supply a cover
+payload's `shared_link_url`.
 Core supplies a PAGE's current title and in-app target when the named page
 and topic are readable and agree about the page's scope. Its original URL stays
 available for identity and deduplication. For international host

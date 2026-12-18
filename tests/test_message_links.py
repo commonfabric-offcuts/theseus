@@ -5,19 +5,26 @@ import unittest
 from unittest.mock import patch
 
 from aim_next import store as store_module
-from aim_next.message_links import backfill_message_links, message_links
+from aim_next.message_links import backfill_message_links, backfill_message_links_96, message_links
 from aim_next.migrations import STEPS, migrate
 from reader_fixture import ReaderCase
 import test_topic_images
+from tests.migration_fixtures import everything, schema
 from tools.ci_known_reds import read_json
 
 
 ARTIFACT = "https://claude.ai/artifact/sketch"
 PREVIEW = "https://fixture.test/preview/one"
-BEFORE_LINKS = next(step[0] for step in STEPS if backfill_message_links in step[2])
+WEB = "https://example.test/garden?sort=new#spring"
+BEFORE_LINKS = next(step[0] for step in STEPS if backfill_message_links_96 in step[2])
+BEFORE_WEB = next(step[0] for step in STEPS if backfill_message_links in step[2])
 
 
 class ParserCase(unittest.TestCase):
+    def test_web_links_keep_the_url_limits_after_encoding(self):
+        self.assertEqual(message_links("https://example.test/" + "a" * 4096), [])
+        self.assertEqual(message_links("https://example.test/" + "é" * 700), [])
+
     def test_core_matches_browser_fixture(self):
         for case in read_json(Path(__file__).parent / "./fixtures/shared_message_links.json"):
             with self.subTest(name=case["name"]):
@@ -55,6 +62,54 @@ class MessageLinkCase(ReaderCase):
             rows = self.links()["items"]
             self.assertEqual([(r["message_id"], r["url"]) for r in rows], [(old, ARTIFACT), (changed, PREVIEW)])
         self.assertEqual(self.source({"kind": "message", "id": changed})["revision"], 2)
+
+    def test_ordinary_links_follow_visible_messages_and_refresh_on_edit(self):
+        self.participation("other-reader", True)
+        first = self.post(f"[Garden]({WEB})")
+        self.post("[Private](http://private.example/)", whisper=True, addressees=["agent-a"])
+        row, = self.links("other-reader")["items"]
+        self.assertEqual((row["kind"], row["url"], row["title"], row["message_id"]),
+                         ("WEB", WEB, "Garden", first))
+        self.assertEqual([r["url"] for r in self.links()["items"]], ["http://private.example/", WEB])
+        self.edit(first, "Now see http://example.test/new.")
+        self.assertEqual([r["url"] for r in self.links("other-reader")["items"]], ["http://example.test/new"])
+
+    def test_web_link_upgrade_and_downgrade_rebuild_only_the_derived_index(self):
+        message = self.post("https://obsolete.example/")
+        self.edit(message, f"[Garden]({WEB}) {PREVIEW} http://example.test/ {ARTIFACT}")
+        statement = "SELECT kind,url,position FROM message_links WHERE message_id=? ORDER BY position"
+        current = schema(self.path)
+        records = everything(self.path)
+        self.assertEqual(self.sql(statement, (message,)), [
+            ("WEB", WEB, 0), ("PREVIEW", PREVIEW, 1),
+            ("WEB", "http://example.test/", 2), ("ARTIFACT", ARTIFACT, 3)])
+        for start in (BEFORE_WEB, BEFORE_LINKS):
+            migrate(self.path, "test-instance", self.binding, start)
+            if start == BEFORE_LINKS:
+                migrate(self.path, "test-instance", self.binding, BEFORE_WEB)
+            self.assertNotIn("'WEB'", self.sql("SELECT sql FROM sqlite_master WHERE name='message_links'")[0][0])
+            self.assertEqual(self.sql(statement, (message,)), [("PREVIEW", PREVIEW, 0), ("ARTIFACT", ARTIFACT, 1)])
+            legacy = everything(self.path)
+            self.assertEqual(legacy, dict(records, message_links=legacy["message_links"]))
+            migrate(self.path, "test-instance", self.binding)
+            self.assertEqual(schema(self.path), current)
+            self.assertEqual(everything(self.path), records)
+            self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
+            self.assertEqual(self.links()["items"][0]["title"], "Garden")
+
+    def test_only_specialized_payload_links_get_a_shared_link_url(self):
+        page = "?topic=t-" + "a" * 32 + "&page=n-" + "b" * 32
+        for url in (WEB, ARTIFACT, PREVIEW, page, "https://github.com/a/b/pull/3/files"):
+            root = self.post(url)
+            self.committed(self.command("stack.cover", {"nature": "Build", "payload": {
+                "text": "Details", "kind": "answer", "message_id": root, "link": url,
+            }}, target={"message_id": root}, expected={"cover_revision": 0}, actor="agent-a"))
+            payload = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["payload"]
+            self.assertEqual(payload["link"], url)
+            if url == WEB:
+                self.assertNotIn("shared_link_url", payload)
+            else:
+                self.assertEqual(payload["shared_link_url"], url.removesuffix("/files"))
 
     def test_visibility_and_held_edits_do_not_supply_topic_names_or_titles(self):
         self.participation("agent-b", True)

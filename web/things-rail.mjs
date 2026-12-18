@@ -224,6 +224,7 @@ export function sharedMessageLinks(body) {
     } else if (absolute && parsed.hostname === 'claude.ai' && /^\/(?:code\/)?artifact\/[^/]/.test(parsed.pathname)) {
       kind = 'ARTIFACT';
     } else if (absolute && isPreview(url)) kind = 'PREVIEW';
+    else if (/^https?:\/\//.test(raw)) kind = 'WEB';
     if (!kind) continue;
     const title = text?.replace(/^[\s\u0085\u001c-\u001f]+|[\s\u0085\u001c-\u001f]+$/g, '') || null;
     if (!entries.has(url)) entries.set(url, { url, title, kind, position: entries.size });

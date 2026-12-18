@@ -27,7 +27,7 @@ try {
   await fileBehindText(deep, 4100);
   const receipt = await control({ method: 'agent_message', topic_id: mixed, operation_id: 'garden-links',
     sender: 'person', source: 'topic', body: '[Planting changes](' + pr + ') [Layout preview](' + preview +
-      ') [Garden notes](https://example.invalid/preview/notes)' });
+      ') [Garden notes](' + notes + ')' });
   assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
 
   for (const engine of [chromium, webkit]) {
@@ -43,16 +43,7 @@ try {
       await page.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin !== origin) return route.abort();
-        if (url.pathname !== '/api/view') return route.continue();
-        const query = route.request().postDataJSON();
-        if (query.name !== 'topic_links' || query.args.topic_id !== mixed) return route.continue();
-        // The current Core can index previews and PRs. Only the future WEB row is simulated.
-        const response = await route.fetch();
-        const json = await response.json();
-        for (const row of json.items) {
-          if (row.url === 'https://example.invalid/preview/notes') Object.assign(row, { url: notes, kind: 'WEB' });
-        }
-        return route.fulfill({ response, json });
+        return route.continue();
       });
       const open = async topic => {
         await page.goto(origin + '/?topic=' + topic);
