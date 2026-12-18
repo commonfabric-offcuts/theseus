@@ -760,3 +760,86 @@ test('918 the root starts with the reader’s old list folds and keeps subsequen
   rail.outline = false;
   assert.equal(rail.kept().done, true);
 });
+
+test('1336 one creation slot survives early and delayed lists, a rename, then a confirmed move', t => {
+  const { rail, host, item } = fixture(t);
+  const ids = () => host.children.map(el => el.dataset.topicId);
+  const entry = { confirmed: false, title: 'New' };
+  rail.creating.set('b', entry);
+  rail.pages.loaded.set('a', item('a'));
+  rail.pages.loaded.set('b', { ...item('b'), title: 'New' });
+  rail.paint(true);
+  assert.deepEqual(ids(), ['z', 'a'], 'a commit arriving before publish cannot duplicate the field');
+  entry.confirmed = true;
+  rail.paint(true);
+  assert.deepEqual(ids(), ['b', 'z', 'a']);
+  const link = host.children[0];
+  assert.equal(entry.needsPlacement, true);
+  rail.updateCurrent({ ...item('b'), title: 'Edited' });
+  rail.pointed = true;
+  rail.updateCurrent(item('a'));
+  assert.equal(link.textContent, 'Edited', 'a held list cannot paint a pre-rename title');
+  assert.equal(rail.title('b'), 'Edited');
+  rail.pointed = false;
+  rail.updateCurrent(null);
+  rail.pages.current = null;
+  rail.paint(true);
+  assert.equal(host.children[0], link);
+  assert.equal(link.textContent, 'Edited');
+  rail.pages.loaded.delete('b');
+  rail.paint(true);
+  assert.equal(host.children[0], link);
+  assert.equal(link.textContent, 'Edited');
+  assert.equal(rail.pages.loaded.has('b'), false);
+  rail.pointed = true;
+  rail.updateCurrent({ ...item('b'), title: 'Edited' });
+  assert.equal(link.attributes['aria-current'], 'page');
+  rail.updateCurrent(item('a'));
+  assert.equal(link.attributes['aria-current'], undefined);
+  assert.equal(rail.title('b'), 'Edited');
+  rail.pointed = false;
+  rail.removePlacements(['b']);
+  assert.deepEqual(ids(), ['a']);
+  assert.equal(rail.creating.size, 0);
+});
+
+test('1336 a local close retires a new link before an outstanding list refresh', t => {
+  const { rail, host } = fixture(t);
+  const owner = { instanceId: 'i1', actor: 'tony', authority: {} };
+  rail.closeProjection.configure(owner);
+  rail.creating.set('new', { confirmed: true, title: 'Fresh' });
+  rail.paint(true);
+  assert.equal(host.children[0].dataset.topicId, 'new');
+  rail.closeProjection.set({ ...owner, workspaceId: 'w1', topic: { id: 'new' }, phase: 'sending', id: 'closing' });
+  assert.equal(rail.creating.size, 0);
+  assert.deepEqual(host.children.map(el => el.dataset.topicId), ['z']);
+});
+
+test('1336 Retry after a failed post-publish read retires a moved topic instead of pinning it', async t => {
+  const { OutlineRail } = await import('../web/outline-rail.mjs');
+  const { host, more, retry, message, area, page } = fixture(t);
+  const outcome = { id: 'w1', fold: { soon() {} }, folders: { project: () => false, atLevel: () => [] } };
+  let failed = true;
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    outcomes: new Map([[outcome.id, outcome]]), bootstrap: { actor: 'tony' }, handles: {}, run: 1,
+    paintConversation() {}, scheduleSnapshot() {}, tree: { soon() {} },
+    read: async () => {
+      if (failed) throw Error('Temporarily unavailable');
+      return { ...page([]), folders: [], conversation_topic: null };
+    },
+  });
+  const pages = new TopicPages('i1', outcome.id, null, 'active', true);
+  const rail = outcome.rail = outline.makeRail(outcome, { pages, host, more, retry, message }, area);
+  rail.creating.set('new', { confirmed: true, title: 'Fresh' });
+  rail.paint(true);
+  outline.refreshAfterCreation(outcome.id, 'new');
+  await new Promise(setImmediate);
+  assert.equal(retry.hidden, false);
+  assert.equal(rail.creating.size, 1);
+  failed = false;
+  await retry.onclick();
+  await new Promise(setImmediate);
+  assert.equal(rail.creating.size, 0);
+  assert.equal(host.children.length, 0);
+  assert.equal(outline.createdLists.size, 0);
+});
