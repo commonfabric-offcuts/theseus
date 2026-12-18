@@ -619,7 +619,15 @@ export class TopicRail {
   get empty() {
     return this.pages.started && this.lists.every(list => list.pages.items.length === 0) && !(this.groups?.done || this.groups?.archived);
   }
-  title(id) { for (const list of this.lists) { const item = list.pages.items.find(item => item.id === id); if (item) return item.title; } return id; }
+  title(id) {
+    const arrival = this.creating.get(id);
+    if (arrival?.confirmed) return topicListTitle(arrival.title, this.pages.titleLimit);
+    for (const list of this.lists) {
+      const item = list.pages.items.find(item => item.id === id);
+      if (item) return item.title;
+    }
+    return id;
+  }
   // The message of the question a topic waits on the reader for, as the lists last read it, or null.
   question(id, advance = false) {
     for (const list of this.lists) {
@@ -657,6 +665,10 @@ export class TopicRail {
   }
 
   row(item) {
+    // Pointer hold freezes placement only. A stale read must not repaint
+    // the old name while the pointer remains in the list.
+    const arrival = this.creating.get(item.id);
+    if (arrival?.renamed) item = { ...item, title: this.title(item.id) };
     let link = this.links.get(item.id);
     if (!link) {
       link = document.createElement('a'); link.className = 'nav-item'; link.dataset.topicId = item.id;
@@ -793,6 +805,9 @@ export class TopicRail {
     const folderRows = this.denied ? [] : this.foldersAtLevel?.(this.pages, asked) ?? [];
     const hold = this.pointed && !asked, focused = document.activeElement;
     this.owed = hold;
+    if (hold) for (const [id, entry] of this.creating) {
+      if (entry.confirmed && !owner.has(id) && this.links.has(id)) this.row({ id, title: this.title(id) });
+    }
     if (!hold) {
       // The focused row stays in the list that holds it, where it is, until focus moves on.
       const kept = this.lists.find(list => !list.moved?.has(focused?.dataset?.topicId) &&
@@ -819,9 +834,7 @@ export class TopicRail {
             // confirms an id, so never add a fabricated row to pages.loaded.
             const at = nodes.findIndex(node => node.dataset.topicId === id);
             entry.needsPlacement = at > 0;
-            const title = topicListTitle(entry.title, this.pages.titleLimit);
-            const link = at < 0 ? this.row({ id, title }) : nodes.splice(at, 1)[0];
-            if (entry.renamed && at >= 0) this.row({ ...this.rowItems.get(link), title });
+            const link = at < 0 ? this.row({ id, title: this.title(id) }) : nodes.splice(at, 1)[0];
             nodes.unshift(link);
             owner.set(id, list);
           }

@@ -105,12 +105,17 @@ try {
       const title = (filed ? 'Inside ' : 'New ') + density;
       const box = editor(level), trial = { density, filed, title };
       report.cases.push(trial);
-      if (filed) await name.hover();
+      if (filed) {
+        if (density === 'regular' && await name.getAttribute('aria-expanded') === 'true') await name.click();
+        await name.hover();
+      }
       await pencil.click();
+      if (filed) assert.equal(await name.getAttribute('aria-expanded'), 'true');
       await box.fill(title);
       await page.locator('#rail').evaluate(rail => { rail.scrollTop = 42; });
       trial.inputInk = await ink(box);
-      const start = await box.evaluate((input, { title, folder }) => {
+      await page.screenshot({ path: out + '/' + level + '-' + density + '-input.png' });
+      await box.evaluate((input, { title, folder }) => {
         const rail = document.getElementById('rail');
         const parent = input.closest(folder ? '.ol-folder' : '.ol-outcome');
         const host = parent.querySelector(folder ? '.ol-folder-children' : '.ol-topic-list');
@@ -123,15 +128,23 @@ try {
         const x = Math.round(first.x + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft));
         const y = first.y, next = neighbor.getBoundingClientRect().y, scroll = rail.scrollTop;
         trace.initialScroll = scroll;
+        input.addEventListener('keydown', () => {
+          const status = input.parentElement.querySelector('.one-line-state');
+          const bounds = status.getBoundingClientRect();
+          trace.inline = status.textContent === 'Starting…' && bounds.width > 0 &&
+            bounds.top >= y && bounds.bottom <= first.bottom && Math.abs(bounds.right - first.right) < 1;
+        }, { once: true });
         const sample = () => {
           const now = performance.now() - trace.start;
-          const link = trace.id && document.querySelector(`#outline a[data-topic-id="${trace.id}"]`);
+          const links = trace.id ? [...document.querySelectorAll(`#outline a[data-topic-id="${trace.id}"]`)] : [];
+          const link = links.find(el => el.getClientRects().length);
           const field = input.isConnected && input.getClientRects().length ? input : null;
           const pending = parent.querySelector('.rail-topic-pending');
-          const shown = [field, pending, link].filter(el => el?.getClientRects().length);
+          const shown = [field, pending, ...links].filter(el => el?.getClientRects().length);
           if (shown.length > 1) trace.duplicates++;
           if (!shown.length) trace.missing++;
           const heading = document.getElementById('topic-title')?.textContent;
+          if (trace.id && new URL(location.href).searchParams.get('topic') === trace.id) trace.navigation ??= now;
           if (heading === title) {
             trace.heading ??= now;
             if (document.body.dataset.ready === 'true' && !location.hash) trace.ready ??= now;
@@ -154,15 +167,14 @@ try {
           window.tracing = requestAnimationFrame(sample);
         };
         sample();
-        return trace.stages;
       }, { title, folder: filed ? folder.id : null });
-      trial.start = start;
       await box.press('Enter');
       await page.waitForFunction(() => window.measuring.held && window.measuring.ready && window.measuring.highlight);
       const id = await page.evaluate(() => window.measuring.id);
       await row(id).waitFor();
       trial.linkInk = await ink(row(id));
       await page.getByRole('heading', { name: 'Pick who works here', exact: true }).waitFor();
+      await page.screenshot({ path: out + '/' + level + '-' + density + '-open.png' });
       if (!filed) {
         await page.locator('#topic-title').click();
         const rename = page.locator('#topic-rename');
@@ -196,18 +208,60 @@ try {
         await box.fill(''); await box.press('Escape');
         assert.deepEqual(await folderBox.locator('a[data-topic-id]').evaluateAll(rows => rows.slice(0, 3).map(r => r.dataset.topicId)),
           [id, ...siblings]);
+        const { order } = await control({ method: 'agent_view', actor, name: 'workspace_topics',
+          args: { workspace_id: 'w1', folder_id: folder.id, order_scope: 'level', limit: 20 } });
+        // The leading unranked arrival leaves the two saved ranks alone.
+        assert.deepEqual(order.entries.map(entry => entry.id), ['sibling-1', 'sibling-2']);
         siblings.unshift(id); siblings.pop();
       } else {
         assert.equal(new URL(page.url()).searchParams.get('topic'), address);
         assert.equal(await row(id).locator('.topic-rail-title').textContent(), title + ' edited');
+        if (density === 'compact') {
+          // At the root, the first creation has to pass an unranked folder.
+          const { order } = await control({ method: 'agent_view', actor, name: 'workspace_topics',
+            args: { workspace_id: 'w1', scope: 'root', order_scope: 'level', limit: 20 } });
+          assert.deepEqual(order.entries.slice(0, 2).map(entry => entry.id), [id, folder.id]);
+        }
       }
       assert.equal(await row(id).count(), 1);
       assert.ok(trial.initialScroll > 0);
       assert.equal(trial.linkInk, trial.inputInk);
-      assert.ok(trial.ready < trial.released && trial.rail < trial.released);
+      assert.equal(trial.inline, true);
+      for (const time of ['navigation', 'ready', 'rail', 'heading', 'highlight']) {
+        assert.ok(trial[time] >= trial.publish && trial[time] < trial.released, JSON.stringify(trial));
+      }
       assert.equal(trial.reads.filter(v => v === 'topic_opening').length, 1);
       for (const metric of ['missing', 'duplicates', 'shift', 'bounce', 'resize', 'scroll']) assert.equal(trial[metric], 0, JSON.stringify(trial));
       await page.screenshot({ path: out + '/' + level + '-' + density + '.png' });
+    }
+    if (density !== 'compact') {
+      // Folding a folder is an outside click. If its save fails, the
+      // closed folder must not conceal or accidentally resend the draft.
+      const draft = editor(folder.id);
+      let attempts = 0;
+      await page.route('**/api/command', async route => {
+        if (route.request().postDataJSON().kind !== 'opening.save') return route.continue();
+        attempts++;
+        await route.abort();
+      });
+      await name.hover();
+      await page.locator('#ol-pencil-' + folder.id).click();
+      await draft.fill('Keep the refused title');
+      const fold = density === 'regular' ? name : disclosure;
+      await fold.click();
+      const refusal = folderBox.locator('.one-line-state:not(.quiet):not([hidden])');
+      await refusal.waitFor({ state: 'attached' });
+      assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+      if (fold === disclosure) await disclosure.click();
+      await refusal.waitFor();
+      await name.hover();
+      await page.locator('#ol-pencil-' + folder.id).click();
+      assert.equal(await draft.inputValue(), 'Keep the refused title');
+      assert.ok(await draft.evaluate(el => el === document.activeElement));
+      assert.equal(attempts, 1);
+      report.refusal = await refusal.textContent();
+      await draft.fill('');
+      await draft.press('Escape');
     }
     await page.close();
   }

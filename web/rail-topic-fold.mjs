@@ -222,6 +222,9 @@ export class RailTopicFold {
     const ideal = chooseVisibleTopics(all, TOPICS_AT_REST);
     const wantedIds = new Set(ideal.map(row => row.dataset.topicId));
     const presentIds = new Set(all.map(row => row.dataset.topicId));
+    // Between publish and admission the new link replaces the title
+    // field. Keep its slot even when all seven spots are spoken for.
+    if (presentIds.has(this.arriving)) wantedIds.add(this.arriving);
     const currentInHost = all.find(row => row.getAttribute('aria-current') === 'page') ?? null;
     const mustRevealCurrent = Boolean(currentInHost && this.visibleIds && !this.visibleIds.has(currentInHost.dataset.topicId));
     const hold = !this.expanded && !force && !mustRevealCurrent && this.visibleIds !== null && (this.pointed || this.focusInside());

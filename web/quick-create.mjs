@@ -267,7 +267,8 @@ export function lineFromButton({ button, after, before, line }) {
     if (restoreFocus) button.focus();
   };
   const settle = (fromPencil = false) => {
-    if (line.busy || line.pendingTopic) return;
+    // Opening a folded ancestor is not consent to retry a hidden draft.
+    if (line.busy || line.pendingTopic || line.root.closest?.('[hidden]')) return;
     if (hasTitle(line.input.value)) {
       void line.go(true);
       if (fromPencil) button.focus();

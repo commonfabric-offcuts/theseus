@@ -381,6 +381,7 @@ export class OutlineRail {
     if (this.here && this.phone) this.opened.set(this.here, true);
     else this.opened.read();
     this.folderOpened.read();
+    this.finishTopicArrival();
     for (const outcome of this.outcomes.values()) {
       if (outcome.folders.paint()) this.refreshFolders(outcome);
     }
@@ -929,7 +930,7 @@ export class OutlineRail {
     outcome.folders.createActions = row => this.folderCreationActions(outcome, row);
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
-      storage: this.storage, doc, listen: this.listen });
+      storage: this.storage, doc, listen: this.listen, afterMeasure: () => this.finishPendingTopicName(outcome) });
     disclosure.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault(); event.stopPropagation();
@@ -1620,7 +1621,8 @@ export class OutlineRail {
         if (marker?.retry && level.rail?.pages.readAt !== marker.readAt) this.refreshCreatedLists();
         if (!folderId) {
           this.paintConversation(outcome);
-          outcome.fold.soon();
+          if (outcome.pendingTopic) outcome.fold.measure();
+          else outcome.fold.soon();
           if (outcome.rail?.denied) {
             outcome.folders.dispose();
           }
@@ -1865,13 +1867,34 @@ export class OutlineRail {
       });
     }
   }
+  // An outside click holds the visible seven under the pointer. Keep the
+  // saved title in its slot until its real link can take over that slot.
+  finishPendingTopicName(outcome) {
+    const pending = outcome.pendingTopic;
+    if (!pending) return;
+    const link = outcome.rail.links.get(pending.id);
+    if (link?.dataset.railFold === 'folded' && (outcome.fold.pointed || outcome.fold.focusInside())) {
+      outcome.fold.owed = true;
+      return;
+    }
+    pending.done();
+  }
+  // open() can return before the shell has checked the departure guard
+  // for the last time. The saved slot lasts until arrival or refusal.
+  finishTopicArrival(id = this.arrivalFold?.arriving) {
+    const fold = this.arrivalFold;
+    if (!fold || fold.arriving !== id) return;
+    this.arrivalFold = null;
+    fold.arriving = null;
+    fold.invalidate?.();
+  }
   // Both pencils share the same creation and departure guards. The editor
   // sits immediately before its visible list, or below the folded heading.
   topicLine(outcome, folder = null) {
-    const owner = folder ?? outcome, button = owner.newTopic;
+    const owner = folder ?? outcome, button = owner.newTopic, heading = folder?.button ?? outcome.row;
     const folderId = folder?.folder.id ?? null;
     const label = () => `Title of the new topic in ${folder ? folder.folder.name : outcome.item.title}`;
-    let starter = null, choice = 0, edits = 0;
+    let starter = null, choice = 0, edits = 0, revealDraft = false;
     const line = new OneLine({ id: `ol-new-topic-${folderId ?? outcome.id}`, label: label(), placeholder: 'New topic title',
       className: 'rail-line rail-topic-line', listen: this.listen,
       submit: async (title, inBackground) => {
@@ -1887,6 +1910,7 @@ export class OutlineRail {
         const { api, bootstrap } = handles ?? this.sender;
         starter ??= new TopicStart({ api, bootstrap, workspace: outcome.id, folderId });
         const entry = { title: title.trim(), confirmed: false };
+        revealDraft = false;
         const submittedId = starter.topic;
         rail.creating.set(submittedId, entry);
         if (inBackground) {
@@ -1902,6 +1926,12 @@ export class OutlineRail {
             line.clearPendingTopic();
             button.setAttribute('aria-expanded', 'true');
           }
+          // The outside click may have folded this list. Keep the error
+          // and draft beside its heading without reversing that choice.
+          if (line.root.closest?.('[hidden]')) {
+            heading.after(line.root);
+            revealDraft = true;
+          }
           if (current() || inBackground) throw error;
           line.show(error.message, error.links ?? []);
           return false;
@@ -1909,32 +1939,57 @@ export class OutlineRail {
         rail.creating.delete(submittedId);
         starter = null;
         const open = !inBackground && current();
-        if (folder && current()) outcome.folders.setOpen(folder, true);
         if (sameLine()) {
           line.input.value = '';
           line.show('');
-          close(false);
+          if (inBackground && !folder) outcome.pendingTopic = { id, done: () => close(false) };
+          else close(false);
         }
         if (this.outcomes.get(outcome.id) !== outcome || folder && outcome.folders.rows.get(folderId) !== folder) return false;
         entry.confirmed = true;
         rail.creating.set(id, entry);
         rail.paint(true);
-        if (!folder) outcome.fold.measure(true);
+        if (open && !folder) {
+          this.finishTopicArrival();
+          this.arrivalFold = outcome.fold;
+          outcome.fold.arriving = id;
+        }
+        if (!folder && !inBackground) outcome.fold.measure(true);
         // Start navigation before any reconciliation. A new run invalidates
         // old reads and resumes outstanding levels in ready().
-        const opening = open && this.open({ kind: 'topic', id, act: 'topic-write' }, title);
-        this.refreshAfterCreation(outcome.id, id, folder);
-        await opening;
+        let accepted = false;
+        try {
+          const opening = open && this.open({ kind: 'topic', id, act: 'topic-write' }, title);
+          this.refreshAfterCreation(outcome.id, id, folder);
+          accepted = await opening;
+        } finally {
+          if (!accepted && open && !folder) this.finishTopicArrival(id);
+        }
         return false;
       } });
-    line.input.addEventListener('input', () => { edits++; line.show(''); });
-    const close = lineFromButton({ button, after: folder?.button ?? outcome.row, line,
-      before: () => this.host.dataset.only !== 'new' && !outcome.topics.hidden &&
+    line.input.addEventListener('input', () => { edits++; revealDraft = false; line.show(''); });
+    const closeLine = lineFromButton({ button, after: heading, line,
+      before: () => !outcome.topics.hidden &&
         (folder ? !folder.body.hidden && folder.children : outcome.parts.host) });
+    const close = restoreFocus => { owner.pendingTopic = null; closeLine(restoreFocus); };
     const toggle = button.onclick;
     button.onclick = () => {
+      if (line.root.isConnected && revealDraft) {
+        revealDraft = false;
+        line.focus();
+        return;
+      }
+      // The old page can still be finishing its departure guard. A new
+      // name must not share its busy flag or any late focus restoration.
+      if (!line.root.isConnected && line.busy) {
+        this.topicLine(outcome, folder);
+        return button.onclick();
+      }
       line.input.setAttribute('aria-label', label());
-      if (!line.root.isConnected) choice++;
+      if (!line.root.isConnected) {
+        choice++;
+        if (folder) outcome.folders.setOpen(folder, true);
+      }
       toggle();
     };
     owner.closeTopicLine = close;

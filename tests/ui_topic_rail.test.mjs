@@ -776,6 +776,11 @@ test('1336 one creation slot survives early and delayed lists, a rename, then a 
   const link = host.children[0];
   assert.equal(entry.needsPlacement, true);
   rail.updateCurrent({ ...item('b'), title: 'Edited' });
+  rail.pointed = true;
+  rail.updateCurrent(item('a'));
+  assert.equal(link.textContent, 'Edited', 'a held list cannot paint a pre-rename title');
+  assert.equal(rail.title('b'), 'Edited');
+  rail.pointed = false;
   rail.updateCurrent(null);
   rail.pages.current = null;
   rail.paint(true);
@@ -786,6 +791,13 @@ test('1336 one creation slot survives early and delayed lists, a rename, then a 
   assert.equal(host.children[0], link);
   assert.equal(link.textContent, 'Edited');
   assert.equal(rail.pages.loaded.has('b'), false);
+  rail.pointed = true;
+  rail.updateCurrent({ ...item('b'), title: 'Edited' });
+  assert.equal(link.attributes['aria-current'], 'page');
+  rail.updateCurrent(item('a'));
+  assert.equal(link.attributes['aria-current'], undefined);
+  assert.equal(rail.title('b'), 'Edited');
+  rail.pointed = false;
   rail.removePlacements(['b']);
   assert.deepEqual(ids(), ['a']);
   assert.equal(rail.creating.size, 0);

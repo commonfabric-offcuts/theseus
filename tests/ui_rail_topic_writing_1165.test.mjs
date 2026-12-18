@@ -206,6 +206,30 @@ test('1336 a different editor owns focus through publish or refusal, even withou
   }
 });
 
+test('1336 a final departure refusal retires the reserved slot without a new ready event', async t => {
+  const f = fixture(t);
+  f.shell.listeners.add(f.rail);
+  f.press('Enter'); await settle();
+  assert.equal(f.outcome.fold.arriving, 'made');
+  f.shell.decide({ still: () => false }, null);
+  assert.equal(f.outcome.fold.arriving, null);
+});
+
+test('1336 a second name can submit while the first departure guard is pending', async t => {
+  const gate = deferred();
+  const f = fixture(t, { beforeLeave: () => gate.promise });
+  f.press('Enter'); await settle();
+  assert.equal(f.commands.length, 2);
+  const second = f.openLine();
+  second.value = 'Second name';
+  f.press('Enter'); await settle();
+  assert.equal(f.commands.length, 4);
+  assert.equal(f.commands[2].args.title, 'Second name');
+  assert.notEqual(f.commands[0].args.topic_id, f.commands[2].args.topic_id);
+  gate.resolve(); await settle();
+  assert.equal(f.opened.length, 1);
+});
+
 test('1336 an opening identity collision releases the original slot and retries with a new id', async t => {
   const f = fixture(t, { answer: (request, n) => n === 1 ? refused(request, 'REVISION_CONFLICT') :
     receipt(request, request.kind === 'opening.save' ? { opening_revision: 1 } : { topic: { id: 'made' } }) });

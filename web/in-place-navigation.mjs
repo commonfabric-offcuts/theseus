@@ -862,6 +862,7 @@ export class Shell {
   // forward put back, and what was asked meanwhile is taken up.
   stay({ popped, ready }) {
     this.dropOpening();
+    if (!this.owed) this.outline?.finishTopicArrival?.();
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
