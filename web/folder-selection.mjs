@@ -542,8 +542,12 @@ export class FolderSelection {
       result.kind === envelope.kind && result.recorded === true && ['committed', 'rejected'].includes(result.status);
     if (!checking) {
       try {
-        const answer = await handles.api.command(envelope,
-          { whileBusy: () => this.outline.handles === handles && this.admits(handles) });
+        const answer = await handles.api.command(envelope, {
+          whileBusy: () => this.outline.handles === handles && this.admits(handles),
+          checkAgain: () => {
+            if (this.pending?.envelope === envelope) void this.submit(this.pending);
+          },
+        });
         if (exact(answer) || answer?.error && answer.error.code !== 'REQUEST_UNCONFIRMED') return answer;
       } catch (error) {
         const answer = attemptOf(error)?.details;
@@ -558,7 +562,10 @@ export class FolderSelection {
       if (checking && !automatic && answer?.instance_id === envelope.instance_id && answer.operation_id === envelope.operation_id &&
           answer.recorded === false && answer.status === 'unknown' && this.outline.handles === handles &&
           this.admits(handles)) return this.receipt(handles, envelope, false);
-    } catch {
+    } catch (error) {
+      // The outline's checkedView throws for a recorded rejection too.
+      // Retire the same operation as the page notice and release the bar.
+      if (exact(error?.details) && error.details.status === 'rejected') return error.details;
       // Keep the original operation available to check from the bar.
     }
     return null;
@@ -608,7 +615,9 @@ export class FolderSelection {
     this.busy = true;
     this.paint();
     this.say(checking ? 'Checking the folder change…' : 'Saving…');
+    if (checking) handles.api.commandChecks?.checking(action.envelope.operation_id, true);
     const answer = await this.receipt(handles, action.envelope, checking, automatic);
+    if (!answer) handles.api.commandChecks?.checking(action.envelope.operation_id, false);
     if (this.pending !== action) return;
     this.busy = false;
     this.pending = answer ? null : action;

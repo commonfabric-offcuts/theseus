@@ -511,6 +511,9 @@ export class OutlineMenus {
     if (this.outline.handles !== handles || handles.readable?.() === false) { this.notice('The page changed. Open the menu again.'); return; }
     try {
       if (await act() === false && this.outline.handles === handles) this.notice('The action was not performed because the destination did not open.');
-    } catch (error) { if (this.outline.handles === handles && !reportScriptFault(error)) this.notice(`The action could not be performed: ${error.message}`); }
+    } catch (error) {
+      if (this.outline.handles === handles && !error.checking && !reportScriptFault(error))
+        this.notice(`The action could not be performed: ${error.message}`);
+    }
   }
 }

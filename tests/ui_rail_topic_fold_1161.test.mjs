@@ -52,6 +52,40 @@ test('828 more than seven topics needing the reader show all of them and fold on
   assert.equal(f.button.textContent, '＋ 3 more topics');
 });
 
+test('1336 the pencil borrows a quiet slot until cancel, preserving the current and unread rows', t => {
+  const f = fixture(t);
+  f.rail.updateCurrent(f.rows[9]);
+  f.flush();
+  const before = shownIds(f), fold = f.outcome.fold;
+  assert.equal(before.length, 7);
+  fold.editing = { isConnected: true };
+  fold.measure(true);
+  assert.equal(shownIds(f).length, 6);
+  assert.equal(f.button.textContent, '＋ 4 more topics');
+  assert.deepEqual(shownIds(f).slice(-2), ['t7', 't9']);
+  fold.editing.isConnected = false;
+  fold.measure(true);
+  assert.deepEqual(shownIds(f), before);
+  assert.equal(f.button.textContent, '＋ 3 more topics');
+});
+
+test('1336 the confirmed link keeps the editor slot through admission when all seven topics need the reader', t => {
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-full', list_position: 100 - i,
+    unread: i > 0 ? 1 : 0, state: 'active', archived: false,
+  }));
+  const f = fixture(t, { workspaceId: 'fold-full', rows });
+  f.flush();
+  assert.equal(shownIds(f).includes('t0'), false);
+  f.outcome.fold.arriving = 't0';
+  f.outcome.fold.measure(true);
+  assert.deepEqual(shownIds(f), rows.map(row => row.id));
+  f.outcome.fold.arriving = null;
+  f.outcome.fold.invalidate();
+  f.flush();
+  assert.equal(shownIds(f).includes('t0'), false);
+});
+
 test('828 when every topic in a long list needs the reader nothing folds and no button shows even if previously expanded', t => {
   const rows = Array.from({ length: 9 }, (_, i) => ({
     id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-all-needed', list_position: 100 - i,
