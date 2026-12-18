@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -20,6 +21,7 @@ from tools.landing import config
 TARGET = 50_000_000_000
 WARNING = 47_000_000_000
 MINIMUM = 40_000_000_000
+SEAT_WARNING = 1_000_000_000
 
 
 class InsufficientSpace(ValueError):
@@ -28,12 +30,12 @@ class InsufficientSpace(ValueError):
         super().__init__('Backup disk guard: ' + json.dumps(reading, sort_keys=True))
 
 
-def allocated(path):
+def allocated(path, *, timeout=15):
     if path.is_symlink() or not path.exists():
         return 0
     try:
-        result = subprocess.run(['/usr/bin/du', '-skx', str(path)], capture_output=True, timeout=15, check=True)
-        return int(result.stdout.split(None, 1)[0]) * 1024
+        result = subprocess.run(['/usr/bin/du', '-skx', str(path)], capture_output=True, timeout=timeout, check=True)
+        return int(result.stdout.split(b'\t', 1)[0]) * 1024
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
 
@@ -99,8 +101,42 @@ def same_volume(first, second):
     return first.stat().st_dev == second.stat().st_dev
 
 
+def seat_work_report(areas, instance):
+    """Measure each seat independently so hardlinks count in every owner’s footprint."""
+    sizes = {}
+    missing = []
+    deadline = time.monotonic() + 15
+    for work in areas:
+        try:
+            if work.is_symlink():
+                continue
+            work = work.resolve(strict=True)
+            if not same_volume(work, instance):
+                continue
+            remaining = deadline - time.monotonic()
+            size = allocated(work, timeout=remaining) if remaining > 0 else None
+        except OSError:
+            size = None
+        if size is None:
+            missing.append(str(work))
+        else:
+            sizes[str(work)] = size
+    ordered = sorted(sizes.items(), key=lambda row: row[1], reverse=True)
+    return {'largest_seat_work_bytes': dict(ordered[:10]),
+            'seat_work_warnings': [
+                {'seat': Path(path).parent.name, 'path': path, 'bytes': size, 'limit_bytes': SEAT_WARNING,
+                 'warning': 'Internal seat work exceeds 1 GB. Move large work copies to the SSD.'}
+                for path, size in ordered if size > SEAT_WARNING],
+            'unmeasured_seat_work': sorted(missing)}
+
+
 def guard(instance, *, settings=None, database=None, backup_root=None, create=False, cleanup=True):
     instance = Path(instance).resolve(strict=True)
+    if backup_root is None:
+        if settings is None:
+            settings = landing_settings(instance)
+        if settings:
+            backup_root = config.backup_setting(settings)
     folder = config.backup_directory(instance, backup_root, create=create)
     destination_volume = folder if folder.is_dir() else folder.parent
     database = database or instance / 'data.sqlite3'
@@ -121,7 +157,7 @@ def guard(instance, *, settings=None, database=None, backup_root=None, create=Fa
         return result
     if cleanup:
         try:
-            if settings is None:
+            if settings is None and backup_root is not None:
                 settings = landing_settings(instance)
             if settings:
                 from tools.landing import cleanup_released_work

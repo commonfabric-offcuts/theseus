@@ -138,6 +138,59 @@ class ReleasedBackups(unittest.TestCase):
 
 
 class BackupAdmission(unittest.TestCase):
+    def test_settings_only_preflight_and_backup_refuse_missing_mount_before_disk_work(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            settings = {'instance': str(root), 'coordinator': str(root)}
+            target = Path('/Volumes/unmounted-1370/backups')
+            (root / 'deploy-trains.json').write_text(json.dumps(
+                {'instance': str(root), 'backup_root': str(target)}))
+            with patch.object(backup_space, 'landing_settings', return_value=settings), \
+                    patch.object(config.os.path, 'ismount', return_value=False) as mounted, \
+                    patch.object(backup_space, 'expected_bytes', return_value=0) as estimate, patch.object(Path, 'mkdir') as create:
+                for supplied in (settings, None):
+                    for writing in (False, True):
+                        with self.assertRaisesRegex(config.BackupMountUnavailable, 'SSD not attached'):
+                            backup_space.guard(root, settings=supplied, create=writing, cleanup=writing)
+                        mounted.assert_called_with(target.parent)
+                estimate.assert_not_called()
+                create.assert_not_called()
+
+    def test_seat_report_warns_only_above_one_gb_on_internal_work(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            small, large, external, link = [root / ('seat-' + name) / 'work'
+                                            for name in ('small', 'large', 'ssd', 'link')]
+            for work in [small, large, external]:
+                work.mkdir(parents=True)
+            link.parent.mkdir()
+            link.symlink_to(external)
+            output = [Mock(stdout=b'976562\tfile\n'), Mock(stdout=b'976563\tfile\n')]
+            with patch.object(backup_space, 'same_volume', side_effect=lambda path, _: path != external), \
+                    patch.object(backup_space.subprocess, 'run', side_effect=output) as du:
+                report = backup_space.seat_work_report([small, large, external, link], root)
+            self.assertEqual([call.args[0] for call in du.call_args_list],
+                             [['/usr/bin/du', '-skx', str(path)] for path in (small, large)])
+            self.assertEqual(list(report['largest_seat_work_bytes']), [str(large), str(small)])
+            warning, = report['seat_work_warnings']
+            self.assertEqual((warning['seat'], warning['bytes'], warning['limit_bytes']),
+                             ('seat-large', 1_000_000_512, 1_000_000_000))
+
+    def test_seat_report_counts_hardlinks_per_seat_and_accepts_an_aliased_parent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            alias = root / 'alias'
+            alias.symlink_to(root)
+            a, b = [root / name / 'work' for name in ('seat-a', 'seat-b')]
+            a.mkdir(parents=True)
+            b.mkdir(parents=True)
+            (a / 'pack').write_bytes(os.urandom(65536))
+            os.link(a / 'pack', b / 'pack')
+            with patch.object(backup_space, 'SEAT_WARNING', 32768):
+                report = backup_space.seat_work_report([alias / 'seat-a/work', alias / 'seat-b/work'], root)
+            self.assertEqual({r['seat'] for r in report['seat_work_warnings']}, {'seat-a', 'seat-b'})
+            self.assertEqual(report['unmeasured_seat_work'], [])
+
     def test_prune_and_resample_between_target_and_floor(self):
         with tempfile.TemporaryDirectory() as folder:
             instance = Path(folder).resolve()
