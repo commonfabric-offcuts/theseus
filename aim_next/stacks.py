@@ -365,7 +365,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
     if heroes:
         sources = sorted({mid for _, mid, _ in heroes if not withheld(mid)})
         roots.prefetch(sources)
-        for mid, image in cover_values.cover_pictures(db, actor, sources, hero=True):
+        for mid, image in cover_values.cover_pictures(db, actor, sources):
             root = roots.root(mid)
             if (root, mid, image["id"]) in heroes:
                 found[root]["cover"]["hero"] = {"message_id": mid, "image": image}

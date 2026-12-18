@@ -465,7 +465,7 @@ def shown_item_shipment(cover, authored_waits, root, shipment):
     return _settled_payload(cover, authored_waits, root, delivery)
 
 
-def cover_pictures(db, actor, ids, *, hero=False):
+def cover_pictures(db, actor, ids):
     """Only verified, available pictures, in attachment order. A held edit cannot supply a new hero."""
     from .file_tags import FILE_AVAILABLE, FILE_CARRIER_UNHELD
     from .media import INLINE_TYPES
@@ -478,7 +478,7 @@ def cover_pictures(db, actor, ids, *, hero=False):
         "CROSS JOIN json_each(m.attachments) a JOIN media_intents i ON i.id=json_extract(a.value,'$.id') "
         "WHERE i.inline=1 AND i.content_type IN (SELECT value FROM json_each(:types)) AND "
         + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " AND " + FILE_AVAILABLE +
-        (" AND " + FILE_CARRIER_UNHELD if hero else "") +
+        " AND " + FILE_CARRIER_UNHELD +
         " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id) "
         "ORDER BY m.id,a.key",
         dict(ids=json.dumps(ids), actor=actor, types=json.dumps(sorted(INLINE_TYPES))),
@@ -488,16 +488,19 @@ def cover_pictures(db, actor, ids, *, hero=False):
 
 def payload_images(db, actor, covers):
     """Project visible payload source credits and verified image descriptors for the page."""
+    from .file_tags import FILE_CARRIER_UNHELD
     payloads = [cover["payload"] for cover in covers if cover and cover.get("payload")]
     ids = sorted({payload["message_id"] for payload in payloads
                   if payload.get("message_id") and not withheld(payload["message_id"])})
     if not ids:
         return
     sources = {row["id"]: row for row in db.execute(
-        "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count "
+        "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count,"
+        "EXISTS (SELECT 1 FROM json_each(m.attachments) f JOIN attachment_removals r "
+        "ON r.media_id=json_extract(f.value,'$.id')) AS removed_files "
         "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
-        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
+        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " AND " + FILE_CARRIER_UNHELD +
         " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)",
         dict(ids=json.dumps(ids), actor=actor),
     )}
@@ -510,6 +513,10 @@ def payload_images(db, actor, covers):
             row = sources[source]
             payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"], source_seq=row["seq"],
                            has_other_attachments=row["attachment_count"] > (source in images))
+            if row["removed_files"]:
+                payload["has_removed_files"] = True
+        else:
+            payload["has_other_attachments"] = False
         if payload.get("link"):
             from .message_links import _kind
             shared_link = _kind(payload["link"])

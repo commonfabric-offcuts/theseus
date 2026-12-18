@@ -1968,7 +1968,7 @@ function drawCoverImage(attachment, messageId, topicId, className = 'cover-paylo
   return host;
 }
 
-function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero) {
+function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero, hasRemovedFiles) {
   const additional = file => file.id !== imageId &&
     (file.removal || !isPictureAttachment(file) || !sameCoverPicture(hero, file));
   const known = views && feedMessages().get(messageId);
@@ -1989,7 +1989,9 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero) {
       current: showing, notice: failure => showLine(line, failure || '') });
     host.append(line);
   };
-  if (known?.topic_id === topicId) {
+  // File removal refreshes the cover before the loaded message's attachment
+  // list. Ask for its current descriptors before showing any cached pictures.
+  if (!hasRemovedFiles && known?.topic_id === topicId) {
     if (!known.withheld && !known.removal && known.attachments?.some(additional)) {
       words.append(host);
       paint(known.attachments);
@@ -10476,7 +10478,16 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         const id = key.slice('withdrawal:'.length);
         const source = registry.current?.source;
         if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id) {
-          if (learnWithdrawnReplyContext(id, feedMessages())) stackMessages();
+          // An off-page reply can still supply a picture to a loaded cover.
+          const messages = feedMessages();
+          const fromSource = cover => cover?.hero?.message_id === id || cover?.payload?.message_id === id;
+          const pictured = [...messages.values()].some(item =>
+            fromSource(item.acts?.cover) || fromSource(item.stack_position?.cover));
+          if (pictured) {
+            questionStates?.learn(id, { state: 'withdrawn', waiting_on: [], may_resolve: false });
+            freshness.invalidate('acts', 0, true);
+          }
+          if (learnWithdrawnReplyContext(id, messages) || pictured) stackMessages();
           return true;
         }
         let answer;

@@ -1127,7 +1127,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (shipment || done) row.prepend(acceptance);
     } else row.append(acceptance);
     if (payload.message_id && ctx.topicId && payload.has_other_attachments !== false) {
-      coverActions?.payloadFiles?.(row, payload.message_id, ctx.topicId, payload.image?.id, heroImage);
+      coverActions?.payloadFiles?.(row, payload.message_id, ctx.topicId, payload.image?.id, heroImage, payload.has_removed_files);
     }
   };
   const drawLinks = () => {

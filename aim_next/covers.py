@@ -737,9 +737,17 @@ class Covers:
         if hero:
             # Command responses do not go through the view exposure boundary.
             # A descriptor in the receipt discloses the picture just as a read does.
+            from .message_edit import growing
             from .removal import first_exposures
-            for mid in first_exposures(db, actor, [hero["message_id"]]):
+            mid = hero["message_id"]
+            if first_exposures(db, actor, [mid]):
                 db.execute("INSERT INTO message_first_exposures VALUES (?,?,?)", (mid, actor, _now_ms()))
+            if self._actor_kind(db, actor) == "agent":
+                number = db.execute("SELECT " + revision() + " FROM messages m WHERE m.id=?", (mid,)).fetchone()[0]
+                if growing(db, actor, [(mid, number)]):
+                    db.execute("INSERT INTO message_exposures(actor_id,message_id,revision) VALUES (?,?,?) "
+                               "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)",
+                               (actor, mid, number))
         return acts
 
     def _command_stack_birth(self, db, actor, envelope):
@@ -828,7 +836,7 @@ class Covers:
                 value.pop("hero", None)
             else:
                 self._cover_payload(db, actor, message, source_id, what="hero picture")
-                picture = next(cover_pictures(db, actor, [source_id], hero=True), None)
+                picture = next(cover_pictures(db, actor, [source_id]), None)
                 if not picture:
                     raise Refusal("INVALID_ARGUMENT", "Choose a dossier message with an available picture")
                 value["hero"] = {"message_id": source_id, "media_id": picture[1]["id"]}

@@ -92,6 +92,14 @@ try {
       await hero.waitFor({ state: 'detached' });
       assert.equal(await cover.locator('.cover-payload-image').count(), 0);
       assert.equal(await cover.locator('.cover-payload-text').textContent(), 'Review the drawing');
+      const { message_id: followUp } = await post('replacement', { reply_to: root, sender: 'person', addressees: [agent],
+        body: 'The second drawing.', attachments: [{ name: 'Roof.png', png: [1200, 600] }] });
+      await act('replacement-cover', { hero_from: followUp, payload: {
+        message_id: followUp, text: 'Review the drawing', kind: 'preview' } });
+      await hero.waitFor();
+      await control({ method: 'remove_media', file: 'garden-replacement-media-0', operation: 'garden-remove' });
+      await hero.waitFor({ state: 'detached' });
+      assert.equal(await cover.locator('.cover-payload img').count(), 0, 'a removed file cannot return as a tile');
     }
     assert.deepEqual(faults, []);
     report.push({ engine, look, width, geometry, opens: 2, clearedAndRestored: true });

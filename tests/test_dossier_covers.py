@@ -405,10 +405,14 @@ class HeroCase(CoverCase):
         self.assertEqual(self.shown(root)["hero"]["image"]["id"], "roof")
         self.assertIsNone(self.committed(self.cover(root, {"hero_from": None}, 1))["cover"])
         picture = self.post(reply_to=root, attachments=[{"id": "roof"}])
-        self.committed(self.cover(root, {"hero_from": picture}, 2))
+        self.committed(self.cover(root, {"hero_from": picture, "payload": self.payload(picture)}, 2))
         self.committed(self.command("message.edit_open", {"holder": "desk"}, target={"message_id": picture}))
         self.assertNotIn("hero", self.shown(root, "agent-b"))
         self.rejected(self.cover(root, {"hero_from": picture}, 3), "INVALID_ARGUMENT")
+        receipt = self.committed(self.cover(root, {"stands": "Update"}, 3))
+        self.assertNotIn("hero", receipt["cover"])
+        self.assertNotIn("image", receipt["cover"]["payload"])
+        self.assertFalse(receipt["cover"]["payload"]["has_other_attachments"])
 
     def test_hero_from_cli_pins_the_first_picture_and_clear_preserves_payload(self):
         ready = test_topic_images.TopicImagesCase.ready
@@ -437,6 +441,7 @@ class HeroCase(CoverCase):
         self.assertNotIn("hero", self.shown(root))
         self.assertNotIn("hero-one", json.dumps(self.store.view("owner", "dossier_cover", {"message_id": root})))
         self.assertEqual(self.shown(root)["payload"]["image"]["id"], "hero-two")
+        self.assertTrue(self.shown(root)["payload"]["has_removed_files"])
         code, out, err = self.run_cli("cover", root, "--no-hero")
         self.assertEqual(code, 0, err)
         self.assertNotIn("hero:", out)
@@ -459,6 +464,8 @@ class HeroCase(CoverCase):
         self.assertEqual(self.rows(), [])
         self.committed(self.cover(root, {"hero_from": source, "stands": "Shared"}))
         # The receipt has already exposed the picture, before any subsequent view.
+        self.assertEqual(self.sql("SELECT revision FROM message_exposures WHERE actor_id='agent-a' AND message_id=?",
+                                  (source,)), [(1,)])
         self.rejected(self.command("message.unsend", target={"message_id": source}), "MESSAGE_SEEN")
         self.committed(self.command("message.retract", target={"message_id": source}))
         self.assertNotIn("hero", self.shown(root, "agent-b"))

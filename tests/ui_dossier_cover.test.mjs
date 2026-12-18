@@ -539,7 +539,7 @@ test('the cover hero owns a matching payload picture and keeps the payload actio
     assert.equal(of(shown, 'cover-payload-image').length, 0);
     assert.equal(of(shown, 'cover-payload-text')[0].textContent, cover.payload.text);
     assert.equal(of(shown, 'cover-payload-acceptance').length, 1);
-    assert.deepEqual(files.at(-1), ['m-answer', 't-1', 'photo', image]);
+    assert.deepEqual(files.at(-1), ['m-answer', 't-1', 'photo', image, undefined]);
     const count = heroPaints;
     coverSheet(doc, { ...cover, hero, stands: 'A text change' }, ctx, sheet);
     assert.equal(heroPaints, count);

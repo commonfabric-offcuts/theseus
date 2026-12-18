@@ -2027,7 +2027,8 @@ def main():
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_cite":
                         answer = wiki_document_fact("wiki-document-live", request["page"], "A new survey is recorded",
                                                     [{"kind": "file", "ref": ref} for ref in request["files"]])
-                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_remove":
+                    elif (("--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_remove")
+                          or (freshness and request["method"] == "remove_media")):
                         from aim_next import media_removal
                         fixture = store()
                         record = media_removal.plan(fixture, actor, {"media_ids": [request["file"]]})
