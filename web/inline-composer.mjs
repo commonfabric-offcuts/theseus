@@ -207,7 +207,14 @@ export class InlineComposer {
       this.resetSheetHeight();
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
-      const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
+      const popped = this.popped; this.popped = false; this.opening = Symbol(); this.noteTarget = '';
+      const dockedDossier = this.popDockedDossier; this.popDockedDossier = null;
+      this.mode = this.defaultKind();
+      // Keep a deliberately chosen docked Dossier visible while there is
+      // still writing or a refusal there. The sheet's default is independent.
+      if (!sending && this.mode === 'dossier-reply' && dockedDossier === this.editor && this.hasDockedDossier())
+        this.mode = 'message';
+      this.kind = this.mode === 'dossier-reply' ? 'message' : this.mode;
       const returnFocus = this.popReturnFocus; this.popReturnFocus = null;
       this.popSent = null;
       const discardedWikiMessage = !sending && this.discardEmptyWikiMessage();
@@ -563,6 +570,11 @@ export class InlineComposer {
   }
   // Only the single-dossier center supplies a Reply destination.
   defaultKind() { return this.outcome ? 'conversation' : this.dossierReply ? 'dossier-reply' : 'message'; }
+  hasDockedDossier() {
+    const editor = this.editor;
+    return Boolean(editor && (dossierOccupied(editor) || editor.conflict || editor.sendConflict ||
+      this.$('notice')?.hidden === false));
+  }
   // A late post can change the center while the next draft is being written.
   get writingDossier() {
     return (this.mode ?? this.kind) === 'message' && (this.sheet?.open ||
@@ -1074,10 +1086,11 @@ export class InlineComposer {
     this.popReturnFocus = returnFocus;
     if (this.firstOfferEditor && this.clearFirstOffer()) this.paintRecipients();
     this.popSent = sent;
+    this.popDockedDossier = this.dossierReply && (this.mode ?? this.kind) === 'message' && this.hasDockedDossier() ? this.editor : null;
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     if (returnFocus === headerNote || returnFocus?.id === 'new-message') returnFocus?.setAttribute('aria-expanded', 'true');
     this.noteTarget = '';
-    const activated = this.chooseKind?.(kind ?? this.defaultKind());
+    const activated = this.chooseKind?.(kind ?? (this.outcome ? 'conversation' : 'message'));
     this.syncWidthPlacement?.({ opening: true });
     // Start at one line and fit the writing at the sheet’s current width.
     this.bar.fit();
