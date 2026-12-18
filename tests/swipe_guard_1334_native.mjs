@@ -206,6 +206,10 @@ try {
         const restored = await act('stack.aside', () => drift(400));
         assert.equal(restored.message_id, kept);
         assert.equal(restored.through, null);
+        await page.waitForFunction(id => {
+          const row = document.querySelector('#messages .reply-stack[data-dossier="' + id + '"]');
+          return row?.getClientRects().length && getComputedStyle(row).opacity === '1';
+        }, kept);
         assert.equal(result.commands.length, 4);
         assert.deepEqual(result.errors, []);
         await shot('restored');
