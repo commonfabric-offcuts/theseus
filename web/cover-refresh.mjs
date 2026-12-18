@@ -51,12 +51,20 @@ export function refreshRequest(doc, target) {
     for (const node of doc.querySelectorAll('[data-cover-refresh]')) if (node.dataset.coverRefresh === key) painters.get(node)?.();
     runtime()?.paintWindowUpdate?.();
   };
+  const retire = request => {
+    if (local.request !== request) return;
+    local.request = null;
+    try {
+      const storage = doc.defaultView.localStorage;
+      // A different tab may already have kept the next request.
+      if (JSON.parse(storage.getItem(key))?.operation_id === request.operation_id) storage.removeItem(key);
+    } catch { /* Core has the fact. */ }
+  };
   const state = () => {
     if (local.confirmed && local.seen >= local.confirmed.revision) local.confirmed = null;
     const refresh = local.confirmed?.value ?? local.value;
     if (local.request && refresh?.operation_id === local.request.operation_id) {
-      local.request = null; local.error = '';
-      try { doc.defaultView.localStorage.removeItem(key); } catch { /* Core has the fact. */ }
+      retire(local.request); local.error = '';
     }
     // A late request response cannot revive activity after ordinary edited words arrived.
     const pending = refresh?.state === 'pending' && !(target.type === 'message' && local.targetRevision > refresh.observed_revision);
@@ -82,25 +90,43 @@ export function refreshRequest(doc, target) {
       if (authorityKey(request.expected.authority) !== authorityKey(current.bootstrap.authority)) {
         throw Error('This saved update belongs to an earlier instance binding. It is kept for reconciliation.');
       }
+      const accept = receipt => {
+        if (local.request !== request) return;
+        if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id || receipt.kind !== request.kind) {
+          throw Error('The update request could not be confirmed. Ask again to retry the same request.');
+        }
+        if (receipt.status === 'committed' && receipt.recorded === true) {
+          // Coalescing keeps another ask's activity ID. The outer receipt
+          // still confirms this exact request, even after the sender returned.
+          if (!local.confirmed || receipt.result.refresh_revision > local.confirmed.revision) {
+            local.confirmed = { value: receipt.result.refresh, revision: receipt.result.refresh_revision };
+          }
+          local.error = '';
+        } else if (receipt.recorded === true || receipt.error?.code === 'INVALID_ARGUMENT') {
+          local.error = receipt.error?.message ?? 'The update request was refused; the writing is kept.';
+        } else {
+          throw Error(`${receipt.error?.message ?? 'The request is not confirmed'}. Ask again to retry it.`);
+        }
+        retire(request);
+      };
       let receipt;
-      try { receipt = await current.api.command(structuredClone(request)); }
+      try {
+        receipt = await current.api.command(structuredClone(request), {
+          describe: () => target.type === 'cover' ? 'requesting a cover update' : 'requesting a message update',
+          onChecked: answer => {
+            if (local.request !== request) return;
+            accept(answer);
+            repaint();
+            current.changed();
+          },
+        });
+      }
       catch (error) {
+        if (local.request !== request) return;
         const why = notTaken({ error });
         throw Error(`${why.why ?? NOT_TAKEN[why.kind] ?? 'The connection was interrupted'}. The request is not confirmed; ask again to retry it.`, { cause: error });
       }
-      if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id || receipt.kind !== request.kind) {
-        throw Error('The update request could not be confirmed. Ask again to retry the same request.');
-      }
-      if (receipt.status === 'committed' && receipt.recorded === true) {
-        if (!local.confirmed || receipt.result.refresh_revision > local.confirmed.revision) {
-          local.confirmed = { value: receipt.result.refresh, revision: receipt.result.refresh_revision };
-        }
-      } else if (receipt.recorded === true || receipt.error?.code === 'INVALID_ARGUMENT') {
-        local.error = receipt.error?.message ?? 'The update request was refused; the writing is kept.';
-      } else {
-        throw Error(`${receipt.error?.message ?? 'The request is not confirmed'}. Ask again to retry it.`);
-      }
-      doc.defaultView.localStorage.removeItem(key); local.request = null;
+      accept(receipt);
     } catch (error) { local.error = error.message; }
     finally { local.busy = false; repaint(); current.changed(); }
   };

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { holdAfterPaint } from '../web/after-paint.mjs';
 import { captureInteraction, holdInteraction, trackInteractionLayout } from '../web/interaction-anchor.mjs';
 
 function scrollPort({ contentHeight, top, offset }) {
@@ -152,4 +153,30 @@ test('a selection ending between elements holds its last visible fragment', () =
   assert.equal(captureInteraction({ node: card, selection }).top, 140);
   [selection.anchorOffset, selection.focusOffset] = [2, 0];
   assert.equal(captureInteraction({ node: card, selection }).top, 115);
+});
+
+test('scroll and the resting pointer timer measure the next dossier only after its swipe lands', async () => {
+  const { port, card } = resizePort();
+  const win = port.ownerDocument.defaultView, frames = [], tasks = [];
+  let reads = 0, scrollReads = 0;
+  // The fake port clamps scrollTop against its client height.
+  Object.defineProperty(port, 'clientHeight', { get() { ++scrollReads; return 200; } });
+  win.requestAnimationFrame = fn => frames.push(fn);
+  win.setTimeout = (fn, ms) => tasks.push({ fn, ms });
+  const layout = trackInteractionLayout(port, { target: () => { ++reads; return { node: card }; } });
+  const landing = Promise.withResolvers();
+  port.ownerDocument.dispatchEvent(new Event('wheel'));
+  holdAfterPaint(win, landing.promise);
+  port.dispatchEvent(new Event('scroll'));
+  const timer = tasks.shift();
+  assert.equal(timer.ms, 500);
+  timer.fn();
+  while (frames.length) frames.shift()();
+  while (tasks.length) tasks.shift().fn();
+  assert.equal(reads, 0);
+  assert.equal(scrollReads, 0);
+  landing.resolve();
+  await landing.promise;
+  assert.equal(reads, 1);
+  layout.stop();
 });
