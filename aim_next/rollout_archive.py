@@ -32,10 +32,11 @@ def configured(instance):
         selected = [path for path in (settings.get('instance'), os.environ.get('THESEUS_INSTANCE'))
                     if path is not None]
         root = Path(settings['archive_root'])
-        if (selected and all(Path(path) == instance for path in selected)
+        instance = instance.resolve(strict=True)
+        if (selected and all(Path(path).is_absolute() and Path(path).resolve(strict=True) == instance for path in selected)
                 and Path('/Volumes') in root.parents and '..' not in root.parts):
             return Archive(root)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
         pass
     return None
 
@@ -69,13 +70,16 @@ def _rollouts(folder, depth=0):
                 yield from _rollouts(entry.path, depth + 1)
 
 
-def _digest(stream, output=None):
+def _digest(stream, output=None, *, stopping):
     checksum = hashlib.sha256()
-    for block in iter(lambda: stream.read(1024 * 1024), b''):
+    while not stopping.is_set():
+        block = stream.read(1024 * 1024)
+        if not block:
+            return checksum.hexdigest()
         checksum.update(block)
         if output is not None:
             output.write(block)
-    return checksum.hexdigest()
+    raise InterruptedError()
 
 
 def _open(path):
@@ -93,7 +97,7 @@ class VerifiedCopy:
     reclaimed: int
 
 
-def _copy(root, candidate, path):
+def _copy(root, candidate, path, stopping):
     info = path.lstat()
     original = _stamp(info)
     if (time.time_ns() - info.st_mtime_ns < ROLLOUT_AGE_MS * 1000000
@@ -106,7 +110,7 @@ def _copy(root, candidate, path):
         if header['type'] != 'session_meta' or header['payload']['id'] != candidate['thread']:
             return None
         source.seek(0)
-        if not mounted(root):
+        if stopping.is_set() or not mounted(root):
             return None
         folder = root
         for name in ('codex-rollouts', hashlib.sha256(os.fsencode(candidate['home'])).hexdigest()):
@@ -118,13 +122,13 @@ def _copy(root, candidate, path):
                 return None
         target = folder / path.name
         if target.exists():
-            checksum = _digest(source)
+            checksum = _digest(source, stopping=stopping)
         else:
             with tempfile.NamedTemporaryFile(dir=folder) as temporary:
-                checksum = _digest(source, temporary)
+                checksum = _digest(source, temporary, stopping=stopping)
                 temporary.flush()
                 os.fsync(temporary.fileno())
-                if not _unchanged(path, original) or not mounted(root):
+                if not _unchanged(path, original) or not mounted(root) or stopping.is_set():
                     return None
                 # Atomic publication without overwriting a concurrent copy.
                 os.link(temporary.name, target)
@@ -133,7 +137,7 @@ def _copy(root, candidate, path):
     saved = _stamp(target.lstat())
     with _open(target) as archive:
         if (saved[2] != info.st_size or saved != _stamp(os.fstat(archive.fileno()))
-                or _digest(archive) != checksum or not _unchanged(target, saved)):
+                or _digest(archive, stopping=stopping) != checksum or not _unchanged(target, saved)):
             return None
     directory_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -148,9 +152,17 @@ class Archive:
 
     def __init__(self, root):
         self.root = root
+        self.stopping = threading.Event()
         self.worker = self.result = None
         self.after = ''
         self.due = 0
+
+    def close(self):
+        # Let the temporary file context unwind, even just after os.link.
+        # A stuck drive must not hold runner shutdown indefinitely.
+        self.stopping.set()
+        if self.worker:
+            self.worker.join(timeout=2)
 
     def _prepare(self, candidates):
         try:
@@ -168,6 +180,8 @@ class Archive:
                     continue
                 found = {}
                 for thread, path in _rollouts(sessions):
+                    if self.stopping.is_set():
+                        return
                     if thread in allowed:
                         # Ambiguous duplicates stay in place.
                         found[home, thread] = path if (home, thread) not in found else None
@@ -175,11 +189,13 @@ class Archive:
             except (OSError, RuntimeError):
                 continue
         for candidate in candidates:
+            if self.stopping.is_set():
+                return
             path = matches.get((candidate['home'], candidate['thread']))
             if path is None:
                 continue
             try:
-                self.result = _copy(self.root, candidate, path)
+                self.result = _copy(self.root, candidate, path, self.stopping)
                 if self.result:
                     return
             except (OSError, RuntimeError, ValueError, TypeError, KeyError):
@@ -187,7 +203,7 @@ class Archive:
                 continue
 
     def tick(self, now, core, host):
-        if now < self.due or (self.worker and self.worker.is_alive()):
+        if self.stopping.is_set() or now < self.due or (self.worker and self.worker.is_alive()):
             return
         page = core('hosted_rollout_page', self.after)
         if page['status'] != 'ok':

@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-from . import builder_wake, delivery, queue_wake, route_pins
+from . import assessments, builder_wake, delivery, queue_wake, route_pins
 from .contract import Refusal, _identifier, _json, _revision
 
 
@@ -510,6 +510,10 @@ class HostedRecovery:
                     new = route_pins._destination(receipt['new'], resolve_root=False)
                     if (old['kind'] != route_pins.HOSTED_KIND or old['thread_id'] in protected
                             or new == old or new != dict(old, thread_id=new['thread_id'])):
+                        continue
+                    # An assessor can attach an unpinned thread after replacement.
+                    if db.execute('SELECT 1 FROM metadata WHERE key=?',
+                                  (assessments.THREAD + old['thread_id'],)).fetchone():
                         continue
                     # This replacement (or a subsequent one from the same
                     # origin) must still explain the actor's current pin.

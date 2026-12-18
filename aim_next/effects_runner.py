@@ -983,6 +983,8 @@ class EffectsLoop:
             # Host.close still calls Core after this loop exits. Those cleanup
             # receipts use the bounded retry and cannot keep a stopped host alive.
             self.running = False
+            if self.rollout_archive:
+                self.rollout_archive.close()
 
 
 def _fault_code(cause):

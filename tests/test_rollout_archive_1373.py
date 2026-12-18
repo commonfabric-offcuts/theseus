@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import threading
 import time
 import unittest
 from unittest import mock
@@ -91,11 +92,11 @@ class Rollouts(unittest.TestCase):
                          + b'\n' + b'{}\n' * 400000)
         if not recent:
             os.utime(path, (time.time()-90000,) * 2)
-        return path
+        return path.resolve(strict=True)
 
-    def start(self, protected=()):
+    def start(self, protected=(), *, wait=True):
         from aim_next import rollout_archive
-        self.root = self.path.parent / 'ssd'
+        self.root = self.path.parent.resolve(strict=True) / 'ssd'
         self.root.mkdir(exist_ok=True)
         self.host = mock.Mock(threads=dict.fromkeys([self.current, *protected]))
         self.archive = rollout_archive.Archive(self.root)
@@ -105,13 +106,13 @@ class Rollouts(unittest.TestCase):
         opened = mock.patch.object(rollout_archive.host_work, 'has_open_files', return_value=False)
         self.opened = opened.start()
         self.addCleanup(opened.stop)
-        self.tick()
+        self.tick(wait=wait)
 
-    def tick(self):
+    def tick(self, *, wait=True):
         def core(method, *args):
             return getattr(self.store, method)(self.g, self.t, *args)
         self.archive.tick(time.monotonic(), core, self.host)
-        if self.archive.worker:
+        if wait and self.archive.worker:
             self.archive.worker.join(10)
             self.assertFalse(self.archive.worker.is_alive())
 
@@ -142,6 +143,67 @@ class Rollouts(unittest.TestCase):
         self.tick()
         self.assertTrue(old.exists())
         self.host.log.write.assert_not_called()
+
+    def test_assessment_owns_a_replaced_thread_even_if_attached_during_copy(self):
+        self.replace()
+        old = self.rollout(self.old)
+        self.start()
+        self.assertTrue(list(self.root.rglob('*.jsonl')))
+        self.sql('INSERT INTO metadata(key,value) VALUES(?,?)',
+                 ('assessment_thread.v1:' + self.old, 'assessment-1'))
+        self.tick()
+        self.assertTrue(old.exists())
+        self.host.log.write.assert_not_called()
+        self.start()
+        self.opened.assert_not_called()
+
+    def test_loop_shutdown_cancels_stream_and_cleans_private_temp(self):
+        from aim_next import effects_runner, rollout_archive
+        self.replace()
+        old = self.rollout(self.old)
+        copying = threading.Event()
+        digest = rollout_archive._digest
+        def pause(stream, output=None, **kwargs):
+            if output is not None:
+                copying.set()
+                getattr(self.archive, 'stopping', threading.Event()).wait(5)
+            return digest(stream, output, **kwargs)
+        profile = mock.Mock(instance_id='test-instance', db_path=self.path)
+        watch = mock.Mock(stopped=True)
+        watch.wait.return_value = {'dirty': False}
+        loop = effects_runner.EffectsLoop(profile, self.store, self.g, watch, {}, selected_executable='fixture')
+        with mock.patch.object(rollout_archive, '_digest', side_effect=pause):
+            self.start(wait=False)
+            loop.rollout_archive = self.archive
+            self.assertTrue(copying.wait(5))
+            self.assertEqual(loop.run()['status'], 'stopped')
+            self.assertFalse(self.archive.worker.is_alive())
+            self.assertTrue(self.archive.stopping.is_set())
+        self.assertTrue(old.exists())
+        self.assertFalse([entry for entry in self.root.rglob('*') if entry.is_file()])
+        self.host.log.write.assert_not_called()
+
+    def test_shutdown_just_after_link_leaves_one_reusable_verified_file(self):
+        self.replace()
+        old = self.rollout(self.old)
+        published = threading.Event()
+        link = os.link
+        def pause(source, target):
+            link(source, target)
+            published.set()
+            self.archive.stopping.wait(5)
+        with mock.patch.object(os, 'link', side_effect=pause):
+            self.start(wait=False)
+            self.assertTrue(published.wait(5))
+            self.archive.close()
+            self.assertFalse(self.archive.worker.is_alive())
+        saved, = [entry for entry in self.root.rglob('*') if entry.is_file()]
+        self.assertEqual(saved.stat().st_nlink, 1)
+        self.assertEqual(saved.read_bytes(), old.read_bytes())
+        self.assertTrue(old.exists())
+        self.start()
+        self.tick()
+        self.assertFalse(old.exists())
 
     def test_shutdown_before_retirement_revalidates_existing_archive_on_machine_tick(self):
         from aim_next import effects_runner, rollout_archive
@@ -180,6 +242,9 @@ class Rollouts(unittest.TestCase):
             self.assertIsNone(rollout_archive.configured(self.path.parent))
             config.write_text(json.dumps(dict(instance=str(self.path.parent), archive_root=str(root))))
             self.assertIsNone(rollout_archive.configured(self.home))
+            alias = self.path.parent / 'instance-alias'
+            alias.symlink_to(self.path.parent, target_is_directory=True)
+            self.assertIsNotNone(rollout_archive.configured(alias))
             os.environ['THESEUS_INSTANCE'] = str(self.home)
             self.assertIsNone(rollout_archive.configured(self.path.parent))
             del os.environ['THESEUS_INSTANCE']
@@ -198,8 +263,8 @@ class Rollouts(unittest.TestCase):
         self.replace()
         old = self.rollout(self.old)
         digest = rollout_archive._digest
-        def bad_readback(stream, output=None):
-            return digest(stream, output) if output is not None else 'wrong'
+        def bad_readback(stream, output=None, **kwargs):
+            return digest(stream, output, **kwargs) if output is not None else 'wrong'
         with mock.patch.object(rollout_archive, '_digest', side_effect=bad_readback) as reads:
             self.start()
             self.assertEqual(reads.call_count, 2)

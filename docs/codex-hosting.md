@@ -757,10 +757,11 @@ Only the old side of a committed recovery or owner refresh is eligible.
 The receipt and saved intent must agree, the current pin must still match
 the replacement history, and both the replacement and the last file write
 must be at least 24 hours old. The runner excludes every pinned thread,
-managed seat thread, open turn, pending recovery or observation, and loaded
-host context. Missing or incomplete state preserves the files. The runner
-reads at most 16 receipts per page and skips cleanup if an inventory of
-pins, seat rows, open turns or recovery states exceeds 512 entries.
+managed seat thread, assessment thread, open turn, pending recovery or
+observation, and loaded host context. Missing or incomplete state preserves
+the files. The runner reads at most 16 receipts per page and skips cleanup
+if an inventory of pins, seat rows, open turns or recovery states exceeds
+512 entries.
 
 Machine sampling schedules one background copy at a time and defers it
 during disk comparisons. A sweep starts again an hour after its last page.
@@ -770,8 +771,9 @@ the saved bytes against the source SHA-256, including on retries. Only the
 runner with its current guard and lease can retire the original, after a
 fresh check of the references, mount and both file identities. The
 `rollout_archived` event in the host log records both paths, the digest,
-the byte length and the allocated bytes released. No deployment or
-operator cleanup script moves rollouts.
+the byte length and the allocated bytes released. On shutdown the runner
+signals the worker between chunks and waits up to two seconds for cleanup.
+No deployment or operator cleanup script moves rollouts.
 
 ### End a managed seat
 
