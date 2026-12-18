@@ -1968,7 +1968,7 @@ function drawCoverImage(attachment, messageId, topicId, className = 'cover-paylo
   return host;
 }
 
-function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero, hasRemovedFiles) {
+function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero, removedIndices) {
   const additional = file => file.id !== imageId &&
     (file.removal || !isPictureAttachment(file) || !sameCoverPicture(hero, file));
   const known = views && feedMessages().get(messageId);
@@ -1978,20 +1978,23 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero, hasRemo
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
   const line = node('span'); line.setAttribute('role', 'status'); line.tabIndex = -1;
   const paint = attachments => {
-    const original = JSON.stringify(attachments);
+    // Cover acts can learn of a removal before the feed. Message edits only
+    // append files, so normalize the same positions in both snapshots.
+    const visibleFiles = list => removedIndices ? list.map((file, index) =>
+      removedIndices.includes(index) ? { ...file, removal: true } : file) : list;
+    const files = visibleFiles(attachments);
+    const original = JSON.stringify(files);
     const showing = () => {
       if (!current()) return false;
       const latest = views && feedMessages().get(messageId);
       return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
-        JSON.stringify(latest.attachments ?? []) === original;
+        JSON.stringify(visibleFiles(latest.attachments ?? [])) === original;
     };
-    paintSentAttachmentTiles(host, attachments.filter(additional), { source, topicId, api, instanceId: bootstrap.instance_id,
+    paintSentAttachmentTiles(host, files.filter(additional), { source, topicId, api, instanceId: bootstrap.instance_id,
       current: showing, notice: failure => showLine(line, failure || '') });
     host.append(line);
   };
-  // File removal refreshes the cover before the loaded message's attachment
-  // list. Ask for its current descriptors before showing any cached pictures.
-  if (!hasRemovedFiles && known?.topic_id === topicId) {
+  if (known?.topic_id === topicId) {
     if (!known.withheld && !known.removal && known.attachments?.some(additional)) {
       words.append(host);
       paint(known.attachments);

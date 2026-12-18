@@ -731,23 +731,26 @@ class Covers:
             recorded.pop("section_written_ms", None)
         return self._record_act(db, "cover", message, "", actor, recorded, revision, tell=tell, at_ms=at_ms)
 
-    def _cover_receipt_acts(self, db, actor, root):
+    def _cover_receipt_acts(self, db, actor, root, *, include_payload=True):
         acts = current_acts(db, actor, [root]).get(root, EMPTY)
-        hero = (acts["cover"] or {}).get("hero")
-        if hero:
-            # Command responses do not go through the view exposure boundary.
-            # A descriptor in the receipt discloses the picture just as a read does.
+        cover = acts["cover"] or {}
+        if include_payload:
+            payload_images(db, actor, [cover])
+        # Command receipts bypass the view exposure boundary. Account for both
+        # pictures they actually return, including a shared source only once.
+        ids = sorted({part["message_id"] for part in (cover.get("hero"), cover.get("payload"))
+                      if part and part.get("image")})
+        if ids:
             from .message_edit import growing
             from .removal import first_exposures
-            mid = hero["message_id"]
-            if first_exposures(db, actor, [mid]):
-                db.execute("INSERT INTO message_first_exposures VALUES (?,?,?)", (mid, actor, _now_ms()))
+            db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)",
+                           [(mid, actor, _now_ms()) for mid in first_exposures(db, actor, ids)])
             if self._actor_kind(db, actor) == "agent":
-                number = db.execute("SELECT " + revision() + " FROM messages m WHERE m.id=?", (mid,)).fetchone()[0]
-                if growing(db, actor, [(mid, number)]):
-                    db.execute("INSERT INTO message_exposures(actor_id,message_id,revision) VALUES (?,?,?) "
+                pairs = db.execute("SELECT m.id," + revision() + " FROM messages m "
+                                   "WHERE m.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)).fetchall()
+                db.executemany("INSERT INTO message_exposures(actor_id,message_id,revision) VALUES (?,?,?) "
                                "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)",
-                               (actor, mid, number))
+                               [(actor, mid, number) for mid, number in growing(db, actor, pairs)])
         return acts
 
     def _command_stack_birth(self, db, actor, envelope):
@@ -799,7 +802,7 @@ class Covers:
         revisions["cover_revision"] += 1
         version = self._record_cover(db, actor, root, before, value, revisions["cover_revision"])
         version = self._cover_refreshed(db, actor, root, before, value, revisions["cover_revision"], version)
-        cover = self._cover_receipt_acts(db, actor, root["id"])["cover"]
+        cover = self._cover_receipt_acts(db, actor, root["id"], include_payload=False)["cover"]
         return dict(revisions, message_id=root["id"], topic_id=root["topic_id"], cover=cover, acts_version=version), [
             {"kind": "acts", "id": root["topic_id"], "version": version}]
 
@@ -881,14 +884,12 @@ class Covers:
         restates_section = section_patch and any(section_patch.values())
         if value == before and note is None and not restates_section:
             acts = self._cover_receipt_acts(db, actor, message["id"])
-            payload_images(db, actor, [acts["cover"]])
             if "cover_nature" in acts:
                 result["nature"] = acts["cover_nature"]
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
         version = self._record_cover(db, actor, message, before, value, current + 1, note, section_patch=section_patch)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
         acts = self._cover_receipt_acts(db, actor, message["id"])
-        payload_images(db, actor, [acts["cover"]])
         if "cover_nature" in acts:
             result["nature"] = acts["cover_nature"]
         return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [

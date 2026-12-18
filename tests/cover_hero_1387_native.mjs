@@ -64,6 +64,7 @@ try {
     assert.equal(geometry.position, '50% 0%');
     assert.ok(Math.abs(geometry.radius - .55) < .01 && Math.abs(geometry.height - 13) < .01);
     assert.ok(Math.abs(geometry.header - geometry.width) < 1 && !geometry.overflow);
+    if (phone) await cover.evaluate(card => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await page.screenshot({ path: out + '/' + look + '-' + width + '.png' });
     for (let repeat = 0; repeat < 2; repeat++) {
       if (phone) {
@@ -93,17 +94,33 @@ try {
       assert.equal(await cover.locator('.cover-payload-image').count(), 0);
       assert.equal(await cover.locator('.cover-payload-text').textContent(), 'Review the drawing');
       const { message_id: followUp } = await post('replacement', { reply_to: root, sender: 'person', addressees: [agent],
-        body: 'The second drawing.', attachments: [{ name: 'Roof.png', png: [1200, 600] }, { name: 'Roof.txt', text: 'Sizes' }] });
+        body: 'The second drawing.', attachments: [
+          { name: 'Roof.png', png: [1200, 600] }, { name: 'Roof.txt', text: 'Sizes' },
+          { name: 'Frame.txt', text: 'Plan' }, { name: 'Frame.png', png: [400, 600] },
+        ] });
       await act('replacement-cover', { hero_from: followUp, payload: {
         message_id: followUp, text: 'Review the drawing', kind: 'preview' } });
       await hero.waitFor();
       // Only documents can be removed individually. Keep the picture in place
       // while the second attachment becomes a removal notice.
       await control({ method: 'remove_media', file: 'garden-replacement-media-1', operation: 'garden-remove' });
-      await cover.getByRole('button', { name: 'Show attachments' }).tap();
-      await cover.locator('.cover-payload-files .attachment-removal').waitFor();
+      const files = cover.locator('.cover-payload-files');
+      await files.locator('.attachment-removal').filter({ hasText: 'Roof.txt' }).waitFor();
+      await files.locator('img[alt="Frame.png"]').waitFor();
+      const [tab] = await Promise.all([
+        context.waitForEvent('page', { timeout: 9000 }),
+        files.getByRole('button', { name: 'Open Frame.txt in a new tab' }).tap(),
+      ]);
+      await tab.locator('a[download="Frame.txt"]').waitFor({ timeout: 9000 });
+      await tab.close();
+      await control({ method: 'remove_media', file: 'garden-replacement-media-2', operation: 'garden-remove-frame' });
+      await files.locator('.attachment-removal').filter({ hasText: 'Frame.txt' }).waitFor();
+      assert.equal(await files.locator('.attachment-removal').count(), 2);
       assert.equal(await hero.count(), 1);
-      assert.equal(await cover.locator('.cover-payload img').count(), 0, 'no duplicate tile after a file removal');
+      assert.equal(await files.locator('img').count(), 1, 'only the distinct picture remains in the payload');
+      await files.locator('img[alt="Frame.png"]').tap();
+      await page.locator('#image-page img').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('message'), followUp);
     }
     assert.deepEqual(faults, []);
     report.push({ engine, look, width, geometry, opens: 2, clearedAndRestored: true });

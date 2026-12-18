@@ -496,7 +496,7 @@ def payload_images(db, actor, covers):
         return
     sources = {row["id"]: row for row in db.execute(
         "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count,"
-        "EXISTS (SELECT 1 FROM json_each(m.attachments) f JOIN attachment_removals r "
+        "(SELECT json_group_array(f.key) FROM json_each(m.attachments) f CROSS JOIN attachment_removals r "
         "ON r.media_id=json_extract(f.value,'$.id')) AS removed_files "
         "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
@@ -513,8 +513,8 @@ def payload_images(db, actor, covers):
             row = sources[source]
             payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"], source_seq=row["seq"],
                            has_other_attachments=row["attachment_count"] > (source in images))
-            if row["removed_files"]:
-                payload["has_removed_files"] = True
+            if row["removed_files"] != "[]":
+                payload["removed_file_indices"] = json.loads(row["removed_files"])
         else:
             payload["has_other_attachments"] = False
         if payload.get("link"):

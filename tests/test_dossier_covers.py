@@ -176,7 +176,7 @@ class WritingCase(CoverCase):
             self.assertEqual(cover["waiting"], [{"text": "Book the cabin?", "default": "booked Friday if nothing is said"}])
             payload = {"text": "The second weekend, with the lake open", "message_id": answer, "seq": seq,
                        "link": "https://example.test/cabin", "kind": "answer", "done": None,
-                       "author_id": "agent-a", "sent_ms": sent_ms, "has_other_attachments": False}
+                       "author_id": "agent-a", "sent_ms": sent_ms, "source_seq": seq, "has_other_attachments": False}
             if reader == "owner":
                 payload["choice_context"] = self.choice_context
             self.assertEqual(cover["payload"], payload, reader)
@@ -441,13 +441,28 @@ class HeroCase(CoverCase):
         self.assertNotIn("hero", self.shown(root))
         self.assertNotIn("hero-one", json.dumps(self.store.view("owner", "dossier_cover", {"message_id": root})))
         self.assertEqual(self.shown(root)["payload"]["image"]["id"], "hero-two")
-        self.assertTrue(self.shown(root)["payload"]["has_removed_files"])
+        self.assertEqual(self.shown(root)["payload"]["removed_file_indices"], [1])
         code, out, err = self.run_cli("cover", root, "--no-hero")
         self.assertEqual(code, 0, err)
         self.assertNotIn("hero:", out)
         self.assertEqual(self.shown(root)["stands"], "Revised")
         self.assertNotIn("hero", self.rows()[-1][0])
         self.assertEqual(self.rows()[-1][0]["revision_entry"]["changed_fields"], ["hero"])
+
+    def test_hero_and_separate_payload_record_only_the_picture_sources_returned(self):
+        ready = test_topic_images.TopicImagesCase.ready
+        ready(self, "picture-a", "one.png")
+        ready(self, "picture-b", "screen.png")
+        root = self.post()
+        hero = self.post(reply_to=root, attachments=[{"id": "picture-a"}])
+        plan = self.post(reply_to=root, attachments=[{"id": "picture-b"}])
+        unrelated = self.post(reply_to=root, attachments=[{"id": "picture-b"}])
+        receipt = self.committed(self.cover(root, {"hero_from": hero, "payload": self.payload(plan)}))
+        self.assertEqual(receipt["cover"]["hero"]["image"]["id"], "picture-a")
+        self.assertEqual(receipt["cover"]["payload"]["image"]["id"], "picture-b")
+        for table in ("message_exposures", "message_first_exposures"):
+            actual = self.sql("SELECT message_id FROM " + table + " WHERE message_id IN (?,?,?)", (hero, plan, unrelated))
+            self.assertCountEqual(actual, [(hero,), (plan,)])
 
     def test_hero_refuses_private_unavailable_and_unrelated_sources(self):
         test_topic_images.TopicImagesCase.ready(self, "hero", "one.png")

@@ -317,7 +317,10 @@ A payload whose source carries an available image includes `payload.image`
 with the same attachment descriptor as the feed. Use the payload message ID
 and the normal image reader to open its verified bytes. Core checks the
 reader's access and picks the first available image in attachment order,
-using one lookup for the covers projected together.
+using one lookup for the covers projected together. Source credits include the
+source sequence in `source_seq`. If any files were removed, the payload includes
+their zero-based `removed_file_indices` so a loaded list can show the removal
+notices as soon as the cover refreshes.
 
 A cover with chart links returns `chart_asks` only for the reader's
 own open Asks in topics they can read. Each projected link gives the item
