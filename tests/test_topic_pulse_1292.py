@@ -4,6 +4,7 @@ import json
 import sqlite3
 
 from aim_next.migrations import MigrationError, STEPS, migrate
+from fixtures.scale_1250 import digest as database_digest
 from reader_fixture import ReaderCase
 from test_agent_verbs import AgentVerbCase
 from tests.migration_fixtures import everything, schema
@@ -20,7 +21,7 @@ class TopicPulseCase(ReaderCase):
             args["moves"] = moves
         return self.command("topic.pulse", args, {"topic_id": "t1"}, {"pulse_revision": revision}, actor, op)
 
-    def read(self, actor="owner"):
+    def pulse_for(self, actor="owner"):
         answer = self.store.view(actor, "topic_pulse", {"topic_id": "t1"})
         self.assertNotIn("error", answer, answer)
         self.assertEqual(answer["topic_id"], "t1")
@@ -33,7 +34,7 @@ class TopicPulseCase(ReaderCase):
                                            {"topic_id": "t1"}))["message_id"]
 
     def test_full_width_latest_pulse_retry_conflict_and_unchanged_words(self):
-        self.assertIsNone(self.read())
+        self.assertIsNone(self.pulse_for())
         roots = [self.post() for _ in range(3)]
         for root in roots:
             self.assertRegex(root, "^m-[0-9a-f]{32}$")
@@ -45,20 +46,20 @@ class TopicPulseCase(ReaderCase):
         self.assertEqual((result["revision"], result["writer_id"], result["changed"]), (1, "agent-a", True))
         self.assertGreater(result["written_ms"], 0)
         expected = dict(revision=1, writer_id="agent-a", written_ms=result["written_ms"], headline=headline, moves=moves)
-        self.assertEqual(self.read("agent-b"), expected)
-        self.assertEqual(self.read(), expected)
+        self.assertEqual(self.pulse_for("agent-b"), expected)
+        self.assertEqual(self.pulse_for(), expected)
         self.assertEqual(before, (self.sql("SELECT state,activity_ms FROM topics WHERE id='t1'"), self.sql("SELECT * FROM deliveries")))
         stale = self.pulse("Too late.", op="late")
         self.rejected(stale, "REVISION_CONFLICT")
         self.assertEqual(stale["error"]["current_versions"], {"pulse_revision": 1})
         self.assertFalse(self.committed(self.pulse(headline, moves, revision=1, actor="agent-b"))["changed"])
-        self.assertEqual(self.read(), expected)
+        self.assertEqual(self.pulse_for(), expected)
         second = self.committed(self.pulse("All done", revision=1, actor="agent-b"))
         self.assertEqual((second["revision"], second["writer_id"]), (2, "agent-b"))
         self.assertEqual(self.pulse(headline, moves, op="first"), first)
         self.assertEqual(self.pulse("Too late.", op="late"), stale)
         self.rejected(self.pulse("Changed.", op="first"), "OPERATION_PAYLOAD_MISMATCH")
-        self.assertEqual(self.read(), dict(revision=2, writer_id="agent-b", written_ms=second["written_ms"],
+        self.assertEqual(self.pulse_for(), dict(revision=2, writer_id="agent-b", written_ms=second["written_ms"],
                                            headline="All done", moves=[]))
         self.assertEqual(self.sql("SELECT revision,headline,writer_id FROM topic_pulses ORDER BY revision"),
                          [(1, headline, "agent-a"), (2, "All done", "agent-b")])
@@ -76,7 +77,7 @@ class TopicPulseCase(ReaderCase):
         for expected in ({}, {"pulse_revision": True}, {"pulse_revision": -1}, {"topic_revision": 0}):
             self.rejected(self.command("topic.pulse", {"headline": "Ready"}, {"topic_id": "t1"}, expected,
                                        actor="agent-a"), "INVALID_ARGUMENT")
-        self.assertIsNone(self.read())
+        self.assertIsNone(self.pulse_for())
         self.committed(self.pulse("Dr. Smith shipped v1.2."))
         self.committed(self.pulse("a" * 140, revision=1))
 
@@ -87,7 +88,7 @@ class TopicPulseCase(ReaderCase):
                          "It stopped at 8 A.M. Work resumed.", "Ready at 5 a.m. Next step"):
             with self.subTest(headline=headline):
                 self.rejected(self.pulse(headline), "INVALID_ARGUMENT")
-        self.assertIsNone(self.read())
+        self.assertIsNone(self.pulse_for())
         self.committed(self.pulse("The build ended at 5 p.m. and resumed at 6 p.m."))
         self.committed(self.pulse("Dr. Smith shipped v1.2 at 8 a.m. Friday.", revision=1))
         self.committed(self.pulse("Checks resumed at 5 p.m. UTC.", revision=2))
@@ -98,11 +99,11 @@ class TopicPulseCase(ReaderCase):
         for headline in ("“完成了！”继续。", "「完成了。」 次です。", "“Done!” Next step."):
             with self.subTest(headline=headline):
                 self.rejected(self.pulse(headline), "INVALID_ARGUMENT")
-        self.assertIsNone(self.read())
+        self.assertIsNone(self.pulse_for())
         for revision, headline in enumerate(("“完成了！”", "“Done!”", "「完成了。」", "（完成了？）", "“完成了？！”")):
             with self.subTest(headline=headline):
                 self.committed(self.pulse(headline, revision=revision))
-                self.assertEqual(self.read()["headline"], headline)
+                self.assertEqual(self.pulse_for()["headline"], headline)
 
     def test_only_enabled_agents_with_access_can_write_and_only_topic_readers_can_read(self):
         for actor in ("owner", "outsider"):
@@ -112,13 +113,13 @@ class TopicPulseCase(ReaderCase):
         self.committed(self.pulse())
         self.rejected(self.store.view("outsider", "topic_pulse", {"topic_id": "t1"}), "FORBIDDEN")
         self.participation("other-reader", True)
-        self.assertEqual(self.read("other-reader"), self.read())
+        self.assertEqual(self.pulse_for("other-reader"), self.pulse_for())
         self.participation("other-reader", False)
         self.rejected(self.store.view("other-reader", "topic_pulse", {"topic_id": "t1"}), "FORBIDDEN")
         self.committed(self.command("outcome.end_set", {"state": "archived"}, {"workspace_id": "w1"}))
         self.rejected(self.pulse("Closed.", revision=1), "OUTCOME_ARCHIVED")
         self.rejected(self.pulse(revision=1), "OUTCOME_ARCHIVED")
-        self.assertEqual(self.read()["revision"], 1)
+        self.assertEqual(self.pulse_for()["revision"], 1)
 
     def test_archive_or_replacement_keeps_the_last_pulse_readable_but_stops_writes(self):
         first = self.pulse(op="before-archive")
@@ -129,13 +130,13 @@ class TopicPulseCase(ReaderCase):
                                         {"topic_revision": version}))
             if archived:
                 self.rejected(self.pulse("Late.", revision=1), "PULSE_TOPIC_UNAVAILABLE")
-                self.assertEqual(self.read()["revision"], 1)
+                self.assertEqual(self.pulse_for()["revision"], 1)
                 self.assertEqual(self.pulse(op="before-archive"), first)
         self.committed(self.pulse("Open again.", revision=1))
         replacement = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
         self.sql("UPDATE topics SET replaced_by=? WHERE id='t1'", (replacement,))
         self.rejected(self.pulse("Late.", revision=2), "PULSE_TOPIC_UNAVAILABLE")
-        self.assertEqual(self.read()["headline"], "Open again.")
+        self.assertEqual(self.pulse_for()["headline"], "Open again.")
 
     def test_only_public_current_roots_in_this_topic(self):
         root = self.opening["id"]
@@ -156,7 +157,7 @@ class TopicPulseCase(ReaderCase):
         held = self.post()
         self.committed(self.command("message.edit_open", {"holder": "desk"}, {"message_id": held}))
         self.rejected(self.pulse(moves=[move(held)]), "MESSAGE_HELD")
-        self.assertIsNone(self.read())
+        self.assertIsNone(self.pulse_for())
 
     def test_move_out_of_topic_hides_the_entire_move_and_refuses_new_citations(self):
         root = self.post()
@@ -169,19 +170,19 @@ class TopicPulseCase(ReaderCase):
         self.committed(self.pulse(moves=[move(root, "Private after transfer"), stays]))
         self.committed(self.command("stack.move", {"topic_id": "t2"}, {"message_id": root},
                                     {"source_topic_id": "t1", "move_revision": 0}))
-        self.assertEqual(self.read("other-reader")["moves"], [stays])
-        self.assertEqual(self.read()["moves"], [stays])
+        self.assertEqual(self.pulse_for("other-reader")["moves"], [stays])
+        self.assertEqual(self.pulse_for()["moves"], [stays])
         self.rejected(self.pulse(moves=[move(root)], revision=1), "FORBIDDEN")
-        self.assertEqual(self.read()["revision"], 1)
+        self.assertEqual(self.pulse_for()["revision"], 1)
 
     def test_join_and_unsend_remove_old_links_from_the_read_without_changing_history(self):
         first, second = self.post(), self.post()
         moves = [move(first), move(second)]
         self.committed(self.pulse(moves=moves))
         self.committed(self.command("stack.join", {"into": self.opening["id"]}, {"message_id": first}, {"join_revision": 0}))
-        self.assertEqual(self.read()["moves"], [move(second)])
+        self.assertEqual(self.pulse_for()["moves"], [move(second)])
         self.committed(self.command("message.unsend", target={"message_id": second}))
-        self.assertEqual(self.read()["moves"], [])
+        self.assertEqual(self.pulse_for()["moves"], [])
         self.assertEqual(json.loads(self.sql("SELECT moves FROM topic_pulses")[0][0]), moves)
 
     def test_latest_is_an_indexed_topic_lookup_and_only_changes_signal(self):
@@ -223,12 +224,12 @@ class TopicPulseCase(ReaderCase):
                           "written_ms,operation_id FROM topic_pulses"):
             with self.assertRaises(sqlite3.IntegrityError):
                 self.sql(statement)
-        kept = self.path.read_bytes()
+        kept_digest = database_digest(self.path)
         with self.assertRaises(MigrationError) as refusal:
             switch(before)
         self.assertEqual(refusal.exception.code, "RECORDS_WOULD_BE_LOST")
-        self.assertEqual(self.path.read_bytes(), kept)
-        self.assertEqual(self.read()["headline"], "Review is ready.")
+        self.assertEqual(database_digest(self.path), kept_digest)
+        self.assertEqual(self.pulse_for()["headline"], "Review is ready.")
 
 
 class PulseCLICase(AgentVerbCase):
