@@ -123,7 +123,9 @@ try {
           object[method] = function (...args) { record(method); return original.apply(this, args); };
         }
         for (const [proto, name] of [[HTMLElement.prototype, 'offsetHeight'], [HTMLElement.prototype, 'offsetWidth'],
-          [Element.prototype, 'scrollHeight'], [Element.prototype, 'clientHeight']]) {
+          [Element.prototype, 'scrollHeight'], [Element.prototype, 'clientHeight'],
+          [Element.prototype, 'scrollWidth'], [Element.prototype, 'clientWidth'],
+          [Element.prototype, 'scrollTop'], [Element.prototype, 'scrollLeft']]) {
           const property = Object.getOwnPropertyDescriptor(proto, name);
           if (property?.get) Object.defineProperty(proto, name, {
             ...property, get() { record(name); return property.get.call(this); },
@@ -140,6 +142,8 @@ try {
           }
         }
         window.countCoverRead = () => record('cover read');
+        let release;
+        window.addEventListener('wheel', () => { release = performance.now(); }, { once: true, capture: true });
         const animate = Element.prototype.animate;
         window.measured = new Promise(resolve => {
           Element.prototype.animate = function (keys, options) {
@@ -173,7 +177,7 @@ try {
               const calls = [start, ...frames.map(frame => frame[1]), end];
               const gaps = calls.slice(1).map((time, i) => time - calls[i]);
               const gapsByStamp = frames.slice(1).map((v, i) => v[0] - frames[i][0]);
-              resolve({ start, end, frames, max: Math.max(...gaps), maxStamp: Math.max(...gapsByStamp),
+              resolve({ liftToStart: start - release, start, end, frames, max: Math.max(...gaps), maxStamp: Math.max(...gapsByStamp),
                 work, stacks, cancelled, keys, center: document.querySelector('#messages > [data-center-dossier]')?.dataset.dossier });
             };
             motion.finished.then(() => end(false), () => end(true));
@@ -238,6 +242,7 @@ for (const result of results) {
   assert.ifError(result.failure);
   assert.deepEqual(result.errors, []);
   assert.equal(result.cancelled, false);
+  assert.ok(Number.isFinite(result.liftToStart) && result.liftToStart >= 0);
   assert.ok(result.frames.length >= 20 && result.max <= 20 && result.maxStamp <= 20,
     `${engine} ${result.scenario} exceeded 20 ms between frames (callbacks ${result.max}, timestamps ${result.maxStamp})`);
   assert.deepEqual(result.work, {});

@@ -190,3 +190,23 @@ test('the Outline waits before learning an order that could repaint, and recheck
   assert.equal(await loaded, true);
   assert.deepEqual(calls, []);
 });
+
+test('cancelling after the release paint cannot launch the stale copy', () => {
+  const frames = [], tasks = [], calls = [];
+  const win = { innerWidth: 1000, innerHeight: 700,
+    requestAnimationFrame: run => frames.push(run), setTimeout: run => tasks.push(run) };
+  const shelf = Object.assign(Object.create(ArchiveShelf.prototype), {
+    doc: { defaultView: win, body: { append: () => calls.push('shown') } },
+    flights: new Map(), returnFlights: new Map(),
+  });
+  const ghost = { style: {}, classList: { add() {} }, setAttribute() {},
+    animate: () => assert.fail('cancelled copy started'), remove: () => calls.push('removed') };
+  const departure = { ghost, swipe: {}, rect: { left: 10, top: 20, width: 200, height: 100 } };
+  assert.equal(shelf.fly(departure, 'old', null, arrived => calls.push(arrived), { dock: () => false }), true);
+  assert.deepEqual(calls, ['shown']);
+  frames.shift()();
+  shelf.cancelFlights();
+  tasks.shift()();
+  assert.deepEqual(calls, ['shown', 'removed', false]);
+  assert.equal(shelf.flights.size, 0);
+});

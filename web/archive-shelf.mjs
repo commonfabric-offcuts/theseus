@@ -560,7 +560,8 @@ export class ArchiveShelf {
     const flying = this.flights.get(id);
     if (!flying) return;
     this.flights.delete(id);
-    flying.flight.cancel();
+    if (flying.frame != null) this.doc.defaultView.cancelAnimationFrame(flying.frame);
+    flying.flight?.cancel();
     flying.ghost.remove();
     flying.replica?.classList.remove('shelf-landing');
     flying.arrived?.(false);
@@ -710,16 +711,12 @@ export class ArchiveShelf {
     const frames = path(rect, end, tabShift);
     if (fixed) {
       for (const frame of frames) delete frame.borderRadius;
-      // Lay out the isolated copy at lift, before starting its animation.
-      // Otherwise WebKit can spend the first moving frame sizing its cards.
       ghost.style.contain = 'layout paint';
       ghost.style.willChange = 'transform, opacity';
-      ghost.getBoundingClientRect();
     }
-    const flight = ghost.animate(frames, { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
-    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at), arrived, dock, viewport, fixed };
+    const flying = { rect, ghost, replica, tabShift, shown: Boolean(at), arrived, dock, viewport, fixed };
     this.flights.set(id, flying);
-    flight.finished.then(() => {
+    const finish = () => {
       if (this.flights.get(id) !== flying) return;
       this.flights.delete(id);
       ghost.remove();
@@ -730,7 +727,20 @@ export class ArchiveShelf {
             { duration: 220, easing: 'ease-out' });
       }
       arrived?.(true);
-    }, () => { if (this.flights.get(id) === flying) this.land(id); });
+    };
+    const start = () => {
+      if (this.flights.get(id) !== flying) return;
+      flying.flight = ghost.animate(frames, { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
+      flying.flight.finished.then(finish, () => { if (this.flights.get(id) === flying) this.land(id); });
+    };
+    if (fixed) {
+      // Let the browser paint the copy at its release position first. The
+      // lift and its layout must not steal the first frame of the curve.
+      flying.frame = view.requestAnimationFrame(() => {
+        flying.frame = null;
+        view.setTimeout(start, 0);
+      });
+    } else start();
     return true;
   }
 }

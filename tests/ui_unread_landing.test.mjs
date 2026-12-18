@@ -34,7 +34,7 @@ function fixture({ renewed = false, fold = 'folded' } = {}) {
   const entry = { dataset: { id: 'old', seq: '1' }, isConnected: true,
     closest: selector => selector === '.reply-stack' ? { dataset: { fold } } : null };
   const later = { dataset: { id: 'later', seq: '2' }, isConnected: true };
-  const bindings = { shell: { drawer: { isOpen: () => false } }, views: { line: { id: 'old' }, oldestUnread: { id: 'old' },
+  const bindings = { stackFeed: null, shell: { drawer: { isOpen: () => false } }, views: { line: { id: 'old' }, oldestUnread: { id: 'old' },
     messages: new Map([['old', { id: 'old', seq: 1, topic_id: 'beds', author_id: 'outside', stack_position: { root_id: 'root' } }], ['later', { id: 'later', seq: 2, topic_id: 'beds', author_id: 'outside' }]]), runOf: () => 'run', sighted() {} },
     loadUntil: async wanted => { transient = true; actions.noteRead(); if (wanted()?.id === 'root' && renewed) { revision = 3; marks.learn('old', 3); } return entry; },
     entries: () => [entry, later], $: id => id === 'main' ? main : {}, reveal: (e, options) => { transient = false; reveals.push(options); return e; }, opened: () => card,
