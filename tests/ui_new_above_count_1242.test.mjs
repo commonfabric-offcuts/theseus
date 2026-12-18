@@ -24,7 +24,7 @@ const readEnd = source.indexOf('// A card counts as on screen', readStart);
 const eligibilityCode = eligibilityStart < 0 ? '' : source.slice(eligibilityStart, readStart);
 const readCode = source.slice(readStart, readEnd);
 
-function fixture() {
+function fixture(stackFeed = null) {
   const doc = miniDocument(), list = doc.createElement('div'), main = doc.createElement('main');
   list.root = true; list.style = {}; list.hidden = false; doc.visibilityState = 'visible'; doc.hasFocus = () => !flags.unfocused;
   let columnReads = 0, geometryReads = 0, released = 0, remembered = 0, scrolls = 0, noteReads = 0; const reports = [], halfShown = new Set(), atMiddle = new Set();
@@ -38,7 +38,7 @@ function fixture() {
     window.scrollY = top;
     scrolls++;
   } };
-  const ports = { preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, singleDossier: null, arrivalsForFeed: new Set(), window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
+  const ports = { stackFeed, preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, singleDossier: null, arrivalsForFeed: new Set(), window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
     authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, topicAgents: null, bootstrap: { actor: 'viewer' },
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
@@ -206,6 +206,23 @@ test('1242 changing count updates one accessible control and hides it at zero', 
 });
 
 
+test('a swipe holds the read report and its geometry until landing', () => {
+  let settle;
+  const workflow = { defer(key, read) { assert.equal(key, 'reading'); settle = read; return true; } };
+  const f = fixture({ singleDossierWorkflow: workflow });
+  const entry = f.add('next');
+  entry.top = 0;
+  const observe = f.api.cardsSeen(f.halfShown, item => item.isIntersecting);
+  observe([{ target: entry, isIntersecting: true, intersectionRatio: 1 }]);
+  assert.equal(f.counts().geometryReads, 0);
+  assert.equal(f.reports.length, 0);
+  workflow.defer = () => false;
+  f.flags.geometry = true;
+  settle();
+  assert.equal(f.counts().geometryReads, 1);
+  assert.equal(f.reports.length, 1);
+});
+
 test('1242 actual read pass clears manually read arrivals and reuses its existing card measurements', () => {
   const f = fixture(), arrivals = Array.from({ length: 5 }, (_, i) => f.add('manual-' + i));
   f.flags.geometry = true; for (const entry of arrivals) entry.top = 0;
@@ -248,7 +265,7 @@ test('1242 observer and actual read owner share refusal eligibility', () => {
     if (fault === 'hidden-feed') f.list.hidden = true;
     if (fault === 'landing') f.api.landing(true);
     if (fault === 'no-read-owner') f.api.reading(null);
-    const notePorts = { retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
+    const notePorts = { stackFeed: null, retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
       readThrough: fault === 'no-read-owner' ? null : {}, topic: {id:'topic'}, topicUnavailable: false,
       authorityReviewPending: () => false, review: {open:fault === 'review'}, document:f.doc,
       registry:{}, laidOut:false, sightNewArrivals() {} };

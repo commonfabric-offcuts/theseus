@@ -1,7 +1,7 @@
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
-import { afterPaint } from './after-paint.mjs';
+import { afterPaint, holdAfterPaint } from './after-paint.mjs';
 import { TopicPins } from './topic-pins.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
@@ -1470,6 +1470,7 @@ function floatingReadingPanels(windows = messageWindows?.hasWindows ? messageWin
   return panel ? [{ panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect() }] : null;
 }
 function noteRead() {
+  if (stackFeed?.singleDossierWorkflow?.defer('reading', noteRead)) return;
   if (!readingAllowed()) { sightNewArrivals(); return; }
   readThrough.pinsShown?.();
   const source = registry.current?.source;
@@ -1567,6 +1568,7 @@ function readingFeedTop() {
 }
 
 function onScreen(node, panels = floatingReadingPanels(), feedTop = readingFeedTop()) {
+  if (stackFeed?.singleDossierWorkflow?.hiddenSource?.contains(node)) return false;
   return screenExposes(node.getBoundingClientRect(), node.closest?.('.message-window-body'), panels, feedTop);
 }
 function screenExposes(box, body, panels, feedTop = 0) {
@@ -3625,6 +3627,7 @@ function watchListAnchor() {
   };
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
+    if (stackFeed?.singleDossierWorkflow?.defer('anchor', settle)) return;
     if (stackFeed?.centerFramePending) {
       // The center has already landed at its reading anchor. Let it draw
       // before checking the whole feed's arrivals and writing room again.
@@ -4372,6 +4375,8 @@ function paintMessageEntry(entry, item, messages) {
 
 
 function paintViews(kind, reactionId = null) {
+  if (kind !== 'topic' && stackFeed?.singleDossierWorkflow?.defer(
+    'paint:' + kind + ':' + reactionId, () => paintViews(kind, reactionId))) return;
   if (kind === 'reactions' && reactionId !== null) { paintThumbMessage(reactionId, false); return; }
   if (kind === 'message_design') {
     const id = reactionId;
@@ -5120,7 +5125,10 @@ function registerOneDossierWorkflow(view) {
       if (root && menu?.lit?.closest('.reply-stack')?.dataset.dossier === root) menu.light(null);
       feed.prepareDossierLayout(root);
     },
-    preloaded: root => {
+    preloaded: (root, departure) => {
+      // Cached records alone can still require a foreground refill and a
+      // full arrangement. Only promote a center laid out before this swipe.
+      if (departure?.swipe && feed.preparedDossier?.dataset.dossier !== root) return false;
       const place = view.positions.get(root);
       return views.messages.has(root) && views.dossierPaging.replies.has(root) &&
         (!place?.id || views.messages.has(place.id));
@@ -5140,8 +5148,20 @@ function registerOneDossierWorkflow(view) {
     }, { kind: 'put-dossier-away', ready }),
     leaving: (root, departure) => {
       const node = view.flightTarget(root);
-      if (node) feed.archiveShelf()?.fly(departure, root, node, null,
-        { dock: () => target() && view.enabled && view.flightTarget(root) === node, viewport: true });
+      if (!node && !departure?.swipe) return;
+      const options = { dock: () => node && target() && view.enabled && view.flightTarget(root) === node, viewport: true };
+      if (!departure?.swipe) {
+        feed.archiveShelf()?.fly(departure, root, node, null, options);
+        return;
+      }
+      const landing = new Promise(resolve => {
+        if (!feed.archiveShelf()?.fly(departure, root, node, resolve, options)) resolve(false);
+      });
+      holdAfterPaint(window, landing);
+      landing.then(() => {
+        if (target() && view.enabled) openDossiers.setCurrent(view.root, true);
+      });
+      return landing;
     },
     arrived: departure => {
       const section = view.section();
@@ -5213,9 +5233,14 @@ function registerOneDossierWorkflow(view) {
 async function readRecordCover(view, args) {
   const paging = views?.dossierPaging, access = listAccessEpoch, sourceViews = views;
   if (!registry || !openDossierPage(paging, access)) return null;
+  if (stackFeed?.singleDossierWorkflow?.flight) {
+    await stackFeed.singleDossierWorkflow.flight;
+    if (views !== sourceViews || !openDossierPage(paging, access)) return null;
+  }
   let answer, failure;
   try { answer = await registry.cleanup.list(options => api.view(view, args, options)); }
   catch (error) { failure = error; }
+  if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
   await pressHold.over();
   if (views !== sourceViews || !openDossierPage(paging, access)) return null;
   if (failure) throw failure;
@@ -6379,7 +6404,7 @@ function dossierWakeScope() {
 // current mark authority is still read from Marks for every action.
 const paintedMarkStates = new WeakMap();
 function paintMarks() {
-  if (!marks || !topic) return;
+  if (!marks || !topic || stackFeed?.singleDossierWorkflow?.defer('marks', paintMarks)) return;
   const count = marks.marked(topic.id).length;
   $('topic-marks-words').textContent = marksWords(count);
   $('topic-marks').hidden = !count || topicUnavailable;
@@ -8908,6 +8933,7 @@ function refreshDossierCounts(scopeOnly = false) {
         const answer = checkedView(await registry.cleanup.list(options =>
           api.view('topic_dossier_counts', { topic_id: paging.topicId, ...(scope && { window: scope }),
             ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }, options)), bootstrap.instance_id);
+        if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
         if (!openDossierPage(paging, access)) return;
         keepListAnchor(() => {
           paintDossierCounts(answer, paging);
@@ -9022,6 +9048,7 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
     const pages = wanted ? await readNamedMessagePages(ids, batch => readPage({ topic_id, message_ids: batch }), readCurrent)
       : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: background ? 30 : 12,
         ...(cursor === null ? {} : { cursor }) }) }];
+    if (background && stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
     await pressHold.over();
     if (!readCurrent() || !pages || pages.some(({ batch, page }) => !Array.isArray(page.items) ||
         batch && (page.next_cursor !== null || page.items.length !== batch.length ||
@@ -9150,6 +9177,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   const current = () => view?.enabled && view === singleDossier && canReadOpenDossiers() &&
     serial === landingSerial && access === listAccessEpoch && still();
   if (!current() || !root) return false;
+  if (view.root === root) stackFeed?.singleDossierWorkflow?.restoreSource();
   if (root === NOTICE_DOCK_ROOT) return openDockNotices({ restorePrevious: false });
   // A resident selection reaches its paint in the click's own turn.
   const prepared = prepareSingleDossier(root, current);
@@ -9210,7 +9238,8 @@ function paintSingleDossier({ modeChanged = false } = {}) {
     freshness?.invalidate('acts', 0, true);
     freshness?.request();
   }
-  openDossiers.setCurrent(root ?? null, true);
+  // Keep the row and its counts together at the old position until landing.
+  if (!stackFeed?.singleDossierWorkflow?.promotingSwipe) openDossiers.setCurrent(root ?? null, true);
   if (!stackFeed) return;
   if (root) stackFeed.state.waiting.delete(root);
   const refreshArrivals = root !== stackFeed.singleDossierRoot && singleDossier.enabled &&
@@ -9418,11 +9447,18 @@ function projectOpenDossierRow(row) {
 
 async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
   const topicId = topic.id;
-  const workflow = stackFeed?.singleDossierWorkflow?.view.enabled ? { one_dossier: true } : {};
-  const answer = checkedView(await registry.cleanup.list(options =>
-    api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
-      { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) },
-      { ...options, whileBusy })), bootstrap.instance_id);
+  const center = stackFeed?.singleDossierWorkflow;
+  const workflow = center?.view.enabled ? { one_dossier: true } : {};
+  let answer;
+  try {
+    answer = checkedView(await registry.cleanup.list(options =>
+      api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
+        { topic_id: topicId, ...args, ...workflow, ...(tag ? { name: tag.name } : { include_notices: true }) },
+        { ...options, whileBusy })), bootstrap.instance_id);
+  } finally {
+    // Even a read started before lift repaints the Dock on success or error.
+    if (center?.flight) await center.flight;
+  }
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
   if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
@@ -9883,7 +9919,9 @@ function dossierPlace() {
   history.scrollRestoration = 'manual';
   const remember = () => {
     if (retired || topicUnavailable || topic?.id !== topicId) return;
-    const center = stackFeed?.singleDossierWorkflow?.view;
+    const workflow = stackFeed?.singleDossierWorkflow;
+    if (workflow?.defer('place', remember)) return;
+    const center = workflow?.view;
     if (center?.enabled && center.root === null) {
       try { sessionStorage.removeItem(key); } catch { /* private storage can be unavailable */ }
       return;
@@ -12743,6 +12781,7 @@ async function refreshSeatPeople() {
     if (topicUnavailable || readFailure(error).kind === 'forbidden') return true;
     throw error;
   }
+  if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
   if (topicUnavailable) return true;
   if (!currentRun() || teamRead === false || !Array.isArray(answer.participants) || !Array.isArray(current.participants)) return false;
   const ended = new Set(answer.participants.filter(person => person.seat_ended).map(person => person.actor_id));
@@ -12818,6 +12857,9 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
     ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
     await before;
+    // A clear can notify subscribers before its receipt returns. Keep
+    // those ordinary refreshes in the same frame as the landing.
+    if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
     if (changes && !changes.current()) return;
     const seq = returns?.sequence();
     const outlineReturn = changes?.outlineReturn;
