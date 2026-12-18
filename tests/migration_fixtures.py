@@ -739,6 +739,7 @@ def current_legacy_rows(path):
                   "message_data_subjects"):
         assert rows.pop(table) == [], "no post-48 act in this fixture: " + table
     assert rows.pop("message_links") == [], "the old messages in these fixtures share no indexed links"
+    assert rows.pop("message_links_v2") == [], "the old messages in these fixtures share no web links"
     with sqlite3.connect(str(path)) as db:
         release_items = db.execute("SELECT number,items FROM releases").fetchall()
         expected_carriers = db.execute("SELECT s.media_id,m.topic_id,m.id FROM attachment_sources s "

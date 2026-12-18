@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from aim_next import store as store_module
-from aim_next.message_links import backfill_message_links, backfill_message_links_96, message_links
+from aim_next.message_links import backfill_message_links, backfill_message_links_v2, message_links
 from aim_next.migrations import STEPS, migrate
 from reader_fixture import ReaderCase
 import test_topic_images
@@ -16,8 +16,8 @@ from tools.ci_known_reds import read_json
 ARTIFACT = "https://claude.ai/artifact/sketch"
 PREVIEW = "https://fixture.test/preview/one"
 WEB = "https://example.test/garden?sort=new#spring"
-BEFORE_LINKS = next(step[0] for step in STEPS if backfill_message_links_96 in step[2])
-BEFORE_WEB = next(step[0] for step in STEPS if backfill_message_links in step[2])
+BEFORE_LINKS = next(step[0] for step in STEPS if backfill_message_links in step[2])
+BEFORE_WEB = next(step[0] for step in STEPS if backfill_message_links_v2 in step[2])
 
 
 class ParserCase(unittest.TestCase):
@@ -74,28 +74,59 @@ class MessageLinkCase(ReaderCase):
         self.edit(first, "Now see http://example.test/new.")
         self.assertEqual([r["url"] for r in self.links("other-reader")["items"]], ["http://example.test/new"])
 
-    def test_web_link_upgrade_and_downgrade_rebuild_only_the_derived_index(self):
+    def test_web_index_backfills_latest_words_without_replacing_the_original_table(self):
+        from tools.landing import rehearsal_checks
+
         message = self.post("https://obsolete.example/")
         self.edit(message, f"[Garden]({WEB}) {PREVIEW} http://example.test/ {ARTIFACT}")
-        statement = "SELECT kind,url,position FROM message_links WHERE message_id=? ORDER BY position"
-        current = schema(self.path)
-        records = everything(self.path)
-        self.assertEqual(self.sql(statement, (message,)), [
-            ("WEB", WEB, 0), ("PREVIEW", PREVIEW, 1),
-            ("WEB", "http://example.test/", 2), ("ARTIFACT", ARTIFACT, 3)])
-        for start in (BEFORE_WEB, BEFORE_LINKS):
-            migrate(self.path, "test-instance", self.binding, start)
-            if start == BEFORE_LINKS:
-                migrate(self.path, "test-instance", self.binding, BEFORE_WEB)
-            self.assertNotIn("'WEB'", self.sql("SELECT sql FROM sqlite_master WHERE name='message_links'")[0][0])
-            self.assertEqual(self.sql(statement, (message,)), [("PREVIEW", PREVIEW, 0), ("ARTIFACT", ARTIFACT, 1)])
-            legacy = everything(self.path)
-            self.assertEqual(legacy, dict(records, message_links=legacy["message_links"]))
-            migrate(self.path, "test-instance", self.binding)
-            self.assertEqual(schema(self.path), current)
-            self.assertEqual(everything(self.path), records)
-            self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
-            self.assertEqual(self.links()["items"][0]["title"], "Garden")
+        layout = schema(self.path)
+        current = everything(self.path)
+        original = [(PREVIEW, 0), (ARTIFACT, 1)]
+        expanded = [(WEB, 0), (PREVIEW, 1), ("http://example.test/", 2), (ARTIFACT, 3)]
+        legacy = "SELECT url,position FROM message_links ORDER BY position"
+        self.assertEqual(self.sql(legacy), original)
+        migrate(self.path, "test-instance", self.binding, BEFORE_WEB)
+        before = rehearsal_checks.snapshot(Path(self.path))
+        self.assertEqual(self.sql(legacy), original)
+        self.assertNotIn("message_links_v2", before["tables"])
+        for target in (None, BEFORE_WEB):
+            _, written, replaced = rehearsal_checks.migrate(
+                self.path, "test-instance", self.binding, target, list(before["tables"]))
+            after = rehearsal_checks.snapshot(Path(self.path), before)
+            self.assertEqual(rehearsal_checks.changed_tables(
+                before, after, written=written, replaced=replaced, restored=target is not None), [])
+            self.assertEqual(after["integrity"], ["ok"])
+            self.assertEqual(after["broken_references"], [])
+            if target is None:
+                self.assertEqual(set(after["tables"]) - set(before["tables"]), {"message_links_v2"})
+                self.assertEqual(self.sql("SELECT url,position FROM message_links_v2 ORDER BY position"), expanded)
+                self.assertEqual(schema(self.path), layout)
+                self.assertEqual(everything(self.path), current)
+                self.assertEqual(self.links()["items"][0]["title"], "Garden")
+        migrate(self.path, "test-instance", self.binding, BEFORE_LINKS)
+        migrate(self.path, "test-instance", self.binding, BEFORE_WEB)
+        self.assertEqual(self.sql(legacy), original)
+        migrate(self.path, "test-instance", self.binding)
+        self.assertEqual(everything(self.path), current)
+
+    def test_editing_only_web_links_refreshes_readers_and_preserves_rollback_positions(self):
+        self.participation("other-reader", True)
+        scope = {"kind": "actor", "id": "other-reader"}
+        for before, after, changed in ((PREVIEW, f"{WEB} {PREVIEW}", True),
+                                       (f"{WEB} {PREVIEW}", PREVIEW, True),
+                                       (WEB, "No links left", True),
+                                       (WEB, f"Updated words {WEB}", False)):
+            with self.subTest(before=before, after=after):
+                mid = self.post(before)
+                cursor = self.store.view("other-reader", "changes", {"scope": scope})["checkpoint"]
+                self.edit(mid, after)
+                items = self.store.view("other-reader", "changes", {"scope": scope, "cursor": cursor})["items"]
+                self.assertEqual([r["resource_id"] for r in items if r["resource_kind"] == "topic_links"],
+                                 ["t1"] if changed else [])
+                self.assertEqual(self.sql("SELECT url,position FROM message_links WHERE message_id=?", (mid,)),
+                                 [(PREVIEW, 0)] if PREVIEW in after else [])
+                self.assertEqual(self.sql("SELECT url,position FROM message_links_v2 WHERE message_id=? ORDER BY position",
+                                          (mid,)), [(url, pos) for url, _, _, pos in message_links(after)])
 
     def test_only_specialized_payload_links_get_a_shared_link_url(self):
         topic, item = "t-" + "a" * 32, "n-" + "b" * 32
@@ -153,7 +184,8 @@ class MessageLinkCase(ReaderCase):
             ("other-reader", {"kind": "topic", "id": "t1"}),
         ]
 
-        for body, expected in (("Still drawing", []), (ARTIFACT, [ARTIFACT]), (PREVIEW, [PREVIEW, ARTIFACT])):
+        for body, expected in (("Still drawing", []), (ARTIFACT, [ARTIFACT]), (PREVIEW, [PREVIEW, ARTIFACT]),
+                               (WEB, [WEB, PREVIEW, ARTIFACT])):
             cursors = [self.store.view(actor, "changes", {"scope": scope})["checkpoint"]
                        for actor, scope in scopes]
             reply = self.committed(self.command(
@@ -239,7 +271,7 @@ class MessageLinkCase(ReaderCase):
             self.rejected(self.command("message.unsend", target={"message_id": source}), "MESSAGE_SEEN")
 
     def test_join_changes_root_and_move_changes_topic_for_an_existing_link(self):
-        source = self.post(ARTIFACT)
+        source = self.post(f"{WEB} {ARTIFACT}")
         joined = self.post(PREVIEW)
         self.committed(self.command("stack.join", {"into": source}, {"message_id": joined}, {"join_revision": 0}))
         self.assertEqual({r["root_id"] for r in self.links()["items"]}, {source})
@@ -254,6 +286,12 @@ class MessageLinkCase(ReaderCase):
                                     {"source_topic_id": "t1", "move_revision": 0}))
         self.assertEqual(self.links()["items"], [])
         self.assertEqual({r["message_id"] for r in self.links(topic="other-topic")["items"]}, {source, joined})
+
+        rows = self.links(topic="other-topic")["items"]
+        self.assertEqual([row["url"] for row in rows], [PREVIEW, WEB, ARTIFACT])
+        migrate(self.path, "test-instance", self.binding, BEFORE_WEB)
+        self.assertEqual(self.sql("SELECT topic_id,url,position FROM message_links ORDER BY seq DESC"),
+                         [("other-topic", PREVIEW, 0), ("other-topic", ARTIFACT, 0)])
 
     def put_cover(self, root, payload):
         self.committed(self.command("stack.cover", {"nature": "Build", "payload": {

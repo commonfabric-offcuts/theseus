@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 
-from .message_links import (MESSAGE_LINK_DOWN, MESSAGE_LINK_SCHEMA, MESSAGE_LINK_SCHEMA_96,
-                            backfill_message_links, backfill_message_links_96)
+from .message_links import (MESSAGE_LINK_DOWN, MESSAGE_LINK_SCHEMA, MESSAGE_LINK_DOWN_V2, MESSAGE_LINK_SCHEMA_V2,
+                            backfill_message_links, backfill_message_links_v2)
 from .dossier_move import IMAGE_EDIT_DOWN, IMAGE_EDIT_UP, MOVE_SCHEMA, MOVE_DOWN, MOVE_OCCUPIED
 from .dossier_tags import (TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED,
                            RESOURCE_TAG_SCHEMA, RESOURCE_TAG_DOWN, RESOURCE_TAG_OCCUPIED,
@@ -312,7 +312,7 @@ STEPS = (
     ("92", "93", WATCHER_UP, WATCHER_DOWN, None),
     ("93", "94", POST_ANSWER_UP, POST_ANSWER_DOWN, POST_ANSWER_OCCUPIED),
     ("94", "95", IMAGE_EDIT_UP, IMAGE_EDIT_DOWN, None),
-    ("95", "96", MESSAGE_LINK_SCHEMA_96 + [backfill_message_links_96], MESSAGE_LINK_DOWN, None),
+    ("95", "96", MESSAGE_LINK_SCHEMA + [backfill_message_links], MESSAGE_LINK_DOWN, None),
     # Item 434. Even a taken-back emoji keeps its revision across restarts.
     ("96", "97", EMOJI_UP, EMOJI_DOWN, EMOJI_OCCUPIED),
     ("97", "98", DESIGN_UP, DESIGN_DOWN, DESIGN_OCCUPIED),
@@ -323,8 +323,7 @@ STEPS = (
     ("102", "103", WIKI_UP, WIKI_DOWN, WIKI_OCCUPIED),
     ("103", "104", WIKI_LATER_UP, WIKI_LATER_DOWN, WIKI_LATER_OCCUPIED),
     ("104", "105", WIKI_PLACEMENT_INDEX_UP, WIKI_PLACEMENT_INDEX_DOWN, None),
-    ("105", "106", MESSAGE_LINK_DOWN + MESSAGE_LINK_SCHEMA + [backfill_message_links],
-     MESSAGE_LINK_DOWN + MESSAGE_LINK_SCHEMA_96 + [backfill_message_links_96], None),
+    ("105", "106", MESSAGE_LINK_SCHEMA_V2 + [backfill_message_links_v2], MESSAGE_LINK_DOWN_V2, None),
 )
 
 

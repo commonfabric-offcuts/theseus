@@ -61,6 +61,7 @@ class WikiPlacementIndexCase(ReaderCase):
         self.place(page, "Weather", 200)
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100), ("Weather", 200)])
 
+        self.migrate_to(INDEX_VERSION)
         recorded = everything(self.path)
         self.migrate_to(BEFORE_INDEX)
         self.assertEqual(schema(self.path), before)

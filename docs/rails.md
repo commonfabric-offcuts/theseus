@@ -458,11 +458,11 @@ when those words came from a different message. Moves and joins resolve the root
 the reader. Whispers, withdrawn or removed messages, and messages agents
 cannot read during an edit follow the source's access rules.
 
-The derived `message_links` index stores the message sequence for ordered
-reads and updates on publication and each saved edit. Schema 106 rebuilds
-the index from each message's latest words. Rolling back to 105 rebuilds the
-four earlier kinds in their original order. Neither step changes messages
-or revisions.
+Schema 106 adds `message_links_v2` for ordered topic reads and backfills it
+from each message’s latest words. Posts and edits update both indexes in
+one transaction. Moves update both topic IDs. The original `message_links`
+keeps dense positions for its four kinds so a rollback can drop just the
+new table and its move trigger. Neither migration writes to the old index.
 Kinds are `ARTIFACT` for Claude artifacts, `PR` for GitHub pull requests,
 `PREVIEW` for local, tailnet and explicit preview or mockup routes,
 `PAGE` for a Theseus topic query naming a Notebook page, and `WEB` for other
