@@ -98,7 +98,15 @@ class MessageLinkCase(ReaderCase):
             self.assertEqual(self.links()["items"][0]["title"], "Garden")
 
     def test_only_specialized_payload_links_get_a_shared_link_url(self):
-        page = "?topic=t-" + "a" * 32 + "&page=n-" + "b" * 32
+        topic, item = "t-" + "a" * 32, "n-" + "b" * 32
+        opening = {"opening_id": "garden"}
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": topic, "title": "Garden", "participants": ["agent-a"],
+            "body": "Garden plans", "attachments": [],
+        }, opening, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", {}, opening, {"opening_revision": 1}))
+        self.committed(self.memory(item=item, scope={"kind": "topic", "id": topic}))
+        page = f"?topic={topic}&page={item}"
         for url in (WEB, ARTIFACT, PREVIEW, page, "https://github.com/a/b/pull/3/files"):
             root = self.post(url)
             self.committed(self.command("stack.cover", {"nature": "Build", "payload": {

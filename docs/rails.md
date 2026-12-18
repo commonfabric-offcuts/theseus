@@ -467,8 +467,9 @@ Kinds are `ARTIFACT` for Claude artifacts, `PR` for GitHub pull requests,
 `PREVIEW` for local, tailnet and explicit preview or mockup routes,
 `PAGE` for a Theseus topic query naming a Notebook page, and `WEB` for other
 valid HTTP and HTTPS addresses. Theseus topic and message links stay out
-of the index on every host. Only the four earlier kinds supply a cover
-payload's `shared_link_url`.
+of the index on every host. Knowledge and the sidebar show all five kinds.
+Only the four earlier kinds appear in a cover's automatic Links list or
+supply a cover payload's `shared_link_url`.
 Core supplies a PAGE's current title and in-app target when the named page
 and topic are readable and agree about the page's scope. Its original URL stays
 available for identity and deduplication. For international host
