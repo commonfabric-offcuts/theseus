@@ -40,8 +40,11 @@ export class OutlineFolders {
     this.counts = null;
   }
   aliasOf(item, folder) {
-    if (!hasPlacement(item) || item.home === folder) return null;
-    const home = item.home === null ? this.outcomeTitle() : this.rows.get(item.home)?.folder.name;
+    const id = this.homeOf(item);
+    // A full page may omit a row's placement fields. The root's answer
+    // still identifies the selected topic's home independently.
+    if (id === folder || this.selectedHome?.id !== item.id && !hasPlacement(item)) return null;
+    const home = id === null ? this.outcomeTitle() : this.rows.get(id)?.folder.name;
     return home ? `Alias · lives in ${home}` : 'Alias';
   }
   make(folder) {
@@ -132,8 +135,10 @@ export class OutlineFolders {
     // The tree can stay the same while a different page or home is
     // confirmed. Refresh only the mounted lists that can gain or lose it.
     if (before?.id !== this.selectedHome?.id || before?.home !== this.selectedHome?.home) {
-      for (const home of new Set([before?.home, this.selectedHome?.home]))
-        this.rows.get(home)?.rail?.paint();
+      for (const [id, { rail }] of this.rows) {
+        if (rail && (id === before?.home || id === this.selectedHome?.home ||
+            rail.pages.loaded.has(before?.id) || rail.pages.loaded.has(this.selectedHome?.id))) rail.paint();
+      }
     }
   }
   homeOf(topic) {

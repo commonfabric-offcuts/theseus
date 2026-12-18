@@ -257,8 +257,11 @@ export class TopicPages {
     // cursor. A missing answer, unlike a confirmed null, proves no placement.
     const inRootNow = here && (this.selectedHome?.topic_id === current.id ? this.selectedHome.home === null :
       hasPlacement(current) ? current.home === null : this.folders?.length === 0);
-    const visibleHere = here && (!scoped || loadedCurrent || (this.folderId
-      ? (this.homeOf ? this.homeOf(current) : current.home) === this.folderId : inRootNow));
+    // The root can confirm a move before either folder has refreshed.
+    // Keep cached aliases, but don't inject the old home as a second row.
+    const home = here && this.folderId && (this.homeOf ? this.homeOf(current) : current.home);
+    const cached = loadedCurrent && (!this.folderId || home === undefined || loadedCurrent.home !== this.folderId);
+    const visibleHere = here && (!scoped || cached || (this.folderId ? home === this.folderId : inRootNow));
     const loaded = new Map(this.loaded);
     if (this.conversation && listOf(this.conversation, this.apart) === this.list) loaded.set(this.conversation.id, this.conversation);
     const inRoot = item => this.outlineScope !== 'root' || item === this.conversation || hasPlacement(item) && item.home === null;
@@ -647,7 +650,7 @@ export class TopicRail {
     this.paint(true);
   }
 
-  row(item) {
+  row(item, labelsOnly = false) {
     let link = this.links.get(item.id);
     if (!link) {
       link = document.createElement('a'); link.className = 'nav-item'; link.dataset.topicId = item.id;
@@ -694,15 +697,17 @@ export class TopicRail {
     link.href = routeHref(hasUnread(item)
       ? topicTarget(item.id, null, 'unread')
       : topicTarget(item.id, question, question || hasReaderWait(item, this.reader) ? 'waiting' : null));
-    if (item.id === this.selected?.id) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+    if (!labelsOnly) {
+      if (item.id === this.selected?.id && !alias) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
     this.rowItems.set(link, item);
     return link;
   }
   paintActorNames() {
     for (const link of this.links.values()) {
       const item = this.rowItems.get(link);
-      if (item) this.row(item);
+      if (item) this.row(item, true);
     }
   }
 
@@ -783,6 +788,8 @@ export class TopicRail {
     // holds the current arrangement of topic rows.
     const folderRows = this.denied ? [] : this.foldersAtLevel?.(this.pages, asked) ?? [];
     const hold = this.pointed && !asked, focused = document.activeElement;
+    // A pointer or keyboard hold preserves position, never selection.
+    for (const [id, link] of this.links) if (!owner.has(id)) link.removeAttribute('aria-current');
     this.owed = hold;
     if (!hold) {
       // The focused row stays in the list that holds it, where it is, until focus moves on.

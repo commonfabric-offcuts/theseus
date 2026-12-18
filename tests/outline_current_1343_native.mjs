@@ -172,6 +172,63 @@ try {
         await context.close();
       }
     }
+
+  // The other window moves the selected topic into a folder which has
+  // already loaded an alias. Keep both old lists cached through the move.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const gate = Promise.withResolvers();
+  let delayed = 0, reached = false;
+  try {
+    await page.addInitScript(({ instance, actor }) =>
+      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true })),
+      { instance, actor });
+    await page.goto(origin + '/?topic=filed');
+    await page.locator('body[data-ready=true]').waitFor();
+    const scope = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
+    const name = id => scope.locator('.ol-folder[data-folder-id="' + id + '"] > .ol-folder-name');
+    const childRow = id => scope.locator('.ol-folder[data-folder-id="' + id + '"] a[data-topic-id=filed]');
+    for (const id of [parent, child, alias]) await name(id).locator('.ol-folder-title').click();
+    await childRow(child).locator('.topic-state.mine').waitFor();
+    await childRow(alias).locator('.ol-alias-arrow').waitFor();
+    await name(alias).locator('.ol-folder-title').click();
+    await childRow(child).focus();
+    await page.mouse.move(650, 300);
+    await page.route('**/api/view*', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name === 'workspace_topics' && args.scope === 'root' && args.selected_topic_id) {
+        const response = await route.fetch();
+        const home = (await response.json()).selected_home;
+        if (home?.home === alias) reached = true;
+        return route.fulfill({ response });
+      }
+      if (reached && name === 'workspace_topics' && [child, alias].includes(args.folder_id)) {
+        ++delayed;
+        await gate.promise;
+      }
+      await route.continue().catch(() => {});
+    });
+    await commit({ method: 'folder', kind: 'folder.place', args: { topic_ids: ['filed'], mode: 'move', dest: alias },
+      target: { workspace_id: 'w1' } });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await scope.locator('.ol-folder[data-folder-id="' + alias + '"] > [data-current-topic]').waitFor();
+    const selected = scope.locator('a[data-topic-id=filed][aria-current=page]:visible');
+    assert.equal(await selected.count(), 0);
+    await scope.screenshot({ path: join(output, 'moved-closed.png') });
+    await name(alias).focus();
+    await page.keyboard.press('ArrowRight');
+    await selected.waitFor();
+    assert.equal(await selected.count(), 1);
+    assert.equal(await childRow(alias).getAttribute('aria-current'), 'page');
+    assert.equal(await childRow(alias).getAttribute('data-folder-alias'), null);
+    await scope.screenshot({ path: join(output, 'moved-open.png') });
+    assert.ok(delayed > 0);
+    console.log('Moved while folder reads waited:', delayed);
+  } finally {
+    gate.resolve();
+    await context.close();
+  }
 } finally {
   await browser?.close();
   fixture.stdin.end();
