@@ -163,7 +163,7 @@ import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { MessageWindows } from './message-windows.mjs';
 import { ImageWindows } from './image-windows.mjs';
 import { keepWindowScroll } from './window-scroll.mjs';
-import { configureImageWindows, openImageTab } from './image-window-links.mjs';
+import { configureImageWindows, messagePictures, openImageTab, stashPictureRun, takePictureRun } from './image-window-links.mjs';
 import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
@@ -1961,7 +1961,7 @@ function drawCoverImage(attachment, messageId, topicId, className = 'cover-paylo
     const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
     return available() && media.inline ? media.blob : null;
   }, undefined, { alt: 'Open ' + (attachment.name || 'cover image'), cardControl: true,
-    imageSource: { attachment, source_ref: source, topic_id: topicId } });
+    imageSource: { attachment, source_ref: source, topic_id: topicId, useMessagePictures: className === 'cover-payload-image' } });
   bindAttachmentMenu(host, { ...attachmentActions({ attachment, source, topicId, api,
     instanceId: bootstrap.instance_id, current: available, notice: () => {}, inline: true }),
     anchor: () => host.querySelector('img') });
@@ -1991,6 +1991,7 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero, removed
         JSON.stringify(visibleFiles(latest.attachments ?? [])) === original;
     };
     paintSentAttachmentTiles(host, files.filter(additional), { source, topicId, api, instanceId: bootstrap.instance_id,
+      pictureAttachments: files,
       current: showing, notice: failure => showLine(line, failure || '') });
     host.append(line);
   };
@@ -2036,7 +2037,7 @@ function notebookPictureMenu(host, attachment, source, current, notice) {
 }
 // Reader pictures share the thumbnail reader's verified bytes and lifecycle,
 // and scroll below the message's words at the width of its reading pane.
-function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.id) {
+function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.id, pictures) {
   const host = node('div', undefined, 'reader-picture');
   const name = attachment.name || 'Image';
   const available = () => !retired && host.isConnected && current();
@@ -2055,14 +2056,14 @@ function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.
   }, image => {
     host.prepend(image);
     setInlineImageRatio(image, savedSize);
-  }, { alt: name, imageSource: { attachment, source_ref: sourceRef, topic_id: topicId } });
+  }, { alt: name, imageSource: { attachment, source_ref: sourceRef, topic_id: topicId, pictures } });
   const retry = button(`Retry ${name}`, paint);
   retry.classList.add('reader-picture-retry');
   const open = node('button', 'Open in new tab', 'reader-picture-open');
   open.type = 'button';
   open.onclick = event => {
     if (!available()) return;
-    if (sourceRef?.kind === 'message') openImageTab({ attachment, source_ref: sourceRef }, open);
+    if (sourceRef?.kind === 'message') openImageTab({ attachment, source_ref: sourceRef, pictures }, open, bootstrap);
     else openThumbnail(host.querySelector('img'), event);
   };
   host.append(retry, open);
@@ -2076,6 +2077,7 @@ function sourceAttachments(presentation) {
   const { source_ref: ref, attachments } = presentation.source;
   const picture = attachment => ref.kind === 'message' && isPictureAttachment(attachment);
   const items = attachments ?? [];
+  const pictureSources = messagePictures(items, ref, presentation.source.topic_id);
   const pictures = reader.sourcePictures;
   pictures?.replaceChildren();
   const host = $('source-attachments');
@@ -2096,7 +2098,7 @@ function sourceAttachments(presentation) {
       if (failure) { mine.said = [`${attachment.name ?? 'attachment'}:`, failure]; last = mine; reader.notice(mine.said); }
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
     };
-    if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice, presentation.source.topic_id));
+    if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice, presentation.source.topic_id, pictureSources));
     else host.append(sentAttachmentControl(attachment, ref, current, notice, {
       topicId: presentation.source.topic_id, downloads: readerFileDownloads }));
   }
@@ -10873,7 +10875,7 @@ async function initialize() {
   configureAttachmentMenus(messageAttachmentMenuActions);
   configureImageWindows((ref, opener) => {
     // Keep a separate editing sheet open with its writing and choices intact.
-    if (opener.closest('dialog:modal:not(#reader, .agent-card-output-sheet)')) openImageTab(ref, opener);
+    if (opener.closest('dialog:modal:not(#reader, .agent-card-output-sheet)')) openImageTab(ref, opener, bootstrap);
     else run(() => openImageWindow(ref, opener));
   });
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
@@ -15209,6 +15211,7 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
     watchSourceChanges: (changed, filesChanged) => shell.follow({ messageEdited: changed, filesChanged }),
     paintAttachments: (strip, files, source, owns, line) => {
       paintSentAttachmentTiles(strip, files, { source: source.source_ref, topicId: source.topic_id, api,
+        pictureAttachments: source.attachments ?? files,
         instanceId: bootstrap.instance_id, current: owns, notice: failure => showLine(line, failure || ''), later: true });
     },
     boundary: () => {
@@ -15388,7 +15391,10 @@ async function openImageWindow(ref, opener) {
   const windows = imageWindowsForPage();
   if (!windows.desktop.matches) {
     const target = { kind: 'image', id: ref.attachment.id, message: ref.source_ref.id };
-    return openDestination(target, 'the image', opener);
+    const cancelRun = stashPictureRun(window, bootstrap, ref);
+    const opened = await openDestination(target, 'the image', opener);
+    if (opened === false) cancelRun();
+    return opened;
   }
   const dialog = opener.closest('dialog[open]');
   let returnTo = opener;
@@ -15417,7 +15423,9 @@ async function initializeImagePage(route) {
   document.querySelector('.rail').hidden = true;
   $('topic-title').textContent = 'Image'; $('topic-description').textContent = '';
   const host = $('image-page'); host.hidden = false;
-  const page = new ImagePage({ host, route, current: () => !retired, handles: { api, bootstrap,
+  const ref = takePictureRun(window, bootstrap, route);
+  const page = new ImagePage({ host, route, ref, title: $('topic-title'), byline: $('topic-description'),
+    nameOf: displayActor, current: () => !retired, handles: { api, bootstrap,
     view: (name, args) => pipelineView(name, args), inTurn: job => job() } });
   window.addEventListener('pagehide', () => page.dispose());
   await followCommits(() => page.load())();

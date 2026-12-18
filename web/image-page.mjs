@@ -1,29 +1,94 @@
 import { imageDensity } from './image-view.mjs';
-import { verifiedImage } from './image-rail-menu.mjs';
+import { attachmentMenuItems, verifiedImage } from './image-rail-menu.mjs';
+import { imageUpdate } from './image-update.mjs';
 import { messageLink } from './links.mjs';
+import { messageWriter } from './message-attribution.mjs';
+import { timeNode } from './times.mjs';
+import { imageKey, imageWindowHref, messagePictures, pictureArrowKey, pictureArrows, pictureRun } from './image-window-links.mjs';
 
 // A stable authenticated address for one image. Source access is checked on
 // refresh; unchanged authorized bytes are retained, not downloaded each commit.
 export class ImagePage {
-  constructor({ host, handles, route, current = () => true }) {
-    Object.assign(this, { host, handles, route, current }); this.serial = 0;
+  constructor({ host, handles, route, ref = { source_ref: { kind: 'message', id: route.message }, attachment: { id: route.id } },
+    title, byline, nameOf, current = () => true }) {
+    Object.assign(this, { host, handles, ref, title, byline, nameOf, current }); this.serial = 0;
+    this.setRun(ref);
+    this.title?.classList.add('image-page-title');
+    host.addEventListener('keydown', event => {
+      const direction = pictureArrowKey(event);
+      if (!direction || this.run.pictures.length < 2) return;
+      event.preventDefault();
+      this.stepPicture(direction);
+    });
   }
-  dispose() { ++this.serial; this.resize?.disconnect(); if (this.url) URL.revokeObjectURL(this.url); this.url = null; this.cached = null; this.host.replaceChildren(); }
-  async load() {
+  setRun(ref) {
+    this.run = pictureRun(ref);
+    this.index = this.run.pictures.findIndex(picture => imageKey(picture) === imageKey(ref));
+  }
+  paintTitle(name) {
+    if (!this.title) return;
+    this.title.textContent = name;
+    this.title.title = name;
+  }
+  addArrows(view) {
+    const frame = view.ownerDocument.createElement('div');
+    frame.className = 'image-page-frame';
+    frame.toggleAttribute('data-picture-run', this.run.pictures.length > 1);
+    frame.tabIndex = -1;
+    frame.append(view);
+    pictureArrows(frame, direction => this.stepPicture(direction)).paint(this.index, this.run.pictures.length);
+    return frame;
+  }
+  stepPicture(direction) {
+    const next = this.run.pictures[this.index + direction];
+    if (!next || !this.current()) return;
+    this.dispose();
+    this.index += direction;
+    this.ref = next;
+    this.cached = null;
+    this.paintTitle('Opening image…');
+    this.byline?.replaceChildren();
+    const { history } = this.host.ownerDocument.defaultView;
+    history.replaceState(history.state, '', imageWindowHref(next));
+    void this.load({ focus: true });
+  }
+  dispose() {
+    ++this.serial;
+    this.resize?.disconnect();
+    this.host.querySelector('.image-page-view img')?.removeAttribute('src');
+    this.host.replaceChildren();
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = this.cached = null;
+  }
+  async load({ focus = false } = {}) {
     const serial = ++this.serial, current = () => serial === this.serial && this.current();
     try {
-      const media = await verifiedImage(this.handles, { source_ref: { kind: 'message', id: this.route.message }, attachment: { id: this.route.id } }, current, this.cached);
+      const media = await verifiedImage(this.handles, this.ref, current, this.cached);
       if (!current()) return;
-      if (this.cached && this.url && this.cached.attachment.sha256 === media.attachment.sha256) return true;
+      if (this.cached && this.url && this.cached.attachment.sha256 === media.attachment.sha256) {
+        void this.refreshAsk?.();
+        return true;
+      }
       const density = await imageDensity(media.blob);
       if (!current()) return;
       this.resize?.disconnect();
-      if (this.url) URL.revokeObjectURL(this.url);
+      const previousUrl = this.url;
+      this.host.querySelector('.image-page-view img')?.removeAttribute('src');
       this.url = URL.createObjectURL(media.blob); this.cached = media;
+      if (this.ref.useMessagePictures) this.setRun({ ...this.ref,
+        pictures: messagePictures(media.source.attachments ?? [], this.ref.source_ref, media.source.topic_id) });
       const doc = this.host.ownerDocument, image = doc.createElement('img');
+      this.paintTitle(media.attachment.name || 'Image');
+      if (this.byline) {
+        const author = this.nameOf?.(messageWriter(media.source));
+        this.byline.replaceChildren(...(author ? [author] : []));
+        if (Number.isSafeInteger(media.source.sent_ms))
+          this.byline.append(...(author ? [' · '] : []), timeNode(media.source.sent_ms, doc));
+      }
       image.alt = media.attachment.name;
       const view = doc.createElement('div'); view.className = 'image-page-view';
       view.append(image);
+      const frame = this.addArrows(view);
       const zoom = doc.createElement('button'); zoom.className = 'image-page-zoom'; zoom.type = 'button';
       zoom.textContent = 'Screen size'; zoom.setAttribute('aria-pressed', 'false'); zoom.hidden = true;
       zoom.onclick = () => {
@@ -37,19 +102,98 @@ export class ImagePage {
       const updateZoom = () => {
         const width = image.naturalWidth;
         zoom.hidden = !width || (!view.hasAttribute('data-actual-size') &&
-          Math.abs(width / density - Math.min(width, view.clientWidth)) < .5);
+          Math.abs(width / density - image.getBoundingClientRect().width) < .5);
       };
       this.resize = new doc.defaultView.ResizeObserver(updateZoom);
       this.resize.observe(view);
       image.onload = updateZoom;
-      image.src = this.url;
-      const download = doc.createElement('a'); download.href = this.url; download.download = media.attachment.name; download.textContent = 'Download ' + media.attachment.name;
-      const source = doc.createElement('a'); source.href = messageLink(media.source.topic_id, this.route.message); source.textContent = 'Open its message';
+      const download = doc.createElement('a'); download.href = this.url; download.download = media.attachment.name;
+      download.textContent = 'Download';
+      download.setAttribute('aria-label', 'Download ' + media.attachment.name);
+      const source = doc.createElement('a'); source.href = messageLink(media.source.topic_id, this.ref.source_ref.id); source.textContent = 'Open its message';
       const actions = doc.createElement('p'); actions.append(source, ' · ', download, zoom);
-      this.host.replaceChildren(actions, view); return true;
+      const notice = doc.createElement('span');
+      notice.className = 'image-page-notice';
+      notice.setAttribute('role', 'status');
+      this.addActions(actions, notice, media);
+      this.host.replaceChildren(actions, notice, frame);
+      if (previousUrl) URL.revokeObjectURL(previousUrl);
+      if (this.run.pictures.length > 1) {
+        const counter = doc.createElement('span'); counter.className = 'picture-run-position';
+        counter.setAttribute('aria-live', 'polite');
+        const size = () => { counter.textContent = `${image.naturalWidth} × ${image.naturalHeight} · ${this.index + 1} of ${this.run.pictures.length}` +
+          (this.run.files ? ' · Files' : ''); };
+        image.addEventListener('load', size, { once: true });
+        frame.after(counter);
+      }
+      image.src = this.url;
+      if (focus) frame.focus({ preventScroll: true });
+      return true;
     } catch (error) {
       if (!current()) return;
-      this.dispose(); this.host.textContent = 'Image unavailable. ' + error.message; return false;
+      this.dispose();
+      this.paintTitle('Image unavailable');
+      this.byline?.replaceChildren();
+      const view = this.host.ownerDocument.createElement('div');
+      view.className = 'image-page-view';
+      view.textContent = 'Image unavailable. ' + error.message;
+      const frame = this.addArrows(view);
+      this.host.append(frame);
+      if (focus) frame.focus({ preventScroll: true });
+      return false;
     }
+  }
+
+  addActions(actions, status, media) {
+    const doc = actions.ownerDocument, win = doc.defaultView;
+    const ref = this.ref, url = this.url;
+    const active = () => this.current() && this.ref === ref && this.url === url;
+    const report = error => { if (active()) status.textContent = error?.message ?? error ?? ''; };
+    const read = () => verifiedImage(this.handles, ref, active, media);
+    const [copy] = attachmentMenuItems({ doc, inline: true, label: 'Image', read, current: active, notice: report });
+    const button = label => {
+      const element = doc.createElement('button');
+      element.type = 'button';
+      element.textContent = label;
+      actions.append(element);
+      return element;
+    };
+    button('Copy image').onclick = () => copy.act();
+    const origin = {}, update = imageUpdate(this.handles, media, win, origin);
+    this.refreshAsk = null;
+    if (!update) return;
+    const ask = button('Ask for update');
+    let checking = false, sending = false, retry = false;
+    this.refreshAsk = async () => {
+      if (!active() || checking || sending) return;
+      checking = ask.disabled = true;
+      try {
+        const waiting = await update.waiting();
+        if (!active()) return;
+        retry = false;
+        ask.disabled = waiting;
+        ask.textContent = waiting ? 'Waiting for an image update' : 'Ask for update';
+      } catch (error) {
+        if (!active()) return;
+        retry = true;
+        ask.disabled = false;
+        ask.textContent = 'Retry checking for an image update';
+        report(error);
+      } finally { checking = false; }
+    };
+    ask.onclick = async () => {
+      if (!active()) return;
+      if (retry) return this.refreshAsk();
+      sending = ask.disabled = true;
+      try {
+        const latest = imageUpdate(this.handles, await read(), win, origin);
+        await latest?.send(() => {}, active);
+      } catch (error) { report(error); }
+      finally {
+        sending = false;
+        if (active()) void this.refreshAsk();
+      }
+    };
+    void this.refreshAsk();
   }
 }

@@ -2838,6 +2838,29 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 .image-window[data-folded="true"]>.floating-window-body{display:none}
 .image-window .floating-window-body>img{position:absolute;inset:0 auto auto 0;max-width:none;max-height:none;user-select:none}
 .image-window .floating-window-body>span{padding:1rem;text-align:center;color:#afb7b7;font-size:.85rem}
+#image-page{overflow-wrap:anywhere}
+.title-row .image-page-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.image-page-frame{position:relative}
+.image-page-frame[data-picture-run] .image-page-view:not([data-actual-size])>img{
+  max-block-size:calc(100dvh - 13rem);object-fit:contain;
+}
+.picture-arrow{
+  position:absolute;inset-block-start:50%;transform:translateY(-50%);z-index:1;
+  inline-size:2.25rem;block-size:2.25rem;padding:0;border-radius:50%;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--panel) 88%,transparent);color:var(--ink);
+  font-size:1.5rem;line-height:1;opacity:0;cursor:pointer;
+}
+.picture-previous{inset-inline-start:.5rem}
+.picture-next{inset-inline-end:.5rem}
+.picture-arrow[hidden]{display:none}
+.floating-window-body:hover>.picture-arrow,.image-page-frame:hover>.picture-arrow,
+.floating-window-body:focus-within>.picture-arrow,.image-page-frame:focus-within>.picture-arrow{opacity:1}
+.picture-arrow:disabled{cursor:default}
+.floating-window-body:hover>.picture-arrow:disabled,.image-page-frame:hover>.picture-arrow:disabled,
+.floating-window-body:focus-within>.picture-arrow:disabled,.image-page-frame:focus-within>.picture-arrow:disabled{opacity:.38}
+@media(pointer:coarse){.picture-arrow{opacity:1}.picture-arrow:disabled{opacity:.38}}
+.picture-run-position{margin-inline-end:.5rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+#image-page .picture-run-position{display:block;margin-block:.35rem}
 .image-window [data-pannable]{cursor:grab;touch-action:none}
 .image-window .image-window-panning{cursor:grabbing}
 .image-window-expand[aria-pressed=true]{box-shadow:inset 0 0 0 1px #565b5c}
