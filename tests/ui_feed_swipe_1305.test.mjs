@@ -44,13 +44,17 @@ function feedSwipe({ starred = false, dock = true, below = false, whole = true }
   Object.defineProperty(feed, 'state', { value: {
     stacks: [stack], sections: new Map([['a', section]]), starred: new Set(starred ? ['a'] : []), recordRows: new Set(),
   } });
+  let stamp = 0;
   const wheel = (deltaX, metaKey = false, shiftKey = false) => feed.wheeled({
-    target: section, timeStamp: performance.now(), deltaX, deltaY: 0, metaKey, shiftKey, preventDefault() {},
+    target: section, timeStamp: (stamp += 16), deltaX, deltaY: 0, metaKey, shiftKey, preventDefault() {},
   });
   touchSwipe(list, () => feed.prepareDossierSwipe(gesture));
   const touch = (type, x, metaKey = false, shiftKey = false) => {
     const points = [{ identifier: 1, clientX: x, clientY: 40 }];
-    list.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
+    stamp += type === 'touchstart' ? 400 : 16;
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, 'timeStamp', { value: stamp });
+    list.dispatchEvent(Object.assign(event, {
       touches: type === 'touchend' ? [] : points, changedTouches: points, metaKey, shiftKey,
     }));
   };

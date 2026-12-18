@@ -6,7 +6,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { writing } from './pane-keys.mjs';
 import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
-import { finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
+import { commitTouchSwipe, consumeTail, finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { closeUp } from './fold-motion.mjs';
 import { dossierRailRow, flashKeptRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
@@ -1308,6 +1308,7 @@ export class OpenDossiers {
 
   listenForSwipe(box) {
     box.addEventListener('wheel', event => {
+      if (consumeTail(box.ownerDocument, event)) return;
       if (this.editorsOwnInput(event.target)) { this.finishWheel(false); return; }
       wheelSwipe(box, event, (target, across) => {
         if (across > 0) {
@@ -1371,7 +1372,9 @@ export class OpenDossiers {
     this.cancelPointerSwipe();
     this.swipedBox = null;
     const touch = event.pointerType === 'touch';
-    if (touch && !event.target.closest('.open-dossier-folder')) return;
+    // A vertical drift can transfer this contact from touchSwipe to a
+    // folder drag. Never arm that second path for a consumed touch.
+    if (touch && (consumeTail(this.doc, event) || !event.target.closest('.open-dossier-folder'))) return;
     const row = event.target.closest(ROW);
     const projection = row && this.rowProjection(row);
     if (event.button !== 0 || !projection || !this.readCurrent() || this.editorsOwnInput(event.target)) return;
@@ -1461,6 +1464,7 @@ export class OpenDossiers {
     if (swipe?.id !== event.pointerId) return;
     this.cancelPointerSwipe();
     if (event.type !== 'pointerup' || !swipe.dragged || !this.readCurrent() ||
+        (swipe.cancelTouchSwipe && consumeTail(this.doc, event)) ||
         !swipe.row.getClientRects().length || this.editorsOwnInput(swipe.row)) return;
 
     const point = tearPoint(event, swipe);
@@ -1479,6 +1483,7 @@ export class OpenDossiers {
     }
     const across = event.clientX - swipe.x;
     if (Math.abs(across) < 80 || Math.abs(event.clientY - swipe.y) > 40 || !this.keptRow(swipe.row)) return;
+    if (swipe.cancelTouchSwipe) commitTouchSwipe(this.doc, event);
     if (across < 0) this.land(swipe.row).catch(this.failed);
     else flashKeptRow(swipe.row);
   }
