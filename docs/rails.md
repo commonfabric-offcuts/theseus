@@ -141,6 +141,13 @@ vanishes under the hand.
   the clicked link still opens. The tab keeps the queued name and its
   original write. When the earlier change is resolved, the name can be sent.
 
+The outline uses the highlight color for the current open topic or outcome
+and the matching ink for its text, icons and counts. When the topic's home
+is inside a closed folder, the outermost closed folder on that path carries
+the bar. Opening the last closed folder returns the bar to the topic.
+Closing a folder keeps the topic open. The first root read includes the
+selected topic's home so this works before any folder contents load.
+
 An outcome's Build topics show once, in the right rail (item 297). On an
 outcome whose pipeline is on, an agent-created topic some piece is built in
 (a release's among them) is a Build topic, and the outline lists it not: it is a row of the

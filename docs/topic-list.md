@@ -254,7 +254,7 @@ said, and for a reader outside a person's whisper that reopened the topic
 
 ## `workspace_topics`
 
-- `args`: `{workspace_id, cursor, limit, archived, done, build, scope, folder_id}`. `archived`
+- `args`: `{workspace_id, cursor, limit, archived, done, build, scope, folder_id, order_scope, selected_topic_id}`. `archived`
   and `done` are optional booleans, default false, and may not both be true.
 - With neither, it lists the outcome's topics that are neither done nor
   archived. With `done: true`, the done ones that are not archived. With
@@ -319,6 +319,11 @@ said, and for a reader outside a person's whisper that reopened the topic
   opening an incomplete tree can still show all topics through the flat
   list. An unknown folder ID and a folder in another outcome both return
   `FOLDER_NOT_FOUND` after checking outcome access.
+- On the first open root page, optional `selected_topic_id` adds
+  `selected_home: {topic_id, home}`. The ID echoes the request. The home
+  is the selected topic’s home folder in this outcome, or null if there
+  is no such placement. Aliases never determine the home. This lets the
+  outline mark a closed folder before reading its children.
 - Each topic item carries `home`, its folder ID or null, and `aliases`,
   the other folder IDs where the topic is placed, ordered by ID. A folder's
   open list includes homes and aliases. Done and Archived list and count its

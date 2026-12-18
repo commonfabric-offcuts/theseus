@@ -246,9 +246,9 @@ function topicListTitle(title, limit) {
 export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
   // which the right rail shows (item 297); a Build topic is in neither list here.
-  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit, folderId = null) {
+  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit, folderId = null, homeOf = null) {
     if (!Object.hasOwn(TOPIC_LISTS, list) && !(list === 'build' && apart)) throw Error('Unknown topic list.');
-    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit, folderId });
+    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit, folderId, homeOf });
     this.loaded = new Map(); this.next = null; this.started = false; this.groups = null;
   }
   // The open topic's row shows what the page knows of it, with the counts the
@@ -256,16 +256,24 @@ export class TopicPages {
   // the list where what the page knows of it puts it, in its place there.
   get items() {
     const current = this.current, here = current && listOf(current, this.apart) === this.list;
-    const loadedCurrent = this.loaded.get(current?.id), scoped = this.folderId || this.outlineScope === 'root';
-    const visibleHere = here && (!scoped || loadedCurrent ||
-      this.folderId && current.home === this.folderId ||
-      !this.folderId && (hasPlacement(current) ? current.home === null : this.folders?.length === 0));
+    const loadedCurrent = this.loaded.get(current?.id);
+    // A matching first-page answer settles root membership even if a
+    // later page reflects another move or omitted the placement fields.
+    const root = this.outlineScope === 'root';
+    const confirmed = here && root && this.selectedHome?.topic_id === current.id;
+    const home = here && this.folderId && (this.homeOf ? this.homeOf(current) : current.home);
+    // Preserve aliases while old folder lists catch up to a move.
+    const inFolder = home === this.folderId ||
+      loadedCurrent && (home === undefined || loadedCurrent.home !== this.folderId);
+    const inRootNow = confirmed ? this.selectedHome.home === null :
+      loadedCurrent || (hasPlacement(current) ? current.home === null : this.folders?.length === 0);
+    const visibleHere = here && (this.folderId ? inFolder : !root || inRootNow);
     const loaded = new Map(this.loaded);
     if (this.conversation && listOf(this.conversation, this.apart) === this.list) loaded.set(this.conversation.id, this.conversation);
     const inRoot = item => this.outlineScope !== 'root' || item === this.conversation || hasPlacement(item) && item.home === null;
     const items = [...loaded.values()].filter(item => item.id !== current?.id && inRoot(item));
     const retained = loaded.get(current?.id);
-    if (visibleHere && (!retained || inRoot(retained))) {
+    if (visibleHere && (confirmed || !retained || inRoot(retained))) {
       const row = { ...retained, ...current };
       if (typeof current.title === 'string' && current.title_truncated === undefined) delete row.title_truncated;
       items.push(row);
@@ -300,6 +308,7 @@ export class TopicPages {
       this.conversation = item == null ? null : structuredClone(item);
       this.outlineScope = answer.outline_scope;
       this.folders = answer.folders;
+      this.selectedHome = answer.selected_home;
     }
     for (const item of answer.items) this.loaded.set(item.id, structuredClone(item));
     if (order) this.order = order;
@@ -307,7 +316,7 @@ export class TopicPages {
     if (groups !== undefined) this.groups = { done: groups.done, archived: groups.archived };
     return true;
   }
-  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit, this.folderId); }
+  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit, this.folderId, this.homeOf); }
   copy() { const fresh = this.empty(); takePages(fresh, this); fresh.loaded = new Map(this.loaded); return fresh; }
   last() { const item = [...this.loaded.values()].pop(); return item ? topicPosition(item) : null; }
   precedes(a, b) { return compare(position(a), position(b)) < 0; }
@@ -358,7 +367,7 @@ export async function readOutcomeUnread(read, instanceId, workspaceId, current) 
 function takePages(pages, fresh) {
   Object.assign(pages, { loaded: fresh.loaded, conversation: fresh.conversation, next: fresh.next,
     groups: fresh.groups ?? pages.groups, order: fresh.order ?? pages.order,
-    outlineScope: fresh.outlineScope, folders: fresh.folders, started: true });
+    outlineScope: fresh.outlineScope, folders: fresh.folders, selectedHome: fresh.selectedHome, started: true });
 }
 // The current topic is already drawn even beyond the loaded page. A cursor
 // whose only remaining row is that topic promises nothing new. Probe only
@@ -703,7 +712,7 @@ export class TopicRail {
     this.paint(true);
   }
 
-  row(item) {
+  row(item, labelsOnly = false) {
     // Pointer hold freezes placement only. A stale read must not repaint
     // the old name while the pointer remains in the list.
     const arrival = this.creating.get(item.id);
@@ -755,15 +764,20 @@ export class TopicRail {
     link.href = routeHref(hasUnread(item)
       ? topicTarget(item.id, null, 'unread')
       : topicTarget(item.id, question, question || hasReaderWait(item, this.reader) ? 'waiting' : null));
-    if (item.id === this.selected?.id) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+    if (!labelsOnly) {
+      // A newly created link can outlive its root placement until the
+      // post-publish read settles. Its confirmed folder owns the bar.
+      const filed = arrival?.confirmed && this.pages.selectedHome?.topic_id === item.id && this.pages.selectedHome.home !== null;
+      if (item.id === this.selected?.id && !alias && !filed) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
     this.rowItems.set(link, item);
     return link;
   }
   paintActorNames() {
     for (const link of this.links.values()) {
       const item = this.rowItems.get(link);
-      if (item) this.row(item);
+      if (item) this.row(item, true);
     }
   }
 
@@ -803,7 +817,7 @@ export class TopicRail {
     if (item && item.version < version) {
       this.invalidate();
       const clipped = topicListTitle(title, this.pages.titleLimit);
-      this.row({ ...renamed(item), title: clipped, title_truncated: clipped !== title });
+      this.row({ ...renamed(item), title: clipped, title_truncated: clipped !== title }, true);
     }
   }
   // Use the order this rail drew, including rows held under the pointer.
@@ -871,6 +885,8 @@ export class TopicRail {
     // holds the current arrangement of topic rows.
     const folderRows = this.denied ? [] : this.foldersAtLevel?.(this.pages, asked) ?? [];
     const hold = this.pointed && !asked, focused = document.activeElement;
+    // A pointer or keyboard hold preserves position, never selection.
+    for (const [id, link] of this.links) if (!owner.has(id)) link.removeAttribute('aria-current');
     this.owed = hold;
     if (hold) for (const [id, entry] of this.creating) {
       if (entry.confirmed && !owner.has(id) && this.links.has(id)) this.row({ id, title: this.title(id) });

@@ -65,7 +65,7 @@ import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
-import { OutlineFolders, folderCounts, validFolderTree } from './outline-folders.mjs';
+import { OutlineFolders, canFileCurrent, folderCounts, validFolderTree } from './outline-folders.mjs';
 import { FolderSelection, leavesPlacement } from './folder-selection.mjs';
 import { FolderDrag } from './folder-drag.mjs';
 import { FolderMoves } from './folder-move.mjs';
@@ -1561,6 +1561,9 @@ export class OutlineRail {
         // Coming from the feed chooses its Topic, even after folding this
         // outcome or filtering it away. Keep the other outcomes as they are.
         if (!this.isOpen(outcome.id) || outcome.li.hidden) this.setOpen(outcome, true, { load: false });
+        const current = outcome.folders?.currentButton;
+        if (current && outcome.folders.selectedHome?.id === topic.id)
+          return this.tree.focus(each => each.el === current, { ring: true });
         const matches = [...outcome.topics.querySelectorAll('a[data-topic-id]')].filter(el => el.dataset.topicId === topic.id);
         const row = matches.find(el => !el.closest('[hidden]')) ?? matches[0];
         revealTopicGroup(row?.closest('details.topic-group'));
@@ -1604,7 +1607,7 @@ export class OutlineRail {
     const area = element(doc, 'div', { className: 'ol-folder-topics' }, message, host, more, retry, footer);
     folder.body.append(area);
     const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,
-      undefined, folder.folder.id);
+      undefined, folder.folder.id, topic => outcome.folders.homeOf(topic));
     return this.makeRail(outcome, { pages, host, more, retry, message, done, archived }, area);
   }
   createFolder(workspaceId) {
@@ -1669,6 +1672,7 @@ export class OutlineRail {
           if (Array.isArray(pages.folders)) this.folderSelection?.foldersChanged(outcome);
           this.refreshFolders(outcome);
         }
+        if (!folderId) outcome.folders.selectTopicHome(outcome.rail?.selected, pages.selectedHome);
         return outcome.folders.atLevel(folderId);
       },
       orderHost: cards ? null : parts.host,
@@ -1717,8 +1721,10 @@ export class OutlineRail {
           return answer;
         };
         const read = query => readTopicList(view, query, value => { conversation = value; });
-        let answer = await read(args);
-        if (args.scope === 'root' && !args.cursor && !args.done && !args.archived) {
+        const firstRoot = args.scope === 'root' && !args.cursor && !args.done && !args.archived;
+        const selected = firstRoot && !cards && outcome.rail?.selected;
+        let answer = await read(canFileCurrent(selected) ? { ...args, selected_topic_id: selected.id } : args);
+        if (firstRoot) {
           if (answer.folders_truncated === true) {
             const { scope, order_scope, ...flat } = args;
             answer = { ...await read(flat), outline_scope: 'flat' };
