@@ -87,15 +87,18 @@ repeating `--topic` to include more topics. A hosted seat can use its
 /usr/bin/python3 -I tools/cover_review.py --profile "$PROFILE" --topic "$TOPIC" > week.json
 ```
 
-The worksheet lists public covers with a recorded writer on the first
-Feed page of each topic (up to eight dossiers). It skips archived topics
-and marks topics with more pages. Open each link in Theseus to locate the
+The bound `cover_review` view takes a `topic_id` and returns the workspace,
+a flag for more pages, and only the root ID, revision, writer and action
+type for each public cover with a recorded writer on the first Feed page
+(up to eight dossiers). It skips archived topics. Sampling hands over no
+message words or pictures, so it leaves Unsend available. Open each link in Theseus to locate the
 dossier. Close the Reader and inspect the cover from its top at **390 × 844**
 CSS pixels without scrolling or expanding anything. Fill in three fields
 in each review.
 
-- Set `visible` to `true` if the first open wait, or Now when there is no
-  wait, is readable in that first screen. A missing target scores zero.
+- Set `visible` to `true` if the first open wait, including a preview
+  awaiting the owner's acceptance, is readable in that first screen.
+  Check Now when there is no wait. A missing target scores zero.
 - Set `plain_english` to `true` if you can tell what happened and what to
   do next without decoding internal names. Otherwise use `false`.
 - Set `faster_part` to `chart`, `timeline` or `status-table` if one would

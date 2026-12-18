@@ -14,7 +14,7 @@ import test_message_removal_151 as removal_fixture
 CONTENT_VIEWS = {'release_card', 'attention', 'check_readings', 'conversation', 'deliveries', 'delivery', 'media',
     'outcome_checks', 'pipeline', 'pipeline_item', 'source', 'stars',
     'topic_images', 'topic_messages', 'topic_open_dossiers_by_tag', 'dossier_archive_by_tag', 'topic_files_by_tag'}
-REFERENCE_OR_PRIVATE_VIEWS = {'assessment', 'assessments', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
+REFERENCE_OR_PRIVATE_VIEWS = {'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
     'editor_state', 'knowledge_page_source_facts', 'knowledge_question_answers', 'memory_current', 'memory_items', 'memory_stars', 'memory_status', 'message_acts',
     'opening', 'openings', 'workspace_links', 'topic_pages_by_tag', 'topic_links_by_tag', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',
@@ -33,6 +33,7 @@ class BoundaryCase(fixtures.ReaderCase):
         message = self.post()
         routes = [('current_rule', {'workspace_id': 'w1'}), ('work_context', {'workspace_id': 'w1'}),
             ('topic', {'topic_id': 't1'}), ('topic_unread', {'topic_id': 't1'}),
+            ('cover_review', {'topic_id': 't1'}),
             ('marks', {'topic_id': 't1'}), ('workspace_topics', {'workspace_id': 'w1'}),
             ('workspace', {'workspace_id': 'w1'}), ('workspace_counts', {'workspace_ids': ['w1']}), ('workspace_members', {'workspace_id': 'w1'}),
             ('actors', {}), ('reactions', {'message_id': message}),

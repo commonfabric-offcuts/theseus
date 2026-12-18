@@ -13,7 +13,6 @@ from urllib.parse import urlencode
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aim_next.cover_echo import cover_step_words
 from aim_next.profile import ProfileError, load_profile
 
 
@@ -36,32 +35,19 @@ def worksheet(profile, topics):
 
     rows, usage, more = [], {}, []
     for topic_id in dict.fromkeys(topics):
-        topic = read("topic", topic_id=topic_id)["topic"]
-        if topic["archived"]:
-            continue
-        workspace = topic["workspace_id"]
-        page = read("topic_dossiers", topic_id=topic_id, limit=8)
-        if page["next_cursor"]:
+        page = read("cover_review", topic_id=topic_id)
+        workspace = page["workspace_id"]
+        if page["more"]:
             more.append(topic_id)
-        roots = {entry["root_id"] for entry in page["dossiers"]}
-        for item in page["items"]:
-            if item["id"] not in roots or item["whisper"] or item.get("withheld") or item.get("removal"):
-                continue
-            cover = item["acts"].get("cover")
-            if not cover or not cover.get("writer"):
-                continue
+        for cover in page["covers"]:
             writer = cover["writer"]
             counts = usage.setdefault(workspace, {})
             if writer not in counts:
                 parts = read("visual_parts", workspace_id=workspace, actor_id=writer)
                 counts[writer] = parts["usage"]["counts"] if parts else None
-            target = "wait" if cover["waiting"] else "Now"
-            if target == "Now" and not cover_step_words(cover).get("now"):
-                target = "missing"
-            rows.append({"workspace": workspace, "writer": writer, "topic": topic_id,
-                         "root": item["id"], "revision": cover["revision"],
-                         "link": "?" + urlencode({"topic": topic_id, "message": item["id"]}),
-                         "target": target, "visible": False if target == "missing" else None,
+            rows.append({**cover, "workspace": workspace, "topic": topic_id,
+                         "link": "?" + urlencode({"topic": topic_id, "message": cover["root"]}),
+                         "visible": False if cover["target"] == "missing" else None,
                          "plain_english": None, "faster_part": None})
     return {"instance": profile.instance_id, "date": date.today().isoformat(), "viewport": VIEWPORT,
             "topics_with_more": more, "usage": usage, "reviews": rows}

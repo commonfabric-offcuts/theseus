@@ -968,6 +968,36 @@ class Covers(VisualParts):
             affected.append({"kind": "acts", "id": row["topic_id"], "version": version})
         return affected
 
+    def _view_cover_review(self, db, actor, args):
+        """Sample the visible Feed without handing out any message or cover content."""
+        from .dossier_feed import PAGE_SIZE, page_roots
+        topic = self._topic(db, actor, args.get("topic_id"))
+        result = {"instance_id": self.instance_id, "workspace_id": topic["workspace_id"],
+                  "more": False, "covers": []}
+        if topic["archived"]:
+            return result
+        roots, _, _ = page_roots(db, actor, topic, PAGE_SIZE, binding=self.binding)
+        result["more"] = len(roots) > PAGE_SIZE
+        ids = [row["id"] for row in roots[:PAGE_SIZE] if not withheld(row["id"])]
+        public = {row[0] for row in db.execute(
+            "SELECT m.id FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) "
+            "AND m.private_to IS NULL AND " + ACTIVE, (json.dumps(ids),))}
+        acts = current_acts(db, actor, public, section_times=False, page_lookup=True)
+        for root in ids:
+            cover = acts.get(root, {}).get("cover")
+            if not cover or not cover["writer"]:
+                continue
+            payload = cover.get("payload")
+            acceptance = (actor == cover["owner"] and item_shipment_payload(payload)
+                          and not payload.get("done") and not payload.get("shipment") and payload.get("message_id"))
+            if acceptance or any(not wait.get("met") for wait in cover["waiting"]):
+                target = "wait"
+            else:
+                target = "Now" if cover_echo.cover_step_words(cover).get("now") else "missing"
+            result["covers"].append({"root": root, "writer": cover["writer"],
+                                     "revision": cover["revision"], "target": target})
+        return result
+
     def _view_dossier_cover(self, db, actor, args):
         """The cover of the dossier a message is in, for the agent about to write it: the dossier's first message, its
         cover as the reader reads it (None when none is written), the revision a write is fenced on, and the outcome's

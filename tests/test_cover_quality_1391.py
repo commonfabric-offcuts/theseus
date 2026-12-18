@@ -8,7 +8,7 @@ from unittest import mock
 
 import test_dossier_covers
 import test_topic_images
-from aim_next.profile import load_profile
+from aim_next.profile import load_profile, write_profile
 from aim_next.visual_parts import visual_parts
 from tools import cover_review
 
@@ -20,6 +20,20 @@ TABLE = "| Work | State |\n| --- | --- |\n| Feed | Ready |"
 
 class CoverQualityCase(test_dossier_covers.CoverCase):
     ready_picture = test_topic_images.TopicImagesCase.ready
+
+    def test_html_in_stands_does_not_hide_metrics_in_a_structured_section(self):
+        root = self.post()
+        stands = METRICS + "\n~~~html\n<p>Literal</p>\n~~~"
+        self.assertNotIn("warnings", self.committed(self.cover(root, {"stands": stands})))
+        updated = self.committed(self.cover(root, {"sections": {"what": METRICS}}, revision=1))
+        self.assertIn("Chart", updated["warnings"][0]["message"])
+
+    def test_calendar_dates_are_not_comparisons(self):
+        for dates in ("Dec 3, Dec 10 and Dec 17", "3 December, 10 December and 17 December",
+                      "Dec. 3rd, Dec. 10th and Dec. 17th", "May 5, 2026, June 2, 2026 and July 4, 2026"):
+            with self.subTest(dates=dates):
+                self.assertNotIn("warnings", self.committed(self.cover(self.post(), {
+                    "stands": "Schedule the visits for " + dates + "."})))
 
     def test_plain_comparisons_and_label_variations(self):
         for words, part in (("Reader 94%, Feed 82%, Search 95%.", "Chart"),
@@ -116,6 +130,47 @@ class CoverQualityCase(test_dossier_covers.CoverCase):
 
 
 class ReviewCase(test_dossier_covers.CoverCase):
+    def test_review_projection_requires_topic_access_and_only_returns_public_metadata(self):
+        root = self.post("Public message")
+        self.committed(self.cover(root, {"stands": "Public cover", "steps": {"now": "Read it"}}))
+        private = self.post("Private", whisper=True, addressees=["agent-a"])
+        self.committed(self.cover(private, {"stands": "Private cover"}))
+        args = {"topic_id": "t1"}
+        self.assertEqual(self.store.view("outsider", "cover_review", args)["error"]["code"], "FORBIDDEN")
+        for reader in ("owner", "agent-a", "agent-b"):
+            with self.subTest(reader=reader):
+                self.assertEqual(self.store.view(reader, "cover_review", args), {
+                    "instance_id": "test-instance", "workspace_id": "w1", "more": False,
+                    "covers": [{"root": root, "writer": "agent-a", "revision": 1, "target": "Now"}],
+                })
+
+    def test_sampling_does_not_expose_messages_or_prevent_unsend(self):
+        public = self.post("Public words")
+        private = self.post("Private words", whisper=True, addressees=["agent-a"])
+        profile = load_profile(self.profiles["agent-a"])
+        sheet = cover_review.worksheet(profile, ["t1"])
+        self.assertEqual(sheet["reviews"], [])
+        for message in (private, public):
+            self.assertEqual(self.sql("SELECT 1 FROM message_first_exposures WHERE message_id=?", (message,)), [])
+            self.assertEqual(self.sql("SELECT 1 FROM message_exposures WHERE message_id=?", (message,)), [])
+            self.committed(self.command("message.unsend", target={"message_id": message}))
+
+    def test_owner_pending_preview_takes_precedence_over_now(self):
+        path = Path(self.temp.name).resolve() / "owner.json"
+        write_profile(path, str(self.path.resolve()), "test-instance", "owner", binding=self.binding)
+        owner = load_profile(path)
+        root, answer, _ = self.dossier()
+        self.committed(self.cover(root, {"payload": self.payload(answer, kind="preview")}))
+        def target(profile):
+            row, = cover_review.worksheet(profile, ["t1"])["reviews"]
+            return row["target"]
+        self.assertEqual(target(owner), "wait")
+        self.assertEqual(target(load_profile(self.profiles["agent-a"])), "missing")
+        self.committed(self.cover(root, {"steps": {"now": "Review"}}, revision=1))
+        self.assertEqual(target(owner), "wait")
+        self.committed(self.thumb(answer))
+        self.assertEqual(target(owner), "Now")
+
     def test_sample_discloses_truncation_and_uses_the_current_feed(self):
         for _ in range(9):
             self.committed(self.cover(self.post(), {"stands": "Active"}))

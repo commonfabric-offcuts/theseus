@@ -12,10 +12,14 @@ from .cover_echo import _sections, stands_markdown
 SUGGESTION = "COVER_PART_SUGGESTED"
 
 # Mask common references before counting readings. A list's numbering is not data.
+_MONTH = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+          r"Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?")
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
 _REFERENCE = re.compile(
     r"\x60[^\x60]*\x60|https?://\S+|^\s*\d+[.)]\s+|#\d+|"
     r"\b(?:item|release|build|pr|issue|revision)\s+\d+\b|\bv?\d+(?:\.\d+){2,}|"
-    r"\b\d{1,4}(?:[/-]\d{1,2}){2}\b|\b\d{1,2}:\d\d(?::\d\d)?\b", re.I)
+    r"\b\d{1,4}(?:[/-]\d{1,2}){2}\b|\b\d{1,2}:\d\d(?::\d\d)?\b|"
+    rf"\b(?:{_MONTH}\s+{_DAY}|{_DAY}\s+{_MONTH})(?:,?\s+\d{{4}})?\b", re.I)
 _READING = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?[ \t]*(%|[a-zA-Z]+)?")
 _ROW = re.compile(r"^\s*(?:[-*+]\s+)?\w[^:;|]{0,55}?(?::| [—–-])\s+\S")
 
@@ -49,6 +53,9 @@ def suggestion(before, value, cover):
     for key, text in fields.items():
         if not text or text == old.get(key):
             continue
+        # A literal HTML Stands block hides prose in that field alone.
+        if key == "stands" and not stands_markdown(text):
+            continue
         for _, _, lines, _ in _sections(key, text):
             part = _comparison(lines)
             if not part:
@@ -56,7 +63,7 @@ def suggestion(before, value, cover):
             if any((cover.get(field) or {}).get("image") for field in ("payload", "hero")):
                 return
             stands = fields["stands"]
-            if stands and stands_markdown(stands) != (stands,):
+            if stands and len(stands_markdown(stands)) > 1:  # Embedded chart.
                 return
             if visual_parts.parts_written(fields):
                 return
