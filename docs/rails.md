@@ -467,9 +467,12 @@ Kinds are `ARTIFACT` for Claude artifacts, `PR` for GitHub pull requests,
 `PREVIEW` for local, tailnet and explicit preview or mockup routes,
 `PAGE` for a Theseus topic query naming a Notebook page, and `WEB` for other
 valid HTTP and HTTPS addresses. Scheme matching ignores case. Markdown
-destinations keep balanced parentheses and final punctuation. Only bare
-addresses lose trailing sentence punctuation. Theseus topic and message links stay out
-of the index on every host. Knowledge and the sidebar show all five kinds.
+destinations keep balanced parentheses and final punctuation. Angle brackets
+allow spaces and unmatched parentheses. As in Feed, the index drops trailing
+spaces and encodes interior spaces as `%20`. Rejected targets contribute no
+partial address. Only bare addresses lose trailing sentence punctuation.
+Theseus topic and message links stay out of the index on every host.
+Knowledge and the sidebar show all five kinds.
 Only the four earlier kinds appear in a cover's automatic Links list or
 supply a cover payload's `shared_link_url`.
 Core supplies a PAGE's current title and in-app target when the named page

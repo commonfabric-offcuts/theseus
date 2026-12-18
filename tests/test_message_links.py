@@ -40,9 +40,9 @@ class MessageLinkCase(ReaderCase):
         return self.committed(self.command("message.post", dict(args, body=body),
                               target={"topic_id": topic}, actor=actor))["message_id"]
 
-    def edit(self, message, body, **args):
+    def edit(self, message, body, *, revision=1, **args):
         self.committed(self.command("message.edit", dict(args, body=body), target={"message_id": message},
-                                    expected={"message_revision": 1}))
+                                    expected={"message_revision": revision}))
 
     def links(self, actor="owner", topic="t1", **args):
         page = self.store.view(actor, "topic_links", dict(args, topic_id=topic))
@@ -125,6 +125,31 @@ class MessageLinkCase(ReaderCase):
         self.assertEqual(self.sql("SELECT url,position FROM message_links WHERE message_id=?", (mid,)), [(PREVIEW, 0)])
         migrate(self.path, "test-instance", self.binding)
         self.assertEqual([row["url"] for row in self.links("other-reader")["items"]], [after, PREVIEW])
+
+    def test_angle_path_query_edits_notify_readers_and_survive_reindexing(self):
+        self.participation("other-reader", True)
+        scope = {"kind": "actor", "id": "other-reader"}
+
+        def body(x):
+            return f"[Map](<https://elsewhere.example/a path(b)?x={x}&y=2!>) {PREVIEW}"
+
+        def check(x):
+            rows = self.links("other-reader")["items"]
+            self.assertEqual([r["url"] for r in rows], [f"https://elsewhere.example/a%20path(b)?x={x}&y=2!", PREVIEW])
+            self.assertEqual(rows[0]["title"], "Map")
+
+        mid = self.post(body(1))
+        check(1)
+        for revision in (1, 2):
+            cursor = self.store.view("other-reader", "changes", {"scope": scope})["checkpoint"]
+            self.edit(mid, body(revision + 1), revision=revision)
+            items = self.store.view("other-reader", "changes", {"scope": scope, "cursor": cursor})["items"]
+            self.assertEqual([r["resource_id"] for r in items if r["resource_kind"] == "topic_links"], ["t1"])
+            check(revision + 1)
+        migrate(self.path, "test-instance", self.binding, BEFORE_WEB)
+        self.assertEqual(self.sql("SELECT url,position FROM message_links WHERE message_id=?", (mid,)), [(PREVIEW, 0)])
+        migrate(self.path, "test-instance", self.binding)
+        check(3)
 
     def test_editing_only_web_links_refreshes_readers_and_preserves_rollback_positions(self):
         self.participation("other-reader", True)

@@ -36,7 +36,9 @@ _LINK = re.compile(
     r"""\[([^\]\n]{1,200})\]\((?=<?(?ai:https?://)|[^\s\ufeff)#]*\?)"""
     r"""|((?ai:https?://)[^\s\ufeff<>"'`]+|(?<![^\s\ufeff(<])[^\s\ufeff<>"'`()?#]*\?[^\s\ufeff<>"'`]+)"""
 )
-_ANGLE = re.compile(r"<([^\s\ufeff<>]+)>\)")
+# Feed allows spaces and escaped brackets up to the first unescaped >).
+# On a malformed boundary skip the address run so it cannot reappear as a bare prefix.
+_ANGLE = re.compile(r"<(?:((?:[^\\<>\r\n]|\\[^\r\n])+)>\)|[^\s\ufeff<>]*)")
 _HTTP = re.compile(r"https?://", re.IGNORECASE | re.ASCII)
 _ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _PR = re.compile(r"(https://github\.com/[^/]+/[^/]+/pull/[0-9]+)(?:[/?#]|$)")
@@ -126,9 +128,9 @@ def _raw_links(body):
         if match[1] is not None:
             if body[pos] == "<":
                 angle = _ANGLE.match(body, pos)
-                if angle:
-                    yield _ESCAPE.sub(r"\1", angle[1]), match[1]
-                    pos = angle.end()
+                pos = angle.end()
+                if angle[1]:
+                    yield _ESCAPE.sub(r"\1", angle[1]).rstrip(" ").replace(" ", "%20"), match[1]
                 continue
             end = _written_end(body, pos)
             if end is not None:

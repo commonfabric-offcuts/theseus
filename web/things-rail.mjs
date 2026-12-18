@@ -179,12 +179,15 @@ function* rawLinksIn(body, pattern) {
     if (match[1] !== undefined) {
       const start = scan.lastIndex;
       if (words[start] === '<') {
-        const angle = /<([^\s\u0085\u001c-\u001f<>]+)>\)/uy;
+        // Consume a whole Feed destination, including spaces and escaped brackets.
+        // If the close is malformed, skip the address run instead of indexing a prefix.
+        const angle = /<(?:((?:[^\\<>\r\n]|\\[^\r\n])+)>\)|[^\s\u0085\u001c-\u001f<>]*)/uy;
         angle.lastIndex = start;
         const target = angle.exec(words);
-        if (target) {
-          yield { url: unescapeTarget(target[1]), text: match[1] };
-          scan.lastIndex = angle.lastIndex;
+        scan.lastIndex = angle.lastIndex;
+        // Only ASCII spaces are allowed. URL strips trailing spaces before serialization.
+        if (target[1] && !/[^\S ]|\p{Cc}/u.test(target[1])) {
+          yield { url: unescapeTarget(target[1]).trimEnd().replaceAll(' ', '%20'), text: match[1] };
         }
         continue;
       }
