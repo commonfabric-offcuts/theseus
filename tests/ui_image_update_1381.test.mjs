@@ -48,9 +48,9 @@ test('1381 retry after lost response uses the exact Ask and only a matched commi
   assert.equal(sent[0].args.intent, 'ask');
   assert.equal(sent[0].args.reply_to, 'picture');
   assert.match(sent[0].args.body, /Border.png/);
-  bootstrap.authority.authority_epoch++;
+  bootstrap.authority.authority_id = 'different';
   await assert.rejects(open().send(close), /earlier/);
-  bootstrap.authority.authority_epoch--;
+  bootstrap.authority.authority_id = 'a';
   assert.equal(sent.length, 1);
   handles.api.command = async request => ({ ...receipt(request), operation_id: 'different' });
   await assert.rejects(open().send(close), /retry/);
@@ -75,9 +75,9 @@ test('1381 waiting follows Core for this reader and picture only, then a new pre
   assert.equal(await open().waiting(), true);
   assert.deepEqual(reads, [['source', { source_ref: ask.source_ref }]]);
   await assert.rejects(open().send(() => {}), /already/);
+  const otherTab = open();
   ask.question = { state: 'answered', waiting_on: [] };
-  assert.equal(await open().waiting(), false);
-  await open().send(() => {});
+  await otherTab.send(() => {});
   assert.notEqual(sent[0].operation_id, sent[1].operation_id);
   ask.removal = { kind: 'retracted' };
   ask.question = null;
@@ -103,13 +103,14 @@ test('1381 a recorded refusal leaves the window open and an unknown result can s
 });
 
 test('1381 a tab that closed after the post recovers the Ask without another write', async () => {
-  const { open, attachment, handles, receipt, ask } = fixture();
+  const { open, attachment, handles, receipt, ask, bootstrap } = fixture();
   attachment.name = 'West ` @everyone ` @all schedule.png';
   let pending;
   handles.api.command = async request => { pending = request; throw Error('lost'); };
   await assert.rejects(open().send(assert.fail), /lost/);
   assert.ok(pending.args.body.includes('`` ' + attachment.name + ' ``'));
   assert.deepEqual(pending.args.addressees, ['artist']);
+  bootstrap.authority.authority_epoch++;
   const reads = [];
   handles.view = async (name, args) => {
     reads.push([name, args]);
@@ -125,4 +126,27 @@ test('1381 never dispatches if retry storage is unavailable', async () => {
   win.localStorage.setItem = () => { throw Error('full'); };
   await assert.rejects(open().send(assert.fail), /full/);
   assert.deepEqual(sent, []);
+});
+
+test('1381 only an exact unknown retires an old epoch and never posts without a new press', async () => {
+  const { open, bootstrap, data, handles, sent } = fixture();
+  const command = handles.api.command;
+  handles.api.command = async request => { sent.push(request); throw Error('lost'); };
+  await assert.rejects(open().send(assert.fail), /lost/);
+  handles.api.command = command;
+  const unknown = { instance_id: 'i', operation_id: sent[0].operation_id, status: 'unknown', recorded: false };
+  handles.view = async () => unknown;
+  assert.equal(await open().waiting(), false);
+  assert.equal(data.size, 1);
+  bootstrap.authority.authority_epoch++;
+  handles.view = async () => ({ ...unknown, operation_id: 'some-other-send' });
+  await assert.rejects(open().waiting(), /could not be confirmed/);
+  assert.equal(data.size, 1);
+  handles.view = async () => unknown;
+  assert.equal(await open().waiting(), false);
+  assert.equal(data.size, 0);
+  assert.equal(sent.length, 1);
+  await open().send(() => {});
+  assert.notEqual(sent[1].operation_id, sent[0].operation_id);
+  assert.equal(sent[1].expected.authority.authority_epoch, bootstrap.authority.authority_epoch);
 });

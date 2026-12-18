@@ -14,20 +14,36 @@ export function imageUpdate(handles, { source, attachment }, win) {
   // The filename is literal data, including any @all or Markdown in it.
   const name = attachment.name.replace(/[\r\n]+/g, ' ');
   const ticks = '`'.repeat(1 + Math.max(0, ...(name.match(/`+/g) ?? []).map(run => run.length)));
-  const request = operation_id => ({
+  const request = (operation_id, binding = authority) => ({
     v: 1, kind: 'message.post', instance_id, operation_id,
-    target: { topic_id: source.topic_id }, expected: { authority: authorityPair(authority) },
+    target: { topic_id: source.topic_id }, expected: { authority: authorityPair(binding) },
     args: { intent: 'ask', addressees: [source.author], reply_to,
       body: 'Please redraw ' + ticks + ' ' + name + ' ' + ticks + ' with the latest information.' },
   });
 
+  function sameEpoch(saved) {
+    const original = saved.expected?.authority;
+    if (typeof saved.operation_id !== 'string' || !saved.operation_id ||
+        !original?.authority_epoch || original.authority_id !== authority.authority_id ||
+        JSON.stringify(saved) !== JSON.stringify(request(saved.operation_id, original)))
+      throw Error('The earlier image request needs confirmation in its original topic and session.');
+    return original.authority_epoch === authority.authority_epoch;
+  }
+
   async function waiting() {
     const saved = read();
     if (!saved) return false;
-    if (saved.operation_id && JSON.stringify(saved) === JSON.stringify(request(saved.operation_id))) {
-      // The tab may have closed between commit and receipt.
+    if (saved.operation_id) {
+      // Even after a change of epoch the original operation may have committed.
+      // Only a definitive unknown can retire an attempt that can no longer run.
+      const same = sameEpoch(saved);
       const answer = await view('operation', { operation_id: saved.operation_id }, 'foreground');
-      settle(saved, answer);
+      if (answer.instance_id === instance_id && answer.operation_id === saved.operation_id &&
+          answer.status === 'unknown' && answer.recorded === false) {
+        if (!same && read()?.operation_id === saved.operation_id) win.localStorage.removeItem(key);
+      } else if (!settle(saved, answer) && read()?.operation_id === saved.operation_id) {
+        throw Error('The earlier image request could not be confirmed.');
+      }
     }
     const id = read()?.message_id;
     if (!id) return false;
@@ -51,12 +67,16 @@ export function imageUpdate(handles, { source, attachment }, win) {
     return false;
   }
 
-  async function send(confirmed) {
-    const saved = read();
-    if (saved?.message_id) throw Error('An update has already been requested.');
-    const envelope = request(saved?.operation_id ?? win.crypto.randomUUID());
-    if (saved && JSON.stringify(saved) !== JSON.stringify(envelope))
-      throw Error('The earlier image request needs confirmation in its original topic and session.');
+  async function send(confirmed, current = () => true) {
+    let saved = read();
+    // Another tab can have sent (or answered) an Ask since the last repaint.
+    if (saved?.message_id || (saved && !sameEpoch(saved))) {
+      if (await waiting()) throw Error('An update has already been requested.');
+      if (!current()) return;
+      saved = read();
+    }
+    if (saved?.message_id || (saved && !sameEpoch(saved))) throw Error('Check the earlier image request first.');
+    const envelope = saved ?? request(win.crypto.randomUUID());
     win.localStorage.setItem(key, JSON.stringify(envelope));
     const accept = receipt => {
       if (!settle(envelope, receipt)) return false;

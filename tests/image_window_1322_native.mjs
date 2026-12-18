@@ -107,9 +107,9 @@ try {
       items.map(el => el.getAttribute('aria-label'))),
     ['Ask for update', 'Copy image', 'Full height', 'More image actions', 'Close window']);
     const original = await panel.boundingBox();
-    const restored = async () => {
+    const restored = async (expected = original) => {
       const box = await panel.boundingBox();
-      for (const key of Object.keys(box)) near(box[key], original[key]);
+      for (const key of Object.keys(box)) near(box[key], expected[key]);
       assert.equal(await button('Full height').getAttribute('aria-pressed'), 'false');
     };
     await capture(look + '-fit');
@@ -255,6 +255,7 @@ try {
     });
     await thumbs.first().click();
     await image.waitFor();
+    const reopened = await panel.boundingBox();
     const header = panel.locator('header');
     assert.equal(await header.locator('.floating-window-name').textContent(), longName);
     assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -276,13 +277,13 @@ try {
     await check('100%', screen);
     await choose('Fit');
     await check('59%', fit);
-    await restored();
+    await restored(reopened);
     await fit.click();
     near((await panel.boundingBox()).height, 884);
     await page.keyboard.press('0');
     near((await panel.boundingBox()).height, 884);
     await choose('Back to its size');
-    await restored();
+    await restored(reopened);
     await choose('Fit');
     near((await panel.boundingBox()).height, 884);
     await button('Back to its size').click();
@@ -324,7 +325,7 @@ try {
     await header.locator('.item-waiting').waitFor();
     await capture(look + '-waiting');
     await more();
-    assert.ok(await menu.getByRole('menuitem', { name: 'Ask for update' }).isDisabled());
+    assert.ok(await menu.getByRole('menuitem', { name: 'Waiting for an image update' }).isDisabled());
     await page.keyboard.press('Escape');
     const answer = await control({ method: 'agent_message', sender: agent, operation_id: '1381-answer-' + look,
       topic_id: topic, reply_to: receipt.result.message_id, reply_without_quote: 'Responding to the image request.',

@@ -269,7 +269,7 @@ class ImageWindow {
     this.ask.hidden = !update;
     if (!update || this.sending) return;
     this.checking = true;
-    if (!this.ask.title) this.paintAsk();
+    this.paintAsk();
     try {
       const waiting = await update.waiting();
       if (this.update !== update || !this.current()) return;
@@ -311,7 +311,7 @@ class ImageWindow {
       if (!update || !this.current()) return;
       await update.send(() => {
         if (this.current()) this.owner.close(this);
-      });
+      }, () => this.current() && Boolean(this.media));
     } catch (error) {
       if (this.current()) this.owner.notice(error);
     } finally {
@@ -332,7 +332,7 @@ class ImageWindow {
       act: () => control.click(),
     });
     this.menu = openMessageMenu({ anchor, label: 'Image', selectRow: false, items: [
-      ...(!this.ask.hidden ? [item(this.ask, 'Ask for update', 'refresh')] : []),
+      ...(!this.ask.hidden ? [item(this.ask, this.ask.getAttribute('aria-label'), 'refresh')] : []),
       ...[this.copyImage, this.copyLink, this.download].map(action => ({ ...action, disabled: this.copy.disabled })),
       { label: 'Open in new tab', keys: '⌘-click', glyph: 'openpage', disabled: !this.media,
         act: () => this.owner.win.open(imageWindowHref(this.ref), '_blank', 'noopener') },
