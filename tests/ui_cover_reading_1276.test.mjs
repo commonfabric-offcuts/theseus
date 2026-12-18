@@ -237,6 +237,23 @@ for (const y of [0, 40, 300]) test(`1335 first cover cleared at scrollY ${y} use
   assert.equal(top(), destination - 24);
   assert.equal(f.list.style.getPropertyValue('padding-top'), '');
 });
+test('1335 clearing a folded cover closes the gap above the Record preview', () => {
+  const f = fixture(), sheet = f.sheet(), preview = f.doc.createElement('button');
+  f.cards.get('prefix').remove();
+  f.win.scrollY = 40;
+  sheet.y = 140;
+  preview.className = 'stack-record-toggle';
+  preview.y = 380;
+  sheet.after(preview);
+  const calls = [];
+  f.context.closeCoverGap = (row, distance) => calls.push([row, distance]);
+  f.api.keepListAnchor(() => { sheet.remove(); preview.y -= 240; }, null, { coverChange: true });
+  assert.equal(f.win.scrollY, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], preview);
+  assert.equal(calls[0][1], 200);
+  assert.equal(f.list.style.getPropertyValue('padding-top'), '');
+});
 test('1276 changed viewer/dossier scope does not reuse the old sheet or its controls',()=>{
   const f=fixture(),old=f.sheet(),context={viewer:'different-reader',nameOf:x=>x,topicId:'isolated-1276',rootId:'different-root'};
   const next=coverSheet(f.doc,{stands:'New scope',owner:'reader',waiting:[]},context,old);

@@ -146,8 +146,8 @@ export function closeUp(list, change, { holdFor = CLOSE_HOLD } = {}) {
 export function closeCoverGap(entry, distance) {
   const view = entry.ownerDocument.defaultView;
   if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  const head = entry.closest('.reply-stack')?.querySelector(':scope > [data-id]');
-  const first = box(head) ? head : entry;
+  const row = entry.closest('.reply-stack')?.querySelector(':scope > .stack-record-toggle, :scope > [data-id]');
+  const first = box(row) ? row : entry;
   if (typeof first.animate !== 'function') return;
   const margin = parseFloat(view.getComputedStyle(first).marginTop) || 0;
   foldTranslations.add(first.animate([{ marginTop: (margin + distance) + 'px' }, { marginTop: margin + 'px' }],

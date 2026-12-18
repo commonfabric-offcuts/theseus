@@ -2424,9 +2424,13 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   const cardSet = new Set(cards);
   const following = anchor ? cards.filter(card => card !== anchor && anchor.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
   const preceding = anchor ? cards.filter(card => card !== anchor && card.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING).reverse() : [];
+  const coverStack = anchor?.classList?.contains('dossier-cover') ? anchor.closest('.reply-stack') : null;
+  // In a folded dossier the Record preview is the first surviving row
+  // below the cover. Its message can be hidden.
+  const record = coverStack?.querySelector(':scope > .stack-record-toggle');
+  if (record?.getClientRects().length) following.unshift(record);
   const held = [anchor, ...following, ...preceding], backward = new Set(preceding);
   const box = anchor?.getBoundingClientRect();
-  const coverStack = anchor?.classList?.contains('dossier-cover') ? anchor.closest('.reply-stack')?.dataset.stack : null;
   const coverAbove = coverChange && anchor?.classList?.contains('message-card') &&
     anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
   const coverHeight = coverAbove ? coverAbove.getBoundingClientRect().height : 0;
@@ -2451,7 +2455,7 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
     }
   }
   const edge = control?.getBoundingClientRect().top, last = cards.at(-1), present = control ? new Set(entries(list)) : null;
-  return { list, anchor, coverStack, coverAbove, coverHeight, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
+  return { list, anchor, coverStack: coverStack?.dataset.stack, coverAbove, coverHeight, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
     topicViews: views,
     acted, interaction: interaction ? captureInteraction(interaction) : null, baseline: Boolean(interaction || writing || field || acted || control || coverReply || recordReply || anchor !== cards[0] || tops.get(anchor) < 0),
     height: document.documentElement.scrollHeight,
