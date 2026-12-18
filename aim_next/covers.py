@@ -473,6 +473,7 @@ class Covers:
         root, owner = row["message_id"], row["owner_id"]
         payload = value["payload"] if actor == owner and ask_authors is None else None
         authors = {}
+        writer = None
         for wait in value["waiting"]:
             if (wait.get("actor_id") or owner) != actor:
                 continue
@@ -493,7 +494,14 @@ class Covers:
                 continue
             if message_id and not ask_id and self._cover_message_read(db, actor, source):
                 continue
-            author = source["author_id"] if ask_id or message_id else row["cover_by"]
+            if not ask_id:
+                # Accepting a separate payload changes the revision actor, not
+                # the writer. The linked message still owns the thumb action.
+                if writer is None:
+                    saved = db.execute("SELECT actor_id FROM cover_writers WHERE message_id=?", (root,)).fetchone()
+                    writer = saved[0] if saved else row["cover_by"]
+                source = dict(source, message_author_id=source["author_id"], author_id=writer)
+            author = source["author_id"]
             if ask_authors is not None and author not in ask_authors:
                 continue
             sources = authors.setdefault(author, {})
@@ -816,11 +824,14 @@ class Covers:
                 value["sections"] = sections
             else:
                 value.pop("sections", None)
+        owner = self._cover_owner(db, message["topic_id"])
         if "waiting" in fields:
             for wait in fields["waiting"]:
                 if wait.get("message_id") is not None:
-                    self._cover_payload(db, actor, message, wait["message_id"], what="wait source")
-        owner = self._cover_owner(db, message["topic_id"])
+                    source = self._cover_payload(db, actor, message, wait["message_id"], what="wait source")
+                    if not wait.get("ask_id") and source["author_id"] == (wait.get("actor_id") or owner):
+                        raise Refusal("INVALID_ARGUMENT", "A manual wait cannot link to the reader's own message. "
+                                                         "Send them an Ask instead.")
         # A section patch leaves the stored acceptance in place unless it also sets the payload.
         if value["payload"] is not None and changes_cover and (section_patch is None or "payload" in fields):
             payload = value["payload"]

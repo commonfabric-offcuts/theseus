@@ -1381,6 +1381,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         apart = "" if build is None else " AND t.id %sIN (SELECT value FROM json_each(?))" % ("" if build else "NOT ")
         # An empty cursor, as for the other lists, is the start.
         after = order_position(args["cursor"]) if args.get("cursor", "") != "" else None
+        selected = None
+        if "selected_topic_id" in args:
+            if not root or after is not None or archived or done:
+                raise Refusal("INVALID_ARGUMENT", "Select a topic on the first open root page")
+            selected = _identifier(args["selected_topic_id"], "selected_topic_id")
         rows = []
         for flag in ((0, 1) if archived else (int(done),)):
             if after is not None and flag < after[0]:
@@ -1452,6 +1457,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         if move_context is not None:
             answer.update(move_context)
         first_root = root and after is None
+        if selected is not None:
+            # The filed topic is absent from this page. Look up only its
+            # unique home in this outcome, before sizing the folder tree.
+            home = db.execute(
+                "SELECT e.folder_id FROM folder_entries e JOIN topic_folders f ON f.id=e.folder_id "
+                "WHERE e.topic_id=? AND e.alias=0 AND f.workspace_id=?", (selected, workspace_id)).fetchone()
+            answer["selected_home"] = {"topic_id": selected, "home": home[0] if home else None}
         # Leave space for the root tree envelope even if no folder rows fit.
         room = HOSTED_JSON_FRAME_BYTES - len('{"result":}') - (64 if first_root else 0)
         available = self._fit_topic_page(answer, room)

@@ -17,12 +17,13 @@ const committed = receipt => {
 const address = 't-' + 'a'.repeat(32);
 let browser, page;
 // Inputs expose no DOM Range for their value. Isolate the glyphs by
-// color only while sampling, then compare real painted text in both rows.
+// color only while sampling. Use the same background behind both titles
+// so blended edge pixels cross the threshold at the same ink coverage.
 async function ink(locator) {
   const rect = await locator.boundingBox();
   const clip = { x: Math.floor(rect.x), y: Math.floor(rect.y), width: 116, height: Math.ceil(rect.height) };
   const bytes = await page.screenshot({ clip, caret: 'hide',
-    style: '#outline .rail-topic-line input, #outline .topic-rail-title { -webkit-text-fill-color: #f0f !important; }' });
+    style: '#outline .rail-topic-line input, #outline .topic-rail-title { -webkit-text-fill-color: #f0f !important; background-color: #000 !important; }' });
   const offset = await page.evaluate(async encoded => {
     const image = new Image();
     image.src = 'data:image/png;base64,' + encoded;

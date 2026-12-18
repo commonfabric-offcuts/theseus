@@ -424,7 +424,7 @@ export class SheetDossierReply {
     }, id => uploads.preview(id));
   }
 
-  async send() {
+  async send(onConfirmed = null) {
     const choice = this.choice;
     this.paint();
     if (!choice || this.choice !== choice || !this.current() || this.api.signedOut || this.sendButton.disabled) return;
@@ -447,6 +447,7 @@ export class SheetDossierReply {
           !samePin(presentation.sourceAuthority, registry.runtime.current)) return;
       const sending = registry.send(editor, { presentation, stay: true, replyArchiveConfirmed: false });
       choice.attempt = editor.submissions.at(-1);
+      choice.onConfirmed = onConfirmed;
       const result = await sending;
       if (this.choice !== choice) return;
       if (result?.status === 'confirmed' && !result.detached && !written(editor.draft)) this.finish();
@@ -465,11 +466,14 @@ export class SheetDossierReply {
   }
 
   finish() {
+    const { onConfirmed } = this.choice;
+    this.choice.onConfirmed = null;
     this.choice.attempt = null;
     this.choice.explicit = false;
     this.choice.imageNotice = '';
     this.sentWords = 'Reply sent';
     this.paint();
     this.sent();
+    onConfirmed?.();
   }
 }
