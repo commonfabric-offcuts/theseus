@@ -561,7 +561,8 @@ export class Api {
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
     body = publicAnswer(body);
-    if (!response.ok) throw new AttemptError(body.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
+    if (!response.ok || path === '/api/command' && body?.error?.code === 'REQUEST_UNCONFIRMED')
+      throw new AttemptError(body?.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
     return body;
   }
 
@@ -726,7 +727,8 @@ export class Api {
     try { body = await response.json(); }
     catch (error) { throw new AttemptError('Image confirmation is unreadable.', response.status, null, { cause: error }); }
     body = publicAnswer(body);
-    if (!response.ok) throw new AttemptError(body.error?.message ?? 'Image upload was refused.', response.status, body);
+    if (!response.ok || body?.error?.code === 'REQUEST_UNCONFIRMED')
+      throw new AttemptError(body?.error?.message ?? 'Image upload was refused.', response.status, body);
     return body;
   }
 

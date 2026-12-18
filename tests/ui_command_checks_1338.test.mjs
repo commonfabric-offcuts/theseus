@@ -69,6 +69,14 @@ test('1338 a lost reply gets its receipt back through the original caller and cl
   assert.equal(host.children.length, 0);
 });
 
+test('1338 an unconfirmed JSON command result uses the same check even with HTTP 200', async () => {
+  const change = request('stack.name');
+  const { api, host, calls } = fixture(data => data.kind ? response({ error: wire }) : response(receipt(change)));
+  assert.deepEqual(await api.command(change), receipt(change));
+  assert.equal(calls.length, 2);
+  assert.equal(host.children.length, 0);
+});
+
 test('1338 dismissal releases the notice but not the editor’s in-flight receipt', async () => {
   const sending = request('message.send'), saved = receipt(sending);
   const gate = Promise.withResolvers(), read = Promise.withResolvers();

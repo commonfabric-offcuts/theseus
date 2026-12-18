@@ -45,7 +45,7 @@ export class RailMenuCommands {
       try { receipt = await handles.api.command(request, { timing, onChecked: forget }); }
       catch (error) {
         if (error.checking) throw error;
-        throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.', { cause: error });
+        throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.');
       }
       if (receipt?.recorded === true || receipt?.status === 'committed') forget();
       if (receipt?.status !== 'committed') throw Object.assign(

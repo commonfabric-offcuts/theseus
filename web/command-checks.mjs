@@ -8,13 +8,13 @@ const changes = {
   'stack.name': 'renaming the dossier', 'stack.join': 'joining dossiers', 'stack.level': 'changing the dossier view',
   'stack.place': 'moving the dossier', 'stack.move': 'moving the dossier', 'stack.hide': 'hiding dossiers',
   'stack.tag': 'changing the dossier tag', 'stack.batch_undo': 'undoing the dossier changes',
-  'stack.clear_new': 'docking the dossier', 'stack.cover_refresh': 'requesting a cover update',
+  'stack.clear_new': 'docking the dossier',
   'message.fold_through': 'folding earlier messages', 'message.thumb': 'changing your thumbs-up',
   'message.answer': 'sending your answer', 'message.choose': 'sending your choice', 'message.react': 'changing your reaction',
   'message.send': 'sending your reply', 'message.post': 'posting your message', 'message.edit': 'editing your message',
   'message.design': 'changing the card design', 'message.unsend': 'taking back your message',
   'message.edit_open': 'opening your edit', 'message.edit_close': 'closing your edit',
-  'message.edit_draft': 'saving your edit', 'message.refresh': 'updating the cover',
+  'message.edit_draft': 'saving your edit',
   'message.withdraw': 'withdrawing your message', 'message.resolve': 'resolving the request',
   'message.close_stale': 'closing the request', 'message.reopen_stale': 'reopening the request',
   'submission.prepare': 'preparing your reply', 'draft.save': 'saving your draft', 'note.save': 'saving your note',
@@ -210,11 +210,8 @@ export class CommandChecks {
     let failure;
     try {
       const answer = await send();
-      if (answer?.error?.code !== 'REQUEST_UNCONFIRMED') {
-        this.observe(operation_id, answer, request);
-        return answer;
-      }
-      failure = new AttemptError(answer.error.message, 200, answer);
+      this.observe(operation_id, answer, request);
+      return answer;
     } catch (error) {
       if (!(error instanceof AttemptError) || !unconfirmed(error)) throw error;
       failure = error;

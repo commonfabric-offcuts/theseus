@@ -83,7 +83,11 @@ export function refreshRequest(doc, target) {
         throw Error('This saved update belongs to an earlier instance binding. It is kept for reconciliation.');
       }
       let receipt;
-      try { receipt = await current.api.command(structuredClone(request)); }
+      try {
+        receipt = await current.api.command(structuredClone(request), {
+          describe: () => target.type === 'cover' ? 'requesting a cover update' : 'requesting a message update',
+        });
+      }
       catch (error) {
         const why = notTaken({ error });
         throw Error(`${why.why ?? NOT_TAKEN[why.kind] ?? 'The connection was interrupted'}. The request is not confirmed; ask again to retry it.`, { cause: error });
