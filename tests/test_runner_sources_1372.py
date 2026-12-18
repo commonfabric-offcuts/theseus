@@ -48,7 +48,7 @@ class SourceRetention(unittest.TestCase):
             launch.mkdir()
             shutil.copyfile(folder / 'source.json', launch / 'source.json')
         extra = [self.copy(n) for n in range(17, 20)]
-        operator_alias = self.instance / 'operator-cli'
+        operator_alias = self.instance / 'operator=cli'
         operator_alias.symlink_to(self.copies[7] / 'bin/aim-next-runner')
         managed_alias = self.instance / 'managed-cli'
         managed_alias.symlink_to(self.copies[8] / 'bin/aim-next-runner')
@@ -94,6 +94,16 @@ class SourceRetention(unittest.TestCase):
             'fixture': {'command': 'run', 'args': ['--cli', str(alias)]}}}))
         runner_sources.prune(self.runner, self.live.name, set(), (managed, [identity]))
         self.assertEqual(set(self.parent.iterdir()), before)
+
+    def test_connector_assignment_aliases_and_relative_paths(self):
+        alias = self.instance / 'cli'
+        alias.symlink_to(self.copies[1] / 'bin/aim-next-runner')
+        before = set(self.parent.iterdir())
+        runner_sources.prune(self.runner, self.live.name, set(), connectors=['--cli=./cli'])
+        self.assertEqual(set(self.parent.iterdir()), before)
+        runner_sources.prune(self.runner, self.live.name, set(), connectors=['CLI=' + str(alias)])
+        self.assertEqual(set(self.parent.iterdir()), {self.runner, self.live, self.copies[1], *self.copies[-10:]})
+        self.assertTrue(alias.is_file())
 
     def test_foreign_content_and_symlinks_are_never_removed_or_counted(self):
         outside = self.instance / 'outside'

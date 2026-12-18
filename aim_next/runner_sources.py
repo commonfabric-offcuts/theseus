@@ -59,12 +59,17 @@ def _connector_paths(servers):
 
 def _connector_pins(values):
     # Resolve on the worker, before any removals. Connector arguments can
-    # name a CLI via an alias outside the exports, including --cli=/path.
+    # name a CLI via an alias outside the exports, including --cli=/path
+    # and env CLI=/path. An absolute filename may itself contain '='.
     pins = _references(values)
     for value in values:
-        path = Path(value.partition('=')[2] if value.startswith('-') and '=' in value else value)
+        key, separator, operand = value.partition('=')
+        name = operand if separator and '/' not in key else value
+        path = Path(name)
         if path.is_absolute():
             pins.update(_references([path.resolve(strict=True)]))
+        elif '/' in name and '://' not in name:
+            raise ValueError('unresolved relative connector path')
     return pins
 
 
