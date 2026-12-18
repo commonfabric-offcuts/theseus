@@ -376,8 +376,11 @@ The Reader keeps its cover above the source body.
 The sheet shows:
 
 - where the dossier stands;
-- its payload, in one boxed row. The kind tag or first image thumbnail
-  precedes its title. When it has an address, the title opens that address.
+- its payload, in one box. The kind tag precedes the title. When the payload
+  has an address, the title opens it. The first available picture appears
+  below the title in a bordered frame as wide as the box and at most half
+  the viewport height. The whole picture fits without cropping. Selecting
+  it opens the image viewer.
   The source credit opens the message that delivered it. The owner can
   Accept, other readers see who is expected to accept, and acceptance shows
   its time and opens the accepting reply if the reader can see it;

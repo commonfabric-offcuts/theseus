@@ -1039,7 +1039,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(preview);
       if (image) row.append(image);
     } else {
-      row.append(image || kind, anchor || title);
+      row.append(kind, anchor || title);
       const credit = coverCredit(doc, payload, ctx);
       if (credit) row.append(credit);
     }
@@ -1117,6 +1117,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.release = 'true';
       if (shipment || done) row.prepend(acceptance);
     } else row.append(acceptance);
+    if (image && !canAccept) row.append(image);
     if (payload.message_id && ctx.topicId && payload.has_other_attachments !== false) {
       coverActions?.payloadFiles?.(row, payload.message_id, ctx.topicId, payload.image?.id);
     }
