@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from aim_next import checks_poll, cli, delivery, hosted_notice, wake_adapter
+from aim_next import checks_poll, cli, codex_host, delivery, hosted_notice, wake_adapter
 from aim_next.effects_runner import EffectsLoop
 from aim_next.profile import write_profile
 from test_queue_wake import RecordedQueueFixture
@@ -174,12 +174,53 @@ class ChecksWatchCase(RecordedQueueFixture):
         self.verify("failure", 766)
         self.assertEqual(self.claims(), [])
 
-    def test_successor_must_explicitly_take_over_the_same_watch_without_extending_it(self):
-        watch = self.register()
+    def change_coordinator(self):
         self.assign(self.reviewer, ["build"])
         version = self.store.view("owner", "workspace", self.workspace)["workspace"]["version"]
         self.committed(self.command("workspace.coordinator_set", {"actor_id": self.reviewer},
                                     self.workspace, {"workspace_revision": version}))
+
+    def test_successor_can_take_an_unsent_reservation(self):
+        self.check_reserved_handoff(unsent=True)
+
+    def test_successor_must_wait_on_an_uncertain_native_start(self):
+        self.check_reserved_handoff(unsent=False)
+
+    def check_reserved_handoff(self, *, unsent):
+        self.register()
+        self.poll("success")
+        claim, = self.claims()
+        child = self.store.record_hosted_child(self.guard, self.token, self.destination["codex_home"],
+                                                24123, "fixture-start")
+        thread = SimpleNamespace(id=self.destination["thread_id"], actor=self.builder,
+                                 config=SimpleNamespace(destination=self.destination, cli="/fixture"))
+        work = SimpleNamespace(claim=claim, thread=thread, prompt_child=child["child_id"],
+                               client_id="theseus:" + claim["attempt_id"])
+        host = object.__new__(codex_host.Host)
+        host.core = lambda name, *args: getattr(self.store, name)(self.guard, self.token, *args)
+        observation = dict(turn_id=None, active=False, clients=[], settled_client=None)
+        plan = host.core("hosted_prompt_for_start", self.builder, thread.id, claim["claim_token"],
+                         work.prompt_child, observation)
+        self.assertEqual(plan["status"], "reserved", plan)
+        self.change_coordinator()
+        if unsent:
+            host._settle = mock.Mock()
+            with mock.patch("aim_next.codex_host.subprocess.run", side_effect=OSError), \
+                 mock.patch("aim_next.codex_host.recovery_fingerprint", return_value=None):
+                host._start(work, {})
+            host._settle.assert_called_once_with(work, "unavailable", None, "observation_stale")
+        else:
+            host._prompt_replied(work)
+        host.core("finish_wake", claim["claim_token"], "unavailable")
+        receipt = self.command("pipeline.checks_watch", self.args, self.workspace, actor=self.reviewer)
+        if unsent:
+            self.assertEqual(self.committed(receipt)["actor"], self.reviewer)
+        else:
+            self.assertEqual(receipt["status"], "rejected", receipt)
+
+    def test_successor_must_explicitly_take_over_the_same_watch_without_extending_it(self):
+        watch = self.register()
+        self.change_coordinator()
         self.assertNotIn("checks_watch", self.schedule())
         self.assertNotIn("checks_watch", self.store.runner_schedule([self.reviewer], queue_hint=True))
         self.now += 5000

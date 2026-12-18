@@ -1080,9 +1080,10 @@ class Host:
 
         return self._request(work, 'thread/turns/list', dict(LAST_TURN, threadId=thread.id, itemsView='summary'), inspected)
 
-    def _prompt_replied(self, work):
+    def _prompt_replied(self, work, *, unsent=False):
         if work.prompt_child is not None:
-            self.core('hosted_prompt_start_replied', work.thread.actor, work.thread.id, work.client_id, work.prompt_child)
+            self.core('hosted_prompt_start_replied', work.thread.actor, work.thread.id, work.client_id,
+                      work.prompt_child, unsent)
 
     def _start(self, work, params):
         thread, config = work.thread, work.thread.config
@@ -1098,7 +1099,7 @@ class Host:
         observation = self.core('begin_hosted_observation', thread.actor, config.destination,
                                 work.claim['claim_token'], capable, recovery_fingerprint(config))
         if observation.get('status') != 'observed':
-            self._prompt_replied(work)
+            self._prompt_replied(work, unsent=True)
             reason = 'builder_restart_pending' if observation.get('status') == 'restart_pending' else 'observation_stale'
             return self._settle(work, 'unavailable', None, reason)
         # Sent on every start, so nothing depends on overrides persisting (P2).
