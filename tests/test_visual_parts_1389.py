@@ -93,3 +93,10 @@ class VisualPartCase(test_dossier_covers.CoverCase):
         self.assertEqual(parts_written({}, payload_image=image, hero=hero), set())
         self.assertEqual(parts_written({}, payload_image={"id": "second"}, hero=hero, hero_written=True),
                          {"hero", "payload-picture"})
+
+    def test_charts_keep_the_table_when_values_do_not_share_a_numeric_scale(self):
+        self.assertEqual(parts_written({"what": CHART + "\n| Feed | 283 ms |"}), {"chart"})
+        self.assertEqual(parts_written({"what": CHART + "\n| Feed | 2 s |"}), set())
+        self.assertEqual(parts_written({"what": CHART.replace("| Time |", "| Time (s) |")}), set())
+        self.assertEqual(parts_written({"what": CHART.replace("217 ms", "217oops")}), set())
+        self.assertEqual(parts_written({"when": TIMELINE.replace("Time", "when")}), {"timeline"})

@@ -21,6 +21,8 @@ _BOX = re.compile(r"^[ \t]*[─-╿]")
 _DASHES = re.compile(r":?-+:?")
 _BAR_HEADING = re.compile(r"[ \t]+\{bars\}$")
 _BAR_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_BAR_READING = re.compile("(" + _BAR_NUMBER.pattern + r")(?:\s+(.+)|(%))?")
+_BAR_UNIT = re.compile(r"\(([^()]+)\)$")
 _STEP_SLOTS = ("Now", "Next")
 _SENTENCE_BREAK = re.compile(r"""[.!?]["'”’»›)\]}]*(?=\s|$)""")
 _TLDR_CHARS = 160
@@ -218,14 +220,24 @@ def _checks(lines):
 
 def _bar_table(header, rows, *, allow_units=False):
     """Match the renderer's two-cell rows with finite decimal values."""
-    def number(value):
-        parsed = _BAR_NUMBER.match(value) if allow_units else _BAR_NUMBER.fullmatch(value)
-        return parsed is not None and math.isfinite(float(parsed[0]))
-
-    return len(header) == 2 and bool(rows) and all(
-        len(row) == 2 and row[0] and number(row[1])
-        for _, row in rows
-    )
+    if len(header) != 2 or not rows:
+        return False
+    column_unit = _BAR_UNIT.search(header[1]) if allow_units else None
+    unit = column_unit[1].strip() if column_unit else ""
+    for _, row in rows:
+        if len(row) != 2 or not row[0]:
+            return False
+        if allow_units:
+            reading = _BAR_READING.fullmatch(row[1])
+            if reading is None or not math.isfinite(float(reading[1])):
+                return False
+            suffix = reading[2] or reading[3]
+            if suffix and unit and suffix != unit:
+                return False
+            unit = unit or suffix
+        elif not _BAR_NUMBER.fullmatch(row[1]) or not math.isfinite(float(row[1])):
+            return False
+    return True
 
 
 def _row_choice_count(header, rows):

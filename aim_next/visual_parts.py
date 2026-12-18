@@ -24,7 +24,7 @@ _PARTS = (
      "An open timeline with a dot and time per event, and a hollow dot for Next.",
      "Use it to show what happened in order and what happens next.",
      r"aim-next cover ROOT --when $'| Time | Event |\n| --- | --- |\n| 09:00 | Checked |\n| Next | Publish |'"),
-    ("chart", "Chart", "A two-column label and numeric table below a heading ending in {bars} or {bars goal=300}. Values can include units.",
+    ("chart", "Chart", "A two-column label and numeric table below a heading ending in {bars} or {bars goal=300}. Values share a unit.",
      "Horizontal bars with their values and an optional dashed goal line.",
      "Use it to compare measurements on the same scale.",
      r"aim-next cover ROOT --what $'## Cycle time {bars goal=300}\n\n| Page | Time |\n| --- | --- |\n| Reader | 217 ms |'"),
@@ -72,7 +72,7 @@ def parts_written(sections, *, payload_image=None, hero=None, hero_written=False
                 elif header[0] == "Slot":
                     if len(header) >= 2 and any(row[0].casefold() in ("now", "next") and row[1] for row in aligned):
                         used.add("now-next")
-                elif field == "when" and header[0] in ("Time", "When") and len(header) >= 2:
+                elif field == "when" and header[0].casefold() in ("time", "when") and len(header) >= 2:
                     if any(row[0] and row[1] for row in aligned):
                         used.add("timeline")
                 elif field == "what" and "State" in header and "Step" not in header:
