@@ -70,6 +70,26 @@ class VisualPartCase(test_dossier_covers.CoverCase):
         self.assertEqual(self.usage("agent-a")["payload-picture"], 1)
         self.assertEqual(self.usage("owner")["payload-picture"], 0)
 
+    def test_cli_counts_the_hero_and_deduplicates_a_second_upload_until_the_hero_is_hidden(self):
+        self.ready_picture("hero-picture", "one.png")
+        self.ready_picture("payload-picture", "one.png")
+        root = self.post("Show the map")
+        hero = self.post("Cover picture", reply_to=root, attachments=[{"id": "hero-picture"}])
+        payload = self.post("Delivered map", reply_to=root, attachments=[{"id": "payload-picture"}])
+        code, _, error = self.run_cli("cover", root, "--nature", "Build", "--hero-from", hero,
+                                      "--payload", "Completed map", "--from", payload)
+        self.assertEqual(code, 0, error)
+        cover = self.shown(root)
+        self.assertNotEqual(cover["hero"]["image"]["id"], cover["payload"]["image"]["id"])
+        self.assertEqual(cover["hero"]["image"]["sha256"], cover["payload"]["image"]["sha256"])
+        self.assertEqual(self.usage("agent-a"), dict.fromkeys(PARTS, 0) | {"hero": 1})
+
+        self.committed(self.command("message.edit_open", {"holder": "desk"}, target={"message_id": hero}))
+        receipt = self.committed(self.cover(root, {"payload": self.payload(payload, text="Revised map")}, revision=1))
+        self.assertNotIn("hero", receipt["cover"])
+        self.assertEqual(receipt["cover"]["payload"]["image"]["id"], "payload-picture")
+        self.assertEqual(self.usage("agent-a"), dict.fromkeys(PARTS, 0) | {"hero": 1, "payload-picture": 1})
+
     def test_a_rough_first_cover_counts_the_parts_it_writes(self):
         root = self.post("Start the verification")
         reply = self.post("I will check it.", actor="agent-a", reply_to=root)
