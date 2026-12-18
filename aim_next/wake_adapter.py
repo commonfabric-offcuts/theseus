@@ -640,6 +640,12 @@ def _claim(value):
     if "builder_wake" in value:
         wake = value["builder_wake"]
         fields = {"kind", "item", "topic", "release", "with_deliveries"}
+        if type(wake) is dict and wake.get("kind") == "checks":
+            from .checks_watch import CONCLUSIONS, valid_identity
+            if (not valid_identity(wake.get("run_id"), wake.get("head"))
+                    or wake.get("conclusion") not in CONCLUSIONS or wake.get("item") is not None):
+                raise RouteUnavailable("invalid_claim")
+            fields.update(("run_id", "head", "conclusion"))
         if type(wake) is dict and wake.get("kind") == "restart":
             fields.add("source")
         if type(wake) is dict and wake.get("kind") == "idle" and "reason" in wake:
@@ -662,7 +668,7 @@ def _claim(value):
                 fields.add("next_item")
         if ("queue_item" in value or type(wake) is not dict
                 or set(wake) != fields
-                or wake["kind"] not in ("idle", "restart", "ship", "handoff") or type(wake["with_deliveries"]) is not bool
+                or wake["kind"] not in ("idle", "restart", "ship", "handoff", "checks") or type(wake["with_deliveries"]) is not bool
                 or "source" in wake and not _identity(wake["source"])
                 or "workspace" in wake and (not _identity(wake["workspace"]) or wake["item"] is not None
                                              or wake["kind"] == "ship" and wake["release"] is None)

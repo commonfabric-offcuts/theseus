@@ -86,6 +86,7 @@ COMMANDS = {
     "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
     "pipeline.day_cover_refresh": "_command_pipeline_day_cover_refresh",
     "pipeline.audit_window_set": "_command_pipeline_audit_window_set",
+    "pipeline.checks_watch": "_command_pipeline_checks_watch",
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
     "agent_prompt.save": "_command_agent_prompt_save",
@@ -306,6 +307,7 @@ EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
 EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
+EXPECTED["pipeline.checks_watch"] = set()
 EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
