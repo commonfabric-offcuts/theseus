@@ -26,6 +26,19 @@ const groups = [
 ];
 const edgeTolerance = 0.5;
 const results = [];
+const swatches = ['red', 'orange', 'yellow', 'green', 'blue', 'violet', 'white',
+  'salmon', 'apricot', 'butter', 'sage', 'sky', 'lavender'];
+
+function contrast(ink, fill) {
+  const luminance = color => {
+    assert.match(color, /^rgb\(\d+, \d+, \d+\)$/, 'badges need opaque colors');
+    const [r, g, b] = color.match(/\d+/g).map(n => n / 255)
+      .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+    return .2126 * r + .7152 * g + .0722 * b;
+  };
+  const [dark, light] = [ink, fill].map(luminance).sort((a, b) => a - b);
+  return (light + .05) / (dark + .05);
+}
 const committed = async request => {
   const receipt = await control(request);
   assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
@@ -175,6 +188,33 @@ try {
           assert.ok(Math.abs(both.gap - both.expectedGap) <= edgeTolerance, JSON.stringify(both));
         }
         assert.deepEqual(result.colors.actual, result.colors.expected);
+        if (density === 'compact') {
+          result.palette = await conversationBadge.evaluate((badge, { swatches, phone }) => {
+            const root = document.documentElement;
+            const original = root.dataset.highlight;
+            const question = badge.closest('.ol-outcome').querySelector('.topic-state.mine');
+            const pair = (node, pseudo) => {
+              const style = getComputedStyle(node, pseudo);
+              return [style.color, style.backgroundColor];
+            };
+            try {
+              return swatches.map(swatch => {
+                root.dataset.highlight = swatch;
+                return { swatch, question: pair(question, '::before'), conversation: pair(badge),
+                  phone: phone && pair(document.querySelector('#rail-open .outcome-light')) };
+              });
+            } finally {
+              root.dataset.highlight = original;
+            }
+          }, { swatches, phone });
+          assert.equal(new Set(result.palette.map(entry => entry.question[1])).size, swatches.length);
+          for (const entry of result.palette) {
+            entry.ratio = contrast(...entry.question);
+            assert.ok(entry.ratio >= 4.5, JSON.stringify(entry));
+            assert.deepEqual(entry.conversation, entry.question, entry.swatch);
+            if (phone) assert.deepEqual(entry.phone, entry.question, entry.swatch);
+          }
+        }
       } catch (error) {
         result.error = error.stack;
       } finally {
