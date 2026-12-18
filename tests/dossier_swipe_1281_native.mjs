@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
-import { GAP } from '../web/message-fold-swipe.mjs';
+import { DONE_GAP } from '../web/message-fold-swipe.mjs';
 
 const [out, engine = 'chromium', only] = process.argv.slice(2);
 const { [engine]: type } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
@@ -107,7 +107,7 @@ try {
         await frames();
       };
       const swipe = async (node, action, atTop = false, preview = '') => {
-        if (!phone) await page.waitForTimeout(GAP + 30);
+        await page.waitForTimeout(DONE_GAP + 30);
         if (!atTop) await node.scrollIntoViewIfNeeded();
         const box = await node.boundingBox();
         const x = Math.round(box.x + Math.min(box.width / 2, 65)), y = Math.round(box.y + Math.min(box.height / 2, 12));

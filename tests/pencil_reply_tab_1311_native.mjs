@@ -8,6 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
+const pencilOnly = process.argv.includes('--pencil-only');
 await mkdir(out, { recursive: true });
 const { [engine]: driver } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const build = pencilBuild(['inline-composer.mjs', 'pencil-keys.mjs']);
@@ -28,11 +29,11 @@ try {
   assert.equal(arrival.status, 'committed', JSON.stringify(arrival.error));
 
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  async function openTopic() {
+  async function openPage(query) {
     const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(6000);
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(origin + '/?topic=' + topic_id);
+    await page.goto(origin + '/?' + query);
     await page.locator('body[data-ready=true]').waitFor();
     await verifyPencilBuild(page, build);
     return page;
@@ -51,19 +52,21 @@ try {
       assert.equal(await editor.evaluate(node => node === document.activeElement), false, key);
     }
   }
-  const feed = await openTopic();
-  const stack = feed.locator('#messages .reply-stack[data-dossier="' + root + '"]');
-  await stack.locator('.stack-head:visible').first().hover();
-  await stack.locator(':scope > .stack-tools [data-tool="reply"]').click();
-  await nativeTab(stack);
-  const id = arrival.result.message_id;
-  const card = stack.locator('.message-card[data-id="' + id + '"]');
-  await card.locator('.message-author').hover();
-  await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
-  const panel = feed.locator('[data-window-message="' + id + '"]');
-  await nativeTab(panel);
-  console.log(engine, 'Feed and pop-out Tab and Shift+Tab retained native focus movement');
-  await feed.close();
+  if (!pencilOnly) {
+    const feed = await openPage('topic=' + topic_id);
+    const stack = feed.locator('#messages .reply-stack[data-dossier="' + root + '"]');
+    await stack.locator('.stack-head:visible').first().hover();
+    await stack.locator(':scope > .stack-tools [data-tool="reply"]').click();
+    await nativeTab(stack);
+    const id = arrival.result.message_id;
+    const card = stack.locator('.message-card[data-id="' + id + '"]');
+    await card.locator('.message-author').hover();
+    await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
+    const panel = feed.locator('[data-window-message="' + id + '"]');
+    await nativeTab(panel);
+    console.log(engine, 'Feed and pop-out Tab and Shift+Tab retained native focus movement');
+    await feed.close();
+  }
 
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
@@ -76,7 +79,7 @@ try {
       intent: 'tell', addressees: [actor], reply_to: root, reply_without_quote: 'Another station report.',
     } });
   assert.equal(update.status, 'committed', JSON.stringify(update.error));
-  const page = await openTopic();
+  const page = await openPage('topic=' + topic_id);
   const shot = label => page.screenshot({ path: out + '/' + engine + '-' + label + '.png', animations: 'disabled' });
   await page.locator('[data-single-dossier-view] [data-center-dossier][data-dossier="' + root + '"]').waitFor();
   await nativeTab(page.locator('#new-message-sheet:not([open]) #inline-center-dossier-reply'));
@@ -90,6 +93,9 @@ try {
     const target = name === 'Reply' ? field : sheet.locator(name === 'Search' ? '#inline-search-query' : '#inline-writing-body');
     assert.equal(await target.evaluate(node => node === document.activeElement), true, name + ' should own focus');
   }
+  await check('Dossier');
+  await shot('default-dossier');
+  await sheet.getByRole('tab', { name: 'Reply', exact: true }).click();
   await field.waitFor();
   await check('Reply');
   await field.fill('Keep the morning report');
@@ -132,6 +138,48 @@ try {
   assert.equal(await field.inputValue(), 'Keep ');
   assert.deepEqual(errors, []);
   console.log(engine, 'destination, mention and image pickers kept priority');
+
+  const dock = page.locator('#new-message-sheet:not([open]) #inline-composer');
+  const dockedReply = dock.locator('#inline-center-dossier-reply textarea[id$="-writing-body"]');
+  async function closeTo(kind) {
+    await sheet.locator('#new-message-close').click();
+    await dock.locator(`#inline-kind [aria-selected=true]:text-is("${kind}")`).waitFor();
+  }
+  await closeTo('Reply');
+  await dockedReply.waitFor();
+  assert.equal(await dockedReply.inputValue(), 'Keep ');
+  for (const [key, name] of [['Alt+d', 'Dossier'], ['Alt+s', 'Search'], ['Alt+n', 'Note'], ['Alt+c', 'Conversation']]) {
+    await page.locator('#new-message').focus();
+    await page.keyboard.press(key);
+    await sheet.waitFor();
+    await sheet.getByRole('tab', { name, exact: true, selected: true }).waitFor();
+    await closeTo('Reply');
+  }
+
+  await dock.getByRole('tab', { name: 'Dossier', exact: true }).click();
+  const dockedDossier = dock.locator('#inline-writing-body');
+  await dockedDossier.fill('An intentionally docked dossier draft.');
+  await page.locator('#new-message').click();
+  await check('Dossier');
+  await closeTo('Dossier');
+  assert.equal(await dockedDossier.inputValue(), 'An intentionally docked dossier draft.');
+
+  await page.locator('#new-message').click();
+  await check('Dossier');
+  await page.keyboard.press('Meta+Enter');
+  await sheet.waitFor({ state: 'hidden' });
+  await page.locator('[data-single-dossier-view] [data-center-dossier] .message-card')
+    .getByText('An intentionally docked dossier draft.', { exact: true }).first().waitFor();
+  await dock.getByRole('tab', { name: 'Reply', exact: true, selected: true }).waitFor();
+  await shot('docked-reply');
+
+  const outcome = await openPage('workspace=w1');
+  await outcome.getByRole('button', { name: 'New message', exact: true }).click();
+  await outcome.locator('#new-message-sheet[open]').getByRole('tab',
+    { name: 'Conversation', exact: true, selected: true }).waitFor();
+  await outcome.screenshot({ path: out + '/' + engine + '-outcome-conversation.png', animations: 'disabled' });
+  assert.deepEqual(errors, []);
+  console.log(engine, 'floating defaults, shortcuts, docked drafts and Cmd-Return passed');
 } finally {
   await browser?.close();
   fixture.stdin.end();

@@ -7,10 +7,24 @@ export function notSentLabel(item, count = 1) {
   return `Not sent${times} — your words are ${kept}`;
 }
 
-export function sendFailureDetail(error) {
-  const message = error?.message?.trim();
-  if (!message) return '';
-  return error.code === 'LINK_UNOPENABLE' ? message.split(' Use ?topic=TOPIC', 1)[0] : message;
+function refusalMessage(error) {
+  if (typeof error?.message !== 'string') return '';
+  const message = error.code === 'LINK_UNOPENABLE' ? error.message.split(' Use ?topic=TOPIC', 1)[0] : error.message;
+  // Some receipts repeat the code in the message. Keep the explanation after
+  // a prefix or before a suffix, but don't guess at a sentence containing a code.
+  const isCode = word => word === error.code || word.includes('_') || ['FORBIDDEN', 'TIMEOUT', 'OFFLINE'].includes(word);
+  const words = message.trim()
+    .replace(/^([A-Z][A-Z0-9_]+):\s*/, (match, word) => isCode(word) ? '' : match)
+    .replace(/\s*\(([A-Z][A-Z0-9_]+)\)(?=[.!?]?$)/, (match, word) => isCode(word) ? '' : match);
+  if (!/[\p{L}\p{N}]/u.test(words) || words.match(/\b[A-Z][A-Z0-9_]*\b/g)?.some(isCode)) return '';
+  return words;
+}
+
+export function sendFailureDetail(error, reason = sendFailureReason(error)) {
+  // Permission refusals already translate or quote the explanation in the reason.
+  if (error?.code === 'FORBIDDEN') return '';
+  const detail = refusalMessage(error);
+  return detail.replace(/[.!?]$/, '') === reason.replace(/[.!?]$/, '') ? '' : detail;
 }
 
 // The refusal does not identify a destination. Only name one when the
@@ -29,12 +43,20 @@ export function sendFailureReason(error, { body = '', topicName = () => null, ac
     case 'REVISION_CONFLICT':
       return 'This draft changed on another device.';
     case 'FORBIDDEN': {
-      const detail = sendFailureDetail(error);
+      const detail = refusalMessage(error);
       if (detail === 'No permission for this topic') return "You can't post here any more.";
       if (detail === 'No private draft for this actor') return "Theseus couldn't open this draft.";
       if (detail === 'This agent is no longer addressable from the topic') return "You can't address this agent from this topic.";
-      return detail ? detail.replace(/[.!?]?$/, '.') : 'Theseus refused it (FORBIDDEN).';
+      return detail ? detail.replace(/[.!?]?$/, '.') : "You don't have permission to send this message.";
     }
+    case 'INVALID_ARGUMENT':
+      return 'Check the message and its recipients.';
+    case 'NOT_FOUND':
+      return 'Something this message refers to is missing.';
+    case 'DATABASE_BUSY':
+      return 'Theseus is busy. Try again in a moment.';
+    case 'INTERNAL_ERROR':
+      return 'Something went wrong in Theseus. Try again.';
     case 'TOPIC_NOT_FOUND':
       return "You can't post here any more.";
     case 'OFFLINE':
@@ -42,7 +64,7 @@ export function sendFailureReason(error, { body = '', topicName = () => null, ac
     case 'REQUEST_TIMEOUT':
       return 'No connection.';
     case 'LINK_UNOPENABLE': {
-      const detail = sendFailureDetail(error);
+      const detail = refusalMessage(error);
       const recipient = /^Recipient (\S+) cannot open the destination\.$/.exec(detail)?.[1];
       if (!recipient) return 'This link cannot be opened. Remove the link, or use one everyone here can open.';
       const target = singleTopicLink(body);
@@ -52,7 +74,7 @@ export function sendFailureReason(error, { body = '', topicName = () => null, ac
       return `${nameOfRecipient} can't open ${link}. Remove the link, or use one everyone here can open.`;
     }
     default:
-      return error?.code ? `Theseus refused it (${error.code}).` : 'Theseus refused this attempt.';
+      return "Theseus couldn't send this message.";
   }
 }
 

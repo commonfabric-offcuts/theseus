@@ -66,6 +66,12 @@ export function oldestCoverWait(destinations, sourceTime) {
   return oldest;
 }
 
+function activateLinkTab(event) {
+  if (event.key !== ' ' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  if (!event.repeat) event.currentTarget.click();
+}
+
 export class TopicHeaderBar {
   updateKnowledgeHref() {
     if (this.knowledgeTab && this.knowledgeHref) this.knowledgeTab.href = this.knowledgeHref();
@@ -79,6 +85,7 @@ export class TopicHeaderBar {
     this.desktopQuery = this.win.matchMedia('(min-width: 761px) and (pointer: fine)');
     this.active = false;
     this.available = true;
+    this.team.onkeydown = activateLinkTab;
     this.selected = 'feed';
     this.knowledgePeople = [];
     this.order = [];
@@ -145,6 +152,7 @@ export class TopicHeaderBar {
     if (this.knowledge) {
       this.knowledgeTab = this.make('a', 'topic-header-tab', 'Knowledge');
       this.updateKnowledgeHref();
+      this.knowledgeTab.onkeydown = activateLinkTab;
       this.knowledgeTab.onclick = event => followPlainLink(event, () => this.knowledge(this.knowledgeTab));
       this.knowledgeBadge = this.make('span', 'topic-knowledge-count');
       this.knowledgeBadge.hidden = true;
@@ -214,12 +222,6 @@ export class TopicHeaderBar {
       event.preventDefault(); event.stopPropagation(); this.closeMore(true);
     });
     this.tabs.addEventListener('keydown', event => {
-      if (event.target === this.knowledgeTab && event.key === ' ' && !event.defaultPrevented &&
-          !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        event.preventDefault();
-        if (!event.repeat) this.knowledgeTab.click();
-        return;
-      }
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const tabs = [...this.tabs.children];

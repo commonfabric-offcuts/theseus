@@ -27,6 +27,14 @@ function fixture(workspaces) {
   return { calls, pages, truncated, read, resolve: (route, options = {}) => resolveTopicLink(route, { read, instanceId: 'i', workspaceId: 'w1', ...options }) };
 }
 const route = (id = 'Landing', extra = {}) => ({ kind: 'topic', id, ...extra });
+test('an Agents link cannot redirect to a same-named topic when the exact id is unavailable', async () => {
+  const f = fixture([scope('w1', [topic('t1', 'Landing')])]);
+  const agents = route('Landing', { view: 'agents' });
+  assert.deepEqual(await f.resolve(agents), agents);
+  assert.deepEqual(f.calls, []);
+  await assert.rejects(f.resolve(agents, { confirm: true }), { code: 'LINK_DESTINATION_UNAVAILABLE' });
+  assert.deepEqual(f.calls, [{ name: 'topic', args: { topic_id: 'Landing' } }]);
+});
 test('864 canonical and readable legacy ids keep existing destinations', async () => {
   const f = fixture([scope('w1', [topic('t1', 'Old id')])]);
   const canonical = route('t-' + 'a'.repeat(32)); assert.equal(topicLinkNeedsLookup(canonical), false);

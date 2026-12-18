@@ -627,7 +627,7 @@ html body .message-menu-list.dock-join-menu{z-index:96}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.unread-count,.ol-waiting,.topic-state){visibility:hidden}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]){color:var(--dim-ink)}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work){visibility:hidden}
-#outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true]) :is(.ol-folder-title,.glyph){color:var(--dim-ink)}
+#outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true],[data-current-topic]) :is(.ol-folder-title,.glyph){color:var(--dim-ink)}
 .rail-dim{display:inline-flex;align-items:center;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
 .rail-foot .rail-dim button{min-height:2.75rem;min-width:2.75rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button:hover{color:var(--ink);background:transparent}
@@ -897,3 +897,23 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
     .open-dossiers-count{display:none}
 }
 .open-notices-row { border-top: 1px solid var(--line); margin-top: .35rem; padding-top: .35rem; }
+
+/* The name is edited over its own row. Keep the row's original box and
+   baseline so the topics and folders above and below it stay put. */
+#outline .ol-topics { position:relative }
+#outline :is(.ol-topics,.ol-folder)>.ol-rail-rename {
+  position:absolute;z-index:3;margin:0;transform:translateY(-50%);gap:0
+}
+#outline .ol-rail-rename[hidden] { display:none }
+#outline .ol-rail-rename input {
+  box-sizing:border-box;min-height:0;height:var(--rail-rename-height,1.5rem);
+  min-width:0;max-width:none;padding:0 0 0 1px;line-height:normal;font:inherit;border-radius:.35rem
+}
+#outline [data-rail-renaming] > :is(.ol-folder-title,.topic-rail-title) { visibility:hidden }
+#outline .ol-folder:has(>.ol-folder-name[data-rail-renaming])>.ol-folder-actions { visibility:hidden }
+:root[data-rail-roomy] #outline .ol-rail-rename { --rail-rename-height:2rem }
+#outline .rail-rename-notice:not([hidden]) {
+  position:absolute;inset:100% 0 auto 0;padding:.3rem .4rem;
+  border:1px solid var(--line);border-radius:.35rem;background:var(--panel);
+  color:var(--alert);font-size:.75rem;font-weight:400;overflow-wrap:anywhere
+}

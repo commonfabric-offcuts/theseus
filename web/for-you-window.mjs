@@ -1414,7 +1414,7 @@ export class ForYouWindow {
     const otherOutcomes = this.elsewhere || this.elsewhereReleases || this.elsewhereDeadlines;
     const widenTopic = topicNarrowed && (!otherOutcomes || this.scopeCounts(visible, shownCount).elsewhere !== '0' ||
       visible.some(row => row.item.wiki_deadline && !this.inTopic(row)));
-    const footer = this.outcomeScopeLabel(visible, shownCount, { skipTopic: !widenTopic, empty: emptyHere });
+    const footer = this.outcomeScope(visible, shownCount, { skipTopic: !widenTopic, empty: emptyHere }).label;
     this.sheetScopeButton.onclick = () => {
       if (this.everywhere || widenTopic) {
         this.showPhoneOutcome();
@@ -1693,8 +1693,8 @@ export class ForYouWindow {
       : desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
     if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
     if (this.outcomeScopeButton) {
-      const label = desktopOutcome ? this.outcomeScopeLabel(visible, shownCount) : '';
-      if (this.outcomeScopeButton.textContent !== label) this.outcomeScopeButton.textContent = label;
+      const { label, counts } = desktopOutcome ? this.outcomeScope(visible, shownCount) : { label: '' };
+      this.paintOutcomeButton(label, counts);
       if (!label && this.doc.activeElement === this.outcomeScopeButton) this.frame.title.focus({ preventScroll: true });
       this.outcomeScopeButton.hidden = !label;
     }
@@ -1882,24 +1882,47 @@ export class ForYouWindow {
     if (refresh && !this.fenced) this.refresh(0);
   }
 
-  outcomeScopeLabel(visible, shownCount, { skipTopic = false, empty = false } = {}) {
+  outcomeScope(visible, shownCount, { skipTopic = false, empty = false } = {}) {
     if (!skipTopic && this.scope && !this.scope.everywhere) {
       const { elsewhere } = this.scopeCounts(visible, shownCount);
-      return elsewhere === '0' || (this.sheet?.open && elsewhere === '0+')
-        ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›`;
+      return { label: elsewhere === '0' || (this.sheet?.open && elsewhere === '0+')
+        ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›` };
     }
-    if (this.everywhere) return 'Only this outcome ›';
-    const links = [];
-    if (this.elsewhere) links.push(`${this.elsewhere}${empty ? '' : ' more'} in other outcomes`);
-    if (this.elsewhereReleases) {
-      const noun = this.elsewhereReleases === 1 ? 'release notice' : 'release notices';
-      links.push(`${this.elsewhereReleases} ${noun} elsewhere`);
-    }
+    if (this.everywhere) return { label: 'Only this outcome ›' };
+    const counts = [];
+    if (this.elsewhere) counts.push({ count: this.elsewhere, question: true, short: 'other outcomes',
+      words: `${this.elsewhere} waiting on you in other outcomes` });
+    if (this.elsewhereReleases) counts.push({ count: this.elsewhereReleases,
+      short: this.elsewhereReleases === 1 ? 'release' : 'releases',
+      words: `${this.elsewhereReleases} release ${this.elsewhereReleases === 1 ? 'notice' : 'notices'} elsewhere` });
     if (this.elsewhereDeadlines) {
-      const noun = this.elsewhereDeadlines === 1 ? 'comment deadline' : 'comment deadlines';
-      links.push(`${this.elsewhereDeadlines} ${noun} elsewhere`);
+      const short = this.elsewhereDeadlines === 1 ? 'deadline' : 'deadlines';
+      counts.push({ count: this.elsewhereDeadlines, short, words: `${this.elsewhereDeadlines} comment ${short} elsewhere` });
     }
-    return links.length ? links.join(' · ') + ' ›' : '';
+    // The phone sheet keeps its existing text link.
+    const links = counts.map(part => part.question ? `${part.count}${empty ? '' : ' more'} in other outcomes` : part.words);
+    return { label: links.length ? links.join(' · ') + ' ›' : '', counts };
+  }
+
+  paintOutcomeButton(label, counts) {
+    const button = this.outcomeScopeButton;
+    if (!counts?.length) {
+      button.removeAttribute('aria-label');
+      if (button.textContent !== label) button.textContent = label;
+      return;
+    }
+    const name = counts.map(part => part.words).join(', ') + '. Show every outcome';
+    if (button.getAttribute('aria-label') === name) return;
+    button.setAttribute('aria-label', name);
+    const groups = node(this.doc, 'span', 'for-you-counts');
+    for (const { count, question, short } of counts) {
+      const group = node(this.doc, 'span', 'for-you-count');
+      const badge = node(this.doc, 'span', question ? 'for-you-waiting' : 'unread-count', String(count));
+      if (question) badge.append(node(this.doc, 'span', 'for-you-question-mark', '?'));
+      group.append(badge, node(this.doc, 'span', 'for-you-count-label', short));
+      groups.append(group);
+    }
+    button.replaceChildren(groups, node(this.doc, 'span', 'for-you-scope-arrow', '›'));
   }
 
   setScopePressed(button, pressed) {

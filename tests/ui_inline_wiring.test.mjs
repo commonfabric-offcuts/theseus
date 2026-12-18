@@ -1924,6 +1924,18 @@ test('the Review list shows the replies its button counts, and keeps one checked
   const retry = f.get('review-content').children.find(card => card.dataset.id === 'retry');
   assert.match(retry.querySelector('h3').textContent, /Not sent — your words are back in the box/);
   assert.match(retry.querySelector('[data-refusal]').textContent, /couldn't open this draft/);
+  const detail = retry.querySelector('[data-refusal-detail]');
+  assert.equal(detail.hidden, true);
+  modal.submissions.at(-1).receipt.error = { code: 'INVALID_ARGUMENT', message: 'INVALID_ARGUMENT: Choose a recipient.' };
+  f.changed(modal);
+  assert.equal(retry.querySelector('[data-refusal]').textContent, 'Check the message and its recipients.');
+  assert.equal(detail.hidden, false);
+  assert.equal(detail.textContent, 'Choose a recipient.');
+  modal.submissions.at(-1).receipt.error = { code: 'FORBIDDEN', message: 'Only the author can post here.' };
+  f.changed(modal);
+  assert.equal(retry.querySelector('[data-refusal]').textContent, 'Only the author can post here.');
+  assert.equal(detail.hidden, true);
+  assert.equal(detail.textContent, '');
 });
 
 // The Review list belongs to the writing registered under its button's key:
@@ -9759,6 +9771,6 @@ test('a consumed Reader swipe keeps its latch over the feed and leaves vertical 
   assert.equal(send(feed, 0, 12, 32), false);
   assert.equal(send(feed, 85, 0, 48), true);
   assert.deepEqual(acts, [[reader, -85]]);
-  assert.equal(send(feed, 85, 0, 350), true);
+  assert.equal(send(feed, 85, 0, 448), true);
   assert.deepEqual(acts, [[reader, -85], [feed, 85]]);
 });
