@@ -345,7 +345,7 @@ test('the rail starts with a secondary in flight and a refused rail pass release
 
 test('a file change supersedes a cached image and message read at the same topic version', async () => {
   const kept = new Map();
-  const rail = { kept, serial: 0, topicId: 'topic', changed() {} };
+  const rail = { kept, serial: 0, topicId: 'topic', retireReads: ThingsRail.prototype.retireReads, changed() {} };
   const readPlace = ThingsRail.prototype.readPlace.bind(rail);
   const filesChanged = ThingsRail.prototype.filesChanged.bind(rail);
   const place = { id: 'topic', version: 3 };
@@ -385,7 +385,8 @@ test('a Files read overtaken by another rail run cannot repopulate the topic cac
 test('411 an off-topic file change drops only the named pair across page runs', () => {
   const shell = new Shell({ doc: null, win: null });
   const rail = { topicId: 'b', kept: new Map([['a', {}], ['b', {}]]), serial: 1,
-    filesChanged: ThingsRail.prototype.filesChanged, changed: () => assert.fail('an off-topic event cannot restart this rail') };
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged,
+    changed: () => assert.fail('an off-topic event cannot restart this rail') };
   shell.follow(rail);
   const checkpoint = after_seq => ({ instance_id: 'instance', actor_id: 'reader', authority_id: 'a', authority_epoch: 'e', after_seq });
   assert.deepEqual(shell.startFileChanges(checkpoint(5)), checkpoint(5));
@@ -419,7 +420,7 @@ test('411 the saved pair waits for actor coverage before it is used on return', 
 test('411 a gap drops every saved pair and fences the in-flight fill', async () => {
   const shell = new Shell({ doc: null, win: null });
   const rail = { topicId: 'a', serial: 1, kept: new Map([['b', {}]]),
-    filesChanged: ThingsRail.prototype.filesChanged, changed() {} };
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged, changed() {} };
   shell.follow(rail);
   const images = pending();
   const pendingRead = ThingsRail.prototype.readPlace.call(rail, name =>
@@ -478,7 +479,7 @@ test('411 a workspace access change drops its closed topics and fences its activ
       ['a', { value: { place: place('a', 'x') } }],
       ['c', { value: { place: place('c', 'z') } }],
     ]),
-    filesChanged: ThingsRail.prototype.filesChanged,
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged,
     fileWorkspaceChanged: ThingsRail.prototype.fileWorkspaceChanged,
     changed: () => { reloads++; },
   };
@@ -505,6 +506,7 @@ test('411 a message edit discards only matching saved reads and fences an in-fli
   const rail = { topicId: 'b', serial: 1,
     kept: new Map([['a', { value: { messages: [{ id: 'ma' }] } }], ['c', { value: { messages: [{ id: 'mc' }] } }]]),
     messageEdited: ThingsRail.prototype.messageEdited, filesChanged: ThingsRail.prototype.filesChanged,
+    retireReads: ThingsRail.prototype.retireReads,
     changed: () => { reloads++; },
   };
   shell.follow(rail);
