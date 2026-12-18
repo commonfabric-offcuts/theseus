@@ -25,6 +25,7 @@ try {
     ['lost', 'message.fold', 'folding “The lamps are ready'],
     ['same', 'message.fold', 'folding “The lamps are ready'],
     ['archive', 'stack.aside', 'archiving'],
+    ['notices', 'stack.batch', 'archiving notices'],
     ['folder', 'folder.create', 'creating the folder'],
     ['folder-unknown', 'folder.create', 'creating the folder'],
     ['refusal', 'folder.create', 'creating the folder'],
@@ -43,6 +44,12 @@ try {
       source: 'topic', operation_id: topic + '-source', reply_to: root, reply_without_quote: 'Fixture observation.',
       body: 'The lamps are ready for the reading room.', addressees: [actor] });
     const id = posted.result.message_id;
+    if (name === 'notices') for (const n of [1, 2]) {
+      const notice = await control({ method: 'agent_message', operation_id: topic + '-notice-' + n, sender: agent,
+        source: 'topic', topic_id: topic, body: 'Workshop notice ' + n, addressees: [actor],
+        divergence_reason: 'An independent fixture notice.' });
+      assert.equal(notice.status, 'committed');
+    }
     const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, reducedMotion: 'reduce' });
     await context.addInitScript(look => {
       localStorage.setItem('theseus-fold-on-swipe', 'on');
@@ -51,7 +58,7 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
     const result = { name, writes: [], reads: 0, errors: [] };
-    const manual = name === 'manual' || name === 'reader';
+    const manual = ['manual', 'reader', 'notices'].includes(name);
     results.push(result);
     const gate = Promise.withResolvers();
     const capture = key => page.screenshot({ path: join(out, name + '-' + key + '.png'), animations: 'disabled' });
@@ -111,7 +118,13 @@ try {
       });
       const section = page.locator('#messages .reply-stack[data-dossier="' + root + '"]');
       const card = section.locator('.message-card[data-id="' + id + '"]');
-      if (name === 'reader') {
+      if (name === 'notices') {
+        const dock = page.locator('#things .things-sec[data-key=dossiers]');
+        if (!await dock.evaluate(el => el.open)) await dock.locator('.things-disclosure').click();
+        await dock.locator('button[data-open-notices]').click();
+        armed = true;
+        await page.locator('#messages .notices-page-heading').getByRole('button', { name: 'Archive', exact: true }).click();
+      } else if (name === 'reader') {
         await page.locator('#reader[open] #reader-menu').click();
         const mark = page.locator('#reader .reader-palette [data-menu-key="Mark unread"]');
         await mark.waitFor();
@@ -170,6 +183,10 @@ try {
       if (kind === 'message.fold') await card.locator('.message-folded').waitFor();
       if (name === 'reply') await page.locator('#messages .message-card[data-id="' + result.first.result.message_id + '"]').waitFor();
       if (manual) assert.equal(result.reads, 3);
+      if (name === 'notices') {
+        await page.locator('.release-toast').filter({ hasText: 'Archived 2 notices' }).waitFor();
+        assert.doesNotMatch(await page.locator('#app-status').innerText(), /was not confirmed/);
+      }
       if (name === 'reader') {
         await page.locator('#mark-unread[aria-pressed=true]').waitFor({ state: 'attached' });
         assert.doesNotMatch(await page.locator('#reader').innerText(), /Press again to send the same request/);

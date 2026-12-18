@@ -9510,7 +9510,7 @@ async function openDockNotices({ restorePrevious = true } = {}) {
   }
 }
 
-async function changeDockNotices(archive) {
+async function changeDockNotices(archive, checked = null) {
   const feed = stackFeed, dock = openDossiers, page = feed?.noticePage, owner = registry, access = listAccessEpoch;
   if (!page || page.busy || !canReadOpenDossiers()) return;
   const current = () => feed === stackFeed && dock === openDossiers && owner === registry && access === listAccessEpoch &&
@@ -9526,8 +9526,20 @@ async function changeDockNotices(archive) {
       page.requests.set(key, request);
     }
     let receipt;
-    try { receipt = await api.command(request); }
-    catch (error) { receipt = error.details; }
+    if (checked) {
+      receipt = checked;
+      checked = null;
+    } else try {
+      const offset = action.offset;
+      receipt = await api.command(request, { onChecked: answer => {
+        if (kind === 'stack.batch' && current() && feed.noticePage === page && page.action === action &&
+            action.offset === offset && page.requests.get(key) === request)
+          run(() => changeDockNotices(archive, answer));
+      } });
+    } catch (error) {
+      if (error.checking) throw Object.assign(error, { uncertain: true });
+      receipt = error.details;
+    }
     if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id ||
         receipt.kind !== kind || receipt.recorded !== true || !['rejected', 'committed'].includes(receipt.status) ||
         receipt.error?.code === 'INTERNAL_ERROR')
