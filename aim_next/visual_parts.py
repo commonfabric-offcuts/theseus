@@ -60,6 +60,19 @@ def parts_written(sections, *, payload_image=None, hero_image=None, hero_written
                                        digest and digest == hero_image.get("sha256"))
         if not same_picture:
             used.add("payload-picture")
+    used.update(part for part, _ in _text_parts(sections, aligned_slots=aligned_slots))
+    return used
+
+
+def has_rendered_now(cover):
+    """A Slot strip can display work in any detail cell, even if the editor cannot update it."""
+    sections = {section["key"]: section["text"] for section in cover.get("sections", ())}
+    sections["stands"] = cover.get("stands")
+    return any(slot == "now" for _, slot in _text_parts(sections))
+
+
+def _text_parts(sections, *, aligned_slots=False):
+    """Yield each visible shape and the slot name, if any, in renderer precedence order."""
     sources = [(field, text) for field, text in sections.items() if field != "stands" and text]
     if stands := sections.get("stands"):
         sources.extend(("stands", fragment) for fragment in stands_markdown(stands) if fragment)
@@ -68,25 +81,25 @@ def parts_written(sections, *, payload_image=None, hero_image=None, hero_written
             goal = _GOAL_HEADING.search(label)
             chart = bars is not None or goal and math.isfinite(float(goal[1]))
             if not tables and _checks(lines):
-                used.add("checks")
+                yield "checks", None
             for header, rows in tables:
                 if chart and _bar_table(header, rows, allow_units=True):
-                    used.add("chart")
+                    yield "chart", None
                     chart = False
                 elif header[0] == "Slot":
-                    if any(row[0].casefold() in ("now", "next") and any(row[1:]) and
-                           (not aligned_slots or len(row) == len(header)) for _, row in rows):
-                        used.add("now-next")
+                    for _, row in rows:
+                        slot = row[0].casefold()
+                        if slot in ("now", "next") and any(row[1:]) and (not aligned_slots or len(row) == len(header)):
+                            yield "now-next", slot
                 elif "Step" in header and "State" in header:
                     continue
                 elif field == "when" and header[0].casefold() in ("time", "when") and len(header) >= 2:
                     if any(any(row[1:]) for _, row in rows):
-                        used.add("timeline")
+                        yield "timeline", None
                 elif field == "what" and "State" in header:
                     state = header.index("State")
                     if any(len(row) > state and row[state] for _, row in rows):
-                        used.add("status-table")
-    return used
+                        yield "status-table", None
 
 
 def _usage_key(workspace, writer):

@@ -127,9 +127,9 @@ def check_reply(store, db, actor, topic, parent, selection, *, eligible):
 
 def apply_reply_check(store, db, actor, checked):
     if checked is None:
-        return None, []
+        return None, [], []
     settings, workspace_id, root, revision, value, update = checked
-    action, affected = "ok", []
+    action, affected, warnings = "ok", [], []
     if update is not None:
         fields = written(_updated_fields(value, update))
         proposed = dict(value, stands=fields.get("stands", value["stands"]),
@@ -144,6 +144,7 @@ def apply_reply_check(store, db, actor, checked):
             "target": {"message_id": root}, "args": fields, "expected": {"cover_revision": revision}})
         action = "updated"
         revision = changed["cover_revision"]
+        warnings = changed.get("warnings", [])
     trial = settings[workspace_id]
     pending = trial.get("pending_roots")
     if pending:
@@ -152,7 +153,7 @@ def apply_reply_check(store, db, actor, checked):
             trial["pending_roots"] = remaining
             save(db, actor, settings)
     return {"action": action, "actor_id": actor, "workspace_id": workspace_id,
-            "root_id": root, "cover_revision": revision}, affected
+            "root_id": root, "cover_revision": revision}, affected, warnings
 
 
 class CoverTrial:

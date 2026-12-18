@@ -1034,6 +1034,7 @@ class WhisperCLICase(verbs.AgentVerbCase):
 # Every view, and how a whisper is kept from anyone outside it (spec §6). A new
 # view is classified here before it ships; until then this audit fails.
 VIEW_PATHS = {
+    "cover_review": "topic access and reader Feed visibility, then active public roots only. No message or cover words.",
     "agent_roles": "recorded agent owner reads paged role revisions, with no message or whisper references",
     "role_stations": "outcome membership before eligible Team holder IDs and hosted flags, with no message or whisper references",
     "search": "FTS matches are admitted through topic reach and VISIBLE before snippets, grouping and totals; active Edit words are withheld from agents",
@@ -1229,7 +1230,9 @@ MESSAGE_READS = {
     "aim_next/covers.py": ("a cover's payload message, read under VISIBLE as its writer reads it, then refused as a whisper unless the "
                            "dossier is a whisper between the same two people; the owner's reply a payload names as done_by, read under "
                            "VISIBLE as its writer reads it, refused as DONE_BY_OWNER otherwise, so no refusal names a whisper; and a "
-                           "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624)", 3),
+                           "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624). "
+                           "Wait, receipt and pending payload lookups resolve scoped message identities. Weekly review restricts "
+                           "the reader's Feed sample to active public roots before projecting cover metadata.", 17),
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),
