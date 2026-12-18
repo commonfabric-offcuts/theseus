@@ -4,6 +4,7 @@ import { Api, AttemptError } from '../web/api.mjs';
 import { CommandChecks, commandAction } from '../web/command-checks.mjs';
 import { lineText, showLine } from '../web/lines.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
+import { configureCoverRefresh, refreshRequest } from '../web/cover-refresh.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const wire = { code: 'REQUEST_UNCONFIRMED', message: 'The request could not be confirmed; reconcile its operation.' };
@@ -135,6 +136,83 @@ test('1338 checking from a modal Reader retires a saved rail boundary before the
   assert.equal(original.args.seq, 1);
   assert.equal(calls.at(-1).args.seq, 2);
   assert.notEqual(calls.at(-1).operation_id, original.operation_id);
+});
+
+for (const type of ['message', 'cover']) for (const outcome of ['refused', 'coalesced']) {
+  test(`1338 Check again settles a ${outcome} ${type} update before a fresh ask`, async t => {
+    const writes = [], kept = new Map();
+    const refresh = { state: 'pending', operation_id: 'previous', observed_revision: 1 };
+    let reads = 0, changes = 0, paints = 0;
+    const { api, doc, host } = fixture(data => {
+      if (data.kind) {
+        writes.push(data);
+        return writes.length === 1 ? missing() : response({ ...receipt(data), status: 'rejected',
+          error: { code: 'REVISION_CONFLICT', message: 'Reopen this item.' } });
+      }
+      if (++reads <= 2) return missing();
+      return response(outcome === 'refused'
+        ? { ...receipt(writes[0]), status: 'rejected', error: { code: 'REVISION_CONFLICT', message: 'Read it again.' } }
+        : { ...receipt(writes[0]), result: { refresh, refresh_revision: 1, coalesced: true } });
+    });
+    doc.defaultView = { localStorage: { getItem: key => kept.get(key) ?? null,
+      setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key) } };
+    doc.querySelectorAll = () => [];
+    configureCoverRefresh(() => ({ api, bootstrap: { instance_id: 'home', actor: 'reader',
+      authority: { authority_id: 'a', authority_epoch: 'e' } },
+      changed: () => changes++, paintWindowUpdate: () => paints++ }));
+    t.after(() => configureCoverRefresh(null));
+    const target = { id: type + '-' + outcome, type, revision: 1, refresh_revision: 0 };
+    const first = refreshRequest(doc, target);
+    await first.send();
+    assert.equal(reads, 2);
+    assert.match(first.state().error, /not confirmed/);
+    assert.equal(kept.size, 1);
+    const before = paints;
+    host.querySelector('button').onclick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads, 3);
+    assert.equal(writes.length, 1);
+    assert.equal(kept.size, 0);
+    assert.equal(first.state().error, outcome === 'refused' ? 'Read it again.' : '');
+    assert.equal(Boolean(first.state().pending), outcome === 'coalesced');
+    assert.ok(paints > before);
+    assert.equal(changes, 2);
+    const next = refreshRequest(doc, { ...target, revision: 2, refresh_revision: 2,
+      refresh: outcome === 'coalesced' ? { ...refresh, state: 'completed' } : null });
+    await next.send();
+    assert.equal(writes.length, 2);
+    assert.notEqual(writes[1].operation_id, writes[0].operation_id);
+    assert.equal(writes[1].expected[type + '_revision'], 2);
+  });
+}
+
+test('1338 a late update check cannot retire a replacement in memory or another tab', async t => {
+  const { doc } = fixture(missing), kept = new Map(), attempts = [];
+  doc.defaultView = { localStorage: { getItem: key => kept.get(key) ?? null,
+    setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key) } };
+  doc.querySelectorAll = () => [];
+  const api = { async command(request, { onChecked }) {
+    attempts.push({ request, onChecked });
+    throw Error('Interrupted');
+  } };
+  configureCoverRefresh(() => ({ api, bootstrap: { instance_id: 'home', actor: 'reader',
+    authority: { authority_id: 'a', authority_epoch: 'e' } }, changed() {} }));
+  t.after(() => configureCoverRefresh(null));
+  const target = { id: 'replaced', type: 'message', revision: 1 };
+  const first = refreshRequest(doc, target);
+  await first.send();
+  const refuse = ({ request, onChecked }) => onChecked({ ...receipt(request), status: 'rejected',
+    error: { code: 'REVISION_CONFLICT', message: 'Read it again.' } });
+  const other = JSON.stringify({ operation_id: 'another-tab' });
+  kept.set(first.key, other);
+  refuse(attempts[0]);
+  assert.equal(kept.get(first.key), other);
+  kept.clear();
+  const next = refreshRequest(doc, { ...target, revision: 2 });
+  await next.send();
+  refuse(attempts[0]);
+  assert.equal(JSON.parse(kept.get(next.key)).operation_id, attempts[1].request.operation_id);
+  assert.match(next.state().error, /not confirmed/);
 });
 
 test('1338 only the exact recorded answer settles the action, without publishing unknown writing', async () => {
