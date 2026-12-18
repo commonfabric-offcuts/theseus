@@ -34,7 +34,7 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     page.on('response', response => {
       const cmd = command(response);
-      if (['message.fold', 'stack.trash', 'stack.aside', 'stack.clear_new'].includes(cmd?.kind))
+      if (['message.fold', 'message.fold_through', 'stack.trash', 'stack.aside', 'stack.clear_new'].includes(cmd?.kind))
         actions.push([cmd.kind, cmd.target.message_id, cmd.args.trashed ?? cmd.args.keep ?? cmd.args.folded ?? cmd.args.through]);
     });
     let step = 'setup';
@@ -128,10 +128,11 @@ try {
         };
         if (!phone) {
           await page.mouse.move(x, y);
+          if (action === 'Fold through') await page.keyboard.down('Alt');
           if (metaKey) await page.keyboard.down('Meta');
           if (shiftKey) await page.keyboard.down('Shift');
           try {
-            if (action === 'Fold') await page.mouse.wheel(-92, 0);
+            if (action === 'Fold' || action === 'Fold through') await page.mouse.wheel(-92, 0);
             else {
               await page.mouse.wheel(-74, 0);
               await checkBand();
@@ -141,6 +142,7 @@ try {
               await page.mouse.wheel(-94, 0);
             }
           } finally {
+            if (action === 'Fold through') await page.keyboard.up('Alt');
             if (shiftKey) await page.keyboard.up('Shift');
             if (metaKey) await page.keyboard.up('Meta');
           }
@@ -238,6 +240,38 @@ try {
         await frames();
       }
       await prefer('On', 'Off');
+      if (!phone) {
+        await mode(true);
+        // The agent's first reply automatically folded the author's opening.
+        await act('message.fold', () => press(card(root).locator('.message-folded')));
+        const batch = [root, opening, feedCard];
+        const folds = () => Promise.all([...batch, first, last].map(async id =>
+          await card(id).getAttribute('data-folded') === 'true'));
+        const open = [false, false, false, false, false];
+        for (const round of [1, 2]) {
+          assert.deepEqual(await folds(), open);
+          await card(feedCard).focus();
+          const before = actions.length;
+          const result = await act('message.fold_through', () =>
+            swipe(card(feedCard).locator('.message-preview').first(), 'Fold through'));
+          assert.deepEqual(result.folds.map(fold => fold.message_id), batch);
+          assert.deepEqual(await folds(), [true, true, true, false, false]);
+          assert.equal(actions.length, before + 1);
+          await shot('single-through-' + round);
+
+          step = 'Undo Option-swipe';
+          const restored = batch.map(id => page.waitForResponse(response => {
+            const cmd = command(response);
+            return cmd?.kind === 'message.fold' && cmd.target.message_id === id && cmd.args.folded === false;
+          }));
+          await page.keyboard.press('Meta+z');
+          for (const response of await Promise.all(restored)) assert.equal((await response.json()).status, 'committed');
+          await frames();
+          assert.deepEqual(await folds(), open);
+          await shot('single-undo-' + round);
+        }
+        await mode(false);
+      }
       const toggle = section.locator(':scope > .stack-toggle');
       if (await toggle.getAttribute('data-state') !== 'open') await press(toggle);
       if (await toggle.getAttribute('data-state') === 'folded') await press(toggle);
