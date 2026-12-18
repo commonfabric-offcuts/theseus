@@ -561,7 +561,10 @@ export class FolderSelection {
       if (checking && !automatic && answer?.instance_id === envelope.instance_id && answer.operation_id === envelope.operation_id &&
           answer.recorded === false && answer.status === 'unknown' && this.outline.handles === handles &&
           this.admits(handles)) return this.receipt(handles, envelope, false);
-    } catch {
+    } catch (error) {
+      // The outline's checkedView throws for a recorded rejection too.
+      // Retire the same operation as the page notice and release the bar.
+      if (exact(error?.details) && error.details.status === 'rejected') return error.details;
       // Keep the original operation available to check from the bar.
     }
     return null;

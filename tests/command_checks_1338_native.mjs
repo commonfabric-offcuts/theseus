@@ -180,6 +180,8 @@ try {
       if (name === 'refusal') {
         await notice.filter({ hasText: 'couldn’t finish' }).waitFor();
         assert.equal(await check.count(), 0);
+        await page.locator('.ol-folder-check').waitFor({ state: 'hidden' });
+        assert.doesNotMatch(await page.locator('body').innerText(), /Your folder change didn't confirm/);
       } else await notice.waitFor({ state: 'hidden' });
       assert.equal(result.first.status, ['refusal', 'same'].includes(name) ? 'rejected' : 'committed');
       if (kind === 'message.fold') await card.locator('.message-folded').waitFor();
