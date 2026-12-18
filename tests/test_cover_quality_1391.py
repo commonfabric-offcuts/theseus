@@ -67,7 +67,8 @@ class CoverQualityCase(test_dossier_covers.CoverCase):
 
     def test_score_cues_apply_to_their_section_and_exclude_date_lists(self):
         readings = "Feed 2/5\nReader 3/5\nSearch 4/5"
-        for intro in ("## Scores\n\n", "Here are the scores.\n", "## Ratings\n\nChecked on 18/12, 19/12 and 20/12.\n"):
+        for intro in ("## Scores\n\n", "Here are the scores.\n", "## Ratings\n\nChecked on 18/12, 19/12 and 20/12.\n",
+                      "Ratings were checked on:\n- 1/5\n- 2/5\n- 3/5\nScores:\n"):
             with self.subTest(intro=intro):
                 result = self.committed(self.cover(self.post(), {"stands": intro + readings}))
                 self.assertIn("Chart", result["warnings"][0]["message"])
@@ -78,6 +79,21 @@ class CoverQualityCase(test_dossier_covers.CoverCase):
                       "Scores were 2/5 and 3/5 on 1/5, 2/5 and 3/5."):
             with self.subTest(words=words):
                 self.assertNotIn("warnings", self.committed(self.cover(self.post(), {"stands": words})))
+
+    def test_calendar_and_score_lists_keep_their_meaning_with_markdown_markers(self):
+        for markers in (("- ",) * 3, ("* ",) * 3, ("+ ",) * 3, ("1. ", "2. ", "3. "), ("",) * 3):
+            for lead, values, chart in (
+                ("Ratings were checked on:", ("18/12", "19/12", "20/12"), False),
+                ("## Rating dates", ("1/5", "2/5", "3/5"), False),
+                ("Scores:", ("1/5", "2/5", "3/5"), True),
+                ("## Scores", ("Feed 2/5", "Reader 3/5", "Search 4/5"), True),
+            ):
+                words = lead + "\n\n" + "\n".join(marker + value for marker, value in zip(markers, values))
+                with self.subTest(words=words):
+                    result = self.committed(self.cover(self.post(), {"stands": words}))
+                    self.assertEqual(result["cover"]["stands"], words)
+                    self.assertEqual([w["message"] for w in result.get("warnings", [])],
+                                     ["Try Chart for this comparison. See aim-next cover --parts."] if chart else [])
 
     def test_plain_comparisons_and_label_variations(self):
         for words, part in (("Reader 94%, Feed 82%, Search 95%.", "Chart"),

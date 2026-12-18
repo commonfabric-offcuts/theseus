@@ -6,7 +6,7 @@ import re
 from collections import Counter
 
 from . import visual_parts
-from .cover_echo import _sections, stands_markdown
+from .cover_echo import _ITEM, _sections, stands_markdown
 
 
 SUGGESTION = "COVER_PART_SUGGESTED"
@@ -16,7 +16,7 @@ _MONTH = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Ju
           r"Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?")
 _DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
 _REFERENCE = re.compile(
-    r"\x60[^\x60]*\x60|https?://\S+|^\s*\d+[.)]\s+|#\d+|"
+    r"\x60[^\x60]*\x60|https?://\S+|#\d+|"
     r"\b(?:item|release|build|pr|issue|revision)\s+\d+\b|\bv?\d+(?:\.\d+){2,}|"
     r"\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,4}(?:[/-]\d{1,2}){2})\b|\b\d{1,2}:\d\d(?::\d\d)?\b|"
     rf"\b(?:{_MONTH}\s+{_DAY}|{_DAY}\s+{_MONTH})(?:,?\s+\d{{4}})?\b", re.I)
@@ -24,27 +24,38 @@ _READING = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?[ \t]*"
                       r"(?:/[ \t]*(?P<scale>\d+(?:\.\d+)?)|(?P<unit>%|[a-zA-Z]+))?")
 _MONTH_NUMBER = r"(?:0?[1-9]|1[0-2])"
 _SHORT_DATE = rf"(?:{_MONTH_NUMBER}\s*/\s*{_DAY}|{_DAY}\s*/\s*{_MONTH_NUMBER})"
-_DATE_JOIN = r"(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to|through)\s+|[–—-]\s*)"
-_DATED = re.compile(rf"\b(?:on|by|since|until|as of|due|dated|dates?)\b(?:\s*:\s*|\s+){_SHORT_DATE}\b"
-                    rf"(?:\s*{_DATE_JOIN}{_SHORT_DATE}\b)*", re.I)
+_DATE_LEAD = re.compile(r"\b(?:on|by|since|until|as of|due|dated|dates?)\s*:?$", re.I)
+_DATE_JOIN = re.compile(r"(?:[,;]?\s*(?:and|or|to|through)|[,;–—-])?", re.I)
 _SCORE = re.compile(r"\b(?:scores?|scored|ratings?|rated|marks?)\b", re.I)
 _DURATION = re.compile(r"((?:nano|micro|milli)?second|minute|hour|day|week|month|year|sec|min|hr)s?", re.I)
-_ROW = re.compile(r"^\s*(?:[-*+]\s+)?\w[^:;|]{0,55}?(?::| [—–-])\s+\S")
+_ROW = re.compile(r"^\s*\w[^:;|]{0,55}?(?::| [—–-])\s+\S")
+
+
+def _plain_line(line):
+    item = _ITEM.match(line)
+    return _REFERENCE.sub(" ", item[1] if item else line).replace("**", "").strip()
 
 
 def _comparison(heading, lines):
     """Read a whole Markdown section so headings and leads apply to the rows below."""
-    prose = "\n".join(_REFERENCE.sub(" ", line).replace("**", "") for line in lines if line)
-    if "/" in prose:
-        prose = _DATED.sub(" ", prose)
+    prose = "\n".join(_plain_line(line) for line in lines if line)
     score_context = "/" in prose and (_SCORE.search(heading) or _SCORE.search(prose))
+    previous_pair = 0
+    date_list = False
     units = Counter()
     scores = Counter()
     for match in _READING.finditer(prose):
         if scale := match["scale"]:
-            # A slash pair is one reading on its own scale. Prefer a calendar
-            # date for ambiguous pairs like 2/5 unless the prose names a score.
-            if not score_context and re.fullmatch(_SHORT_DATE, match[0]):
+            # A date lead owns the consecutive dates in a list, even within a
+            # Ratings section. New prose (e.g. "Scores:") ends that list.
+            between = prose[previous_pair:match.start()].strip()
+            if not previous_pair and not between:
+                between = heading
+            previous_pair = match.end()
+            possible_date = re.fullmatch(_SHORT_DATE, match[0])
+            date_list = bool(possible_date and (_DATE_LEAD.search(between) or
+                                                (date_list and _DATE_JOIN.fullmatch(between))))
+            if possible_date and (date_list or not score_context):
                 continue
             scores[scale] += 1
             if scores[scale] >= 3:
