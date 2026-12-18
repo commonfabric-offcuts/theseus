@@ -290,7 +290,9 @@ let comparison = null, reviewSerial = 0, reviewOpener = null, redrawPendingRevie
 const wakeLights = new WakeLights({ read: async () => checkedView(await api.view('wakes', {}, { readClass: 'background' }), bootstrap.instance_id),
   painted: () => {
     const words = wakeLights.notice() ?? '', status = $('wakes-status');
-    if (status.textContent !== words) status.textContent = words;
+    // A visible notice also contains its focusable Close button.
+    const previous = status.firstChild?.nodeType === 3 ? status.firstChild.data : status.textContent;
+    if (previous !== words) status.textContent = words;
     if (status.hidden !== !words) status.hidden = !words;
     finishPageNotice(status);
   } });

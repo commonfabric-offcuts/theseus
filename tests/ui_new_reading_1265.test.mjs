@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { Element } from './fixtures/mini_dom.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
-import { entries, stackState, reveal, headClick, forgetStackMessages, checkDossierNew, refreshFoldCue } from '../web/reply-stacks.mjs';
+import { entries, drawn, stackState, reveal, headClick, forgetStackMessages, checkDossierNew, refreshFoldCue } from '../web/reply-stacks.mjs';
 import { Marks, paintAuthor, carriesOf, paintNoteCorner } from '../web/marks.mjs';
 import { delegationLabel, messageWriter } from '../web/message-attribution.mjs';
 import { cardIn, opened, paintFold, paintOwnNoteFold } from '../web/fold.mjs';
@@ -222,4 +222,41 @@ test('1350 a cover update refreshes the open Reader and targets only affected ca
   f.context.paintViews('acts');
   assert.equal(f.arrangements(), before + 1);
   assert.equal(menus.at(-1), undefined);
+});
+
+test('1350 a hold released during a different cover update keeps visibility and anchor eligibility together', t => {
+  const items = records();
+  for (const item of items.slice(0, 2)) {
+    item.unread = false;
+    item.stack_position.level = 'folded';
+  }
+  items[1].acts = { folded: true };
+  const f = fixture(t, items);
+  f.state.levels.set('a', 'folded');
+  f.feed.arrange();
+  let held = 'a2';
+  f.state.on.heldReply = () => held;
+  f.messages.get('a').acts = { cover: { revision: 1, waiting: [], stands: 'First cover' } };
+  f.update(['a', 'a2']);
+  assert.equal(f.entry('a2').hidden, false);
+  assert.equal(drawn(f.list, 'a2'), true);
+  held = undefined;
+  f.update(['b']);
+  assert.equal(drawn(f.list, 'a2'), false);
+  assert.equal(f.entry('a2').hidden, true);
+});
+
+test('1350 a supplemental dossier head cannot mask a change in the loaded members’ winning position', t => {
+  const items = records();
+  items[0].dossierSource = true;
+  items.splice(2, 0, message('a3', 7, 'a'));
+  for (const [i, acts, order_key] of [[0, 4, 30], [1, 1, 5], [2, 2, 30]]) {
+    Object.assign(items[i].stack_position, { at: { messages: 7, acts }, order_key });
+  }
+  const f = fixture(t, items), before = f.arrangements();
+  assert.equal(f.state.stacks[0].sourceHead, true);
+  f.messages.get('a2').stack_position.at = { messages: 7, acts: 3 };
+  f.update(['a2']);
+  assert.ok(f.arrangements() > before);
+  assert.equal(f.state.stacks.at(-1).id, 'a');
 });

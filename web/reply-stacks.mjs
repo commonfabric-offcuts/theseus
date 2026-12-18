@@ -2819,6 +2819,14 @@ function placement(position) {
   const { at, has_other_messages, ...facts } = structural(position);
   return facts;
 }
+function readingPosition(stack) {
+  const effective = placement(positionOf(stack));
+  // A fetched head is added after sorting. Its newer observation must
+  // not hide a change to the key that ordered the loaded members.
+  if (!stack.sourceHead || !stack.replies.length) return JSON.stringify(effective);
+  const [head, ...replies] = stack.replies;
+  return JSON.stringify([effective, placement(positionOf({ dossier: stack.dossier, head, replies }))]);
+}
 function readingProjection(item) {
   const { unread, reactions, replied, awaiting_reply, body, acts, stack_position, ...other } = item;
   return JSON.stringify([other, structural(acts), placement(stack_position)]);
@@ -2832,7 +2840,7 @@ function rememberReadingFrame(list, messages, byId, state, options) {
     shapes: new Map([...new Set([...byId.keys(), ...state.stacks.flatMap(stack => [stack.dossier,
       ...(stack.sourceStack ? [stack.sourceStack.head.id, ...stack.sourceStack.replies.map(item => item.id)] : [])])])]
       .filter(id => messages.get(id)).map(id => [id, readingProjection(messages.get(id))])),
-    positions: new Map(state.stacks.map(stack => [stack.id, JSON.stringify(placement(positionOf(stack)))])),
+    positions: new Map(state.stacks.map(stack => [stack.id, readingPosition(stack)])),
     levels: new Map(state.stacks.map(stack => [stack.id, levelOf(state, stack.id)])) });
 }
 function hasCardWriting(entry) {
@@ -2872,6 +2880,15 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
     if (found) affected.add(found.stack);
     else if (messages.has(id)) return false;
   }
+  // The hold affects which replies a closed dossier shows. When it moves,
+  // both ends must change together or drawn() can disagree with the DOM.
+  const heldReply = destination ? state.heldReply : state.on?.heldReply?.();
+  if (heldReply !== state.heldReply) {
+    for (const id of [state.heldReply, heldReply]) {
+      const stack = index.get(id)?.stack;
+      if (stack && stack.head.id !== id) affected.add(stack);
+    }
+  }
   const ready = [];
   for (const stack of affected) {
     const section = state.sections.get(stack.id);
@@ -2900,7 +2917,7 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
     }
     const next = { ...stack, head: members[0], replies: members.slice(1),
       ...(source ? { sourceStack: { ...source, head: messages.get(source.head.id), replies: source.replies.map(item => messages.get(item.id)) } } : {}) };
-    if (frame.positions.get(stack.id) !== JSON.stringify(placement(positionOf(next)))) return false;
+    if (frame.positions.get(stack.id) !== readingPosition(next)) return false;
     ready.push({ before: stack, stack: next, section, byId });
   }
   const { keep = () => false, unread = () => false, nameOf = id => id, colorOf = () => null, doc = list.ownerDocument } = frame.options;
@@ -2919,9 +2936,7 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
       opened: new Set(runs.opened), shown: new Set(runs.shown) });
     drawnIndexes.set(paintState, index);
   } else forgetClosedReplySources(state);
-  // The anchor may have changed since the last full arrangement. A new
-  // cover must keep the currently held reply visible even when it is folded.
-  paintState.heldReply = paintState.on?.heldReply?.();
+  paintState.heldReply = heldReply;
   const focused = doc.activeElement;
   const active = list.contains(focused) && !departing?.contains(focused) ? focused : null, moved = [];
   const restoreFocus = keepArrangementFocus(doc, active);

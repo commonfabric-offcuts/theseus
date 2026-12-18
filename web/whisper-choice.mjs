@@ -274,7 +274,10 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   field?.classList.toggle('whispering', state.choice === 'whisper');
   if (send && state.waitingForRecipient) send.disabled = true;
   const word = send?.querySelector('.send-word');
-  if (word) word.textContent = sendWord(state, names);
+  if (word) {
+    const label = sendWord(state, names);
+    if (word.textContent !== label) word.textContent = label;
+  }
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
   if (to) { const words = toWords(shownNames, place);
     const label = projection ? wakeDetail(projection, shownNames) : asker && state.choice === 'tell' ? `Answering ${asker}'s question`
@@ -295,7 +298,8 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
         if (word.textContent !== part) word.textContent = part;
       });
     } else {
-      chip.textContent = chipWords(state, shownNames, shownEveryone, audience);
+      const words = chipWords(state, shownNames, shownEveryone, audience);
+      if (chip.textContent !== words) chip.textContent = words;
     }
     if (projection) {
       chip.dataset.dossierWake = '';
