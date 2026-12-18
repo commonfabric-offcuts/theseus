@@ -35,6 +35,36 @@ class CoverQualityCase(test_dossier_covers.CoverCase):
                 self.assertNotIn("warnings", self.committed(self.cover(self.post(), {
                     "stands": "Schedule the visits for " + dates + "."})))
 
+    def test_duration_threshold_groups_inflections_but_keeps_distinct_units(self):
+        for unit in ("millisecond", "second", "minute", "hour", "day", "week", "month", "year"):
+            with self.subTest(unit=unit):
+                words = f"Feed took 1 {unit}, Reader 3 {unit}s and Search 7 {unit}s."
+                result = self.committed(self.cover(self.post(), {"stands": words}))
+                self.assertEqual(result["cover"]["stands"], words)
+                self.assertEqual([w["message"] for w in result.get("warnings", [])],
+                                 ["Try Chart for this comparison. See aim-next cover --parts."])
+        for words in ("Feed took 1 second and Reader 3 seconds.",
+                      "Feed took 1 second, Reader 3 seconds and Search 7 minutes."):
+            self.assertNotIn("warnings", self.committed(self.cover(self.post(), {"stands": words})))
+
+    def test_slash_scores_count_once_each_and_dates_stay_quiet(self):
+        for words in ("The score rose from 2/5 to 3/5.", "The score rose from 2 / 5 to 3 / 5.",
+                      "On 1/5, the score rose from 2/5 to 3/5.",
+                      "On 12/18 and 12/19, we checked the feed.",
+                      "Visits on 1/12, 2/12 and 3/12.", "Meet on 18/12, 19/12 and 20/12.",
+                      "Visits on 1 / 12, 2 / 12 and 3 / 12.",
+                      "Visits on 12/18/2026, 12/19/2026 and 12/20/2026.",
+                      "On 12/18 and 12/19 we ran 3 checks.", "Two readings, 3 and 5, on 12/18."):
+            with self.subTest(words=words):
+                result = self.committed(self.cover(self.post(), {"stands": words}))
+                self.assertEqual(result["cover"]["stands"], words)
+                self.assertNotIn("warnings", result)
+        for words in ("Scores were 2/5, 3/5 and 4/5.", "Feed 80/100, Reader 90/100, Search 75/100.",
+                      "On 12/18, Feed took 1 second, Reader 3 seconds and Search 7 seconds."):
+            with self.subTest(words=words):
+                result = self.committed(self.cover(self.post(), {"stands": words}))
+                self.assertIn("Chart", result["warnings"][0]["message"])
+
     def test_plain_comparisons_and_label_variations(self):
         for words, part in (("Reader 94%, Feed 82%, Search 95%.", "Chart"),
                             ("Feed 210, Reader 180, Search 320 ms.", "Chart"),

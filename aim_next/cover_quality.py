@@ -18,21 +18,42 @@ _DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
 _REFERENCE = re.compile(
     r"\x60[^\x60]*\x60|https?://\S+|^\s*\d+[.)]\s+|#\d+|"
     r"\b(?:item|release|build|pr|issue|revision)\s+\d+\b|\bv?\d+(?:\.\d+){2,}|"
-    r"\b\d{1,4}(?:[/-]\d{1,2}){2}\b|\b\d{1,2}:\d\d(?::\d\d)?\b|"
+    r"\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,4}(?:[/-]\d{1,2}){2})\b|\b\d{1,2}:\d\d(?::\d\d)?\b|"
     rf"\b(?:{_MONTH}\s+{_DAY}|{_DAY}\s+{_MONTH})(?:,?\s+\d{{4}})?\b", re.I)
-_READING = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?[ \t]*(%|[a-zA-Z]+)?")
+_READING = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?[ \t]*"
+                      r"(?:/[ \t]*(?P<scale>\d+(?:\.\d+)?)|(?P<unit>%|[a-zA-Z]+))?")
+_MONTH_NUMBER = r"(?:0?[1-9]|1[0-2])"
+_SHORT_DATE = rf"(?:{_MONTH_NUMBER}\s*/\s*{_DAY}|{_DAY}\s*/\s*{_MONTH_NUMBER})"
+_DATED = re.compile(rf"\b(?:on|by|since|until|as of|due|dated)\s+{_SHORT_DATE}\b", re.I)
+_SCORE = re.compile(r"\b(?:scores?|scored|ratings?|rated|marks?)\b", re.I)
+_DURATION = re.compile(r"((?:nano|micro|milli)?second|minute|hour|day|week|month|year|sec|min|hr)s?", re.I)
 _ROW = re.compile(r"^\s*(?:[-*+]\s+)?\w[^:;|]{0,55}?(?::| [—–-])\s+\S")
 
 
 def _comparison(lines):
     units = Counter()
+    scores = Counter()
     rows = 0
     for line in lines:
         if not line:
             continue
         prose = _REFERENCE.sub(" ", line).replace("**", "")
+        if "/" in prose:
+            prose = _DATED.sub(" ", prose)
+        score_context = "/" in prose and _SCORE.search(prose)
         for match in _READING.finditer(prose):
-            unit = match[1] or ""
+            if scale := match["scale"]:
+                # A slash pair is one reading on its own scale. Prefer a calendar
+                # date for ambiguous pairs like 2/5 unless the prose names a score.
+                if not score_context and re.fullmatch(_SHORT_DATE, match[0]):
+                    continue
+                scores[scale] += 1
+                if scores[scale] >= 3:
+                    return "chart"
+                continue
+            unit = match["unit"] or ""
+            if duration := _DURATION.fullmatch(unit):
+                unit = duration[1].casefold()
             if unit.casefold() in ("and", "or", "vs", "to", "then"):
                 unit = ""
             # A series may state its shared unit only at the end.
