@@ -215,10 +215,19 @@ class ImageWindow {
 
   justPanned() { return this.panEnded != null && this.owner.win.performance.now() - this.panEnded < 350; }
 
-  setPictureRun(ref) {
-    this.run = pictureRun(ref);
+  setPictureRun(ref, source = null) {
+    const pictures = ref.useMessagePictures && source
+      ? messagePictures(source.attachments ?? [], ref.source_ref, source.topic_id)
+      : ref.pictures;
+    this.run = pictureRun({ ...ref, pictures });
     this.index = this.run.pictures.findIndex(picture => imageKey(picture) === imageKey(ref));
     this.paintPictureRun();
+  }
+
+  adoptOpener(ref) {
+    this.ref = ref;
+    this.setPictureRun(ref, this.media?.source);
+    void this.load();
   }
 
   paintPictureRun() {
@@ -261,8 +270,7 @@ class ImageWindow {
       this.media = media;
       this.density = density;
       const { source, attachment } = media;
-      if (this.ref.useMessagePictures) this.setPictureRun({ ...this.ref,
-        pictures: messagePictures(source.attachments ?? [], this.ref.source_ref, source.topic_id) });
+      if (this.ref.useMessagePictures) this.setPictureRun(this.ref, source);
       this.frame.setName(attachment.name || 'Image');
       const author = this.owner.nameOf(messageWriter(source));
       const byline = this.frame.byline;
@@ -522,10 +530,9 @@ export class ImageWindows {
       this.layer.append(item.frame.panel);
       item.frame.place();
       void item.load();
-    }
+    } else if (!saved) item.adoptOpener(ref);
     item.frame.raise();
     if (!saved) {
-      item.setPictureRun(ref);
       if (!item.frame.panel.contains(opener)) item.opener = opener;
       item.frame.title.focus({ preventScroll: true });
       this.changed();

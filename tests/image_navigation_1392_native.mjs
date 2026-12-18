@@ -47,6 +47,9 @@ try {
     reply_without_quote: 'Share garden drawings.', attachments: [
       { name: first, png: [960, 640] }, { name: second, png: [320, 960] },
     ] });
+  await commit('1392-cover-third-picture', { method: 'agent_message', topic_id: coverTopic,
+    body: 'A separate sketch', source: 'topic', reply_to: coverRoot, reply_without_quote: 'Share the separate sketch.',
+    attachments: [{ name: 'Separate sketch.png', png: [400, 300] }] });
   await commit('1392-cover-name', { method: 'stack_act', kind: 'stack.name', message_id: coverRoot,
     args: { name: 'Garden cover' } });
   await commit('1392-cover', { method: 'stack_act', kind: 'stack.cover', message_id: coverRoot,
@@ -151,8 +154,44 @@ try {
 
     phase = 'opening cover';
     await page.goto(origin + '/?topic=' + coverTopic);
-    await open(page.locator('#messages .cover-payload-image img'));
+    const coverImage = page.locator('#messages .cover-payload-image img');
+    await open(coverImage);
     await waitImage(first, '1 of 2');
+    if (!phone) {
+      phase = 'reopening the cover and adopting Files';
+      const activate = async target => {
+        await target.focus();
+        await page.keyboard.press('Enter');
+      };
+      await activate(coverImage);
+      assert.equal(await view.count(), 1);
+      await waitImage(first, '1 of 2');
+      assert.equal(await next.isEnabled(), true);
+      await activate(page.getByRole('tab', { name: /^Knowledge/ }));
+      const coverFiles = page.locator('.knowledge-resources [data-key=images] [data-rail-image]');
+      await coverFiles.nth(2).waitFor();
+      const ordered = await coverFiles.locator('.file-name').allTextContents();
+      const index = ordered.indexOf(first);
+      assert.equal(ordered.length, 3);
+      assert.ok(index >= 0);
+      await activate(coverFiles.nth(index));
+      await waitImage(first, `${index + 1} of 3 · Files`);
+      assert.equal(await view.count(), 1);
+      const readAgain = page.waitForResponse(response => {
+        if (!response.url().endsWith('/api/view')) return false;
+        const request = response.request().postDataJSON();
+        return request?.name === 'source' && request.args?.source_ref?.id === payload.message_id;
+      });
+      await commit(`1392-refresh-${width}-${look}`, { method: 'agent_message', topic_id: coverTopic,
+        body: 'Update the open viewer.', source: 'topic', reply_to: coverRoot, reply_without_quote: 'Refresh the topic.' });
+      await (await readAgain).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await waitImage(first, `${index + 1} of 3 · Files`);
+      await activate(page.getByRole('tab', { name: /^Feed/ }));
+      await activate(coverImage);
+      await waitImage(first, '1 of 2');
+      assert.equal(await view.count(), 1);
+    }
     await open(next);
     await waitImage(second, '2 of 2');
     assert.deepEqual(faults, []);
