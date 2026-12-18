@@ -459,11 +459,63 @@ class ReleasedWork(unittest.TestCase):
         self.assertNotIn(tree, cleanup.registered_worktrees(self.live))
         self.assertEqual(result['removed_worktrees'], [{'path': str(tree), 'bytes': size}])
         self.assertEqual(result['worktree_bytes_reclaimed'], size)
-        self.assertTrue(any(call.args[0][-2:] == ['worktree', 'prune'] for call in commands.call_args_list))
+        self.assertEqual(sum('prune' in call.args[0] for call in commands.call_args_list), 1)
         archived = archive / '12/32-land/landing/realdata/evidence'
         self.assertEqual((archived / 'receipt.txt').read_text(), 'keep this receipt')
         self.assertFalse((archived / 'checkout').exists())
         self.assertEqual(self.clean()['removed_worktrees'], [])
+
+    def assert_hidden_edits_retained(self, flag):
+        (self.live / 'tracked').write_text('shipped')
+        self.git('add', 'tracked')
+        self.git('-c', 'user.email=fixture@example.test', '-c', 'user.name=Fixture',
+                 'commit', '--quiet', '-m', 'Track a file')
+        self.head = self.git('rev-parse', 'HEAD').strip()
+        for record in self.records:
+            record['commit'] = self.head
+        tree, _ = self.expired_checkout()
+        declared = self.root / 'copy-32'
+        for path in (tree, declared):
+            self.git('update-index', '--' + flag, 'tracked', repository=path)
+            (path / 'tracked').write_text('unpublished ' + flag)
+            self.assertFalse(self.git('status', '--porcelain', repository=path))
+        self.age(tree.parent)
+        result = self.clean()
+        for path in (tree, declared):
+            self.assertIn(str(path), result['retained'])
+            self.assertIn(path, cleanup.registered_worktrees(self.live))
+            self.assertEqual((path / 'tracked').read_text(), 'unpublished ' + flag)
+
+    def test_expired_checkout_preserves_assume_unchanged_edits_and_registration(self):
+        self.assert_hidden_edits_retained('assume-unchanged')
+
+    def test_expired_checkout_preserves_skip_worktree_edits_and_registration(self):
+        self.assert_hidden_edits_retained('skip-worktree')
+
+    def test_expired_checkout_does_not_prune_a_disconnected_worktree(self):
+        tree, _ = self.expired_checkout()
+        other = self.parent / 'other'
+        self.git('worktree', 'add', '--quiet', '--detach', str(other), self.head)
+        other.rename(self.parent / 'offline')
+        with patch.object(cleanup, 'command', wraps=cleanup.command) as commands:
+            self.clean()
+        self.assertFalse(tree.exists())
+        self.assertIn(other, cleanup.registered_worktrees(self.live))
+        self.assertFalse(any('prune' in call.args[0] for call in commands.call_args_list))
+
+    def test_expired_prune_checks_each_volume_and_rechecks_the_archive(self):
+        external = Path('/Volumes/other-1370/work')
+        with patch.object(cleanup, 'registered_worktrees', return_value={external: self.head}), \
+                patch.object(os.path, 'ismount', return_value=False) as mounted, \
+                patch.object(cleanup, 'command') as command:
+            cleanup.prune_after_removal(self.live, self.parent)
+            mounted.assert_called_once_with(external.parent)
+            command.assert_not_called()
+        with patch.object(cleanup, 'registered_worktrees', return_value={self.live: self.head}), \
+                patch.object(cleanup.archive, 'available_root', return_value=None), \
+                patch.object(cleanup, 'command') as command:
+            cleanup.prune_after_removal(self.live, self.parent)
+            command.assert_not_called()
 
     def test_expired_declared_evidence_retries_after_ssd_returns(self):
         tree, archive = self.expired_checkout(declared=True)
@@ -510,7 +562,9 @@ class ReleasedWork(unittest.TestCase):
         tree, _ = self.expired_checkout()
         claim = self.work / '36-land'
         claim.mkdir()
-        (claim / 'SPEC.json').write_text(json.dumps({'release': 16, 'items': [36], 'wt': str(tree)}))
+        alias = self.parent / 'alias'
+        alias.symlink_to(tree.parent)
+        (claim / 'SPEC.json').write_text(json.dumps({'release': 16, 'items': [36], 'wt': str(alias / tree.name)}))
         prior, _ = self.expired_checkout(14)
         current, _ = self.expired_checkout(15)
         result = self.clean()

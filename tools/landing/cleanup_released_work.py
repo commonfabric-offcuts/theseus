@@ -194,6 +194,14 @@ def quiet(path, cutoff, checkouts=(), device=None):
     return True
 
 
+def check_visible_index(tree):
+    # Both status and unforced worktree removal trust assume-unchanged
+    # and skip-worktree bits. Require normal, tracked entries only.
+    entries = subprocess.check_output(['git', '--no-optional-locks', '-C', str(tree), 'ls-files', '-v', '-z'])
+    if any(entry and not entry.startswith(b'H ') for entry in entries.split(b'\0')):
+        raise ValueError('Git index flags may hide local changes')
+
+
 def check_idle_copy(tree, common):
     git = ['git', '--no-optional-locks', '-C', str(tree)]
     admin = Path(command([*git, 'rev-parse', '--absolute-git-dir']).strip())
@@ -204,6 +212,7 @@ def check_idle_copy(tree, common):
             'locked', 'index.lock', 'HEAD.lock', 'rebase-apply', 'rebase-merge', 'sequencer',
             'MERGE_HEAD', 'BISECT_START', 'CHERRY_PICK_HEAD', 'REVERT_HEAD')):
         raise ValueError('The checkout is locked or a Git operation is in progress')
+    check_visible_index(tree)
     if command([*git, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching',
                 '--ignore-submodules=none']):
         raise ValueError('The checkout contains local changes')
@@ -241,7 +250,20 @@ def clear_expired_checkouts(live, path, deployed, registered, protected, archive
         command(['git', '-C', str(live), 'worktree', 'remove', str(tree)])
         del registered[tree]
         removed.append({'path': str(tree), 'bytes': size})
-    command(['git', '-C', str(live), 'worktree', 'prune'])
+
+
+def prune_after_removal(live, archive_root):
+    # Prune is repository-wide. An unrelated drive going offline must
+    # never make its worktrees look abandoned.
+    volumes = Path('/Volumes')
+    for path in registered_worktrees(live):
+        if volumes in path.parents and not os.path.ismount(volumes / path.relative_to(volumes).parts[0]):
+            return
+        if not (path / '.git').exists():
+            return
+    if archive.available_root(archive_root) is not None:
+        # Keep dated registrations even on disconnect after the checks.
+        command(['git', '-C', str(live), 'worktree', 'prune', '--expire=never'])
 
 
 def retire_evidence(path, destination, archive_root, archived, archive_skips):
@@ -561,10 +583,11 @@ def retire_carry(settings, storage, verified_release, claims, retained, *, judge
             reason = 'another declaration claims this carry checkout'
             if not checkout_claimed_elsewhere(claims, folder, path, copy):
                 reason = 'Git retained the dirty, locked or in-use carry checkout'
+                check_visible_index(path)
                 command(['git', '-C', repository, 'worktree', 'remove', str(path)])
                 print('removed carry worktree', path)
                 return path
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, ValueError, subprocess.CalledProcessError):
         pass
     retained.append({'seat': settings.get('seat', 'landing seat'), 'path': str(path), 'reason': reason})
     return path
@@ -655,10 +678,11 @@ def clean_hosted(settings, recorder, areas, registered, by_release, keep, archiv
                     try:
                         if same_checkout(path, copy, registered):
                             reason = 'Git retained the dirty, locked or in-use checkout'
+                            check_visible_index(path)
                             command(['git', '-C', live, 'worktree', 'remove', str(path)])
                             print('removed worktree', path)
                             continue
-                    except (OSError, subprocess.CalledProcessError):
+                    except (OSError, ValueError, subprocess.CalledProcessError):
                         pass
             retained.append({'seat': seat, 'path': str(path), 'reason': reason})
         for path in sorted(candidates.keys() - registered.keys()):
@@ -733,6 +757,7 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
         before_effects(by_release[release]['commit'])
     keep = {row['release'] for row in ordered[:2]}
     declared = []
+    active = list(unreadable)
     claimed_copies = {(): set(unreadable)}
     retry_carries = set()
     if not cleanup_enabled:
@@ -745,6 +770,9 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
     for folder, spec in specs:
         shipped_spec = spec_shipped(spec, by_release)
         if not shipped_spec:
+            active.append(folder)
+            if isinstance(spec.get('wt'), str) and spec['wt']:
+                active.append(Path(spec['wt']).resolve())
             for key in carry_claims(settings, folder, spec):
                 claimed_copies.setdefault(key, set()).add(folder)
             if retry_carries:
@@ -765,6 +793,8 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
                   for copy in cleanup.get('worktrees', []) if copy['path'] not in retired['worktrees']]
         evidence = [(name, owned_path(root, name, [*protected, work]))
                     for name in cleanup.get('evidence', []) if name not in retired['evidence']]
+        if not shipped_spec:
+            active.extend(path for _, path in evidence)
         declared.append((folder, spec, copies, evidence, retired))
         for copy, path in copies:
             if has_checkout_identity(copy):
@@ -825,8 +855,6 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
                 and (folder in verified or publication_confirmed(folder, spec['release']))):
             for path in [*(p for _, p in evidence), folder / 'attempts', folder / 'realdata']:
                 expired[path] = {by_release[spec['release']]['commit']}
-    active = [Path(spec['wt']) for _, spec in specs if not spec_shipped(spec, by_release)
-              and isinstance(spec.get('wt'), str)]
     blocked = [*excluded, *active, *own_paths, *(handled_carries - {None})]
     if attempt:
         blocked.append(attempt)
@@ -839,6 +867,8 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             archive_skips.append({'path': str(path), 'reason': str(error)})
             eligible_loose.pop(path, None)
+    if removed:
+        prune_after_removal(live, archive_root)
     for path in sorted(registered):
         if (path not in handled_carries and root in path.parents and path not in own_paths
                 and not any(area in path.parents for area in areas)):
@@ -860,9 +890,10 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
                             reason = 'more than one declaration claims this checkout'
                             if not checkout_claimed_elsewhere(claimed_copies, folder, path, copy):
                                 reason = 'Git retained the dirty, locked or in-use checkout'
+                                check_visible_index(path)
                                 command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
                                 reason = None
-                    except (OSError, subprocess.CalledProcessError):
+                    except (OSError, ValueError, subprocess.CalledProcessError):
                         pass
                 if reason:
                     retained.append(str(path))
@@ -905,15 +936,13 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
         if not any(contains(path, tree) or contains(tree, path) for tree in registered):
             retire_evidence(path, Path(str(number)) / 'loose' / path.name, archive_root, archived, archive_skips)
 
-    if cleanup_enabled or archive_setting:
-        command(['git', '-C', str(live), 'worktree', 'prune'])
     for row in seat_retained:
         print('retained worktree for %(seat)s %(path)s: %(reason)s' % row)
     return {'release': release, 'commit': by_release[release]['commit'], 'free_bytes': shutil.disk_usage(root).free,
             'registered_worktrees': len(registered_worktrees(live)), 'retained': retained,
             'retained_by_seat': seat_retained,
             'removed_worktrees': removed, 'worktree_bytes_reclaimed': sum(row['bytes'] for row in removed),
-            **backup_space.seat_work_report(areas),
+            **backup_space.seat_work_report(areas, Path(settings['instance'])),
             'archived': archived, 'archive_skips': archive_skips, 'backups': backups,
             'compacted': compacted, 'audit_copies_removed': audits,
             'archive_unavailable': bool(archive_setting and archive_root is None)}
