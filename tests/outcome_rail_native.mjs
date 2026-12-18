@@ -2775,13 +2775,20 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const size of ['laptop', 'phone']) {
       const oid='rail-toggle-'+size, tid=oid+'-topic';
       await control({method:'light_outcome',outcome:oid,title:'Outcome toggle '+size,topic:{id:tid,title:'Question beyond the first page'}});
-      const ask=await control({method:'agent_message',operation_id:oid+'-ask',body:'Which notebook should the agent use?',topic_id:tid,addressees:[facts.actor],intent:'ask'});
-      for(let n=0;n<8;n++) await control({method:'agent_message',operation_id:oid+'-later-'+n,body:'Later coordination '+n,topic_id:tid});
+      const question = 'Which notebook should the agent use?';
+      const ask = await control({ method: 'agent_message', operation_id: oid + '-ask', body: question, topic_id: tid,
+        whole_topic: true, post_args: { divergence_reason: 'A new question for the waiting control.',
+          addressees: [facts.actor], intent: 'ask', ask_wait: { root_id: null, cover_revision: 0, questions: [
+            { actor_id: facts.actor, text: question, options: ['First', 'Second'], default: 'First', reason: null }
+          ] } } });
+      assert.equal(ask.status, 'committed');
+      for (let n = 0; n < 8; n++) await control({ method: 'agent_message', operation_id: oid + '-later-' + n,
+        body: 'Later coordination ' + n, topic_id: tid, whole_topic: true,
+        post_args: { divergence_reason: 'Unrelated update to move the question off the first page.' } });
       const p=await open(oid,'/?topic='+tid,size);
-      // On a laptop the page settles its things and its scroll first; a phone keeps them behind a sheet.
-      if(size==='laptop')await settled(p,'the topic is up');
-      await outlineAtRest(p,size);
       const name=`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-name`;
+      await until(() => p.evaluate(`document.body?.dataset.ready === 'true' && !document.documentElement.hasAttribute('data-rails-reading')
+        && Boolean(document.querySelector(${JSON.stringify(name)}))`).catch(() => false), 'the outline has the outcome');
       const waiting=`#outline .ol-outcome[data-workspace-id="${oid}"] .ol-waiting`;
       // Brought into view and held there: the outline may still be settling its own scroll as the page comes up.
       // In view and uncovered (the drawer may still be coming in over the page), naming what covers it when it stays covered.
