@@ -165,7 +165,14 @@ try {
   await check('Dossier');
   await page.keyboard.press('Meta+Enter');
   await sheet.waitFor({ state: 'hidden' });
-  await page.locator('#messages .message-body').filter({ hasText: 'An intentionally docked dossier draft.' }).first().waitFor();
+  await page.locator('[data-single-dossier-view] [data-center-dossier] .message-card')
+    .getByText('An intentionally docked dossier draft.', { exact: true }).first().waitFor();
+
+  await page.goto(origin + '/?workspace=w1');
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.getByRole('button', { name: 'New message', exact: true }).click();
+  await sheet.getByRole('tab', { name: 'Conversation', exact: true, selected: true }).waitFor();
+  assert.deepEqual(errors, []);
   console.log(engine, 'floating defaults, shortcuts, docked drafts and Cmd-Return passed');
 } finally {
   await browser?.close();
