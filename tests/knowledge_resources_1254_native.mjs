@@ -320,6 +320,7 @@ try {
               });
             }
             await pagedFiles.getByText('2+', { exact: true }).waitFor();
+            await pagedFiles.getByText('Older messages may have more files.', { exact: true }).waitFor();
             assert.equal(await pagedFiles.locator('a.thumb:visible').count(), 2);
             const pagedPages = pagedShelf.locator('[data-key=notebook]');
             const pagedLinks = pagedShelf.locator('[data-key=previews]');
@@ -330,8 +331,7 @@ try {
             const allFiles = pagedFiles.getByRole('button', { name: 'All files ›', exact: true });
             const showMore = pagedFiles.getByRole('button', { name: 'Show more files', exact: true });
             await allFiles.click();
-            await showMore.click(); // The next 1,000 messages have no files.
-            await showMore.click();
+            await showMore.click(); // Skip the empty 1,000-message window in this same request for more.
             await pagedFiles.locator('a.thumb:visible').nth(24).waitFor();
             assert.equal(await pagedFiles.locator('a.thumb:visible').count(), 25);
             await pagedFiles.getByText('25+', { exact: true }).waitFor();

@@ -33,12 +33,16 @@ function swipe({ notices = false } = {}) {
     },
   });
   touchSwipe(section, prepare(false));
+  let stamp = 0;
   const wheel = (deltaX, metaKey, shiftKey) => wheelSwipe(section, {
-    target: section, timeStamp: performance.now(), deltaX, deltaY: 0, metaKey, shiftKey, preventDefault() {},
+    target: section, timeStamp: (stamp += 16), deltaX, deltaY: 0, metaKey, shiftKey, preventDefault() {},
   }, prepare(true), x => x < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true });
   const touch = (type, x, metaKey = false, shiftKey = false) => {
     const points = [{ identifier: 1, clientX: x, clientY: 40 }];
-    section.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
+    stamp += type === 'touchstart' ? 400 : 16;
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, 'timeStamp', { value: stamp });
+    section.dispatchEvent(Object.assign(event, {
       touches: type === 'touchend' ? [] : points, changedTouches: points, metaKey, shiftKey,
     }));
   };

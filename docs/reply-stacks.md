@@ -1164,11 +1164,17 @@ menu.
 
 On a laptop, two fingers on the trackpad do the same: swiped right over a
 message they fold it to its row, and swiped left over its row they unfold
-it. The browser hears a two-finger swipe as wheel events. One swipe is a
-run of them less than 250 ms apart by the events' own times; once it has
-gone 80 pixels across, and further across than down, it folds or unfolds
-the message under where it began, once, and the rest of it, its momentum
-included, does nothing more. With macOS's natural scrolling, the default,
+it. The browser hears a two-finger swipe as wheel events. An unfinished
+pull expires after 250 ms of quiet. Once it has gone 80 pixels across and
+further across than down, it folds or unfolds the message where it began.
+Crossing a gap in the replies, a collapsing fold or the dossier header
+cannot turn a message swipe into a dossier swipe. After a wheel or finger
+swipe acts, the page waits for 400 ms of quiet after the last event before
+another swipe can act, even if the pointer crosses the Dock or Reader or
+a modifier key changes. A finger that lands on a Dock folder during that
+pause cannot start a drag by drifting down before moving sideways. A fresh
+swipe that restores a folder starts the same pause.
+With macOS's natural scrolling, the default,
 fingers moving right scroll the page's content left, a negative deltaX:
 that is "swiped right" (`swipeFolds` in `web/stack-feed.mjs` is the one
 place that says so; with natural scrolling turned off the two ways change
@@ -1177,10 +1183,9 @@ page keeps its events from the browser, and with the pointer over the
 messages a sideways overscroll does nothing, so the browser never goes back
 or forward a page. A scroll that goes further down than across, a swipe
 over something that scrolls sideways, and the wheel with Ctrl or ⌘ held
-(zoom) are the browser's, as they were. Each event is judged on its own as
-well (item 393): one that goes further down than across ends the swipe and
-is the browser's, so a scroll begun right after a swipe folded a message,
-still inside its 250 ms, scrolls the page at once.
+(zoom) remain native outside a consumed swipe. A vertical event during a
+pull cancels it without picking up a new target. Vertical scrolling works
+at once even during the 400 ms after a fold.
 
 With Option held, two fingers swiped right over a message in a dossier fold
 it and every message before it in the dossier, its first message included
@@ -1240,14 +1245,13 @@ what a stack shows, the page draws it again. A refusal reads the acts back and d
 
 ### When an answer is lost
 
-An act whose answer does not say whether Core recorded it is not settled, and
-the page says so on its status line, by the act and the card it was made on,
-until Core answers that same request (`web/stack-feed.mjs`, item 547):
+The page names an unsettled act and the card it was made on until Core
+answers that same request (`web/stack-feed.mjs`, `web/command-checks.mjs`).
 
-- The connection dropped, or the answer could not be read: "Not known yet
-  whether folding “The card's first line” was saved: the connection was
-  interrupted. The page asks Theseus again." Theseus answered that it could not
-  confirm it (`REQUEST_UNCONFIRMED`): "… Theseus could not confirm it."
+- When the connection drops, the answer is unreadable or Theseus returns
+  `REQUEST_UNCONFIRMED`, the rail says “Couldn’t confirm folding ‘The card’s
+  first line’. Theseus is checking whether it saved.” **Check again** asks
+  about that act immediately. A check already in progress continues.
 - Theseus answered that it took nothing yet (its request lane busy, a busy
   database or authority, a receipt to try again): "Folding “…” is not saved
   yet: Theseus was busy. The page sends it again." A session the server
