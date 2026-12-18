@@ -230,5 +230,77 @@
     "name": "invalid and non-web addresses stay outside the index",
     "body": "https://name@example.test/a https://example.test:99999/no https://xn--a.test/path https://fa\u200dss.test/no https://a.test/\u202eunsafe ftp://other.test/example //other.test/?x=1 ?search=link",
     "items": []
+  },
+  {
+    "name": "written destinations keep balanced parentheses, queries and punctuation",
+    "body": "[Map](https://elsewhere.example/a(b)?x=1&y=2). [Yahoo!](https://en.wikipedia.org/wiki/Yahoo!) [Guide](HTTPS://example.org/guide)",
+    "items": [
+      {
+        "url": "https://elsewhere.example/a(b)?x=1&y=2",
+        "title": "Map",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "https://en.wikipedia.org/wiki/Yahoo!",
+        "title": "Yahoo!",
+        "kind": "WEB",
+        "position": 1
+      },
+      {
+        "url": "https://example.org/guide",
+        "title": "Guide",
+        "kind": "WEB",
+        "position": 2
+      }
+    ]
+  },
+  {
+    "name": "nested written destinations stop at their own close and bare addresses trim prose",
+    "body": "[A](HtTp://example.org/a(b(c)d))[B](https://example.org/next?ok!) (HTTPS://example.org/b(c)).",
+    "items": [
+      {
+        "url": "http://example.org/a(b(c)d)",
+        "title": "A",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "https://example.org/next?ok!",
+        "title": "B",
+        "kind": "WEB",
+        "position": 1
+      },
+      {
+        "url": "https://example.org/b(c)",
+        "title": null,
+        "kind": "WEB",
+        "position": 2
+      }
+    ]
+  },
+  {
+    "name": "escaped parentheses in written addresses and mixed-case authority checks",
+    "body": "[Left](https://example.org/one\\(two) [Right](HTTPS://example.org/one\\)two) HtTPs://name@example.org/hidden [Angled](<HTTPS://example.org/map(!>)",
+    "items": [
+      {
+        "url": "https://example.org/one(two",
+        "title": "Left",
+        "kind": "WEB",
+        "position": 0
+      },
+      {
+        "url": "https://example.org/one)two",
+        "title": "Right",
+        "kind": "WEB",
+        "position": 1
+      },
+      {
+        "url": "https://example.org/map(!",
+        "title": "Angled",
+        "kind": "WEB",
+        "position": 2
+      }
+    ]
   }
 ]

@@ -12,7 +12,7 @@ const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/knowledge_home.py
 const { control, errors, exit } = fixtureControl(child);
 const mixed = 'Garden-plans', deep = 'Older-drawings';
 const pr = 'https://github.com/example/garden/pull/27', preview = 'https://example.invalid/preview/garden';
-const notes = 'https://example.invalid/garden-notes';
+const notes = 'https://example.invalid/garden(notes)?x=1&y=2!';
 async function fileBehindText(topic, count) {
   const receipt = await control({ method: 'item_757', action: 'knowledge_topic_with_files', topic,
     attachments: [{ name: 'Garden plan.txt', text: 'Plant the beans in May.' }] });

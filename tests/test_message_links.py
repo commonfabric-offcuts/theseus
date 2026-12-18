@@ -109,6 +109,23 @@ class MessageLinkCase(ReaderCase):
         migrate(self.path, "test-instance", self.binding)
         self.assertEqual(everything(self.path), current)
 
+    def test_query_edit_after_balanced_parentheses_refreshes_the_whole_destination(self):
+        self.participation("other-reader", True)
+        scope = {"kind": "actor", "id": "other-reader"}
+        before = "https://elsewhere.example/a(b)?x=1&y=2"
+        after = before.replace("x=1", "x=2")
+        mid = self.post(f"[Map]({before}) {PREVIEW}")
+        self.assertEqual([row["url"] for row in self.links("other-reader")["items"]], [before, PREVIEW])
+        cursor = self.store.view("other-reader", "changes", {"scope": scope})["checkpoint"]
+        self.edit(mid, f"[Map]({after}) {PREVIEW}")
+        items = self.store.view("other-reader", "changes", {"scope": scope, "cursor": cursor})["items"]
+        self.assertEqual([r["resource_id"] for r in items if r["resource_kind"] == "topic_links"], ["t1"])
+        self.assertEqual([row["url"] for row in self.links("other-reader")["items"]], [after, PREVIEW])
+        migrate(self.path, "test-instance", self.binding, BEFORE_WEB)
+        self.assertEqual(self.sql("SELECT url,position FROM message_links WHERE message_id=?", (mid,)), [(PREVIEW, 0)])
+        migrate(self.path, "test-instance", self.binding)
+        self.assertEqual([row["url"] for row in self.links("other-reader")["items"]], [after, PREVIEW])
+
     def test_editing_only_web_links_refreshes_readers_and_preserves_rollback_positions(self):
         self.participation("other-reader", True)
         scope = {"kind": "actor", "id": "other-reader"}

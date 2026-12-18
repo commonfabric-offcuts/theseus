@@ -153,17 +153,53 @@ export async function readBuildUnread(read, instanceId, workspaceId, current) {
 
 // Every web address in a message's words, with the words a Markdown link gave
 // it, without the punctuation that ends a sentence after it.
-const LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
-const SHARED_LINK = /\[([^\]\n]{1,200})\]\(((?:https?:\/\/|[^\s\u0085\u001c-\u001f)#]*\?)[^\s\u0085\u001c-\u001f)]+)\)|(https?:\/\/[^\s\u0085\u001c-\u001f<>"'`]+|(?<![^\s\u0085\u001c-\u001f(<])[^\s\u0085\u001c-\u001f<>"'`()?#]*\?[^\s\u0085\u001c-\u001f<>"'`]+)/gu;
+const LINK = /\[([^\]\n]{1,200})\]\((?=<?https?:\/\/)|(https?:\/\/[^\s<>"'`]+)/gi;
+const SHARED_LINK = /\[([^\]\n]{1,200})\]\((?=<?https?:\/\/|[^\s\u0085\u001c-\u001f)#]*\?)|(https?:\/\/[^\s\u0085\u001c-\u001f<>"'`]+|(?<![^\s\u0085\u001c-\u001f(<])[^\s\u0085\u001c-\u001f<>"'`()?#]*\?[^\s\u0085\u001c-\u001f<>"'`]+)/giu;
+
+// Like the Feed, keep balanced parentheses and escaped punctuation inside
+// a written destination. Only bare addresses lose sentence punctuation.
+function writtenEnd(body, start) {
+  let depth = 1;
+  for (let i = start; i < body.length; i++) {
+    const c = body[i];
+    if (/[\s\u0085\u001c-\u001f]/u.test(c)) break;
+    if (c === '\\' && /[!-/:-@[-`{-~]/.test(body[i + 1])) i++;
+    else if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+const unescapeTarget = target => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
 function* rawLinksIn(body, pattern) {
-  for (const match of String(body ?? '').matchAll(pattern)) {
-    let url = match[2] ?? match[3];
-    url = url.replace(/[.,;:!?…]+$/, '');
+  const words = String(body ?? ''), scan = new RegExp(pattern);
+  let match;
+  while ((match = scan.exec(words))) {
+    if (match[1] !== undefined) {
+      const start = scan.lastIndex;
+      if (words[start] === '<') {
+        const angle = /<([^\s\u0085\u001c-\u001f<>]+)>\)/uy;
+        angle.lastIndex = start;
+        const target = angle.exec(words);
+        if (target) {
+          yield { url: unescapeTarget(target[1]), text: match[1] };
+          scan.lastIndex = angle.lastIndex;
+        }
+        continue;
+      }
+      const end = writtenEnd(words, start);
+      if (end >= 0) {
+        yield { url: unescapeTarget(words.slice(start, end)), text: match[1] };
+        scan.lastIndex = end + 1;
+      }
+      continue;
+    }
+    let url = match[2].replace(/[.,;:!?…]+$/, '');
     const excess = (url.match(/\)/g)?.length ?? 0) - (url.match(/\(/g)?.length ?? 0);
     const trim = Math.min(excess, url.match(/\)+$/)?.[0].length ?? 0);
     if (trim > 0) url = url.slice(0, -trim);
-    yield { url, text: match[1] ?? null };
+    yield { url, text: null };
   }
 }
 export function linksIn(body) {
@@ -192,9 +228,9 @@ export function sharedMessageLinks(body) {
   const size = new TextEncoder();
   for (const { url: raw, text } of rawLinksIn(body, SHARED_LINK)) {
     if (!raw || size.encode(raw).length > 4096 || /[\s\p{Cc}\\\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(raw)) continue;
-    const absolute = /^(?:https?:)?\/\//.test(raw);
+    const absolute = /^(?:https?:)?\/\//i.test(raw);
     if (!absolute && /^[a-z][a-z\d+.-]*:/i.test(raw)) continue;
-    const authority = absolute ? /^(?:https?:)?\/+([^/?#]+)/.exec(raw)?.[1] : null;
+    const authority = absolute ? /^(?:https?:)?\/+([^/?#]+)/i.exec(raw)?.[1] : null;
     let parsed, decodedAuthority;
     try {
       parsed = absolute ? new URL(raw.startsWith('//') ? 'https:' + raw : raw) : new URL(raw, 'https://relative.invalid/');
@@ -224,7 +260,7 @@ export function sharedMessageLinks(body) {
     } else if (absolute && parsed.hostname === 'claude.ai' && /^\/(?:code\/)?artifact\/[^/]/.test(parsed.pathname)) {
       kind = 'ARTIFACT';
     } else if (absolute && isPreview(url)) kind = 'PREVIEW';
-    else if (/^https?:\/\//.test(raw)) kind = 'WEB';
+    else if (/^https?:\/\//i.test(raw)) kind = 'WEB';
     if (!kind) continue;
     const title = text?.replace(/^[\s\u0085\u001c-\u001f]+|[\s\u0085\u001c-\u001f]+$/g, '') || null;
     if (!entries.has(url)) entries.set(url, { url, title, kind, position: entries.size });

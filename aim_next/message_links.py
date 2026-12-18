@@ -31,10 +31,14 @@ MESSAGE_LINK_DOWN = ["DROP TRIGGER move_message_links", "DROP TABLE message_link
 MESSAGE_LINK_SCHEMA_V2 = _link_schema("_v2", _ORIGINAL_KINDS + ",'WEB'")
 MESSAGE_LINK_DOWN_V2 = ["DROP TRIGGER move_message_links_v2", "DROP TABLE message_links_v2"]
 
+# Match the opener of a named link or the whole run of a bare address.
 _LINK = re.compile(
-    r"""\[([^\]\n]{1,200})\]\(((?:https?://|[^\s\ufeff)#]*\?)[^\s\ufeff)]+)\)"""
-    r"""|(https?://[^\s\ufeff<>"'`]+|(?<![^\s\ufeff(<])[^\s\ufeff<>"'`()?#]*\?[^\s\ufeff<>"'`]+)"""
+    r"""\[([^\]\n]{1,200})\]\((?=<?(?ai:https?://)|[^\s\ufeff)#]*\?)"""
+    r"""|((?ai:https?://)[^\s\ufeff<>"'`]+|(?<![^\s\ufeff(<])[^\s\ufeff<>"'`()?#]*\?[^\s\ufeff<>"'`]+)"""
 )
+_ANGLE = re.compile(r"<([^\s\ufeff<>]+)>\)")
+_HTTP = re.compile(r"https?://", re.IGNORECASE | re.ASCII)
+_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _PR = re.compile(r"(https://github\.com/[^/]+/[^/]+/pull/[0-9]+)(?:[/?#]|$)")
 _PREVIEW = re.compile(r"/(?:previews?|mockups?)(?:/|$)", re.IGNORECASE | re.ASCII)
 _ARTIFACT = re.compile(r"/(?:code/)?artifact/[^/]")
@@ -48,8 +52,10 @@ def _kind(raw):
     if not raw or unsafe_text(raw) or any(char.isspace() or char in "\\\ufeff" for char in raw):
         return None
 
-    absolute = raw.startswith(("http://", "https://", "//"))
-    authored = re.sub(r"^(https?:)/+", r"\1//", "https:" + raw if raw.startswith("//") else raw)
+    explicit = _HTTP.match(raw) is not None
+    absolute = explicit or raw.startswith("//")
+    authored = re.sub(r"^(https?:)/+", r"\1//", "https:" + raw if raw.startswith("//") else raw,
+                      flags=re.IGNORECASE | re.ASCII)
     url, authority = raw, ""
     if absolute:
         try:
@@ -87,9 +93,52 @@ def _kind(raw):
     if host != "github.com" and (host.endswith(".ts.net") or host in ("localhost", "127.0.0.1", "::1")
                                  or _PREVIEW.search(parsed.path)):
         return "PREVIEW", url
-    if raw.startswith(("http://", "https://")):
+    if explicit:
         return "WEB", url
     return None
+
+
+def _written_end(body, start):
+    # Match the Feed's Markdown rules, including escaped parentheses.
+    depth = 1
+    i = start
+    while i < len(body):
+        char = body[i]
+        if char.isspace() or char == "\ufeff":
+            break
+        if char == "\\" and _ESCAPE.match(body, i):
+            i += 2
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if not depth:
+                return i
+        i += 1
+    return None
+
+
+def _raw_links(body):
+    pos = 0
+    while match := _LINK.search(body, pos):
+        pos = match.end()
+        if match[1] is not None:
+            if body[pos] == "<":
+                angle = _ANGLE.match(body, pos)
+                if angle:
+                    yield _ESCAPE.sub(r"\1", angle[1]), match[1]
+                    pos = angle.end()
+                continue
+            end = _written_end(body, pos)
+            if end is not None:
+                yield _ESCAPE.sub(r"\1", body[pos:end]), match[1]
+                pos = end + 1
+            # Without a closing delimiter the URL can still be a bare link.
+            continue
+        raw = match[2].rstrip(".,;:!?…")
+        trim = min(raw.count(")") - raw.count("("), len(raw) - len(raw.rstrip(")")))
+        yield raw[:-trim] if trim > 0 else raw, None
 
 
 def message_links(body):
@@ -99,16 +148,12 @@ def message_links(body):
     if "://" not in body and "?" not in body:
         return []
     found = {}
-    for match in _LINK.finditer(body):
-        raw = (match[2] or match[3]).rstrip(".,;:!?…")
-        trim = min(raw.count(")") - raw.count("("), len(raw) - len(raw.rstrip(")")))
-        if trim > 0:
-            raw = raw[:-trim]
+    for raw, label in _raw_links(body):
         link = _kind(raw)
         if not link:
             continue
         kind, url = link
-        title = re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", match[1] or "") or None
+        title = re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", label or "") or None
         if url not in found:
             found[url] = (url, title, kind, len(found))
         elif title and found[url][1] is None:
