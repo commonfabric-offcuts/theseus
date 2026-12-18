@@ -65,6 +65,20 @@ class CoverQualityCase(test_dossier_covers.CoverCase):
                 result = self.committed(self.cover(self.post(), {"stands": words}))
                 self.assertIn("Chart", result["warnings"][0]["message"])
 
+    def test_score_cues_apply_to_their_section_and_exclude_date_lists(self):
+        readings = "Feed 2/5\nReader 3/5\nSearch 4/5"
+        for intro in ("## Scores\n\n", "Here are the scores.\n", "## Ratings\n\nChecked on 18/12, 19/12 and 20/12.\n"):
+            with self.subTest(intro=intro):
+                result = self.committed(self.cover(self.post(), {"stands": intro + readings}))
+                self.assertIn("Chart", result["warnings"][0]["message"])
+        for words in ("Ratings were checked on 18/12, 19/12, 20/12 and 21/12.",
+                      "Ratings were checked on 1/5, 2/5,\n3/5, and 4/5.",
+                      "## Ratings\n\nCheck dates: 1/5, 2/5, 3/5.",
+                      "## Scores\n\nFeed 2/5\nReader 3/5\n\n## Visits\n\n1/5, 2/5 and 3/5.",
+                      "Scores were 2/5 and 3/5 on 1/5, 2/5 and 3/5."):
+            with self.subTest(words=words):
+                self.assertNotIn("warnings", self.committed(self.cover(self.post(), {"stands": words})))
+
     def test_plain_comparisons_and_label_variations(self):
         for words, part in (("Reader 94%, Feed 82%, Search 95%.", "Chart"),
                             ("Feed 210, Reader 180, Search 320 ms.", "Chart"),
