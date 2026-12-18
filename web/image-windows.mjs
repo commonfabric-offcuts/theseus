@@ -59,6 +59,8 @@ class ImageWindow {
       doc, inline: true, label: 'Image', address: () => imageAddress(this.ref),
       read: this.readImage, current, notice: owner.notice,
     });
+    // In the window the picture glyph belongs to Screen size.
+    this.download.glyph = 'down';
     this.expand = button(doc, '', () => this.toggleHeight());
     this.expand.className = 'floating-window-action image-window-expand';
     frame.header.insertBefore(this.expand, frame.more);
@@ -339,8 +341,8 @@ class ImageWindow {
       { label: 'Open message ›', glyph: 'chevron', disabled: !this.media,
         act: () => this.media && this.owner.openMessage(this.destination(), anchor) },
       { ...item(this.expand, this.expand.getAttribute('aria-label'), 'full'), separator: true },
-      item(this.fit, 'Fit', 'image', '0'),
-      item(this.screen, 'Screen size', 'openpage', '1'),
+      item(this.fit, 'Fit', 'layout', '0'),
+      item(this.screen, 'Screen size', 'image', '1'),
       item(this.plus, 'Zoom in', 'unfold', '+'),
       item(this.minus, 'Zoom out', 'fold', '−'),
       { label: 'Bring all windows to front', glyph: 'up', separator: true, act: () => this.owner.raiseAll(frame) },

@@ -268,6 +268,10 @@ try {
       await menu.getByRole('menuitem', { name }).click();
     };
     await more();
+    const icons = await menu.getByRole('menuitem').evaluateAll(rows =>
+      rows.map(row => row.querySelector('[data-glyph]').dataset.glyph));
+    assert.equal(icons.length, 13);
+    assert.equal(new Set(icons).size, icons.length, 'each action has its own glyph');
     const rights = await menu.locator('.menu-keys').evaluateAll(nodes =>
       nodes.map(el => Math.round(el.getBoundingClientRect().right)));
     assert.equal(rights.length, 6);
