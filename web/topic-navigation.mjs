@@ -502,14 +502,49 @@ export function revealTopicGroup(group) {
   group.open = true;
 }
 
+export function isPencilClick(event) {
+  return !event.defaultPrevented && event.button === 0 && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey;
+}
+
+// Match the labels and identities returned by search(post_destinations).
+export function pencilTarget(workspace, item) {
+  const label = text => [...text.trim().replace(/\s+/gu, ' ')].slice(0, 160).join('');
+  const conversation = item.kind === 'conversation';
+  return { kind: conversation ? 'outcome' : 'topic', topicId: item.id, workspaceId: workspace.id,
+    outcome: label(workspace.title), topic: conversation ? 'Conversation' : label(item.title) };
+}
+
+// Modal dialogs make the links below them inert. Remember the pressed
+// link by geometry, then check the real hit after the backdrop drops.
+// Never replay a click or follow a link that moved under the pointer.
+const pencilLinks = new WeakMap();
+export function bindPencilLink(link, compose) {
+  if (compose) pencilLinks.set(link, compose);
+}
+export function topicBehindPencil(doc, event) {
+  if (!isPencilClick(event)) return;
+  const selector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
+  for (const link of doc.querySelectorAll(selector)) {
+    if (!pencilLinks.has(link)) continue;
+    const rect = link.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
+    const href = link.href;
+    return click => {
+      if (!isPencilClick(click) || link.href !== href ||
+          doc.elementFromPoint(click.clientX, click.clientY)?.closest(selector) !== link) return;
+      pencilLinks.get(link)(link);
+    };
+  }
+}
+
 // The topic list: the topics neither done nor archived, then a "Done (N)" line
 // and an "Archived (N)" line that each open to list theirs. Whether each line
 // is open is kept per person on this browser; a closed one is not read.
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, levelOrder, foldersAtLevel });
+  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -562,6 +597,10 @@ export class TopicRail {
       if (touch.clientX < box.left || touch.clientX > box.right || touch.clientY < box.top || touch.clientY > box.bottom) event.preventDefault();
     }, { passive: false });
     this.links = new Map();
+    // An inline title owns its slot through publish, even when the list
+    // sees the commit before the command reply. Confirmed arrivals stay
+    // at the pencil until a post-publish read reconciles their level.
+    this.creating = new Map();
     this.closeProjection = closingTopics(host.ownerDocument ?? globalThis.document);
     this.stopCloseProjection = this.closeProjection?.subscribe(this, (rail, change) => rail.closingChanged(change));
     // The person's own order of these topics (outline-order.mjs): a move, here
@@ -582,6 +621,7 @@ export class TopicRail {
       if (link.dataset?.topicId !== change.topic.id) continue;
       const item = this.rowItems.get(link);
       if (item && !this.closeProjection.project(this.pages.instanceId, this.pages.workspaceId, [item]).length) {
+        this.creating.delete(item.id);
         link.remove(); this.links.delete(item.id);
       }
     }
@@ -614,7 +654,15 @@ export class TopicRail {
   get empty() {
     return this.pages.started && this.lists.every(list => list.pages.items.length === 0) && !(this.groups?.done || this.groups?.archived);
   }
-  title(id) { for (const list of this.lists) { const item = list.pages.items.find(item => item.id === id); if (item) return item.title; } return id; }
+  title(id) {
+    const arrival = this.creating.get(id);
+    if (arrival?.confirmed) return topicListTitle(arrival.title, this.pages.titleLimit);
+    for (const list of this.lists) {
+      const item = list.pages.items.find(item => item.id === id);
+      if (item) return item.title;
+    }
+    return id;
+  }
   // The message of the question a topic waits on the reader for, as the lists last read it, or null.
   question(id, advance = false) {
     for (const list of this.lists) {
@@ -627,6 +675,13 @@ export class TopicRail {
   // fresh list replaces it. Current-topic facts are separate from selection.
   updateCurrent(topic) {
     this.selected = structuredClone(topic);
+    const arrival = this.creating.get(topic?.id);
+    if (arrival?.confirmed && topic.title && topic.title !== arrival.title) {
+      // A renamed heading outranks a list sent before that edit, even
+      // when a subsequent click clears the current topic.
+      Object.assign(arrival, { title: topic.title, renamed: true });
+      this.invalidate();
+    }
     if (topic) for (const list of this.lists) list.pages.current = structuredClone(topic);
     this.paint();
   }
@@ -637,6 +692,7 @@ export class TopicRail {
   removePlacements(ids) {
     if (!ids.length) return;
     this.invalidate();
+    for (const id of ids) this.creating.delete(id);
     for (const list of this.lists) for (const id of ids) {
       if (list.pages.current?.id === id || list.pages.loaded.has(id)) (list.moved ??= new Set()).add(id);
     }
@@ -644,12 +700,17 @@ export class TopicRail {
   }
 
   row(item) {
+    // Pointer hold freezes placement only. A stale read must not repaint
+    // the old name while the pointer remains in the list.
+    const arrival = this.creating.get(item.id);
+    if (arrival?.renamed) item = { ...item, title: this.title(item.id) };
     let link = this.links.get(item.id);
     if (!link) {
       link = document.createElement('a'); link.className = 'nav-item'; link.dataset.topicId = item.id;
       // The row and its unread count share the oldest-unread destination (1174).
       // Without unread, a topic waiting on the reader lands on its question in the feed.
       link.onclick = event => this.activate(item.id, event);
+      if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener));
       this.links.set(item.id, link);
     }
     // A row drawn again with what it already shows is left alone, so the
@@ -705,15 +766,41 @@ export class TopicRail {
   activate(id, event) {
     const link = this.links.get(id);
     const item = this.rowItems.get(link);
+    if (this.compose && isPencilClick(event) && this.canCompose?.() !== false) {
+      event.preventDefault();
+      if (item) this.compose(item, event.currentTarget ?? link);
+      return;
+    }
     if (this.selectTopic?.(item, link, event)) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const badge = landsOnWaiting(event.target);
-    if (!badge && (hasUnread(item) || landsOnUnread(event.target, event)))
-      return this.open(id, this.title(id), null, 'unread');
-    const message = this.question(id, true);
-    if (badge || message || hasReaderWait(item, this.reader)) return this.open(id, this.title(id), message, 'waiting');
-    return this.open(id, this.title(id), null);
+    const badge = landsOnWaiting(event.target), unread = landsOnUnread(event.target, event);
+    const open = () => {
+      const now = this.rowItems.get(link);
+      if (!badge && (hasUnread(now) || unread)) return this.open(id, this.title(id), null, 'unread');
+      const message = this.question(id, true);
+      if (badge || message || hasReaderWait(now, this.reader)) return this.open(id, this.title(id), message, 'waiting');
+      return this.open(id, this.title(id), null);
+    };
+    if (this.activateTopic) return this.activateTopic(item, link, event, open);
+    return open();
+  }
+
+  // Apply a fenced title receipt to each loaded appearance of the topic.
+  renameTopic({ topic_id: id, title, version }) {
+    const renamed = item => ({ ...item, title, version, title_truncated: false });
+    if (this.selected?.id === id && this.selected.version < version) this.selected = renamed(this.selected);
+    for (const { pages } of this.lists) {
+      const item = pages.loaded.get(id);
+      if (item && item.version < version) pages.loaded.set(id, renamed(item));
+      if (pages.current?.id === id && pages.current.version < version) pages.current = renamed(pages.current);
+    }
+    const link = this.links.get(id), item = link && this.rowItems.get(link);
+    if (item && item.version < version) {
+      this.invalidate();
+      const clipped = topicListTitle(title, this.pages.titleLimit);
+      this.row({ ...renamed(item), title: clipped, title_truncated: clipped !== title });
+    }
   }
   // Use the order this rail drew, including rows held under the pointer.
   rows(list) {
@@ -754,6 +841,7 @@ export class TopicRail {
         more: list.more.hidden || list.details && !list.details.open ? null : () => this.load(list),
         rows: (list.details && !list.details.open ? [] : this.rows(list)).map(({ item, link }) => ({
           item: structuredClone(item), href: link.href, activate: event => this.activate(item.id, event),
+          compose: pencilLinks.get(link),
         })),
       })),
     };
@@ -772,7 +860,7 @@ export class TopicRail {
     // Each list in the person's own order; what they never placed where the list puts it.
     const saved = book.ids(this.scope), mixed = this.pages.order?.level;
     const rows = this.lists.map(list => {
-      const items = list.pages.items.filter(item => owner.get(item.id) === list);
+      const items = list.pages.items.filter(item => owner.get(item.id) === list && this.creating.get(item.id)?.confirmed !== false);
       return (mixed ? items : arrangeItems(items, saved)).map(item => this.row(item));
     });
     // Folder labels and disclosure facts update even while the pointer
@@ -780,6 +868,9 @@ export class TopicRail {
     const folderRows = this.denied ? [] : this.foldersAtLevel?.(this.pages, asked) ?? [];
     const hold = this.pointed && !asked, focused = document.activeElement;
     this.owed = hold;
+    if (hold) for (const [id, entry] of this.creating) {
+      if (entry.confirmed && !owner.has(id) && this.links.has(id)) this.row({ id, title: this.title(id) });
+    }
     if (!hold) {
       // The focused row stays in the list that holds it, where it is, until focus moves on.
       const kept = this.lists.find(list => !list.moved?.has(focused?.dataset?.topicId) &&
@@ -799,6 +890,18 @@ export class TopicRail {
           nodes = placeLevel([...folderNodes.keys()], [...topicNodes.keys()], saved)
             .map(id => folderNodes.get(id) ?? topicNodes.get(id));
         } else if (folders.length) nodes = [...folders.map(({ box }) => box), ...nodes];
+        if (!index && !this.denied && this.creating.size) {
+          for (const [id, entry] of this.creating) {
+            if (!entry.confirmed || list.moved?.has(id) || owner.has(id) && owner.get(id) !== list) continue;
+            // Use the actual link as soon as it exists. The receipt only
+            // confirms an id, so never add a fabricated row to pages.loaded.
+            const at = nodes.findIndex(node => node.dataset.topicId === id);
+            entry.needsPlacement = at > 0;
+            const link = at < 0 ? this.row({ id, title: this.title(id) }) : nodes.splice(at, 1)[0];
+            nodes.unshift(link);
+            owner.set(id, list);
+          }
+        }
         // The outline's star rows belong to their topic. Keep their elements
         // in place when the refreshed topic page confirms the same parent.
         const children = nodes.flatMap(node => {

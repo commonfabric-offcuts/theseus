@@ -31,8 +31,8 @@ export function folderCounts(answer, workspaceId, instanceId) {
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled, selectFolder }) {
-    Object.assign(this, { host, opened, makeRail, changed, rename, outcomeTitle, dragEnabled, selectFolder });
+  constructor({ host, opened, makeRail, changed, activate, outcomeTitle, dragEnabled, selectFolder }) {
+    Object.assign(this, { host, opened, makeRail, changed, activate, outcomeTitle, dragEnabled, selectFolder });
     this.rows = new Map();
     this.levels = new Map();
     this.counts = null;
@@ -56,18 +56,16 @@ export class OutlineFolders {
     name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
     button.append(name, marks); body.append(children); box.append(button, body);
     const row = { folder, box, button, body, children, name, marks, rail: null };
-    let startedOnName = false, toggledOnName = false;
     button.onclick = event => {
-      const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-      const rename = plain && event.detail === 2 && startedOnName;
-      const handled = this.selectFolder?.(row, event);
-      // A first click that cleared selection left the disclosure alone.
-      const toggle = !handled && (!rename || toggledOnName);
-      // Folding can put an unread badge under the pointer for the second click.
-      startedOnName = plain && event.detail === 1 && name.contains(event.target);
-      toggledOnName = startedOnName && toggle;
-      if (toggle) this.setOpen(row, row.body.hidden);
-      if (rename && !handled) this.rename(row);
+      const selected = this.selectFolder?.(row, event);
+      const toggle = () => this.setOpen(row, row.body.hidden);
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        if (!selected) toggle();
+        return;
+      }
+      // A plain click can clear selection without toggling disclosure. It
+      // still counts as the first click if the person double-clicks the name.
+      this.activate(row, event, selected ? () => {} : toggle);
     };
     return row;
   }
