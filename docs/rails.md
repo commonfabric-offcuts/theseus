@@ -256,9 +256,9 @@ On a phone the outline is a drawer behind "☰ Outcomes". The button shows a
 count in the chosen Highlight colour when something waits on you, or a grey
 dot when there is only New. The accessible name and drawer give both counts
 when present. The drawer opens on the row the keys or a tap chose last
-there, ringed, while that is the person's last choice; after a move begun
-elsewhere (back, forward, a link in the page, the right rail), or before any
-choice, it opens on the place being read, with no ring.
+there. After a move begun elsewhere (back, forward, a link in the page, the
+right rail), or before any choice, it opens on the place being read. Only
+opening the drawer with the keyboard draws a ring.
 In the header's row the outcome's name gives up
 its room first, down to none, and its place then costs nothing beyond the one
 gap between the pills, so "☰ Outcomes" and "Pipeline & pages" share the first
@@ -595,14 +595,16 @@ outline or the right rail keeps the keys in that rail, on the row drawn for
 the place reached. A click or a tap on a row of the outline does the same
 (item 462): before the row's own act runs, the outline's tree selects the row
 as the keys would (`web/key-tree.mjs`, `selectOnPress`), so the page opens
-with the keys on the row, which wears their ring, and ↑ and ↓ go on from it
-and → into the messages. A press on a control inside a row keeps that
+with the keys on the row and no ring. ↑ and ↓ go on from it and → into
+the messages. Keyboard focus draws a 2px ink outline 2px outside the full
+outcome, folder or topic row, following its corners. Each adjacent control
+keeps its own small keyboard ring. A press on a control inside a row keeps that
 control's own way, and what a row opens itself, such as a pencil's title
 line or the Reader on a waiting question, has the focus as after Return on
 the row. On a phone the drawer closes as the page moves and shows none of its
 rows then, so a tap there lands as a load does; the drawer opens again on the
-row tapped, ringed, until a move begun elsewhere (back, forward, a link in the
-page) opens it on the place being read instead, with no ring (the shell tells
+row tapped until a move begun elsewhere (back, forward, a link in the
+page) opens it on the place being read instead (the shell tells
 what it keeps where each move began, `leaving`). A row the outline or the
 right rail draws again takes the focus back wearing the ring the row that
 went wore: a press in the right rail rings nothing, nor once its section draws

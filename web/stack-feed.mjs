@@ -2824,9 +2824,10 @@ export class StackFeed {
       if (!gesture.whole) {
         if (!gesture.item) return null;
         const { item } = gesture;
-        return Object.assign(() => {
-          if (current() && section.contains(target) && this.gestureTarget(target)?.item?.id === item.id)
-            this.setFold(item, true, { focus: false });
+        return Object.assign((across, option) => {
+          if (!current() || !section.contains(target) || this.gestureTarget(target)?.item?.id !== item.id) return;
+          if (option) this.foldThrough(gesture.found.stack, item);
+          else this.setFold(item, true, { focus: false });
         }, { horizontal: true });
       }
     }

@@ -888,8 +888,13 @@ class Team(TeamOutputs):
                     item["release"]["group"] = source["group"]
                 elif source["item_title"]:
                     item["release"]["title"] = source["item_title"]
-            elif row["source"][2] is not None:
-                item["wait"]["payload_kind"] = row["source"][2].get("kind")
+            elif not wait.get("ask_id"):
+                wait["message_revision"] = source["revision"]
+                payload = row["source"][2]
+                if payload is not None:
+                    wait["payload_kind"] = payload.get("kind")
+                    if payload.get("link"):
+                        wait["link"] = payload["link"]
 
         page = self._team_agent_wait_page(db, actor, rows, cursor, describe, for_you=True)
         if releases:

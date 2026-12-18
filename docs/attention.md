@@ -129,8 +129,11 @@ effect uses one overlay with up to three reusable marks, and its visual count
 steps on contact. A wait that arrives after a fall begins goes into the next
 batch. The animation makes no additional reads and does not move the feed.
 
-For you places up to three links from the whole question before the picture
-previews and named file pills. It reserves each picture's space while loading.
+In the For you window and phone sheet, each wait shows up to three distinct
+links, then up to three pictures, a count of any additional pictures, and
+named file pills. A payload's own link comes first. The strip uses the message
+that delivered the payload or the message the wait points to. It reserves
+each picture's space while loading.
 The card uses the existing message source read after paint and only while the
 card is visible. An edit or file removal invalidates the displayed source.
 Links and attachments open with the usual message controls.

@@ -33,9 +33,13 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
   // Item 1351 names a failed view and offers Try again. Keep this wording exact.
   const failedView = 'api.mjs: Couldn’t refresh ';
   assert.deepEqual(said.filter(words => words === failedView), [failedView]);
+  // Item 1381 reuses the cover's eligibility check and refresh glyph in
+  // the header and menu. The user-facing action is Ask for update.
+  const imageActions = ['image-update.mjs: ./cover-refresh.mjs', 'image-windows.mjs: refresh', 'image-windows.mjs: refresh'];
+  assert.deepEqual(said.filter(words => imageActions.includes(words)), imageActions);
   // Item 738 explicitly adds a cover rewrite act. No module-wide exemption:
   // every permitted instruction, import, selector and storage identifier is exact.
-  assert.deepEqual(said.filter(words => words !== failedView && !coverHelp.includes(words) && !healthReport.includes(words)), [
+  assert.deepEqual(said.filter(words => words !== failedView && !imageActions.includes(words) && !coverHelp.includes(words) && !healthReport.includes(words)), [
     "app.mjs: ./cover-refresh.mjs",
     "cover-refresh.mjs: aim-next-cover-refresh:${JSON.stringify([binding.instance_id, binding.actor, root])}",
     "cover-refresh.mjs: The saved refresh request could not be read safely.",

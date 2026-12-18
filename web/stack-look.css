@@ -2628,7 +2628,7 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 }
 .for-you-question-resources .image-thumb:focus-visible{outline-offset:-3px}
 .for-you-question-resources button.sent-file-tile{
-  min-height:1.45rem;width:max-content;max-width:10rem;padding:.1rem .45rem;
+  min-height:1.45rem;width:max-content;max-width:10rem;padding:.1rem .45rem;justify-content:center;
   border:1px solid var(--line);border-radius:1rem;background:var(--soft);color:var(--ink)
 }
 .for-you-question-resources .sent-file-tile:hover{background:var(--row-hover)}

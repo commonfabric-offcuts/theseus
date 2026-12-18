@@ -1195,9 +1195,10 @@ unfolds them all. In a dossier longer than the page has loaded, the earlier
 messages it has not loaded fold too, so loading them shows them folded. The
 page sends one `message.fold_through` and shows the messages of the stack in
 front of the reader folded at once; Core's answer says every message it folded.
-Without Option only the message under the fingers folds.
-Safari's engine in the test harness turns the wheel with no keys held, so
-this is checked in Chrome.
+Without Option only the message under the fingers folds. In Single Dossier
+with Fold on swipe turned on, the same gestures work on messages. Swiping
+the dossier's name still moves the dossier. With Fold on swipe turned off,
+swiping anywhere on the dossier moves it.
 
 A card that a join, a move or a new reply carries to another place keeps
 where it was scrolled: a table scrolled sideways, or a long message scrolled
@@ -1452,6 +1453,7 @@ twin without judging it, as the rule for that case is still open (item 430).
 | inside a dossier: a message shown whole keeps its agent name's badge (its computed corner, fill, border and padding those of a message on its own), folded rows with a plain name, no pill and a 👍 only once given, a message on its own unchanged, at 320, 375 and 390 pixels and on a laptop, light and dark, and a reload finding order, names and folds as they were | in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks inside a dossier a message shown whole keeps its agent name's pill …" |
 | inside a dossier: a header press folds, the words open the Reader, a folded row lights without the message bar, the first message folded and unfolded as any message, the title row still the dossier's, a message on its own opened from its header | in Chrome and Safari's engine, at 320, 375 and 390 pixels and on a laptop, `tests/stack_native.mjs`, "reading stacks inside a dossier a press on a shown message's header …" |
 | Option and a swipe right fold the message and every one before it, later and starred ones whole, ⌘Z, and a plain swipe folding one | in Chrome, `tests/stack_native.mjs`, "reading stacks Option held with two fingers right on the trackpad folds the message …" |
+| In Single Dossier, Option-swiping message three folds the first three messages. One ⌘Z reopens all three. | `tests/dossier_swipe_1281.test.mjs` and `tests/dossier_swipe_1281_native.mjs` in Chrome and WebKit |
 | in a dossier longer than the loaded page, the messages not loaded fold too, by one request, another reader's folds stand, ⌘Z unfolds every one, and Earlier messages on a new document shows them folded | in Chrome, `tests/stack_native.mjs`, "reading stacks Option held with two fingers right on the trackpad folds every message before it in a dossier longer than the loaded page …"; in Core, `tests/test_stacks.py` (`FoldThroughCase`) |
 | a swipe on a dossier's last visible message folds it in place; the title bar alone moves the dossier below More and back | in Chrome (a finger's drag), `tests/stack_native.mjs`, "reading stacks below More uses a real swipe …"; the trackpad, "reading stacks on a laptop two fingers swiped right on the trackpad …" |
 | a message placed on its own folds in place under a swipe right, unfolds under a swipe left on the same page, stays placed and goes nowhere below More | the trackpad in Chrome and Safari's engine, each gesture beginning 300 ms after the last as a real trackpad's does, a finger's drag in Chrome, `tests/stack_native.mjs`, "reading stacks a message placed on its own folds in place …" |
