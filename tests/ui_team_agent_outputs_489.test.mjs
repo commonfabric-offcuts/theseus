@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { outputHref, TeamCardOutputs } from '../web/team-agent-outputs.js';
+import { TeamPage } from '../web/team-page.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 test('Team output tiles use the readable message, exact Notebook revision and release routes', () => {
@@ -16,6 +17,27 @@ test('Team output tiles use the readable message, exact Notebook revision and re
     'https://fixture.example/preview');
   assert.equal(outputHref({ kind: 'payload', ...file, link: 'javascript:void(0)' }, 'https://fixture.example/'),
     '?topic=topic&message=message');
+});
+
+test('direct Agent Outputs register All without a roster card and preserve other controls', async () => {
+  const doc = miniDocument();
+  const host = Object.assign(doc.byId('team'), { ownerDocument: doc });
+  const row = { actor_id: 'agent' };
+  const page = new TeamPage({ host, workspace: 'team', member: row.actor_id });
+  const cards = new TeamCardOutputs({ host, workspace: 'team', read: async () => ({ items: [{
+    ...row, outputs: [{ kind: 'file', title: 'Report', attachment: {}, topic_id: 'topic', message_id: 'file' }],
+    releases: [],
+  }] }) });
+  const section = cards.section(page, row, 'Agent', { compact: true });
+  host.append(section);
+  await cards.load([row.actor_id]);
+  const all = section.querySelector('.agent-card-all');
+  assert.equal(all.textContent, 'All ›');
+  assert.ok(section.querySelector('.file-tile'));
+  const more = page.button(row, 'more', 'More', () => {});
+  const buttons = page.buttons.get(row.actor_id);
+  assert.equal(buttons.get('card-outputs'), all);
+  assert.equal(buttons.get('more'), more);
 });
 
 test('Team previews retain unchanged links when the cursor or other section changes', async () => {
