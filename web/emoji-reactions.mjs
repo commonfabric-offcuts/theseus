@@ -44,15 +44,26 @@ function installHolds(doc) {
   doc.defaultView.addEventListener('pagehide', stop, { once: true });
 }
 
-export function paintEmojiChips(line, item, viewer, { current, nameOf, react, suggest, notice, feedback }) {
+export function paintEmojiChips(line, item, viewer, { current, nameOf, react, suggest, notice, feedback, thumbPending }) {
   const doc = line.ownerDocument;
   const pending = item && feedback ? feedback(item) : [];
   const pendingByEmoji = new Map(pending.map(change => [emojiKey(change.emoji), change]));
   const groups = emojiGroups(item, viewer, nameOf, pending), allowed = mayReact(item, viewer);
+  const blocked = pending.some(change => change.revision === null) || Boolean(item && typeof thumbPending?.(item.id) === 'boolean');
   const focus = line.contains(doc.activeElement) ? doc.activeElement : null;
   const prior = line.dataset.messageId === item?.id ? new Map([...line.children].map(chip => [chip.dataset.emoji, chip])) : new Map();
   line.dataset.messageId = item?.id ?? '';
   const parts = [];
+  const pickerState = source => {
+    const changes = source && feedback ? feedback(source) : [];
+    const effective = emojiGroups(source, viewer, nameOf, changes);
+    const selected = new Set([...effective].filter(([, group]) => group.mine).map(([emoji]) => emojiKey(emoji)));
+    const saving = new Set(changes.filter(change => change.revision === null).map(change => emojiKey(change.emoji)));
+    const thumb = source && thumbPending?.(source.id);
+    if (typeof thumb === 'boolean') saving.add('👍');
+    if (source && (thumb ?? thumbed(source, viewer))) selected.add('👍');
+    return { selected, saving };
+  };
   const toggle = async (emoji, on, at, fromPicker = false) => {
     const source = current(item.id);
     if (!mayReact(source, viewer)) return;
@@ -63,8 +74,7 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     }
     const latest = current(item.id);
     if (fromPicker && receipt?.status !== 'committed' && at.isConnected && mayReact(latest, viewer)) {
-      const observed = emoji === '👍' ? thumbed(latest, viewer) : Boolean(latest.reactions?.emoji?.some(
-        record => record.actor_id === viewer && emojiKey(record.emoji) === emojiKey(emoji)));
+      const observed = pickerState(latest).selected.has(emojiKey(emoji));
       if (observed !== on) notice(Error(`Couldn't ${on ? 'add' : 'remove'} ${emoji}. Try again`), at);
     }
   };
@@ -84,9 +94,10 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     if (allowed) {
       chip.setAttribute('aria-pressed', String(mine));
       chip.setAttribute('aria-busy', String(changing?.revision === null));
+      chip.setAttribute('aria-disabled', String(blocked));
       chip.onclick = event => {
         event.stopPropagation();
-        if (changing?.revision === null) return;
+        if (pickerState(current(item.id)).saving.size) return;
         void toggle(emoji, !mine, chip);
       };
     }
@@ -100,17 +111,11 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     add.setAttribute('aria-haspopup', 'dialog');
     const visible = new Set([...groups.keys()].map(emojiKey));
     add.toggleAttribute('data-emoji-pending', pending.some(change => change.slow && !visible.has(emojiKey(change.emoji))));
-    const mine = () => {
-      const source = current(item.id);
-      const groups = emojiGroups(source, viewer, nameOf, source && feedback ? feedback(source) : []);
-      const selected = new Set([...groups].filter(([, group]) => group.mine).map(([emoji]) => emojiKey(emoji)));
-      if (source && thumbed(source, viewer)) selected.add('👍');
-      return selected;
-    };
     add.onclick = event => {
       event.stopPropagation();
       if (!mayReact(current(item.id), viewer)) return;
-      openEmojiPicker(add, { suggest, mine, choose: emoji => toggle(emoji, !mine().has(emojiKey(emoji)), add, true) });
+      openEmojiPicker(add, { suggest, state: () => pickerState(current(item.id)),
+        choose: (emoji, on) => toggle(emoji, on, add, true) });
     };
     parts.push(add);
   }

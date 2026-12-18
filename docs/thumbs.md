@@ -248,6 +248,9 @@ Escape clears search or closes the picker. On a phone it opens as a bottom
 sheet, and the search button opens the keyboard.
 
 Choosing a reaction closes the picker and updates the chip while the same
-revision-fenced command is in flight. A slow confirmation shows a dot. A
-refusal restores the recorded chip state. Existing skin-tone reactions
-remain usable on their chips.
+revision-fenced command is in flight. A slow confirmation shows a dot. If
+the picker opens again during that write, its choices are unavailable until
+confirmation and the emoji being saved has a quiet dot. Search and browsing
+remain available. A failed write restores the last confirmed chip state and
+shows a notice when the requested change could not be confirmed. Existing
+skin-tone reactions remain usable on their chips.

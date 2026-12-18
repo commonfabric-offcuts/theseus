@@ -6845,6 +6845,7 @@ function emojiControls(current, notice) {
   return { current, notice, nameOf: displayActor,
     react: (item, emoji, on) => emoji === '👍' ? thumbMessage(item, on) : reactions.react(item, emoji, on),
     feedback: item => reactions.emojiFeedback(item),
+    thumbPending: id => reactions.pending.get(id),
     suggest: () => reactions.suggestions() };
 }
 function paintReaderThumb$() {

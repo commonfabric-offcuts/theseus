@@ -521,6 +521,7 @@ export class SheetDossier {
       nameOf,
       react: (source, emoji, on) => this.reactions.react(source, emoji, on),
       feedback: source => this.reactions.emojiFeedback(source),
+      thumbPending: id => this.reactions.pending.get(id),
       suggest: () => this.reactions.suggestions(),
       notice: error => { this.status.textContent = error.message; }
     });

@@ -143,11 +143,33 @@ try {
       assert.equal(await picker.getByRole('heading', { name: 'Results · 1', exact: true }).isVisible(), true);
       await picker.screenshot({ path: join(output, label + '-search.png') });
       const routePath = '**/api/command';
-      const gate = Promise.withResolvers();
+      const adding = Promise.withResolvers(), removing = Promise.withResolvers();
       const hold = async route => {
         const command = route.request().postDataJSON();
-        if (command?.kind === 'message.react' && command.args.emoji === '🎉') await gate.promise;
+        if (command?.kind === 'message.react' && command.args.emoji === '🎉') {
+          await (command.args.reacted ? adding : removing).promise;
+        }
         return route.continue();
+      };
+      const openSearch = async query => {
+        await press(add);
+        await press(search);
+        await input.fill(query);
+      };
+      const checkSaving = async (pressed, count) => {
+        await openSearch('tada');
+        const saving = party.and(picker.locator('[aria-disabled=true][data-emoji-saving]'));
+        await saving.waitFor();
+        assert.equal(await saving.getAttribute('aria-pressed'), String(pressed));
+        assert.equal(await saving.evaluate(node => getComputedStyle(node, '::after').opacity), '0.4');
+        await picker.screenshot({ path: join(output, label + '-saving-' + count + '.png') });
+        const hit = await saving.boundingBox();
+        assert.ok(hit);
+        const x = hit.x + hit.width / 2, y = hit.y + hit.height / 2;
+        if (phone) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y);
+        assert.equal(await picker.isVisible(), true, 'a blocked press keeps the picker open');
+        assert.equal(writes.length, count, 'a blocked press sends no extra reaction');
       };
       await page.route(routePath, hold);
       const authored = card.locator('[data-emoji="🎉"][aria-pressed="true"]');
@@ -162,27 +184,24 @@ try {
         await authored.waitFor();
         assert.equal(await authored.getAttribute('aria-busy'), 'true');
         await authored.and(card.locator('[data-emoji-pending]')).waitFor();
+        await checkSaving(true, 1);
+        adding.resolve();
+        await authored.and(card.locator('[aria-busy=false]')).waitFor();
+        assert.match(await authored.textContent(), /You$/);
+        await press(party.and(picker.locator('[aria-disabled=false][aria-pressed=true]')));
+        await picker.waitFor({ state: 'hidden' });
+        await authored.waitFor({ state: 'detached' });
+        await checkSaving(false, 2);
+        removing.resolve();
+        await party.and(picker.locator('[aria-disabled=false][aria-pressed=false]')).waitFor();
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await picker.waitFor({ state: 'hidden' });
       } finally {
-        gate.resolve();
+        adding.resolve();
+        removing.resolve();
         await page.unrouteAll({ behavior: 'wait' });
       }
-      await authored.and(card.locator('[aria-busy=false]')).waitFor();
-      assert.match(await authored.textContent(), /You$/);
-      await press(add);
-      await press(search);
-      await input.fill('tada');
-      const selected = picker.locator('.emoji-choices:visible [data-emoji="🎉"]');
-      await selected.waitFor();
-      assert.equal(await selected.getAttribute('aria-pressed'), 'true');
-      const removed = page.waitForResponse(response => {
-        if (!response.url().endsWith('/api/command')) return false;
-        const command = response.request().postDataJSON();
-        return command?.kind === 'message.react' && command.args.reacted === false;
-      });
-      await press(selected);
-      await removed;
-      await picker.waitFor({ state: 'hidden' });
-      await authored.waitFor({ state: 'detached' });
       assert.deepEqual(writes.map(command => [command.args.emoji, command.args.reacted, command.expected.emoji_revision]),
         [['🎉', true, 0], ['🎉', false, 1]]);
       const refusal = Promise.withResolvers();
@@ -208,6 +227,58 @@ try {
         refusal.resolve();
         await page.unrouteAll({ behavior: 'wait' });
       }
+      for (const initiallySelected of [false, true]) {
+        if (initiallySelected) {
+          await openSearch('tada');
+          await press(party);
+          await authored.and(card.locator('[aria-busy=false]')).waitFor();
+        }
+        // Model a committed receipt followed by an interrupted read. Do not
+        // update the fixture's read state or send an independent live update.
+        const requests = [];
+        let interruptedReads = 0;
+        const loseRead = route => {
+          const query = route.request().postDataJSON();
+          if (query.name !== 'reactions' || query.args.message_id !== message) return route.continue();
+          interruptedReads++;
+          return route.fulfill({ json: { error: { code: 'INTERRUPTED', message: 'The fixture lost the reaction read.' } } });
+        };
+        const write = route => {
+          const command = route.request().postDataJSON();
+          if (command?.kind !== 'message.react' || command.args.emoji !== '🎉' ||
+              command.target.message_id !== message) return route.continue();
+          requests.push(command);
+          const receipt = { instance_id: command.instance_id, operation_id: command.operation_id, kind: command.kind };
+          if (requests.length === 1) {
+            return route.fulfill({ json: { ...receipt, recorded: true, status: 'committed',
+              result: { message_id: message, emoji: '🎉', reacted: command.args.reacted, emoji_revision: command.expected.emoji_revision + 1 } } });
+          }
+          return route.fulfill({ json: { ...receipt, recorded: true, status: 'rejected', result: null, affected: [],
+            error: { code: 'FORBIDDEN', message: 'The fixture refused this reaction.', retryable: false } } });
+        };
+        await page.route('**/api/view', loseRead);
+        await page.route(routePath, write);
+        try {
+          await openSearch('tada');
+          await press(party.and(picker.locator(`[aria-disabled=false][aria-pressed="${initiallySelected}"]`)));
+          await picker.waitFor({ state: 'hidden' });
+          await openSearch('tada');
+          await press(party.and(picker.locator(`[aria-disabled=false][aria-pressed="${!initiallySelected}"]`)));
+          const verb = initiallySelected ? 'add' : 'remove';
+          await page.getByText(`Couldn't ${verb} 🎉. Try again`, { exact: true }).waitFor();
+          assert.equal(await authored.count(), Number(!initiallySelected), 'the last confirmed state is restored');
+          assert.deepEqual(requests.map(command => command.args.reacted), [!initiallySelected, initiallySelected]);
+          assert.equal(requests[1].expected.emoji_revision, requests[0].expected.emoji_revision + 1);
+          assert.equal(interruptedReads, 2);
+        } finally {
+          await page.unrouteAll({ behavior: 'wait' });
+        }
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+      }
+      await openSearch('tada');
+      await press(party.and(picker.locator('[aria-pressed=true]')));
+      await authored.waitFor({ state: 'detached' });
       await press(add);
       await press(search);
       await input.waitFor();

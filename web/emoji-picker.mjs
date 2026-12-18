@@ -25,7 +25,7 @@ export function emojiMatches(entries, query) {
   });
 }
 
-export function openEmojiPicker(anchor, { suggest, mine, choose }) {
+export function openEmojiPicker(anchor, { suggest, state, choose }) {
   const doc = anchor.ownerDocument, win = doc.defaultView;
   const previous = openPickers.get(doc);
   previous?.close(previous.anchor === anchor);
@@ -96,11 +96,16 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     showName(choice);
   };
   const refresh = () => {
-    const selected = mine();
+    const { selected, saving } = state();
+    const blocked = saving.size > 0;
+    root.setAttribute('aria-busy', String(blocked));
     for (const choice of root.querySelectorAll('.emoji-choice')) {
-      const picked = selected.has(emojiKey(choice.dataset.emoji));
+      const key = emojiKey(choice.dataset.emoji);
+      const picked = selected.has(key);
       choice.setAttribute('aria-pressed', String(picked));
       choice.setAttribute('aria-label', `${picked ? 'Remove' : 'Add'} ${choice.dataset.emoji} (${labels.get(choice)})`);
+      choice.setAttribute('aria-disabled', String(blocked));
+      choice.toggleAttribute('data-emoji-saving', saving.has(key));
     }
   };
   const choice = ([emoji, name]) => {
@@ -110,8 +115,10 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     item.dataset.emoji = emoji;
     labels.set(item, name);
     item.onclick = () => {
+      const { selected, saving } = state();
+      if (saving.size) { refresh(); return; }
       picker.close(!touch);
-      choose(emoji);
+      choose(emoji, !selected.has(emojiKey(emoji)));
     };
     return item;
   };
