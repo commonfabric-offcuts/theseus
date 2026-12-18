@@ -55,7 +55,7 @@ class OutlineElement extends Element {
     (this.listeners[type] ??= []).push({ listener, capture: options === true || options?.capture === true });
   }
   removeEventListener(type, listener) { this.listeners[type] = (this.listeners[type] ?? []).filter(entry => entry.listener !== listener); }
-  focus() { this.document.activeElement = this; emit(this, 'focusin'); }
+  focus(options) { this.focusOptions = options; this.document.activeElement = this; emit(this, 'focusin'); }
   blur() { this.document.activeElement = this.document.body; emit(this, 'focusout', { relatedTarget: this.document.body }); }
 }
 
@@ -781,12 +781,29 @@ test('372 desktop uses the waiting pill and topic row, with no hidden cycle cont
   assert.deepEqual(f.moves.map(([target])=>target.message),['m-372-old','m-372-next']);
 });
 
+test('1380 the Outline keeps pointer focus quiet and rings the same row on keyboard return', async t => {
+  const f = await fixture(t, { phone: true });
+  const { name } = f.outcome('w1');
+  f.outline.drawerOpened(false);
+  assert.equal(f.doc.activeElement, name);
+  assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: true });
+  f.click(name);
+  assert.equal(f.doc.activeElement, name);
+  assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: false });
+  for (const pointer of [false, true, false, true]) {
+    f.outline.drawerOpened(pointer);
+    assert.equal(f.doc.activeElement, name);
+    assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: !pointer });
+  }
+});
+
 test('372 phone drawer retains its visible cycle control and loses it on desktop resize',async t=>{
   const f=await fixture(t,{phone:true,outcomes:[item('w2',{light:{light:'waiting',short:{kind:'asks',count:2}}})]});
   const outcome=f.outcome('w2');assert.ok(outcome.waiting);assert.equal(outcome.waiting.hidden,false);
   const button=outcome.waiting;button.focus();
   f.doc.defaultView.matchMedia=()=>({matches:false});f.outline.paint();
   assert.equal(outcome.waiting,null);assert.equal(f.doc.activeElement,outcome.name);
+  assert.deepEqual(outcome.name.focusOptions, { preventScroll: true, focusVisible: false });
   f.doc.defaultView.matchMedia=()=>({matches:true});f.outline.paint();
   assert.ok(outcome.waiting);assert.notEqual(outcome.waiting,button);
 });

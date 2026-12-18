@@ -324,7 +324,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       folds:t.querySelectorAll('.ol-fold').length===0,
       named:items.length>0&&items.every(e=>['aria-level','aria-setsize','aria-posinset'].every(a=>e.hasAttribute(a))),
       names:[...t.querySelectorAll('.ol-name')].filter(shown).every(e=>['true','false'].includes(e.getAttribute('aria-expanded'))),
-      ring:focus&&(t.contains(focus)||owned.includes(focus))?getComputedStyle(focus).outlineStyle:null,rows:items.map(said),
+      ring:focus&&(t.contains(focus)||owned.includes(focus))?getComputedStyle(focus.matches('.ol-name')?focus.parentElement:focus).outlineStyle:null,rows:items.map(said),
       said:t.nextElementSibling?.getAttribute('role')==='status'?t.nextElementSibling.textContent:null}})()`);
   // The outcomes shown in the outline, top to bottom.
   const outcomeOrder = p => p.evaluate(`[...document.querySelectorAll('#outline .ol-outcome')].filter(li=>!li.hidden).map(li=>li.dataset.workspaceId)`);
@@ -2012,13 +2012,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // pressed, as if the keys had gone there. What the focused element wears,
   // and how many things in the two rails wear a ring.
   const pressRing = p => p.evaluate(`(()=>{const e=document.activeElement;
-    return {visible:Boolean(e&&e!==document.body&&e.matches(':focus-visible')),ring:e?getComputedStyle(e).outlineStyle:null,
+    return {visible:Boolean(e&&e!==document.body&&e.matches(':focus-visible')),ring:e?getComputedStyle(e.matches('.ol-name')?e.parentElement:e).outlineStyle:null,
       rails:document.querySelectorAll('#rail :focus-visible, #things :focus-visible').length}})()`);
-  // The keys on the row pressed (as keyedAt names it), wearing their ring, and nothing else in the rails ringed.
+  // The row pressed keeps the keys without leaving a ring in either rail.
   const pressedRow = async (p, row, what) => {
     try { await until(async () => await keyedAt(p) === row, what + ': the keys are on the row pressed'); }
     catch (error) { throw Error(`${error.message}: they are on ${await keyedAt(p)}; inert ${await p.evaluate("[...document.querySelectorAll('[inert]')].map(e=>e.id||e.className||e.tagName).join(',')")}; tree ${JSON.stringify(await keyTree(p))}; drawer ${JSON.stringify(await drawer(p))}; page errors ${JSON.stringify(p.errors)}`); }
-    assert.deepEqual(await pressRing(p), { visible: true, ring: 'solid', rails: 1 }, what + ': it wears the keys\' ring, and nothing else in the rails does');
+    assert.deepEqual(await pressRing(p), { visible: false, ring: 'none', rails: 0 }, what + ': the pointer leaves no ring');
   };
   // From the row the keys are on, ↓ (↑ on the last row) goes on to another row of the outline, and the other arrow comes back.
   const stepsFrom = async (p, row, what) => {
@@ -2033,7 +2033,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal(await keyedAt(p), row, `${what}: and ${back === 'ArrowDown' ? '↓' : '↑'} comes back to it`);
   };
 
-  await check('rail on desktop a press opens its place in place with the keys kept on the row, wearing their ring: ↑ and ↓ go on from it and → into the page; back lands on the heading with no ring', async () => {
+  await check('rail on desktop a press opens its place in place with the keys kept on the row without a ring: ↑ and ↓ go on from it and → into the page; back lands on the heading with no ring', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-ring-o', title: 'Ring outcome', topic: { id: 'rail-ring-t', title: 'Ring topic' } });
     const p = await open('rail-ring', '/?topic=t1');
     await settled(p, 'the topic is up');
@@ -2161,8 +2161,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(phone.errors, []); await phone.close();
   });
 
-  // Item 462: the ring a pressed row wears, at each width the page is drawn for, light and dark.
-  await check('rail the row a press selects wears the keys\' ring at 320, 375, 390 and 1280, light and dark: on a laptop the row clicked, on a phone the drawer opened again on the row tapped, whole and with no sideways scroll', async () => {
+  // Item 462: the focus a pressed row keeps, at each width the page is drawn for, light and dark.
+  await check('rail the row a press selects keeps focus without a ring at 320, 375, 390 and 1280, light and dark: on a laptop the row clicked, on a phone the drawer opened again on the row tapped, whole and with no sideways scroll', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-width-t', title: 'Width topic' }] });
     const row = '#outline a[data-topic-id="rail-width-t"]';
     const fits = p => p.evaluate(`(()=>{const r=document.activeElement.getBoundingClientRect();
@@ -2189,7 +2189,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         await until(async () => (await drawer(p)).open, what + ': "☰ Outcomes" opens the drawer again');
       }
       await pressedRow(p, 'topic:rail-width-t', what);
-      assert.deepEqual(await fits(p), { whole: true, sideways: false }, what + ': the ringed row is whole in view, with no sideways scroll');
+      assert.deepEqual(await fits(p), { whole: true, sideways: false }, what + ': the focused row is whole in view, with no sideways scroll');
       await shot(p, `rail-pressed-row-${SIZES[size].width}-${theme}`);
       assert.deepEqual(p.errors, []); await p.close();
     }
@@ -2291,7 +2291,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // The phone's drawer opens on the row a tap chose only while that tap is the
   // person's last choice: a move begun elsewhere (back, forward, a link in the
   // page) opens it on the place being read, with no ring, as a fresh page has it.
-  await check('rail at 390 the drawer opens on the place being read, with no ring, after a move the outline did not begin: back, forward and a link in the page; a tap on a row there chooses it again, ringed', async () => {
+  await check('rail at 390 the drawer opens on the place being read, with no ring, after a move the outline did not begin: back, forward and a link in the page; a tap on a row there chooses it again without a ring', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-back-a', title: 'Back topic A' }] });
     await control({ method: 'agent_message', operation_id: 'rail-back-link', topic_id: 'rail-back-a', whole_topic: true, sender: 'person', body: `Back to ${facts.origin}/?topic=t1 from here.` });
     const p = await open('rail-back-phone', '/?topic=t1', 'phone');
@@ -2337,7 +2337,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await tapRow(link, '?topic=t1', null, 'a tap on the link to t1');
     await openDrawer('after a link in the page');
     await onReading('t1', 'after a link in the page');
-    // A tap on a row in the drawer is the person's choice again: opened again, the drawer is on it, ringed.
+    // A tap on a row in the drawer is the person's choice again: opened again, the drawer is on it without a ring.
     await tapRow(row, '?topic=rail-back-a', 'Back topic A', 'a tap on topic A again');
     await openDrawer('after a tap again');
     await pressedRow(p, 'topic:rail-back-a', 'after a tap again');
@@ -2660,7 +2660,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  await check('rail a press on the row of the page being read moves nothing and keeps the keys on the row, wearing their ring: ↑ and ↓ go on from it and → into the messages; Return on it keeps the keys there; on a Conversation its own row the same', async () => {
+  await check('rail a press on the row of the page being read moves nothing and keeps the keys on the row, without a ring: ↑ and ↓ go on from it and → into the messages; Return on it keeps the keys there; on a Conversation its own row the same', async () => {
     const p = await open('rail-stayed', '/?topic=t1');
     await settled(p, 'the topic is up');
     const start = await placeOf(p);
@@ -2691,7 +2691,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(c.errors, []); await c.close();
   });
 
-  await check('rail a press on a row whose move the page refuses keeps the keys on the row pressed, wearing their ring: the page says why it stayed and moves nothing, ↑ and ↓ go on from the row and → into the messages', async () => {
+  await check('rail a press on a row whose move the page refuses keeps the keys on the row pressed, without a ring: the page says why it stayed and moves nothing, ↑ and ↓ go on from the row and → into the messages', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-refused-a', title: 'Refusing topic A' }, { id: 'rail-refused-b', title: 'Refusing topic B' }] });
     const asked = await control({ method: 'agent_message', operation_id: 'rail-refused-ask', topic_id: 'rail-refused-a', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page is offline.' });
     const words = `#messages .message-card[data-id="${asked.result.message_id}"] > .message-preview`, row = '#outline a[data-topic-id="rail-refused-b"]';
@@ -2782,13 +2782,19 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         if (size === 'phone') assert.equal((await drawer(p)).open, true);
       }
       await pressedRow(p,'name:'+oid,size+': the current outcome name');
+      if (size === 'laptop') {
+        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(waiting)}) === null`), true,
+          'the separate question control is phone-only');
+        assert.deepEqual(p.errors, []); await p.close();
+        continue;
+      }
       await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(waiting)})?.getClientRects().length)`),'waiting control is visible even with topics folded');
       await press(waiting);
       await until(()=>p.evaluate('document.querySelector("#reader").open'),'the exact question opens in the Reader');
       assert.match(await p.evaluate('document.querySelector("#reader").textContent'),/Which notebook should the agent use/,'not a recent unrelated message');
       await shot(p,'waiting-question-'+size);
       // On the question's own topic, a press on Waiting on you opens it in the Reader over the page, the keys
-      // on the row pressed as Return on it leaves them: closing the Reader gives them back to that row, ringed.
+      // on the row pressed as Return on it leaves them: closing the Reader gives them back to that row without a ring.
       await p.key('Escape');
       await until(async()=>!await readerOpen(p),size+': Escape closes the Reader');
       await showRail();
@@ -2796,12 +2802,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const waitingRow=await p.evaluate(`'outline:'+document.querySelector(${JSON.stringify(waiting)}).textContent.trim()`);
       await press(waiting);
       await until(()=>p.evaluate('document.querySelector("#reader").open'),size+': the question opens in the Reader again');
-      // Closed as each size closes it: Escape on a laptop, its close button tapped on a phone, the drawer still open under it.
-      if(size==='phone')await tap(p,'#reader-close');else await p.key('Escape');
+      // Tap the phone's close button with the drawer still open underneath.
+      await tap(p, '#reader-close');
       await until(async()=>!await readerOpen(p),size+': the Reader closes again');
       await pressedRow(p,waitingRow,size+': Waiting on you');
       await stepsFrom(p,waitingRow,size+': Waiting on you');
-      if(size==='laptop'){await p.key('ArrowRight');assert.match(await keyedAt(p),/^message:/,'→ from Waiting on you goes into the messages');}
+      await p.key('Enter');
+      await until(() => readerOpen(p), 'the keyboard reopens the waiting question');
+      await tap(p, '#reader-close');
+      await until(async () => !await readerOpen(p), 'the Reader closes after a keyboard opening');
+      assert.equal(await keyedAt(p), waitingRow);
+      assert.equal((await pressRing(p)).ring, 'solid', 'the button gets its keyboard ring back');
       assert.deepEqual(p.errors,[]);await p.close();
     }
   });

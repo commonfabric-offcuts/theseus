@@ -2181,7 +2181,7 @@
   },
   {
    "item": 462,
-   "act": "A press on the row of the page being read keeps the keys on the row, wearing their ring",
+   "act": "A press on the row of the page being read keeps the keys on the row without a ring",
    "break": [
     [
      "web/in-place-navigation.mjs",
@@ -2196,7 +2196,7 @@
   },
   {
    "item": 462,
-   "act": "A press on an outline row whose move the page refuses keeps the keys on the row pressed, wearing their ring",
+   "act": "A press on an outline row whose move the page refuses keeps the keys on the row pressed without a ring",
    "break": [
     [
      "web/in-place-navigation.mjs",
@@ -11662,7 +11662,7 @@
   },
   {
    "item": 462,
-   "act": "A click or a tap on an outline row selects it as the keys would: its place opens and the keys stay on the row, wearing their ring",
+   "act": "A click or a tap on an outline row selects it as the keys would: its place opens and the keys stay on the row without a ring",
    "break": [
     [
      "web/key-tree.mjs",
@@ -11672,22 +11672,22 @@
    ],
    "check": {
     "native": "rail",
-    "case": "rail a press on an outline row opens its place in place with the keys kept on the row"
+    "case": "rail on desktop a press opens its place in place with the keys kept on the row"
    }
   },
   {
    "item": 462,
-   "act": "The row a press selects wears the keys' ring",
+   "act": "A pointer press selects the row without drawing a keyboard ring",
    "break": [
     [
      "web/key-tree.mjs",
-     "    el.focus({ preventScroll: true, focusVisible: true });",
-     "    el.focus({ preventScroll: true });"
+     "    if (row) this.focusRow(row.el, false);",
+     "    if (row) this.focusRow(row.el, true);"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail a press on an outline row opens its place in place with the keys kept on the row"
+    "case": "rail on desktop a press opens its place in place with the keys kept on the row"
    }
   },
   {
@@ -11702,7 +11702,7 @@
    ],
    "check": {
     "native": "rail",
-    "case": "rail a press on an outline row opens its place in place with the keys kept on the row"
+    "case": "rail on desktop a press opens its place in place with the keys kept on the row"
    }
   },
   {
@@ -11722,7 +11722,7 @@
   },
   {
    "item": 462,
-   "act": "At 390 the outline's drawer opens again on the row tapped, ringed",
+   "act": "At 390 the outline's drawer opens again on the row tapped without a ring",
    "break": [
     [
      "web/rails.mjs",
@@ -11737,7 +11737,7 @@
   },
   {
    "item": 462,
-   "act": "Waiting on you pressed opens the question in the Reader, and closing it gives the keys back to the row pressed, ringed",
+   "act": "Waiting on you pressed opens the question in the Reader, and closing it gives the keys back to the row pressed without a ring",
    "break": [
     [
      "web/key-tree.mjs",
@@ -11787,12 +11787,12 @@
   },
   {
    "item": 462,
-   "act": "However the Reader closes, what opened it gets the focus back wearing the ring it wore: Waiting on you tapped on a phone is ringed again when its question is closed",
+   "act": "However the Reader closes, what opened it gets the focus back wearing the ring it wore: tapping Waiting on you and closing its question leaves no ring",
    "break": [
     [
      "web/reader.mjs",
-     "      back.focus({ preventScroll: true, focusVisible: true });",
-     "      back.focus({ preventScroll: true });"
+     "    if (back === this.opener && this.openerRinged) {",
+     "    if (back === this.opener) {"
     ]
    ],
    "check": {
@@ -11806,7 +11806,7 @@
    "break": [
     [
      "web/key-tree.mjs",
-     "      try { place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true }); } finally { this.placing = false; }",
+     "        place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true });",
      "      try { place.el.focus({ preventScroll: true, focusVisible: true }); } finally { this.placing = false; }"
     ]
    ],
@@ -11832,17 +11832,17 @@
   },
   {
    "item": 462,
-   "act": "The outline's row a press selected keeps the keys' ring when the page reached draws it again",
+   "act": "The outline keeps pointer focus without a ring when the page reached draws the row again",
    "break": [
     [
      "web/key-tree.mjs",
-     "      try { place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true }); } finally { this.placing = false; }",
-     "      try { place.el.focus({ preventScroll: true }); } finally { this.placing = false; }"
+     "        place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true });",
+     "        place.el.focus({ preventScroll: true, focusVisible: true });"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail a press on an outline row opens its place in place with the keys kept on the row"
+    "case": "rail on desktop a press opens its place in place with the keys kept on the row"
    }
   },
   {
@@ -11877,7 +11877,7 @@
   },
   {
    "item": 462,
-   "act": "A tap on a row in the drawer is the person's choice again after a move begun elsewhere: the drawer opens on it, ringed",
+   "act": "A tap on a row in the drawer is the person's choice again after a move begun elsewhere: the drawer opens on it without a ring",
    "break": [
     [
      "web/key-tree.mjs",

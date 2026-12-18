@@ -36,8 +36,7 @@ import { displayRead } from './read-notices.mjs';
 // it, and the next goes on into the messages. ↑ from the first outcome lands
 // on the Outcomes heading's pencil. ⌘Return starts a new message in the
 // row's topic, or in the outcome's Conversation. A click or a tap on a row
-// selects it as the keys do (item 462): the keys stay on it, ringed, as its
-// place opens.
+// keeps the keys on it without drawing a keyboard ring as its place opens.
 //
 // Which outcome is being read, which topic is open and whose list sits under
 // it come from the run of the page that is up, and from nothing before it.
@@ -1058,7 +1057,7 @@ export class OutlineRail {
       waiting.onclick = () => this.openPhoneQuestion(outcome);
       outcome.row.append(waiting); outcome.waiting = waiting; outcome.said = null;
     } else if (!this.phone && outcome.waiting) {
-      if (this.doc.activeElement === outcome.waiting) outcome.name.focus({ preventScroll: true });
+      if (this.doc.activeElement === outcome.waiting) outcome.name.focus({ preventScroll: true, focusVisible: false });
       outcome.name.append(outcome.standing);
       outcome.waiting.remove(); outcome.waiting = null; outcome.said = null;
     }
@@ -1581,9 +1580,9 @@ export class OutlineRail {
     }
     return this.tree.focus(reading ? row => row.el.getAttribute('aria-current') === 'page' : null, { ring: reading });
   }
-  // The phone's drawer opens (rail-drawer.mjs): on the outline's own place, ringed while the person's choice stands.
+  // The drawer restores the outline's place, keeping taps free of keyboard rings.
   drawerOpened(pointer) {
-    if (!this.tree.show()) return false;
+    if (!this.tree.show(pointer)) return false;
     const row = this.doc.activeElement;
     if (row?.matches('.ol-footer-control')) row.toggleAttribute('data-pointer-focus', pointer === true);
     return true;
