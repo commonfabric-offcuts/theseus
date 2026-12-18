@@ -1,4 +1,5 @@
 import { nameForId } from './actor-names.mjs';
+import { displayRead } from './read-notices.mjs';
 // The right rail of a topic or an outcome's Conversation (docs/rails.md).
 // The Dock comes above Notebook on ordinary topic pages. Pull requests, Files,
 // Waiting for…, Previews and
@@ -1002,7 +1003,7 @@ export class ThingsRail {
     // Give the visible rail a foreground turn, one read at a time per page.
     // Keep room for the feed and other clients, and skip reads overtaken by a move.
     let tail = Promise.resolve();
-    const view = (name, args) => {
+    const view = (name, args) => displayRead(handles.api, name, args, () => {
       const next = tail.then(() => {
         if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
         const readClass = this.readingVisible() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
@@ -1010,7 +1011,7 @@ export class ThingsRail {
       });
       tail = next.catch(() => {});
       return next;
-    };
+    }, { whileBusy: current });
     this.stale = false;
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;

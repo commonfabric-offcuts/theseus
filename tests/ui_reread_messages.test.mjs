@@ -33,6 +33,7 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
   // Item 738 explicitly adds a cover rewrite act. No module-wide exemption:
   // every permitted instruction, import, selector and storage identifier is exact.
   assert.deepEqual(said.filter(words => !coverHelp.includes(words) && !healthReport.includes(words)), [
+    "api.mjs: Couldn’t refresh ", // Item 1351 names the surface followed by a Try again button.
     "app.mjs: ./cover-refresh.mjs",
     "cover-refresh.mjs: aim-next-cover-refresh:${JSON.stringify([binding.instance_id, binding.actor, root])}",
     "cover-refresh.mjs: The saved refresh request could not be read safely.",

@@ -172,9 +172,26 @@ export function unconfirmed(error) {
 }
 // The wire explanation is for clients. Keep the code for recovery, but
 // give both error.message and callers that copy details.error safe words.
-function publicAnswer(body) {
+// Only describe the visible resource. Never print a path, arguments or an
+// operation id, including when an inline reader copies the error itself.
+const readSubjects = {
+  topic: 'this topic', topic_opening: 'this topic', topic_messages: 'the feed', topic_dossiers: 'the feed',
+  topic_unread: 'the feed', message_acts: 'the feed', stack_positions: 'the feed', dossier_moves: 'the feed',
+  workspace_topics: 'the sidebar', workspaces: 'the sidebar', workspace_counts: 'the sidebar',
+  unfollowed_outcomes: 'the sidebar', outcome_light: 'the sidebar', workspace: 'this outcome',
+  topic_images: 'the images', topic_files: 'the files', topic_files_by_tag: 'the files', topic_links: 'the links',
+  topic_tools: 'the tools', memory_items: 'the Notebook', memory_current: 'this page', pipeline: 'the pipeline',
+  for_you: 'For you', attention: 'For you', workspace_team: 'the team', workspace_members: 'the team',
+  actors: 'the team', source: 'this item', changes: 'this page', stars: 'your stars',
+};
+export function readSubject(name) {
+  if (/^(outcome_)?knowledge(?:_|$)/.test(name)) return 'Knowledge';
+  return Object.hasOwn(readSubjects, name) ? readSubjects[name] : null;
+}
+export const readMessage = name => 'Couldn’t refresh ' + (readSubject(name) ?? 'this view') + '.';
+function publicAnswer(body, view) {
   if (body?.error?.code !== 'REQUEST_UNCONFIRMED') return body;
-  return { ...body, error: { ...body.error, message: 'Theseus couldn’t confirm the request.' } };
+  return { ...body, error: { ...body.error, message: view ? readMessage(view) : 'Theseus couldn’t confirm the request.' } };
 }
 // What became of a change Core did not commit, from its attempt's failure
 // (error) or Core's receipt, as every act on a card says it (stack-feed.mjs):
@@ -505,6 +522,7 @@ export class Api {
     return answer;
   }
   async attempt(path, data, { signal, readClass, timing, passiveSession } = {}) {
+    const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
     const receive = operation => {
@@ -540,7 +558,7 @@ export class Api {
         ...(signal ? { signal } : {}),
       }));
     } catch (error) {
-      throw interrupted('Connection interrupted. Confirmation is unknown; your writing is kept.', error);
+      throw interrupted(view ? readMessage(view) : 'Connection interrupted. Confirmation is unknown; your writing is kept.', error);
     }
     timingCall(timing, 'mark', 'response_headers', fields);
     try {
@@ -552,7 +570,7 @@ export class Api {
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
     try { body = await receive(() => response.json()); } catch (error) {
-      throw new AttemptError('Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+      throw new AttemptError(view ? readMessage(view) : 'Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
     try {
@@ -560,9 +578,12 @@ export class Api {
       if (exact?.length === 1 && exact[0].requestStart > 0 && exact[0].fetchStart > 0)
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
-    body = publicAnswer(body);
-    if (!response.ok || path === '/api/command' && body?.error?.code === 'REQUEST_UNCONFIRMED')
-      throw new AttemptError(body?.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
+    body = publicAnswer(body, view);
+    if (!response.ok || (path === '/api/command' || view) && body?.error?.code === 'REQUEST_UNCONFIRMED') {
+      const error = new AttemptError(body?.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
+      if (view) error.view = view;
+      throw error;
+    }
     return body;
   }
 

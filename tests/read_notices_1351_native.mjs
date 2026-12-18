@@ -1,0 +1,118 @@
+// A transient refusal or interrupted connection on a local live page. Hold
+// the response to a manual retry so we can inspect the exact read on the wire.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium', only] = process.argv.slice(2);
+const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+await mkdir(out, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [];
+let browser;
+try {
+  const { origin, agent } = await control({ method: 'ready' });
+  browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const [label, view, subject] of [
+    ['feed', 'topic_messages', 'the feed'], ['topic', 'topic', 'this topic'],
+    ['sidebar', 'workspace_topics', 'the sidebar'], ['knowledge', 'knowledge', 'Knowledge'],
+    ['for-you', 'for_you', 'For you'], ['opening', 'topic_opening', 'this topic'],
+  ]) for (const fault of ['refused', 'interrupted']) {
+    if (only && label !== only) continue;
+    const topic = 'read-' + label + '-' + fault;
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop', participants: [agent] }] });
+    const live = label === 'feed' || label === 'topic';
+    const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(7000);
+    const record = { label, fault, errors: [], attempts: [], writes: [], manual: [] };
+    results.push(record);
+    const gate = Promise.withResolvers();
+    let armed = label === 'opening' || label === 'sidebar' || label === 'for-you', clicking = false, done = false;
+    const capture = () => page.screenshot({ path: join(out, label + '-' + fault + '.png'), animations: 'disabled' });
+    page.on('pageerror', e => record.errors.push(e.message));
+    try {
+      await page.addInitScript(() => {
+        window.leaked = [];
+        document.addEventListener('click', event => {
+          if (event.target.closest('.read-notice button')?.textContent === 'Try again') window.retried = true;
+        }, true);
+        new MutationObserver(rows => {
+          for (const row of rows) for (const node of row.addedNodes)
+            if (node.nodeType !== 1 || node.matches('.notice,button'))
+              if (/REQUEST_UNCONFIRMED|reconcile its operation/i.test(node.textContent)) window.leaked.push(node.textContent);
+        }).observe(document, { childList: true, subtree: true });
+      });
+      await page.route('**/api/command*', route => {
+        if (clicking) record.writes.push(route.request().postDataJSON().kind);
+        return route.continue();
+      });
+      await page.route('**/api/view*', async route => {
+        const data = route.request().postDataJSON();
+        if (clicking && !done) record.manual.push(data.name);
+        if (!armed || done || data.name !== view || label === 'feed' && data.args.direction !== 'after')
+          return route.continue();
+        record.attempts.push(data);
+        if (!clicking || !await page.evaluate(() => window.retried)) return fault === 'interrupted' ? route.abort('failed') : route.fulfill({
+          status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED', message: 'The request could not be confirmed; reconcile its operation.' } },
+        });
+        record.retried = data;
+        await gate.promise;
+        done = true;
+        return route.continue().catch(() => {});
+      });
+      await page.goto(origin + '/?topic=' + topic);
+      if (live || label === 'knowledge') {
+        await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
+        await page.waitForLoadState('networkidle');
+        armed = true;
+      }
+      if (live) {
+        // Use a second window's own post so seeing another person's message
+        // does not independently send a normal read-through receipt.
+        const sent = await control({ method: 'agent_message', sender: 'person', topic_id: topic, whole_topic: true,
+          operation_id: topic + '-delivery', body: 'Fresh observations from the workshop.' });
+        assert.equal(sent.status, 'committed');
+      }
+      if (label === 'knowledge') await page.getByRole('tab', { name: /^Knowledge/ }).click();
+      const row = page.locator('.read-notice').filter({ hasText: 'Couldn’t refresh ' + subject + '.' }).first();
+      await row.waitFor();
+      record.words = await row.innerText();
+      assert.doesNotMatch(record.words, /sav|writ|confirm|operation|check again/i);
+      if (fault === 'refused') await capture();
+      const button = row.getByRole('button', { name: 'Try again', exact: true });
+      if (!live) await page.waitForLoadState('networkidle');
+      clicking = true;
+      await button.click();
+      await page.waitForFunction(() => window.retried);
+      for (let i = 0; i < 140 && !record.retried; ++i) await new Promise(resolve => setTimeout(resolve, 50));
+      assert.deepEqual(record.retried, record.attempts[0]);
+      const before = record.attempts.length;
+      assert.equal(await button.getAttribute('aria-disabled'), 'true');
+      gate.resolve();
+      await row.waitFor({ state: 'detached' });
+      if (live) await page.waitForFunction(() => document.querySelector('#messages').innerText.includes('Fresh observations from the workshop.'));
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(record.attempts.length, before);
+      assert.deepEqual(record.writes, []);
+      assert.deepEqual(record.errors, []);
+      assert.deepEqual(await page.evaluate(() => window.leaked), []);
+      console.log(label, fault, 'passed', record.manual);
+    } catch (error) {
+      record.failure = error.stack;
+      record.notices = await page.locator('#page-notices').textContent();
+      await capture();
+      console.error(label, fault, error.message.slice(0, 180));
+    } finally { gate.resolve(); await context.close(); }
+  }
+} finally {
+  const version = browser?.version();
+  await browser?.close();
+  fixture.stdin.end();
+  const ended = await exit;
+  await writeFile(join(out, 'report.json'), JSON.stringify({ engine, version, results, ended, stderr: errors() }, null, 2));
+}
+assert.ok(results.length && results.every(result => !result.failure), 'inspect report.json');

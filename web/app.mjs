@@ -33,6 +33,7 @@ import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-targe
 import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
+import { ReadNotices, displayRead, displayView } from './read-notices.mjs';
 import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
 import { fileDossierKey, readerDossierKey } from './pane-keys.mjs';
@@ -8919,9 +8920,12 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   const access = listAccessEpoch, windowReadStart = views.windowKnowledge, y = window.scrollY;
   const cursor = gap ? gap.cursor : paging.cursor;
   const args = { topic_id: paging.topicId, ...(cursor && { cursor }), ...(gap && { through: gap.through }) };
-  const frontier = registry.cleanup.foreground();
   const loaded = focus ? new Set(views.messages.keys()) : null;
-  paging.flight = frontier.read(options => api.view('topic_dossiers', args, options));
+  paging.flight = displayRead(api, 'topic_dossiers', args, async () => {
+    const frontier = registry.cleanup.foreground();
+    try { return await frontier.read(options => api.view('topic_dossiers', args, options)); }
+    finally { frontier.release(); }
+  }, { whileBusy: () => openDossierPage(paging, access) });
   paintWindowGaps(); paintDossierGaps();
   try {
     const page = checkedView(await paging.flight, bootstrap.instance_id);
@@ -8933,7 +8937,6 @@ async function loadEarlierDossiers(focus = false, gap = null) {
     }
   } finally {
     paging.flight = null;
-    frontier.release();
     if (openDossierPage(paging, access)) { paintWindowGaps(); paintDossierGaps(); }
   }
 }
@@ -10007,6 +10010,7 @@ function placeUpdateStatus(dialog) {
   const home = inReader ? $('reader-updates') : $('page-notices');
   if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
   api?.commandChecks?.place(home);
+  api?.readNotices?.place(home);
   repaintChoiceNotices(document);
   releaseToasts?.place();
 }
@@ -10018,7 +10022,7 @@ function paintUpdateNotice() {
   notice.toggleAttribute('data-lagging', lagging);
   notice.toggleAttribute('data-unreached', lagging);
   const words = lagging ? 'Still catching up. Updates will appear automatically.'
-    : state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
+    : state.kind === 'retry' ? 'Updates delayed. '
     : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
     : state.kind === 'forbidden' ? 'This topic is unavailable. Your private writing is kept. '
     : state.kind === 'reconnect' ? 'Reconnecting to Theseus. Your writing is kept. '
@@ -10554,6 +10558,7 @@ async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
+  api.readNotices?.dispose();
   closeOutsideInvite();
   imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
   if (reader?.pendingSource) reader.finishClose();
@@ -10675,6 +10680,8 @@ async function initialize() {
   api = new Api(token); api.refused = () => run(reconnect);
   const client = api;
   api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
+  api.readNotices = new ReadNotices($('page-notices'), () => !retired && api === client && !client.signedOut && !client.peopleChecking);
+  window.addEventListener('pagehide', event => { if (!event.persisted) client.readNotices.dispose(); });
   const openTiming = shell.openingTiming?.(thisRun);
   api.openingTiming = openTiming;
   openTiming?.modulesRan(openTiming.kind === 'cold' ?
@@ -10822,7 +10829,7 @@ async function initialize() {
   // Whether the page is connected now is its live feed's state (api.mjs contact).
   follow(live);
   if (!attention) {
-    attention = new Attention({ api: { view: (...args) => api.view(...args) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
+    attention = new Attention({ api: { view: (...args) => displayView(api, ...args) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
       doc: document, open: openSent, nameOf: displayActor, current: () => !retired && !shell.peopleFenced });
     const ask = $('notify'), offer = () => { ask.hidden = !attention.canAsk; };
     ask.onclick = () => run(async () => { await attention.ask(); offer(); });
@@ -11058,7 +11065,7 @@ async function initialize() {
     read: (name, args) => api.view(name, args, { readClass: 'background' }).then(answer => checkedView(answer, bootstrap.instance_id)),
     current: () => views === headViews && !registry?.disposed && !topicUnavailable && !authorityReviewPending(),
     changed: () => paintViews('messages') });
-  const result = opening?.header ?? validate(await api.view('topic', { topic_id: topicId })); topic = result.topic;
+  const result = opening?.header ?? validate(await displayView(api, 'topic', { topic_id: topicId })); topic = result.topic;
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   railTag = savedRailTag();
@@ -11194,10 +11201,10 @@ async function initialize() {
       messageAnswer = opening.feed;
       openTiming?.burstAnswered();
     } else [messageAnswer, memoryAnswer, , workspace, , outcomeMembers] = await Promise.all([
-      (dossierPaging ? api.view('topic_dossiers', { topic_id: topicId, ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }) :
-        api.view('topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
+      (dossierPaging ? displayView(api, 'topic_dossiers', { topic_id: topicId, ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }) :
+        displayView(api, 'topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
         .then(answer => checkedView(answer, bootstrap.instance_id)),
-      api.view('memory_items', { owner_scope: views.scope, limit: 20 }).then(answer => checkedView(answer, bootstrap.instance_id)),
+      displayView(api, 'memory_items', { owner_scope: views.scope, limit: 20 }).then(answer => checkedView(answer, bootstrap.instance_id)),
       colorsRead ?? colors.load('foreground').catch(() => {}),
       api.view('workspace', { workspace_id: topic.workspace_id }).then(answer => validate(answer).workspace).catch(() => null),
       wakeLights.load(),
@@ -12037,7 +12044,7 @@ async function initialize() {
     denied: error => readFailure(error).kind === 'forbidden',
     read: async (args, openingTrigger) => {
       if (authorityReviewPending()) throw Error('The runtime changed. Review saved writing before reloading.');
-      const answer = checkedView(await repeatBusyRead(() => registry.cleanup.list(options => readTopicList((name, query) => api.view(name, query, { ...options, openingTrigger }), args)), railReadCurrent), bootstrap.instance_id);
+      const answer = checkedView(await readTopicList((name, query) => railListView(name, query, openingTrigger), args), bootstrap.instance_id);
       if (registry.disposed || authorityReviewPending()) throw Error('The runtime changed. Reload after reviewing saved writing.');
       return answer;
     },
@@ -12487,6 +12494,12 @@ async function openWikiReadingMode(record, opener) {
     () => freshness?.request({ refresh: true }));
 }
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
+function railListView(name, args, openingTrigger) {
+  if (!registry) return displayView(api, name, args, { readClass: 'foreground', whileBusy: railReadCurrent });
+  const current = () => railReadCurrent() && !authorityReviewPending();
+  return displayRead(api, name, args, () => repeatBusyRead(() =>
+    registry.cleanup.list(options => api.view(name, args, { ...options, openingTrigger })), current), { whileBusy: current });
+}
 
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
@@ -13152,7 +13165,7 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
   const close=lineFromButton({button:$('new-outcome'),after:$('new-outcome').closest('.rail-heading'),line});
   const read=async args=>{
     if(registry&&authorityReviewPending())throw Error('The runtime changed. Review saved writing before reloading.');
-    const answer=checkedView(await (registry ? repeatBusyRead(() => registry.cleanup.list(options=>api.view('workspaces',args,options)), railReadCurrent) : api.view('workspaces',args,{readClass:'foreground',whileBusy:railReadCurrent})),bootstrap.instance_id);
+    const answer=checkedView(await railListView('workspaces', args),bootstrap.instance_id);
     if(registry&&(registry.disposed||authorityReviewPending()))throw Error('The runtime changed. Review saved writing before reloading.');
     return answer;
   };
@@ -13451,7 +13464,7 @@ async function initializePipelinePage(route) {
   enableNewTopic(route.id);
   topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayActor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
-    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
+    read:async args=>checkedView(await readTopicList(railListView,args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
   pagesInPlace(route.id,()=>{});
   here={workspaceId:route.id,title:route.id,view:null,conversation:false};
@@ -13808,6 +13821,8 @@ function closeTopicKnowledge(force = false) {
     topicTabScroll.outcomePages = topicKnowledge?.outcomeSections?.pagePosition();
   }
   topicKnowledgeHost = null;
+  for (const key of ['knowledge', 'knowledge_card', 'wiki_discussions', 'wiki_documents', 'wiki_photos'])
+    freshness?.forget(key);
   panes.things?.unmountKnowledgeResources();
   if (topicKnowledge) {
     if (topicKnowledge.invalidated) desktopTopicBar?.setKnowledgeCount(null);
@@ -13842,8 +13857,11 @@ function knowledgeControls(current) {
         if (topic?.id !== id && refreshesContent(event)) changed();
       }),
     },
-    read: async (name, args, signal, whileBusy, readClass = 'foreground', timing) => checkedView(
-      await api.view(name, args, { readClass, signal, whileBusy, timing }), bootstrap.instance_id),
+    read: async (name, args, signal, whileBusy, readClass = 'foreground', timing) => {
+      const options = { readClass, signal, whileBusy, timing };
+      const list = ['knowledge', 'knowledge_wikis', 'outcome_knowledge_facts', 'outcome_knowledge_wikis', 'outcome_knowledge_pages'].includes(name);
+      return checkedView(await (list ? displayView(api, name, args, options) : api.view(name, args, options)), bootstrap.instance_id);
+    },
     envelope: command => {
       const { authority_id, authority_epoch } = bootstrap.authority;
       return { v: 1, instance_id: bootstrap.instance_id, ...command,
@@ -15054,7 +15072,8 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
     dismissalChanged: item => {
       if (current() && item.topic_id === topic?.id) paintHeader(topic);
     },
-    read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
+    read: (args, signal, foreground, owns) => displayRead(api, 'for_you', args,
+      () => read('for_you', args, signal, foreground, owns), { signal, whileBusy: owns }),
     readSource: (id, signal, owns) => read('source', { source_ref: { kind: 'message', id } }, signal, false, owns),
     watchSourceChanges: (changed, filesChanged) => shell.follow({ messageEdited: changed, filesChanged }),
     paintAttachments: (strip, files, source, owns, line) => {
@@ -15315,7 +15334,7 @@ async function initializeMeasurementsPage(route) {
   enableNewTopic(route.id);
   topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayActor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
-    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
+    read:async args=>checkedView(await readTopicList(railListView,args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
   pagesInPlace(route.id,()=>{});
   outcomeScope=new OutcomeScope({workspaceId:route.id,kind:'measurements',rail:document.querySelector('.rail'),home:$('outcomes-home'),attention,open:openDestination,
@@ -15339,7 +15358,7 @@ async function initializeToolPage(route) {
     enableNewTopic(route.id);
     topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayActor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
       retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
-      read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
+      read:async args=>checkedView(await readTopicList(railListView,args),bootstrap.instance_id),
       open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
     pagesInPlace(route.id,()=>{});
     here={workspaceId:route.id,title:page.answer.tool.home.title,view:null,conversation:false};
@@ -15968,7 +15987,7 @@ async function initializeOpeningPage(route) {
   enableNewTopic(route.workspace);
   topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayActor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.workspace,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
-    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
+    read:async args=>checkedView(await readTopicList(railListView,args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
   pagesInPlace(route.workspace,()=>{});
   here={workspaceId:route.workspace,title:answer.workspace.title,view:null,conversation:false};
