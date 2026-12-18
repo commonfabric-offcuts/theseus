@@ -242,9 +242,9 @@ function topicListTitle(title, limit) {
 export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
   // which the right rail shows (item 297); a Build topic is in neither list here.
-  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit, folderId = null) {
+  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit, folderId = null, homeOf = null) {
     if (!Object.hasOwn(TOPIC_LISTS, list) && !(list === 'build' && apart)) throw Error('Unknown topic list.');
-    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit, folderId });
+    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit, folderId, homeOf });
     this.loaded = new Map(); this.next = null; this.started = false; this.groups = null;
   }
   // The open topic's row shows what the page knows of it, with the counts the
@@ -253,9 +253,12 @@ export class TopicPages {
   get items() {
     const current = this.current, here = current && listOf(current, this.apart) === this.list;
     const loadedCurrent = this.loaded.get(current?.id), scoped = this.folderId || this.outlineScope === 'root';
-    const visibleHere = here && (!scoped || loadedCurrent ||
-      this.folderId && current.home === this.folderId ||
-      !this.folderId && (hasPlacement(current) ? current.home === null : this.folders?.length === 0));
+    // The first root page can confirm an unfiled topic even beyond its
+    // cursor. A missing answer, unlike a confirmed null, proves no placement.
+    const inRootNow = here && (this.selectedHome?.topic_id === current.id ? this.selectedHome.home === null :
+      hasPlacement(current) ? current.home === null : this.folders?.length === 0);
+    const visibleHere = here && (!scoped || loadedCurrent || (this.folderId
+      ? (this.homeOf ? this.homeOf(current) : current.home) === this.folderId : inRootNow));
     const loaded = new Map(this.loaded);
     if (this.conversation && listOf(this.conversation, this.apart) === this.list) loaded.set(this.conversation.id, this.conversation);
     const inRoot = item => this.outlineScope !== 'root' || item === this.conversation || hasPlacement(item) && item.home === null;
@@ -296,6 +299,7 @@ export class TopicPages {
       this.conversation = item == null ? null : structuredClone(item);
       this.outlineScope = answer.outline_scope;
       this.folders = answer.folders;
+      this.selectedHome = answer.selected_home;
     }
     for (const item of answer.items) this.loaded.set(item.id, structuredClone(item));
     if (order) this.order = order;
@@ -303,7 +307,7 @@ export class TopicPages {
     if (groups !== undefined) this.groups = { done: groups.done, archived: groups.archived };
     return true;
   }
-  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit, this.folderId); }
+  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit, this.folderId, this.homeOf); }
   copy() { const fresh = this.empty(); takePages(fresh, this); fresh.loaded = new Map(this.loaded); return fresh; }
   last() { const item = [...this.loaded.values()].pop(); return item ? topicPosition(item) : null; }
   precedes(a, b) { return compare(position(a), position(b)) < 0; }
@@ -354,7 +358,7 @@ export async function readOutcomeUnread(read, instanceId, workspaceId, current) 
 function takePages(pages, fresh) {
   Object.assign(pages, { loaded: fresh.loaded, conversation: fresh.conversation, next: fresh.next,
     groups: fresh.groups ?? pages.groups, order: fresh.order ?? pages.order,
-    outlineScope: fresh.outlineScope, folders: fresh.folders, started: true });
+    outlineScope: fresh.outlineScope, folders: fresh.folders, selectedHome: fresh.selectedHome, started: true });
 }
 // The current topic is already drawn even beyond the loaded page. A cursor
 // whose only remaining row is that topic promises nothing new. Probe only

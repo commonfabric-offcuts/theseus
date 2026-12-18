@@ -4,6 +4,8 @@ import { arrange, hasPlacement, paintUnread } from './topic-navigation.mjs';
 
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const id = value => typeof value === 'string' && value.length > 0;
+export const canFileCurrent = topic => topic && !topic.archived && topic.state !== 'done' &&
+  !topic.build && topic.kind !== 'conversation';
 
 // A root read confirms the tree before any of its placements can be drawn.
 export function validFolderTree(folders) {
@@ -112,6 +114,41 @@ export class OutlineFolders {
     return true;
   }
   atLevel(parentId) { return this.levels.get(parentId) ?? []; }
+  selectTopicHome(topic, placement) {
+    // A route can change before the next root read. Use a known placement
+    // for this topic only, never the previous route's folder or an alias.
+    let selected = null;
+    if (canFileCurrent(topic)) {
+      if (placement?.topic_id === topic.id) selected = placement;
+      else if (hasPlacement(topic)) selected = topic;
+      else for (const row of this.rows.values()) {
+        const item = row.rail?.pages.loaded.get(topic.id);
+        if (hasPlacement(item)) { selected = item; break; }
+      }
+    }
+    const before = this.selectedHome;
+    this.selectedHome = selected ? { id: topic.id, home: selected.home } : null;
+    this.paintCurrent();
+    // The tree can stay the same while a different page or home is
+    // confirmed. Refresh only the mounted lists that can gain or lose it.
+    if (before?.id !== this.selectedHome?.id || before?.home !== this.selectedHome?.home) {
+      for (const home of new Set([before?.home, this.selectedHome?.home]))
+        this.rows.get(home)?.rail?.paint();
+    }
+  }
+  homeOf(topic) {
+    return this.selectedHome?.id === topic.id ? this.selectedHome.home : topic.home;
+  }
+  paintCurrent() {
+    let current = null;
+    for (let row = this.rows.get(this.selectedHome?.home); row; row = this.rows.get(row.folder.parent_id)) {
+      if (row.body.hidden) current = row.button;
+    }
+    if (current === this.currentButton) return;
+    this.currentButton?.removeAttribute('data-current-topic');
+    current?.setAttribute('data-current-topic', '');
+    this.currentButton = current;
+  }
   paint() {
     let needsRead = false;
     for (const row of this.rows.values()) {
@@ -131,13 +168,16 @@ export class OutlineFolders {
       row.marks.replaceChildren();
       if (waiting) {
         const badge = this.host.ownerDocument.createElement('span');
-        badge.className = 'topic-state mine'; badge.textContent = `?${waiting}`;
+        const question = this.host.ownerDocument.createElement('span');
+        question.textContent = '?';
+        badge.className = 'topic-state mine'; badge.append(question, String(waiting));
         badge.setAttribute('aria-label', waitWords(facts.wait_counts));
         row.marks.append(badge);
       }
       if (facts) paintUnread(row.marks, facts);
       row.actionMarks?.replaceChildren(...Array.from(row.marks.children, mark => mark.cloneNode(true)));
     }
+    this.paintCurrent();
     return needsRead;
   }
   setOpen(row, open) {
