@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', only] = process.argv.slice(2);
@@ -30,7 +31,7 @@ try {
     page.setDefaultTimeout(7000);
     const record = { label, fault, errors: [], attempts: [], writes: [], manual: [] };
     results.push(record);
-    const gate = Promise.withResolvers();
+    const gate = Promise.withResolvers(), retried = Promise.withResolvers();
     let armed = label === 'opening' || label === 'sidebar' || label === 'for-you', clicking = false, done = false;
     const capture = () => page.screenshot({ path: join(out, label + '-' + fault + '.png'), animations: 'disabled' });
     page.on('pageerror', e => record.errors.push(e.message));
@@ -59,7 +60,8 @@ try {
         if (!clicking || !await page.evaluate(() => window.retried)) return fault === 'interrupted' ? route.abort('failed') : route.fulfill({
           status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED', message: 'The request could not be confirmed; reconcile its operation.' } },
         });
-        record.retried = data;
+        record.retryCount = (record.retryCount ?? 0) + 1;
+        retried.resolve(data);
         await gate.promise;
         done = true;
         return route.continue().catch(() => {});
@@ -84,19 +86,19 @@ try {
       assert.doesNotMatch(record.words, /sav|writ|confirm|operation|check again/i);
       if (fault === 'refused') await capture();
       const button = row.getByRole('button', { name: 'Try again', exact: true });
+      assert.ok(await button.evaluate(node => getComputedStyle(node).color === getComputedStyle(node.parentElement).color &&
+        getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)'), 'retry uses the notice ink and paper');
       if (!live) await page.waitForLoadState('networkidle');
       clicking = true;
       await button.click();
       await page.waitForFunction(() => window.retried);
-      for (let i = 0; i < 140 && !record.retried; ++i) await new Promise(resolve => setTimeout(resolve, 50));
-      assert.deepEqual(record.retried, record.attempts[0]);
-      const before = record.attempts.length;
+      assert.deepEqual(await Promise.race([retried.promise, delay(7000, undefined, { ref: false })]), record.attempts[0]);
       assert.equal(await button.getAttribute('aria-disabled'), 'true');
       gate.resolve();
       await row.waitFor({ state: 'detached' });
       if (live) await page.waitForFunction(() => document.querySelector('#messages').innerText.includes('Fresh observations from the workshop.'));
       await page.locator('body[data-ready=true]').waitFor();
-      assert.equal(record.attempts.length, before);
+      assert.equal(record.retryCount, 1);
       assert.deepEqual(record.writes, []);
       assert.deepEqual(record.errors, []);
       assert.deepEqual(await page.evaluate(() => window.leaked), []);

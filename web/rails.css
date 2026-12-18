@@ -646,6 +646,9 @@ html body .message-menu-list.dock-join-menu{z-index:96}
 :root{--rail-notice-size:.85rem}
 :is(#page-notices,#reader-updates)>.notice{position:relative;min-height:3.15rem;font-size:var(--rail-notice-size,.88rem);line-height:1.45;padding:.55rem 3.3rem .55rem .65rem}
 :is(#page-notices,#reader-updates)>.notice button{font-size:inherit;line-height:1.35;max-width:100%;white-space:normal}
+/* Keep the notice's ink and paper together even on a dark rail. */
+.read-notice>button:not(.page-notice-close){background:transparent;border-color:currentColor}
+.read-notice>button:not(.page-notice-close):hover{text-decoration:underline}
 :is(#page-notices,#reader-updates)>.notice>button.page-notice-close{position:absolute;top:.2rem;right:.2rem;display:grid;place-items:center;width:2.75rem;height:2.75rem;min-height:2.75rem;margin:0;padding:0;border:0;border-radius:.25rem;background:transparent;color:inherit;font-size:1rem;line-height:1}
 :is(#page-notices,#reader-updates)>.notice>button.page-notice-close::before{content:'';position:absolute;inset:.6rem;border:1px solid currentColor;border-radius:.15rem;pointer-events:none}
 @media(pointer:fine) and (min-width:761px){
