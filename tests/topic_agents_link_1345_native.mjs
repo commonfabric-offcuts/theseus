@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { observeTopicAgentErrors } from './topic_agents_page_errors.mjs';
 
 const [output, engine] = process.argv.slice(2);
 const tool = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
@@ -30,7 +31,7 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone,
       colorScheme: phone ? 'dark' : 'light', reducedMotion: 'reduce' });
     context.setDefaultTimeout(12000);
-    context.on('page', p => p.on('pageerror', error => report.errors.push({ url: p.url(), message: error.message, stack: error.stack })));
+    await observeTopicAgentErrors(context, origin, report);
     const page = await context.newPage();
     const link = tab(page), feedTab = page.getByRole('tab', { name: 'Feed', exact: true });
     const wiki = page.getByRole('tab', { name: /^Knowledge/ });
@@ -100,18 +101,25 @@ try {
               node.addEventListener(type, event => window.recordPress({ type, meta: event.metaKey, ctrl: event.ctrlKey,
                 button: event.button, prevented: event.defaultPrevented }));
           });
-          const nativeTab = engine === 'chromium' && (gesture === 'middle' || gesture === (process.platform === 'darwin' ? 'Meta' : 'Control'));
+          const requireTab = process.platform === 'darwin' && gesture === 'Meta' ||
+            engine === 'chromium' && (gesture === 'middle' || process.platform !== 'darwin' && gesture === 'Control');
           await probe.waitForLoadState('networkidle');
-          const opened = nativeTab ? context.waitForEvent('page') : null;
-          await anchor.click(gesture === 'middle' || gesture === 'right' ? { button: gesture } : { modifiers: [gesture] });
-          const destination = opened ? await opened : await context.newPage();
-          if (opened) assert.equal(probe.url(), feed);
-          else await destination.goto(href);
+          const [opened] = await Promise.all([
+            context.waitForEvent('page', { timeout: requireTab ? 12000 : 800 }).catch(error => {
+              if (requireTab || error.name !== 'TimeoutError') throw error;
+              return null;
+            }),
+            anchor.click(gesture === 'middle' || gesture === 'right' ? { button: gesture } : { modifiers: [gesture] }),
+          ]);
+          const destination = opened ?? await context.newPage();
+          if (opened || gesture === 'Meta' || gesture === 'right') assert.equal(probe.url(), feed);
+          if (!opened) await destination.goto(href);
           await loaded(destination);
           if (probe.url() === agents) await loaded(probe);
-          assert.ok(events.some(e => gesture === 'Meta' ? e.meta : gesture === 'Control' ? e.ctrl : e.button === (gesture === 'middle' ? 1 : 2)));
-          assert.deepEqual(events.filter(e => ['click', 'auxclick', 'contextmenu'].includes(e.type) && e.prevented), []);
-          report.gestures.push({ gesture, nativeTab, events, source: probe.url(), destination: destination.url() });
+          const actions = events.filter(e => ['click', 'auxclick', 'contextmenu'].includes(e.type));
+          assert.ok(actions.some(e => gesture === 'Meta' ? e.meta : gesture === 'Control' ? e.ctrl : e.button === (gesture === 'middle' ? 1 : 2)));
+          assert.deepEqual(actions.filter(e => e.prevented), []);
+          report.gestures.push({ gesture, nativeTab: Boolean(opened), events, source: probe.url(), destination: destination.url() });
           await Promise.all([destination, probe].map(p => p.waitForLoadState('networkidle')));
           await destination.close();
           await probe.close();

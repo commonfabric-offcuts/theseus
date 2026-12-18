@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { observeTopicAgentErrors } from './topic_agents_page_errors.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const [output, selected = '.', mode] = process.argv.slice(2);
@@ -23,14 +24,14 @@ try {
       for (const colorScheme of themes) {
         const context = await browser.newContext({ viewport: { width, height: 930 }, colorScheme,
           isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
-        const page = await context.newPage();
-        page.setDefaultTimeout(9000);
         const name = width + '-' + colorScheme;
         const errors = [], commands = [], committed = [], replies = [], restrictedReads = [];
         const report = { width, colorScheme, errors, commands, committed, restrictedReads };
         reports.push(report);
+        await observeTopicAgentErrors(context, origin, report);
+        const page = await context.newPage();
+        page.setDefaultTimeout(9000);
         try {
-          page.on('pageerror', error => errors.push(error.message));
           page.on('request', request => {
             if (request.method() !== 'POST') return;
             const path = new URL(request.url()).pathname;
@@ -98,12 +99,13 @@ try {
             const author = message.locator('.author-name');
             await author.waitFor();
             await press(author);
+            await press(page.locator('.window-agent-card').getByRole('button', { name: 'Agent view ›', exact: true }));
             const day = page.locator('[data-agent-view=agent-a]');
             await day.waitFor();
             assert.equal(await day.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
             await toggle.and(page.locator(':focus')).waitFor();
             await press(feed);
-            await message.and(page.locator(':focus')).waitFor();
+            await author.and(page.locator(':focus')).waitFor();
 
             await page.waitForLoadState('networkidle');
             await page.goto(origin + '/?conversation=w1&member=agent-a');
@@ -243,7 +245,6 @@ try {
 
           const outcome = await context.newPage();
           outcome.setDefaultTimeout(9000);
-          outcome.on('pageerror', error => errors.push(error.message));
           await outcome.goto(origin + '/?team=w1');
           const scope = outcome.getByRole('radiogroup', { name: 'Agents shown' });
           await scope.waitFor();
