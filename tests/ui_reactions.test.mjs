@@ -12,10 +12,14 @@ import { MessageMenu } from '../web/message-menu.mjs';
 import { adoptWordsRevision } from '../web/message-format.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { AttemptError } from '../web/api.mjs';
-import { emojiMatches } from '../web/emoji-picker.mjs';
+import { emojiMatches, refreshEmojiPicker } from '../web/emoji-picker.mjs';
 import { categories } from '../web/emoji-picker-data.mjs';
 
 const reactions = more => ({ version: 3, thumbs: [], answers: [], thumb_revision: 1, answer_revision: 0, ...more });
+
+test('reaction repaint needs no picker on the reader’s own message', () => {
+  assert.doesNotThrow(() => refreshEmojiPicker());
+});
 
 test('emoji search uses name and CLDR word prefixes across the nine categories', () => {
   const catalog = categories.flatMap(([, emoji]) => emoji);

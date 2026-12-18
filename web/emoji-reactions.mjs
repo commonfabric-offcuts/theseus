@@ -27,7 +27,11 @@ export function emojiGroups(item, viewer, nameOf, pending = []) {
   for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
     if (id !== viewer || !newer.has(emojiKey(emoji))) add(emoji, id, name);
   }
-  for (const { emoji, reacted } of pending) if (reacted) add(emoji, viewer);
+  for (const { emoji, reacted } of pending) {
+    if (!reacted) continue;
+    const shown = [...groups.keys()].find(value => emojiKey(value) === emojiKey(emoji));
+    add(shown ?? emoji, viewer);
+  }
   return groups;
 }
 
@@ -43,6 +47,7 @@ function installHolds(doc) {
 export function paintEmojiChips(line, item, viewer, { current, nameOf, react, suggest, notice, feedback }) {
   const doc = line.ownerDocument;
   const pending = item && feedback ? feedback(item) : [];
+  const pendingByEmoji = new Map(pending.map(change => [emojiKey(change.emoji), change]));
   const groups = emojiGroups(item, viewer, nameOf, pending), allowed = mayReact(item, viewer);
   const focus = line.contains(doc.activeElement) ? doc.activeElement : null;
   const prior = line.dataset.messageId === item?.id ? new Map([...line.children].map(chip => [chip.dataset.emoji, chip])) : new Map();
@@ -74,7 +79,7 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     const description = `${emoji} ${names.join(', ')}`;
     chip.dataset.emojiNames = description;
     chip.setAttribute('aria-label', description);
-    const changing = pending.find(change => change.emoji === emoji);
+    const changing = pendingByEmoji.get(emojiKey(emoji));
     chip.toggleAttribute('data-emoji-pending', changing?.slow === true);
     if (allowed) {
       chip.setAttribute('aria-pressed', String(mine));
@@ -93,7 +98,8 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     add.dataset.emoji = '';
     add.setAttribute('aria-label', 'Add emoji reaction');
     add.setAttribute('aria-haspopup', 'dialog');
-    add.toggleAttribute('data-emoji-pending', pending.some(change => change.slow && !groups.has(change.emoji)));
+    const visible = new Set([...groups.keys()].map(emojiKey));
+    add.toggleAttribute('data-emoji-pending', pending.some(change => change.slow && !visible.has(emojiKey(change.emoji))));
     const mine = () => {
       const source = current(item.id);
       const groups = emojiGroups(source, viewer, nameOf, source && feedback ? feedback(source) : []);

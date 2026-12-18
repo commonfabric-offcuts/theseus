@@ -72,7 +72,7 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
   const scrolled = event => {
     if (root.contains(event.target)) return;
     const box = anchor.getBoundingClientRect();
-    if (!anchor.isConnected || Math.abs(openingBox.top - box.top) > 1 || Math.abs(openingBox.left - box.left) > 1) {
+    if (!anchor.isConnected || !sheet && (Math.abs(openingBox.top - box.top) > 1 || Math.abs(openingBox.left - box.left) > 1)) {
       picker.close(root.contains(doc.activeElement));
     }
   };
@@ -149,9 +149,12 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
   toolbar.append(...tabs, searchButton);
 
   function paintResults() {
-    const matches = emojiMatches(catalog ?? [], search.value);
+    const querying = Boolean(search.value.trim());
+    browse.hidden = querying;
+    results.hidden = !querying;
+    const matches = querying ? emojiMatches(catalog ?? [], search.value) : [];
     results.replaceChildren(...matches.map(choice));
-    empty.hidden = !search.value.trim() || matches.length > 0;
+    empty.hidden = !querying || matches.length > 0;
     empty.textContent = loadFailed ? 'Could not load emoji. Close the picker and try again.'
       : !catalog ? 'Loading emoji…' : 'No matching emoji';
     if (results.firstElementChild) results.firstElementChild.tabIndex = 0;
@@ -164,8 +167,7 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     if (search.hidden) {
       priorFocus = focused;
       priorScroll = scroll.scrollTop;
-      search.hidden = results.hidden = false;
-      browse.hidden = true;
+      search.hidden = false;
       searchButton.setAttribute('aria-expanded', 'true');
       search.value = seed;
     } else {
@@ -204,7 +206,7 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
       if (event.key === 'ArrowDown' || event.key === 'Enter') {
         event.preventDefault();
         if (event.key === 'Enter') results.firstElementChild?.click();
-        else setFocus(results.firstElementChild);
+        else setFocus((browse.hidden ? results : frequent.grid).firstElementChild);
       }
       return;
     }
@@ -216,7 +218,7 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     if (!labels.has(at)) return;
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key];
     if (step === undefined) return;
-    const visible = [...(search.hidden ? browse : results).querySelectorAll('.emoji-choice')];
+    const visible = [...(browse.hidden ? results : browse).querySelectorAll('.emoji-choice')];
     event.preventDefault();
     setFocus(visible[Math.max(0, Math.min(visible.length - 1, visible.indexOf(at) + step))]);
   };
@@ -289,5 +291,5 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
 
 export function refreshEmojiPicker(anchor) {
   const picker = anchor && openPickers.get(anchor.ownerDocument);
-  if (picker?.anchor === anchor) picker.refresh();
+  if (picker && picker.anchor === anchor) picker.refresh();
 }

@@ -106,8 +106,23 @@ try {
         assert.equal(await frequent.nth(1).evaluate(node => node === document.activeElement), true);
       }
       await picker.screenshot({ path: join(output, label + '-picker.png') });
-      if (phone) await press(search);
-      else {
+      if (phone) {
+        await press(search);
+        await add.evaluate(node => {
+          // Model the background scroll and changed anchor rectangle that
+          // opening a physical phone keyboard can cause.
+          node.style.translate = '0 -24px';
+          document.dispatchEvent(new Event('scroll'));
+          node.style.removeProperty('translate');
+        });
+        assert.equal(await picker.isVisible(), true, 'a sheet stays open when its anchor moves');
+        assert.equal(await frequent.first().isVisible(), true, 'blank search keeps the browse grid');
+      } else {
+        await press(search);
+        assert.equal(await frequent.first().isVisible(), true, 'blank search keeps the browse grid');
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await frequent.first().evaluate(node => node === document.activeElement), true);
+        await page.keyboard.press('Escape');
         await page.keyboard.press('t');
         assert.equal(await input.inputValue(), 't');
       }
@@ -184,6 +199,8 @@ try {
       await input.waitFor();
       await input.fill('no matching emoji words');
       await picker.getByText('No matching emoji', { exact: true }).waitFor();
+      await input.fill('');
+      assert.equal(await frequent.first().isVisible(), true, 'erasing the query restores browsing');
       await page.keyboard.press('Escape');
       assert.equal(await input.isVisible(), false);
       assert.equal(await picker.isVisible(), true);
