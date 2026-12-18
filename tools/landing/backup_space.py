@@ -20,6 +20,7 @@ from tools.landing import config
 TARGET = 50_000_000_000
 WARNING = 47_000_000_000
 MINIMUM = 40_000_000_000
+SEAT_WARNING = 1_000_000_000
 
 
 class InsufficientSpace(ValueError):
@@ -99,8 +100,39 @@ def same_volume(first, second):
     return first.stat().st_dev == second.stat().st_dev
 
 
+def seat_work_report(areas):
+    """Measure internal work only. One bounded du, without following SSD links."""
+    internal = []
+    for work in areas:
+        try:
+            if work == work.resolve(strict=True) and same_volume(work, host_work.TEST_TEMP.parent):
+                internal.append(str(work))
+        except OSError:
+            continue
+    sizes = {}
+    if internal:
+        try:
+            output = subprocess.run(['/usr/bin/du', '-skx', *internal], capture_output=True,
+                                    text=True, timeout=15).stdout
+            for line in output.splitlines():
+                size, path = line.split(None, 1)
+                if path in internal:
+                    sizes[path] = int(size) * 1024
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    ordered = sorted(sizes.items(), key=lambda row: row[1], reverse=True)
+    return {'largest_seat_work_bytes': dict(ordered[:10]),
+            'seat_work_warnings': [
+                {'seat': Path(path).parent.name, 'path': path, 'bytes': size, 'limit_bytes': SEAT_WARNING,
+                 'warning': 'Internal seat work exceeds 1 GB. Move large work copies to the SSD.'}
+                for path, size in ordered if size > SEAT_WARNING],
+            'unmeasured_seat_work': sorted(set(internal) - sizes.keys())}
+
+
 def guard(instance, *, settings=None, database=None, backup_root=None, create=False, cleanup=True):
     instance = Path(instance).resolve(strict=True)
+    if backup_root is None and settings is not None:
+        backup_root = config.backup_setting(settings)
     folder = config.backup_directory(instance, backup_root, create=create)
     destination_volume = folder if folder.is_dir() else folder.parent
     database = database or instance / 'data.sqlite3'

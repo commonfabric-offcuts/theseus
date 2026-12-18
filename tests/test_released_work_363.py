@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 
 from aim_next.work_copies import prepare_source, save_source
 from aim_next.cli_outcome import PipelineVerbs
+from tools.landing import backup_space
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'landing'))
 import cleanup_released_work as cleanup  # noqa: E402
@@ -103,10 +104,10 @@ class ReleasedWork(unittest.TestCase):
 
         actor = SimpleNamespace(
             options=SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
-                                    broker=None, profile='/fixture/profile.json', work_copy=[], keep_evidence=[]),
+                                    broker=None, profile='/fixture/profile.json', work_copy=[], keep_evidence=[], check_design=False),
             profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3'),
             binding={'instance_id': 'fixture', 'actor_id': 'blue'},
-            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
+            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6, 'design_source': None}),
             command=Mock(side_effect=cleanup.Refused('closed piece')),
         )
         with patch.object(cli_outcome, 'source_diff', return_value=[]), patch.object(
@@ -122,12 +123,12 @@ class ReleasedWork(unittest.TestCase):
 
         seat = self.parent / 'seat-bound'
         options = SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
-                                  broker='/fixture/socket', profile=None, work_copy=[], keep_evidence=[])
+                                  broker='/fixture/socket', profile=None, work_copy=[], keep_evidence=[], check_design=False)
         actor = SimpleNamespace(
             options=options, profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3',
                                                      outbox_path=seat / 'outbox'),
             binding={'instance_id': 'fixture', 'actor_id': 'blue'},
-            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
+            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6, 'design_source': None}),
             command=Mock(return_value={'freeze': {'judged': False, 'piece_revision': 7}}),
             out=Mock(),
         )
@@ -430,6 +431,137 @@ class ReleasedWork(unittest.TestCase):
         self.assertEqual(reasons[str(legacy)], 'the declaration has no saved checkout identity')
         self.assertEqual(reasons[str(replaced)], 'the checkout has changed')
         self.assertTrue(all(copy.is_dir() for copy in (legacy, replaced, moved)))
+
+    def age(self, folder):
+        old = time.time() - cleanup.QUIET_SECONDS - 30
+        for path in [*folder.rglob('*'), folder]:
+            os.utime(path, (old, old), follow_symlinks=False)
+
+    def expired_checkout(self, release=12, *, declared=False):
+        folder, _, marked = self.item(release + 20, release)
+        container = marked if declared else folder / 'realdata'
+        container.mkdir(exist_ok=True)
+        (container / 'receipt.txt').write_text('keep this receipt')
+        tree = container / 'checkout'
+        self.git('worktree', 'add', '--quiet', '--detach', str(tree), self.head)
+        archive = self.parent / 'archive'
+        archive.mkdir(exist_ok=True)
+        self.settings['archive_root'] = str(archive)
+        self.age(container)
+        return tree, archive
+
+    def test_expired_checkout_is_removed_before_its_receipts_are_archived(self):
+        tree, archive = self.expired_checkout()
+        size = backup_space.allocated(tree)
+        with patch.object(cleanup, 'command', wraps=cleanup.command) as commands:
+            result = self.clean()
+        self.assertGreater(size, 0)
+        self.assertNotIn(tree, cleanup.registered_worktrees(self.live))
+        self.assertEqual(result['removed_worktrees'], [{'path': str(tree), 'bytes': size}])
+        self.assertEqual(result['worktree_bytes_reclaimed'], size)
+        self.assertTrue(any(call.args[0][-2:] == ['worktree', 'prune'] for call in commands.call_args_list))
+        archived = archive / '12/32-land/landing/realdata/evidence'
+        self.assertEqual((archived / 'receipt.txt').read_text(), 'keep this receipt')
+        self.assertFalse((archived / 'checkout').exists())
+        self.assertEqual(self.clean()['removed_worktrees'], [])
+
+    def test_expired_declared_evidence_retries_after_ssd_returns(self):
+        tree, archive = self.expired_checkout(declared=True)
+        with patch.object(cleanup.archive, 'available_root', return_value=None):
+            record = self.clean()
+        self.assertTrue(record['archive_unavailable'])
+        self.assertIn(str(tree), record['retained'])
+        self.assertIn(tree, cleanup.registered_worktrees(self.live))
+        self.assertTrue((tree.parent / 'receipt.txt').is_file())
+        self.clean()
+        self.assertFalse(tree.exists())
+        self.assertTrue((archive / '12/32-land/declared/evidence-32/evidence/receipt.txt').is_file())
+
+    def test_expired_evidence_preserves_active_dirty_locked_and_unreleased_work(self):
+        tree, archive = self.expired_checkout()
+
+        def retained():
+            record = self.clean()
+            self.assertIn(str(tree), record['retained'])
+            self.assertIn(tree, cleanup.registered_worktrees(self.live))
+            self.assertTrue((tree.parent / 'receipt.txt').is_file())
+            self.assertFalse((archive / '12/32-land/landing/realdata').exists())
+
+        os.utime(tree)
+        retained()
+        self.age(tree.parent)
+        with patch.object(cleanup.host_work, 'has_open_files', return_value=True):
+            retained()
+        self.git('worktree', 'lock', str(tree))
+        retained()
+        self.git('worktree', 'unlock', str(tree))
+        (tree / 'mine').write_text('unsaved')
+        self.age(tree.parent)
+        retained()
+        self.git('add', 'mine', repository=tree)
+        retained()
+        self.git('-c', 'user.email=fixture@example.test', '-c', 'user.name=Fixture',
+                 'commit', '--quiet', '-m', 'Not yet shipped', repository=tree)
+        self.age(tree.parent)
+        retained()
+        self.assertEqual((tree / 'mine').read_text(), 'unsaved')
+
+    def test_expired_checkout_keeps_active_claim_and_newest_two_releases(self):
+        tree, _ = self.expired_checkout()
+        claim = self.work / '36-land'
+        claim.mkdir()
+        (claim / 'SPEC.json').write_text(json.dumps({'release': 16, 'items': [36], 'wt': str(tree)}))
+        prior, _ = self.expired_checkout(14)
+        current, _ = self.expired_checkout(15)
+        result = self.clean()
+        self.assertEqual(result['removed_worktrees'], [])
+        for path in (tree, prior, current):
+            self.assertIn(str(path), result['retained'])
+            self.assertIn(path, cleanup.registered_worktrees(self.live))
+
+    def test_expired_checkout_in_loose_comparison_and_standalone_seat_copy(self):
+        self.work = self.root / 'evidence' / 'landing'
+        self.work.mkdir(parents=True)
+        self.settings.update(work=str(self.work), archive_root=str(self.parent / 'archive'))
+        (self.parent / 'archive').mkdir()
+        self.records[2]['items'] = [320]
+        folder = self.work.parent / 'compare-320'
+        folder.mkdir()
+        (folder / 'binding.txt').write_text(''.join(
+            f'{side} fixture head {self.head} tree {self.head}\n' for side in ('carry', 'live')))
+        for name in ('carry.exit', 'live.exit', 'carry.tap', 'live.tap'):
+            (folder / name).write_text('receipt')
+        copies = [folder / 'control', self.root / 'item-320-control', self.root / 'item-399']
+        for copy in copies:
+            self.git('worktree', 'add', '--quiet', '--detach', str(copy), self.head)
+        self.age(self.root)
+        with patch.object(cleanup, 'Recorder') as recorder:
+            recorder.return_value.binding = {'instance_id': 'fixture'}
+            recorder.return_value.settings = {'workspace': 'w'}
+            recorder.return_value.view.return_value = {'item': {'shipped': None}}
+            result = self.clean()
+        self.assertTrue((self.parent / 'archive/12/loose/compare-320/evidence/binding.txt').exists())
+        self.assertEqual({row['path'] for row in result['removed_worktrees']}, set(map(str, copies[:2])))
+        self.assertIn(str(copies[2]), result['retained'])
+        self.assertIn(copies[2], cleanup.registered_worktrees(self.live))
+
+    def test_cleanup_receipt_reports_internal_seat_usage_without_following_links(self):
+        self.settings['workspace'] = 'w'
+        seats = Path(self.settings['instance']) / 'hosted-runner/seats'
+        work = seats / 'seat-test/work'
+        work.mkdir(parents=True)
+        (work / 'file').write_bytes(b'data' * 8192)
+        (work / 'link').symlink_to(self.live)
+        (seats / 'seat-external').mkdir()
+        (seats / 'seat-external/work').symlink_to(self.live)
+        with patch.object(cleanup, 'Recorder') as reader, \
+                patch.object(backup_space, 'SEAT_WARNING', 1, create=True), \
+                patch.object(backup_space, 'same_volume', return_value=True):
+            reader.return_value.binding = {'instance_id': 'fixture'}
+            report = self.clean()
+        self.assertEqual(list(report['largest_seat_work_bytes']), [str(work)])
+        self.assertEqual(report['seat_work_warnings'][0]['seat'], 'seat-test')
+        self.assertTrue((work / 'file').is_file())
 
     def test_archives_declared_and_automatic_evidence_with_checksums(self):
         folder, _, declared = self.item(32, 12)

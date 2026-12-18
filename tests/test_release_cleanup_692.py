@@ -138,6 +138,41 @@ class ReleasedBackups(unittest.TestCase):
 
 
 class BackupAdmission(unittest.TestCase):
+    def test_settings_only_preflight_and_backup_refuse_missing_mount_before_disk_work(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            settings = {'instance': str(root), 'coordinator': str(root)}
+            target = Path('/Volumes/unmounted-1370/backups')
+            (root / 'deploy-trains.json').write_text(json.dumps(
+                {'instance': str(root), 'backup_root': str(target)}))
+            with patch.object(config.os.path, 'ismount', return_value=False) as mounted, \
+                    patch.object(backup_space, 'expected_bytes', return_value=0) as estimate, patch.object(Path, 'mkdir') as create:
+                for writing in (False, True):
+                    with self.assertRaisesRegex(config.BackupMountUnavailable, 'SSD not attached'):
+                        backup_space.guard(root, settings=settings, create=writing, cleanup=writing)
+                    mounted.assert_called_with(target.parent)
+                estimate.assert_not_called()
+                create.assert_not_called()
+
+    def test_seat_report_warns_only_above_one_gb_on_internal_work(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            small, large, external, link = [root / ('seat-' + name) / 'work'
+                                            for name in ('small', 'large', 'ssd', 'link')]
+            for work in [small, large, external]:
+                work.mkdir(parents=True)
+            link.parent.mkdir()
+            link.symlink_to(external)
+            output = f'976562\t{small}\n976563\t{large}\n'
+            with patch.object(backup_space, 'same_volume', side_effect=lambda path, _: path != external), \
+                    patch.object(backup_space.subprocess, 'run', return_value=Mock(stdout=output)) as du:
+                report = backup_space.seat_work_report([small, large, external, link])
+            self.assertEqual(du.call_args.args[0], ['/usr/bin/du', '-skx', str(small), str(large)])
+            self.assertEqual(list(report['largest_seat_work_bytes']), [str(large), str(small)])
+            warning, = report['seat_work_warnings']
+            self.assertEqual((warning['seat'], warning['bytes'], warning['limit_bytes']),
+                             ('seat-large', 1_000_000_512, 1_000_000_000))
+
     def test_prune_and_resample_between_target_and_floor(self):
         with tempfile.TemporaryDirectory() as folder:
             instance = Path(folder).resolve()

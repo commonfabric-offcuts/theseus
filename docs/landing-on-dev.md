@@ -260,11 +260,24 @@ an item reference only when the folder has a Node comparison binding and both
 carry and live test receipts, stored directly or under `receipts/`. Every
 named item needs a verified release older than the newest two, and the folder
 must have been quiet for an hour. Declare other evidence in `cleanup.evidence`.
-Scratch, carry, unrelated folders and
-registered worktrees stay in place. An unavailable drive leaves the evidence
+
+An expired landing evidence directory can contain detached Git worktrees.
+Cleanup first checks that the archive drive is available, the directory
+has been quiet for an hour, no files are open and each checkout's commit
+is in the history of the corresponding deployment. Git removes clean copies
+without force and prunes their registrations before the remaining receipts
+are archived. The same checks apply to detached `item-N` copies directly
+under `cleanup_root`. An item number alone never authorizes deleting a folder.
+Active claims, locked or dirty copies, unrecorded branches, scratch and
+unrelated folders stay in place. An unavailable drive leaves the evidence
 in place. The cleanup receipt lists any folder whose archive failed to verify,
 and cleanup continues with the other folders. Retire the old verify and
 evidence-move scripts after checking the landing kit’s receipts in use.
+
+The receipt lists the removed checkouts and their allocated bytes separately
+from the observed change in free space. It also reports the ten largest
+internal hosted seat work directories, warns for each above 1 GB, and lists
+any missing size readings. Links to SSD work and other volumes do not count.
 
 Local lane runs, whole Node comparisons and direct release Checks use an owned
 temporary directory under the account’s home, where wake replay can launch its

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aim_next import audit_copies, host_work  # noqa: E402
 import config  # noqa: E402
 import released_evidence_archive as archive  # noqa: E402
-from tools.landing import release_backup_cleanup  # noqa: E402
+from tools.landing import backup_space, release_backup_cleanup  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
 
 EVIDENCE_ITEM = re.compile(r'(?<![0-9a-z])([1-9][0-9]{2,})(?![0-9a-z])', re.IGNORECASE)
@@ -177,25 +177,83 @@ def evidence_releases(recorder, candidates, ordered):
     return shipped
 
 
-def quiet(path, cutoff):
-    if path.lstat().st_mtime > cutoff:
+def quiet(path, cutoff, checkouts=(), device=None):
+    info = path.lstat()
+    if device is None:
+        device = info.st_dev
+    if not stat.S_ISDIR(info.st_mode) or info.st_dev != device or info.st_mtime > cutoff:
         return False
     for child in path.iterdir():
-        if child.name == '.git':
+        if child.name == '.git' and (path not in checkouts or not stat.S_ISREG(child.lstat().st_mode)):
             return False
         if child.is_dir() and not child.is_symlink():
-            if not quiet(child, cutoff):
+            if not quiet(child, cutoff, checkouts, device):
                 return False
         elif child.lstat().st_mtime > cutoff:
             return False
     return True
 
 
+def check_idle_copy(tree, common):
+    git = ['git', '--no-optional-locks', '-C', str(tree)]
+    admin = Path(command([*git, 'rev-parse', '--absolute-git-dir']).strip())
+    if (admin.parent != common / 'worktrees' or admin != admin.resolve(strict=True)
+            or (admin / 'gitdir').read_text().strip() != str(tree / '.git')):
+        raise ValueError('The checkout no longer matches its registration')
+    if any((admin / marker).exists() for marker in (
+            'locked', 'index.lock', 'HEAD.lock', 'rebase-apply', 'rebase-merge', 'sequencer',
+            'MERGE_HEAD', 'BISECT_START', 'CHERRY_PICK_HEAD', 'REVERT_HEAD')):
+        raise ValueError('The checkout is locked or a Git operation is in progress')
+    if command([*git, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching',
+                '--ignore-submodules=none']):
+        raise ValueError('The checkout contains local changes')
+
+
+def clear_expired_checkouts(live, path, deployed, registered, protected, archive_root, cutoff, removed):
+    """Only detached, shipped copies in a quiet evidence directory can be inferred without a saved ref."""
+    trees = [tree for tree in registered if contains(path, tree)]
+    if not trees:
+        return
+    if (not archive_root or path != path.resolve(strict=True)
+            or any(contains(other, path) or contains(path, other) for other in protected)
+            or not quiet(path, cutoff, trees) or host_work.has_open_files(path)):
+        raise ValueError('The evidence is active, protected or has no available archive')
+    common = Path(command(['git', '-C', str(live), 'rev-parse', '--path-format=absolute', '--git-common-dir']).strip())
+    ready = {}
+    for tree in trees:
+        copy = describe_checkout(live, tree, str(tree))
+        if copy['ref'] is not None or copy['head'] != registered[tree]:
+            raise ValueError('The checkout is on a branch or has changed')
+        if not any(subprocess.run(['git', '-C', str(live), 'merge-base', '--is-ancestor', copy['head'], head],
+                                  capture_output=True).returncode == 0 for head in deployed):
+            raise ValueError('The checkout commit has not shipped with this evidence')
+        check_idle_copy(tree, common)
+        size = backup_space.allocated(tree)
+        if size is None:
+            raise ValueError('Could not measure the checkout')
+        ready[tree] = copy, size
+    for tree, (copy, size) in ready.items():
+        if (archive.available_root(archive_root) is None or not same_checkout(tree, copy, registered_worktrees(live))
+                or host_work.has_open_files(tree)):
+            raise ValueError('The checkout or archive changed before retirement')
+        check_idle_copy(tree, common)
+        # No --force. Git checks for changes and worktree locks again at removal.
+        command(['git', '-C', str(live), 'worktree', 'remove', str(tree)])
+        del registered[tree]
+        removed.append({'path': str(tree), 'bytes': size})
+    command(['git', '-C', str(live), 'worktree', 'prune'])
+
+
 def retire_evidence(path, destination, archive_root, archived, archive_skips):
+    if path.exists() and (path != path.resolve() or has_checkout(path)):
+        archive_skips.append({'path': str(path), 'reason': 'contains a Git checkout or symlinked root'})
+        return False
     if archive_root is None or not path.exists() and not path.is_symlink():
         remove_evidence(path)
         return True
     try:
+        if archive.available_root(archive_root) is None:
+            raise ValueError('The archive drive is unavailable')
         archived.append(str(archive.archive(path, archive_root, destination)))
         remove_evidence(path)
     except (OSError, ValueError) as error:
@@ -650,10 +708,19 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
     if recorder is None and (areas or proof_specs):
         recorder = Recorder(settings)
     ordered = releases(settings, needed, recorder=recorder)
-    loose = loose_evidence(root, work, [*protected, Path(settings.get('scratch') or work).resolve()]) if archive_root else {}
-    if loose:
+    registered = registered_worktrees(live)
+    excluded = [*protected, *areas]
+    if settings.get('scratch'):
+        excluded.append(Path(settings['scratch']).resolve())
+    loose = loose_evidence(root, work, excluded) if archive_root else {}
+    # Historical seat copies directly under cleanup_root are worktrees, not
+    # evidence folders. Never infer ownership of arbitrary sibling directories.
+    standalone = {path: {int(n) for n in EVIDENCE_ITEM.findall(path.name)}
+                  for path in registered if cleanup_enabled and archive_root and path.parent == root
+                  and re.match(r'item-[1-9][0-9]{2,}(?:-|$)', path.name)}
+    if loose or standalone:
         recorder = recorder or Recorder(settings)
-        shipped = evidence_releases(recorder, loose, ordered)
+        shipped = evidence_releases(recorder, {**loose, **standalone}, ordered)
         missing = set(shipped.values()) - {row['release'] for row in ordered}
         if missing:
             ordered = releases(settings, needed | missing, recorder=recorder)
@@ -710,11 +777,10 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
     if any(contains(left, right) for left, right in zip(targets, targets[1:])):
         raise ValueError('Cleanup declarations overlap')
 
-    registered = registered_worktrees(live)
-    for _, _, _, evidence, _ in declared:
-        if any(contains(path, tree) or contains(tree, path) for _, path in evidence for tree in registered):
-            raise ValueError('Declared evidence overlaps a registered worktree')
+    if any(contains(tree, path) for path in targets if path not in own_paths for tree in registered):
+        raise ValueError('Declared evidence is inside a registered worktree')
     retained = []
+    removed = []
     archived = []
     archive_skips = []
     seat_retained = (clean_hosted(settings, recorder, areas, registered, by_release,
@@ -743,9 +809,40 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
                     if source.read(32).strip() == b'0':
                         handled_carries.add(retire_carry(settings, status.parent, spec['release'], claimed_copies, seat_retained))
     seat = settings.get('seat', 'landing seat')
+    cutoff = time.time() - QUIET_SECONDS
+    eligible_loose = {}
+    expired = {}
+    for path, numbers in {**loose, **standalone}.items():
+        if (not numbers or any(contains(path, other) or contains(other, path) for other in targets)
+                or not all(n in shipped and shipped[n] not in keep | {release}
+                           and shipped[n] in by_release and n in by_release[shipped[n]]['items'] for n in numbers)):
+            continue
+        expired[path] = {by_release[shipped[n]]['commit'] for n in numbers}
+        if path in loose:
+            eligible_loose[path] = max(shipped[n] for n in numbers)
+    for folder, spec, _, evidence, _ in declared:
+        if (archive_root and spec_shipped(spec, by_release) and spec['release'] not in keep | {release}
+                and (folder in verified or publication_confirmed(folder, spec['release']))):
+            for path in [*(p for _, p in evidence), folder / 'attempts', folder / 'realdata']:
+                expired[path] = {by_release[spec['release']]['commit']}
+    active = [Path(spec['wt']) for _, spec in specs if not spec_shipped(spec, by_release)
+              and isinstance(spec.get('wt'), str)]
+    blocked = [*excluded, *active, *own_paths, *(handled_carries - {None})]
+    if attempt:
+        blocked.append(attempt)
+    for path, commits in expired.items():
+        try:
+            if path in eligible_loose and not quiet(path, cutoff, registered):
+                eligible_loose.pop(path)
+                continue
+            clear_expired_checkouts(live, path, commits, registered, blocked, archive_root, cutoff, removed)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            archive_skips.append({'path': str(path), 'reason': str(error)})
+            eligible_loose.pop(path, None)
     for path in sorted(registered):
         if (path not in handled_carries and root in path.parents and path not in own_paths
                 and not any(area in path.parents for area in areas)):
+            retained.append(str(path))
             seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'no recorded piece owns this checkout'})
     for folder, spec, copies, evidence, retired in declared:
         number = spec.get('release')
@@ -783,11 +880,13 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
                 and (archive_root is not None or not archive_setting)):
             archive_base = Path(str(number)) / folder.name
             for name, path in evidence:
+                if any(contains(path, tree) for tree in registered):
+                    continue
                 if retire_evidence(path, archive_base / 'declared' / name, archive_root, archived, archive_skips):
                     retire(folder, retired, 'evidence', name)
             for name in ('attempts', 'realdata'):
                 path = folder / name
-                if archive_root is not None and any(contains(path, tree) or contains(tree, path) for tree in registered):
+                if any(contains(path, tree) or contains(tree, path) for tree in registered):
                     archive_skips.append({'path': str(path), 'reason': 'overlaps a registered worktree'})
                     continue
                 retire_evidence(path, archive_base / 'landing' / name, archive_root, archived, archive_skips)
@@ -802,14 +901,8 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
 
     print('test temp sweep', json.dumps(host_work.sweep_test_temp(settings.get('instance'))))
 
-    cutoff = time.time() - QUIET_SECONDS
-    for path, numbers in loose.items():
-        eligible = all(number in shipped and shipped[number] not in keep | {release}
-                       and shipped[number] in by_release and number in by_release[shipped[number]]['items']
-                       for number in numbers)
-        if (eligible and not any(contains(path, other) or contains(other, path) for other in [*targets, *registered])
-                and quiet(path, cutoff)):
-            number = max(shipped[item] for item in numbers)
+    for path, number in eligible_loose.items():
+        if not any(contains(path, tree) or contains(tree, path) for tree in registered):
             retire_evidence(path, Path(str(number)) / 'loose' / path.name, archive_root, archived, archive_skips)
 
     if cleanup_enabled or archive_setting:
@@ -819,6 +912,8 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
     return {'release': release, 'commit': by_release[release]['commit'], 'free_bytes': shutil.disk_usage(root).free,
             'registered_worktrees': len(registered_worktrees(live)), 'retained': retained,
             'retained_by_seat': seat_retained,
+            'removed_worktrees': removed, 'worktree_bytes_reclaimed': sum(row['bytes'] for row in removed),
+            **backup_space.seat_work_report(areas),
             'archived': archived, 'archive_skips': archive_skips, 'backups': backups,
             'compacted': compacted, 'audit_copies_removed': audits,
             'archive_unavailable': bool(archive_setting and archive_root is None)}
