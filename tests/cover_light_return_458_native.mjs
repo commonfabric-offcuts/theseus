@@ -54,7 +54,7 @@ try {
     });
     const act = (operation, args) => committed({ method: 'stack_act', kind: 'stack.' + operation,
       operation_id: topic + '-' + operation, sender: agent, message_id: root, args });
-    await act('birth', { reply_id: reply, nature: 'Feature', done_when: 'The review is finished.', stands: prose });
+    await act('birth', { reply_id: reply, nature: 'Build', done_when: 'The review is finished.', stands: prose });
     const { cover_revision: revision } = await act('cover', { stands: prose, sections: {
       why: item,
       what: '| Station | Condition |\n| --- | --- |\n' + table,
@@ -183,7 +183,9 @@ try {
           return { cover: light(cover), pane: light(pane) };
         });
         assert.ok(palette.pane);
-        assert.equal(palette.cover, palette.pane);
+        // Vivid + Darker uses a dedicated shade on both cover surfaces.
+        assert.equal(palette.cover, '#1a1d1e');
+        assert.equal(await feed.evaluate(node => getComputedStyle(node).getPropertyValue('--pointer-lit-field').trim()), palette.cover);
       }
       await verifyQuote('Reader', reader.locator('[data-cover-quote-part=stands] .md-p'), prose, 'Where it stands', { shown: reader, draftBefore });
       if (!baseline) {
