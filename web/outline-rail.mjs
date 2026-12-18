@@ -1,3 +1,4 @@
+import { swipeLanding } from './after-paint.mjs';
 import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
@@ -751,6 +752,10 @@ export class OutlineRail {
         }
       }
       if (wants('outcomes')) await reread(this.pages, read, max);
+      // Learning a new order can synchronously repaint the rail.
+      const beforeOrder = swipeLanding(this.doc?.defaultView);
+      if (beforeOrder) await beforeOrder;
+      if (!mine()) return true;
       book.learn(scopeOf(null), this.pages.order);
       // The outcome being read is in the outline, however far down the list it is.
       while (wants('outcomes') && mine() && !this.pages.loaded.has(here) && this.pages.next !== null) this.pages.accept(await read({ limit: max, cursor: this.pages.next }), this.pages.next);
@@ -759,6 +764,11 @@ export class OutlineRail {
       // the loaded rows' counts, leaving list metadata and paging untouched.
       if (!wants('outcomes') && (wants('counts') || wants('following'))) await this.loadCounts(view, handles, mine);
       if (!mine()) return true;
+      const landing = swipeLanding(this.doc?.defaultView);
+      if (landing) {
+        await landing;
+        if (!mine()) return true;
+      }
       if (wants('outcomes')) this.readOutcomesKey = outcomesKey;
       this.failed = preferenceError || false;
     }
@@ -790,6 +800,8 @@ export class OutlineRail {
       reads.push(this.loadTopics(outcome));
     }
     const settled = await Promise.all(reads.map(read => Promise.resolve(read).catch(() => false)));
+    const landing = swipeLanding(this.doc?.defaultView);
+    if (landing) await landing;
     if (!mine()) return true;
     this.paint();
     // Reuse the invalidation window. An ordinary in-place navigation can
@@ -1703,6 +1715,9 @@ export class OutlineRail {
             throw Error('The folder tree could not be confirmed. Retry topics.');
           }
         }
+        // The child rail paints its own result before loadTopics returns.
+        const landing = swipeLanding(this.doc?.defaultView);
+        if (landing) await landing;
         if (!current()) throw new Superseded();
         if (conversation !== undefined) { outcome.conversation = conversation; outcome.conversationRead = true; }
         return answer;

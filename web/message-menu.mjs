@@ -1,3 +1,4 @@
+import { swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
@@ -154,7 +155,7 @@ export class MessageMenu {
       const still = pointer ? pointer.x === event.screenX && pointer.y === event.screenY : this.touch;
       pointer = { x: event.screenX, y: event.screenY };
       // While the bar's ⋯ menu is open the light stays on its message.
-      if (still || this.menuOpen()) return;
+      if (still || this.menuOpen() || swipeLanding(doc.defaultView)) return;
       cardToolInput(false);
       if (focusedDossier(this.host, doc.activeElement)) return;
       const header = this.cardLayer?.contains(event.target) && event.target.closest?.('.message-window-header');
@@ -332,25 +333,28 @@ export class MessageMenu {
     }, true);
     const toolEntries = new Set();
     let toolFrame = null, resizeTools = false;
+    const paintTools = () => {
+      const landing = swipeLanding(doc.defaultView);
+      if (landing) { landing.then(paintTools); return; }
+      toolFrame = null;
+      const changed = resizeTools ? this.cardEntries() : [...toolEntries];
+      toolEntries.clear();
+      resizeTools = false;
+      const tools = [];
+      for (const entry of changed) {
+        if (!entry.isConnected || entry.dataset.windowReference) continue;
+        const item = this.item(entry.dataset.id);
+        if (!item) continue;
+        const card = cardIn(entry);
+        tools.push([card, this.cardToolState(card, item)]);
+      }
+      for (const [card, state] of tools) this.paintCardTools(card, state);
+      this.place();
+    };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
       else resizeTools = true;
-      toolFrame ??= doc.defaultView.requestAnimationFrame(() => {
-        toolFrame = null;
-        const changed = resizeTools ? this.cardEntries() : [...toolEntries];
-        toolEntries.clear();
-        resizeTools = false;
-        const tools = [];
-        for (const entry of changed) {
-          if (!entry.isConnected || entry.dataset.windowReference) continue;
-          const item = this.item(entry.dataset.id);
-          if (!item) continue;
-          const card = cardIn(entry);
-          tools.push([card, this.cardToolState(card, item)]);
-        }
-        for (const [card, state] of tools) this.paintCardTools(card, state);
-        this.place();
-      });
+      toolFrame ??= doc.defaultView.requestAnimationFrame(paintTools);
     };
     doc.defaultView.addEventListener('resize', () => refreshTools());
     doc.fonts?.addEventListener('loadingdone', () => refreshTools());

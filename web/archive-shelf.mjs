@@ -562,7 +562,7 @@ export class ArchiveShelf {
     this.flights.delete(id);
     flying.flight.cancel();
     flying.ghost.remove();
-    flying.replica.classList.remove('shelf-landing');
+    flying.replica?.classList.remove('shelf-landing');
     flying.arrived?.(false);
   }
   cancelFlights() {
@@ -602,6 +602,7 @@ export class ArchiveShelf {
   // air turns toward where its replica stands now (one bound for the window's corner keeps its course).
   retarget() {
     for (const [id, flying] of this.flights) {
+      if (flying.fixed) continue;
       const at = flying.dock ? flying.dock() && this.dockDestination(flying.replica, flying.viewport) : this.visibleReplica(flying.replica);
       if (flying.dock && !at) { this.land(id); continue; }
       if (Boolean(at) !== flying.shown) {
@@ -687,8 +688,8 @@ export class ArchiveShelf {
     let at;
     if (dock) {
       at = dock() && this.dockDestination(replica, viewport);
-      if (!at) return false;
-      if (reduced && typeof replica.animate === 'function') flashKeptRow(replica);
+      if (!at && !departure?.swipe) return false;
+      if (at && reduced && typeof replica.animate === 'function') flashKeptRow(replica);
     } else {
       if (reduced || !this.beside() || (!railRow && !this.drawn) || !box(replica)) return false;
       at = this.visibleReplica(replica);
@@ -703,8 +704,13 @@ export class ArchiveShelf {
       overflow: tabShift ? 'visible' : 'hidden' });
     ghost.classList.add('shelf-ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
     this.doc.body.append(ghost);
-    const flight = ghost.animate(path(rect, end, tabShift), { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
-    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at), arrived, dock, viewport };
+    // A One dossier swipe uses the Dock position at lift. Recomputing the
+    // curve on a scroll or resize both forces layout and jumps the copy.
+    const fixed = Boolean(departure.swipe);
+    const frames = path(rect, end, tabShift);
+    if (fixed) for (const frame of frames) delete frame.borderRadius;
+    const flight = ghost.animate(frames, { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
+    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at), arrived, dock, viewport, fixed };
     this.flights.set(id, flying);
     flight.finished.then(() => {
       if (this.flights.get(id) !== flying) return;
