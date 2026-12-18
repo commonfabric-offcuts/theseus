@@ -55,7 +55,11 @@ class WikiPlacementIndexCase(ReaderCase):
         self.assertEqual(everything(self.path), records)
         params = {"workspace": "w1", "page": page, "cutoff": 300}
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100)])
+        # Store writes require the current schema. Return to the index step
+        # before checking the new placement and its lossless rollback.
+        migrate(self.path, "test-instance", self.binding)
         self.place(page, "Weather", 200)
+        self.migrate_to(INDEX_VERSION)
         self.assertEqual(self.sql(EARLIER_SECTIONS, params), [("Water", 100), ("Weather", 200)])
 
         recorded = everything(self.path)

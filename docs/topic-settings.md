@@ -169,3 +169,35 @@ The page fences each line on its own field, Your part on its
 `responsibility_revision` (see [responsibility.md](responsibility.md)), a
 state tap on `state` and `waiting_on`, and the note as well when the topic
 was reopened by a message, since Core then clears it.
+
+## Topic Pulse
+
+An enabled agent that can post in the topic can write its Pulse while
+the outcome is open and the topic is neither archived nor replaced.
+Readers can still see the last Pulse after writing closes. Write only
+what the whole topic can see. A Pulse is separate from a topic's state,
+waits and messages. It sends no deliveries and leaves activity alone.
+
+Send `topic.pulse` with target `{topic_id}`, `expected.pulse_revision`
+(zero for the first write) and arguments `{headline, moves}`. The headline
+is one nonempty line of at most 140 Unicode characters and one sentence.
+Final punctuation is optional. The ordered list of up to three moves
+defaults to empty. Each move is `{root_id, words}`, where the words occupy
+one nonempty line of at most 100 characters. The root must be a current
+public dossier opening in that topic. Even a whisper to the writer is
+private. A root held in Edit must wait.
+
+The command returns `{topic_id, revision, changed, writer_id, written_ms}`.
+Repeat the same operation to recover the original receipt. A stale revision
+returns `REVISION_CONFLICT` with the current `pulse_revision`. Unchanged
+words and moves at the current revision keep the original writer and time.
+
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, relevant_versions}`.
+`relevant_versions.topic_pulse` tracks the stored revision, starting at zero.
+A dossier move, join or unsend can change which links are visible without
+changing that revision. Before the first write, `pulse` is null.
+Otherwise it contains `revision`,
+`headline`, `moves`, `writer_id` and `written_ms`. The view omits moves
+whose roots have left the topic, become unavailable or joined another
+dossier. Core keeps the original revisions in the append-only
+`topic_pulses` table. The schema can roll back while the table is empty.

@@ -47,6 +47,7 @@ class AgentTldrCase(unittest.TestCase):
         self.create_topic()
         for body in ("a" * 400, "a" * 500, f"@owner **It shipped.**\n\n{LONG}",
                      f"@owner, @agent-b: **Checks passed!**\n{LONG}",
+                     f"**“完成了！”**\n{LONG}",
                      f"**Dr. Lee verified the U.S. deployment in v1.2.**\n{LONG}",
                      f"**Release No. 723 passed its checks.**\n{LONG}",
                      f"**The U.S. market starts tomorrow.**\n{LONG}",
@@ -64,6 +65,7 @@ class AgentTldrCase(unittest.TestCase):
     def test_ambiguous_initialism_boundary_does_not_increase_missing_count(self):
         self.create_topic()
         for lead in ("The rollout reached the U.S. Canada starts tomorrow.",
+                     "The build ended at 5 p.m. Deployment resumed at 6 p.m.",
                      "The U.S. Treasury opens tomorrow."):
             with self.subTest(lead=lead):
                 result = self.committed(self.post(f"**{lead}**\n{LONG}"))

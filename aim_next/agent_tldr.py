@@ -23,6 +23,12 @@ ABBREVIATION = re.compile(
     r"|(?P<initialism>(?:[A-Za-z]\.){2,}|etc\.))"
 )
 SENTENCE_PRONOUN = re.compile(r"(?:I|It|He|She|We|They|You|This|These|Those)\b")
+HEADLINE_QUOTES = re.compile(r"""(?<=[.!?…。？！])["'’”»›)\]}）】」』》〉]+|(?<=\s)["'‘“«‹「『《〈]+""")
+TIME_CONTINUATION = re.compile(
+    r"(?<=\b[AaPp]\.[Mm]\.)\s+(?:UTC|GMT|PT|PST|PDT|ET|EST|EDT|"
+    r"Pacific|Eastern|Central|Mountain|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"
+    r"January|February|March|April|May|June|July|August|September|October|November|December)\b"
+)
 
 
 def _mask_abbreviation(match, *, include_ambiguous=False):
@@ -34,6 +40,22 @@ def _mask_abbreviation(match, *, include_ambiguous=False):
     if SENTENCE_PRONOUN.match(following) or (include_ambiguous and capital):
         return plain + "."
     return plain
+
+
+def headline_has_sentence_break(text):
+    """Check a whole headline, which can end without a final stop or inside quotes."""
+    # Look past quotes on either side of a boundary to find the next word.
+    # A final cluster of stops and quotes is not another sentence.
+    text = HEADLINE_QUOTES.sub("", text).rstrip().rstrip("。？！.!?…")
+
+    def mask(match):
+        # In a headline, a capital after a time can start a sentence. Keep
+        # calendar and zone qualifiers such as "5 p.m. Friday" together.
+        time = match[0].lower() in ("a.m.", "p.m.")
+        boundary = time and not TIME_CONTINUATION.match(text, match.end())
+        return _mask_abbreviation(match, include_ambiguous=boundary)
+
+    return SENTENCE_BREAK.search(ABBREVIATION.sub(mask, text)) is not None
 
 
 def _lead(body):

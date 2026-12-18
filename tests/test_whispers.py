@@ -1069,6 +1069,7 @@ VIEW_PATHS = {
     "deliveries": "the reader's own deliveries; a whisper is delivered to its one other person",
     "delivery": "the reader's own delivery",
     "attention": "the reader's own deliveries; a whisper never waits",
+    "topic_pulse": "only public roots in this topic, checked at write and read through _acted_message",
     "topic_unread": "the reader's own deliveries",
     "dossier_oldest_unread": "the topic and canonical root pass _topic and _message_access; the existing starred_unread query uses only the reader's visible deliveries and marks",
     "marks": "visible() before a mark; the reader's own marks",

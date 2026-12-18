@@ -212,6 +212,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--settled TEXT] [--log TEXT] "
          "[--hero-from MESSAGE | --no-hero] [--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
          "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT|- "
+         "| pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID] "
          "| state TOPIC active|waiting|review|done [--note TEXT] [--waiting-on A,B] | responsible TOPIC TEXT|- | rename TOPIC TITLE "
          "| archive TOPIC | unarchive TOPIC "
          "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health | opens [--reader ACTOR] "
@@ -500,6 +501,12 @@ def _parser(verbs_out=None):
     conversation.add_argument("outcome")
     conversation.add_argument("--new", action="store_true")
     conversation.add_argument("--limit", type=int, default=LIMITS["page_default"])
+    pulse = verb("pulse")
+    pulse.add_argument("topic")
+    pulse.add_argument("--headline", required=True)
+    pulse.add_argument("--move", action="append", default=[])
+    pulse.add_argument("--expected", type=int, required=True)
+    pulse.add_argument("--operation")
     state = verb("state")
     state.add_argument("topic")
     state.add_argument("state", choices=STATES)
@@ -625,13 +632,6 @@ def _ask_wait_text(body):
             return text[:limit - 1] + "…" if end < limit else "…" + text[end - limit + 1:end]
     text = first or "Please respond to this message."
     return text if len(text) <= limit else text[:limit - 1] + "…"
-
-
-_TIME_CONTINUATION = re.compile(
-    r"(?<=\b[AaPp]\.[Mm]\.)\s+(?:UTC|GMT|PT|PST|PDT|ET|EST|EDT|"
-    r"Pacific|Eastern|Central|Mountain|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"
-    r"January|February|March|April|May|June|July|August|September|October|November|December)\b"
-)
 
 
 def _authored_lines(body, *, keep_addresses=False):
@@ -794,7 +794,7 @@ def _ends_with_alternatives(body):
     start = 0
     for boundary in re.finditer(r"[?!]\s+|(?<!\b[A-Za-z]\.[A-Za-z])\.\s+|\.\s+(?=[A-Z])", question):
         # Time zones and calendar words can continue a question after a.m. or p.m.
-        if not _TIME_CONTINUATION.match(question, boundary.start() + 1):
+        if not agent_tldr.TIME_CONTINUATION.match(question, boundary.start() + 1):
             start = boundary.end()
     question = question[start:]
     return re.search(r"\bor\b", question, re.IGNORECASE) is not None
@@ -1658,6 +1658,19 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def update_topic(self, args):
         topic = self.view("topic", {"topic_id": self.options.topic})["topic"]
         return self.command("topic.update", {"topic_id": topic["id"]}, args, {"topic_revision": topic["version"]})
+
+    def do_pulse(self):
+        options = self.options
+        moves = []
+        for value in options.move:
+            root, separator, words = value.partition("=")
+            if not separator or not root or not words:
+                self.refuse("INVALID_ARGUMENT", "Give each move as --move ROOT=WORDS")
+            moves.append({"root_id": root, "words": words})
+        result = self.command("topic.pulse", {"topic_id": options.topic}, {"headline": options.headline, "moves": moves},
+                              {"pulse_revision": options.expected}, operation=self.operation_of())
+        self.out.plain("Pulse for %s at revision %s%s" % (
+            result["topic_id"], result["revision"], "" if result["changed"] else " (unchanged)"))
 
     def do_state(self):
         options = self.options
