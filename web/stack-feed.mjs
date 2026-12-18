@@ -2773,7 +2773,8 @@ export class StackFeed {
     const workflow = this.singleDossierWorkflow;
     if (workflow?.view.enabled && workflow.view.root === root) {
       const section = workflow.view.section();
-      return workflow.putAway({ archived, departure: section && this.departSingleDossier(section) });
+      // Explicit Close stops at the Dock. Archive and swipe triage still advance.
+      return workflow.putAway({ archived, advance: archived, departure: section && this.departSingleDossier(section) });
     }
   }
 

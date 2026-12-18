@@ -5055,6 +5055,8 @@ function registerOneDossierWorkflow(view) {
       return views.messages.has(root) && views.dossierPaging.replies.has(root) &&
         (!place?.id || views.messages.has(place.id));
     },
+    // Closing the current dossier supersedes a slower Dock jump, just like opening another.
+    cancelLanding: () => { landingSerial++; },
     sameInteraction: () => {
       const gesture = dossierIntent, serial = landingSerial;
       return () => target() && dossierIntent === gesture && landingSerial === serial;
@@ -9231,9 +9233,11 @@ async function openDockDossierWindow(root, point, opener, still) {
   windows.openDossierFromDock(root, point, opener);
 }
 
-async function jumpOpenDossier(root, still = () => true, { focus = true } = {}) {
+async function jumpOpenDossier(root, still = () => true, { focus = true, toggle = false } = {}) {
   if (singleDossier?.enabled) {
     panes.things?.leave();
+    if (toggle && singleDossier.root === root && singleDossier.section())
+      return stackFeed.putDossierAway(root);
     return openSingleDossier(root, { focus, still });
   }
   const serial = ++landingSerial;

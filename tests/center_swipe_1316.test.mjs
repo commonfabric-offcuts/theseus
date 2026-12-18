@@ -28,7 +28,7 @@ function center() {
       clears.push([root, through]);
       return clears.length === 1 ? first.promise : Promise.resolve(2);
     },
-    sameInteraction: sameSelection, sameSelection,
+    sameInteraction: sameSelection, sameSelection, cancelLanding: () => { serial++; },
     undo() {}, leaving() {}, failed: assert.fail,
   });
   const feed = Object.assign(Object.create(StackFeed.prototype), {
@@ -41,7 +41,7 @@ function center() {
     gesture();
   };
   const open = root => { serial++; view.root = root; };
-  return { doc, field, first, view, flow, section, swipe, dock, open, clears };
+  return { doc, field, first, view, flow, section, swipe, dock, open, clears, feed };
 }
 
 test('a swipe outside Reply docks a just-posted center before its Dock row arrives', async () => {
@@ -112,4 +112,114 @@ test('a manual restore does not queue Archive or Trash behind a different dossie
     await saving;
     assert.deepEqual(clears, [['posted', 'posted']]);
   }
+});
+
+test('explicit Close waits for the receipt, skips a warm next dossier and can be undone', async () => {
+  const { feed, first, flow, view, clears } = center();
+  const events = [];
+  view.rows = () => [{ root_id: 'posted', wait_counts: { questions: 1 } }, { root_id: 'other', unread: 1 }];
+  view.open = root => { events.push(root); view.root = root; };
+  flow.preloaded = () => true;
+  flow.leaving = root => events.push('left ' + root);
+  let undo;
+  flow.undo = restore => { undo = restore; };
+  const closing = feed.putDossierAway('posted');
+  assert.equal(view.root, 'posted');
+  assert.equal(typeof undo, 'function', 'reserve Undo while the close is saving');
+  first.resolve(1);
+  assert.equal(await closing, true);
+  assert.equal(view.root, null);
+  assert.deepEqual(clears, [['posted', 'posted']]);
+  assert.deepEqual(events, ['left posted']);
+  assert.equal(flow.choices().next.root_id, 'other');
+  await undo();
+  assert.equal(view.root, 'posted');
+  assert.deepEqual(flow.choices().passed, []);
+});
+
+test('a close queued behind an earlier swipe keeps its stop even with another unread dossier', async () => {
+  const { feed, view, first, flow, open, clears } = center();
+  const saving = flow.putAway();
+  open('restored');
+  view.rows = () => [{ root_id: 'other', unread: 1 }];
+  await feed.putDossierAway('restored');
+  first.resolve(1);
+  await saving;
+  assert.deepEqual(clears, [['posted', 'posted'], ['restored', 'restored']]);
+  assert.equal(view.root, null);
+});
+
+test('a late Close receipt cannot close a newer selection of the same dossier', async () => {
+  const { feed, view, open, first } = center();
+  const closing = feed.putDossierAway('posted');
+  open('other');
+  open('posted');
+  first.resolve(1);
+  await closing;
+  assert.equal(view.root, 'posted');
+});
+
+test('explicit Close supersedes an earlier slow Dock landing', async () => {
+  const { feed, flow, view, first } = center();
+  const current = flow.sameSelection();
+  const read = Promise.withResolvers();
+  const opening = read.promise.then(() => { if (current()) view.root = 'other'; });
+  const closing = feed.putDossierAway('posted');
+  first.resolve(1);
+  await closing;
+  read.resolve();
+  await opening;
+  assert.equal(view.root, null);
+});
+
+test('closing again after a reopen shares the clear at the same read boundary', async () => {
+  const { feed, view, open, first, clears } = center();
+  const closing = feed.putDossierAway('posted');
+  open('other');
+  open('posted');
+  await feed.putDossierAway('posted');
+  first.resolve(1);
+  await closing;
+  assert.equal(view.root, null);
+  assert.deepEqual(clears, [['posted', 'posted']]);
+});
+
+test('closing again with a newer reply queues its own clear', async () => {
+  const { feed, view, section, first, clears } = center();
+  const closing = feed.putDossierAway('posted');
+  section.dataset.fullLatest = 'seen';
+  await feed.putDossierAway('posted');
+  first.resolve(1);
+  await closing;
+  assert.equal(view.root, null);
+  assert.deepEqual(clears, [['posted', 'posted'], ['posted', 'seen']]);
+});
+
+test('a later Close stops an unpreviewed swipe without a second clear', async () => {
+  const { feed, view, flow, first, clears, open } = center();
+  view.rows = () => [{ root_id: 'next', unread: 1 }];
+  view.open = open;
+  const saving = flow.putAway();
+  await feed.putDossierAway('posted');
+  first.resolve(1);
+  await saving;
+  assert.equal(view.root, null);
+  assert.deepEqual(clears, [['posted', 'posted']]);
+});
+
+test('Undo during a pending Close keeps the dossier and leaves older actions alone', async () => {
+  const { feed, view, flow, first } = center();
+  feed.undos = [];
+  feed.say = () => {};
+  const older = feed.remember(() => assert.fail('must not undo an earlier action'));
+  flow.undo = (undo, ready) => feed.remember(undo, { ready });
+  const closing = feed.putDossierAway('posted');
+  feed.undo();
+  first.resolve(1);
+  await closing;
+  assert.equal(view.root, 'posted');
+  assert.equal(flow.queue.putAwayByTopic.size, 0);
+  assert.equal(feed.undos.length, 1);
+  older.discard();
+  assert.equal(feed.undos.length, 0);
 });

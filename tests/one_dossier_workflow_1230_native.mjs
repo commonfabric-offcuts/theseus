@@ -420,7 +420,6 @@ try {
     }).then(response => response.json());
     const receipt = clearReceipt(ask.message_id);
     receipt.catch(() => {});
-    const swiping = rich || delayClear;
     const clearGate = delayClear ? Promise.withResolvers() : null;
     const firstClear = delayClear ? Promise.withResolvers() : null;
     const commandPath = url => url.pathname === '/api/command';
@@ -435,7 +434,7 @@ try {
         await route.continue();
       });
     }
-    await page.evaluate(({ root, swiping }) => {
+    await page.evaluate(({ root, phone }) => {
       const timing = window.dossierPaint = {};
       const tick = () => {
         const section = document.querySelector(`#messages [data-center-dossier][data-dossier="${root}"]`);
@@ -446,26 +445,18 @@ try {
         }
         else if (performance.now() - timing.start < 3000) requestAnimationFrame(tick);
       };
-      if (swiping) document.addEventListener('wheel', event => {
-        if (timing.painted === undefined && event.target.closest('#messages .reply-stack') && event.deltaX < 0) {
+      document.addEventListener(phone ? 'touchend' : 'wheel', event => {
+        if (timing.painted === undefined && event.target.closest('#messages .reply-stack') && (phone || event.deltaX < 0)) {
           if (timing.start === undefined) requestAnimationFrame(tick);
           timing.start = performance.now();
         }
       }, { capture: true });
-      else document.addEventListener('click', event => {
-        if (timing.start === undefined && event.target.closest('[data-center-put-away]')) {
-          timing.start = performance.now();
-          requestAnimationFrame(tick);
-        }
-      }, { capture: true });
-    }, { root: nextAtDepth.message_id, swiping: swiping && !phone });
+    }, { root: nextAtDepth.message_id, phone });
     const started = performance.now();
-    // Use the button for the first departure on phones so the earlier
-    // timing recorder can still mark that input. The second is a touch drag.
+    // Measure triage by swipe. The explicit × now stops at the resting page.
     let followUpReceipt;
     try {
-      if (swiping && !phone) await swipeRight(middleSurface ?? section(ask.message_id).locator('.message-preview').first());
-      else await press(put());
+      await swipeRight(middleSurface ?? section(ask.message_id).locator('.message-preview').first());
       if (delayClear) {
         const active = section(nextAtDepth.message_id);
         await active.waitFor();
@@ -485,8 +476,8 @@ try {
           });
           await page.keyboard.press('Meta+z');
           assert.equal(await page.evaluate(() => window.dossierPaint.earlyUndo?.defaultPrevented), true);
-          await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, DONE_GAP);
         }
+        await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, DONE_GAP);
         followUpReceipt = clearReceipt(nextAtDepth.message_id);
         followUpReceipt.catch(() => {});
         await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first(), { showDock: true });
@@ -543,7 +534,9 @@ try {
       ], 'the second command is sent after the first receipt reaches the page');
       await page.unroute(commandPath);
     } else {
-      if (swiping && !phone) await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, DONE_GAP);
+      // Opening the phone Dock can extend the preceding touch stream.
+      if (phone) await page.waitForTimeout(DONE_GAP);
+      else await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, DONE_GAP);
       await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first());
     }
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
