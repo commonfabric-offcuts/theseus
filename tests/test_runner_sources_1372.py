@@ -99,8 +99,11 @@ class SourceRetention(unittest.TestCase):
         alias = self.instance / 'cli'
         alias.symlink_to(self.copies[1] / 'bin/aim-next-runner')
         before = set(self.parent.iterdir())
-        runner_sources.prune(self.runner, self.live.name, set(), connectors=['--cli=./cli'])
-        self.assertEqual(set(self.parent.iterdir()), before)
+        with self.assertRaises(ValueError):
+            runner_sources._connector_paths({'local': {'command': 'run', 'args': ['--cli', 'cli']}})
+        for value in ['--cli=./cli', '--cli=cli', 'CLI=cli', 'dir/cli']:
+            runner_sources.prune(self.runner, self.live.name, set(), connectors=[value])
+            self.assertEqual(set(self.parent.iterdir()), before)
         runner_sources.prune(self.runner, self.live.name, set(), connectors=['CLI=' + str(alias)])
         self.assertEqual(set(self.parent.iterdir()), {self.runner, self.live, self.copies[1], *self.copies[-10:]})
         self.assertTrue(alias.is_file())

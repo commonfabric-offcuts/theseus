@@ -53,8 +53,19 @@ def seat_pins(db, directory):
 
 
 def _connector_paths(servers):
-    return {value for server in (servers or {}).values() if 'command' in server
-            for value in (server['command'], *server['args'])}
+    values = set()
+    for server in (servers or {}).values():
+        if 'command' not in server:
+            continue
+        values.add(server['command'])
+        args = server['args']
+        for index, value in enumerate(args):
+            # Bare words are usually flags or data. A named CLI operand
+            # needs a definite path even when it contains no slash.
+            if value == '--cli' and (index + 1 == len(args) or not os.path.isabs(args[index + 1])):
+                raise ValueError('unresolved connector CLI')
+            values.add(value)
+    return values
 
 
 def _connector_pins(values):
@@ -68,7 +79,7 @@ def _connector_pins(values):
         path = Path(name)
         if path.is_absolute():
             pins.update(_references([path.resolve(strict=True)]))
-        elif '/' in name and '://' not in name:
+        elif (separator and key in ('--cli', 'CLI')) or ('/' in name and '://' not in name):
             raise ValueError('unresolved relative connector path')
     return pins
 
