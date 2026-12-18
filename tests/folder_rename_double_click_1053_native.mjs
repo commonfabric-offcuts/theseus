@@ -131,8 +131,8 @@ try {
           assert.equal(await expanded(), state, 'clearing selection on the first press preserves disclosure');
           await edit.press('Escape');
           await edit.waitFor({ state: 'detached' });
+          report.cases.push({ colorScheme, beforeSelectionClear: state });
         }
-        await title.click({ position: { x: 5, y: 7 } });
         await waitExpanded('false');
         await badge.dblclick();
         assert.equal(await expanded(), 'false', 'two clicks on the badge keep the folder folded');
