@@ -21,7 +21,7 @@ import re
 
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
-from .contract import READABLE, Refusal, _bounded_page, _page_size
+from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size, organises
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
@@ -32,6 +32,7 @@ from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_a
 from .standing_conversation import is_conversation
 from .whispers import STAYS, VISIBLE
 from .removal import ACTIVE
+from .visual_parts import part_counts, parts_written, record_part_use, visual_parts
 
 
 COVER_WAIT_SCHEMA = [
@@ -780,6 +781,8 @@ class Covers:
         revisions["cover_revision"] += 1
         version = self._record_cover(db, actor, root, before, value, revisions["cover_revision"])
         version = self._cover_refreshed(db, actor, root, before, value, revisions["cover_revision"], version)
+        if stands and not before["stands"]:
+            record_part_use(db, topic["workspace_id"], actor, parts_written({"stands": stands}))
         cover = current_acts(db, actor, [root["id"]])[root["id"]]["cover"]
         return dict(revisions, message_id=root["id"], topic_id=root["topic_id"], cover=cover, acts_version=version), [
             {"kind": "acts", "id": root["topic_id"], "version": version}]
@@ -862,6 +865,14 @@ class Covers:
         payload_images(db, actor, [acts["cover"]])
         if "cover_nature" in acts:
             result["nature"] = acts["cover_nature"]
+        if message["private_to"] is None:
+            authorship = dict(section_patch or {})
+            if "stands" in fields:
+                authorship["stands"] = fields["stands"]
+            payload = (acts["cover"] or {}).get("payload") if "payload" in fields else None
+            used = parts_written(authorship, payload_image=payload.get("image") if payload else None,
+                                 hero=value.get("hero"), hero_written="hero_from" in fields)
+            record_part_use(db, topic["workspace_id"], actor, used)
         return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
             {"kind": "acts", "id": message["topic_id"], "version": version}]
 
@@ -892,6 +903,20 @@ class Covers:
             version = self._record_cover(db, actor, root, before, value, row["revision"] + 1)
             affected.append({"kind": "acts", "id": row["topic_id"], "version": version})
         return affected
+
+    def _view_visual_parts(self, db, actor, args):
+        result = {"instance_id": self.instance_id, "parts": visual_parts()}
+        if "workspace_id" not in args:
+            if "actor_id" in args:
+                raise Refusal("INVALID_ARGUMENT", "A writer's visual part usage names an outcome")
+            return result
+        workspace = self._workspace(db, actor, args["workspace_id"])
+        writer = _identifier(args.get("actor_id", actor), "actor_id")
+        if writer != actor and not organises(workspace, actor):
+            raise Refusal("FORBIDDEN", "Only the outcome owner or coordinator can read another writer's counts")
+        result["usage"] = {"workspace_id": workspace["id"], "actor_id": writer,
+                           "counts": part_counts(db, workspace["id"], writer)}
+        return result
 
     def _view_dossier_cover(self, db, actor, args):
         """The cover of the dossier a message is in, for the agent about to write it: the dossier's first message, its

@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from aim_next.visual_parts import parts_written
+import test_dossier_covers
+import test_topic_images
+
+
+PARTS = ("payload-picture", "hero", "timeline", "chart", "status-table", "checks", "now-next")
+TIMELINE = "| Time | Event |\n| --- | --- |\n| 09:00 | Checked |\n| Next | Publish |"
+STATUS = "| Work | State |\n| --- | --- |\n| Reader | Ready |"
+CHART = "## Cycle time {bars goal=300}\n\n| Page | Time |\n| --- | --- |\n| Reader | 217 ms |"
+STEPS = "| Slot | Work |\n| --- | --- |\n| Now | Check |\n| Next | Publish |"
+
+
+class VisualPartCase(test_dossier_covers.CoverCase):
+    ready_picture = test_topic_images.TopicImagesCase.ready
+
+    def usage(self, reader, writer=None):
+        args = {"workspace_id": "w1"}
+        if writer is not None:
+            args["actor_id"] = writer
+        return self.store.view(reader, "visual_parts", args)["usage"]["counts"]
+
+    def test_registry_is_complete_in_order_and_independent_of_outcome_data(self):
+        before = self.store.view("owner", "visual_parts", {})
+        self.assertEqual(self.store.view("outsider", "visual_parts", {}), before)
+        self.assertNotIn("usage", before)
+        self.assertEqual(tuple(part["id"] for part in before["parts"]), PARTS)
+        for part in before["parts"]:
+            self.assertEqual(set(part), {"id", "title", "data_shape", "presentation", "when_to_use", "example"})
+            self.assertTrue(all(isinstance(value, str) and value.strip() for value in part.values()))
+            self.assertEqual(len(part["example"].splitlines()), 1, part)
+            self.assertTrue(part["example"].startswith("aim-next cover ROOT "))
+        self.assertEqual(tuple(self.usage("owner")), PARTS)
+        for reader, args, code in (
+            ("owner", {"actor_id": "agent-a"}, "INVALID_ARGUMENT"),
+            ("outsider", {"workspace_id": "w1"}, "FORBIDDEN"),
+            ("agent-b", {"workspace_id": "w1", "actor_id": "agent-a"}, "FORBIDDEN"),
+        ):
+            with self.subTest(reader=reader):
+                self.assertEqual(self.store.view(reader, "visual_parts", args)["error"]["code"], code)
+
+    def test_only_authored_parts_count_for_the_correct_writer_once_per_revision(self):
+        root = self.post("Review the release")
+        args = {"nature": "Tracking", "sections": {"why": "- [x] Sample\n- [ ] Confirm",
+                "what": STATUS + "\n\n" + CHART, "when": TIMELINE, "how": STEPS, "log": STEPS}}
+        envelope = self.envelope("stack.cover", {"message_id": root}, args, {"cover_revision": 0})
+        self.committed(self.store.command("agent-a", envelope))
+        self.committed(self.store.command("agent-a", envelope))
+        first = dict.fromkeys(PARTS, 1)
+        first.update({"payload-picture": 0, "hero": 0})
+        self.assertEqual(self.usage("owner", "agent-a"), first)
+        self.assertEqual(self.usage("agent-b"), dict.fromkeys(PARTS, 0))
+
+        self.committed(self.cover(root, {"note": "Just a note"}, revision=1))
+        self.committed(self.cover(root, {"sections": {"why": None}}, revision=2))
+        self.rejected(self.cover(root, {"sections": {"how": STEPS}}, revision=2), "REVISION_CONFLICT")
+        self.committed(self.cover(root, {"sections": {"how": STEPS}}, revision=3, actor="agent-b"))
+        self.assertEqual(self.usage("agent-a"), first)
+        self.assertEqual(self.usage("owner", "agent-b"), dict.fromkeys(PARTS, 0) | {"now-next": 1})
+
+    def test_picture_usage_requires_a_projected_picture_and_ignores_automatic_acceptance(self):
+        self.ready_picture("map-photo", "one.png", actor="agent-a")
+        root, plain, _ = self.dossier()
+        self.committed(self.cover(root, {"payload": self.payload(plain)}))
+        self.assertEqual(self.usage("agent-a")["payload-picture"], 0)
+        image = self.post("The map is ready.", actor="agent-a", reply_to=root, attachments=[{"id": "map-photo"}])
+        self.committed(self.cover(root, {"payload": self.payload(image)}, revision=1))
+        self.committed(self.thumb(image))
+        self.assertEqual(self.usage("agent-a")["payload-picture"], 1)
+        self.assertEqual(self.usage("owner")["payload-picture"], 0)
+
+    def test_a_rough_first_cover_counts_the_parts_it_writes(self):
+        root = self.post("Start the verification")
+        reply = self.post("I will check it.", actor="agent-a", reply_to=root)
+        self.committed(self.command("stack.birth", {"reply_id": reply, "nature": "Build", "stands": "- [ ] Check"},
+                                    target={"message_id": root}, expected={"name_revision": 0, "cover_revision": 0},
+                                    actor="agent-a"))
+        self.assertEqual(self.usage("agent-a")["checks"], 1)
+
+    def test_whisper_and_quoted_or_fenced_examples_do_not_add_usage(self):
+        whisper = self.post("Private fixture", whisper=True, addressees=["agent-a"])
+        self.committed(self.cover(whisper, {"sections": {"when": TIMELINE, "how": STEPS}}))
+        quoted = "\n".join("> " + line for line in STATUS.splitlines())
+        public = self.post("Public fixture")
+        self.committed(self.cover(public, {"sections": {"what": quoted, "when": "```\n" + TIMELINE + "\n```"}}))
+        self.assertEqual(self.usage("owner", "agent-a"), dict.fromkeys(PARTS, 0))
+
+    def test_hero_counts_once_when_the_payload_names_the_same_image(self):
+        hero = {"message_id": "opening", "media_id": "picture"}
+        image = {"id": "picture"}
+        self.assertEqual(parts_written({}, payload_image=image, hero=hero, hero_written=True), {"hero"})
+        self.assertEqual(parts_written({}, payload_image=image, hero=hero), set())
+        self.assertEqual(parts_written({}, payload_image={"id": "second"}, hero=hero, hero_written=True),
+                         {"hero", "payload-picture"})

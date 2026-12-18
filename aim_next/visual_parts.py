@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+"""Cover visual parts and bounded usage counts for their writers."""
+
+import json
+import math
+import re
+
+from .cover_echo import _BAR_NUMBER, _bar_table, _checks, _sections
+
+
+_PART_FIELDS = ("id", "title", "data_shape", "presentation", "when_to_use", "example")
+_PARTS = (
+    ("payload-picture", "Payload picture", "The cover payload names a message with an inline picture.",
+     "A full-width picture below the payload text and link.",
+     "Use it when a picture is part of the result.",
+     'aim-next cover ROOT --payload "Finished map" --from MESSAGE'),
+    ("hero", "Hero", "The cover names a message and its picture.",
+     "A wide crop under the header. A matching payload picture appears once.",
+     "Use it when the picture should orient the reader before they read.",
+     "aim-next cover ROOT --hero-from MESSAGE"),
+    ("timeline", "Timeline", "A When table headed Time or When, with an event alongside it. Use Next for a future row.",
+     "An open timeline with a dot and time per event, and a hollow dot for Next.",
+     "Use it to show what happened in order and what happens next.",
+     r"aim-next cover ROOT --when $'| Time | Event |\n| --- | --- |\n| 09:00 | Checked |\n| Next | Publish |'"),
+    ("chart", "Chart", "A two-column label and numeric table below a heading ending in {bars} or {bars goal=300}. Values can include units.",
+     "Horizontal bars with their values and an optional dashed goal line.",
+     "Use it to compare measurements on the same scale.",
+     r"aim-next cover ROOT --what $'## Cycle time {bars goal=300}\n\n| Page | Time |\n| --- | --- |\n| Reader | 217 ms |'"),
+    ("status-table", "Status table", "A What table with a State column.",
+     "A table with state values shown as pills.",
+     "Use it when several items are in different states.",
+     r"aim-next cover ROOT --what $'| Work | State |\n| --- | --- |\n| Reader | Ready |'"),
+    ("checks", "Checks", "A single Markdown task list.",
+     "A checklist with completion marks and a count.",
+     "Use it to show what has been verified and what remains.",
+     r"aim-next cover ROOT --what $'- [x] Chromium\n- [ ] WebKit'"),
+    ("now-next", "Now/Next", "A Slot table with a Now or Next row and its detail.",
+     "A strip of labeled rows for the current and next actions.",
+     "Use it to tell the reader what is happening and what follows.",
+     'aim-next cover ROOT --now "Running the checks" --next "Review the results"'),
+)
+_PART_IDS = tuple(part[0] for part in _PARTS)
+_GOAL_HEADING = re.compile(r"[ \t]+\{bars goal=(" + _BAR_NUMBER.pattern + r")\}$")
+
+
+def visual_parts():
+    return [dict(zip(_PART_FIELDS, part)) for part in _PARTS]
+
+
+def parts_written(sections, *, payload_image=None, hero=None, hero_written=False):
+    """Match authored cover blocks, excluding quoted and fenced examples."""
+    used = set()
+    if hero and hero_written:
+        used.add("hero")
+    if payload_image and (not hero or payload_image["id"] != hero["media_id"]):
+        used.add("payload-picture")
+    for field, text in sections.items():
+        if not text:
+            continue
+        for label, bars, lines, tables in _sections(field, text):
+            goal = _GOAL_HEADING.search(label)
+            chart = bars is not None or goal and math.isfinite(float(goal[1]))
+            if not tables and _checks(lines):
+                used.add("checks")
+            for header, rows in tables:
+                aligned = [cells for _, cells in rows if len(cells) == len(header)]
+                if chart and _bar_table(header, rows, allow_units=True):
+                    used.add("chart")
+                    chart = False
+                elif header[0] == "Slot":
+                    if len(header) >= 2 and any(row[0].casefold() in ("now", "next") and row[1] for row in aligned):
+                        used.add("now-next")
+                elif field == "when" and header[0] in ("Time", "When") and len(header) >= 2:
+                    if any(row[0] and row[1] for row in aligned):
+                        used.add("timeline")
+                elif field == "what" and "State" in header and "Step" not in header:
+                    state = header.index("State")
+                    if any(row[state] for row in aligned):
+                        used.add("status-table")
+    return used
+
+
+def _usage_key(workspace, writer):
+    return "cover_visual_parts_v1:" + json.dumps([workspace, writer], separators=(",", ":"))
+
+
+def part_counts(db, workspace, writer):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (_usage_key(workspace, writer),)).fetchone()
+    stored = json.loads(row[0]) if row else {}
+    return {part: stored.get(part, 0) for part in _PART_IDS}
+
+
+def record_part_use(db, workspace, writer, used):
+    if not used:
+        return
+    counts = part_counts(db, workspace, writer)
+    for part in used:
+        counts[part] += 1
+    db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (_usage_key(workspace, writer), json.dumps(counts, separators=(",", ":"))))

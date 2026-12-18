@@ -216,10 +216,14 @@ def _checks(lines):
     return f"checks, {done} of {total}" if total else None
 
 
-def _bar_table(header, rows):
+def _bar_table(header, rows, *, allow_units=False):
     """Match the renderer's two-cell rows with finite decimal values."""
+    def number(value):
+        parsed = _BAR_NUMBER.match(value) if allow_units else _BAR_NUMBER.fullmatch(value)
+        return parsed is not None and math.isfinite(float(parsed[0]))
+
     return len(header) == 2 and bool(rows) and all(
-        len(row) == 2 and row[0] and _BAR_NUMBER.fullmatch(row[1]) and math.isfinite(float(row[1]))
+        len(row) == 2 and row[0] and number(row[1])
         for _, row in rows
     )
 

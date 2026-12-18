@@ -40,6 +40,24 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
 
 A cover with every field clear is no cover, and the page shows none.
 
+### Visual parts
+
+The authenticated `visual_parts` view with empty arguments returns the
+ordered `parts` registry. Each part has an `id`, `title`, `data_shape`,
+`presentation`, `when_to_use`, and `example`. Covers, wiki, Wheelhouse,
+For you, CLI help, and cover quality checks can use this same read. The
+registry describes each part and does not change how a cover is stored.
+
+Send `workspace_id` to also read `usage` for yourself, or send that ID and
+`actor_id` to read a writer's usage as the outcome owner or coordinator.
+The read requires membership or ownership of the outcome. It provides
+`workspace_id`, `actor_id`, and `counts` keyed by part ID. Counts start
+with writes recorded after this feature is installed. A committed public
+cover revision counts each visual part the writer supplies at most once.
+Writing a nonempty section again counts its parts. Untouched sections,
+cleared parts, note-only revisions, automatic changes, and whispers add
+no usage. Replaying a command keeps its original count.
+
 ### Cover changes in the Record
 
 `aim-next cover ROOT --expected 2 --what "Checks passed" --note "Verified both browsers"`
