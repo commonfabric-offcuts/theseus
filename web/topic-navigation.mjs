@@ -26,7 +26,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
 export function followPlainLink(event, open) {
@@ -34,6 +34,7 @@ export function followPlainLink(event, open) {
   event.preventDefault();
   return open();
 }
+export const topicAgentsTarget = id => ({ kind: 'topic', id, view: 'agents' });
 export const topicWikiTarget = (id, wiki = null, page = null, section = null) => ({
   kind: 'topic', id, ...(wiki === null ? { knowledge: '1' } : { wiki, ...(page === null ? {} : { wikiPage: page }) }),
   ...(section === null ? {} : { wikiSection: section }),
@@ -55,6 +56,7 @@ export function routeKey(route) {
   if ('wikiPage' in route && (!route.wiki || !/^kp-.+$/u.test(route.wikiPage))) badRoute();
   if ('wikiSection' in route && !route.wikiPage) badRoute();
   if ('wiki' in route && !/^wiki-.+$/u.test(route.wiki)) badRoute();
+  if (route.kind === 'topic' && 'view' in route && (route.view !== 'agents' || optional.length !== 1)) badRoute();
   if ('knowledge' in route && (route.knowledge !== '1' || route.wiki)) badRoute();
   if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage', 'wikiSection'].includes(key))) badRoute();
   // Landing links name a message. A waiting landing may need its Reader.
@@ -80,6 +82,7 @@ export function routeHref(route) {
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
     ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) }) + menuRouteHash(route);
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
+  if (route.kind === 'topic' && route.view === 'agents') return '?' + new URLSearchParams({ topic: route.id, view: route.view });
   if (isKnowledgeRoute(route)) return '?' + new URLSearchParams({
     topic: route.id, ...(route.wiki ? { wiki: route.wiki, ...(route.wikiPage ? { page: route.wikiPage } : {}),
       ...(route.wikiSection ? { section: route.wikiSection } : {}) } : { view: 'knowledge' }),
@@ -115,6 +118,7 @@ export function parseRoute(url) {
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
+  else if (keys.length===2 && p.has('topic') && p.get('view')==='agents') route=topicAgentsTarget(p.get('topic'));
   else if (keys.length===2 && p.has('topic') && p.get('view')==='knowledge') route=topicWikiTarget(p.get('topic'));
   else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page','section'].includes(key))) {
     if (p.has('page') && p.has('wiki_page')) badRoute();

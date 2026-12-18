@@ -72,7 +72,7 @@ import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { answerDismissalArgs, openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readBuildUnread } from './things-rail.mjs';
-import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, topicWikiTarget, isKnowledgeRoute, paintChanged, changedSince, writingImagesAttached, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
+import { readTopicList, readOutcomeUnread, TopicPages, WorkspacePages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, topicAgentsTarget, topicWikiTarget, isKnowledgeRoute, followPlainLink, paintChanged, changedSince, writingImagesAttached, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -222,7 +222,7 @@ let pendingKnowledgeActions = null;
 let phoneTopicWaits = 0, topicAnswerCount = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title, options) => openDestination(target, title, null, false, options), retire: ids => { document.body.removeAttribute('data-outcome-conversation'); topicPins?.dispose(); stopForYouActivation?.(); forYouWindow?.dispose(); closeTopicKnowledge(true); wikiFiling?.close(); dossierLift?.close(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, { force: true }); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -6868,7 +6868,7 @@ async function openContestedWiki(topicId, wikiId, { question, current = () => tr
     if (!here() || !frame?.active()) return false;
     const found = await frame.reviewContested(question, here);
     if (!here() || !frame.active() || found === null) return false;
-    rememberWikiView(topicWikiTarget(topicId, wikiId), true);
+    rememberTopicView(topicWikiTarget(topicId, wikiId), true);
     if (!found) {
       stayedWhy(question ? 'This question is no longer contested.' : 'There are no contested questions to review.');
     }
@@ -10078,7 +10078,7 @@ async function checkAvailability(read, current, topicDenied = true) {
       warning.replaceChildren();
       delete warning.warningKey;
     }
-    closeTopicAgents(false, true);
+    closeTopicAgents(false, { force: true });
     closeTopicKnowledge(true);
     wikiFiling?.close();
     dossierLift?.close();
@@ -11261,34 +11261,12 @@ async function initialize() {
   };
   paintWorkspace(workspace);
   teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
-  const openAgentsTab = opener => {
-    if (closeTopicKnowledge() === false) return;
-    beginWikiChoice();
-    if (topic) rememberWikiView({ kind: 'topic', id: topic.id }, true);
-    if (topicAgents) {
-      if (!desktopTopicBar?.active) return closeTopicAgents();
-      if (!topicAgents.day && !topicAgents.directMember) return;
-      if (!closeTopicAgents(false)) return;
-    }
-    participantsPanel.toggle(false, false);
-    return run(() => showTopicAgents({ opener }));
-  };
+  teamLink.href = routeHref(topicAgentsTarget(topic.id));
   desktopTopicBar = new TopicHeaderBar({
     header: $('topic-title').closest('.topic-header'), title: $('topic-title'), people: $('topic-people'), team: teamLink,
     reader: bootstrap.actor,
     pillMenu: openTopicPillMenu,
-    feed: () => {
-      const fromKnowledge = Boolean(topicKnowledgeHost);
-      if (closeTopicKnowledge() === false) return;
-      beginWikiChoice();
-      if (topic) rememberWikiView({ kind: 'topic', id: topic.id }, true);
-      const opener = topicAgents?.opener;
-      if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
-      else if (closeTopicAgents(false)) window.scrollTo({
-        top: fromKnowledge && topicTabScroll?.topic === topic?.id ? topicTabScroll.feed : 0,
-        behavior: 'instant',
-      });
-    },
+    feed: () => openFeedTab(true),
     agents: openAgentsTab,
     knowledge: opener => {
       if (!topicKnowledge && topic) {
@@ -11361,7 +11339,7 @@ async function initialize() {
     remove: (id, revision) => setParticipation(id, false, revision),
     named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
-  teamLink.onclick = () => openAgentsTab(teamLink);
+  teamLink.onclick = event => followPlainLink(event, () => openAgentsTab(teamLink));
   const headerNote = topic.kind === 'conversation' ? null : $('phone-note');
   for (const button of [$('new-message'), headerNote]) {
     button?.addEventListener('click', event => {
@@ -12359,7 +12337,7 @@ async function initialize() {
   if (isKnowledgeRoute(route) && stillArriving()) run(() => openWikiAddress(route, stillArriving, wikiAccess));
   const pickTopicAgents = !isKnowledgeRoute(route) && !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
     managesTopic(topic, bootstrap.actor) && !views.participants.some(topicWorker);
-  restoreTopicAgents(teamAgentArrival ?? (pickTopicAgents ? {} : null));
+  restoreTopicAgents(teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -12971,17 +12949,22 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   const landing = ++landingSerial;
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
+    if (target.view === 'agents') {
+      if (reader?.dialog.open) {
+        topicNavigation?.cancelPending();
+        await reader.close();
+        if (reader.dialog.open || retired || topicUnavailable || landing !== landingSerial) return false;
+      }
+      return openAgentsTab($('topic-team-link'), !popped);
+    }
     if (wikiRoute) {
       topicNavigation?.cancelPending();
       const fromTab = from === desktopTopicBar?.knowledgeTab;
       return run(() => openWikiAddress(target, () => landing === landingSerial && !retired && !topicUnavailable, null, !popped, fromTab));
     }
-    if (Object.keys(target).length === 2 && (topicKnowledgeHost || isKnowledgeRoute(topicNavigation?.current) ||
+    if (Object.keys(target).length === 2 && (topicNavigation?.current?.view === 'agents' || topicKnowledgeHost || isKnowledgeRoute(topicNavigation?.current) ||
         (!popped && isKnowledgeRoute(shell.route())))) {
-      topicNavigation?.cancelPending();
-      if (closeTopicKnowledge() === false) return false;
-      rememberWikiView(target, !popped);
-      return true;
+      return openFeedTab(!popped);
     }
   }
   let noteOpening = null;
@@ -13729,7 +13712,37 @@ function beginWikiChoice() {
   return () => landing === landingSerial && !retired && !topicUnavailable;
 }
 
-function rememberWikiView(route, explicit = false) {
+function openFeedTab(explicit) {
+  const fromKnowledge = Boolean(topicKnowledgeHost);
+  if (closeTopicKnowledge() === false) return false;
+  beginWikiChoice();
+  const opener = topicAgents?.opener;
+  const restore = opener?.isConnected && opener !== $('topic-team-link');
+  if (!closeTopicAgents(Boolean(restore), { switchingTabs: true })) return false;
+  rememberTopicView(topicTarget(topic.id), explicit);
+  if (!restore) window.scrollTo({
+    top: fromKnowledge && topicTabScroll?.topic === topic.id ? topicTabScroll.feed : 0,
+    behavior: 'instant',
+  });
+  return true;
+}
+
+function openAgentsTab(opener, explicit = true) {
+  if (closeTopicKnowledge() === false) return false;
+  beginWikiChoice();
+  if (topicAgents) {
+    if (explicit && !desktopTopicBar?.active) return closeTopicAgents();
+    if ((topicAgents.day || topicAgents.directMember) && !closeTopicAgents(false, { switchingTabs: true })) return false;
+  }
+  participantsPanel.toggle(false, false);
+  const opening = run(() => showTopicAgents({ opener }));
+  // The pane is mounted before the roster loads. A late response cannot
+  // write a history entry after the reader has chosen another tab.
+  if (topicAgents) rememberTopicView(topicAgentsTarget(topic.id), explicit);
+  return opening;
+}
+
+function rememberTopicView(route, explicit = false) {
   const navigation = topicNavigation, landing = landingSerial;
   if (!navigation) return;
   const current = () => !retired && topic?.id === route.id && landingSerial === landing;
@@ -13788,7 +13801,7 @@ async function openWikiAddress(route, current, access = null, explicit = false, 
       if (!attached()) return false;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
       if (!await knowledge.showClosedWikiAddress(paintClosedWikiAddress, attached)) return false;
-      rememberWikiView(route, explicit);
+      rememberTopicView(route, explicit);
       return true;
     }
     if (!attached()) return false;
@@ -13805,7 +13818,7 @@ async function openWikiAddress(route, current, access = null, explicit = false, 
         !await frame.openOverview({ current: attached, explicit })) return false;
   }
   if (!attached()) return false;
-  rememberWikiView(route, explicit);
+  rememberTopicView(route, explicit);
   if (fromTab && route.wiki && topicTabScroll?.topic === route.id) {
     window.scrollTo({ top: topicTabScroll.knowledge, behavior: 'instant' });
   }
@@ -13913,7 +13926,7 @@ function knowledgeControls(current) {
 function showTopicKnowledge(restoreScroll = false) {
   if (topicKnowledgeOpening) return topicKnowledgeOpening;
   if (topicKnowledge || !topic || retired || topicUnavailable || shell.peopleFenced || api.signedOut ||
-      authorityReviewPending() || !closeTopicAgents(false)) return;
+      authorityReviewPending() || !closeTopicAgents(false, { switchingTabs: true })) return;
   participantsPanel?.toggle(false, false);
   closeWindowAgentCard();
   panes.things?.leave();
@@ -13958,7 +13971,7 @@ function showTopicKnowledge(restoreScroll = false) {
         if (!current()) return;
         // A foreign Wiki can open in this Knowledge tab, but its link belongs to its own topic.
         const route = wiki?.topic_id === topicId ? topicWikiTarget(topicId, wiki.id, page) : topicWikiTarget(topicId);
-        rememberWikiView(route, explicit);
+        rememberTopicView(route, explicit);
       },
       destinations: async () => (await readPencilOutcomes(current))?.rows ?? [],
       updateCount: value => desktopTopicBar?.setKnowledgeCount(value),
@@ -14026,7 +14039,7 @@ function showTopicKnowledge(restoreScroll = false) {
   return opening;
 }
 
-function closeTopicAgents(restore = true, force = false) {
+function closeTopicAgents(restore = true, { force = false, switchingTabs = false } = {}) {
   if (force) for (const toast of document.querySelectorAll('[data-agent-undo-pin]')) toast.remove();
   const showing = topicAgents;
   if (!showing) return true;
@@ -14046,6 +14059,7 @@ function closeTopicAgents(restore = true, force = false) {
   delete document.body.dataset.agentDay;
   syncForYouDossier();
   if (!force && showing.returnToTeam && topic?.id) shell.rename({ kind: 'topic', id: topic.id }, location.hash);
+  if (!force && !switchingTabs && topicNavigation?.current?.view === 'agents') rememberTopicView(topicTarget(topic.id), true);
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
   desktopTopicBar?.setAgents(false);
@@ -14418,9 +14432,9 @@ function takeAgentsReload(place) {
     ? saved.options : null;
 }
 
-function restoreTopicAgents(arrival) {
+function restoreTopicAgents(arrival, stillArriving) {
   const options = takeAgentsReload(topic.id) ?? arrival;
-  if (options && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
+  if (options && stillArriving() && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
 }
 
 function emptyTopicForFirstMessage() {
@@ -14462,7 +14476,7 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
       topicAgents.focusGridMember?.();
       return;
     }
-    if (!closeTopicAgents()) return;
+    if (!closeTopicAgents(true, { switchingTabs: true })) return;
   }
   closeWindowAgentCard();
   const host = $('team-page'), toggle = $('topic-team-link');

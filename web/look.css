@@ -202,7 +202,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     background-color: var(--chip-fill);
     border-color: var(--chip-edge);
   }
-  button.topic-header-tab {
+  :is(button, a.topic-team-link).topic-header-tab {
     border: 0;
     background-color: transparent;
     color: #8e8e8e;
