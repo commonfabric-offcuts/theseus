@@ -2,7 +2,10 @@ import { FloatingWindow, clamp, raiseWindowGroup, windowDrag } from './floating-
 import { imageDensity, stepZoom, zoomKey } from './image-view.mjs';
 import { wheelDeltas } from './window-scroll.mjs';
 import { imageTabGesture, imageWindowHref, openImageTab } from './image-window-links.mjs';
-import { verifiedImage } from './image-rail-menu.mjs';
+import { attachmentMenuItems, imageAddress, verifiedImage } from './image-rail-menu.mjs';
+import { imageUpdate } from './image-update.mjs';
+import { glyph } from './glyphs.mjs';
+import { waitingDots } from './outcome-conversation.mjs';
 import { messageWriter } from './message-attribution.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { timeNode } from './times.mjs';
@@ -41,6 +44,21 @@ class ImageWindow {
     });
     frame.panel.classList.add('image-window');
     frame.more.setAttribute('aria-label', 'More image actions');
+    this.ask = button(doc, '', () => this.askForUpdate(), 'Ask for update');
+    this.ask.hidden = true;
+    this.copy = button(doc, '', () => this.copyImage.act(), 'Copy image');
+    this.copy.title = 'Copy image';
+    this.copy.append(glyph('copy', doc));
+    for (const control of [this.ask, this.copy]) {
+      control.className = 'floating-window-action';
+      frame.header.insertBefore(control, frame.more);
+    }
+    const current = () => this.current() && Boolean(this.media);
+    this.readImage = () => verifiedImage(owner.handles, this.ref, current, this.media);
+    [this.copyLink, this.copyImage, this.download] = attachmentMenuItems({
+      doc, inline: true, label: 'Image', address: () => imageAddress(this.ref),
+      read: this.readImage, current, notice: owner.notice,
+    });
     this.expand = button(doc, '', () => this.toggleHeight());
     this.expand.className = 'floating-window-action image-window-expand';
     frame.header.insertBefore(this.expand, frame.more);
@@ -110,13 +128,13 @@ class ImageWindow {
     this.percent = doc.createElement('span');
     this.percent.className = 'image-window-percent';
     this.plus = button(doc, '+', () => this.step(1), 'Zoom in');
-    this.fit = button(doc, 'Fit', () => this.setZoom(null));
+    this.fit = button(doc, 'Fit', () => this.fitPicture());
     this.screen = button(doc, 'Screen size', () => this.setZoom(1));
     const sizes = doc.createElement('div');
     sizes.className = 'image-window-sizes';
     sizes.append(this.fit, this.screen);
     frame.footer.append(this.link, this.dimensions, this.minus, this.percent, this.plus, sizes);
-    this.controls = [this.expand, this.minus, this.plus, this.fit, this.screen];
+    this.controls = [this.copy, this.expand, this.minus, this.plus, this.fit, this.screen];
     for (const control of this.controls) control.disabled = true;
     frame.layout = () => this.layout();
     frame.panel.addEventListener('keydown', event => {
@@ -125,7 +143,8 @@ class ImageWindow {
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
-      if (action === 'fit' || action === 'screen') this.setZoom(action === 'fit' ? null : 1);
+      if (action === 'fit') this.fitPicture();
+      else if (action === 'screen') this.setZoom(1);
       else this.step(action === 'in' ? 1 : -1);
     });
     // Clicking the picture must keep keyboard zoom local to this window.
@@ -172,6 +191,7 @@ class ImageWindow {
       this.status.hidden = true;
       this.image.hidden = false;
       for (const control of this.controls) control.disabled = false;
+      this.paintAsk();
       this.frame.place();
       owner.changed();
     };
@@ -199,6 +219,8 @@ class ImageWindow {
       if (Number.isSafeInteger(source.sent_ms))
         byline.append(' · ', timeNode(source.sent_ms, this.frame.panel.ownerDocument));
       this.link.href = routeHref(this.destination());
+      this.update = imageUpdate(this.owner.handles, media, this.owner.win);
+      void this.paintUpdate(this.update);
       if (unchanged) return;
       this.clearImage();
       this.image.alt = attachment.name || 'Image';
@@ -212,6 +234,7 @@ class ImageWindow {
   clearImage() {
     if (this.url) this.owner.win.URL.revokeObjectURL(this.url);
     this.url = null;
+    this.ask.disabled = true;
     this.image.removeAttribute('src');
     this.image.hidden = true;
     this.zoom = this.view = null;
@@ -226,7 +249,9 @@ class ImageWindow {
   }
 
   unavailable() {
-    this.media = null;
+    this.media = this.update = null;
+    this.ask.hidden = true;
+    this.menu?.close(false);
     this.clearImage();
     this.link.removeAttribute('href');
     this.frame.setName('Image unavailable');
@@ -236,13 +261,90 @@ class ImageWindow {
 
   destination() { return topicTarget(this.media.source.topic_id, this.ref.source_ref.id); }
 
+  current() {
+    return this.owner.current() && this.owner.windows.get(keyOf(this.ref)) === this;
+  }
+
+  async paintUpdate(update) {
+    this.ask.hidden = !update;
+    if (!update || this.sending) return;
+    this.checking = true;
+    if (!this.ask.title) this.paintAsk();
+    try {
+      const waiting = await update.waiting();
+      if (this.update !== update || !this.current()) return;
+      this.waiting = waiting;
+      this.retryCheck = false;
+      this.checking = false;
+      this.paintAsk();
+    } catch (error) {
+      if (this.update === update && this.current()) {
+        this.checking = false;
+        this.retryCheck = true;
+        this.paintAsk();
+        this.owner.notice(error);
+      }
+    }
+  }
+
+  paintAsk() {
+    if (!this.update) return;
+    const doc = this.ask.ownerDocument;
+    const pending = this.sending || (this.waiting && !this.retryCheck);
+    const label = this.retryCheck ? 'Retry checking for an image update' : pending ? 'Waiting for an image update' : 'Ask for update';
+    this.ask.disabled = Boolean(this.image.hidden || pending || this.checking);
+    if (this.ask.title === label) return;
+    this.ask.title = label;
+    this.ask.setAttribute('aria-label', label);
+    this.ask.replaceChildren(pending ? waitingDots(doc, label) : glyph('refresh', doc, 17));
+  }
+
+  async askForUpdate() {
+    if (!this.current() || !this.update || this.ask.disabled) return;
+    if (this.retryCheck) return this.paintUpdate(this.update);
+    this.sending = true;
+    this.paintAsk();
+    try {
+      // The picture may have been removed since the last live refresh.
+      const media = await this.readImage();
+      const update = imageUpdate(this.owner.handles, media, this.owner.win);
+      if (!update || !this.current()) return;
+      await update.send(() => {
+        if (this.current()) this.owner.close(this);
+      });
+    } catch (error) {
+      if (this.current()) this.owner.notice(error);
+    } finally {
+      this.sending = false;
+      if (this.current()) void this.paintUpdate(this.update);
+    }
+  }
+
+  fitPicture() {
+    if (this.zoom == null && !this.frame.state.beforeFullHeight) this.toggleHeight();
+    else this.setZoom(null);
+  }
+
   more(anchor) {
+    const { frame } = this;
+    const item = (control, label, icon, keys) => ({
+      label, glyph: icon, keys, disabled: control.disabled || (frame.state.folded && frame.footer.contains(control)),
+      act: () => control.click(),
+    });
     this.menu = openMessageMenu({ anchor, label: 'Image', selectRow: false, items: [
-      { label: 'Open in new tab ↗ (⌘-click)', glyph: 'openpage',
+      ...(!this.ask.hidden ? [item(this.ask, 'Ask for update', 'refresh')] : []),
+      ...[this.copyImage, this.copyLink, this.download].map(action => ({ ...action, disabled: this.copy.disabled })),
+      { label: 'Open in new tab', keys: '⌘-click', glyph: 'openpage', disabled: !this.media,
         act: () => this.owner.win.open(imageWindowHref(this.ref), '_blank', 'noopener') },
       { label: 'Open message ›', glyph: 'chevron', disabled: !this.media,
         act: () => this.media && this.owner.openMessage(this.destination(), anchor) },
-      { label: 'Bring all windows to front', glyph: 'up', act: () => this.owner.raiseAll(this.frame) },
+      { ...item(this.expand, this.expand.getAttribute('aria-label'), 'full'), separator: true },
+      item(this.fit, 'Fit', 'image', '0'),
+      item(this.screen, 'Screen size', 'openpage', '1'),
+      item(this.plus, 'Zoom in', 'unfold', '+'),
+      item(this.minus, 'Zoom out', 'fold', '−'),
+      { label: 'Bring all windows to front', glyph: 'up', separator: true, act: () => this.owner.raiseAll(frame) },
+      item(frame.closeButton, 'Close', 'close', 'Esc'),
     ] });
   }
 

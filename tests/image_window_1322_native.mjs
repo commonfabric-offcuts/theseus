@@ -64,13 +64,17 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const topic = 'image-window-1322';
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Ferry timetable' }] });
+  const longName = 'Morning ferry schedule — '.padEnd(296, 'x') + '.png';
   const message = await control({ method: 'agent_message', sender: agent, operation_id: '1322-picture',
     topic_id: topic, source: 'topic', join: true, member: true, divergence_reason: 'Image sizing fixture.',
     addressees: [actor], intent: 'tell', body: 'A mockup and a preview for the morning sailings.',
-    attachments: [await schedule(2160, 1500, 'Schedule.png', true), await schedule(1440, 720, 'Preview.png', false),
+    attachments: [{ ...await schedule(2160, 1500, 'Schedule.png', true), name: longName }, await schedule(1440, 720, 'Preview.png', false),
       { name: 'Half.png', png: [1276, 638] }] });
   assert.equal(message.status, 'committed');
   const source = message.result.message_id;
+  const human = await control({ method: 'agent_message', sender: 'person', operation_id: '1381-human',
+    topic_id: topic, source: 'topic', body: 'My own map.', attachments: [{ name: 'Map.png', png: [640, 480] }] });
+  assert.equal(human.status, 'committed', JSON.stringify(human));
   for (const look of ['black', 'paper']) {
     const context = await browser.newContext({ viewport: { width: 1512, height: 900 }, reducedMotion: 'reduce' });
     await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
@@ -99,7 +103,9 @@ try {
     await image.waitFor();
     assert.equal(await panel.locator('footer').getByText('2160 × 1500 · 2×').count(), 1);
     await check('59%', fit);
-    assert.deepEqual(await panel.locator('header .floating-window-action').allTextContents(), ['⤢', '⋯', '✕']);
+    assert.deepEqual(await panel.locator('header .floating-window-action').evaluateAll(items =>
+      items.map(el => el.getAttribute('aria-label'))),
+    ['Ask for update', 'Copy image', 'Full height', 'More image actions', 'Close window']);
     const original = await panel.boundingBox();
     const restored = async () => {
       const box = await panel.boundingBox();
@@ -233,6 +239,106 @@ try {
     await check('50%', fit);
     await button('Full height').click();
     await check('117%', fit);
+    // Use the same verified schedule from a fresh window. Keep the clipboard
+    // local to this isolated document and consume the promised PNG.
+    await button('Close window').click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => {
+      window.copies = [];
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        async write([item]) {
+          const blob = await item.getType('image/png');
+          window.copies.push([blob.type, blob.size]);
+        },
+        async writeText(text) { window.copiedLink = text; },
+      } });
+    });
+    await thumbs.first().click();
+    await image.waitFor();
+    const header = panel.locator('header');
+    assert.equal(await header.locator('.floating-window-name').textContent(), longName);
+    assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth));
+    const ask = button('Ask for update');
+    await ask.waitFor();
+    const menu = page.getByRole('menu', { name: 'Image', exact: true });
+    const more = () => button('More image actions').click();
+    const choose = async name => {
+      await more();
+      await menu.getByRole('menuitem', { name }).click();
+    };
+    await more();
+    const rights = await menu.locator('.menu-keys').evaluateAll(nodes =>
+      nodes.map(el => Math.round(el.getBoundingClientRect().right)));
+    assert.equal(rights.length, 6);
+    assert.equal(new Set(rights).size, 1);
+    await capture(look + '-menu');
+    await menu.getByRole('menuitem', { name: 'Screen size' }).click();
+    await check('100%', screen);
+    await choose('Fit');
+    await check('59%', fit);
+    await restored();
+    await fit.click();
+    near((await panel.boundingBox()).height, 884);
+    await page.keyboard.press('0');
+    near((await panel.boundingBox()).height, 884);
+    await choose('Back to its size');
+    await restored();
+    await choose('Fit');
+    near((await panel.boundingBox()).height, 884);
+    await button('Back to its size').click();
+    await choose('Zoom in');
+    await check('67%', null);
+    await choose('Zoom out');
+    await check('50%', null);
+    await fit.click();
+    await button('Copy image').click();
+    await page.waitForFunction(() => window.copies.length === 1);
+    await choose('Copy image');
+    await page.waitForFunction(() => window.copies.length === 2);
+    const copies = await page.evaluate(() => window.copies);
+    assert.equal(copies[0][0], 'image/png');
+    assert.ok(copies[0][1] > 100);
+    assert.deepEqual(copies[0], copies[1]);
+    await choose('Copy link');
+    assert.equal(new URL(await page.evaluate(() => window.copiedLink)).search,
+      '?image=1322-picture-media-0&message=' + source);
+    const [download] = await Promise.all([page.waitForEvent('download'), choose('Download')]);
+    assert.equal(await download.failure(), null);
+    await capture(look + '-header');
+    const posted = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === 'message.post');
+    if (look === 'black') await ask.click();
+    else await choose('Ask for update');
+    const response = await posted;
+    const request = response.request().postDataJSON(), receipt = await response.json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    assert.equal(request.target.topic_id, topic);
+    assert.equal(request.args.reply_to, source);
+    assert.equal(request.args.intent, 'ask');
+    assert.deepEqual(request.args.addressees, [agent]);
+    assert.ok(request.args.body.includes(longName));
+    await panel.waitFor({ state: 'detached' });
+    await thumbs.first().click();
+    await header.locator('.item-waiting').waitFor();
+    await page.reload();
+    await header.locator('.item-waiting').waitFor();
+    await capture(look + '-waiting');
+    await more();
+    assert.ok(await menu.getByRole('menuitem', { name: 'Ask for update' }).isDisabled());
+    await page.keyboard.press('Escape');
+    const answer = await control({ method: 'agent_message', sender: agent, operation_id: '1381-answer-' + look,
+      topic_id: topic, reply_to: receipt.result.message_id, reply_without_quote: 'Responding to the image request.',
+      addressees: [actor], intent: 'tell', body: 'The schedule is up to date.' });
+    assert.equal(answer.status, 'committed', JSON.stringify(answer));
+    await ask.waitFor();
+    await choose('Close');
+    await panel.waitFor({ state: 'detached' });
+    await page.locator('.message-card[data-id="' + human.result.message_id + '"] .card-image img').first().click();
+    await image.waitFor();
+    assert.equal(await ask.count(), 0);
+    await more();
+    assert.equal(await menu.getByRole('menuitem', { name: 'Ask for update' }).count(), 0);
+    await menu.getByRole('menuitem', { name: 'Close' }).click();
     report.push({ look, original, full, panned, zoomed, preview, wide });
     await context.close();
   }

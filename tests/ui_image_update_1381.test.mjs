@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { imageUpdate } from '../web/image-update.mjs';
+
+function fixture() {
+  const data = new Map(), sent = [], reads = [];
+  const win = { crypto, localStorage: {
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: key => data.delete(key),
+  } };
+  const bootstrap = { instance_id: 'i', actor: 'reader', authority: { authority_id: 'a', authority_epoch: 3 } };
+  const source = { source_ref: { kind: 'message', id: 'picture' }, topic_id: 'garden', author_kind: 'agent', author: 'artist' };
+  const attachment = { name: 'Border.png', id: 'one' };
+  const ask = { instance_id: 'i', source_ref: { kind: 'message', id: 'request' }, author: 'reader',
+    reply_to: 'picture', intent: 'ask', question: { state: 'waiting', waiting_on: ['artist'] } };
+  const receipt = request => ({ instance_id: 'i', operation_id: request.operation_id, kind: 'message.post',
+    status: 'committed', recorded: true, result: { message_id: 'request' } });
+  const handles = { bootstrap, api: { command: async request => { sent.push(request); return receipt(request); } },
+    view: async (name, args) => { reads.push([name, args]); return ask; } };
+  const open = () => imageUpdate(handles, { source, attachment }, win);
+  return { data, sent, reads, win, bootstrap, source, attachment, ask, receipt, handles, open };
+}
+
+test('1381 only another agent’s public picture can be asked for', () => {
+  const { open, source } = fixture();
+  assert.ok(open());
+  source.whisper = true;
+  assert.equal(open(), null);
+  source.whisper = false;
+  source.author = 'reader';
+  assert.equal(open(), null);
+  source.author = 'person';
+  source.author_kind = 'human';
+  assert.equal(open(), null);
+});
+
+test('1381 retry after lost response uses the exact Ask and only a matched commit closes the window', async () => {
+  const { sent, handles, open, receipt, data, bootstrap } = fixture();
+  let closed = 0;
+  const close = () => closed++;
+  handles.api.command = async request => { sent.push(request); throw Error('interrupted'); };
+  await assert.rejects(open().send(close), /interrupted/);
+  assert.equal(closed, 0);
+  assert.equal(data.size, 1);
+  assert.deepEqual(sent[0].target, { topic_id: 'garden' });
+  assert.deepEqual(sent[0].args.addressees, ['artist']);
+  assert.equal(sent[0].args.intent, 'ask');
+  assert.equal(sent[0].args.reply_to, 'picture');
+  assert.match(sent[0].args.body, /Border.png/);
+  bootstrap.authority.authority_epoch++;
+  await assert.rejects(open().send(close), /earlier/);
+  bootstrap.authority.authority_epoch--;
+  assert.equal(sent.length, 1);
+  handles.api.command = async request => ({ ...receipt(request), operation_id: 'different' });
+  await assert.rejects(open().send(close), /retry/);
+  assert.equal(closed, 0);
+  handles.api.command = async request => { sent.push(request); return receipt(request); };
+  await open().send(close);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.equal(closed, 1);
+  assert.deepEqual(JSON.parse([...data.values()][0]), { message_id: 'request' });
+});
+
+test('1381 waiting follows Core for this reader and picture only, then a new press can ask again', async () => {
+  const { open, reads, ask, attachment, bootstrap, sent } = fixture();
+  await open().send(() => {});
+  attachment.id = 'two';
+  assert.equal(await open().waiting(), false);
+  attachment.id = 'one';
+  bootstrap.actor = 'someone-else';
+  assert.equal(await open().waiting(), false);
+  bootstrap.actor = 'reader';
+  assert.deepEqual(reads, []);
+  assert.equal(await open().waiting(), true);
+  assert.deepEqual(reads, [['source', { source_ref: ask.source_ref }]]);
+  await assert.rejects(open().send(() => {}), /already/);
+  ask.question = { state: 'answered', waiting_on: [] };
+  assert.equal(await open().waiting(), false);
+  await open().send(() => {});
+  assert.notEqual(sent[0].operation_id, sent[1].operation_id);
+  ask.removal = { kind: 'retracted' };
+  ask.question = null;
+  assert.equal(await open().waiting(), false);
+});
+
+test('1381 a recorded refusal leaves the window open and an unknown result can settle later', async () => {
+  const { handles, open, receipt, data } = fixture();
+  let closed = 0, check;
+  handles.api.command = async request => ({ ...receipt(request), status: 'rejected', error: { message: 'Unavailable' } });
+  await assert.rejects(open().send(() => closed++), /Unavailable/);
+  assert.equal(data.size, 0);
+  handles.api.command = async (request, { onChecked }) => {
+    check = () => onChecked(receipt(request));
+    throw Error('checking');
+  };
+  await assert.rejects(open().send(() => closed++), /checking/);
+  assert.equal(closed, 0);
+  check();
+  check();
+  assert.equal(closed, 1);
+  assert.equal(await open().waiting(), true);
+});
+
+test('1381 a tab that closed after the post recovers the Ask without another write', async () => {
+  const { open, attachment, handles, receipt, ask } = fixture();
+  attachment.name = 'West ` @everyone ` @all schedule.png';
+  let pending;
+  handles.api.command = async request => { pending = request; throw Error('lost'); };
+  await assert.rejects(open().send(assert.fail), /lost/);
+  assert.ok(pending.args.body.includes('`` ' + attachment.name + ' ``'));
+  assert.deepEqual(pending.args.addressees, ['artist']);
+  const reads = [];
+  handles.view = async (name, args) => {
+    reads.push([name, args]);
+    return name === 'operation' ? receipt(pending) : ask;
+  };
+  assert.equal(await open().waiting(), true);
+  assert.deepEqual(reads, [['operation', { operation_id: pending.operation_id }], ['source', { source_ref: ask.source_ref }]]);
+  await assert.rejects(open().send(assert.fail), /already/);
+});
+
+test('1381 never dispatches if retry storage is unavailable', async () => {
+  const { open, win, sent } = fixture();
+  win.localStorage.setItem = () => { throw Error('full'); };
+  await assert.rejects(open().send(assert.fail), /full/);
+  assert.deepEqual(sent, []);
+});
