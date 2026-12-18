@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
-import { DONE_GAP } from '../web/message-fold-swipe.mjs';
+import { DONE_GAP, GAP } from '../web/message-fold-swipe.mjs';
 
 const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
 assert.ok(out);
@@ -375,6 +375,7 @@ try {
         return table && table.scrollLeft < initial;
       }, { id: table, initial: initialScroll }, { timeout: 2500 });
       assert.equal(await swipeBand.count(), 0, 'the wide table keeps horizontal scrolling');
+      await page.waitForTimeout(GAP + 30); // Let the table's unfinished pull expire.
       const image = await showCard(picture, '.card-image img, img.card-image');
       await image.hover();
       await page.mouse.wheel(-41, 0);
@@ -541,7 +542,10 @@ try {
         ['request', nextAtDepth.message_id], ['response', nextAtDepth.message_id],
       ], 'the second command is sent after the first receipt reaches the page');
       await page.unroute(commandPath);
-    } else await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first());
+    } else {
+      if (swiping && !phone) await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, DONE_GAP);
+      await swipeRight(section(nextAtDepth.message_id).locator('.message-preview').first());
+    }
     await caught.getByRole('heading', { name: 'Nothing else is new' }).waitFor();
     assert.equal(await page.locator('#inline-kind-dossier-reply').isVisible(), false);
     assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true');
