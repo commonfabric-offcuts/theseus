@@ -157,6 +157,108 @@ class Rollouts(unittest.TestCase):
         self.start()
         self.opened.assert_not_called()
 
+    def assessment(self):
+        source = self.sql("SELECT id FROM messages WHERE topic_id='t1' LIMIT 1")[0][0]
+        requested = self.command('assessment.request', dict(assessor_id='agent-a', team=['agent-b'],
+            assignment='Check the synthetic work', source_message_ids=[source], operator_id='owner'),
+            {'topic_id': 't1'})
+        self.assertEqual(requested['status'], 'committed', requested)
+        return requested['result']['assessment_id']
+
+    def attach(self, identity, thread):
+        return self.command('assessment.attach', dict(thread_id=thread, runtime_digest='a' * 64),
+                            {'assessment_id': identity}, actor='agent-a')
+
+    def test_assessment_attaching_inside_last_volume_check_keeps_its_rollout(self):
+        self.replace()
+        identity = self.assessment()
+        old = self.rollout(self.old)
+        self.start()
+        def attach_before_decision(root):
+            self.assertEqual(self.attach(identity, self.old)['status'], 'committed')
+            return True
+        self.mounted.side_effect = attach_before_decision
+        self.tick()
+        self.assertTrue(old.exists())
+        self.assertFalse(self.page())
+        self.host.log.write.assert_not_called()
+
+    def test_lease_expiring_inside_last_volume_check_keeps_original(self):
+        self.replace()
+        old = self.rollout(self.old)
+        self.start()
+        def expire_during_check(root):
+            self.now += 130000
+            return True
+        self.mounted.side_effect = expire_during_check
+        self.tick()
+        self.assertTrue(old.exists())
+        self.assertEqual(self.store.hosted_rollout_page(self.g, self.t, '')['status'], 'lost')
+        self.host.log.write.assert_not_called()
+
+    def test_retirement_wins_before_unlink_and_restarts_after_interruption(self):
+        self.replace()
+        identity = self.assessment()
+        old = self.rollout(self.old)
+        self.start()
+        attempted = []
+        def interrupt(path):
+            self.assertEqual(path, old)
+            attempted.append(self.attach(identity, self.old))
+            raise OSError('simulated interruption before removal')
+        with mock.patch.object(Path, 'unlink', interrupt):
+            self.tick()
+        self.assertEqual(len(attempted), 1)
+        self.assertEqual(attempted[0]['status'], 'rejected', attempted[0])
+        self.assertEqual(attempted[0]['error']['code'], 'ASSESSMENT_THREAD_REUSED')
+        self.assertTrue(old.exists())
+        self.host.log.write.assert_not_called()
+        self.start()
+        self.tick()
+        self.assertFalse(old.exists())
+        self.assertEqual(self.attach(identity, self.old)['error']['code'], 'ASSESSMENT_THREAD_REUSED')
+        self.assertEqual(self.attach(identity, str(uuid.uuid4()))['status'], 'committed')
+
+    def test_expired_grant_requires_new_lease_and_verification(self):
+        self.replace()
+        old = self.rollout(self.old)
+        self.start()
+        reserve = self.store.reserve_hosted_rollout
+        def expire_after_commit(*args):
+            decision = reserve(*args)
+            self.now = decision['lease_until_ms']
+            return decision
+        with mock.patch.object(self.store, 'reserve_hosted_rollout', side_effect=expire_after_commit):
+            self.tick()
+        self.assertTrue(old.exists())
+        self.host.log.write.assert_not_called()
+        self.t = self.token(self.g)
+        self.start()
+        self.tick()
+        self.assertFalse(old.exists())
+
+    def test_changed_files_after_reservation_cannot_reuse_old_digest(self):
+        self.replace()
+        old = self.rollout(self.old)
+        self.start()
+        saved, = self.root.rglob('*.jsonl')
+        reserve = self.store.reserve_hosted_rollout
+        def change_after_commit(*args):
+            decision = reserve(*args)
+            self.assertEqual(decision['status'], 'reserved')
+            for path in (old, saved):
+                with path.open('ab') as stream:
+                    stream.write(b'{}\n')
+                os.utime(path, (time.time()-90000,) * 2)
+            return decision
+        with mock.patch.object(self.store, 'reserve_hosted_rollout', side_effect=change_after_commit):
+            self.tick()
+        self.assertTrue(old.exists())
+        self.start()
+        self.tick()
+        self.assertTrue(old.exists())
+        self.host.log.write.assert_not_called()
+
     def test_loop_shutdown_cancels_stream_and_cleans_private_temp(self):
         from aim_next import effects_runner, rollout_archive
         self.replace()

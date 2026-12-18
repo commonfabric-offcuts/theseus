@@ -485,6 +485,41 @@ class HostedRecovery:
             return {'status':'ok', 'intent':intent, **({'create':False} if action == 'creating' else {})}, True
         return self._effect(guard, effect)
 
+    def _rollout_candidates(self, db, now, keys):
+        candidates = []
+        try:
+            protected = _protected_threads(db) if keys else set()
+            for key in keys:
+                receipt = read(db, key)
+                binding = receipt['binding']
+                actor = binding['actor_id']
+                if (key != RECEIPTS + receipt['id'] or binding != self._recovery_binding(actor)
+                        or receipt['phase'] != 'committed' or type(receipt['committed_ms']) is not int
+                        or not 0 < receipt['committed_ms'] <= now - ROLLOUT_AGE_MS
+                        or read(db, INTENTS + receipt['id']) != receipt):
+                    continue
+                old = route_pins._destination(receipt['old'], resolve_root=False)
+                new = route_pins._destination(receipt['new'], resolve_root=False)
+                if (old['kind'] != route_pins.HOSTED_KIND or old['thread_id'] in protected
+                        or new == old or new != dict(old, thread_id=new['thread_id'])):
+                    continue
+                # An assessor can attach an unpinned thread after replacement.
+                if db.execute('SELECT 1 FROM metadata WHERE key=?',
+                              (assessments.THREAD + old['thread_id'],)).fetchone():
+                    continue
+                # This replacement (or a subsequent one from the same
+                # origin) must still explain the actor's current pin.
+                pin = route_pins._stored(db, route_pins._key(binding))
+                latest = self._recovery_record(db, actor)['receipt']
+                if (pin and latest and pin['binding'] == binding and latest['phase'] == 'committed'
+                        and latest['origin'] == receipt['origin'] and latest['new'] == pin['destination']
+                        and pin['destination'] == dict(old, thread_id=pin['destination']['thread_id'])):
+                    candidates.append(dict(key=key, home=old['codex_home'], thread=old['thread_id']))
+        except (Refusal, route_pins.RoutePinError, KeyError, TypeError, ValueError):
+            # A damaged inventory cannot authorize retirement or stop dispatch.
+            candidates = []
+        return candidates
+
     def hosted_rollout_page(self, guard, token, after):
         """A page of committed replacements, fenced again after the slow copy."""
         def effect(db, now):
@@ -494,41 +529,36 @@ class HostedRecovery:
             keys = [row[0] for row in db.execute(
                 'SELECT key FROM metadata WHERE key>? AND key<? ORDER BY key LIMIT ?',
                 (after or RECEIPTS, RECEIPTS[:-1] + ';', ROLLOUT_PAGE))]
-            candidates = []
-            try:
-                protected = _protected_threads(db) if keys else set()
-                for key in keys:
-                    receipt = read(db, key)
-                    binding = receipt['binding']
-                    actor = binding['actor_id']
-                    if (key != RECEIPTS + receipt['id'] or binding != self._recovery_binding(actor)
-                            or receipt['phase'] != 'committed' or type(receipt['committed_ms']) is not int
-                            or not 0 < receipt['committed_ms'] <= now - ROLLOUT_AGE_MS
-                            or read(db, INTENTS + receipt['id']) != receipt):
-                        continue
-                    old = route_pins._destination(receipt['old'], resolve_root=False)
-                    new = route_pins._destination(receipt['new'], resolve_root=False)
-                    if (old['kind'] != route_pins.HOSTED_KIND or old['thread_id'] in protected
-                            or new == old or new != dict(old, thread_id=new['thread_id'])):
-                        continue
-                    # An assessor can attach an unpinned thread after replacement.
-                    if db.execute('SELECT 1 FROM metadata WHERE key=?',
-                                  (assessments.THREAD + old['thread_id'],)).fetchone():
-                        continue
-                    # This replacement (or a subsequent one from the same
-                    # origin) must still explain the actor's current pin.
-                    pin = route_pins._stored(db, route_pins._key(binding))
-                    latest = self._recovery_record(db, actor)['receipt']
-                    if (pin and latest and pin['binding'] == binding and latest['phase'] == 'committed'
-                            and latest['origin'] == receipt['origin'] and latest['new'] == pin['destination']
-                            and pin['destination'] == dict(old, thread_id=pin['destination']['thread_id'])):
-                        candidates.append(dict(key=key, home=old['codex_home'], thread=old['thread_id']))
-            except (Refusal, route_pins.RoutePinError, KeyError, TypeError, ValueError):
-                # A damaged inventory cannot authorize retirement or stop dispatch.
-                candidates = []
+            candidates = self._rollout_candidates(db, now, keys)
             return dict(status='ok', candidates=candidates,
                         after=keys[-1] if len(keys) == ROLLOUT_PAGE else ''), False
         return self._effect(guard, effect)
+
+    def reserve_hosted_rollout(self, guard, token, candidate, checksum):
+        """Serialize the last reference check and retirement with assessment.attach."""
+        def effect(db, now):
+            state = self._runner_state(db)
+            ownership = self._ownership(state, guard, token, now)
+            if ownership != 'running':
+                return dict(status=ownership), False
+            if self._rollout_candidates(db, now, [candidate['key']]) != [candidate]:
+                return dict(status='retain'), False
+            # The assessment index and this reservation share BEGIN IMMEDIATE.
+            # Keep the decision across a crash between commit and unlink.
+            key = assessments.ROLLOUT_RETIREMENT + candidate['thread']
+            reservation = dict(v=1, receipt=candidate['key'], sha256=checksum)
+            try:
+                prior = read(db, key)
+            except Refusal:
+                return dict(status='retain'), False
+            if prior is not None and prior != reservation:
+                return dict(status='retain'), False
+            if self._ownership(state, guard, token, delivery._now_ms()) != 'running':
+                return dict(status='lost'), False
+            if prior is None:
+                put(db, key, reservation)
+            return dict(status='reserved', lease_until_ms=state['lease_until_ms']), prior is None
+        return self._effect(guard, effect, content_unchanged=True)
 
     def _resolve_recovered_pin(self, db, actor, expected, actual):
         value = self._recovery_record(db, actor)

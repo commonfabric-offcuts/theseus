@@ -258,7 +258,7 @@ class EffectsLoop:
 
     def _core(self, name, *args):
         """One Core runner act for the host, under this process's guard and token."""
-        optional = name in ('record_hosted_quota', 'hosted_rollout_page')
+        optional = name in ('record_hosted_quota', 'hosted_rollout_page', 'reserve_hosted_rollout')
         try:
             return self._response(self._storage(
                 lambda: getattr(self.store, name)(self.guard, self.token, *args),

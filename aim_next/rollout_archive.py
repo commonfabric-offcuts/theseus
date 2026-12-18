@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from . import host_work, route_pins
+from . import delivery, host_work, route_pins
 from .hosted_recovery import ROLLOUT_AGE_MS
 
 
@@ -95,6 +95,13 @@ class VerifiedCopy:
     saved: tuple
     checksum: str
     reclaimed: int
+
+    def intact(self, root):
+        try:
+            return (mounted(root) and _unchanged(self.archive, self.saved)
+                    and _unchanged(self.source, self.original))
+        except (OSError, RuntimeError, ValueError):
+            return False
 
 
 def _copy(root, candidate, path, stopping):
@@ -202,37 +209,49 @@ class Archive:
                 # A bad rollout must not prevent other seats from archiving.
                 continue
 
+    def _retire(self, copy, core, host):
+        thread = copy.candidate['thread']
+        if thread in host.threads or not copy.intact(self.root):
+            return
+        # Only Core can reserve the thread. A later assessment cannot
+        # attach between this commit and removal, even across a restart.
+        decision = core('reserve_hosted_rollout', copy.candidate, copy.checksum)
+        if decision['status'] != 'reserved' or not copy.intact(self.root):
+            return
+        if (self.stopping.is_set() or thread in host.threads
+                or delivery._now_ms() >= decision['lease_until_ms']):
+            return
+        try:
+            copy.source.unlink()
+            host.log.write('rollout_archived', thread=thread, source=str(copy.source),
+                           archive=str(copy.archive), sha256=copy.checksum, bytes=copy.original[2],
+                           bytes_reclaimed=copy.reclaimed)
+        except (OSError, RuntimeError, ValueError):
+            pass
+
     def tick(self, now, core, host):
         if self.stopping.is_set() or now < self.due or (self.worker and self.worker.is_alive()):
+            return
+        if self.worker is not None:
+            self.worker = None
+            copy, self.result = self.result, None
+            if copy is not None:
+                self.after = copy.candidate['key']
+                self._retire(copy, core, host)
+            if not self.after:
+                self.due = now + RETRY_SECONDS
             return
         page = core('hosted_rollout_page', self.after)
         if page['status'] != 'ok':
             return
+        self.after = page['after']
         eligible = [row for row in page['candidates'] if row['thread'] not in host.threads]
-        if self.worker is None and eligible:
-            self.result = None
+        if eligible:
             self.worker = threading.Thread(target=self._prepare, args=(eligible,), daemon=True)
             try:
                 self.worker.start()
                 return
             except RuntimeError:
                 self.worker = None
-        self.worker = None
-        self.after = page['after']
-        if self.result:
-            copy = self.result
-            self.result = None
-            self.after = copy.candidate['key']
-            # No worker owns a deletion capability. Revalidate the exact
-            # receipt, all pins and host contexts on the serial dispatch loop.
-            try:
-                if (copy.candidate in eligible and mounted(self.root) and _unchanged(copy.archive, copy.saved)
-                        and _unchanged(copy.source, copy.original)):
-                    copy.source.unlink()
-                    host.log.write('rollout_archived', thread=copy.candidate['thread'], source=str(copy.source),
-                                   archive=str(copy.archive), sha256=copy.checksum, bytes=copy.original[2],
-                                   bytes_reclaimed=copy.reclaimed)
-            except (OSError, RuntimeError, ValueError):
-                pass
         if not self.after:
             self.due = now + RETRY_SECONDS

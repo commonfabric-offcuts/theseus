@@ -767,9 +767,13 @@ Machine sampling schedules one background copy at a time and defers it
 during disk comparisons. A sweep starts again an hour after its last page.
 The worker verifies the session ID and streams the file to a private
 `codex-rollouts/<home hash>/` directory under the archive root. It checks
-the saved bytes against the source SHA-256, including on retries. Only the
-runner with its current guard and lease can retire the original, after a
-fresh check of the references, mount and both file identities. The
+the saved bytes against the source SHA-256, including on retries. After
+the disk checks, the guarded runner rechecks the lease and references and
+reserves the thread for retirement in one Core write. An earlier assessment
+attachment prevents the reservation. A later attachment must use a fresh
+thread. A restart may retry only the same replacement receipt and digest.
+No file operations occur in that transaction. Before unlinking, the runner
+checks both files again and observes the lease deadline. The
 `rollout_archived` event in the host log records both paths, the digest,
 the byte length and the allocated bytes released. On shutdown the runner
 signals the worker between chunks and waits up to two seconds for cleanup.
