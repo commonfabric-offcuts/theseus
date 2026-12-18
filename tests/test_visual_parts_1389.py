@@ -130,6 +130,20 @@ class VisualPartCase(test_dossier_covers.CoverCase):
                                   revision=3, actor="agent-b"))
         self.assertEqual(self.usage("agent-b"), dict.fromkeys(PARTS, 0) | {"checks": 1, "now-next": 3})
 
+    def test_step_edits_only_count_the_edited_table_if_it_renders_as_a_strip(self):
+        chart = "## Values {bars}\n\n| Slot | Value |\n| --- | --- |\n| Now | 1 |"
+        ragged = "## Other\n\n| Slot | Work | Evidence |\n| --- | --- | --- |\n| Next | Review |"
+        for how in (chart, chart + "\n\n" + ragged, "```text\nUnclosed code"):
+            with self.subTest(how=how):
+                root = self.post("Edit a cover")
+                self.committed(self.cover(root, {"sections": {"how": how}}))
+                self.committed(self.cover(root, {"steps": {"now": "12"}}, revision=1, actor="agent-b"))
+                self.assertEqual(self.usage("agent-b"), dict.fromkeys(PARTS, 0))
+        root = self.post("Replace the table and write a step")
+        self.committed(self.cover(root, {"sections": {"how": chart.replace("1 |", "Work |")},
+                                        "steps": {"now": "12"}}, actor="agent-b"))
+        self.assertEqual(self.usage("agent-b"), dict.fromkeys(PARTS, 0) | {"chart": 1})
+
     def test_hero_counts_once_when_the_payload_names_the_same_image(self):
         hero = {"id": "picture", "sha256": "same"}
         image = {"id": "picture", "sha256": "same"}

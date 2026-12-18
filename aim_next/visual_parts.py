@@ -49,7 +49,7 @@ def visual_parts():
     return [dict(zip(_PART_FIELDS, part)) for part in _PARTS]
 
 
-def parts_written(sections, *, payload_image=None, hero_image=None, hero_written=False):
+def parts_written(sections, *, payload_image=None, hero_image=None, hero_written=False, aligned_slots=False):
     """Match authored cover blocks, excluding quoted and fenced examples."""
     used = set()
     if hero_image and hero_written:
@@ -73,7 +73,8 @@ def parts_written(sections, *, payload_image=None, hero_image=None, hero_written
                     used.add("chart")
                     chart = False
                 elif header[0] == "Slot":
-                    if any(row[0].casefold() in ("now", "next") and any(row[1:]) for _, row in rows):
+                    if any(row[0].casefold() in ("now", "next") and any(row[1:]) and
+                           (not aligned_slots or len(row) == len(header)) for _, row in rows):
                         used.add("now-next")
                 elif "Step" in header and "State" in header:
                     continue

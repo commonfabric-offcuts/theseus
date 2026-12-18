@@ -912,6 +912,8 @@ class Covers(VisualParts):
             result["nature"] = acts["cover_nature"]
         if message["private_to"] is None:
             authorship = dict(authored_sections or {})
+            if steps and "how" in authorship:
+                authorship["how"] = section_patch["how"]
             if "stands" in fields:
                 authorship["stands"] = fields["stands"]
             cover = acts["cover"] or {}
@@ -919,8 +921,9 @@ class Covers(VisualParts):
             hero = cover.get("hero") or {}
             used = parts_written(authorship, payload_image=payload.get("image") if payload else None,
                                  hero_image=hero.get("image"), hero_written="hero_from" in fields)
-            if steps:
-                used.add("now-next")
+            if steps and "how" not in authorship:
+                # The patch changes the one aligned Slot table accepted by the step editor.
+                used |= parts_written({"how": section_patch["how"]}, aligned_slots=True) & {"now-next"}
             record_part_use(db, topic["workspace_id"], actor, used)
         return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
             {"kind": "acts", "id": message["topic_id"], "version": version}]
