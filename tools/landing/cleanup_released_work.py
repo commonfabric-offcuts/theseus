@@ -194,16 +194,9 @@ def quiet(path, cutoff, checkouts=(), device=None):
     return True
 
 
-def check_visible_index(tree):
-    # Both status and unforced worktree removal trust assume-unchanged
-    # and skip-worktree bits. Require normal, tracked entries only.
-    entries = subprocess.check_output(['git', '--no-optional-locks', '-C', str(tree), 'ls-files', '-v', '-z'])
-    if any(entry and not entry.startswith(b'H ') for entry in entries.split(b'\0')):
-        raise ValueError('Git index flags may hide local changes')
-
-
-def check_idle_copy(tree, common):
+def check_idle_copy(repository, tree):
     git = ['git', '--no-optional-locks', '-C', str(tree)]
+    common = Path(command(['git', '-C', str(repository), 'rev-parse', '--path-format=absolute', '--git-common-dir']).strip())
     admin = Path(command([*git, 'rev-parse', '--absolute-git-dir']).strip())
     if (admin.parent != common / 'worktrees' or admin != admin.resolve(strict=True)
             or (admin / 'gitdir').read_text().strip() != str(tree / '.git')):
@@ -212,10 +205,26 @@ def check_idle_copy(tree, common):
             'locked', 'index.lock', 'HEAD.lock', 'rebase-apply', 'rebase-merge', 'sequencer',
             'MERGE_HEAD', 'BISECT_START', 'CHERRY_PICK_HEAD', 'REVERT_HEAD')):
         raise ValueError('The checkout is locked or a Git operation is in progress')
-    check_visible_index(tree)
+    # Unforced removal permits ignored files and trusts assume-unchanged
+    # and skip-worktree bits. Require normal, tracked entries only.
+    entries = subprocess.check_output([*git, 'ls-files', '-v', '-z'])
+    if any(entry and not entry.startswith(b'H ') for entry in entries.split(b'\0')):
+        raise ValueError('Git index flags may hide local changes')
     if command([*git, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching',
                 '--ignore-submodules=none']):
         raise ValueError('The checkout contains local changes')
+
+
+def remove_idle_copy(repository, tree, copy, *, archive_root=None):
+    if host_work.has_open_files(tree):
+        raise ValueError('The checkout is in use')
+    if not same_checkout(tree, copy, registered_worktrees(repository)):
+        raise ValueError('The checkout changed before retirement')
+    check_idle_copy(repository, tree)
+    if archive_root is not None and archive.available_root(archive_root) is None:
+        raise ValueError('The archive drive is unavailable')
+    # Git checks changes and worktree locks again. Never force removal.
+    command(['git', '-C', str(repository), 'worktree', 'remove', str(tree)])
 
 
 def clear_expired_checkouts(live, path, deployed, registered, protected, archive_root, cutoff, removed):
@@ -227,7 +236,6 @@ def clear_expired_checkouts(live, path, deployed, registered, protected, archive
             or any(contains(other, path) or contains(path, other) for other in protected)
             or not quiet(path, cutoff, trees) or host_work.has_open_files(path)):
         raise ValueError('The evidence is active, protected or has no available archive')
-    common = Path(command(['git', '-C', str(live), 'rev-parse', '--path-format=absolute', '--git-common-dir']).strip())
     ready = {}
     for tree in trees:
         copy = describe_checkout(live, tree, str(tree))
@@ -236,18 +244,13 @@ def clear_expired_checkouts(live, path, deployed, registered, protected, archive
         if not any(subprocess.run(['git', '-C', str(live), 'merge-base', '--is-ancestor', copy['head'], head],
                                   capture_output=True).returncode == 0 for head in deployed):
             raise ValueError('The checkout commit has not shipped with this evidence')
-        check_idle_copy(tree, common)
+        check_idle_copy(live, tree)
         size = backup_space.allocated(tree)
         if size is None:
             raise ValueError('Could not measure the checkout')
         ready[tree] = copy, size
     for tree, (copy, size) in ready.items():
-        if (archive.available_root(archive_root) is None or not same_checkout(tree, copy, registered_worktrees(live))
-                or host_work.has_open_files(tree)):
-            raise ValueError('The checkout or archive changed before retirement')
-        check_idle_copy(tree, common)
-        # No --force. Git checks for changes and worktree locks again at removal.
-        command(['git', '-C', str(live), 'worktree', 'remove', str(tree)])
+        remove_idle_copy(live, tree, copy, archive_root=archive_root)
         del registered[tree]
         removed.append({'path': str(tree), 'bytes': size})
 
@@ -583,8 +586,7 @@ def retire_carry(settings, storage, verified_release, claims, retained, *, judge
             reason = 'another declaration claims this carry checkout'
             if not checkout_claimed_elsewhere(claims, folder, path, copy):
                 reason = 'Git retained the dirty, locked or in-use carry checkout'
-                check_visible_index(path)
-                command(['git', '-C', repository, 'worktree', 'remove', str(path)])
+                remove_idle_copy(repository, path, copy)
                 print('removed carry worktree', path)
                 return path
     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -678,8 +680,7 @@ def clean_hosted(settings, recorder, areas, registered, by_release, keep, archiv
                     try:
                         if same_checkout(path, copy, registered):
                             reason = 'Git retained the dirty, locked or in-use checkout'
-                            check_visible_index(path)
-                            command(['git', '-C', live, 'worktree', 'remove', str(path)])
+                            remove_idle_copy(live, path, copy)
                             print('removed worktree', path)
                             continue
                     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -890,8 +891,7 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
                             reason = 'more than one declaration claims this checkout'
                             if not checkout_claimed_elsewhere(claimed_copies, folder, path, copy):
                                 reason = 'Git retained the dirty, locked or in-use checkout'
-                                check_visible_index(path)
-                                command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
+                                remove_idle_copy(live, path, copy)
                                 reason = None
                     except (OSError, ValueError, subprocess.CalledProcessError):
                         pass

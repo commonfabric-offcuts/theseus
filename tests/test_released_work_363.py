@@ -492,6 +492,54 @@ class ReleasedWork(unittest.TestCase):
     def test_expired_checkout_preserves_skip_worktree_edits_and_registration(self):
         self.assert_hidden_edits_retained('skip-worktree')
 
+    def test_expired_and_declared_copies_preserve_ignored_notes_and_registrations(self):
+        tree, _ = self.expired_checkout()
+        declared = self.root / 'copy-32'
+        (self.live / '.git/info/exclude').write_text('run.note\n')
+        for path in (tree, declared):
+            (path / 'run.note').write_bytes(b'unpublished')
+            self.assertFalse(self.git('status', '--porcelain', repository=path))
+            self.assertIn('!! run.note', self.git('status', '--porcelain', '--ignored=matching', repository=path))
+        self.age(tree.parent)
+        for _ in range(2):
+            result = self.clean()
+            for path in (declared, tree):
+                self.assertIn(path, cleanup.registered_worktrees(self.live))
+                self.assertIn(str(path), result['retained'])
+                self.assertEqual((path / 'run.note').read_bytes(), b'unpublished')
+
+    def test_expired_cleanup_preserves_ignored_carry_notes(self):
+        folder, carry, _ = self.item(35, 15)
+        spec = {'kind': 'judged-first', 'wt': str(carry), 'source': self.head, 'release': 15, 'items': [35]}
+        (folder / 'SPEC.json').write_text(json.dumps(spec))
+        self.settings['worktrees'] = str(self.root)
+        cleanup.record_carry(self.settings, folder, str(carry), judged=True)
+        (self.live / '.git/info/exclude').write_text('run.note\n')
+        (carry / 'run.note').write_bytes(b'unpublished')
+        retained = []
+        cleanup.retire_carry(self.settings, folder, 15, {}, retained, judged=True)
+        self.assertIn(carry, cleanup.registered_worktrees(self.live))
+        self.assertEqual((carry / 'run.note').read_bytes(), b'unpublished')
+        self.assertEqual(retained[0]['path'], str(carry))
+
+    def test_expired_cleanup_preserves_ignored_hosted_notes(self):
+        self.settings['workspace'] = 'w'
+        work = Path(self.settings['instance']) / 'hosted-runner/seats/seat-test/work'
+        work.mkdir(parents=True)
+        tree = work / 'released'
+        self.git('worktree', 'add', '--quiet', '--detach', str(tree), self.head)
+        copy = cleanup.describe_checkout(self.live, tree, tree.name)
+        (self.live / '.git/info/exclude').write_text('run.note\n')
+        (tree / 'run.note').write_bytes(b'unpublished')
+        record = {'piece_id': 'p-shipped', 'head': self.head}
+        with patch.object(cleanup, 'recorded_copies', return_value=[(record, {tree: copy}, {})]), \
+                patch.object(cleanup, 'shipped_copy', return_value={'release': 12, 'head': self.head, 'items': [32]}):
+            retained = cleanup.clean_hosted(self.settings, Mock(), [work], cleanup.registered_worktrees(self.live),
+                                            {12: self.records[2]}, set(), None, [], [])
+        self.assertIn(tree, cleanup.registered_worktrees(self.live))
+        self.assertEqual((tree / 'run.note').read_bytes(), b'unpublished')
+        self.assertEqual(retained[0]['path'], str(tree))
+
     def test_expired_checkout_does_not_prune_a_disconnected_worktree(self):
         tree, _ = self.expired_checkout()
         other = self.parent / 'other'

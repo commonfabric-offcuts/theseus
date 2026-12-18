@@ -271,8 +271,9 @@ the archive or any other worktree is offline. The same checks apply to
 detached `item-N` copies directly under `cleanup_root`. An item number alone
 never authorizes deleting a folder.
 Active claims, locked or dirty copies, unrecorded branches, scratch and
-unrelated folders stay in place. Cleanup also retains checkouts with
-`assume-unchanged` or `skip-worktree` flags, which can hide edits from Git.
+unrelated folders stay in place. Every removal path retains ignored files
+and checkouts with `assume-unchanged` or `skip-worktree` flags, which can
+hide edits from Git.
 An unavailable drive leaves the evidence in place. The cleanup receipt
 lists any folder whose archive failed to verify,
 and cleanup continues with the other folders. Retire the old verify and
