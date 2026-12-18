@@ -2553,7 +2553,9 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   const range = roomy?.coverRange;
   const keepRoom = afterAct ? roomy?.folding === afterAct.mark : roomy?.keepTop ||
     (range && range.limit === document.documentElement.scrollHeight - innerHeight);
-  const coverRoom = saved.y > 0 && (saved.coverStack != null || range != null);
+  // A removed first cover can need space above its successor even at
+  // scrollY zero. Keep it through passive paints until the reader scrolls.
+  const coverRoom = saved.coverStack != null || (range != null && saved.y > 0);
   if (!section && !keepRoom && roomy) { roomy(); roomy = null; }
   const landed = control && last ? loadedAfter(list, present, last) : null;
   if (landed && !section) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
@@ -3789,7 +3791,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       if (retained) { roomy = retained; return retained(scroll); }
     };
     release.folding = folding;
-    release.keepTop = retained?.keepTop || Boolean(folding && added > 0);
+    release.keepTop = retained?.keepTop || Boolean((folding || coverRoom) && added > 0);
     release.scrollY = window.scrollY;
     release.field = typingField(hold) ? hold : null;
     roomy = previous = release;

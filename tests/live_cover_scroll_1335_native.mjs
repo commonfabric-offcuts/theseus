@@ -1,5 +1,5 @@
 // Exercise real cover acts over the live fixture, with both scroll ports free
-// to move. The margins only give the first and last cards enough scroll room.
+// to move. Also exercise both natural edges without the corresponding margin.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -36,6 +36,25 @@ try {
       ...Array.from({ length: count }, (_, i) => 'Entry ' + (i + 1) + '. Check the evening count against the signed register.')].join('\n\n') } });
   await update(1);
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  async function openPage(mode, land) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(9500);
+    page.on('pageerror', error => failures.push(error.message));
+    await page.goto(origin + '/?topic=' + topic + (land ? '&message=' + root + '&land=dossier' : ''));
+    await page.locator('body[data-ready=true]').waitFor();
+    const stack = page.locator('#messages > .reply-stack[data-stack="' + root + '"]');
+    const cover = stack.locator(':scope > .dossier-cover');
+    const card = stack.locator('.message-card[data-id="' + reply + '"]:visible');
+    await cover.getByText('Register entries', { exact: true }).waitFor();
+    assert.equal(await stack.evaluate(node => node.hasAttribute('data-center-dossier')), mode === 'single');
+    await page.addStyleTag({ content: land ? '#messages { padding-block: 100vh 140vh }' : '#messages { padding-bottom: 140vh }' });
+    if (!await card.count()) await stack.locator(':scope > .stack-toggle').click();
+    await card.waitFor();
+    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const successor = stack.locator('.message-card[data-id="' + root + '"]:visible');
+    const top = () => successor.evaluate(node => node.getBoundingClientRect().top);
+    return { page, stack, cover, card, settle, top };
+  }
   for (const mode of ['feed', 'single']) {
     if (mode === 'single') {
       const headers = { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' };
@@ -48,20 +67,7 @@ try {
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       await update(1);
     }
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(9500);
-    page.on('pageerror', error => failures.push(error.message));
-    await page.goto(origin + '/?topic=' + topic + '&message=' + root + '&land=dossier');
-    await page.locator('body[data-ready=true]').waitFor();
-    const stack = page.locator('#messages > .reply-stack[data-stack="' + root + '"]');
-    const cover = stack.locator(':scope > .dossier-cover');
-    const card = stack.locator('.message-card[data-id="' + reply + '"]:visible');
-    await cover.getByText('Register entries', { exact: true }).waitFor();
-    assert.equal(await stack.evaluate(node => node.hasAttribute('data-center-dossier')), mode === 'single');
-    await page.addStyleTag({ content: '#messages { padding-block: 100vh 140vh }' });
-    if (!await card.count()) await stack.locator(':scope > .stack-toggle').click();
-    await card.waitFor();
-    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const { page, stack, cover, card, settle, top } = await openPage(mode, true);
     const position = async (target, top) => {
       await page.mouse.move(4, 5);
       await target.evaluate((node, y) => {
@@ -158,8 +164,6 @@ try {
     }
     // Clearing all the words removes this cover. Its first message must
     // remain at its own old top, even though the sheet no longer exists.
-    const successor = stack.locator('.message-card[data-id="' + root + '"]:visible');
-    const top = () => successor.evaluate(node => node.getBoundingClientRect().top);
     const before = await top();
     await page.screenshot({ path: join(output, mode + '-before-clear.png') });
     await commit({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root, args: { stands: null } });
@@ -170,6 +174,42 @@ try {
     if (Math.abs(after - before) > .51) failures.push(mode + ' clear');
     await page.screenshot({ path: join(output, mode + '-after-clear.png') });
     await page.close();
+    if (mode !== 'feed') continue;
+    for (const y of [0, 40]) {
+      // A fresh Feed starts at its natural top. A reaction on a reply
+      // triggers another live repaint without changing the first message.
+      await update(1);
+      const { page, cover, card, settle, top } = await openPage(mode, false);
+      await page.mouse.move(4, 5);
+      await page.evaluate(y => { document.activeElement.blur(); window.scrollTo({ top: y, behavior: 'instant' }); }, y);
+      await settle();
+      const padding = () => page.locator('#messages').evaluate(list => list.style.paddingTop);
+      assert.equal(await padding(), '');
+      assert.equal(await page.evaluate(() => scrollY), y);
+      const start = await top();
+      await page.screenshot({ path: join(output, 'top-' + y + '-before.png') });
+      await commit({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root, args: { stands: null } });
+      await cover.waitFor({ state: 'detached' });
+      await settle();
+      const cleared = await top();
+      const thumbed = y === 0;
+      await commit({ method: 'agent_thumb', sender: actor, message_id: reply, thumbed });
+      await card.locator('.reaction-count[data-react=thumb]').waitFor({ state: thumbed ? 'visible' : 'hidden' });
+      await settle();
+      const painted = await top();
+      await page.screenshot({ path: join(output, 'top-' + y + '-repaint.png') });
+      await page.evaluate(() => window.scrollBy({ top: 24, behavior: 'instant' }));
+      await settle();
+      const scrolled = await top();
+      await page.evaluate(() => window.scrollBy({ top: 300, behavior: 'instant' }));
+      await settle();
+      const released = await top(), remaining = await padding();
+      const label = 'top-' + y;
+      results.push({ mode, label, start, cleared, painted, scrolled, released, remaining });
+      if ([cleared, painted, scrolled + 24, released + 324].some(at => Math.abs(at - start) > .51) || remaining)
+        failures.push(mode + ' ' + label);
+      await page.close();
+    }
   }
   assert.deepEqual(failures, []);
 } finally {

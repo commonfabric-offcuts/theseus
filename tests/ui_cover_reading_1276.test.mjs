@@ -204,6 +204,35 @@ test('1335 a scrolled first card holds through repeated cover-only paints',()=>{
     assert.equal(first.getBoundingClientRect().top,before);
   }
 });
+for (const y of [0, 40]) test(`1335 first cover cleared at scrollY ${y} keeps its room through a second paint`, () => {
+  const f = fixture(), sheet = f.sheet(), first = f.cards.get('m1');
+  f.cards.get('prefix').remove();
+  f.win.scrollY = y;
+  f.context.getComputedStyle = node => node.style;
+  sheet.y = 100 + y;
+  first.y = 340 + y;
+  const padding = () => parseFloat(f.list.style.getPropertyValue('padding-top')) || 0;
+  const rect = first.getBoundingClientRect;
+  first.getBoundingClientRect = () => ({ ...rect(), top: rect().top + padding() });
+  const top = () => first.getBoundingClientRect().top;
+  const passive = paint => f.api.keepListAnchor(paint, null, { coverChange: true });
+  assert.equal(f.api.captureListAnchor().anchor, sheet);
+  passive(() => { sheet.remove(); first.y -= 240; });
+  assert.equal(f.win.scrollY, 0);
+  assert.equal(top(), 340);
+  assert.equal(padding(), 240 - y);
+  assert.equal(f.api.captureListAnchor().baseline, false);
+  passive(() => paintSharedCoverLinks(f.doc, {}));
+  assert.equal(top(), 340, 'a passive paint cannot give the space back');
+  f.win.scrollY += 24;
+  passive(() => {});
+  assert.equal(top(), 316, 'only the reader’s scroll moves the message');
+  assert.equal(padding(), 240 - y - 24);
+  f.win.scrollY += 260;
+  passive(() => {});
+  assert.equal(top(), 56);
+  assert.equal(f.list.style.getPropertyValue('padding-top'), '');
+});
 test('1276 changed viewer/dossier scope does not reuse the old sheet or its controls',()=>{
   const f=fixture(),old=f.sheet(),context={viewer:'different-reader',nameOf:x=>x,topicId:'isolated-1276',rootId:'different-root'};
   const next=coverSheet(f.doc,{stands:'New scope',owner:'reader',waiting:[]},context,old);
