@@ -197,9 +197,9 @@ still present. List separate evidence directories in `cleanup.evidence`.
 The ordinary attempt and judged landing folder record the carry checkout’s
 path, head, ref and directory identity. Publication removes that
 copy after verification, including on a publication retry, while the
-recorded checkout still matches. Both removal paths retain a checkout when
-another unshipped landing has a legacy declaration at its path or a carry
-receipt that identifies the same checkout.
+recorded checkout still matches. An unshipped landing reserves the resolved
+`wt` path in its `SPEC.json` immediately, even before it records a carry.
+Cleanup also respects legacy declarations.
 
 The final publication step matches the saved verification to the bound
 release record. It removes declared clean checkouts and compacts the verified
@@ -279,8 +279,10 @@ lists any folder whose archive failed to verify,
 and cleanup continues with the other folders. Retire the old verify and
 evidence-move scripts after checking the landing kit’s receipts in use.
 
-The receipt lists the removed checkouts and their allocated bytes separately
-from the observed change in free space. It also reports the ten largest
+Each successful Git removal adds its checkout path and allocated bytes to
+`removed_worktrees` in the sweep receipt. The sum appears in
+`worktree_bytes_reclaimed`, separate from the observed change in free disk
+space. The receipt also reports the ten largest
 internal hosted seat work directories, warns for each above 1 GB, and lists
 any missing size readings. Each seat is measured separately on the instance
 volume, so files hardlinked between seats count in each seat's own footprint.

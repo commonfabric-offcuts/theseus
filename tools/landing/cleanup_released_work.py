@@ -215,7 +215,11 @@ def check_idle_copy(repository, tree):
         raise ValueError('The checkout contains local changes')
 
 
-def remove_idle_copy(repository, tree, copy, *, archive_root=None):
+def remove_idle_copy(repository, tree, copy, removed, *, archive_root=None, size=None):
+    if size is None:
+        size = backup_space.allocated(tree)
+    if size is None:
+        raise ValueError('Could not measure the checkout')
     if host_work.has_open_files(tree):
         raise ValueError('The checkout is in use')
     if not same_checkout(tree, copy, registered_worktrees(repository)):
@@ -225,6 +229,7 @@ def remove_idle_copy(repository, tree, copy, *, archive_root=None):
         raise ValueError('The archive drive is unavailable')
     # Git checks changes and worktree locks again. Never force removal.
     command(['git', '-C', str(repository), 'worktree', 'remove', str(tree)])
+    removed.append({'path': str(tree), 'bytes': size})
 
 
 def clear_expired_checkouts(live, path, deployed, registered, protected, archive_root, cutoff, removed):
@@ -250,9 +255,8 @@ def clear_expired_checkouts(live, path, deployed, registered, protected, archive
             raise ValueError('Could not measure the checkout')
         ready[tree] = copy, size
     for tree, (copy, size) in ready.items():
-        remove_idle_copy(live, tree, copy, archive_root=archive_root)
+        remove_idle_copy(live, tree, copy, removed, archive_root=archive_root, size=size)
         del registered[tree]
-        removed.append({'path': str(tree), 'bytes': size})
 
 
 def prune_after_removal(live, archive_root):
@@ -482,33 +486,6 @@ def spec_shipped(spec, by_release):
     return release is not None and set(items) <= set(release['items'])
 
 
-def carry_claims(settings, folder, spec):
-    name, head = spec.get('wt'), spec.get('source')
-    if not settings.get('worktrees') or not isinstance(name, str) or not isinstance(head, str):
-        return
-    path = Path(name)
-    if not path.is_dir() or path != path.resolve() or Path(settings['worktrees']).resolve() not in path.parents:
-        return
-    attempts = folder / 'attempts'
-    if attempts.is_symlink():
-        return
-    for receipt in [folder / 'CARRY-WORK-COPY.json', *attempts.glob('*/CARRY-WORK-COPY.json')]:
-        if not receipt.exists() and not receipt.is_symlink():
-            continue
-        if receipt.parent.is_symlink() or receipt.is_symlink():
-            continue
-        try:
-            with archive.regular_file(receipt) as data:
-                copy = json.loads(data.read(8193))
-            if not isinstance(copy, dict):
-                raise ValueError('Expected a carry checkout object')
-        except (OSError, ValueError):
-            yield (path,)
-            continue
-        if copy.get('path') == name and copy.get('head') == head:
-            yield checkout_key(path, copy) if has_checkout_identity(copy) else (path,)
-
-
 def ends_with_relative_path(path, relative):
     if not isinstance(relative, str) or not relative:
         return False
@@ -566,7 +543,7 @@ def record_carry(settings, storage, supplied, *, judged=False):
         _atomic_write(receipt, _json_bytes(copy))
 
 
-def retire_carry(settings, storage, verified_release, claims, retained, *, judged=False):
+def retire_carry(settings, storage, verified_release, claims, retained, removed, *, judged=False):
     receipt = storage / 'CARRY-WORK-COPY.json'
     if not receipt.exists() and not receipt.is_symlink():
         return
@@ -586,7 +563,7 @@ def retire_carry(settings, storage, verified_release, claims, retained, *, judge
             reason = 'another declaration claims this carry checkout'
             if not checkout_claimed_elsewhere(claims, folder, path, copy):
                 reason = 'Git retained the dirty, locked or in-use carry checkout'
-                remove_idle_copy(repository, path, copy)
+                remove_idle_copy(repository, path, copy, removed)
                 print('removed carry worktree', path)
                 return path
     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -625,7 +602,8 @@ def has_checkout(path):
                for _, folders, files in os.walk(path, followlinks=False))
 
 
-def clean_hosted(settings, recorder, areas, registered, by_release, keep, archive_root, archived, archive_skips):
+def clean_hosted(settings, recorder, areas, registered, by_release, keep, archive_root, archived, archive_skips,
+                 claims, removed):
     retained = []
     live = settings['live']
     workspace = settings['workspace']
@@ -668,7 +646,9 @@ def clean_hosted(settings, recorder, areas, registered, by_release, keep, archiv
             reason = 'no recorded piece owns this checkout'
             if entries and not options:
                 reason = 'the checkout has changed'
-            if len({record['piece_id'] for record, _ in options}) > 1:
+            if claims.get((path,)) or claims.get(()):
+                reason = 'an unshipped landing may claim this checkout'
+            elif len({record['piece_id'] for record, _ in options}) > 1:
                 reason = 'more than one piece claims this checkout'
             elif options:
                 valid = [(record, copy) for record, copy in options if proof(record)]
@@ -680,7 +660,7 @@ def clean_hosted(settings, recorder, areas, registered, by_release, keep, archiv
                     try:
                         if same_checkout(path, copy, registered):
                             reason = 'Git retained the dirty, locked or in-use checkout'
-                            remove_idle_copy(live, path, copy)
+                            remove_idle_copy(live, path, copy, removed)
                             print('removed worktree', path)
                             continue
                     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -773,9 +753,11 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
         if not shipped_spec:
             active.append(folder)
             if isinstance(spec.get('wt'), str) and spec['wt']:
-                active.append(Path(spec['wt']).resolve())
-            for key in carry_claims(settings, folder, spec):
-                claimed_copies.setdefault(key, set()).add(folder)
+                # The next landing owns its path as soon as SPEC exists, even
+                # when reusing the same checkout before --record-carry.
+                path = Path(spec['wt']).resolve()
+                active.append(path)
+                claimed_copies.setdefault((path,), set()).add(folder)
             if retry_carries:
                 retired = retired_paths(folder)
                 for copy in (spec.get('cleanup') or {}).get('worktrees', []):
@@ -815,7 +797,8 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
     archived = []
     archive_skips = []
     seat_retained = (clean_hosted(settings, recorder, areas, registered, by_release,
-                                  keep | {release}, archive_root, archived, archive_skips) if areas else [])
+                                  keep | {release}, archive_root, archived, archive_skips,
+                                  claimed_copies, removed) if areas else [])
     backups = (release_backup_cleanup.retire_backups(settings, proof_specs, by_release, recorder.binding['instance_id'])
                if proof_specs else {})
     verified = {folder: spec for folder, spec in proof_specs if spec_shipped(spec, by_release)
@@ -830,15 +813,17 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
             archive_skips.append({'path': str(audit_copies.root_for(recorder.binding['instance_id'])), 'reason': str(error)})
     handled_carries = set()
     if attempt is not None:
-        handled_carries.add(retire_carry(settings, attempt, release, claimed_copies, seat_retained))
+        handled_carries.add(retire_carry(settings, attempt, release, claimed_copies, seat_retained, removed))
     for folder, spec in verified.items():
         if spec.get('kind') == 'judged-first':
-            handled_carries.add(retire_carry(settings, folder, spec['release'], claimed_copies, seat_retained, judged=True))
+            handled_carries.add(retire_carry(settings, folder, spec['release'], claimed_copies, seat_retained,
+                                             removed, judged=True))
         for status in (folder / 'attempts').glob('*/land.exit'):
             if status.parent != attempt and status.parent == status.parent.resolve():
                 with archive.regular_file(status) as source:
                     if source.read(32).strip() == b'0':
-                        handled_carries.add(retire_carry(settings, status.parent, spec['release'], claimed_copies, seat_retained))
+                        handled_carries.add(retire_carry(settings, status.parent, spec['release'], claimed_copies,
+                                                         seat_retained, removed))
     seat = settings.get('seat', 'landing seat')
     cutoff = time.time() - QUIET_SECONDS
     eligible_loose = {}
@@ -868,7 +853,7 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             archive_skips.append({'path': str(path), 'reason': str(error)})
             eligible_loose.pop(path, None)
-    if removed:
+    if removed and archive_root is not None:
         prune_after_removal(live, archive_root)
     for path in sorted(registered):
         if (path not in handled_carries and root in path.parents and path not in own_paths
@@ -891,7 +876,7 @@ def clean(settings, item, release, *, before_effects=None, attempt=None, recorde
                             reason = 'more than one declaration claims this checkout'
                             if not checkout_claimed_elsewhere(claimed_copies, folder, path, copy):
                                 reason = 'Git retained the dirty, locked or in-use checkout'
-                                remove_idle_copy(live, path, copy)
+                                remove_idle_copy(live, path, copy, removed)
                                 reason = None
                     except (OSError, ValueError, subprocess.CalledProcessError):
                         pass

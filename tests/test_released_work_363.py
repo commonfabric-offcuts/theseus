@@ -322,9 +322,10 @@ class ReleasedWork(unittest.TestCase):
         (evidence / 'large.dump').write_text('disposable')
         recorder = Mock()
         recorder.binding = {'instance_id': 'judge-fixture'}
+        size = backup_space.allocated(carry)
         with patch.object(cleanup, 'Recorder', return_value=recorder), patch.object(cleanup.host_work, 'has_open_files', return_value=False):
-            self.clean()
-            self.clean()
+            self.assertEqual(self.clean()['removed_worktrees'], [{'path': str(carry), 'bytes': size}])
+            self.assertEqual(self.clean()['removed_worktrees'], [])
         self.assertFalse(carry.exists())
         self.assertTrue((evidence / 'summary.json').exists())
         self.assertFalse((evidence / 'large.dump').exists())
@@ -378,6 +379,68 @@ class ReleasedWork(unittest.TestCase):
         self.assertTrue(tree.is_dir())
         self.assertIn('more than one declaration claims this checkout',
                       [row['reason'] for row in receipt['retained_by_seat'] if row['path'] == str(tree)])
+
+    def test_unshipped_spec_alone_keeps_unlocked_declared_checkout_on_retries(self):
+        old, tree, _ = self.item(32, 12)
+        self.settings['worktrees'] = str(self.root)
+        self.git('worktree', 'lock', str(tree))
+        self.assertIn(str(tree), self.clean()['retained'])
+        self.git('worktree', 'unlock', str(tree))
+        new = self.work / '36-land'
+        new.mkdir()
+        spec = dict(release=16, items=[36], wt=str(tree), source=self.head)
+        (new / 'SPEC.json').write_text(json.dumps(spec))
+        for _ in range(2):
+            result = self.clean()
+            self.assertTrue(tree.is_dir())
+            self.assertEqual(cleanup.registered_worktrees(self.live)[tree], self.head)
+            self.assertIn(str(tree), result['retained'])
+            self.assertNotIn(tree.name, cleanup.retired_paths(old)['worktrees'])
+            self.assertEqual(result['removed_worktrees'], [])
+            self.assertEqual(result['worktree_bytes_reclaimed'], 0)
+
+    def test_expired_declared_checkout_is_counted_once_after_lock_clears(self):
+        _, tree, _ = self.item(32, 12)
+        self.git('worktree', 'lock', str(tree))
+        self.assertEqual(self.clean()['removed_worktrees'], [])
+        self.git('worktree', 'unlock', str(tree))
+        size = backup_space.allocated(tree)
+        self.assertGreater(size, 0)
+        result = self.clean()
+        self.assertFalse(tree.exists())
+        self.assertNotIn(tree, cleanup.registered_worktrees(self.live))
+        self.assertEqual(result['removed_worktrees'], [{'path': str(tree), 'bytes': size}])
+        self.assertEqual(result['worktree_bytes_reclaimed'], size)
+        retry = self.clean()
+        self.assertEqual(retry['removed_worktrees'], [])
+        self.assertEqual(retry['worktree_bytes_reclaimed'], 0)
+
+    def test_unshipped_spec_alone_keeps_aliased_hosted_copy_until_released(self):
+        self.settings['workspace'] = 'w'
+        work = Path(self.settings['instance']) / 'hosted-runner/seats/seat-blue/work'
+        work.mkdir(parents=True)
+        tree = work / 'released'
+        self.git('worktree', 'add', '--quiet', '--detach', str(tree), self.head)
+        copy = cleanup.describe_checkout(self.live, tree, tree.name)
+        alias = self.parent / 'alias'
+        alias.symlink_to(work)
+        new = self.work / '36-land'
+        new.mkdir()
+        (new / 'SPEC.json').write_text(json.dumps(dict(release=16, items=[36], wt=str(alias / tree.name))))
+        record = {'piece_id': 'p-shipped', 'head': self.head}
+        recorder = Mock(binding={'instance_id': 'fixture'})
+        with patch.object(cleanup, 'Recorder', return_value=recorder), \
+                patch.object(cleanup, 'recorded_copies', return_value=[(record, {tree: copy}, {})]), \
+                patch.object(cleanup, 'shipped_copy', return_value={'release': 12, 'head': self.head, 'items': [32]}):
+            for _ in range(2):
+                result = self.clean()
+                self.assertIn(tree, cleanup.registered_worktrees(self.live))
+                self.assertIn(str(tree), [row['path'] for row in result['retained_by_seat']])
+                self.assertEqual(result['removed_worktrees'], [])
+            size = backup_space.allocated(tree)
+            self.records.insert(0, dict(release=16, items=[36], source='deploy', commit=self.head))
+            self.assertEqual(self.clean(36, 16)['removed_worktrees'], [{'path': str(tree), 'bytes': size}])
+            self.assertFalse(tree.exists())
 
     def test_landing_retains_checkout_also_claimed_by_an_unshipped_legacy_declaration(self):
         old, tree, _ = self.item(34, 14)
@@ -453,12 +516,15 @@ class ReleasedWork(unittest.TestCase):
     def test_expired_checkout_is_removed_before_its_receipts_are_archived(self):
         tree, archive = self.expired_checkout()
         size = backup_space.allocated(tree)
+        declared = self.root / 'copy-32'
+        declared_size = backup_space.allocated(declared)
         with patch.object(cleanup, 'command', wraps=cleanup.command) as commands:
             result = self.clean()
         self.assertGreater(size, 0)
         self.assertNotIn(tree, cleanup.registered_worktrees(self.live))
-        self.assertEqual(result['removed_worktrees'], [{'path': str(tree), 'bytes': size}])
-        self.assertEqual(result['worktree_bytes_reclaimed'], size)
+        self.assertCountEqual(result['removed_worktrees'], [{'path': str(tree), 'bytes': size},
+                                                          {'path': str(declared), 'bytes': declared_size}])
+        self.assertEqual(result['worktree_bytes_reclaimed'], size + declared_size)
         self.assertEqual(sum('prune' in call.args[0] for call in commands.call_args_list), 1)
         archived = archive / '12/32-land/landing/realdata/evidence'
         self.assertEqual((archived / 'receipt.txt').read_text(), 'keep this receipt')
@@ -517,7 +583,7 @@ class ReleasedWork(unittest.TestCase):
         (self.live / '.git/info/exclude').write_text('run.note\n')
         (carry / 'run.note').write_bytes(b'unpublished')
         retained = []
-        cleanup.retire_carry(self.settings, folder, 15, {}, retained, judged=True)
+        cleanup.retire_carry(self.settings, folder, 15, {}, retained, [], judged=True)
         self.assertIn(carry, cleanup.registered_worktrees(self.live))
         self.assertEqual((carry / 'run.note').read_bytes(), b'unpublished')
         self.assertEqual(retained[0]['path'], str(carry))
@@ -535,7 +601,7 @@ class ReleasedWork(unittest.TestCase):
         with patch.object(cleanup, 'recorded_copies', return_value=[(record, {tree: copy}, {})]), \
                 patch.object(cleanup, 'shipped_copy', return_value={'release': 12, 'head': self.head, 'items': [32]}):
             retained = cleanup.clean_hosted(self.settings, Mock(), [work], cleanup.registered_worktrees(self.live),
-                                            {12: self.records[2]}, set(), None, [], [])
+                                            {12: self.records[2]}, set(), None, [], [], {}, [])
         self.assertIn(tree, cleanup.registered_worktrees(self.live))
         self.assertEqual((tree / 'run.note').read_bytes(), b'unpublished')
         self.assertEqual(retained[0]['path'], str(tree))
@@ -616,7 +682,8 @@ class ReleasedWork(unittest.TestCase):
         prior, _ = self.expired_checkout(14)
         current, _ = self.expired_checkout(15)
         result = self.clean()
-        self.assertEqual(result['removed_worktrees'], [])
+        self.assertCountEqual([row['path'] for row in result['removed_worktrees']],
+                              [str(self.root / ('copy-%s' % n)) for n in (32, 34, 35)])
         for path in (tree, prior, current):
             self.assertIn(str(path), result['retained'])
             self.assertIn(path, cleanup.registered_worktrees(self.live))
@@ -1049,10 +1116,13 @@ class PublishedWork(kit_fixture.Seat):
     def test_publication_retry_retains_a_checkout_claimed_by_another_carry_receipt(self):
         self.assert_publication_retry_keeps_claimed_carry(carry_receipt=True)
 
+    def test_unshipped_spec_alone_keeps_unlocked_carry_on_publication_retry(self):
+        self.assert_publication_retry_keeps_claimed_carry(carry_receipt=False, spec_only=True)
+
     def test_publication_retry_retains_legacy_claim_after_cleanup_opt_out(self):
         self.assert_publication_retry_keeps_claimed_carry(carry_receipt=False, opt_out=True)
 
-    def assert_publication_retry_keeps_claimed_carry(self, *, carry_receipt, opt_out=False):
+    def assert_publication_retry_keeps_claimed_carry(self, *, carry_receipt, opt_out=False, spec_only=False):
         attempt, _, carry = self.published_carry_fixture()
         recorded = self.run_kit('cleanup_released_work.py', '--record-carry', attempt, carry)
         self.assertEqual(recorded.returncode, 0, recorded.stdout + recorded.stderr)
@@ -1067,7 +1137,7 @@ class PublishedWork(kit_fixture.Seat):
         spec = json.loads(spec_path.read_text())
         copy = cleanup.describe_copy(self.settings, carry.name)
         spec['release'] = 10
-        if carry_receipt:
+        if carry_receipt or spec_only:
             spec.update(wt=str(carry), source=copy['head'])
             spec.pop('cleanup', None)
         else:
@@ -1086,12 +1156,15 @@ class PublishedWork(kit_fixture.Seat):
             self.write_config()
             ledger_root = Path(self.settings['work'])
             attempt = Path(os.path.relpath(attempt))
-        again = self.run_kit('publish.sh', '1300', attempt)
-        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
-        self.assertTrue(carry.is_dir())
-        result = json.loads(self.wait_for_landing_file(ledger_root / '.released-work.jsonl').splitlines()[-1])
-        self.assertIn({'seat': 'tester', 'path': str(carry), 'reason': 'another declaration claims this carry checkout'},
-                      result['retained_by_seat'])
+        for _ in range(2 if spec_only else 1):
+            again = self.run_kit('publish.sh', '1300', attempt)
+            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+            self.assertTrue(carry.is_dir())
+            self.assertIn(carry, cleanup.registered_worktrees(self.settings['live']))
+            result = json.loads(self.wait_for_landing_file(ledger_root / '.released-work.jsonl').splitlines()[-1])
+            self.assertIn({'seat': 'tester', 'path': str(carry), 'reason': 'another declaration claims this carry checkout'},
+                          result['retained_by_seat'])
+            self.assertNotIn(str(carry), [row['path'] for row in result['removed_worktrees']])
 
     def test_measurement_only_does_not_retire_a_legacy_landing_after_opt_out(self):
         folder, attempt, checkout, evidence, _ = self.published_fixture(releases_ahead=((11, 1302), (10, 1301)))
