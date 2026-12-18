@@ -2,7 +2,7 @@ import { formatNodes } from './message-format.mjs';
 import { script } from './page-changes.mjs';
 
 const fieldLabels = {
-  stands: 'Where it stands', waiting: 'Waits', payload: 'Payload', nature: 'Kind', done_when: 'Done when',
+  stands: 'Where it stands', waiting: 'Waits', payload: 'Payload', hero: 'Hero picture', nature: 'Kind', done_when: 'Done when',
 };
 
 export function coverRevisionFieldLabel(key) {

@@ -192,7 +192,7 @@ import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
-import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
@@ -1951,8 +1951,8 @@ function sentAttachmentControl(attachment, sourceRef, current, notice, { topicId
     current: () => control.isConnected && current(), notice, downloads });
 }
 
-function drawCoverPayloadImage(attachment, messageId, topicId) {
-  const host = node('span', undefined, 'cover-payload-image');
+function drawCoverImage(attachment, messageId, topicId, className = 'cover-payload-image') {
+  const host = node('span', undefined, className);
   const source = { kind: 'message', id: messageId }, page = shell.page;
   const available = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
@@ -1960,7 +1960,7 @@ function drawCoverPayloadImage(attachment, messageId, topicId) {
     if (!available()) return null;
     const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
     return available() && media.inline ? media.blob : null;
-  }, undefined, { alt: 'Open ' + (attachment.name || 'payload image'), cardControl: true,
+  }, undefined, { alt: 'Open ' + (attachment.name || 'cover image'), cardControl: true,
     imageSource: { attachment, source_ref: source, topic_id: topicId } });
   bindAttachmentMenu(host, { ...attachmentActions({ attachment, source, topicId, api,
     instanceId: bootstrap.instance_id, current: available, notice: () => {}, inline: true }),
@@ -1968,7 +1968,9 @@ function drawCoverPayloadImage(attachment, messageId, topicId) {
   return host;
 }
 
-function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
+function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero, removedIndices) {
+  const additional = file => file.id !== imageId &&
+    (file.removal || !isPictureAttachment(file) || !sameCoverPicture(hero, file));
   const known = views && feedMessages().get(messageId);
   const host = node('span', undefined, 'attachments cover-payload-files');
   const page = shell.page, source = { kind: 'message', id: messageId };
@@ -1976,19 +1978,24 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
   const line = node('span'); line.setAttribute('role', 'status'); line.tabIndex = -1;
   const paint = attachments => {
-    const original = JSON.stringify(attachments);
+    // Cover acts can learn of a removal before the feed. Message edits only
+    // append files, so normalize the same positions in both snapshots.
+    const visibleFiles = list => removedIndices ? list.map((file, index) =>
+      removedIndices.includes(index) ? { ...file, removal: true } : file) : list;
+    const files = visibleFiles(attachments);
+    const original = JSON.stringify(files);
     const showing = () => {
       if (!current()) return false;
       const latest = views && feedMessages().get(messageId);
       return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
-        JSON.stringify(latest.attachments ?? []) === original;
+        JSON.stringify(visibleFiles(latest.attachments ?? [])) === original;
     };
-    paintSentAttachmentTiles(host, attachments.filter(file => file.id !== imageId), { source, topicId, api, instanceId: bootstrap.instance_id,
+    paintSentAttachmentTiles(host, files.filter(additional), { source, topicId, api, instanceId: bootstrap.instance_id,
       current: showing, notice: failure => showLine(line, failure || '') });
     host.append(line);
   };
   if (known?.topic_id === topicId) {
-    if (!known.withheld && !known.removal && known.attachments?.some(file => file.id !== imageId)) {
+    if (!known.withheld && !known.removal && known.attachments?.some(additional)) {
       words.append(host);
       paint(known.attachments);
     }
@@ -2005,7 +2012,7 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
       const focused = document.activeElement === reveal;
       reveal.remove();
       paint(item.attachments ?? []);
-      if (!item.attachments?.length) showLine(line, 'No attachments.');
+      if (!item.attachments?.some(additional)) showLine(line, 'No attachments.');
       if (focused) {
         const target = host.querySelector('button, img');
         (target ?? line).focus();
@@ -10476,7 +10483,16 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         const id = key.slice('withdrawal:'.length);
         const source = registry.current?.source;
         if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id) {
-          if (learnWithdrawnReplyContext(id, feedMessages())) stackMessages();
+          // An off-page reply can still supply a picture to a loaded cover.
+          const messages = feedMessages();
+          const fromSource = cover => cover?.hero?.message_id === id || cover?.payload?.message_id === id;
+          const pictured = [...messages.values()].some(item =>
+            fromSource(item.acts?.cover) || fromSource(item.stack_position?.cover));
+          if (pictured) {
+            questionStates?.learn(id, { state: 'withdrawn', waiting_on: [], may_resolve: false });
+            freshness.invalidate('acts', 0, true);
+          }
+          if (learnWithdrawnReplyContext(id, messages) || pictured) stackMessages();
           return true;
         }
         let answer;
@@ -10843,7 +10859,7 @@ async function initialize() {
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
     transfer: transferCoverAsk, review: showCoverAskRecovery,
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
-  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage, payloadFiles: drawCoverPayloadFiles,
+  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     colorOf: id => colorShown(id), outsidePerson, canReply: coverWritingAvailable,
     reply: (...args) => run(() => replyBelowCover(...args)),
     replyToChoice: (...args) => run(() => replyToChoice(...args)),
