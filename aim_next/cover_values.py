@@ -8,6 +8,7 @@ and is fenced like any other act. Each field can be set or cleared on its own:
 
 - `stands`: lines of where things stand (item 769);
 - `waiting`: what waits on the outcome's owner, each with the default that holds if they say nothing;
+- `hero`: the message and media IDs of the chosen picture, resolved for each reader.
 - `payload`: what the dossier produced, in words, optionally a link and a kind, and the message that delivered it.
 - `sections`: optional Markdown for Why, What, How, When, Who, Where, Settled and Log, shown in that order.
 
@@ -30,7 +31,7 @@ from .whispers import VISIBLE
 
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
 EMPTY_COVER = {"stands": None, "waiting": [], "payload": None}
-FIELDS = ("stands", "waiting", "payload", "sections", "nature", "chart_asks")
+FIELDS = ("stands", "waiting", "payload", "sections", "nature", "chart_asks", "hero_from")
 COVER_SECTIONS = ("why", "what", "how", "when", "who", "where", "settled", "log")
 COVER_KIND_GUIDANCE = {
     "Question": "Find an answer or gather facts.",
@@ -136,11 +137,11 @@ def written(args):
     """The fields a write sets, validated: {field: value}, each present field set (None or [] clears it). Done is
     refused wherever it is named, and a write names at least one field."""
     if not isinstance(args, dict) or not args:
-        raise Refusal("INVALID_ARGUMENT", "A cover write sets its nature or sets or clears stands, waiting, payload or sections")
+        raise Refusal("INVALID_ARGUMENT", "A cover write sets its nature or sets or clears stands, waiting, hero, payload or sections")
     if "done" in args:
         raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
     if set(args) - set(FIELDS):
-        raise Refusal("INVALID_ARGUMENT", "A cover holds nature, stands, waiting, payload and sections")
+        raise Refusal("INVALID_ARGUMENT", "A cover holds nature, stands, waiting, hero, payload and sections")
     fields = {}
     if "nature" in args:
         fields["nature"] = cover_nature(args["nature"])
@@ -164,6 +165,9 @@ def written(args):
             raise Refusal("INVALID_ARGUMENT", "Too many chart Ask references")
     if "waiting" in args:
         fields["waiting"] = _waiting(args["waiting"])
+    if "hero_from" in args:
+        source = args["hero_from"]
+        fields["hero_from"] = None if source is None else _identifier(source, "hero_from")
     if "payload" in args:
         fields["payload"] = _payload(args["payload"])
     if "sections" in args:
@@ -231,6 +235,8 @@ def section_written_times(db, message_id, value):
 def changed_cover_fields(before, after):
     """Names of fields that differ after normalization, including individual sections."""
     changed = [key for key in ("stands", "waiting", "payload") if before.get(key, EMPTY_COVER[key]) != after.get(key, EMPTY_COVER[key])]
+    if before.get("hero") != after.get("hero"):
+        changed.append("hero")
     if "stands" not in changed and before.get("chart_asks") != after.get("chart_asks"):
         changed.append("stands")
     old_birth, new_birth = before.get("birth", {}), after.get("birth", {})
@@ -241,7 +247,7 @@ def changed_cover_fields(before, after):
 
 
 def has_cover_words(value):
-    return bool(value["stands"] or value["waiting"] or value["payload"] or value.get("sections"))
+    return bool(value["stands"] or value["waiting"] or value["payload"] or value.get("hero") or value.get("sections"))
 
 
 def owners_word(db, owner, message_id, done_by):
@@ -459,42 +465,58 @@ def shown_item_shipment(cover, authored_waits, root, shipment):
     return _settled_payload(cover, authored_waits, root, delivery)
 
 
-def payload_images(db, actor, covers):
-    """Project visible payload source credits and verified image descriptors for the page."""
-    from .file_tags import FILE_AVAILABLE
+def cover_pictures(db, actor, ids):
+    """Only verified, available pictures, in attachment order. A held edit cannot supply a new hero."""
+    from .file_tags import FILE_AVAILABLE, FILE_CARRIER_UNHELD
     from .media import INLINE_TYPES
-    payloads = [cover["payload"] for cover in covers if cover and cover.get("payload")]
-    ids = sorted({payload["message_id"] for payload in payloads
-                  if payload.get("message_id") and not withheld(payload["message_id"])})
+
     if not ids:
         return
-    sources = {row["id"]: row for row in db.execute(
-        "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count "
-        "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
-        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
-        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
-        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)",
-        dict(ids=json.dumps(ids), actor=actor),
-    )}
-    images = {}
     for row in db.execute(
         "SELECT m.id,a.value FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "CROSS JOIN json_each(m.attachments) a JOIN media_intents i ON i.id=json_extract(a.value,'$.id') "
         "WHERE i.inline=1 AND i.content_type IN (SELECT value FROM json_each(:types)) AND "
         + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " AND " + FILE_AVAILABLE +
+        " AND " + FILE_CARRIER_UNHELD +
         " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id) "
         "ORDER BY m.id,a.key",
         dict(ids=json.dumps(ids), actor=actor, types=json.dumps(sorted(INLINE_TYPES))),
     ):
-        if row["id"] not in images:
-            images[row["id"]] = json.loads(row["value"])
+        yield row["id"], json.loads(row["value"])
+
+
+def payload_images(db, actor, covers):
+    """Project visible payload source credits and verified image descriptors for the page."""
+    from .file_tags import FILE_CARRIER_UNHELD
+    payloads = [cover["payload"] for cover in covers if cover and cover.get("payload")]
+    ids = sorted({payload["message_id"] for payload in payloads
+                  if payload.get("message_id") and not withheld(payload["message_id"])})
+    if not ids:
+        return
+    sources = {row["id"]: row for row in db.execute(
+        "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count,"
+        "(SELECT json_group_array(f.key) FROM json_each(m.attachments) f CROSS JOIN attachment_removals r "
+        "ON r.media_id=json_extract(f.value,'$.id')) AS removed_files "
+        "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
+        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " AND " + FILE_CARRIER_UNHELD +
+        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)",
+        dict(ids=json.dumps(ids), actor=actor),
+    )}
+    images = {}
+    for message_id, picture in cover_pictures(db, actor, ids):
+        images.setdefault(message_id, picture)
     for payload in payloads:
         source = payload.get("message_id")
         if source in sources:
             row = sources[source]
             payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"], source_seq=row["seq"],
                            has_other_attachments=row["attachment_count"] > (source in images))
+            if row["removed_files"] != "[]":
+                payload["removed_file_indices"] = json.loads(row["removed_files"])
+        else:
+            payload["has_other_attachments"] = False
         if payload.get("link"):
             from .message_links import _kind
             shared_link = _kind(payload["link"])
