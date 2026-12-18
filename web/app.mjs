@@ -2583,6 +2583,7 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     if (saved.arrivals?.has(entry) && Number(entry.dataset.seq) > saved.newest && drawn(list, entry.dataset.id) &&
         views.messages.get(entry.dataset.id)?.author_id !== bootstrap.actor &&
         (bootstrap.actor_kind !== 'human' || visitNew?.has(entry.dataset.id)) &&
+        inArrivalScope(entry.dataset.id) &&
         (entry.getBoundingClientRect().top < 0 ||
           interaction && entry.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING)) newAbove.add(entry.dataset.id);
   }
@@ -2784,11 +2785,17 @@ function inArrivalScope(id, item = views.messages.get(id)) {
   return root === singleDossier.root;
 }
 function pruneOffCenterArrivals() {
-  if (!singleDossier?.enabled) return;
+  let changed = false;
   for (const offers of [newAbove, newBelow, arrivalsForFeed]) {
     if (!offers) continue;
-    for (const id of offers.keys()) if (!inArrivalScope(id)) offers.delete(id);
+    for (const id of offers.keys()) {
+      if (inArrivalScope(id)) continue;
+      offers.delete(id);
+      if (offers !== arrivalsForFeed) changed = true;
+      if (offers === newBelow && newBelowJump?.id === id) newBelowJump = null;
+    }
   }
+  return changed;
 }
 function paintNewAbove() {
   const list = $('messages'), { trashed } = stackState(list);
@@ -3166,7 +3173,7 @@ function jumpToNewArrival(list) {
   const upperRoom = !merged && newBelow.size === 1 && newAboveButton && !newAboveButton.hidden
     ? 12 + newAboveButton.getBoundingClientRect().height : 0;
   const destination = Math.max(0, Math.round(window.scrollY + card.getBoundingClientRect().top - edge - upperRoom - 12));
-  const jump = { destination };
+  const jump = { id, destination };
   newBelowJump = jump;
   sightNewArrivals();
   setNewArrivalRoom(newBelowRoom);
@@ -9156,13 +9163,18 @@ function paintSingleDossier({ modeChanged = false } = {}) {
   openDossiers.setCurrent(root ?? null, true);
   if (!stackFeed) return;
   if (root) stackFeed.state.waiting.delete(root);
-  if (root !== stackFeed.singleDossierRoot) pruneOffCenterArrivals();
+  const refreshArrivals = root !== stackFeed.singleDossierRoot && singleDossier.enabled &&
+    (pruneOffCenterArrivals() || [newAboveButton, newBelowButton].some(pill => pill && !pill.hidden));
   stackFeed.singleDossierRoot = root;
   if (modeChanged) keepListAnchor(stackMessages);
   else {
     stackFeed.arrange(null, null, null, { keepAnchor: false });
     paintDossierSourceStatus();
     if (hasPendingSendCards(list)) paintSubmittedWriting();
+  }
+  if (refreshArrivals) {
+    paintNewAbove();
+    paintNewBelow();
   }
 }
 

@@ -48,8 +48,8 @@ function fixture() {
     rememberListAnchor: () => { remembered++; }, readWitness: () => { noteReads++; },
     $: id => ({ messages: list, main })[id], entries: () => list.children,
     stackState: () => ({ waiting: new Set() }), drawn: (_, id) => entries.get(id)?.drawn !== false };
-  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(), newBelow = new Map(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + arrivalPositionCode + windowLandingCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
-    '\nreturn { paintNewAbove, jumpToNewAbove, cardsSeen, pruneOffCenterArrivals, center: root => { singleDossier = { enabled: true, root }; }, pending: arrivalsForFeed, offers: newAbove, below: newBelow, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; }, windows: value => { messageWindows = value; } };')(...Object.values(ports));
+  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(), newBelow = new Map(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null, newBelowJump = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + arrivalPositionCode + windowLandingCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
+    '\nreturn { paintNewAbove, jumpToNewAbove, cardsSeen, pruneOffCenterArrivals, center: root => { singleDossier = { enabled: true, root }; }, pending: arrivalsForFeed, jump: id => { newBelowJump = { id }; }, currentJump: () => newBelowJump?.id, offers: newAbove, below: newBelow, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; }, windows: value => { messageWindows = value; } };')(...Object.values(ports));
   const add = (id, extra = {}) => {
     const entry = doc.createElement('article'); entry.dataset.id = id; entry.dataset.seq = String(records.size + 1); entry.drawn = true; entry.top = -100;
     entry.contains = node => node === entry;
@@ -93,7 +93,9 @@ test('1340 an off-center arrival leaves both offers and the pending paint, inclu
   }
   f.api.center('center');
   f.api.windows({ isMoved: id => id === 'floating' });
-  f.api.pruneOffCenterArrivals();
+  f.api.jump('other');
+  assert.equal(f.api.pruneOffCenterArrivals(), true);
+  assert.equal(f.api.currentJump(), undefined);
   assert.deepEqual([...f.api.offers], ['centered', 'floating']);
   assert.deepEqual([...f.api.below.keys()], ['centered', 'floating']);
   assert.deepEqual([...f.api.pending], ['centered', 'floating']);
@@ -101,7 +103,9 @@ test('1340 an off-center arrival leaves both offers and the pending paint, inclu
   assert.equal(f.api.pill().textContent, 'New above · 2 ↑');
 
   f.api.center(null);
-  f.api.pruneOffCenterArrivals();
+  f.api.jump('floating');
+  assert.equal(f.api.pruneOffCenterArrivals(), true);
+  assert.equal(f.api.currentJump(), 'floating');
   f.api.paintNewAbove();
   assert.deepEqual([...f.api.offers], ['floating']);
   assert.deepEqual([...f.api.below.keys()], ['floating']);

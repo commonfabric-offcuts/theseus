@@ -37,6 +37,7 @@ try {
     return receipt.result.message_id;
   };
   const a = await post('Workshop layout');
+  const b = await post('Workshop supplies');
   const notes = Array.from({ length: 18 }, (_, i) => 'Station ' + (i + 1) + ' needs space for equipment and notes.').join('\n\n');
   for (let i = 0; i < 4; i++) await post('Survey ' + (i + 1) + '\n\n' + notes, { parent: a });
 
@@ -81,6 +82,13 @@ try {
     return id;
   };
 
+  await pick(b);
+  await pick(a);
+  const switched = await receive('A reply before switching from the Dock');
+  await pick(b);
+  assert.deepEqual((await snapshot('after Dock switches center', switched)).pills, [],
+    'The Dock switch clears the previous center’s pill');
+
   await pick(a);
   const first = await receive('Live reply to the first dossier');
   await page.screenshot({ path: join(output, 'first-arrival.png') });
@@ -101,6 +109,13 @@ try {
   await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id, next);
   await pills.waitFor({ state: 'hidden' });
   await snapshot('click lands and clears', next);
+
+  const last = await receive('A reply before putting the last dossier away');
+  await center.locator(':scope > .stack-toggle').focus();
+  await page.keyboard.press('Meta+ArrowRight');
+  await page.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
+  assert.deepEqual((await snapshot('after Caught up', last)).pills, [], 'Caught up has no pill for a closed dossier');
+  await page.screenshot({ path: join(output, 'caught-up.png') });
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png'), timeout: 2500 }).catch(() => {});
   throw error;
