@@ -169,8 +169,9 @@ try {
             const end = cancelled => {
               moving = false;
               observer.disconnect();
-              const gaps = frames.slice(1).map((v, i) => v[1] - frames[i][1]);
               const end = performance.now();
+              const calls = [start, ...frames.map(frame => frame[1]), end];
+              const gaps = calls.slice(1).map((time, i) => time - calls[i]);
               const gapsByStamp = frames.slice(1).map((v, i) => v[0] - frames[i][0]);
               resolve({ start, end, frames, max: Math.max(...gaps), maxStamp: Math.max(...gapsByStamp),
                 work, stacks, cancelled, keys, center: document.querySelector('#messages > [data-center-dossier]')?.dataset.dossier });
@@ -237,7 +238,8 @@ for (const result of results) {
   assert.ifError(result.failure);
   assert.deepEqual(result.errors, []);
   assert.equal(result.cancelled, false);
-  assert.ok(result.frames.length >= 20 && result.max <= 20, 'Each frame must arrive within 20 ms');
+  assert.ok(result.frames.length >= 20 && result.max <= 20 && result.maxStamp <= 20,
+    `${engine} ${result.scenario} exceeded 20 ms between frames (callbacks ${result.max}, timestamps ${result.maxStamp})`);
   assert.deepEqual(result.work, {});
   for (const key of result.keys.flatMap(Object.keys)) assert.ok(['transform', 'opacity', 'offset'].includes(key), key);
 }
