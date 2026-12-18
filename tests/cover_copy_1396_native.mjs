@@ -82,7 +82,10 @@ try {
     await context.addInitScript(value => {
       localStorage.setItem('theseus-look', value);
       window.writes = [];
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.writes.push(text); } } });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => {
+        if (window.denyCopy) throw new Error('Clipboard unavailable');
+        window.writes.push(text);
+      } } });
     }, look);
     const press = node => phone ? node.tap() : node.click();
     const copy = async (button, expected, keyboard = false) => {
@@ -153,6 +156,25 @@ try {
         await page.screenshot({ path: join(out, key + '-action.png'), animations: 'disabled' });
         await copy(message, draft);
         await copy(message, draft, true);
+        if (!phone && kind === 'ask') {
+          await page.emulateMedia({ colorScheme: 'dark' });
+          await page.evaluate(() => { window.denyCopy = true; });
+          await message.press('Enter');
+          assert.equal(await message.getAttribute('data-label'), 'Copy failed');
+          const colors = () => message.evaluate(node => {
+            const style = getComputedStyle(node);
+            return [style.color, style.backgroundColor];
+          });
+          const focused = await colors();
+          await page.keyboard.press('Tab');
+          const idle = await colors();
+          await message.hover();
+          await page.screenshot({ path: join(out, key + '-denied.png'), animations: 'disabled' });
+          assert.deepEqual(await colors(), idle, 'hover keeps the failure palette');
+          assert.deepEqual(focused, idle, 'focus keeps the failure palette');
+          await page.evaluate(() => { window.denyCopy = false; });
+          await copy(message, draft);
+        }
         if (kind === 'payload') {
           const details = page.locator('#messages .cover-structured-section').filter({ hasText: section });
           if (await details.getAttribute('open') === null) await press(details.locator('summary'));
