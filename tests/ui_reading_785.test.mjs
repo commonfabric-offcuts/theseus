@@ -46,7 +46,7 @@ function model(s=source) {
 }
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
- holdControl(source);const m=model(),saved=m.api.captureListAnchor(),before=saved.tops.get(saved.anchor);const successor=m.nodes[1];m.nodes[0].hidden=true;m.record(saved,70);m.api.restoreListAnchor(saved);assert.equal(successor.getBoundingClientRect().top,before,'1245: first surviving successor top replaces the vanished anchor viewport position');
+ holdControl(source);const m=model(),saved=m.api.captureListAnchor(),successor=m.nodes[1],before=successor.getBoundingClientRect().top;m.nodes[0].hidden=true;m.record(saved,70);m.api.restoreListAnchor(saved);assert.equal(successor.getBoundingClientRect().top,before,'1335: first surviving successor retains its own viewport position');
 });
 function moreControl(s) {
  const m=model(s),more=m.node('older-new',350,40);more.dataset={line:'older'};m.document.querySelectorAll=()=>[more,...m.nodes];

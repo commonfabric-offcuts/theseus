@@ -33,6 +33,7 @@ import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-targe
 import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
+import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
 import { fileDossierKey, readerDossierKey } from './pane-keys.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
@@ -172,7 +173,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintEditAskTo, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { captureRecordFolds, recordFoldAnchor, animateRecordFolds } from './fold-motion.mjs';
+import { captureRecordFolds, recordFoldAnchor, animateRecordFolds, closeCoverGap } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply, holdVisibleReplyPlaces, forgetSeenReplyOffers, releaseReplyPlaces, replyPlaceVisible } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, layoutCardPictures, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
@@ -2424,14 +2425,27 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   const cardSet = new Set(cards);
   const following = anchor ? cards.filter(card => card !== anchor && anchor.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
   const preceding = anchor ? cards.filter(card => card !== anchor && card.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING).reverse() : [];
+  const coverStack = anchor?.classList?.contains('dossier-cover') ? anchor.closest('.reply-stack') : null;
+  // In a folded dossier the Record preview is the first surviving row
+  // below the cover. Its message can be hidden.
+  const record = coverStack?.querySelector(':scope > .stack-record-toggle');
+  if (record?.getClientRects().length) following.unshift(record);
   const held = [anchor, ...following, ...preceding], backward = new Set(preceding);
   const box = anchor?.getBoundingClientRect();
-  const tops = new Map([[anchor, box?.top]]);
-  if (acted) tops.set(anchor, acted.mark.top);
+  const coverAbove = coverChange && anchor?.classList?.contains('message-card') &&
+    anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
+  const coverHeight = coverAbove ? coverAbove.getBoundingClientRect().height : 0;
+  // Read the drawn window in one pass before painting. If the owner vanishes,
+  // its neighbor keeps its own near edge, even when several cards go away.
+  const tops = new Map([[anchor, acted ? acted.mark.top : box?.top]]);
+  for (const node of following) tops.set(node, node.getBoundingClientRect().top);
+  for (const node of preceding) tops.set(node, node.getBoundingClientRect().bottom);
   // Inside a long card, hold the line crossing the edge, so an image or
   // rewrap above that line is absorbed even when the card's own top stayed.
   let point = null;
-  if (cardHold && tops.get(anchor) < 0) {
+  // For a passive cover update the sheet itself is the reference. A
+  // surviving row can move inside it. An explicit selection still wins.
+  if (cardHold && !(coverChange && coverStack) && tops.get(anchor) < 0) {
     const x = Math.max(1, Math.min(innerWidth - 1, box.left + box.width / 2));
     const caret = document.caretPositionFromPoint?.(x, 1), old = caret ? null : document.caretRangeFromPoint?.(x, 1);
     const text = caret?.offsetNode ?? old?.startContainer, offset = caret?.offset ?? old?.startOffset;
@@ -2442,7 +2456,7 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
     }
   }
   const edge = control?.getBoundingClientRect().top, last = cards.at(-1), present = control ? new Set(entries(list)) : null;
-  return { list, anchor, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
+  return { list, anchor, coverStack: coverStack?.dataset.stack, coverAbove, coverHeight, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
     topicViews: views,
     acted, interaction: interaction ? captureInteraction(interaction) : null, baseline: Boolean(interaction || writing || field || acted || control || coverReply || recordReply || anchor !== cards[0] || tops.get(anchor) < 0),
     height: document.documentElement.scrollHeight,
@@ -2542,28 +2556,49 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   const afterAct = acted && actedListCard(acted.mark);
   // A wheel gesture ends the fold's anchor before the first scroll event.
   // Keep unconsumed top room through passive paints on either side of it.
-  const keepRoom = afterAct ? roomy?.folding === afterAct.mark : roomy?.keepTop;
+  // A second paint of the same layout need not remove the extra scroll
+  // range and immediately scroll back. Recalculate it when the end moves.
+  const range = roomy?.coverRange;
+  const keepRoom = afterAct ? roomy?.folding === afterAct.mark : roomy?.keepTop ||
+    (range && range.limit === document.documentElement.scrollHeight - innerHeight);
+  const coverRoom = saved.y > 0 && (saved.coverStack != null || range != null);
   if (!section && !keepRoom && roomy) { roomy(); roomy = null; }
   const landed = control && last ? loadedAfter(list, present, last) : null;
   if (landed && !section) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
   if (acted && !afterAct && listActAnchor === acted.mark) listActAnchor = null;
-  const hold = section || (afterAct?.node ?? held.find(node => node?.isConnected && (cardSet.has(node) ? drawn(list, node.dataset.id) && (!acted || node.getBoundingClientRect().height > 0) : node.getClientRects().length)));
+  // A rebuilt stack can have a new sheet for the same cover. Resolve that
+  // logical owner before trying any of the neighboring message cards.
+  const replacement = saved.coverStack && !anchor.isConnected
+    ? stackState(list).sections.get(saved.coverStack)?.querySelector(':scope > .dossier-cover') : null;
+  const hold = section || afterAct?.node || (replacement?.getClientRects().length && replacement) ||
+    held.find(node => node?.isConnected && (cardSet.has(node) ? drawn(list, node.dataset.id) &&
+      (!acted || node.getBoundingClientRect().height > 0) : node.getClientRects().length));
   const interaction = hold === anchor ? saved.interaction : null;
   const line = hold === anchor && point?.text.isConnected && point.text.data === point.words && point.range.getClientRects().length ? point : null;
-  if (hold && (section || saved.baseline || saved.arrivals?.size || hold !== anchor)) {
+  if (hold && (section || coverRoom || saved.baseline || saved.arrivals?.size || hold !== anchor)) {
     const position = section ? undefined : interaction?.position ?? (line ? () => line.range.getBoundingClientRect().top
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
-    const top = section ? landing.offset : interaction?.top ?? (line ? line.top : tops.get(anchor));
+    const owner = hold === replacement ? anchor : hold;
+    const top = section ? landing.offset : afterAct ? afterAct.mark.top : interaction?.top ?? line?.top ?? tops.get(owner);
     const atNaturalLimit = afterAct?.mark.folding && afterAct.mark.foldedFromAbove;
-    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction),
+    // A cover can disappear or shrink by more than the feed can scroll
+    // back. Close just that remainder, without leaving space above the list.
+    const closeAtTop = !section && !afterAct && !backward.has(hold) &&
+      ((saved.coverStack && !anchor.isConnected && !replacement) ||
+       (saved.coverAbove && (!saved.coverAbove.isConnected || saved.coverAbove.getBoundingClientRect().height < saved.coverHeight)));
+    // At the end of the last dossier, shortening the cover can remove the
+    // page's own scroll range. Keep enough room for the sheet or successor.
+    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction || coverRoom),
       Boolean(section || interaction || keepRoom),
-      { naturalLimit: atNaturalLimit, folding: afterAct?.mark.folding ? afterAct.mark : null });
+      { naturalLimit: atNaturalLimit, folding: afterAct?.mark.folding ? afterAct.mark : null, coverRoom, closeAtTop });
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
       // A whole-pixel scroll port can truncate fractional deltas. Round to
       // the nearest available pixel so consecutive paints do not add drift.
-      const requested = Number.isInteger(y) ? Math.round(wanted) : wanted;
+      const target = closeAtTop ? Math.max(0, wanted) : wanted;
+      const requested = Number.isInteger(y) ? Math.round(target) : target;
       if (requested !== y) window.scrollBy({ top: requested - y, behavior: 'instant' });
+      if (closeAtTop && wanted < -.5) closeCoverGap(hold, -wanted);
       if (roomy) roomy.scrollY = window.scrollY;
       // A bounded feed can add its next gap control after the message paint.
       // Reuse the same reading position if that paint restores scroll range.
@@ -2666,7 +2701,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     writingPlaceScrolled();
     clearScrolledRoom();
   }
-  const preserveReading = incoming || recordReading !== null;
+  const preserveReading = incoming || coverChange || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   if (pictureStrip && list.contains(pictureStrip)) {
     const entry = messageEntries.get(pictureStrip.closest('.message-card')?.dataset.id);
@@ -3736,9 +3771,9 @@ function watchListAnchor() {
 // list's end for a hold below it. The
 // next hold gives that room back, and keeps only what it needs.
 function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false,
-  { naturalLimit = false, folding = null } = {}) {
+  { naturalLimit = false, folding = null, coverRoom = false, closeAtTop = false } = {}) {
   const moved = position() - top;
-  if (naturalLimit) return moved;
+  if (naturalLimit || (closeAtTop && window.scrollY + moved < 0)) return moved;
   let previous = retainRoom ? roomy : null;
   const keep = (room, side, padding, wantedEnd = 0) => {
     const retained = previous;
@@ -3765,6 +3800,12 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
     const release = scroll => {
       if (roomy !== release || room.style.getPropertyValue(side) !== installed ||
           room.style.getPropertyPriority(side) !== installedPriority) return;
+      // Releasing all the bottom space on the first small scroll would
+      // clamp the page straight to the new end. Wait until it is in range.
+      if (scroll && release.coverRange && scroll.y > release.coverRange.end + .5) {
+        release.scrollY = scroll.y;
+        return release;
+      }
       if (scroll && added > 0) {
         if (scroll.y < added - .5) {
           // Only shed what the reader has scrolled past. Keep the margin
@@ -3802,10 +3843,12 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
     }
     const delta = short > .5 ? position() - top : moved;
     const wanted = window.scrollY + delta;
-    const extra = wanted - Math.max(0, document.documentElement.scrollHeight - innerHeight);
+    const end = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+    const extra = wanted - end;
     if (extra > .5) {
       const padding = parseFloat(getComputedStyle(list).getPropertyValue('padding-bottom')) || 0;
       keep(list, 'padding-bottom', padding + extra, wanted);
+      if (coverRoom) roomy.coverRange = { end, limit: document.documentElement.scrollHeight - innerHeight };
     }
     return position() - top;
   }
@@ -4989,7 +5032,9 @@ function registerOneDossierWorkflow(view) {
         args: { through_message_id: through } };
       pendingClears.set(key, envelope);
     }
-    const receipt = await api.command(envelope);
+    const receipt = await api.command(envelope, { onChecked: () => {
+      if (pendingClears.get(key) === envelope) pendingClears.delete(key);
+    } });
     if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) pendingClears.delete(key);
     if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
         receipt.result?.topic_id !== topicId || receipt.result?.message_id !== root)
@@ -5060,7 +5105,8 @@ function registerOneDossierWorkflow(view) {
     }
     composer.setDossierReply(root && {
       root, show,
-      fit() { replies.surface(owner.cards.get(root))?.bar.fit(); },
+      get composer() { return replies.surface(owner.cards.get(root)); },
+      fit() { this.composer?.bar.fit(); },
       focusWhenReady() { opening.focus = document.activeElement; },
     }, { afterFirstPaint });
   }
@@ -5182,8 +5228,8 @@ function feedOf() {
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     beginTiming,
-    send: async (envelope, timing) => {
-      const receipt = await api.command(envelope, { timing });
+    send: async (envelope, timing, recovery) => {
+      const receipt = await api.command(envelope, { timing, ...recovery });
       if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result);
       return receipt;
     },
@@ -5806,7 +5852,9 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
       args: { from_seq: item.seq, seq: item.seq, seen_revisions: { [item.id]: revision } } };
     dossierNewReads.set(key, envelope);
   }
-  const receipt = await api.command(envelope);
+  const receipt = await api.command(envelope, { onChecked: () => {
+    if (dossierNewReads.get(key) === envelope) dossierNewReads.delete(key);
+  } });
   // A recorded refusal ends this operation too; a later explicit press is
   // a new act. Only an unconfirmed attempt retains its exact request.
   if (receipt?.recorded === true && receipt.operation_id === envelope.operation_id) dossierNewReads.delete(key);
@@ -7290,6 +7338,7 @@ async function toggleMark() {
   let receipt;
   try { receipt = await marks.send(ref.id, !state.marked, state.mark_revision); }
   catch (error) {
+    if (error.checking) return;
     const { kind, why } = notTaken({ error });
     const words = kind === 'unreached' ? 'Connection interrupted; whether the mark was saved is unknown.' : kind === 'refused' ? `The mark was not saved${why ? `: ${why}` : ''}.`
       : kind === 'unconfirmed' ? `Not known whether the mark was saved: ${NOT_TAKEN[kind]}.` : `The mark was not saved: ${NOT_TAKEN[kind]}.`;
@@ -7992,6 +8041,7 @@ async function markFromMenu(messageId, marked) {
     if (receipt?.error?.code === 'REVISION_CONFLICT' && now?.marked === marked) return;
     if (!state && receipt?.error?.code === 'REVISION_CONFLICT' && now) receipt = await marks.send(messageId, marked, now.mark_revision);
   } catch (error) {
+    if (error.checking) return;
     if (notTaken({ error }).kind === 'unreached') status(Error('Connection interrupted; whether the mark was saved is unknown. Choose it again to send the same request.', { cause: error }));
     else markRefused(messageId, marked, { error });
     return;
@@ -9533,7 +9583,7 @@ async function openDockNotices({ restorePrevious = true } = {}) {
   }
 }
 
-async function changeDockNotices(archive) {
+async function changeDockNotices(archive, checked = null) {
   const feed = stackFeed, dock = openDossiers, page = feed?.noticePage, owner = registry, access = listAccessEpoch;
   if (!page || page.busy || !canReadOpenDossiers()) return;
   const current = () => feed === stackFeed && dock === openDossiers && owner === registry && access === listAccessEpoch &&
@@ -9549,8 +9599,20 @@ async function changeDockNotices(archive) {
       page.requests.set(key, request);
     }
     let receipt;
-    try { receipt = await api.command(request); }
-    catch (error) { receipt = error.details; }
+    if (checked) {
+      receipt = checked;
+      checked = null;
+    } else try {
+      const offset = action.offset;
+      receipt = await api.command(request, { onChecked: answer => {
+        if (kind === 'stack.batch' && current() && feed.noticePage === page && page.action === action &&
+            action.offset === offset && page.requests.get(key) === request)
+          run(() => changeDockNotices(archive, answer));
+      } });
+    } catch (error) {
+      if (error.checking) throw Object.assign(error, { uncertain: true });
+      receipt = error.details;
+    }
     if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id ||
         receipt.kind !== kind || receipt.recorded !== true || !['rejected', 'committed'].includes(receipt.status) ||
         receipt.error?.code === 'INTERNAL_ERROR')
@@ -9569,7 +9631,8 @@ async function changeDockNotices(archive) {
   };
   const target = { topic_id: page.topicId };
   if (page.action && archive !== page.action.archive) {
-    status(page.action.archive ? 'Retry Archive to confirm the earlier request.' : 'Retry Put away to confirm the earlier request.');
+    if (page.action.checking) page.controls[Number(page.action.archive)].focus();
+    else status(page.action.archive ? 'Retry Archive to confirm the earlier request.' : 'Retry Put away to confirm the earlier request.');
     return;
   }
   const action = page.action ??= { archive, offset: 0, archived: [],
@@ -9602,10 +9665,12 @@ async function changeDockNotices(archive) {
       ?.focus({ preventScroll: true });
   } catch (error) {
     finished = !error.uncertain;
+    action.checking = error.checking;
     throw error;
   } finally {
     page.busy = false;
-    for (const button of page.controls) button.disabled = false;
+    // While this batch is unresolved only its own action can resume it.
+    for (const [index, button] of page.controls.entries()) button.disabled = !finished && index !== Number(archive);
     if (finished) page.action = null;
     if (finished && archived.length && current()) {
       const count = archived.reduce((total, receipt) => total + receipt.result.changes.length, 0);
@@ -10014,6 +10079,7 @@ function placeUpdateStatus(dialog) {
   const notice = $('updates-status'), inReader = dialog.open && dialog.matches(':modal');
   const home = inReader ? $('reader-updates') : $('page-notices');
   if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
+  api?.commandChecks?.place(home);
   repaintChoiceNotices(document);
   releaseToasts?.place();
 }
@@ -10680,6 +10746,8 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
+  const client = api;
+  api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
   const openTiming = shell.openingTiming?.(thisRun);
   api.openingTiming = openTiming;
   openTiming?.modulesRan(openTiming.kind === 'cold' ?
