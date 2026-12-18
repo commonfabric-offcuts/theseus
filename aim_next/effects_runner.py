@@ -20,6 +20,7 @@ from .profile import ProfileError, load_profile, read_binding
 from .seat_host import SeatHost
 from .runner_faults import describe as safe_fault
 from .owner_signal_transport import SignalTransport
+from . import runner_sources
 
 
 _UNCONFIRMED_WATCHES = []
@@ -125,6 +126,7 @@ class EffectsLoop:
         self.resume_version = resume_version
         self.resume_reason = resume_reason
         self.live_revision = live_revision
+        self.prune_sources = bool(hosted and live_revision and runner_sources.pinned(profile.db_path.parent))
         self.clock = clock or Clock()
         self.emit = emit or (lambda event: None)
         self.token = None
@@ -355,6 +357,8 @@ class EffectsLoop:
 
     def _read(self, hint):
         options = {'queue_hint': True} if self.hosted else {}
+        if self.prune_sources and self.token is not None:
+            options['source_directory'] = self.seats.directory if self.seats else self.profile.db_path.parent / 'hosted-runner'
         if self.owner_signal is not None:
             options['signal_sender_revisions'] = self.owner_signal.revisions
         value = self._preclaim('schedule', lambda: self.store.runner_schedule(self.routed, **options))
@@ -367,6 +371,9 @@ class EffectsLoop:
         # A diagnostic read never supplies or changes the held token/lease.
         self.due = value['next_due_ms']
         self.signal_due = value.get('owner_signal_due_ms')
+        if 'source_directory' in options:
+            self.prune_sources = False
+            runner_sources.start(self, value.get('source_pins'))
         if self.host is not None:
             self.host.apply_controls(value.get('hosted_controls', {}))
             skips = {decision["lane"]: decision for decision in value.get("restart_skips", ())}
