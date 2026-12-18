@@ -45,7 +45,7 @@ export function feedStop(doc, { first = false } = {}) {
 
 // The buttons at the top of the feed, in rows top down, each row's in their
 // order, those shown: the topic's or the Conversation's header, with Topic
-// settings, New message and the rest drawn there; on a phone the line under it
+// settings and the rest drawn there; on a phone the line under it
 // saying what is new in the other outcomes (outline-rail.mjs), a row of its
 // own; then the row of view filters just over the messages ("Read it", Only
 // new). Agent coordination shares the Archived row within the feed (467).

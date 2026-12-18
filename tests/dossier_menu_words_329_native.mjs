@@ -10,8 +10,8 @@ const matrix = closeMatrix
   ? ['light', 'dark'].flatMap(scheme => ['bookends', 'paper', 'black'].map(look =>
     [engine === 'webkit' ? 390 : 1280, scheme, look]))
   : [[1280, 'light', 'bookends'], [390, 'dark', 'bookends']];
-const titleClose = 'Close · it stays in the Dock';
-const cardClose = 'Close · it stays in the Dock';
+const titleClose = 'Close · stays in Dossiers';
+const cardClose = 'Close · stays in Dossiers';
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -97,7 +97,7 @@ try {
     await menuFor(a);
     const keep = menu.locator('[data-menu-key=keep-dossier]');
     await keep.waitFor();
-    assert.equal(await keep.getAttribute('data-menu-label'), 'Close · stays in the Dock');
+    assert.equal(await keep.getAttribute('data-menu-label'), 'Close · stays in Dossiers');
     await assertCloseGlyph(keep);
     const archive = menu.locator('[data-menu-key=aside]');
     assert.equal(await archive.getAttribute('data-menu-label'), 'Archive');

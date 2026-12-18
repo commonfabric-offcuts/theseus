@@ -122,7 +122,7 @@ try {
             if (!await card(id).evaluate(el => el.classList.contains('lit')) || !await bar.count()) await preview.tap();
           } else await preview.hover();
           await bar.waitFor();
-          assert.equal(await bar.locator('[data-act=keep]').getAttribute('aria-label'), single ? 'Put away' : 'Close · it stays in the Dock');
+          assert.equal(await bar.locator('[data-act=keep]').getAttribute('aria-label'), single ? 'Put away' : 'Close · stays in Dossiers');
           assert.equal(await bar.locator('button[title]').count(), 0);
           await press(bar.locator('[data-act=more]'));
           await menu.waitFor();

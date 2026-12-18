@@ -451,7 +451,7 @@ export function caughtUpDossierPage(doc, { title, count, choices, open, openDock
   heading.textContent = next ? 'Something new' : waits ? 'Nothing else is new' : 'You’re all caught up';
   description.textContent = waits === 1 ? 'One question still waits for you.' : waits
     ? `${waits} questions still wait for you.`
-    : `Nothing new in ${title}.${count ? ` Its ${count} ${count === 1 ? 'dossier is' : 'dossiers are'} in the Dock.` : ''}`;
+    : `Nothing new in ${title}.${count ? ` Its ${count} ${count === 1 ? 'dossier is' : 'dossiers are'} in Dossiers.` : ''}`;
 
   function appendButton(label, act, arrival = false) {
     const button = doc.createElement('button');
@@ -468,6 +468,6 @@ export function caughtUpDossierPage(doc, { title, count, choices, open, openDock
   for (const row of remaining.slice(0, 3)) {
     appendButton(row.title, () => open(row.root_id));
   }
-  if (openDock && !waits && !next) appendButton('Open the Dock', openDock);
+  if (openDock && !waits && !next) appendButton('Open Dossiers', openDock);
   return section;
 }

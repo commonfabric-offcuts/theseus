@@ -192,7 +192,7 @@ import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
-import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
@@ -1951,8 +1951,8 @@ function sentAttachmentControl(attachment, sourceRef, current, notice, { topicId
     current: () => control.isConnected && current(), notice, downloads });
 }
 
-function drawCoverPayloadImage(attachment, messageId, topicId) {
-  const host = node('span', undefined, 'cover-payload-image');
+function drawCoverImage(attachment, messageId, topicId, className = 'cover-payload-image') {
+  const host = node('span', undefined, className);
   const source = { kind: 'message', id: messageId }, page = shell.page;
   const available = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
@@ -1960,7 +1960,7 @@ function drawCoverPayloadImage(attachment, messageId, topicId) {
     if (!available()) return null;
     const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
     return available() && media.inline ? media.blob : null;
-  }, undefined, { alt: 'Open ' + (attachment.name || 'payload image'), cardControl: true,
+  }, undefined, { alt: 'Open ' + (attachment.name || 'cover image'), cardControl: true,
     imageSource: { attachment, source_ref: source, topic_id: topicId } });
   bindAttachmentMenu(host, { ...attachmentActions({ attachment, source, topicId, api,
     instanceId: bootstrap.instance_id, current: available, notice: () => {}, inline: true }),
@@ -1968,7 +1968,9 @@ function drawCoverPayloadImage(attachment, messageId, topicId) {
   return host;
 }
 
-function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
+function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero, removedIndices) {
+  const additional = file => file.id !== imageId &&
+    (file.removal || !isPictureAttachment(file) || !sameCoverPicture(hero, file));
   const known = views && feedMessages().get(messageId);
   const host = node('span', undefined, 'attachments cover-payload-files');
   const page = shell.page, source = { kind: 'message', id: messageId };
@@ -1976,19 +1978,24 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
   const line = node('span'); line.setAttribute('role', 'status'); line.tabIndex = -1;
   const paint = attachments => {
-    const original = JSON.stringify(attachments);
+    // Cover acts can learn of a removal before the feed. Message edits only
+    // append files, so normalize the same positions in both snapshots.
+    const visibleFiles = list => removedIndices ? list.map((file, index) =>
+      removedIndices.includes(index) ? { ...file, removal: true } : file) : list;
+    const files = visibleFiles(attachments);
+    const original = JSON.stringify(files);
     const showing = () => {
       if (!current()) return false;
       const latest = views && feedMessages().get(messageId);
       return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
-        JSON.stringify(latest.attachments ?? []) === original;
+        JSON.stringify(visibleFiles(latest.attachments ?? [])) === original;
     };
-    paintSentAttachmentTiles(host, attachments.filter(file => file.id !== imageId), { source, topicId, api, instanceId: bootstrap.instance_id,
+    paintSentAttachmentTiles(host, files.filter(additional), { source, topicId, api, instanceId: bootstrap.instance_id,
       current: showing, notice: failure => showLine(line, failure || '') });
     host.append(line);
   };
   if (known?.topic_id === topicId) {
-    if (!known.withheld && !known.removal && known.attachments?.some(file => file.id !== imageId)) {
+    if (!known.withheld && !known.removal && known.attachments?.some(additional)) {
       words.append(host);
       paint(known.attachments);
     }
@@ -2005,7 +2012,7 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
       const focused = document.activeElement === reveal;
       reveal.remove();
       paint(item.attachments ?? []);
-      if (!item.attachments?.length) showLine(line, 'No attachments.');
+      if (!item.attachments?.some(additional)) showLine(line, 'No attachments.');
       if (focused) {
         const target = host.querySelector('button, img');
         (target ?? line).focus();
@@ -4787,7 +4794,7 @@ function paintWindowGaps() {
     const button = before.get('kept-dossiers') ?? node('button', undefined, 'open-dossiers-end');
     button.type = 'button';
     button.dataset.windowGap = 'kept-dossiers';
-    const words = `${kept} closed · in the Dock →`;
+    const words = `${kept} closed · in Dossiers →`;
     if (button.textContent !== words) button.textContent = words;
     button.onclick = () => run(async () => {
       const roster = openDossiers, gesture = readingGesture;
@@ -5421,7 +5428,7 @@ function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating
     return [choice];
   });
   if (putAway || stackFeed?.canKeepDossier(stack)) {
-    choices.push({ key: 'keep-dossier', label: putAway ? 'Put away · stays in the Dock' : 'Close · stays in the Dock',
+    choices.push({ key: 'keep-dossier', label: putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
       glyph: 'close', keys: '⌘→', act: () => putAway ? stackFeed.putDossierAway(stack.dossier) : stackFeed.keepDossier(stack) });
   }
   if (refresh) {
@@ -6844,6 +6851,8 @@ async function thumbMessage(item, on, said = null) {
 function emojiControls(current, notice) {
   return { current, notice, nameOf: displayActor,
     react: (item, emoji, on) => emoji === '👍' ? thumbMessage(item, on) : reactions.react(item, emoji, on),
+    feedback: item => reactions.emojiFeedback(item),
+    thumbPending: id => reactions.pending.get(id),
     suggest: () => reactions.suggestions() };
 }
 function paintReaderThumb$() {
@@ -9511,7 +9520,7 @@ async function readDockNoticeCards(roots, topicId, current) {
       new Set(page.items.map(item => item.id)).size !== batch.length ||
       page.items.some(item => !batch.includes(item.id) || item.topic_id !== topicId ||
         item.seq !== roots.get(item.id) || item.withheld)))
-    throw Error('The notices could not be confirmed. Open the Dock and try again.');
+    throw Error('The notices could not be confirmed. Open Dossiers and try again.');
   return pages;
 }
 
@@ -9569,7 +9578,7 @@ async function openDockNotices({ restorePrevious = true } = {}) {
     if (!admitDockNoticeCards(pages, roots, windowReadStart)) {
       leaveDockNotices();
       paintViews('messages');
-      throw Error('The notices could not all be loaded. Open the Dock and try again.');
+      throw Error('The notices could not all be loaded. Open Dossiers and try again.');
     }
     title.focus({ preventScroll: true });
     header.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -9586,7 +9595,7 @@ async function changeDockNotices(archive, checked = null) {
     canReadOpenDossiers() && owner.runtime.current.authority_id === page.authority.authority_id &&
     owner.runtime.current.authority_epoch === page.authority.authority_epoch;
   const write = async (kind, target, args) => {
-    if (!current()) throw Error('This page changed. Open the Dock again.');
+    if (!current()) throw Error('This page changed. Open Dossiers again.');
     const key = JSON.stringify([kind, target, args]);
     let request = page.requests.get(key);
     if (!request) {
@@ -9615,7 +9624,7 @@ async function changeDockNotices(archive, checked = null) {
       throw Object.assign(Error('The notice change was not confirmed. Try again.'), { uncertain: true });
     if (receipt.status !== 'committed' || receipt.result?.topic_id !== page.topicId) {
       page.requests.delete(key);
-      throw Error(receipt.error?.details?.refusals?.[0]?.message ?? receipt.error?.message ?? 'The notices changed. Open the Dock again.');
+      throw Error(receipt.error?.details?.refusals?.[0]?.message ?? receipt.error?.message ?? 'The notices changed. Open Dossiers again.');
     }
     return receipt;
   };
@@ -10474,7 +10483,16 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         const id = key.slice('withdrawal:'.length);
         const source = registry.current?.source;
         if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id) {
-          if (learnWithdrawnReplyContext(id, feedMessages())) stackMessages();
+          // An off-page reply can still supply a picture to a loaded cover.
+          const messages = feedMessages();
+          const fromSource = cover => cover?.hero?.message_id === id || cover?.payload?.message_id === id;
+          const pictured = [...messages.values()].some(item =>
+            fromSource(item.acts?.cover) || fromSource(item.stack_position?.cover));
+          if (pictured) {
+            questionStates?.learn(id, { state: 'withdrawn', waiting_on: [], may_resolve: false });
+            freshness.invalidate('acts', 0, true);
+          }
+          if (learnWithdrawnReplyContext(id, messages) || pictured) stackMessages();
           return true;
         }
         let answer;
@@ -10841,7 +10859,7 @@ async function initialize() {
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
     transfer: transferCoverAsk, review: showCoverAskRecovery,
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
-  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage, payloadFiles: drawCoverPayloadFiles,
+  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     colorOf: id => colorShown(id), outsidePerson, canReply: coverWritingAvailable,
     reply: (...args) => run(() => replyBelowCover(...args)),
     replyToChoice: (...args) => run(() => replyToChoice(...args)),
@@ -11145,7 +11163,7 @@ async function initialize() {
   } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
-    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
+    openDossiers = new OpenDossiers({ title: $('topic-title'), newMessage: $('new-message'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
@@ -11400,13 +11418,25 @@ async function initialize() {
     read: async () => (await readTopic()).participants });
   teamLink.onclick = event => followPlainLink(event, () => openAgentsTab(teamLink));
   const headerNote = topic.kind === 'conversation' ? null : $('phone-note');
-  for (const button of [$('new-message'), headerNote]) {
+  const popupCreate = openDossiers?.popupCreate;
+  for (const button of [$('new-message'), popupCreate, headerNote]) {
     button?.addEventListener('click', event => {
+      if (button !== headerNote && openDossiers) {
+        // A button inside the disclosure never folds it. On a phone, release
+        // the page from the right rail before opening the composer dialog.
+        event.preventDefault();
+        if (panes.things?.isOpen()) panes.things.close(true);
+      }
       if (closeTopicKnowledge() !== false && closeTopicAgents(false)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { capture: true });
   }
+  if (popupCreate) popupCreate.onclick = () => {
+    // Return to the count that opened Dossiers, even with a visible rail.
+    openDossiers.close(true);
+    inline?.pop('message', { returnFocus: document.activeElement });
+  };
   // The joined wake/member reads inform the topic's participants and who can receive a message.
   paintParticipants(topic, result.participants);
   // The topic as the topic view gives it, read once after a change that was not confirmed.

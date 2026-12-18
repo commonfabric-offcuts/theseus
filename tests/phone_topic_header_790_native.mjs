@@ -51,7 +51,7 @@ try {
       const displayed = await layout();
       assert.equal(displayed.width, width, 'page fits the viewport');
       assert.equal(displayed.row.height, 52);
-      assert.deepEqual(displayed.actions.map(action => action.id), ['rail-open', 'phone-note', 'new-message', 'things-open']);
+      assert.deepEqual(displayed.actions.map(action => action.id), ['rail-open', 'phone-note', 'things-open']);
       for (const action of displayed.actions) {
         assert.equal(action.width, 44);
         assert.equal(action.height, 44);
@@ -83,15 +83,16 @@ try {
       await page.locator('#new-message-close').tap();
       await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
       await page.locator('#phone-note[aria-expanded=false]:focus').waitFor();
-      await page.locator('#new-message').tap();
+      await page.locator('#things-open').tap();
+      await page.locator('#things [data-key=dossiers] #new-message[aria-label="New dossier"]').tap();
       await page.locator('#new-message-sheet[open] #inline-kind-message[aria-selected=true]').waitFor();
-      assert.equal(await page.locator('#new-message').getAttribute('aria-expanded'), 'true');
+      assert.equal(await page.locator('#things-open').getAttribute('aria-expanded'), 'false');
       await page.locator('#new-message-close').tap();
 
       await page.goto(origin + '/?conversation=w1');
       await page.locator('.phone-header-controls:not([hidden])').waitFor();
-      await page.locator('#new-message').waitFor();
-      assert.deepEqual((await layout()).actions.map(action => action.id), ['rail-open', 'new-message', 'things-open']);
+      await page.locator('body[data-ready=true] #things-open').waitFor();
+      assert.deepEqual((await layout()).actions.map(action => action.id), ['rail-open', 'things-open']);
       assert.deepEqual(faults, []);
       results.push({ width, colorScheme, displayed });
       await page.close();

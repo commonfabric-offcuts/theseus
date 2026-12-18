@@ -53,10 +53,49 @@ test('1281 the exact swipe chord at commit chooses Dock, Archive or Trash only o
   for (const [meta, shift, action] of [[false, false, 'Dock'], [false, true, 'Dock'],
     [true, false, 'Archive'], [true, true, 'Trash']]) {
     const f = swipe();
-    f.wheel(-81, meta, shift);
+    f.wheel(-40, meta, shift);
+    assert.equal(f.label(), action === 'Dock' ? 'Close' : action);
+    f.wheel(-41, meta, shift);
     f.wheel(-90, !meta, !shift);
     assert.deepEqual(f.actions, [action]);
   }
+});
+
+test('1383 an Option wheel swipe in Single Dossier folds through the third message with one Undo', async () => {
+  const doc = Object.assign(new EventTarget(), {
+    documentElement: { dataset: { foldOnSwipe: 'on' } }, getSelection: () => null,
+  });
+  const section = { isConnected: true, contains: node => node === target };
+  const target = { closest: () => null };
+  const items = ['a', 'b', 'c', 'd'].map(id => ({ id }));
+  const messages = new Map(items.map(item => [item.id, item]));
+  const stack = { head: items[0], replies: items.slice(1) };
+  const view = { enabled: true, root: 'a', section: () => section };
+  const folded = new Set(), commands = [];
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    doc, list: { ownerDocument: doc }, singleDossierWorkflow: { view, sameSelection: () => () => true },
+    gestureTarget: () => ({ found: { stack, section }, item: items[2], whole: false }),
+    messages: () => messages, actsOf: id => ({ folded: folded.has(id) }),
+    undos: [], settled() {}, say() {}, cardAct() {},
+    async act(kind, item, args, also) {
+      commands.push([kind, item.id]);
+      for (const [id] of also) folded.add(id);
+      return { folds: also.map(([message_id]) => ({ message_id })) };
+    },
+    setFold(item, on) { if (on) folded.add(item.id); else folded.delete(item.id); },
+  });
+  Object.defineProperty(feed, 'state', { value: { peeked: new Set() } });
+  const wheel = (timeStamp, altKey) => feed.wheeled({
+    target, timeStamp, deltaX: -92, deltaY: 0, altKey, preventDefault() {},
+  });
+  wheel(10, true);
+  assert.deepEqual([...folded], ['a', 'b', 'c']);
+  assert.deepEqual(commands, [['message.fold_through', 'c']]);
+  assert.equal(feed.undo(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(folded.size, 0);
+  wheel(510, false);
+  assert.deepEqual([...folded], ['c']);
 });
 
 test('1281 holding or releasing Shift before the threshold updates the preview and commit', () => {

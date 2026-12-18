@@ -240,7 +240,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   Return saves and Escape discards the edit.
   A refusal keeps the typed title in the line. If the outcome changed while
   editing, the rename is checked against the revision the line opened with.
-- **New message.** A quiet ✎ beside the topic's title opens the topic's
+- **New message.** The folder-plus button beside Dossiers opens the topic's
   composer floating at the bottom, with the page behind it clear and unblurred,
   no message above it and the cursor in its one-line field, which grows with
   the text. Send or Cmd-Return closes it once the send is confirmed; an empty,
@@ -261,7 +261,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   the label and the subtitle stay where they were. The subtitle keeps at least
   6rem beside it: a Team that would leave it less wraps its pills, so the
   topic's state stays words, not a column one letter wide. They are among the header's buttons, so ←
-  and → move along them with Topic settings and New message (below), and Tab
+  and → move along them with Topic settings (below), and Tab
   reaches them in that order. (item 465)
   The "Team" label opens the outcome's Team page. Once the existing member read
   confirms a member, their name opens and focuses that card. A topic-only
@@ -431,10 +431,9 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   place the outline keeps its place and the messages' is the new page's.
   Escape in the Reader gives the focus back to the message, so the arrows
   work again. However the Reader closes, what opened it gets the focus back
-  wearing the ring it wore as the Reader opened, read at each opening: Waiting
-  on you, pressed or chosen with the keys in the outline, is ringed again when
-  the question it opened is closed, and a message the keys opened once and the
-  mouse opens next wears no ring when the mouse closes it.
+  with the ring it wore at this opening. Waiting on you in the outline
+  gets its ring back after a keyboard opening. Opening by mouse or tap
+  leaves it without a ring when the Reader closes.
 - **Selection in Notebook, Files and Links.** Shift+Up and Shift+Down start
   or extend a set within one section. In Files they add the whole adjacent
   grid row and move focus to its matching column, or its last tile if the
@@ -446,7 +445,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   and the 100-target limit when reached. Rows keep selection through a
   redraw by identity and leave the set when they leave the section.
 - **The buttons at the top of the feed.** These are rows: the
-  header's buttons (Rename topic where permitted, Topic settings, New message, the Team's pills and "+ Add",
+  header's buttons (Rename topic where permitted, Topic settings, the Team's pills and "+ Add",
   and the others drawn there, such as "Pipeline & pages" below 1181px), on a phone the line under the
   header saying what is new in the other outcomes, and under them the view filters
   in the row just over the messages ("Read it", Only new), when any shows.
@@ -456,8 +455,8 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   show, else the header's, with the keys' ring on the button they are on.
   ↑ from the filters goes on up to the header's buttons, and ↑ there, the
   top row, goes on to what lies above it in the column, if anything (on a
-  phone the header wraps, and ↑ from Topic settings or New message reaches
-  "Pipeline & pages" above them); ↓ goes back down a row, and from the filters (or
+  phone the header wraps, and ↑ from Topic settings reaches
+  "Pipeline & pages" above it). ↓ goes back down a row, and from the filters (or
   the header's buttons, with no filter shown) selects the first visible card
   or stack in the feed (with a filter on, the first it shows), or with no
   message yet goes on down the column to the reply. Coming to a
@@ -512,16 +511,18 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   Page pickers and nested naming dialogs keep their own Return.
 - **Where a move leaves the focus.** Return on a row keeps the keys on that
   row, drawn again for the page reached, and so does a click or a tap on a
-  row of the outline: the page opens and the row wears the keys' ring, so ↑
-  and ↓ go on from it and → goes into the messages. A press on such a row
+  row of the outline. ↑ and ↓ go on from it and → goes into the messages.
+  Keyboard focus outlines the full outcome, folder or topic row. Each
+  button beside its name has its own small ring. Clicks and taps leave
+  focus without a ring. A press on such a row
   whose move goes nowhere (the place already being read, or a move the guard
   refuses) keeps the keys on it too. A press on a control inside a row keeps
   its own way, and what a row opens itself (a pencil's title line, the
   Reader on a waiting question) has the focus as after Return on the row. On
   a phone the drawer closes as the page moves, so the focus is on the page's
-  heading, and the drawer opens again on the row tapped, ringed; after a move
-  begun elsewhere (back, forward, a link in the page) it opens on the place
-  being read, with no ring, as a fresh page has it. A row drawn again (a
+  heading. The drawer opens again on the row tapped. After a move begun
+  elsewhere (back, forward, a link in the page) it opens on the place
+  being read. Only opening with the keyboard rings the row. A row drawn again (a
   section of the right rail after Unstar, say) takes the focus back wearing
   the ring the row that went wore, so a press that rang nothing rings nothing
   after it either. A press or a
@@ -536,7 +537,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   new dossiers enter first and reawakened dossiers return last above More (731).
   On a message (its card holding the keys), ⌘↑ and ⌘↓ move its reply stack
   up and down in the reader's own order, as the moves in ⋯ do.
-  ⌘→ closes the selected dossier into the Dock. A selected message closes
+  ⌘→ closes the selected dossier into Dossiers. A selected message closes
   its containing dossier. This uses Return's pointer, keyboard or last-touch
   selection. With nothing selected it does nothing. → and ←
   switch it between its two states (latest plus unread, and all messages), x
@@ -545,24 +546,27 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   last of these back (docs/reply-stacks.md). After a reorder the keys stay
   on its message. ⌘⌫ moves the picked dossier to Trash. A screen reader
   hears what happened.
-- **Dock.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
+- **Dossiers.** Choose New dossier beside Dossiers in the right rail or phone
+  sheet. Command-N also opens the Dossier tab when the browser passes the key
+  to the page. You can still write at the foot of the feed.
+  On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
   in the feed. ⌘→ closes an open row and archives a closed row. For a
   selection, it first closes any open rows, then archives the closed set.
   ⌘⌫ moves the focused row or selection to Trash. Hold ⇧ and move over rows to select from
   the last row you clicked. The range starts at the first row you point at
   if you have yet to click a row. ⌘Z undoes the last action, including Archive,
-  Trash or a move. After clicking or tapping a row in the Dock, press ⇧↓
+  Trash or a move. After clicking or tapping a row in Dossiers, press ⇧↓
   on its feed title to select that row and the next.
 - **Swipe a dossier.** On a laptop, swipe right with two fingers on its title
   in the feed, at least 80 pixels across. On a phone, swipe the title at least
-  80 pixels to the right and lift. The dossier closes into the Dock.
+  80 pixels to the right and lift. The dossier closes into Dossiers.
   Hold ⌘ while swiping to archive it or ⇧⌘ to move it to Trash.
   Swiping right on a starred message also closes
-  its dossier. Swiping right on a closed Dock row flashes that row.
+  its dossier. Swiping right on a closed row in Dossiers flashes that row.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
-  Press a kept row in the Dock or swipe it left to return it to the feed.
+  Press a kept row in Dossiers or swipe it left to return it to the feed.
   ⌘Z undoes the last action.
   In the Reader the archive button beside the star is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
   (item 378). An Ask, mention, or reply directed to you brings a closed or
@@ -570,7 +574,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   as new under the usual New rules. Other messages still swipe to fold
   individually.
   In a topic, an archived dossier with any starred message stays listed
-  in the Dock. Removing the last star moves it to Archived if it
+  in Dossiers. Removing the last star moves it to Archived if it
   was kept there by the star alone.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the
@@ -829,7 +833,7 @@ outline as a tree …", "rail ⇧⌘← and ⇧⌘→ fold and open every outcom
 "rail ⌘↑ ⌘↓ move an outcome, and a topic within its outcome, …" and "rail
 → and ← move between the outline, the messages and the right rail, …"; where
 a move leaves the focus: "rail a press on an outline row opens its place in
-place with the keys kept on the row, wearing their ring: …", "rail a press on
+place with the keys kept on the row without a ring: …", "rail a press on
 the row of the page being read moves nothing and keeps the keys on the row,
 …", "rail a press on a row whose move the page refuses keeps the keys on the
 row pressed, …", "rail a press in the outline on what opens there keeps its

@@ -1430,7 +1430,7 @@ export class StackFeed {
     // split can leave both displayed rows and their positions unchanged.
     const changed = () => {
       if (!this.gone && current()) this.reread();
-      throw Error('The Dock changed. Open Join again.');
+      throw Error('The Dossiers list changed. Open Join again.');
     };
     // Own these reads. An older in-flight view may predate the question.
     const inspect = async () => {
@@ -1511,7 +1511,7 @@ export class StackFeed {
     if (dockRows) {
       const topic_id = this.archiveTopic, message_ids = dockRows.map(row => row.root_id);
       const answer = checkedView(await this.readNamed('stack_positions', { topic_id, message_ids }), this.instanceId);
-      if (this.gone || !plan.current()) return 'The Dock changed. Try again.';
+      if (this.gone || !plan.current()) return 'The Dossiers list changed. Try again.';
       const positions = new Map(answer.items?.map(row => [row.message_id, row.stack_position]));
       if (answer.topic_id !== topic_id || positions.size !== dockRows.length || dockRows.some(row => {
         const position = positions.get(row.root_id);
@@ -1521,7 +1521,7 @@ export class StackFeed {
           !Number.isSafeInteger(position.place_revision) || position.place_revision < 0;
       })) {
         this.reread();
-        return 'The Dock changed. Try again.';
+        return 'The Dossiers list changed. Try again.';
       }
       heads = changes.map(({ id }) => ({
         id, topic_id, acts: { place_revision: positions.get(id).place_revision },
@@ -2824,9 +2824,10 @@ export class StackFeed {
       if (!gesture.whole) {
         if (!gesture.item) return null;
         const { item } = gesture;
-        return Object.assign(() => {
-          if (current() && section.contains(target) && this.gestureTarget(target)?.item?.id === item.id)
-            this.setFold(item, true, { focus: false });
+        return Object.assign((across, option) => {
+          if (!current() || !section.contains(target) || this.gestureTarget(target)?.item?.id !== item.id) return;
+          if (option) this.foldThrough(gesture.found.stack, item);
+          else this.setFold(item, true, { focus: false });
         }, { horizontal: true });
       }
     }

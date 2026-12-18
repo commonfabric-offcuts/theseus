@@ -52,7 +52,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-disclosure[aria-expanded=true] svg{transform:rotate(90deg)}
 .ol-name{display:block;flex:1;min-width:0;min-height:2.75rem;padding:.45rem .55rem;border:1px solid transparent;border-radius:.5rem;color:var(--ink);text-decoration:none;overflow-wrap:anywhere;font-size:.9rem}
 .ol-name:not([aria-current=page]):hover{background:var(--rail-hover,var(--row-hover))}
-.ol-name[aria-current=page]{background:var(--row-current);border-color:var(--line);color:var(--ink)}
+.ol-name[aria-current=page]{color:var(--ink)}
 .ol-name[aria-current=page]>.standing{color:var(--ink)}
 .ol-name-line{display:flex;align-items:center;min-width:0;font-weight:600}
 .ol-name-line>.outcome-light{flex:none}
@@ -233,8 +233,14 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-key{display:none;font-size:.78rem;margin:.8rem 0 0}
 /* The keys move through the outline and the right rail as trees (key-tree.mjs): the row the keys are on wears the ring. */
 [role=tree] [role=treeitem]:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+/* The outcome link occupies only the name. Folder and topic links already
+   span their rows. A sibling control keeps its own smaller treeitem ring. */
+#outline .ol-name:focus-visible{outline:none}
+#outline .ol-row:has(>.ol-name:focus-visible),
+#outline :is(.ol-folder-name,a.nav-item[data-topic-id]):focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 /* Pointer selection in the feed leaves the rail's DOM focus in place. It
    must not draw a second selection; the next key restores the focused pane. */
+body:has(#messages .lit) #outline .ol-row:has(>.ol-name:focus-visible),
 body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-header-bar) :focus-visible{outline:none}
 /* The keys, in plain words, under the outline (pane-keys.mjs). */
 .ol-keys{margin:.8rem 0 0;font-size:.78rem}
@@ -474,6 +480,11 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
   transition:max-width 260ms cubic-bezier(.3,.7,.2,1),opacity 260ms cubic-bezier(.3,.7,.2,1)}
 .open-dossiers-hide[data-answered] .open-dossiers-hide-answer{max-width:9rem;opacity:1}
 .open-dossiers-hide-answer::after{content:"";display:inline-block;width:.55rem}
+/* Leave the rail controls in place while Hide quiet reports its result. */
+.things-sec[data-key=dossiers] .open-dossiers-hide{position:relative}
+.things-sec[data-key=dossiers] .open-dossiers-hide-answer{position:absolute;inset-block-start:100%;inset-inline-end:0;
+  z-index:1;pointer-events:none;background:var(--paper);border-radius:.35rem;line-height:1.4;letter-spacing:normal;text-transform:none}
+.things-sec[data-key=dossiers] .open-dossiers-hide-answer::before{content:"";display:inline-block;width:.55rem}
 @media(hover:hover){.open-dossiers-hide:hover{background:var(--row-hover)}}
 @media(pointer:coarse){.open-dossiers-hide{--quiet-size:44px}}
 @media(prefers-reduced-motion:reduce){.open-dossiers-hide-answer{transition:none}}
@@ -861,7 +872,21 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   white-space:nowrap;
 }
 
+.new-dossier-action{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;min-height:0;
+  margin-inline-start:auto;padding:0;border:0;border-radius:.45rem;background:transparent;color:var(--muted)}
+.new-dossier-action>[data-pencil-glyph]{display:none}
+.new-dossier-action>[data-folder-plus-glyph]{width:18px;height:18px}
+.new-dossier-action:is(:hover,[aria-expanded=true]){background:var(--row-hover);color:var(--ink)}
+.new-dossier-action:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.things-sec[data-key=dossiers]>summary,.open-dossiers-head{gap:.25rem}
+.things-sec[data-key=dossiers]>summary{height:auto;min-height:28px}
+.open-dossiers-head h2{margin:0 auto 0 0;font-size:.66rem;letter-spacing:.09em;text-transform:uppercase}
+@media(max-width:760px),(pointer:coarse){
+  .new-dossier-action{width:44px;height:44px}
+  .open-dossiers-head,.things-sec[data-key=dossiers]>summary{flex-wrap:wrap}
+}
 .dock-view-switch{display:inline-flex;align-items:center;gap:.125rem;margin-inline-start:auto}
+.new-dossier-action+.dock-view-switch{margin-inline-start:0}
 .dock-view-switch[hidden],.dock-popup-count[hidden]{display:none}
 .dock-view-button,.pinned-dock-button{position:relative;display:inline-grid;place-items:center;flex:none;
   min-inline-size:44px;min-block-size:44px;padding:0;border:0;border-radius:.45rem;background:transparent;color:var(--ink)}

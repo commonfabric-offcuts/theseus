@@ -183,7 +183,7 @@ try {
           await press(more);
           const menu = page.getByRole('menu', { name: 'This dossier' });
           await menu.getByRole('menuitemcheckbox', { name: 'Star for me', exact: true }).waitFor();
-          for (const label of ['Rename', 'Tab', 'Ask for a cover', 'Close · stays in the Dock']) {
+          for (const label of ['Rename', 'Tab', 'Ask for a cover', 'Close · stays in Dossiers']) {
             await menu.getByRole('menuitem', { name: label, exact: true }).waitFor();
           }
           if (capture) {
@@ -262,8 +262,9 @@ try {
           if (phone && !author) {
             await press(card(opening).getByRole('button', { name: 'Add emoji reaction' }));
             const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
-            await picker.getByRole('textbox', { name: 'Any emoji' }).fill('👍');
-            await press(picker.getByRole('button', { name: 'Add', exact: true }));
+            await press(picker.getByRole('button', { name: 'Search emoji' }));
+            await picker.getByRole('searchbox').fill('thumbs up');
+            await press(picker.getByRole('button', { name: 'Add 👍 (thumbs up)', exact: true }));
             const acknowledgement = card(opening).locator('.message-reactions > [data-react=thumb][aria-pressed=true]');
             await acknowledgement.waitFor();
             await press(acknowledgement);

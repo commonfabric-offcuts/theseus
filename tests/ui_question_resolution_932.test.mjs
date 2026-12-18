@@ -24,6 +24,22 @@ test('Reader names exact question, keeps Core-authorized waiting/Resolve actions
   assert.equal(questionOf({ ...item, question: waiting }).state, 'resolved', 'closure survives removal of its display');
 });
 
+test('a removed or withdrawn source cannot reappear as a hero or fall back to a payload picture', () => {
+  const hero = { message_id: 'photo', image: { id: 'picture' } };
+  const cover = { hero, payload: { ...hero, text: 'Preview' }, waiting: [] };
+  for (const state of ['withdrawn', 'removed']) {
+    const states = new QuestionStates();
+    assert.equal(states.cover(cover), cover);
+    if (state === 'removed') states.remove('photo');
+    else states.learn('photo', { state });
+    const kept = states.cover(cover);
+    assert.equal(kept.hero, undefined);
+    assert.equal(kept.payload.image, undefined);
+    assert.equal(kept.payload.text, 'Preview');
+    assert.equal(cover.hero, hero);
+  }
+});
+
 test('receipt removes wait from every cover immediately and stale reads cannot restore it', () => {
   const states = new QuestionStates(); configureQuestionStates(states);
   const cover = { stands: '', waiting: [{ ask_id: 'ask', actor_id: 'person', text: 'Question?' }], payload: null };

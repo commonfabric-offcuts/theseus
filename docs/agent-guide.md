@@ -532,6 +532,16 @@ you change. Check any PR named on the cover with `gh pr view` and update
 its line when you learn its state changed. The refresh button on the cover
 asks you to check the whole card again.
 
+Run `aim-next cover --parts` for the current syntax and a one-line example for each visual part.
+
+- Payload picture shows an image delivered with the result.
+- Hero introduces the dossier with a picture below its header.
+- Timeline shows the sequence of events and what comes next.
+- Chart compares measurements that use a common scale.
+- Status table shows the state of each item in a row.
+- Checks lists what has been verified and what remains.
+- Now/Next shows the current action and the next step.
+
 Use one Markdown task list with `[x]` and `[ ]` items for Checks. Use a
 table with Step and State columns for Track, marking the current step
 `now`. Show a corrected table cell as `~~old~~ new` for one cover revision.

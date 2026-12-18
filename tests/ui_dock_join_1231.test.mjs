@@ -78,7 +78,7 @@ test('1231 a stale or ambiguous Dock pair cannot write a join', async t => {
     const join = await f.feed.prepareRailJoin(f.rows, () => !f.closed);
     const joining = join();
     change(f);
-    await assert.rejects(joining, /Dock changed/, String(change));
+    await assert.rejects(joining, /Dossiers list changed/, String(change));
     assert.deepEqual(f.calls, []);
     assert.equal(f.feed.undos.length, 0);
   }

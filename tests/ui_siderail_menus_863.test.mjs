@@ -1053,7 +1053,7 @@ test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
     orderDeferred: true,
     list: { querySelectorAll: () => ['a', 'c', 'b'].map(openDossier => ({ dataset: { openDossier } })) },
   } };
-  assert.equal(choose('down').reason, 'The Dock order changed. Choose the move again.');
+  assert.equal(choose('down').reason, 'The Dossiers order changed. Choose the move again.');
   assert.deepEqual(calls, []);
   dock.rail.list.orderDeferred = false;
   const plan = choose('down');
@@ -1075,7 +1075,7 @@ test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
   assert.equal(plan.current(), false, 'a different bounding row invalidates the move');
   page.tag = { key: 'trail' };
   page.items.set('c', { root_id: 'c', kept: true });
-  assert.equal(choose('down').reason, 'Clear the Dock tag to move past closed dossiers');
+  assert.equal(choose('down').reason, 'Clear the Dossiers tag to move past closed dossiers');
   assert.equal(calls.length, 1);
   assert.equal(choose('up', { selected: true }).reason, 'Move one dossier at a time');
   assert.equal(choose('up', { selectedText: true }).reason, 'Clear the text selection');

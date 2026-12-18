@@ -1,7 +1,7 @@
 // One descriptor list for a loaded stack and a dossier read from the rail.
 // Unknown arrangement is offered; its actual owner checks again after a choice.
 export const STARRED_FOLD_REASON = 'Starred messages stay in view; unstar it to fold.';
-export const CLOSE_IN_DOCK = 'Close · it stays in the Dock';
+export const CLOSE_IN_DOCK = 'Close · stays in Dossiers';
 export const PUT_AWAY = 'Put away';
 export const ARCHIVE_KEYS = '⌃⌘→';
 export const FILE_TO_WIKI_KEYS = '⌥K';

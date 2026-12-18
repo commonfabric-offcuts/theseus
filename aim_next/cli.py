@@ -207,9 +207,10 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover-trial OUTCOME AGENT [on|off] [--operation ID] "
          "| dossier-wake OUTCOME [on|off] [--operation ID] "
+         "| cover --parts "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--settled TEXT] [--log TEXT] "
-         "[--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
+         "[--hero-from MESSAGE | --no-hero] [--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
          "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT|- "
          "| pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID] "
          "| state TOPIC active|waiting|review|done [--note TEXT] [--waiting-on A,B] | responsible TOPIC TEXT|- | rename TOPIC TITLE "
@@ -1123,7 +1124,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             from .outside_agents import PATH_NOTE
             warnings = {warning.get("code") for warning in result.get("warnings", ())}
             for warning in result.get("warnings", ()):
-                if warning.get("code") == PATH_NOTE:
+                if warning.get("code") in (PATH_NOTE, "COVER_PART_SUGGESTED"):
                     self.out.warning(warning["message"])
             if agent_tldr.MISSING in warnings:
                 _diagnostic(self.out.stderr, "TLDR_MISSING: Message sent. Start long agent messages with one bold sentence of up to 160 characters.")

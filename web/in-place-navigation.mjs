@@ -434,13 +434,12 @@ export class Shell {
     heading.focus({ preventScroll: true });
   }
   // Whether the person's last act was a press on a row of the outline that
-  // selected it as the keys would (key-tree.mjs), so the keys stay on it,
-  // ringed: not in the phone's drawer, which closes as the page moves and
-  // shows none of its rows then.
+  // selected it (key-tree.mjs). The keys stay on the row without a ring
+  // unless the phone drawer closes as the page moves.
   keptByPress(at) { return this.by === 'pointer' && inOutline(this.pressed) && inOutline(at) && !this.drawer?.isOpen(); }
   // A press on a row whose move went nowhere (the place already being read,
   // or a move the guard refused) lands as a move does: on a row of the
-  // outline the keys stay there, ringed; elsewhere (the right rail) the
+  // outline the keys stay there without a ring; elsewhere (the right rail) the
   // focus is on the page's heading, so the row keeps none for the next key
   // to ring. Return on it keeps the keys there.
   stayed() { if (this.handles && !this.moving && this.by === 'pointer' && !this.keptByPress(this.doc.activeElement)) this.land(); }

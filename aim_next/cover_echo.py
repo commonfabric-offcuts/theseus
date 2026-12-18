@@ -13,6 +13,7 @@ COVER_FIRST = ("The cover is the live interface. Keep its Now and Next rows and 
 
 _HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_HTML_LANG = re.compile(r"^html(?![\w.+-])", re.ASCII)
 _ITEM = re.compile(r"^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+(.*)$")
 _TASK = re.compile(r"^\[([ xX])\][ \t]+")
 _RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
@@ -21,6 +22,8 @@ _BOX = re.compile(r"^[ \t]*[─-╿]")
 _DASHES = re.compile(r":?-+:?")
 _BAR_HEADING = re.compile(r"[ \t]+\{bars\}$")
 _BAR_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_BAR_READING = re.compile("(" + _BAR_NUMBER.pattern + r")(?:\s+(.+)|(%))?")
+_BAR_UNIT = re.compile(r"\(([^()]+)\)$")
 _STEP_SLOTS = ("Now", "Next")
 _SENTENCE_BREAK = re.compile(r"""[.!?]["'”’»›)\]}]*(?=\s|$)""")
 _TLDR_CHARS = 160
@@ -67,7 +70,39 @@ def _fence_open(line, following):
     return opening
 
 
-def _heading_labels(words):
+def stands_markdown(text):
+    """Return the Markdown fragments rendered around special fences in Stands."""
+    source = text.split("\n")
+    fragments = []
+    fence = None
+    at = start = 0
+    info = ""
+    has_chart = False
+    for index, line in enumerate(source):
+        if fence:
+            if _fence_end(line, fence) < 0:
+                continue
+            chart = info == "theseus-chart"
+            html = _HTML_LANG.match(info) and not re.search(r"https?://", info)
+            if chart or html:
+                fragments.append("\n".join(source[at:start]))
+                at = index + 1
+                has_chart |= chart
+            fence = None
+            continue
+        following = source[index + 1] if index + 1 < len(source) else ""
+        fence = _fence_open(line, following)
+        if fence:
+            start = index
+            info = line.lstrip(" ")[len(fence):].strip(_TABLE_WHITESPACE).lower()
+    if has_chart:
+        fragments.append("\n".join(source[at:]))
+        return fragments
+    # An HTML fence by itself leaves the surrounding fragments literal.
+    return () if fragments else (text,)
+
+
+def _heading_labels(words, *, keep_fold_marker=False):
     words = words.rstrip(" \t")
     stem = words.rstrip("#")
     if not stem or stem.endswith((" ", "\t")):
@@ -75,6 +110,8 @@ def _heading_labels(words):
     marker = _BAR_HEADING.search(words)
     if marker:
         return words, words[:marker.start()].lower()
+    if keep_fold_marker:
+        return words, None
     unfolded = words.removesuffix("{folded}")
     label = unfolded.rstrip(" \t") if unfolded.endswith((" ", "\t")) else words
     return label, None
@@ -135,7 +172,7 @@ def _list_continuation(line):
             not _QUOTE.match(line) and not _RULE.fullmatch(line))
 
 
-def _sections(field, text):
+def _sections(field, text, *, keep_fold_marker=False):
     """Keep source line numbers and mask literal blocks while scanning headings."""
     label, bar_label, lines, tables = field, None, [], []
     fence, box, block_end = None, False, 0
@@ -165,7 +202,7 @@ def _sections(field, text):
         head = _HEADING.match(line)
         if head:
             yield label, bar_label, lines, tables
-            heading, bar_label = _heading_labels(head[1])
+            heading, bar_label = _heading_labels(head[1], keep_fold_marker=keep_fold_marker)
             label = heading or field
             lines, tables = [], []
             in_list = False
@@ -216,12 +253,26 @@ def _checks(lines):
     return f"checks, {done} of {total}" if total else None
 
 
-def _bar_table(header, rows):
+def _bar_table(header, rows, *, allow_units=False):
     """Match the renderer's two-cell rows with finite decimal values."""
-    return len(header) == 2 and bool(rows) and all(
-        len(row) == 2 and row[0] and _BAR_NUMBER.fullmatch(row[1]) and math.isfinite(float(row[1]))
-        for _, row in rows
-    )
+    if len(header) != 2 or not rows:
+        return False
+    column_unit = _BAR_UNIT.search(header[1]) if allow_units else None
+    unit = column_unit[1].strip() if column_unit else ""
+    for _, row in rows:
+        if len(row) != 2 or not row[0]:
+            return False
+        if allow_units:
+            reading = _BAR_READING.fullmatch(row[1])
+            if reading is None or not math.isfinite(float(reading[1])):
+                return False
+            suffix = reading[2] or reading[3]
+            if suffix and unit and suffix != unit:
+                return False
+            unit = unit or suffix
+        elif not _BAR_NUMBER.fullmatch(row[1]) or not math.isfinite(float(row[1])):
+            return False
+    return True
 
 
 def _row_choice_count(header, rows):

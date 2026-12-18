@@ -23,8 +23,7 @@ const element = node => node?.nodeType === 1 ? node : node?.parentElement;
 const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload', decision: 'Decided' };
 
 function yieldsToPassage(passage, control) {
-  if (control.matches('.cover-bar-button'))
-    return passage?.closest('.cover-bar-readout') === control.nextElementSibling;
+  if (control.matches('.cover-visual-more')) return control.previousElementSibling?.contains(passage);
   const section = passage?.closest('details.cover-section');
   return section?.open && control.matches('summary') && section.firstElementChild === control;
 }

@@ -199,7 +199,7 @@ try {
         await press(stack(initial).locator(':scope > .stack-tools [data-tool=menu]'));
         await press(page.getByRole('menu', { name: 'This message' }).locator('[data-menu-key=keep-dossier]'));
       } else {
-        await press(stack(initial).getByRole('button', { name: 'Close · it stays in the Dock', exact: true }));
+        await press(stack(initial).getByRole('button', { name: 'Close · stays in Dossiers', exact: true }));
       }
       await stack(initial).waitFor({ state: 'hidden' });
       await openDock();
