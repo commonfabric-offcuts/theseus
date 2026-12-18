@@ -1958,7 +1958,7 @@ export class ForYouWindow {
     status.setAttribute('role', 'status');
     entry.status = status;
     if (summary) card.append(summary);
-    if (!release && wait.message_id) {
+    if (!release && wait.message_id && this.readSource) {
       const strip = node(doc, 'div', 'for-you-link-strip for-you-question-resources');
       const links = projectedLinks(doc, wait, heading, summary);
       entry.sourcePreview = { strip, links };
