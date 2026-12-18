@@ -3,18 +3,22 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
 const browserType = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 await mkdir(out, { recursive: true });
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-frame-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = [];
 let browser, page;
 try {
-  const { origin, actor, agent } = await control({ method: 'ready' });
+  const { origin, actor, agent, instance_id, token } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
   const topic = 'garden';
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Garden' }] });
   const commit = async request => {
@@ -56,10 +60,17 @@ try {
     const geometry = await hero.evaluate(img => {
       const css = getComputedStyle(img), rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
       const box = img.getBoundingClientRect(), header = img.closest('.dossier-cover').querySelector('.cover-header');
-      return { fit: css.objectFit, position: css.objectPosition, radius: parseFloat(css.borderRadius) / rem,
+      const reference = document.createElement('span');
+      reference.style.border = '1px solid var(--line)';
+      img.parentElement.append(reference);
+      const expected = getComputedStyle(reference).border;
+      reference.remove();
+      return { border: css.border, expected, fit: css.objectFit, position: css.objectPosition, radius: parseFloat(css.borderRadius) / rem,
         height: box.height / rem, width: box.width, header: header.getBoundingClientRect().width,
         overflow: document.documentElement.scrollWidth > innerWidth };
     });
+    assert.equal(geometry.border, geometry.expected);
+    assert.match(geometry.border, /^1px solid /);
     assert.equal(geometry.fit, 'cover');
     assert.equal(geometry.position, '50% 0%');
     assert.ok(Math.abs(geometry.radius - .55) < .01 && Math.abs(geometry.height - 13) < .01);
@@ -89,7 +100,9 @@ try {
     await hero.waitFor();
     assert.equal(await cover.locator('.cover-payload-image').count(), 0);
     if (phone && look === 'paper') {
-      await commit({ method: 'retract_message', operation_id: 'retract-garden-picture', message_id: reply });
+      const retracted = await api.command({ v: 1, instance_id, operation_id: 'retract-garden-picture',
+        kind: 'message.retract', target: { message_id: reply }, args: {}, expected: { authority: { authority_id, authority_epoch } } });
+      assert.equal(retracted.status, 'committed', JSON.stringify(retracted));
       await hero.waitFor({ state: 'detached' });
       assert.equal(await cover.locator('.cover-payload-image').count(), 0);
       assert.equal(await cover.locator('.cover-payload-text').textContent(), 'Review the drawing');
@@ -103,7 +116,7 @@ try {
       await hero.waitFor();
       // Only documents can be removed individually. Keep the picture in place
       // while the second attachment becomes a removal notice.
-      await control({ method: 'remove_media', file: 'garden-replacement-media-1', operation: 'garden-remove' });
+      await control({ method: 'wiki_document_remove', file: 'garden-replacement-media-1', operation: 'garden-remove' });
       const files = cover.locator('.cover-payload-files');
       await files.locator('.attachment-removal').filter({ hasText: 'Roof.txt' }).waitFor();
       await files.locator('img[alt="Frame.png"]').waitFor();
@@ -113,7 +126,7 @@ try {
       ]);
       await tab.locator('a[download="Frame.txt"]').waitFor({ timeout: 9000 });
       await tab.close();
-      await control({ method: 'remove_media', file: 'garden-replacement-media-2', operation: 'garden-remove-frame' });
+      await control({ method: 'wiki_document_remove', file: 'garden-replacement-media-2', operation: 'garden-remove-frame' });
       await files.locator('.attachment-removal').filter({ hasText: 'Frame.txt' }).waitFor();
       assert.equal(await files.locator('.attachment-removal').count(), 2);
       assert.equal(await hero.count(), 1);

@@ -2027,8 +2027,7 @@ def main():
                     elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_cite":
                         answer = wiki_document_fact("wiki-document-live", request["page"], "A new survey is recorded",
                                                     [{"kind": "file", "ref": ref} for ref in request["files"]])
-                    elif (("--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_remove")
-                          or (freshness and request["method"] == "remove_media")):
+                    elif "--wiki-frame-fixture" in sys.argv and request["method"] == "wiki_document_remove":
                         from aim_next import media_removal
                         fixture = store()
                         record = media_removal.plan(fixture, actor, {"media_ids": [request["file"]]})
@@ -2463,8 +2462,6 @@ def main():
                         answer = tools_seed(request)
                     elif freshness and request["method"] == "agent_message":
                         answer = agent_message(request)
-                    elif freshness and request["method"] == "retract_message":
-                        answer = command("message.retract", request["operation_id"], {}, {"message_id": request["message_id"]})
                     elif freshness and request["method"] == "facts_citing_files":
                         sent = agent_message({"operation_id": "cited-files", "source": "topic", "sender": "person", "body": "Harbor papers.",
                                               "attachments": request["attachments"]})
