@@ -13316,7 +13316,7 @@ async function initializeOutcomePage(route) {
     let refreshSerial=0,permitted=false;
     const outcomeTags = bootstrap.actor_kind === 'human' ? new OutcomeTags({ host: side, anchor: $('outcome-tools'), current: () => permitted && current(),
       read: async (cursor, whileBusy) => {
-        const answer = checkedView(await api.view('dossier_tag_names', { workspace_id: route.id, ...(cursor ? { cursor } : {}) },
+        const answer = checkedView(await displayView(api, 'dossier_tag_names', { workspace_id: route.id, ...(cursor ? { cursor } : {}) },
           { readClass: 'background', whileBusy }), bootstrap.instance_id);
         if (answer.workspace_id !== route.id || !Array.isArray(answer.items)) throw Error('The outcome tags could not be read.');
         return answer;
@@ -13859,7 +13859,8 @@ function knowledgeControls(current) {
     },
     read: async (name, args, signal, whileBusy, readClass = 'foreground', timing) => {
       const options = { readClass, signal, whileBusy, timing };
-      const list = ['knowledge', 'knowledge_wikis', 'outcome_knowledge_facts', 'outcome_knowledge_wikis', 'outcome_knowledge_pages'].includes(name);
+      const list = ['knowledge', 'knowledge_wikis', 'outcome_knowledge_facts', 'outcome_knowledge_wikis',
+        'outcome_knowledge_pages', 'dossier_tag_names'].includes(name);
       return checkedView(await (list ? displayView(api, name, args, options) : api.view(name, args, options)), bootstrap.instance_id);
     },
     envelope: command => {

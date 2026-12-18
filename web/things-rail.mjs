@@ -746,7 +746,7 @@ export class ThingsRail {
   mountKnowledgeResources(host, status, expanded = []) {
     // A late Links update can repaint the last rail snapshot. The shelves
     // need their own read before they can show a whole Notebook count.
-    this.serial++;
+    this.retireReads();
     this.lastFound = null;
     // Knowledge ignores the Feed tag. A failed read must not reuse Links
     // from the other scope in either direction.
@@ -811,7 +811,7 @@ export class ThingsRail {
       delete part.details.dataset.resourceExpanded;
     }
     this.host.append(this.message, this.retry);
-    this.serial++;
+    this.retireReads();
     this.lastFound = null;
     this.stale = true;
     if (!this.handles?.pickedTag?.()) for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
@@ -831,7 +831,7 @@ export class ThingsRail {
     this.notebookCreated?.clear(); this.newNotebookRows?.clear();
     this.creators.clear(); this.notebookWant = NOTEBOOK_PAGE; this.buildWant = BUILD_PAGE;
     this.filesWant = 24; this.filesFrom = null;
-    this.serial += 1;
+    this.retireReads();
     this.clear();
     if (!shown) { this.control()?.remove(); return; }
     const row = this.doc.querySelector('#main .eyebrow-row');
@@ -888,7 +888,7 @@ export class ThingsRail {
     const previous = this.resourceTagKey ?? null;
     this.resourceTagKey = tag?.key ?? null;
     if (reload && previous !== this.resourceTagKey) {
-      this.serial++;
+      this.retireReads();
       this.notebookWant = NOTEBOOK_PAGE; this.notebookFrom = null;
       this.filesWant = 24; this.filesFrom = null;
       this.imageMenus?.reset(); this.imageReturn = null; this.links?.resetScope(); this.notebookMenus?.reset();
@@ -925,7 +925,7 @@ export class ThingsRail {
     const id = this.handles.topic?.id;
     if (this.handles.readable?.() === false) {
       if (id) this.kept.delete(id); else this.kept.clear();
-      this.serial += 1; this.clear();
+      this.retireReads(); this.clear();
     } else if (this.handles.openDossiers && this.sections.get('dossiers').details.hidden) {
       const dossiers = this.sections.get('dossiers');
       this.handles.openDossiers.mountRail(dossiers, this.folds.isOpen('dossiers'),
@@ -960,7 +960,7 @@ export class ThingsRail {
     if (id) this.kept.delete(id); else this.kept.clear();
     if (id && id !== this.topicId) return;
     this.keptKnowledgeFiles = null;
-    this.serial += 1;
+    this.retireReads();
     this.changed();
   }
   fileWorkspaceChanged(workspaceId) {
@@ -989,6 +989,11 @@ export class ThingsRail {
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
+  retireReads() {
+    this.serial++;
+    // Clear notices and release a waiting load immediately on a scope change.
+    this.readScope?.abort();
+  }
   // Everything the sections show, read again, through the run that is up
   // (its reads still waiting when it goes are never sent). A read overtaken
   // by a newer one, or by a move, says nothing; one that fails keeps what was
@@ -998,7 +1003,9 @@ export class ThingsRail {
     if (!handles) return true;
     const openingNotebook = this.openingNotebook;
     this.openingNotebook = null;
-    const serial = ++this.serial, workspace = handles.workspaceId, topicId = this.topicId;
+    this.retireReads();
+    const { signal } = this.readScope = new AbortController();
+    const serial = this.serial, workspace = handles.workspaceId, topicId = this.topicId;
     const current = () => serial === this.serial && handles === this.handles;
     // Give the visible rail a foreground turn, one read at a time per page.
     // Keep room for the feed and other clients, and skip reads overtaken by a move.
@@ -1011,7 +1018,7 @@ export class ThingsRail {
       });
       tail = next.catch(() => {});
       return next;
-    }, { whileBusy: current });
+    }, { signal, whileBusy: current });
     this.stale = false;
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;

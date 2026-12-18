@@ -6,6 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
+import { Api } from '../web/api.mjs';
 
 const [out, engine = 'chromium', only] = process.argv.slice(2);
 const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -15,17 +16,21 @@ const { control, exit, errors } = fixtureControl(fixture);
 const results = [];
 let browser;
 try {
-  const { origin, agent, instance_id } = await control({ method: 'ready' });
+  const { origin, agent, instance_id, token } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
   browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [label, view, subject] of [
     ['feed', 'topic_messages', 'the feed'], ['topic', 'topic', 'this topic'],
     ['sidebar', 'workspace_topics', 'the sidebar'], ['knowledge', 'knowledge', 'Knowledge'],
     ['for-you', 'for_you', 'For you'], ['opening', 'topic_opening', 'this topic'],
-    ['links', 'workspace_links', 'Links'], ['shared', 'topic_links', 'Links'],
+    ['links', 'workspace_links', 'the links'], ['shared', 'topic_links', 'the links'],
+    ['outcome-tags', 'dossier_tag_names', 'the tags'], ['knowledge-tags', 'dossier_tag_names', 'the tags'],
   ]) for (const fault of ['refused', 'interrupted']) {
     if (only && label !== only) continue;
-    const topic = 'read-' + label + '-' + fault;
-    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop', participants: [agent] }] });
+    const tags = label === 'knowledge-tags', home = label === 'outcome-tags';
+    const topic = tags ? (await api.view('conversation', { workspace_id: 'w1' })).conversation.topic_id : 'read-' + label + '-' + fault;
+    if (!tags && !home) await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop', participants: [agent] }] });
     const live = label === 'feed' || label === 'topic';
     const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, reducedMotion: 'reduce' });
     const page = await context.newPage();
@@ -34,7 +39,7 @@ try {
     results.push(record);
     const gate = Promise.withResolvers(), retried = Promise.withResolvers();
     const shared = label === 'shared', links = shared || label === 'links';
-    let armed = label === 'opening' || label === 'sidebar' || label === 'for-you' || shared, clicking = false, done = false;
+    let armed = label === 'opening' || label === 'sidebar' || label === 'for-you' || shared || home, clicking = false, done = false;
     const capture = () => page.screenshot({ path: join(out, label + '-' + fault + '.png'), animations: 'disabled' });
     page.on('pageerror', e => record.errors.push(e.message));
     try {
@@ -75,8 +80,8 @@ try {
         if (links) return route.fulfill({ json: { instance_id, ...data.args, items: [], next_cursor: null } });
         return route.continue().catch(() => {});
       });
-      await page.goto(origin + '/?topic=' + topic);
-      if (live || label === 'knowledge' || label === 'links') {
+      await page.goto(origin + (home ? '/?workspace=w1' : '/?topic=' + topic));
+      if (live || label === 'knowledge' || label === 'links' || tags) {
         await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
         await page.waitForLoadState('networkidle');
         armed = true;
@@ -88,7 +93,7 @@ try {
           operation_id: topic + '-delivery', body: 'Fresh observations from the workshop.' });
         assert.equal(sent.status, 'committed');
       }
-      if (label === 'knowledge' || label === 'links') await page.getByRole('tab', { name: /^Knowledge/ }).click();
+      if (label === 'knowledge' || label === 'links' || tags) await page.getByRole('tab', { name: /^Knowledge/ }).click();
       const row = page.locator('.read-notice').filter({ hasText: 'Couldn’t refresh ' + subject + '.' }).first();
       await row.waitFor();
       record.words = await row.innerText();

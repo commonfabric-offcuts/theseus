@@ -48,7 +48,7 @@ test('1351 read errors name the surface even when copied inline, and never expos
   assert.equal(notices.rows.size, 0, 'only display readers offer a button');
 });
 
-for (const [query, subject] of [['workspace_links', 'Links'], ['topic_links_by_tag', 'Links'], ['topic_pages_by_tag', 'the Notebook']]) {
+for (const [query, subject] of [['workspace_links', 'the links'], ['topic_links_by_tag', 'the links'], ['topic_pages_by_tag', 'the Notebook']]) {
   test('1351 the rail retries only the failed second page of ' + query, async t => {
     const tagged = query !== 'workspace_links', tag = { name: 'Survey', key: 'survey' };
     let failed = false, painted;
@@ -86,6 +86,13 @@ for (const [query, subject] of [['workspace_links', 'Links'], ['topic_links_by_t
     assert.deepEqual(calls.slice(count), [page]);
     assert.equal((query === 'topic_pages_by_tag' ? painted.notebook : painted.links.items)[0].title, 'Guide');
     assert.equal(notices.rows.size, 0);
+    failed = false;
+    const stale = rail.load();
+    await tick();
+    assert.ok(row());
+    rail.retireReads();
+    assert.equal(notices.rows.size, 0, 'a new scope removes the previous retry immediately');
+    assert.equal(await stale, true);
   });
 }
 
