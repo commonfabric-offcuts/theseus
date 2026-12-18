@@ -28,7 +28,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { archiveDossierKey, fileDossierKey, readerDossierKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
+import { archiveDossierKey, fileDossierKey, readerMessageKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
@@ -1211,12 +1211,11 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   const keys = event => {
     event.stopPropagation();
     if (reader) {
-      const action = readerDossierKey(event) ?? (event.metaKey && event.key === 'Enter' && !event.shiftKey &&
-        !event.ctrlKey && !event.altKey && !event.isComposing ? 'reply' : null);
+      const action = readerMessageKey(event, { menu: true });
       if (action) {
         event.preventDefault();
         const choice = buttons.find(button => button.dataset.menuKey === action);
-        if (choice && !event.repeat && (action !== 'aside' || choice.dataset.menuKeys === ARCHIVE_KEYS)) choice.click();
+        if (choice && !event.repeat) choice.click();
         return;
       }
     }
