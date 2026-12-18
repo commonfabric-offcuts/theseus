@@ -26,6 +26,7 @@ try {
     ['same', 'message.fold', 'folding “The lamps are ready'],
     ['archive', 'stack.aside', 'archiving'],
     ['folder', 'folder.create', 'creating the folder'],
+    ['folder-unknown', 'folder.create', 'creating the folder'],
     ['refusal', 'folder.create', 'creating the folder'],
     ['read', 'topic.read_through', 'marking the topic read'],
     ['manual', 'topic.read_through', 'marking the topic read'],
@@ -61,6 +62,12 @@ try {
         const command = route.request().postDataJSON();
         if (!armed || command.kind !== kind) return route.continue();
         result.writes.push(command);
+        if (name === 'folder-unknown') {
+          if (result.writes.length === 1) return route.fulfill(unconfirmed);
+          const response = await route.fetch();
+          result.first = await response.json();
+          return route.fulfill({ response });
+        }
         if (result.writes.length === 1) {
           if (name === 'refusal') {
             const removal = await control({ method: 'folder', kind: 'folder.delete', args: {},
@@ -105,7 +112,8 @@ try {
       const section = page.locator('#messages .reply-stack[data-dossier="' + root + '"]');
       const card = section.locator('.message-card[data-id="' + id + '"]');
       if (name === 'reader') {
-        const mark = page.locator('#reader[open] #mark-unread');
+        await page.locator('#reader[open] #reader-menu').click();
+        const mark = page.locator('#reader .reader-palette [data-menu-key="Mark unread"]');
         await mark.waitFor();
         armed = true;
         await mark.click();
@@ -145,27 +153,28 @@ try {
       await check.waitFor();
       result.text = await notice.innerText();
       assert.match(result.text, /checking whether it saved/i);
-      assert.equal(result.first.status, ['refusal', 'same'].includes(name) ? 'rejected' : 'committed');
       assert.ok(await notice.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
       await capture('checking');
       if (name === 'lost') await check.click();
       gate.resolve();
-      if (manual) {
+      if (manual || name === 'folder-unknown') {
         await notice.filter({ hasText: 'Check again to see whether it saved' }).waitFor();
+        assert.equal(result.writes.length, 1);
         await check.click();
       }
       if (name === 'refusal') {
         await notice.filter({ hasText: 'couldn’t finish' }).waitFor();
         assert.equal(await check.count(), 0);
       } else await notice.waitFor({ state: 'hidden' });
+      assert.equal(result.first.status, ['refusal', 'same'].includes(name) ? 'rejected' : 'committed');
       if (kind === 'message.fold') await card.locator('.message-folded').waitFor();
       if (name === 'reply') await page.locator('#messages .message-card[data-id="' + result.first.result.message_id + '"]').waitFor();
       if (manual) assert.equal(result.reads, 3);
       if (name === 'reader') {
-        await page.locator('#mark-unread[aria-pressed=true]').waitFor();
+        await page.locator('#mark-unread[aria-pressed=true]').waitFor({ state: 'attached' });
         assert.doesNotMatch(await page.locator('#reader').innerText(), /Press again to send the same request/);
       }
-      assert.equal(result.writes.length, ['message.fold', 'stack.aside'].includes(kind) ? 2 : 1);
+      assert.equal(result.writes.length, ['message.fold', 'stack.aside'].includes(kind) || name === 'folder-unknown' ? 2 : 1);
       for (const write of result.writes) assert.deepEqual(write, result.writes[0]);
       const receipt = await control({ method: 'agent_view', actor, name: 'operation',
         args: { operation_id: result.writes[0].operation_id } });

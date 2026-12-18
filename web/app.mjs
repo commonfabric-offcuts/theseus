@@ -7974,6 +7974,7 @@ async function markFromMenu(messageId, marked) {
     if (receipt?.error?.code === 'REVISION_CONFLICT' && now?.marked === marked) return;
     if (!state && receipt?.error?.code === 'REVISION_CONFLICT' && now) receipt = await marks.send(messageId, marked, now.mark_revision);
   } catch (error) {
+    if (error.checking) return;
     if (notTaken({ error }).kind === 'unreached') status(Error('Connection interrupted; whether the mark was saved is unknown. Choose it again to send the same request.', { cause: error }));
     else markRefused(messageId, marked, { error });
     return;
