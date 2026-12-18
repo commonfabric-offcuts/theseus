@@ -84,7 +84,9 @@ try {
           const name = single ? 'One dossier at a time' : 'Every dossier in the feed';
           await act('dossier_order.set', () => dock(page.getByRole('button', { name })));
         }
-        if (single) {
+        // The fresh Option-swipe fixture still has new replies. Single
+        // Dossier opens it automatically, so clicking its Dock row would close it.
+        if (single && !through) {
           const row = page.locator(`button[data-open-dossier="${root}"]:visible`);
           if (!await section.isVisible()) await dock(row);
         }
@@ -198,6 +200,11 @@ try {
         await mode(true);
         // The agent's first reply automatically folded the author's opening.
         await act('message.fold', () => press(card(root).locator('.message-folded')));
+        // Reading the first replies in Feed can put them behind the earlier
+        // replies control when switching to Single Dossier.
+        const earlier = section.locator('.stack-run[aria-expanded=false]:visible').filter({ hasText: /earlier replies/ });
+        if (await earlier.isVisible()) await press(earlier);
+        await card(opening).waitFor();
         const batch = [root, opening, feedCard];
         const folds = () => Promise.all([...batch, first, last].map(async id =>
           await card(id).getAttribute('data-folded') === 'true'));
@@ -229,6 +236,7 @@ try {
         const moved = await act('stack.clear_new', () => swipe(bar, 'Dock'));
         assert.equal(moved.message_id, root);
         await page.locator('.one-dossier-caught-up:visible').waitFor();
+        await mode(false);
         assert.deepEqual(errors, []);
         results.push({ key, actions, offsets, touch: 'wheel' });
         console.log(key, 'passed', JSON.stringify(offsets));
@@ -308,7 +316,10 @@ try {
           assert.equal(receipt.message_id, root);
           if (action === 'Trash') assert.equal(receipt.trashed, false);
         }
-        await reopen();
+        // Undo Archive already opens the dossier. Let it finish before
+        // testing Dock or a second click can close it ahead of the swipe.
+        if (action === 'Archive') await section.waitFor();
+        else await reopen();
       }
       await prefer('Off', 'On');
       const moved = await act('stack.trash', () => swipe(card(opening).locator('.message-preview').first(), 'Trash'));
