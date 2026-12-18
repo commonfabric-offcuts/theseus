@@ -1625,6 +1625,7 @@ function sharedLinks(cover, context) {
   const payloadUrl = cover.payload?.shared_link_url ?? cover.payload?.link;
   const seen = new Set(payloadUrl ? [sharedLinkKey({ url: payloadUrl })] : []);
   return rows.filter(row => {
+    if (row.kind === 'WEB') return false;
     const key = sharedLinkKey(row);
     if (seen.has(key)) return false;
     seen.add(key);

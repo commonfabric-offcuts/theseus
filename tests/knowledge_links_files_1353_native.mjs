@@ -12,7 +12,7 @@ const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/knowledge_home.py
 const { control, errors, exit } = fixtureControl(child);
 const mixed = 'Garden-plans', deep = 'Older-drawings';
 const pr = 'https://github.com/example/garden/pull/27', preview = 'https://example.invalid/preview/garden';
-const notes = 'https://example.invalid/garden-notes';
+const notes = 'https://example.invalid/garden(notes)?x=1&y=2!';
 async function fileBehindText(topic, count) {
   const receipt = await control({ method: 'item_757', action: 'knowledge_topic_with_files', topic,
     attachments: [{ name: 'Garden plan.txt', text: 'Plant the beans in May.' }] });
@@ -22,13 +22,21 @@ async function fileBehindText(topic, count) {
 }
 
 try {
-  const { origin } = await control({ method: 'ready' });
+  const { origin, agent } = await control({ method: 'ready' });
   await fileBehindText(mixed, 1500);
   await fileBehindText(deep, 4100);
   const receipt = await control({ method: 'agent_message', topic_id: mixed, operation_id: 'garden-links',
     sender: 'person', source: 'topic', body: '[Planting changes](' + pr + ') [Layout preview](' + preview +
-      ') [Garden notes](https://example.invalid/preview/notes)' });
+      ') [Garden notes](' + notes + ')' });
   assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
+
+  const root = receipt.result.message_id;
+  const reply = await control({ method: 'agent_message', topic_id: mixed, operation_id: 'garden-reply',
+    sender: agent, join: true, reply_to: root, reply_without_quote: 'Confirm the planting plans.', body: 'Ready for May.' });
+  assert.equal(reply.status, 'committed', JSON.stringify(reply.error));
+  const cover = await control({ method: 'stack_act', sender: agent, kind: 'stack.cover', message_id: root,
+    operation_id: 'garden-cover', args: { nature: 'Build', stands: 'Planting starts in May.' } });
+  assert.equal(cover.status, 'committed', JSON.stringify(cover.error));
 
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
@@ -43,16 +51,7 @@ try {
       await page.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin !== origin) return route.abort();
-        if (url.pathname !== '/api/view') return route.continue();
-        const query = route.request().postDataJSON();
-        if (query.name !== 'topic_links' || query.args.topic_id !== mixed) return route.continue();
-        // The current Core can index previews and PRs. Only the future WEB row is simulated.
-        const response = await route.fetch();
-        const json = await response.json();
-        for (const row of json.items) {
-          if (row.url === 'https://example.invalid/preview/notes') Object.assign(row, { url: notes, kind: 'WEB' });
-        }
-        return route.fulfill({ response, json });
+        return route.continue();
       });
       const open = async topic => {
         await page.goto(origin + '/?topic=' + topic);
@@ -71,8 +70,13 @@ try {
       assert.deepEqual(await links.locator('a.outcome-link').evaluateAll(rows => rows.map(row => row.href)), [pr, preview, notes]);
       assert.equal(await links.locator('.sum').textContent(), '3');
       await resources.screenshot({ path: join(output, name + '-links-and-files.png') });
-      await page.setViewportSize({ width: 390, height: 844 });
       await page.getByRole('tab', { name: /^Feed/ }).click();
+      const sheet = page.locator('#messages .reply-stack[data-dossier="' + root + '"] > .dossier-cover');
+      await sheet.getByText('Links · 2', { exact: true }).waitFor();
+      assert.deepEqual(await sheet.locator('.cover-link-row .cover-delivery-title').allTextContents(),
+        ['Planting changes', 'Layout preview']);
+      await sheet.screenshot({ path: join(output, name + '-cover.png') });
+      await page.setViewportSize({ width: 390, height: 844 });
       await page.getByRole('tab', { name: /^Knowledge/ }).click();
       await file.waitFor();
       await links.getByRole('link', { name: 'Planting changes' }).waitFor();
