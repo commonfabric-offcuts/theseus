@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { continuingWheelSwipe, finishRailWheel, touchSwipe, wheelSwipe } from '../web/message-fold-swipe.mjs';
+import { OpenDossiers } from '../web/open-dossiers.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { stackState } from '../web/reply-stacks.mjs';
 
@@ -28,7 +29,7 @@ function surfaces() {
     const points = [{ identifier: 1, clientX: x, clientY: y }];
     return send(node, type, at, { touches: type === 'touchend' ? [] : points, changedTouches: points });
   };
-  return { doc, calls, prepared, wheel, touch, feed: surface('Feed'), dock: surface('Dock'), reader: surface('Reader') };
+  return { doc, calls, prepared, send, wheel, touch, feed: surface('Feed'), dock: surface('Dock'), reader: surface('Reader') };
 }
 
 test('1334 a committed swipe owns a continuous tail across surfaces, modifiers and input types', () => {
@@ -79,6 +80,53 @@ test('1334 an unfinished pull stays refused across surfaces until 250 ms idle', 
   assert.deepEqual(calls, []);
   wheel(feed, 778);
   assert.deepEqual(calls, ['Feed']);
+});
+
+for (const input of ['wheel', 'touch']) test(`1334 Dock folder drift respects the pause after a ${input} fold`, () => {
+  const { doc, calls, send, touch, wheel, feed } = surfaces();
+  const row = {
+    isConnected: true, closest: () => row, getAttribute: () => 'false', getClientRects: () => [1],
+    getBoundingClientRect: () => ({ left: 0, top: 0 }), setPointerCapture() {}, hasPointerCapture: () => false,
+  };
+  const box = Object.assign(new EventTarget(), { ownerDocument: doc, closest: () => row });
+  doc.elementFromPoint = () => null; // Left of the Dock, no join target.
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, win: doc, popup: { contains: () => false }, readCurrent: () => true, editorsOwnInput: () => false,
+    prepareJoin() {}, mayMove: () => true, rowProjection: () => ({ kept: true }),
+    land: async () => calls.push('restore'), leftSwipe: () => () => calls.push('swipe'),
+  });
+  dock.listenForSwipe(box);
+  doc.addEventListener('pointermove', e => dock.movePointerSwipe(e));
+  doc.addEventListener('pointerup', e => dock.endPointerSwipe(e));
+  function drift(start) {
+    const pointer = (type, dt, x, y) => send(box, type, start + dt, {
+      pointerType: 'touch', isPrimary: true, pointerId: 1, button: 0, clientX: x, clientY: y,
+    });
+    pointer('pointerdown', 0, 100, 0);
+    touch(box, 'touchstart', start, 100);
+    const armed = Boolean(dock.pointerSwipe);
+    pointer('pointermove', 20, 100, 10);
+    touch(box, 'touchmove', start + 20, 100, 10);
+    pointer('pointermove', 40, 4, 10);
+    touch(box, 'touchmove', start + 40, 4, 10);
+    pointer('pointerup', 60, 4, 10);
+    touch(box, 'touchend', start + 60, 4, 10);
+    return armed;
+  }
+  if (input === 'wheel') wheel(feed, 100);
+  else {
+    touch(feed, 'touchstart', 10, 0);
+    touch(feed, 'touchend', 100, 96);
+  }
+  const armed = drift(200);
+  assert.deepEqual(calls, ['Feed']);
+  assert.equal(armed, false);
+  assert.equal(drift(660), true, 'fresh folder drag after 400 ms of quiet');
+  assert.deepEqual(calls, ['Feed', 'restore']);
+  wheel(feed, 1119); // 399 ms after the pointer restore.
+  assert.deepEqual(calls, ['Feed', 'restore']);
+  wheel(feed, 1519);
+  assert.deepEqual(calls, ['Feed', 'restore', 'Feed']);
 });
 
 function stack() {

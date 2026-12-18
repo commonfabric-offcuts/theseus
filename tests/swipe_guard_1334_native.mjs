@@ -41,6 +41,17 @@ try {
       const topic = 'guard-' + mode;
       const [created] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field notes', participants: [agent] }] });
       const root = created.result.message_id;
+      const checkFolder = mode === 'feed' && engine === 'chromium';
+      let kept;
+      if (checkFolder) {
+        const created = await control({ method: 'agent_message', sender: actor, topic_id: topic, source: 'topic',
+          read: true, join: true, body: 'Creek crossing', divergence_reason: 'A separate kept dossier.', operation_id: topic + '-creek' });
+        assert.equal(created.status, 'committed');
+        kept = created.result.message_id;
+        const aside = await control({ method: 'stack_act', sender: actor, topic_id: topic, message_id: kept,
+          kind: 'stack.aside', args: { keep: true, through: created.result.seq }, operation_id: topic + '-keep' });
+        assert.equal(aside.status, 'committed');
+      }
       const post = async (key, body) => {
         const receipt = await control({ method: 'agent_message', sender: agent, topic_id: topic, join: true, read: true,
           source: 'topic', operation_id: topic + '-' + key, reply_to: root, reply_without_quote: 'Another observation.',
@@ -144,7 +155,37 @@ try {
         if (phase === 'fold') wheel(replies.querySelector('.message-card[data-id="' + next + '"] .message-preview'), 400);
         else wheel(head, 400);
       }, { phase, next });
+      // Chrome sends both pointer and touch events for this finger. Keep
+      // real capture and hit testing, but use the replay clock for the gap.
+      const drift = async gap => {
+        const folder = page.locator('#things button[data-open-dossier="' + kept + '"] .open-dossier-folder');
+        await folder.waitFor();
+        const point = await folder.evaluate((el, gap) => {
+          const row = el.closest('button');
+          if (row.getAttribute('aria-selected') === 'true') throw Error('Expected an unselected folder');
+          const rect = el.getBoundingClientRect();
+          const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+          if (!el.contains(document.elementFromPoint(x, y))) throw Error('Folder is not exposed');
+          const types = ['pointerdown', 'touchstart', 'pointermove', 'touchmove', 'pointerup', 'touchend'];
+          const retime = event => {
+            window.stamp += event.type === 'pointerdown' ? gap : 5;
+            Object.defineProperty(event, 'timeStamp', { value: window.stamp });
+            if (event.type === 'touchend') for (const type of types) window.removeEventListener(type, retime, true);
+          };
+          for (const type of types) window.addEventListener(type, retime, true);
+          return { x, y };
+        }, gap);
+        const cdp = await context.newCDPSession(page);
+        const send = (type, dx, dy) => cdp.send('Input.dispatchTouchEvent', { type,
+          touchPoints: type === 'touchEnd' ? [] : [{ x: point.x + dx, y: point.y + dy }] });
+        await send('touchStart', 0, 0);
+        await send('touchMove', 0, 10);
+        await send('touchMove', -96, 10);
+        await send('touchEnd');
+        await cdp.detach();
+      };
       result.tail = await replay('tail');
+      if (checkFolder) await drift(100);
       await page.waitForTimeout(700); // include the Dock's deferred release
       assert.deepEqual(result.commands, [['message.fold', first]]);
       assert.ok(result.tail.duration > 600 && result.tail.prevented.every(Boolean));
@@ -161,6 +202,14 @@ try {
       assert.deepEqual(result.commands, [['message.fold', first], ['message.fold', next], [move, root]]);
       assert.deepEqual(result.errors, []);
       await shot('second');
+      if (checkFolder) {
+        const restored = await act('stack.aside', () => drift(400));
+        assert.equal(restored.message_id, kept);
+        assert.equal(restored.through, null);
+        assert.equal(result.commands.length, 4);
+        assert.deepEqual(result.errors, []);
+        await shot('restored');
+      }
     } catch (error) {
       result.failure = error.stack;
       console.error(mode, error.message);

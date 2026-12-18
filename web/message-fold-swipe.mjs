@@ -22,7 +22,7 @@ export function continuingWheelSwipe(doc, event) {
   const burst = bursts.get(doc);
   return Boolean(burst?.done && event.timeStamp - burst.last < burst.gap);
 }
-function consumeTail(doc, event) {
+export function consumeTail(doc, event) {
   const burst = bursts.get(doc);
   if (!burst?.done) return false;
   if (!continuingWheelSwipe(doc, event)) {
@@ -154,6 +154,12 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, {
   settleWheel(doc, burst, true);
 }
 
+// A Dock folder can finish the same touch through pointer capture.
+export function commitTouchSwipe(doc, event) {
+  endDrag(bursts.get(doc));
+  consume(doc, event.timeStamp);
+}
+
 // A finger previews the same threshold and invokes its action only on release.
 export function touchSwipe(surface, prepare, accepts = () => true, { suppressShortClick = false, strictVertical = false } = {}) {
   const doc = surface.ownerDocument;
@@ -236,8 +242,7 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
         across !== null && Math.abs(across) > Math.max(8, Math.abs(touch.clientY - began.y)))) event.preventDefault();
     if (accepted) {
       event.preventDefault();
-      endDrag(bursts.get(doc));
-      consume(doc, event.timeStamp);
+      commitTouchSwipe(doc, event);
       began.act(across, event.altKey);
     }
   }, { passive: false });

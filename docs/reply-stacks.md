@@ -1171,7 +1171,10 @@ Crossing a gap in the replies, a collapsing fold or the dossier header
 cannot turn a message swipe into a dossier swipe. After a wheel or finger
 swipe acts, the page waits for 400 ms of quiet after the last event before
 another swipe can act, even if the pointer crosses the Dock or Reader or
-a modifier key changes. With macOS's natural scrolling, the default,
+a modifier key changes. A finger that lands on a Dock folder during that
+pause cannot start a drag by drifting down before moving sideways. A fresh
+swipe that restores a folder starts the same pause.
+With macOS's natural scrolling, the default,
 fingers moving right scroll the page's content left, a negative deltaX:
 that is "swiped right" (`swipeFolds` in `web/stack-feed.mjs` is the one
 place that says so; with natural scrolling turned off the two ways change

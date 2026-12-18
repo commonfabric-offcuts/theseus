@@ -138,7 +138,7 @@ const swipeSource = readFileSync(new URL('../web/message-fold-swipe.mjs', import
 const swipeMethod = swipeSource.match(/^export function touchSwipe\([^\n]*\) \{\n[\s\S]*?^\}\n/m)[0].replace(/^export /, '');
 function swipeCheck(method) {
   const bind = vm.runInNewContext(method + '\ntouchSwipe', { ACROSS: 80, VERTICAL: 40, endDrag() {},
-    bursts: new WeakMap(), consumeTail: () => false, consume() {} });
+    consumeTail: () => false, commitTouchSwipe() {} });
   for (const selected of [true, false]) {
     const acts = [], listeners = new Map();
     let isCollapsed = true, prevented = false;
