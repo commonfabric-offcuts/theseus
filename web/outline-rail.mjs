@@ -69,6 +69,7 @@ import { OutlineFolders, folderCounts, validFolderTree } from './outline-folders
 import { FolderSelection, leavesPlacement } from './folder-selection.mjs';
 import { FolderDrag } from './folder-drag.mjs';
 import { FolderMoves } from './folder-move.mjs';
+import { RailRenameClick, RailTopicRename } from './rail-rename.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -248,6 +249,8 @@ export class OutlineRail {
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
     this.folderSelection = new FolderSelection(this);
+    this.topicRename = new RailTopicRename(this);
+    this.renameClick = new RailRenameClick(doc, target => this.topicRename.cancelPending(target));
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
     this.folderMoves = new FolderMoves(this);
     this.folderDrag = new FolderDrag(this);
@@ -331,6 +334,11 @@ export class OutlineRail {
   // a topic and a Conversation, and stays put while the run reads. The place
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed) {
+    this.topicRename?.begin(feed);
+    if (!feed) {
+      this.renameClick?.clear();
+      this.topicRename?.closeIdle();
+    }
     this.savedScrollTop = null;
     this.menus.reset();
     this.handover?.close();
@@ -498,6 +506,7 @@ export class OutlineRail {
       if (handles.deferOutlineStars) handles.api?.openingTiming?.trackStarWork(projection);
     }
     this.refreshCreatedLists();
+    this.topicRename?.resume(handles);
   }
   startStars(handles) {
     if (this.handles !== handles || !this.starsPaused) return;
@@ -548,6 +557,7 @@ export class OutlineRail {
     this.notebookStars.saved = null;
   }
   clearRows() {
+    this.topicRename?.clear();
     this.clearCardRail();
     this.createdLists?.clear();
     this.closeOutcomeLine?.(false);
@@ -932,7 +942,18 @@ export class OutlineRail {
     outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
       selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
-      rename: row => this.folderSelection.changeFolder('rename', outcome, row),
+      activate: (row, event, toggle) => {
+        const open = !row.body.hidden;
+        const name = !event.target.closest('.ol-folder-marks,.glyph');
+        return this.renameClick.choose(row.button, event, {
+          eligible: !this.phone && this.folderSelection.ready(this.handles),
+          activate: toggle,
+          rename: () => {
+            outcome.folders.setOpen(row, open);
+            if (name) this.folderSelection.changeFolder('rename', outcome, row);
+          },
+        });
+      },
       changed: row => {
         this.tree.soon();
         const run = this.run;
@@ -1596,6 +1617,27 @@ export class OutlineRail {
       row.newTopic.onclick();
     };
   }
+  renameRowCurrent(row) {
+    const handles = this.handles;
+    return () => this.handles === handles && row.isConnected && row.getClientRects().length > 0;
+  }
+
+  renameFolderShown(outcome, folder) {
+    const current = this.outcomes.get(outcome.id), rail = current?.rail;
+    const held = current?.folders.rows.get(folder.id)?.folder;
+    if (!held || held.revision >= folder.revision || !rail?.pages.folders) return;
+    rail.invalidate();
+    rail.pages.folders = rail.pages.folders.map(each => each.id === folder.id ? folder : each);
+    rail.paint();
+  }
+
+  renameTopicShown(outcome, result) {
+    this.handles?.topicTitleSaved?.(result);
+    outcome.rail?.renameTopic(result);
+    for (const row of outcome.folders.rows.values()) row.rail?.renameTopic(result);
+    if (this.cardRail?.pages.workspaceId === outcome.id) this.cardRail.renameTopic(result);
+  }
+
   makeRail(outcome, { pages, ...parts }, area, cards = false) {
     const folderId = pages.folderId, cardRun = cards ? this.run : null;
     const readOwner = () => {
@@ -1622,6 +1664,11 @@ export class OutlineRail {
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
+      activateTopic: cards ? null : (item, link, event, open) => this.renameClick.choose(link, event, {
+        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.topic-state'),
+        activate: open,
+        rename: () => this.topicRename.request(outcome, item, link),
+      }),
       denied: error => {
         const denied = readFailure(error).kind === 'forbidden';
         if (denied) clearOutlineSnapshot(this.tabStorage);
@@ -1641,6 +1688,7 @@ export class OutlineRail {
           }
         }
         if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
+        this.topicRename?.position();
         this.tree.soon();
         this.scheduleSnapshot();
       },
