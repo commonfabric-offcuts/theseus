@@ -173,6 +173,8 @@ try {
       if (manual || name === 'folder-unknown') {
         await notice.filter({ hasText: 'Check again to see whether it saved' }).waitFor();
         assert.equal(result.writes.length, 1);
+        if (name === 'notices') assert.ok(await page.locator('.notices-page-heading')
+          .getByRole('button', { name: 'Put away', exact: true }).isDisabled());
         await check.click();
       }
       if (name === 'refusal') {

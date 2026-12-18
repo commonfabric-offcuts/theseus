@@ -9558,7 +9558,8 @@ async function changeDockNotices(archive, checked = null) {
   };
   const target = { topic_id: page.topicId };
   if (page.action && archive !== page.action.archive) {
-    status(page.action.archive ? 'Retry Archive to confirm the earlier request.' : 'Retry Put away to confirm the earlier request.');
+    if (page.action.checking) page.controls[Number(page.action.archive)].focus();
+    else status(page.action.archive ? 'Retry Archive to confirm the earlier request.' : 'Retry Put away to confirm the earlier request.');
     return;
   }
   const action = page.action ??= { archive, offset: 0, archived: [],
@@ -9591,10 +9592,12 @@ async function changeDockNotices(archive, checked = null) {
       ?.focus({ preventScroll: true });
   } catch (error) {
     finished = !error.uncertain;
+    action.checking = error.checking;
     throw error;
   } finally {
     page.busy = false;
-    for (const button of page.controls) button.disabled = false;
+    // While this batch is unresolved only its own action can resume it.
+    for (const [index, button] of page.controls.entries()) button.disabled = !finished && index !== Number(archive);
     if (finished) page.action = null;
     if (finished && archived.length && current()) {
       const count = archived.reduce((total, receipt) => total + receipt.result.changes.length, 0);
