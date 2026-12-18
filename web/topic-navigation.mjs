@@ -26,7 +26,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice','view','knowledge','wiki','wikiPage','wikiSection'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait','act','choice']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export const isKnowledgeRoute = route => route?.kind === 'topic' && Boolean(route.knowledge || route.wiki);
 export function followPlainLink(event, open) {
@@ -34,6 +34,7 @@ export function followPlainLink(event, open) {
   event.preventDefault();
   return open();
 }
+export const topicAgentsTarget = id => ({ kind: 'topic', id, view: 'agents' });
 export const topicWikiTarget = (id, wiki = null, page = null, section = null) => ({
   kind: 'topic', id, ...(wiki === null ? { knowledge: '1' } : { wiki, ...(page === null ? {} : { wikiPage: page }) }),
   ...(section === null ? {} : { wikiSection: section }),
@@ -55,6 +56,7 @@ export function routeKey(route) {
   if ('wikiPage' in route && (!route.wiki || !/^kp-.+$/u.test(route.wikiPage))) badRoute();
   if ('wikiSection' in route && !route.wikiPage) badRoute();
   if ('wiki' in route && !/^wiki-.+$/u.test(route.wiki)) badRoute();
+  if (route.kind === 'topic' && 'view' in route && (route.view !== 'agents' || optional.length !== 1)) badRoute();
   if ('knowledge' in route && (route.knowledge !== '1' || route.wiki)) badRoute();
   if (isKnowledgeRoute(route) && optional.some(key => !['knowledge', 'wiki', 'wikiPage', 'wikiSection'].includes(key))) badRoute();
   // Landing links name a message. A waiting landing may need its Reader.
@@ -80,6 +82,7 @@ export function routeHref(route) {
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
     ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) }) + menuRouteHash(route);
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
+  if (route.kind === 'topic' && route.view === 'agents') return '?' + new URLSearchParams({ topic: route.id, view: route.view });
   if (isKnowledgeRoute(route)) return '?' + new URLSearchParams({
     topic: route.id, ...(route.wiki ? { wiki: route.wiki, ...(route.wikiPage ? { page: route.wikiPage } : {}),
       ...(route.wikiSection ? { section: route.wikiSection } : {}) } : { view: 'knowledge' }),
@@ -115,6 +118,7 @@ export function parseRoute(url) {
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
+  else if (keys.length===2 && p.has('topic') && p.get('view')==='agents') route=topicAgentsTarget(p.get('topic'));
   else if (keys.length===2 && p.has('topic') && p.get('view')==='knowledge') route=topicWikiTarget(p.get('topic'));
   else if (p.has('topic') && p.has('wiki') && keys.every(key => ['topic','wiki','page','wiki_page','section'].includes(key))) {
     if (p.has('page') && p.has('wiki_page')) badRoute();
@@ -242,9 +246,9 @@ function topicListTitle(title, limit) {
 export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
   // which the right rail shows (item 297); a Build topic is in neither list here.
-  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit, folderId = null) {
+  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit, folderId = null, homeOf = null) {
     if (!Object.hasOwn(TOPIC_LISTS, list) && !(list === 'build' && apart)) throw Error('Unknown topic list.');
-    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit, folderId });
+    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit, folderId, homeOf });
     this.loaded = new Map(); this.next = null; this.started = false; this.groups = null;
   }
   // The open topic's row shows what the page knows of it, with the counts the
@@ -252,16 +256,24 @@ export class TopicPages {
   // the list where what the page knows of it puts it, in its place there.
   get items() {
     const current = this.current, here = current && listOf(current, this.apart) === this.list;
-    const loadedCurrent = this.loaded.get(current?.id), scoped = this.folderId || this.outlineScope === 'root';
-    const visibleHere = here && (!scoped || loadedCurrent ||
-      this.folderId && current.home === this.folderId ||
-      !this.folderId && (hasPlacement(current) ? current.home === null : this.folders?.length === 0));
+    const loadedCurrent = this.loaded.get(current?.id);
+    // A matching first-page answer settles root membership even if a
+    // later page reflects another move or omitted the placement fields.
+    const root = this.outlineScope === 'root';
+    const confirmed = here && root && this.selectedHome?.topic_id === current.id;
+    const home = here && this.folderId && (this.homeOf ? this.homeOf(current) : current.home);
+    // Preserve aliases while old folder lists catch up to a move.
+    const inFolder = home === this.folderId ||
+      loadedCurrent && (home === undefined || loadedCurrent.home !== this.folderId);
+    const inRootNow = confirmed ? this.selectedHome.home === null :
+      loadedCurrent || (hasPlacement(current) ? current.home === null : this.folders?.length === 0);
+    const visibleHere = here && (this.folderId ? inFolder : !root || inRootNow);
     const loaded = new Map(this.loaded);
     if (this.conversation && listOf(this.conversation, this.apart) === this.list) loaded.set(this.conversation.id, this.conversation);
     const inRoot = item => this.outlineScope !== 'root' || item === this.conversation || hasPlacement(item) && item.home === null;
     const items = [...loaded.values()].filter(item => item.id !== current?.id && inRoot(item));
     const retained = loaded.get(current?.id);
-    if (visibleHere && (!retained || inRoot(retained))) {
+    if (visibleHere && (confirmed || !retained || inRoot(retained))) {
       const row = { ...retained, ...current };
       if (typeof current.title === 'string' && current.title_truncated === undefined) delete row.title_truncated;
       items.push(row);
@@ -296,6 +308,7 @@ export class TopicPages {
       this.conversation = item == null ? null : structuredClone(item);
       this.outlineScope = answer.outline_scope;
       this.folders = answer.folders;
+      this.selectedHome = answer.selected_home;
     }
     for (const item of answer.items) this.loaded.set(item.id, structuredClone(item));
     if (order) this.order = order;
@@ -303,7 +316,7 @@ export class TopicPages {
     if (groups !== undefined) this.groups = { done: groups.done, archived: groups.archived };
     return true;
   }
-  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit, this.folderId); }
+  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit, this.folderId, this.homeOf); }
   copy() { const fresh = this.empty(); takePages(fresh, this); fresh.loaded = new Map(this.loaded); return fresh; }
   last() { const item = [...this.loaded.values()].pop(); return item ? topicPosition(item) : null; }
   precedes(a, b) { return compare(position(a), position(b)) < 0; }
@@ -354,7 +367,7 @@ export async function readOutcomeUnread(read, instanceId, workspaceId, current) 
 function takePages(pages, fresh) {
   Object.assign(pages, { loaded: fresh.loaded, conversation: fresh.conversation, next: fresh.next,
     groups: fresh.groups ?? pages.groups, order: fresh.order ?? pages.order,
-    outlineScope: fresh.outlineScope, folders: fresh.folders, started: true });
+    outlineScope: fresh.outlineScope, folders: fresh.folders, selectedHome: fresh.selectedHome, started: true });
 }
 // The current topic is already drawn even beyond the loaded page. A cursor
 // whose only remaining row is that topic promises nothing new. Probe only
@@ -502,14 +515,49 @@ export function revealTopicGroup(group) {
   group.open = true;
 }
 
+export function isPencilClick(event) {
+  return !event.defaultPrevented && event.button === 0 && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey;
+}
+
+// Match the labels and identities returned by search(post_destinations).
+export function pencilTarget(workspace, item) {
+  const label = text => [...text.trim().replace(/\s+/gu, ' ')].slice(0, 160).join('');
+  const conversation = item.kind === 'conversation';
+  return { kind: conversation ? 'outcome' : 'topic', topicId: item.id, workspaceId: workspace.id,
+    outcome: label(workspace.title), topic: conversation ? 'Conversation' : label(item.title) };
+}
+
+// Modal dialogs make the links below them inert. Remember the pressed
+// link by geometry, then check the real hit after the backdrop drops.
+// Never replay a click or follow a link that moved under the pointer.
+const pencilLinks = new WeakMap();
+export function bindPencilLink(link, compose) {
+  if (compose) pencilLinks.set(link, compose);
+}
+export function topicBehindPencil(doc, event) {
+  if (!isPencilClick(event)) return;
+  const selector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
+  for (const link of doc.querySelectorAll(selector)) {
+    if (!pencilLinks.has(link)) continue;
+    const rect = link.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
+    const href = link.href;
+    return click => {
+      if (!isPencilClick(click) || link.href !== href ||
+          doc.elementFromPoint(click.clientX, click.clientY)?.closest(selector) !== link) return;
+      pencilLinks.get(link)(link);
+    };
+  }
+}
+
 // The topic list: the topics neither done nor archived, then a "Done (N)" line
 // and an "Archived (N)" line that each open to list theirs. Whether each line
 // is open is kept per person on this browser; a closed one is not read.
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, levelOrder, foldersAtLevel });
+  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -664,7 +712,7 @@ export class TopicRail {
     this.paint(true);
   }
 
-  row(item) {
+  row(item, labelsOnly = false) {
     // Pointer hold freezes placement only. A stale read must not repaint
     // the old name while the pointer remains in the list.
     const arrival = this.creating.get(item.id);
@@ -675,6 +723,7 @@ export class TopicRail {
       // The row and its unread count share the oldest-unread destination (1174).
       // Without unread, a topic waiting on the reader lands on its question in the feed.
       link.onclick = event => this.activate(item.id, event);
+      if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener));
       this.links.set(item.id, link);
     }
     // A row drawn again with what it already shows is left alone, so the
@@ -715,30 +764,61 @@ export class TopicRail {
     link.href = routeHref(hasUnread(item)
       ? topicTarget(item.id, null, 'unread')
       : topicTarget(item.id, question, question || hasReaderWait(item, this.reader) ? 'waiting' : null));
-    if (item.id === this.selected?.id) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+    if (!labelsOnly) {
+      // A newly created link can outlive its root placement until the
+      // post-publish read settles. Its confirmed folder owns the bar.
+      const filed = arrival?.confirmed && this.pages.selectedHome?.topic_id === item.id && this.pages.selectedHome.home !== null;
+      if (item.id === this.selected?.id && !alias && !filed) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
     this.rowItems.set(link, item);
     return link;
   }
   paintActorNames() {
     for (const link of this.links.values()) {
       const item = this.rowItems.get(link);
-      if (item) this.row(item);
+      if (item) this.row(item, true);
     }
   }
 
   activate(id, event) {
     const link = this.links.get(id);
     const item = this.rowItems.get(link);
+    if (this.compose && isPencilClick(event) && this.canCompose?.() !== false) {
+      event.preventDefault();
+      if (item) this.compose(item, event.currentTarget ?? link);
+      return;
+    }
     if (this.selectTopic?.(item, link, event)) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const badge = landsOnWaiting(event.target);
-    if (!badge && (hasUnread(item) || landsOnUnread(event.target, event)))
-      return this.open(id, this.title(id), null, 'unread');
-    const message = this.question(id, true);
-    if (badge || message || hasReaderWait(item, this.reader)) return this.open(id, this.title(id), message, 'waiting');
-    return this.open(id, this.title(id), null);
+    const badge = landsOnWaiting(event.target), unread = landsOnUnread(event.target, event);
+    const open = () => {
+      const now = this.rowItems.get(link);
+      if (!badge && (hasUnread(now) || unread)) return this.open(id, this.title(id), null, 'unread');
+      const message = this.question(id, true);
+      if (badge || message || hasReaderWait(now, this.reader)) return this.open(id, this.title(id), message, 'waiting');
+      return this.open(id, this.title(id), null);
+    };
+    if (this.activateTopic) return this.activateTopic(item, link, event, open);
+    return open();
+  }
+
+  // Apply a fenced title receipt to each loaded appearance of the topic.
+  renameTopic({ topic_id: id, title, version }) {
+    const renamed = item => ({ ...item, title, version, title_truncated: false });
+    if (this.selected?.id === id && this.selected.version < version) this.selected = renamed(this.selected);
+    for (const { pages } of this.lists) {
+      const item = pages.loaded.get(id);
+      if (item && item.version < version) pages.loaded.set(id, renamed(item));
+      if (pages.current?.id === id && pages.current.version < version) pages.current = renamed(pages.current);
+    }
+    const link = this.links.get(id), item = link && this.rowItems.get(link);
+    if (item && item.version < version) {
+      this.invalidate();
+      const clipped = topicListTitle(title, this.pages.titleLimit);
+      this.row({ ...renamed(item), title: clipped, title_truncated: clipped !== title }, true);
+    }
   }
   // Use the order this rail drew, including rows held under the pointer.
   rows(list) {
@@ -779,6 +859,7 @@ export class TopicRail {
         more: list.more.hidden || list.details && !list.details.open ? null : () => this.load(list),
         rows: (list.details && !list.details.open ? [] : this.rows(list)).map(({ item, link }) => ({
           item: structuredClone(item), href: link.href, activate: event => this.activate(item.id, event),
+          compose: pencilLinks.get(link),
         })),
       })),
     };
@@ -804,6 +885,8 @@ export class TopicRail {
     // holds the current arrangement of topic rows.
     const folderRows = this.denied ? [] : this.foldersAtLevel?.(this.pages, asked) ?? [];
     const hold = this.pointed && !asked, focused = document.activeElement;
+    // A pointer or keyboard hold preserves position, never selection.
+    for (const [id, link] of this.links) if (!owner.has(id)) link.removeAttribute('aria-current');
     this.owed = hold;
     if (hold) for (const [id, entry] of this.creating) {
       if (entry.confirmed && !owner.has(id) && this.links.has(id)) this.row({ id, title: this.title(id) });

@@ -23,7 +23,12 @@ const parts = what => [what].flat().filter(part => part !== '' && part !== null 
 const failure = part => typeof part?.message === 'string';
 const words = part => typeof part === 'string' || failure(part);
 
-export const lineText = what => [...new Set(parts(what).filter(words).map(part => isBusy(part) && (!part.cause || part.message === part.cause.message) ? 'Try again in a moment.' : failure(part) ? part.message : part))].join(' ');
+export const lineText = what => [...new Set(parts(what).filter(words).map(part => {
+  if (part.code === 'REQUEST_UNCONFIRMED' || part.details?.error?.code === 'REQUEST_UNCONFIRMED')
+    return 'Theseus couldn’t confirm the request.';
+  if (isBusy(part) && (!part.cause || part.message === part.cause.message)) return 'Try again in a moment.';
+  return failure(part) ? part.message : part;
+}))].join(' ');
 
 // Each connection line until something answers after its latest failure: what
 // it says, and when that failure was.
@@ -52,7 +57,7 @@ heard(() => { for (const [element, line] of connection) settle(element, line); }
 export function showLine(element, what) {
   let given = parts(what);
   if (given.length && element.parentElement?.id === 'page-notices') {
-    given = given.filter(part => !reportScriptFault(part));
+    given = given.filter(part => !attemptOf(part)?.checking && !reportScriptFault(part));
     // A background script fault should leave any current notice alone.
     if (!given.length) return;
   }

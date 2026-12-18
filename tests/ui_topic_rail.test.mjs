@@ -818,7 +818,7 @@ test('1336 a local close retires a new link before an outstanding list refresh',
 test('1336 Retry after a failed post-publish read retires a moved topic instead of pinning it', async t => {
   const { OutlineRail } = await import('../web/outline-rail.mjs');
   const { host, more, retry, message, area, page } = fixture(t);
-  const outcome = { id: 'w1', fold: { soon() {} }, folders: { project: () => false, atLevel: () => [] } };
+  const outcome = { id: 'w1', fold: { soon() {} }, folders: { project: () => false, selectTopicHome() {}, atLevel: () => [] } };
   let failed = true;
   const outline = Object.assign(Object.create(OutlineRail.prototype), {
     outcomes: new Map([[outcome.id, outcome]]), bootstrap: { actor: 'tony' }, handles: {}, run: 1,

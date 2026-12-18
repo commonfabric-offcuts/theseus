@@ -1536,26 +1536,29 @@ class Team(TeamOutputs):
                     "text": preview["text"][:280] or "Preview ready for your OK"}
         row = {"kind": "message", "message_id": source["id"], "author_id": source["author_id"],
                "sent_ms": source["sent_ms"], "can_thumb": source["author_id"] != actor}
-        edit_time = "," + edited() + " AS edited_ms" if for_you and wait.get("ask_id") else ""
+        if not wait.get("ask_id"):
+            row["can_thumb"] = source["message_author_id"] != actor
+            row["text"] = wait["text"]
+            if wait.get("default"):
+                row["text"] += " (default: %s)" % wait["default"]
+            return row
+        edit_time = "," + edited() + " AS edited_ms" if for_you else ""
         result = db.execute("SELECT " + ASK_COLUMNS + edit_time + "," + words("m", chars=280, plain=True) + " AS prompt "
                             "FROM messages m WHERE m.id=?", (source["id"],)).fetchone()
         prompt = " ".join((result["prompt"] or "").split())
         row["text"] = wait.get("text") or prompt or "Open the message"
-        if wait.get("ask_id"):
-            action = next((answer for answer in ask_rows(db, actor, source["id"], [actor])
-                           if answer["actor_id"] == actor and answer["answer"] is None), {})
-            row.update(action, kind="go-ahead" if result["go_ahead"] else "ask",
-                       ask_id=source["id"], actor_id=actor)
-            if result["go_ahead"]:
-                reaction = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? "
-                                      "AND kind='answer'", (source["id"], actor)).fetchone()
-                row.update(go_ahead=True, revision=1, go_ahead_changed=source["revision"] != 1,
-                           answer_revision=reaction[0] if reaction else 0)
-            if edit_time and result["edited_ms"] is not None:
-                row.update(edited_ms=result["edited_ms"], text=prompt or row["text"])
-            elif not row.get("options") and not row.get("go_ahead"):
-                row["text"] = prompt or row["text"]
-        else:
+        action = next((answer for answer in ask_rows(db, actor, source["id"], [actor])
+                       if answer["actor_id"] == actor and answer["answer"] is None), {})
+        row.update(action, kind="go-ahead" if result["go_ahead"] else "ask",
+                   ask_id=source["id"], actor_id=actor)
+        if result["go_ahead"]:
+            reaction = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? "
+                                  "AND kind='answer'", (source["id"], actor)).fetchone()
+            row.update(go_ahead=True, revision=1, go_ahead_changed=source["revision"] != 1,
+                       answer_revision=reaction[0] if reaction else 0)
+        if edit_time and result["edited_ms"] is not None:
+            row.update(edited_ms=result["edited_ms"], text=prompt or row["text"])
+        elif not row.get("options") and not row.get("go_ahead"):
             row["text"] = prompt or row["text"]
         return row
 

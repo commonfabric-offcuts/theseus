@@ -45,6 +45,8 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
     const title = panel.locator('.floating-window-title');
     const rows = panel.locator('.for-you-list-row:visible');
     const scopeLink = panel.locator('.for-you-scope-link');
+    const otherRelease = panel.getByRole('button', { name: '1 release notice elsewhere. Show every outcome', exact: true });
+    const otherQuestions = panel.getByRole('button', { name: '78 waiting on you in other outcomes. Show every outcome', exact: true });
     const count = number => panel.getByText('For you · ' + number, { exact: true }).waitFor();
     const loadDocument = async action => {
       leaving = true;
@@ -65,7 +67,7 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
           throw new Error(JSON.stringify({ url: page.url(), panel: await panel.allTextContents(), reads, errors }), { cause: error });
         }
         await title.click();
-        await scopeLink.getByText('1 release notice elsewhere ›').waitFor();
+        await otherRelease.waitFor();
         assert.equal(await notice.count(), 0);
         const omitReleaseTitle = async route => {
           const read = route.request().postDataJSON();
@@ -99,9 +101,10 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
         const local = panel.locator(`[data-dossier="${seed.local}"]`);
         await local.getByRole('button', { name: 'Pop out message' }).click();
         await page.locator(`.message-window[data-window-message="${seed.local}"]`).waitFor();
-        await local.waitFor({ state: 'hidden' });
-        await panel.locator('.for-you-empty').getByText('Nothing here needs you').waitFor();
-        await scopeLink.getByText('1 release notice elsewhere ›').click();
+        // Popping out keeps the local row and count. The scope button must still reach the outside release.
+        await local.getByRole('button', { name: /^popped out/ }).waitFor();
+        await count(1);
+        await otherRelease.click();
         await panel.locator(`[data-release-item="${seed.item}"]`).waitFor();
         assert.deepEqual(errors, []);
         results.push({ label, lastLocalWaitPopped: true, releaseNoticeReached: true });
@@ -112,7 +115,7 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
       await title.click();
       await emptyByline.waitFor({ state: 'hidden' });
       await panel.locator('.for-you-empty').getByText('Nothing here needs you').waitFor();
-      await scopeLink.getByText('1 release notice elsewhere ›').waitFor();
+      await otherRelease.waitFor();
       await page.screenshot({ path: join(output, 'release-only.png') });
       await title.click();
       await emptyByline.waitFor();
@@ -130,7 +133,7 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
     await count(4);
     assert.equal(await page.locator('.topic-header-wait').textContent().then(text => text.trim().includes('2')), true);
     await title.click();
-    await scopeLink.getByText('78 more in other outcomes ›').waitFor();
+    await otherQuestions.waitFor();
     assert.equal(await rows.count(), 4);
     assert.equal(await page.locator('#outline-only-waiting').textContent().then(text => text.trim()), '82 waiting on you');
     await page.screenshot({ path: join(output, label + '-outcome.png') });
@@ -146,7 +149,7 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
     let switchAt = reads.length;
     await scopeLink.click();
     await count(4);
-    await scopeLink.getByText('78 more in other outcomes ›').waitFor();
+    await otherQuestions.waitFor();
     assert.equal(await rows.count(), 4);
     assert.ok(reads.slice(switchAt).every(args => args.workspace_id === 'w1' && !args.cursor));
 
@@ -156,7 +159,7 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
     await page.screenshot({ path: join(output, label + '-topic.png') });
     await scopeLink.click();
     await count(4);
-    await scopeLink.getByText('78 more in other outcomes ›').click();
+    await otherQuestions.click();
     await count(82);
     await loadDocument(() => page.reload());
     await count(4);
@@ -177,7 +180,7 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
     await open('/?workspace=w1');
     await count(4);
     await title.click();
-    await scopeLink.getByText('78 more in other outcomes ›').waitFor();
+    await otherQuestions.waitFor();
     await page.screenshot({ path: join(output, label + '-outcome-home.png') });
     switchAt = reads.length;
     await open('/');

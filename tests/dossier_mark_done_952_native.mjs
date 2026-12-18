@@ -52,6 +52,13 @@ try {
     const key = await say('key', 'A focused card can be marked done.');
     const next = await say('next', 'Another dossier remains in the feed.');
     const kept = await say('kept', 'A closed dossier in the Dock.');
+    // Give both Dock targets a reply so they remain individual dossiers
+    // instead of being grouped with one-message agent notices.
+    for (const root of [rail, kept]) {
+      await control({ method: 'agent_message', topic_id: topic, operation_id: 'reply-' + root,
+        sender: 'person', body: 'Checking the schedule.', reply_to: root,
+        reply_without_quote: 'Responding to the whole dossier.' }).then(committed);
+    }
     const reader = await say('reader', 'Mark done while reading a dossier.');
     const view = (name, args = {}, actor = facts.actor) => control({ method: 'agent_view', name, args, actor });
     await api.command({ v: 1, instance_id: facts.instance_id, operation_id: topic + '-star',
@@ -236,7 +243,7 @@ try {
       cell.phase = 'closed Dock menu';
       await cardMenu(kept);
       const closed = asideReceipt(kept, args => args.keep === true);
-      await press(option('Close'));
+      await press(menu().locator('[data-menu-key=keep-dossier]'));
       await closed;
       await press(page.locator('#open-dossiers-count'));
       const keptRow = dock.locator(`[data-open-dossier="${kept}"][data-kept]`);
@@ -289,7 +296,14 @@ try {
       await readerMore.waitFor();
       if (id === detachedReader) assert.equal(await stack(id).count(), 0);
       await press(readerMore);
-      await option(/^Mark done/).waitFor();
+      await menu().locator('[data-menu-key="reply"]').waitFor();
+      assert.equal(await option(/^Mark done/).count(), 0);
+      await press(menu().locator('[data-menu-key="reader-close"]'));
+      await page.locator('#reader[open]').waitFor({ state: 'detached' });
+      // Explicitly land an older opening that wasn't in the initial feed.
+      if (id === detachedReader) await page.goto(facts.origin + routeHref({ kind: 'topic', id: topic, message: id, land: 'dossier' }));
+      await stack(id).waitFor();
+      await cardMenu(id);
       const readerMarked = asideReceipt(id, args => args.done === true);
       await chooseDone();
       assert.ok((await readerMarked).through > 0);
@@ -298,7 +312,7 @@ try {
       const readerRestored = asideReceipt(id, args => Boolean(args.undo_done));
       await press(readerNotice.getByRole('button', { name: /Undo/ }));
       await readerRestored;
-      await readerMore.and(page.locator(':focus')).waitFor();
+      await stack(id).waitFor();
       assert.equal((await position(id)).through, null);
     }
     assert.deepEqual(cell.errors, []);

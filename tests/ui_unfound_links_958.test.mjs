@@ -39,6 +39,40 @@ function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},
   vm.runInContext(source.slice(start,end),context,{filename:'app.mjs:openDestination'});
   return {calls,notices,writing,context,open:(route,written=true)=>context.openDestination(route,'words',opener,written)};
 }
+test('only the current arrival can restore a marked reload, a Team member or the Agents tab', () => {
+  const start = source.indexOf('function takeAgentsReload('), end = source.indexOf('function emptyTopicForFirstMessage(', start);
+  assert.ok(start >= 0 && end > start);
+  for (const current of [true, false]) for (const queued of [true, false]) for (const reload of [true, false]) {
+    const { context, calls } = fixture();
+    const saved = { place: 't-current', actor: 'reader', instance: 'i', build: 'old', options: { member: 'saved' } };
+    context.agentsReloadArrival = reload ? saved : null;
+    context.bootstrap.actor = 'reader';
+    context.shell.build = 'new';
+    context.shell.queuedBeforeReady = queued;
+    context.showTopicAgents = options => calls.push(options.member);
+    vm.runInContext(source.slice(start, end), context);
+    context.restoreTopicAgents({ member: 'from-team' }, () => current);
+    context.restoreTopicAgents({}, () => current);
+    assert.equal(context.agentsReloadArrival, null);
+    assert.deepEqual(calls, current && !queued ? [reload ? 'saved' : 'from-team', undefined] : []);
+  }
+});
+
+test('Agents from the same topic waits for the Reader and respects a superseding choice', async () => {
+  for (const outcome of ['closed', 'refused', 'superseded']) {
+    const { open, context, calls } = fixture({ surface: 'reader' });
+    context.topicUnavailable = false;
+    context.reader = { dialog: { open: true }, async close() {
+      calls.push('close');
+      if (outcome !== 'refused') this.dialog.open = false;
+      if (outcome === 'superseded') context.landingSerial++;
+    } };
+    context.openAgentsTab = () => calls.push('agents');
+    await open(query('?topic=t-current&view=agents'));
+    assert.deepEqual(calls, outcome === 'closed' ? ['close', 'agents'] : ['close']);
+  }
+});
+
 const invalidQueries=[
   '?topic=Name&page=n-…',
   '?topic='+canonical,
