@@ -29,7 +29,7 @@ test('854 the last dossier title tool closes the whole dossier into the Dock', (
     const button = f.tools.children.at(-1);
     assert.equal(button.dataset.tool, 'keep');
     assert.equal(button.hidden, below);
-    assert.equal(button.getAttribute('aria-label'), 'Close · it stays in the Dock');
+    assert.equal(button.getAttribute('aria-label'), 'Close · stays in Dossiers');
     assert.equal(button.getAttribute('title'), null);
     assert.equal(drawing(button.firstElementChild), approved('close'));
     assert.equal(button.firstElementChild.getAttribute('aria-hidden'), 'true');

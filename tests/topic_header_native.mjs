@@ -76,7 +76,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
         stateInMain:Boolean(document.querySelector('main #topic-state')),stateInDialog:Boolean(document.querySelector('dialog#topic-settings #topic-state'))}})()`);
     assert.deepEqual(top.parts, ['eyebrow-row', 'title-row', 'topic-description', 'topic-people'], 'the outcome\'s name, the title row, then the subtitle and the Team (item 465)');
     assert.deepEqual(top.eyebrow, [['rail-open', false], ['workspace-name', true], ['things-open', false]], 'the outcome\'s name, with "☰ Outcomes" before it shown only on a phone, and "Pipeline & pages" after it only below laptop width');
-    assert.deepEqual(top.row.filter(id => ['new-message', 'topic-menu'].includes(id)), ['new-message', 'topic-menu']);
+    assert.deepEqual(top.row.filter(id => ['new-message', 'topic-menu'].includes(id)), ['topic-menu']);
     assert.equal(top.gear, false, 'the topic gear is absent');
     assert.deepEqual(top.topicMenu, ['This topic', 'menu', false]);
     assert.deepEqual([top.hint, top.thisTopic, top.stateInMain, top.stateInDialog], [false, true, false, true], 'the title offers the topic menu and settings holds the state fields');

@@ -163,7 +163,7 @@ try {
     await row.waitFor();
     assert.equal(await row.evaluate(node => node.ownerDocument.activeElement === node), true);
     await popup.locator('.open-dossiers-list').evaluate(box => box.foldAgain());
-    const heading = popup.getByRole('heading', { name: 'Dock' });
+    const heading = popup.getByRole('heading', { name: 'Dossiers' });
     await heading.focus();
     await popup.locator('.open-dossiers-list').evaluate(box => box.restoreAfterRefusal());
     await row.waitFor();

@@ -126,9 +126,6 @@ export class TopicHeaderBar {
     const { people } = this;
     this.phoneControls = this.header.querySelector?.('.phone-header-controls');
     if (this.phoneControls) {
-      const pencil = this.doc.getElementById('new-message');
-      this.pencilHome = this.doc.createComment('Topic pencil');
-      pencil.before(this.pencilHome);
       this.doc.getElementById('phone-note').append(glyph('draft', this.doc, 22));
     }
     this.bar = this.make('div', 'topic-header-bar');
@@ -299,20 +296,17 @@ export class TopicHeaderBar {
     if (!row || row.hidden === !phone) return;
     const left = this.doc.getElementById('rail-open');
     const right = this.doc.getElementById('things-open');
-    const pencil = this.doc.getElementById('new-message');
     row.hidden = !phone;
     if (phone) {
       row.prepend(left);
       const actions = row.lastElementChild;
-      actions.append(pencil);
       if (right) actions.append(right);
     } else {
       const eyebrow = this.doc.getElementById('workspace-name');
       eyebrow.before(left);
       if (right) eyebrow.after(right);
-      this.pencilHome.after(pencil);
     }
-    if ([left, right, pencil].includes(focused) && focused?.getClientRects().length) {
+    if ([left, right].includes(focused) && focused?.getClientRects().length) {
       focused.focus({ preventScroll: true });
     }
   }
@@ -882,7 +876,6 @@ export class TopicHeaderBar {
     if (this.header.isConnected) {
       this.mount(false);
       this.peopleHome.remove();
-      this.pencilHome?.remove();
       this.pinEdge.remove();
       this.bar.remove();
     } else {

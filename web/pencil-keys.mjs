@@ -5,6 +5,8 @@ import { reach } from './arrow-reach.mjs';
 const textField = node => Boolean(node?.closest?.('input, textarea, select, [contenteditable]'));
 
 export function pencilShortcut(event, primary = 'message') {
+  if (primary === 'message' && event.code === 'KeyN' && event.metaKey && !event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !event.isComposing) return 'message';
   if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
   return { KeyN: 'note-card', KeyD: primary, KeyM: primary, KeyS: 'search', KeyC: 'conversation' }[event.code] ?? null;
 }

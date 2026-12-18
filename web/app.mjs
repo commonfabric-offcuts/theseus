@@ -4794,7 +4794,7 @@ function paintWindowGaps() {
     const button = before.get('kept-dossiers') ?? node('button', undefined, 'open-dossiers-end');
     button.type = 'button';
     button.dataset.windowGap = 'kept-dossiers';
-    const words = `${kept} closed · in the Dock →`;
+    const words = `${kept} closed · in Dossiers →`;
     if (button.textContent !== words) button.textContent = words;
     button.onclick = () => run(async () => {
       const roster = openDossiers, gesture = readingGesture;
@@ -5428,7 +5428,7 @@ function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating
     return [choice];
   });
   if (putAway || stackFeed?.canKeepDossier(stack)) {
-    choices.push({ key: 'keep-dossier', label: putAway ? 'Put away · stays in the Dock' : 'Close · stays in the Dock',
+    choices.push({ key: 'keep-dossier', label: putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
       glyph: 'close', keys: '⌘→', act: () => putAway ? stackFeed.putDossierAway(stack.dossier) : stackFeed.keepDossier(stack) });
   }
   if (refresh) {
@@ -9520,7 +9520,7 @@ async function readDockNoticeCards(roots, topicId, current) {
       new Set(page.items.map(item => item.id)).size !== batch.length ||
       page.items.some(item => !batch.includes(item.id) || item.topic_id !== topicId ||
         item.seq !== roots.get(item.id) || item.withheld)))
-    throw Error('The notices could not be confirmed. Open the Dock and try again.');
+    throw Error('The notices could not be confirmed. Open Dossiers and try again.');
   return pages;
 }
 
@@ -9578,7 +9578,7 @@ async function openDockNotices({ restorePrevious = true } = {}) {
     if (!admitDockNoticeCards(pages, roots, windowReadStart)) {
       leaveDockNotices();
       paintViews('messages');
-      throw Error('The notices could not all be loaded. Open the Dock and try again.');
+      throw Error('The notices could not all be loaded. Open Dossiers and try again.');
     }
     title.focus({ preventScroll: true });
     header.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -9595,7 +9595,7 @@ async function changeDockNotices(archive, checked = null) {
     canReadOpenDossiers() && owner.runtime.current.authority_id === page.authority.authority_id &&
     owner.runtime.current.authority_epoch === page.authority.authority_epoch;
   const write = async (kind, target, args) => {
-    if (!current()) throw Error('This page changed. Open the Dock again.');
+    if (!current()) throw Error('This page changed. Open Dossiers again.');
     const key = JSON.stringify([kind, target, args]);
     let request = page.requests.get(key);
     if (!request) {
@@ -9624,7 +9624,7 @@ async function changeDockNotices(archive, checked = null) {
       throw Object.assign(Error('The notice change was not confirmed. Try again.'), { uncertain: true });
     if (receipt.status !== 'committed' || receipt.result?.topic_id !== page.topicId) {
       page.requests.delete(key);
-      throw Error(receipt.error?.details?.refusals?.[0]?.message ?? receipt.error?.message ?? 'The notices changed. Open the Dock again.');
+      throw Error(receipt.error?.details?.refusals?.[0]?.message ?? receipt.error?.message ?? 'The notices changed. Open Dossiers again.');
     }
     return receipt;
   };
@@ -11163,7 +11163,7 @@ async function initialize() {
   } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
-    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
+    openDossiers = new OpenDossiers({ title: $('topic-title'), newMessage: $('new-message'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
@@ -11418,13 +11418,25 @@ async function initialize() {
     read: async () => (await readTopic()).participants });
   teamLink.onclick = event => followPlainLink(event, () => openAgentsTab(teamLink));
   const headerNote = topic.kind === 'conversation' ? null : $('phone-note');
-  for (const button of [$('new-message'), headerNote]) {
+  const popupCreate = openDossiers?.popupCreate;
+  for (const button of [$('new-message'), popupCreate, headerNote]) {
     button?.addEventListener('click', event => {
+      if (button !== headerNote && openDossiers) {
+        // A button inside the disclosure never folds it. On a phone, release
+        // the page from the right rail before opening the composer dialog.
+        event.preventDefault();
+        if (panes.things?.isOpen()) panes.things.close(true);
+      }
       if (closeTopicKnowledge() !== false && closeTopicAgents(false)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { capture: true });
   }
+  if (popupCreate) popupCreate.onclick = () => {
+    // Return to the count that opened Dossiers, even with a visible rail.
+    openDossiers.close(true);
+    inline?.pop('message', { returnFocus: document.activeElement });
+  };
   // The joined wake/member reads inform the topic's participants and who can receive a message.
   paintParticipants(topic, result.participants);
   // The topic as the topic view gives it, read once after a change that was not confirmed.

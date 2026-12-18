@@ -89,6 +89,7 @@ try {
       await checked('For you');
       await press(phone ? forYou.locator('.for-you-sheet-close') : forYouOpen);
 
+      if (await page.locator('#things-open').isVisible()) await press(page.locator('#things-open'));
       await press(page.locator('#new-message'));
       const pencil = page.locator('#new-message-sheet[open]');
       await pencil.waitFor();

@@ -239,6 +239,13 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const phoneForYou = get('phone-for-you');
   phoneForYou.hidden = true;
   phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
+  // Both the Dossiers action and the outcome pencil borrow drawings from
+  // the shared new-message button in index.html.
+  for (const drawing of ['pencilGlyph', 'folderPlusGlyph']) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.dataset[drawing] = '';
+    get('new-message').append(svg);
+  }
   get('reader-aside').append(readerArchive(document));
   // The Reader menu reuses the two navigation buttons from the header.
   get('reader-stepping').append(
@@ -368,11 +375,6 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
 // that owner beside the actual app initializer for the checks which follow
 // its reads; the generic inline fixture otherwise mounts no shell rail.
 function mountOutcomeOutline(f) {
-  for (const drawing of ['pencilGlyph', 'folderPlusGlyph']) {
-    const svg = f.document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.dataset[drawing] = '';
-    f.get('new-message').append(svg);
-  }
   f.get('topic-navigation').append(f.get('topics'), f.get('topics-status'), f.get('retry-topics'));
   return f.runObservation(`(() => {
     const outline = new OutlineRail({ host: document.getElementById('outline'),
@@ -6773,9 +6775,6 @@ test('890 Build2 a late outcome_light answer removes the stale pencil when its s
     const read = f.api.view; f.api.view = (name, args, options) => name === 'outcome_light' ? light.promise : read(name, args, options);
   } }), { f } = x, menu = f.runObservation('menu');
   try {
-    // The bar borrows the page's New message SVG; this check is eligibility,
-    // while the shared glyph fixture owns drawing assertions.
-    f.get('new-message').append(f.document.createElement('svg'));
     menu.lit = x.card; menu.paintBar(); assert.equal(menu.buttons.edit.hidden, false);
     light.resolve({ instance_id: 'fixture', lead: { kind: 'reached' } }); await settle();
     assert.equal(f.runObservation('outcomeReached'), true, 'actual background read changed shared rights');

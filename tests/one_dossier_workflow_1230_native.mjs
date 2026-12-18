@@ -169,7 +169,7 @@ try {
         };
         await send('touchStart', 0);
         await send('touchMove', 40);
-        assert.match(await swipeBand.textContent(), /Dock/);
+        assert.match(await swipeBand.textContent(), /Close/);
         await send('touchMove', 91);
         await send('touchEnd', 91);
         return;
@@ -193,7 +193,7 @@ try {
       if (preheld) await page.keyboard.down('Meta');
       await page.mouse.wheel(-45, 0);
       try {
-        assert.match(await swipeBand.textContent(), preheld ? /Archive/ : /Dock/);
+        assert.match(await swipeBand.textContent(), preheld ? /Archive/ : /Close/);
       } catch (error) {
         await page.screenshot({ path: join(out, `${key}-archive-input.png`), animations: 'disabled' });
         throw new Error(`The swipe did not start. ${JSON.stringify(await page.evaluate(() => window.lastArchiveWheel))}`, { cause: error });
@@ -202,7 +202,7 @@ try {
         await page.keyboard.down('Meta');
         assert.match(await swipeBand.textContent(), /Archive/);
         await page.keyboard.up('Meta');
-        assert.match(await swipeBand.textContent(), /Dock/);
+        assert.match(await swipeBand.textContent(), /Close/);
         await page.keyboard.down('Meta');
       }
       await page.mouse.wheel(-46, 0);

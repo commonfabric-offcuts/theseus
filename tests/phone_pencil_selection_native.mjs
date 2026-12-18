@@ -44,7 +44,8 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       let field;
       if (surface === 'pencil') {
-        await page.locator('#new-message').click();
+        await page.locator('#things-open').tap();
+        await page.locator('#new-message').tap();
         field = page.locator('dialog.composer-home[open] #inline-writing-body');
       } else {
         const id = parent.result.message_id;

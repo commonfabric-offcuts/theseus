@@ -240,7 +240,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   Return saves and Escape discards the edit.
   A refusal keeps the typed title in the line. If the outcome changed while
   editing, the rename is checked against the revision the line opened with.
-- **New message.** A quiet ✎ beside the topic's title opens the topic's
+- **New message.** The folder-plus button beside Dossiers opens the topic's
   composer floating at the bottom, with the page behind it clear and unblurred,
   no message above it and the cursor in its one-line field, which grows with
   the text. Send or Cmd-Return closes it once the send is confirmed; an empty,
@@ -261,7 +261,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   the label and the subtitle stay where they were. The subtitle keeps at least
   6rem beside it: a Team that would leave it less wraps its pills, so the
   topic's state stays words, not a column one letter wide. They are among the header's buttons, so ←
-  and → move along them with Topic settings and New message (below), and Tab
+  and → move along them with Topic settings (below), and Tab
   reaches them in that order. (item 465)
   The "Team" label opens the outcome's Team page. Once the existing member read
   confirms a member, their name opens and focuses that card. A topic-only
@@ -445,7 +445,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   and the 100-target limit when reached. Rows keep selection through a
   redraw by identity and leave the set when they leave the section.
 - **The buttons at the top of the feed.** These are rows: the
-  header's buttons (Rename topic where permitted, Topic settings, New message, the Team's pills and "+ Add",
+  header's buttons (Rename topic where permitted, Topic settings, the Team's pills and "+ Add",
   and the others drawn there, such as "Pipeline & pages" below 1181px), on a phone the line under the
   header saying what is new in the other outcomes, and under them the view filters
   in the row just over the messages ("Read it", Only new), when any shows.
@@ -455,8 +455,8 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   show, else the header's, with the keys' ring on the button they are on.
   ↑ from the filters goes on up to the header's buttons, and ↑ there, the
   top row, goes on to what lies above it in the column, if anything (on a
-  phone the header wraps, and ↑ from Topic settings or New message reaches
-  "Pipeline & pages" above them); ↓ goes back down a row, and from the filters (or
+  phone the header wraps, and ↑ from Topic settings reaches
+  "Pipeline & pages" above it). ↓ goes back down a row, and from the filters (or
   the header's buttons, with no filter shown) selects the first visible card
   or stack in the feed (with a filter on, the first it shows), or with no
   message yet goes on down the column to the reply. Coming to a
@@ -537,7 +537,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   new dossiers enter first and reawakened dossiers return last above More (731).
   On a message (its card holding the keys), ⌘↑ and ⌘↓ move its reply stack
   up and down in the reader's own order, as the moves in ⋯ do.
-  ⌘→ closes the selected dossier into the Dock. A selected message closes
+  ⌘→ closes the selected dossier into Dossiers. A selected message closes
   its containing dossier. This uses Return's pointer, keyboard or last-touch
   selection. With nothing selected it does nothing. → and ←
   switch it between its two states (latest plus unread, and all messages), x
@@ -546,24 +546,27 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   last of these back (docs/reply-stacks.md). After a reorder the keys stay
   on its message. ⌘⌫ moves the picked dossier to Trash. A screen reader
   hears what happened.
-- **Dock.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
+- **Dossiers.** Choose New dossier beside Dossiers in the right rail or phone
+  sheet. Command-N also opens the Dossier tab when the browser passes the key
+  to the page. You can still write at the foot of the feed.
+  On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
   in the feed. ⌘→ closes an open row and archives a closed row. For a
   selection, it first closes any open rows, then archives the closed set.
   ⌘⌫ moves the focused row or selection to Trash. Hold ⇧ and move over rows to select from
   the last row you clicked. The range starts at the first row you point at
   if you have yet to click a row. ⌘Z undoes the last action, including Archive,
-  Trash or a move. After clicking or tapping a row in the Dock, press ⇧↓
+  Trash or a move. After clicking or tapping a row in Dossiers, press ⇧↓
   on its feed title to select that row and the next.
 - **Swipe a dossier.** On a laptop, swipe right with two fingers on its title
   in the feed, at least 80 pixels across. On a phone, swipe the title at least
-  80 pixels to the right and lift. The dossier closes into the Dock.
+  80 pixels to the right and lift. The dossier closes into Dossiers.
   Hold ⌘ while swiping to archive it or ⇧⌘ to move it to Trash.
   Swiping right on a starred message also closes
-  its dossier. Swiping right on a closed Dock row flashes that row.
+  its dossier. Swiping right on a closed row in Dossiers flashes that row.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
-  Press a kept row in the Dock or swipe it left to return it to the feed.
+  Press a kept row in Dossiers or swipe it left to return it to the feed.
   ⌘Z undoes the last action.
   In the Reader the archive button beside the star is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
   (item 378). An Ask, mention, or reply directed to you brings a closed or
@@ -571,7 +574,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   as new under the usual New rules. Other messages still swipe to fold
   individually.
   In a topic, an archived dossier with any starred message stays listed
-  in the Dock. Removing the last star moves it to Archived if it
+  in Dossiers. Removing the last star moves it to Archived if it
   was kept there by the star alone.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the

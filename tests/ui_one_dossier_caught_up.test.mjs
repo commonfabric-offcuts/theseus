@@ -49,6 +49,6 @@ test('without arrivals Caught up still offers passed questions or the Dock', () 
     lines: ['Nothing else is new', 'One question still waits for you.', 'Ridge'], opened: ['Ridge'], arrivals: [],
   });
   assert.deepEqual(caughtUp({}), {
-    lines: ['You’re all caught up', 'Nothing new in Trail.', 'Open the Dock'], opened: ['Dock'], arrivals: [],
+    lines: ['You’re all caught up', 'Nothing new in Trail.', 'Open Dossiers'], opened: ['Dock'], arrivals: [],
   });
 });

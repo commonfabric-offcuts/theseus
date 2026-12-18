@@ -8,7 +8,7 @@ export function dossierSwipeChoice(band, doc, { trash, modifiers = true, dock = 
   let action = 'Dock', tracking = false;
   function words() {
     const icon = action === 'Trash' ? 'trash' : action === 'Archive' ? 'archive' : 'dossier';
-    const label = action === 'Dock' && !dock ? "Can't dock this one" : action;
+    const label = action === 'Dock' ? (dock ? 'Close' : "Can't close this one") : action;
     band.replaceChildren(glyph(icon, doc, 16), label);
   }
   function modifier(meta, shifted) {
