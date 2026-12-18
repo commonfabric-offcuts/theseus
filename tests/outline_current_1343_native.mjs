@@ -58,10 +58,9 @@ async function colors(locator, role) {
       } else if (wait) {
         check(wait, 'color', ink);
         check(wait, 'backgroundColor', 'rgba(0, 0, 0, 0)');
-        const circle = role === 'folder' ? wait.querySelector('span') : wait;
-        const pseudo = role === 'folder' ? null : '::before';
-        check(circle, 'backgroundColor', ink, pseudo);
-        check(circle, 'color', fill, pseudo);
+        check(wait, 'content', '"?"', '::before');
+        check(wait, 'backgroundColor', ink, '::before');
+        check(wait, 'color', fill, '::before');
       }
     }
     root.dataset.highlight = saved;
@@ -136,6 +135,28 @@ try {
         record.folder = await colors(name(parent), 'folder');
         assert.ok(record.folder.wait && record.folder.unread);
         await shot('closed');
+        if (!phone) {
+          const rowName = name(parent);
+          const fill = () => rowName.evaluate(node => {
+            const buttons = node.nextElementSibling.querySelector('.ol-folder-create-buttons');
+            return { row: getComputedStyle(node).backgroundColor, controls: getComputedStyle(buttons).backgroundColor };
+          });
+          const current = (await fill()).row;
+          const primary = await page.evaluate(() => /Mac/.test(navigator.platform) ? 'Meta' : 'Control');
+          await page.keyboard.press('Tab');
+          await rowName.focus();
+          assert.equal(await rowName.evaluate(node => node.matches(':focus-visible')), true);
+          assert.deepEqual(await fill(), { row: current, controls: current });
+          await shot('closed-focus');
+          await rowName.evaluate(node => node.blur());
+          await rowName.hover();
+          assert.deepEqual(await fill(), { row: current, controls: current });
+          await shot('closed-hover');
+          await rowName.click({ modifiers: [primary] });
+          assert.equal(await rowName.getAttribute('aria-selected'), 'true');
+          assert.deepEqual(await fill(), { row: 'rgb(22, 75, 72)', controls: 'rgb(22, 75, 72)' });
+          await rowName.click({ modifiers: [primary] });
+        }
         await act(name(parent).locator('.ol-folder-title'));
         await name(child).waitFor();
         await marked(child);

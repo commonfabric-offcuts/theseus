@@ -169,16 +169,15 @@ export class OutlineFolders {
       if (row.button.firstElementChild?.matches('.glyph')) row.button.firstElementChild.remove();
       row.button.prepend(glyph(open ? 'dossier-open' : 'dossier-closed', this.host.ownerDocument, 15));
       row.marks.replaceChildren();
+      if (facts) paintUnread(row.marks, facts);
       if (waiting) {
         const badge = this.host.ownerDocument.createElement('span');
-        const question = this.host.ownerDocument.createElement('span');
-        question.textContent = '?';
-        badge.className = 'topic-state mine'; badge.append(question, String(waiting));
+        badge.className = 'topic-state mine';
+        badge.textContent = String(waiting);
+        badge.setAttribute('role', 'img');
         badge.setAttribute('aria-label', waitWords(facts.wait_counts));
         row.marks.append(badge);
       }
-      if (facts) paintUnread(row.marks, facts);
-      row.actionMarks?.replaceChildren(...Array.from(row.marks.children, mark => mark.cloneNode(true)));
     }
     this.paintCurrent();
     return needsRead;
