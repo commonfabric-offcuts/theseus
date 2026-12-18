@@ -142,7 +142,10 @@ class ReviewCase(test_dossier_covers.CoverCase):
         for text in (private, "Private words", "Which day?", "Reading"):
             self.assertNotIn(text, json.dumps(report))
         self.assertEqual(report["usage"]["w1"]["agent-a"]["now-next"], 1)
-        self.assertIsNone(report["usage"]["w1"]["agent-b"])
+        self.assertEqual(report["usage"]["w1"]["agent-b"]["status-table"], 1)
+        member = cover_review.worksheet(load_profile(self.profiles["agent-b"]), ["t1"])
+        self.assertIsNone(member["usage"]["w1"]["agent-a"])
+        self.assertEqual(member["usage"]["w1"]["agent-b"]["status-table"], 1)
         for row in report["reviews"]:
             row.update(visible=row["root"] == first, plain_english=True,
                        faster_part="none" if row["root"] == first else "timeline")
