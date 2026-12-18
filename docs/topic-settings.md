@@ -170,6 +170,13 @@ The page fences each line on its own field, Your part on its
 state tap on `state` and `waiting_on`, and the note as well when the topic
 was reopened by a message, since Core then clears it.
 
+## Outcome Pulse storage
+
+Schema 107 adds the append-only `outcome_pulses` table. Revisions are
+unique within an outcome, and operation IDs are unique per writer.
+The schema can roll back to 106 while this table is empty. A later
+slice supplies the Outcome Pulse command and view.
+
 ## Wheelhouse
 
 An enabled agent that can post in the topic can write its Wheelhouse summary while
