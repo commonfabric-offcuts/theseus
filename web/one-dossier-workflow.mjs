@@ -445,13 +445,13 @@ export function caughtUpDossierPage(doc, { title, count, choices, open, openDock
   heading.tabIndex = -1;
   const description = doc.createElement('p');
   const { passed, next } = choices;
-  const waits = passed.reduce((total, row) => total + row.wait_counts.questions, 0);
+  // A new reply can bring a passed question back as the arrival.
+  const remaining = next ? passed.filter(row => row !== next) : passed;
+  const waits = remaining.reduce((total, row) => total + row.wait_counts.questions, 0);
   heading.textContent = next ? 'Something new' : waits ? 'Nothing else is new' : 'You’re all caught up';
   description.textContent = waits === 1 ? 'One question still waits for you.' : waits
     ? `${waits} questions still wait for you.`
     : `Nothing new in ${title}.${count ? ` Its ${count} ${count === 1 ? 'dossier is' : 'dossiers are'} in the Dock.` : ''}`;
-  section.append(heading);
-  if (!next || waits) section.append(description);
 
   function appendButton(label, act, arrival = false) {
     const button = doc.createElement('button');
@@ -462,9 +462,10 @@ export function caughtUpDossierPage(doc, { title, count, choices, open, openDock
     section.append(button);
   }
 
+  section.append(heading);
   if (next) appendButton(next.title, () => open(next.root_id), true);
-  for (const row of passed.slice(0, 3)) {
-    if (row === next) continue;
+  if (!next || waits) section.append(description);
+  for (const row of remaining.slice(0, 3)) {
     appendButton(row.title, () => open(row.root_id));
   }
   if (openDock && !waits && !next) appendButton('Open the Dock', openDock);
