@@ -848,7 +848,11 @@ export class StackFeed {
   // settled, or refused, says it again (failed).
   askAgain(requested = null) {
     for (const [op, doubt] of this.doubts) {
-      if (doubt.out || (requested ? requested !== op : !(contact.answered > doubt.after))) continue;
+      if (requested) {
+        if (requested !== op || doubt.out) continue;
+      } else {
+        if (doubt.out || !(contact.answered > doubt.after)) continue;
+      }
       doubt.out = true;
       const sent = this.chain.then(() => this.send(doubt.kind, doubt.item, doubt.args, doubt.envelope, doubt.recorded, doubt.projected));
       this.chain = sent.catch(() => {});
