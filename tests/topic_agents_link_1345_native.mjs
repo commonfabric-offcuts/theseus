@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
-import { observeTopicAgentErrors } from './topic_agents_page_errors.mjs';
+import { watchAgentsReport } from './topic_agents_timing.mjs';
 
 const [output, engine] = process.argv.slice(2);
 const tool = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
@@ -31,7 +31,7 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone,
       colorScheme: phone ? 'dark' : 'light', reducedMotion: 'reduce' });
     context.setDefaultTimeout(12000);
-    await observeTopicAgentErrors(context, origin, report);
+    context.on('page', p => p.on('pageerror', error => report.errors.push({ url: p.url(), message: error.message, stack: error.stack })));
     const page = await context.newPage();
     const link = tab(page), feedTab = page.getByRole('tab', { name: 'Feed', exact: true });
     const wiki = page.getByRole('tab', { name: /^Knowledge/ });
@@ -125,18 +125,20 @@ try {
           await probe.close();
         }
       }
-      await page.waitForLoadState('networkidle');
-      await page.goto(agents);
-      await loaded(page);
-      await page.waitForLoadState('networkidle');
-      await page.reload();
-      await loaded(page);
-      await press(feedTab);
-      await page.waitForURL(feed);
-      await page.goBack();
-      await loaded(page);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      await page.waitForLoadState('networkidle');
+      const direct = await context.newPage();
+      const finishReport = watchAgentsReport(direct);
+      await direct.goto(agents);
+      await loaded(direct);
+      await finishReport();
+      await direct.waitForLoadState('networkidle');
+      await direct.reload();
+      await loaded(direct);
+      await press(direct.getByRole('tab', { name: 'Feed', exact: true }));
+      await direct.waitForURL(feed);
+      await direct.goBack();
+      await loaded(direct);
+      assert.equal(await direct.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await direct.waitForLoadState('networkidle');
       report.runs.push({ width, ok: true });
     } catch (error) {
       report.failure = { width, url: page.url(), error: error.stack };

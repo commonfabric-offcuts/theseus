@@ -47,6 +47,13 @@ async function check(engine, width, theme, action, failure) {
     const all = page.getByRole('radio', { name: /^All agents · / });
     await page.goto(start);
     await ready();
+    const markEntry = () => page.evaluate(() => {
+      history.replaceState({ ...history.state, testEntry: 'kept' }, '');
+      return { length: history.length, state: history.state };
+    });
+    // Team must preserve its original entry through both All agents and New
+    // agent. Only the topic tab opens a new history entry of its own.
+    const teamEntry = directTeam ? await markEntry() : null;
     const initialLength = await page.evaluate(() => history.length);
     if (action !== 'Agents' && !directTeam) { await press(agents); await card.waitFor(); }
     if (directTeam) await press(all);
@@ -97,10 +104,8 @@ async function check(engine, width, theme, action, failure) {
         assert.equal(result.requests.filter(r => r.path === '/api/build').length, 1);
       }
       assert.equal(page.url(), url);
-      const historyBefore = await page.evaluate(() => {
-        history.replaceState({ ...history.state, testEntry: 'kept' }, '');
-        return { length: history.length, state: history.state };
-      });
+      const historyBefore = teamEntry ?? await markEntry();
+      if (directTeam) assert.deepEqual(await page.evaluate(() => ({ length: history.length, state: history.state })), teamEntry);
       assert.equal(historyBefore.length, initialLength + (directTeam ? 0 : 1));
       const reload = notice.getByRole('button', { name: 'Reload', exact: true });
       const confirmReload = async accepted => {
