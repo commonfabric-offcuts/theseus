@@ -259,7 +259,7 @@ export function saveRailNameOnExit(root, leave, pencil = null, listen = (node, .
 }
 
 // The pencil opens its title line. Pressing it again settles the title in place.
-export function lineFromButton({ button, after, line }) {
+export function lineFromButton({ button, after, before, line }) {
   let stop;
   const close = (restoreFocus = true) => {
     stop?.(); stop = null;
@@ -277,7 +277,10 @@ export function lineFromButton({ button, after, line }) {
   button.setAttribute('aria-expanded', 'false');
   button.onclick = () => {
     if (line.root.isConnected) { settle(true); return; }
-    after.after(line.root); button.setAttribute('aria-expanded', 'true');
+    const list = before?.();
+    if (list) list.before(line.root);
+    else after.after(line.root);
+    button.setAttribute('aria-expanded', 'true');
     stop = saveRailNameOnExit(line.root, settle, button, line.listen);
     line.focus();
   };

@@ -70,9 +70,14 @@ test('1165 navigation during placement closes the submitted title without reopen
   const order = deferred();
   const f = fixture(t, { placeBeside: () => order.promise });
   f.press('Enter'); await settle();
+  const created = { kind: 'topic', id: 'made', act: 'topic-write' };
+  assert.deepEqual(f.opened, [created], '1336 confirmed navigation starts before placement finishes');
+  assert.equal(f.doc.activeElement, f.field);
   await f.choose({ kind: 'topic', id: 'later' });
+  const later = f.doc.createElement('button'); f.doc.body.append(later); later.focus();
   order.resolve(); await settle();
-  assert.deepEqual(f.opened, [{ kind: 'topic', id: 'later' }]);
+  assert.deepEqual(f.opened, [created, { kind: 'topic', id: 'later' }]);
+  assert.equal(f.doc.activeElement, later);
   assert.equal(f.input(), null);
 });
 
@@ -181,4 +186,34 @@ test('1165 actual readiness never focuses the earlier editor when the queued dep
   assert.equal(focused, 0); assert.equal(f.doc.activeElement, later);
   assert.equal(await pending, false); assert.deepEqual(opened, [{ kind: 'topic', id: 'later' }]);
   assert.equal(writeTopicOnArrival(args), false); assert.equal(focused, 0); assert.equal(f.doc.activeElement, later); assert.equal(f.sheet.open, false);
+});
+
+test('1336 a different editor owns focus through publish or refusal, even without another navigation', async t => {
+  for (const success of [true, false]) {
+    const gate = deferred();
+    const f = fixture(t, { answer: request => request.kind === 'opening.save' ? receipt(request, { opening_revision: 1 }) : gate.promise });
+    f.press('Enter'); await settle();
+    const other = f.doc.createElement('input');
+    f.doc.body.append(other); other.focus(); other.value = 'Next name';
+    const publish = f.commands.at(-1);
+    gate.resolve(success ? receipt(publish, { topic: { id: 'made' } }) : refused(publish));
+    await settle();
+    assert.deepEqual(f.opened, []);
+    assert.equal(f.doc.activeElement, other);
+    assert.equal(other.value, 'Next name');
+    assert.equal(f.input()?.value, success ? undefined : 'A new topic');
+    assert.equal(f.outcome.rail.creating.size, 0);
+  }
+});
+
+test('1336 an opening identity collision releases the original slot and retries with a new id', async t => {
+  const f = fixture(t, { answer: (request, n) => n === 1 ? refused(request, 'REVISION_CONFLICT') :
+    receipt(request, request.kind === 'opening.save' ? { opening_revision: 1 } : { topic: { id: 'made' } }) });
+  f.press('Enter'); await settle();
+  assert.equal(f.outcome.rail.creating.size, 0);
+  assert.equal(f.input().value, 'A new topic');
+  f.press('Enter'); await settle();
+  assert.notEqual(f.commands[0].args.topic_id, f.commands[1].args.topic_id);
+  assert.equal(f.outcome.rail.creating.size, 0);
+  assert.equal(f.doc.activeElement, f.field);
 });
