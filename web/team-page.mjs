@@ -809,6 +809,8 @@ export class TeamPage {
     button.dataset.teamMember = row.actor_id;
     button.dataset.teamAction = action;
     button.addEventListener('click', onClick);
+    // A direct Agent link can open Outputs for a member with no card in this roster.
+    if (!this.buttons.has(row.actor_id)) this.buttons.set(row.actor_id, new Map());
     this.buttons.get(row.actor_id).set(action, button);
     return button;
   }

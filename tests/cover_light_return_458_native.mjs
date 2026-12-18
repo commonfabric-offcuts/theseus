@@ -54,7 +54,7 @@ try {
     });
     const act = (operation, args) => committed({ method: 'stack_act', kind: 'stack.' + operation,
       operation_id: topic + '-' + operation, sender: agent, message_id: root, args });
-    await act('birth', { reply_id: reply, nature: 'Feature', done_when: 'The review is finished.', stands: prose });
+    await act('birth', { reply_id: reply, nature: 'Build', done_when: 'The review is finished.', stands: prose });
     const { cover_revision: revision } = await act('cover', { stands: prose, sections: {
       why: item,
       what: '| Station | Condition |\n| --- | --- |\n' + table,
@@ -158,13 +158,10 @@ try {
         { heading: disclosureOf(feed, 'What') });
       await verifyQuote('strip', sectionOf(feed, 'how').locator('.cover-slot-detail').first(), strip, 'How',
         { heading: disclosureOf(feed, 'How'), shape: 'strip' });
-      await openField(feed, 'Log');
-      const barButton = sectionOf(feed, 'log').locator('.cover-bar-button').first();
+      const log = disclosureOf(feed, 'Log');
       const bars = sectionOf(feed, 'log').locator('.cover-bar-readout').first();
-      await barButton.hover();
-      assert.equal(await bars.isVisible(), false, 'hover keeps the bar readout closed');
-      await barButton.click();
-      await verifyQuote('bar', bars.getByText('Morning', { exact: true }), bar, 'Log', { shape: 'bars', heading: sectionOf(feed, 'log').locator('.cover-bar-button').first() });
+      assert.ok(await bars.isVisible(), 'bar labels and values are readable immediately');
+      await verifyQuote('bar', bars.getByText('Morning', { exact: true }), bar, 'Log', { shape: 'bars', heading: log });
       await openField(feed, 'Settled');
       await verifyQuote('settled', sectionOf(feed, 'settled').getByText('The station agreed.', { exact: true }), settled, 'Settled');
       await verifyQuote('wait', feed.locator('[data-cover-quote-part="wait.0"]'), wait, 'Waiting');
@@ -186,7 +183,9 @@ try {
           return { cover: light(cover), pane: light(pane) };
         });
         assert.ok(palette.pane);
-        assert.equal(palette.cover, palette.pane);
+        // Vivid + Darker uses a dedicated shade on both cover surfaces.
+        assert.equal(palette.cover, '#1a1d1e');
+        assert.equal(await feed.evaluate(node => getComputedStyle(node).getPropertyValue('--pointer-lit-field').trim()), palette.cover);
       }
       await verifyQuote('Reader', reader.locator('[data-cover-quote-part=stands] .md-p'), prose, 'Where it stands', { shown: reader, draftBefore });
       if (!baseline) {
