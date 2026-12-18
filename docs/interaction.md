@@ -329,6 +329,7 @@ the usual marks and waits. Follow restores the global counts immediately.
 
 ## Writing
 
+- ⇧⌘-click a topic to write to it in the pencil sheet.
 - **Composer width.** Drag the left or right outer edge of the Reader or New
   message sheet: both sides grow or shrink equally, staying centred, with no
   vertical resize or movement. Returning to the starting position in the same
