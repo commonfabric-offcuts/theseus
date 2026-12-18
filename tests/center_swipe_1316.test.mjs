@@ -29,7 +29,7 @@ function center() {
       return clears.length === 1 ? first.promise : Promise.resolve(2);
     },
     sameInteraction: sameSelection, sameSelection, cancelLanding: () => { serial++; },
-    undo() {}, leaving() {}, failed: assert.fail,
+    undo() {}, leaving() {}, onChange() {}, failed: assert.fail,
   });
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     doc, singleDossierWorkflow: flow, departSingleDossier: () => null,
@@ -222,4 +222,60 @@ test('Undo during a pending Close keeps the dossier and leaves older actions alo
   assert.equal(feed.undos.length, 1);
   older.discard();
   assert.equal(feed.undos.length, 0);
+});
+
+for (const undoSwipe of [false, true]) test(
+  'Close during a cold swipe destination read has one Undo' + (undoSwipe ? ' after undoing the swipe' : ''), async () => {
+  const { feed, view, flow, first, clears, open } = center();
+  feed.undos = [];
+  feed.say = () => {};
+  flow.undo = (restore, ready) => feed.remember(restore, { ready });
+  view.rows = () => [{ root_id: 'next', unread: 1 }];
+  const read = Promise.withResolvers();
+  view.open = async root => {
+    const current = flow.sameSelection();
+    if (root === 'next') await read.promise;
+    if (!current()) return false;
+    open(root);
+  };
+  const saving = flow.putAway();
+  first.resolve(1);
+  await first.promise;
+  assert.equal(feed.undos.length, 1);
+  if (undoSwipe) {
+    feed.undo();
+    assert.equal(flow.queue.putAwayByTopic.size, 0);
+    assert.equal(feed.undos.length, 0);
+  }
+  await feed.putDossierAway('posted');
+  read.resolve();
+  await saving;
+  assert.equal(view.root, null);
+  assert.deepEqual(clears, [['posted', 'posted']]);
+  assert.equal(feed.undos.length, 1);
+  assert.equal(flow.queue.putAwayByTopic.get('topic').get('posted'), 1);
+  feed.undo();
+  assert.equal(view.root, 'posted');
+  assert.equal(flow.queue.putAwayByTopic.size, 0);
+});
+
+test('Undo cancels a queued Close before it can undo the preceding swipe', async () => {
+  const { feed, view, flow, first, open, clears } = center();
+  feed.undos = [];
+  feed.say = () => {};
+  flow.undo = (restore, ready) => feed.remember(restore, { ready });
+  view.rows = () => [{ root_id: 'next', unread: 1 }];
+  view.open = open;
+  flow.preloaded = () => true;
+  const saving = flow.putAway();
+  assert.equal(view.root, 'next');
+  await feed.putDossierAway('next');
+  feed.undo();
+  first.resolve(1);
+  await saving;
+  assert.equal(view.root, 'next');
+  assert.deepEqual(clears, [['posted', 'posted']]);
+  assert.equal(feed.undos.length, 1);
+  feed.undo();
+  assert.equal(view.root, 'posted');
 });

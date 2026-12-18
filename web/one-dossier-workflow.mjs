@@ -215,6 +215,11 @@ export class OneDossierWorkflow {
     return true;
   }
 
+  discardFollowUp() {
+    this.followUp?.undo?.discard?.();
+    this.followUp = null;
+  }
+
   async putAway({ archived = false, trash = null, advance = true, departure = null, observedMessage } = {}) {
     const { view } = this;
     const root = view.root, through = observedMessage ?? view.lastMessage();
@@ -225,7 +230,7 @@ export class OneDossierWorkflow {
       if (root === this.pendingRoot && !this.pendingClear) return false;
       this.cancelLanding();
       if (root === this.pendingRoot && this.pendingClear(through, departure)) {
-        this.followUp = null;
+        this.discardFollowUp();
         return false;
       }
     }
@@ -233,8 +238,16 @@ export class OneDossierWorkflow {
       // A post or Dock selection can replace the center during a save.
       // Queue only a Dock at its captured read boundary for such a selection.
       // Keep the existing modifier actions limited to the automatic preview.
-      if (!advance || root === this.pendingPreview || (root !== this.pendingRoot && !archived && !trash))
-        this.followUp = { root, archived, trash, advance, departure, observedMessage: through, still: this.sameInteraction() };
+      if (!advance || root === this.pendingPreview || (root !== this.pendingRoot && !archived && !trash)) {
+        this.discardFollowUp();
+        const queued = this.followUp = {
+          root, archived, trash, advance, departure, observedMessage: through, still: this.sameInteraction(),
+        };
+        // Until this Close starts saving, Undo cancels just the queued act.
+        if (!advance) queued.undo = this.undo(() => {
+          if (this.followUp === queued) this.followUp = null;
+        });
+      }
       return false;
     }
     const removed = archived || Boolean(trash);
@@ -243,6 +256,7 @@ export class OneDossierWorkflow {
     let confirmed = false, undoRequested = false;
     const restoreDossier = () => {
       restoreQueue();
+      restoreQueue = null;
       return view.open(root);
     };
     try {
@@ -264,7 +278,7 @@ export class OneDossierWorkflow {
         // the current dossier in place until the clear is confirmed.
         const reserveUndo = () => this.undo(restoreDossier, () => {
           if (restoreQueue) return true;
-          this.followUp = null;
+          this.discardFollowUp();
           undoRequested = true;
           stillPreviewing = this.sameInteraction();
           return false;
@@ -273,6 +287,18 @@ export class OneDossierWorkflow {
         this.pendingClear = (boundary, flight) => {
           advance = false;
           departure = flight;
+          // Close can interrupt a cold destination read after the receipt.
+          // Reuse the swipe's Undo unless the reader already consumed it.
+          if (confirmed) {
+            if (boundary !== through) return false;
+            if (!restoreQueue) {
+              restoreQueue = this.queue.putAway(this.topic, root, observed);
+              this.undo(restoreDossier);
+            }
+            view.clear();
+            this.leaving(root, flight);
+            return true;
+          }
           undoRequested = false;
           closeCurrent = boundary === through ? this.sameSelection() : () => false;
           pendingUndo ??= reserveUndo();
@@ -301,8 +327,9 @@ export class OneDossierWorkflow {
           return true;
         }
         if (advance && !pendingUndo && this.centered(root)) this.undo(restoreDossier);
-        if (previewing) {
+        if (advance && previewing) {
           await previewing;
+          if (!advance) return true;
           if (this.centered(preview)) {
             if (undoRequested && stillPreviewing() && !this.followUp?.still()) pendingUndo?.();
             return true;
@@ -331,7 +358,8 @@ export class OneDossierWorkflow {
       this.postDuringDeparture = null;
       const followUp = this.followUp;
       this.pendingRoot = this.pendingClear = null;
-      this.followUp = this.pendingPreview = null;
+      this.discardFollowUp();
+      this.pendingPreview = null;
       if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {
         void this.putAway(followUp);
       } else if (preview && this.centered(preview)) {
