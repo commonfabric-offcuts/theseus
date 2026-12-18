@@ -5036,7 +5036,8 @@ function registerOneDossierWorkflow(view) {
     }
     composer.setDossierReply(root && {
       root, show,
-      fit() { replies.surface(owner.cards.get(root))?.bar.fit(); },
+      get composer() { return replies.surface(owner.cards.get(root)); },
+      fit() { this.composer?.bar.fit(); },
       focusWhenReady() { opening.focus = document.activeElement; },
     }, { afterFirstPaint });
   }
