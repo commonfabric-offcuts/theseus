@@ -1402,7 +1402,8 @@ export class InlineComposer {
     const everyone = this.$('recipient-everyone');
     if (everyone) {
       everyone.hidden = Boolean(day) || privateMessage || (wake ? Boolean(wake.broadcast) && !names.length : !names.length);
-      everyone.textContent = wake ? '@everyone' : 'Everyone here';
+      const label = wake ? '@everyone' : 'Everyone here';
+      if (everyone.textContent !== label) everyone.textContent = label;
       everyone.disabled = readOnly;
     }
     const choice = paintChoice(this.$('intent-row'), { draft,

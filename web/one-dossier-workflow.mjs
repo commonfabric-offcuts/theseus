@@ -316,20 +316,20 @@ export class OneDossierWorkflow {
           // An outgoing swipe has already launched its one copy at lift.
           if (!departure?.swipe) departure = flight;
           // Close can interrupt a cold destination read after the receipt.
-          // Reuse the swipe's Undo unless the reader already consumed it.
+          // The latest Close owns Undo ahead of intervening acts, even when
+          // sharing a receipt. Replace the old entry without undoing it.
+          if (boundary === through) pendingUndo?.discard?.();
           if (confirmed) {
             if (boundary !== through) return false;
-            if (!restoreQueue) {
-              restoreQueue = this.queue.putAway(this.topic, root, observed);
-              this.undo(restoreDossier);
-            }
+            restoreQueue ??= this.queue.putAway(this.topic, root, observed);
+            pendingUndo = this.undo(restoreDossier);
             view.clear();
             if (!departure?.swipe) this.leaving(root, flight);
             return true;
           }
           undoRequested = false;
           closeCurrent = boundary === through ? this.sameSelection() : () => false;
-          pendingUndo ??= reserveUndo();
+          if (boundary === through) pendingUndo = reserveUndo();
           return boundary === through;
         };
         if (!advance) this.pendingClear(through, departure);
@@ -374,7 +374,7 @@ export class OneDossierWorkflow {
           if (undoRequested) restoreQueue();
           return true;
         }
-        if (advance && !pendingUndo && this.centered(root)) this.undo(restoreDossier);
+        if (advance && !pendingUndo && this.centered(root)) pendingUndo = this.undo(restoreDossier);
         // A newer Dock selection can be the same root we just swiped.
         // Record the clear without displacing that explicit choice.
         if (advance && selected && !selected()) return true;

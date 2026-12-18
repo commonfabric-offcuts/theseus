@@ -311,3 +311,25 @@ for (const undoClose of [false, true]) test(
   assert.equal(flow.queue.putAwayByTopic.size, 0);
   assert.equal(feed.undos.length, 0);
 });
+
+test('a repeated Close shares the clear but puts Undo ahead of an intervening fold', async () => {
+  const { feed, view, flow, first, clears, open } = center();
+  feed.undos = [];
+  feed.say = () => {};
+  flow.undo = (restore, ready) => feed.remember(restore, { ready });
+  view.open = open;
+  const closing = feed.putDossierAway('posted');
+  let folded = true;
+  feed.remember(() => { folded = false; });
+  await feed.putDossierAway('posted');
+  first.resolve(1);
+  await closing;
+  assert.equal(view.root, null);
+  assert.deepEqual(clears, [['posted', 'posted']]);
+  feed.undo();
+  assert.equal(view.root, 'posted');
+  assert.equal(folded, true);
+  feed.undo();
+  assert.equal(folded, false);
+  assert.equal(feed.undos.length, 0);
+});

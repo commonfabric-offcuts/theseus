@@ -952,12 +952,13 @@ export class TopicRail {
       const count = Math.max(groups ? groups[list.name] : 0, held);
       list.details.hidden = this.denied || count === 0;
       const title = list.name === 'done' ? 'Done' : 'Archived';
-      list.label.textContent = `${title} (${count})`;
+      const label = `${title} (${count})`;
+      if (list.label.textContent !== label) list.label.textContent = label;
       if (list.control) {
         list.control.hidden = list.details.hidden;
         list.control.setAttribute('aria-label', `${title}, ${count} ${count === 1 ? 'topic' : 'topics'}`);
         list.control.setAttribute('aria-expanded', String(list.details.open));
-        list.badge.textContent = count;
+        if (list.badge.textContent !== String(count)) list.badge.textContent = count;
         list.badge.hidden = false;
       }
       // A local reveal can show the current topic before the first read.

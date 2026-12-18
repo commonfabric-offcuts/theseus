@@ -3,6 +3,7 @@ import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
+import { displayRead } from './read-notices.mjs';
 // The outline on the left of a topic (pipeline
 // items 272 and 902; docs/rails.md): every outcome, with its own remembered
 // disclosure. The chevron always toggles topics. The name opens the page
@@ -675,7 +676,10 @@ export class OutlineRail {
   // The outline is how a person moves, so it reads in the foreground lane, as
   // the side rail did. A run's own reads go through that run (handles.view):
   // one still waiting for its turn when the run goes is never sent.
-  own(handles) { return (name, args) => handles.view(name, args, 'foreground'); }
+  own(handles) {
+    return (name, args) => displayRead(handles.api, name, args,
+      () => handles.view(name, args, 'foreground'), { whileBusy: () => handles === this.handles });
+  }
   followedItems() {
     const items = this.pages?.items ?? [];
     return this.following?.included(items) ?? items;
@@ -1712,11 +1716,12 @@ export class OutlineRail {
         let conversation;
         const view = async (name, query) => {
           if (!current()) throw new Superseded();
-          const handles = this.handles;
+          let handles = this.handles;
           if (handles?.topicRail === outcome.rail && handles?.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
           const background = openingTrigger === 'folder-sync';
-          const answer = await this.read(name, query, background ? 'background' : 'foreground',
-            current, background ? undefined : openingTrigger);
+          const answer = await displayRead(() => (handles ??= this.handles)?.api, name, query,
+            () => this.read(name, query, background ? 'background' : 'foreground', current, background ? undefined : openingTrigger),
+            { whileBusy: () => handles === this.handles && current() });
           if (!current()) throw new Superseded();
           return answer;
         };
@@ -1800,7 +1805,11 @@ export class OutlineRail {
       const owns = each => current() && each.folderRefreshToken === pending;
       const counted = new Set();
       const max = handles.bootstrap.limits?.page_max ?? PAGE;
-      const read = workspace_ids => handles.view('workspace_counts', { workspace_ids, folder_counts: true }, 'background');
+      const read = workspace_ids => {
+        const args = { workspace_ids, folder_counts: true };
+        return displayRead(handles.api, 'workspace_counts', args,
+          () => handles.view('workspace_counts', args, 'background'), { whileBusy: current });
+      };
       try {
         for (let start = 0; start < countable.length && current(); start += max) {
           const outcomes = countable.slice(start, start + max);
@@ -2146,7 +2155,7 @@ export class OutlineRail {
       const choice = outcomeColors.forDisplay(item);
       if (choice?.color) outcome.li.dataset.color = choice.color; else delete outcome.li.dataset.color;
       shown.add(item.id);
-      outcome.li.hidden = !visible;
+      if (outcome.li.hidden !== !visible) outcome.li.hidden = !visible;
       outcome.li.toggleAttribute('data-open', open);
       outcome.li.toggleAttribute('data-fresh', showActivity && count(item.unread) > 0);
       outcome.li.toggleAttribute('data-waiting', showActivity ? waitingIn(item) > 0 : unfollowed && count(item.uncovered_waiting) > 0);
@@ -2154,7 +2163,7 @@ export class OutlineRail {
       outcome.disclosure.setAttribute('aria-expanded', String(open));
       outcome.disclosure.setAttribute('aria-label', `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
       // The same outline owner keeps these rows between topic and outcome pages.
-      outcome.own.hidden = false;
+      if (outcome.own.hidden) outcome.own.hidden = false;
       const topicLabel = `Topics in ${item.title}`;
       if (outcome.topics.getAttribute('aria-label') !== topicLabel) outcome.topics.setAttribute('aria-label', topicLabel);
       if (open && this.savedTopicPages?.has(item.id)) this.ownRail(outcome);
@@ -2194,18 +2203,22 @@ export class OutlineRail {
     }
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
     const sum = totals(this.followedItems());
-    this.newCount.textContent = String(sum.fresh);
+    if (this.newCount.textContent !== String(sum.fresh)) this.newCount.textContent = String(sum.fresh);
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
     this.onlyWaiting.setAttribute('aria-pressed', String(this.filter === 'waiting'));
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';
     this.host.dataset.only = this.filter ?? '';
     const anyShown = items.some(item => shownUnder(this.filter, item, this.following));
-    this.empty.hidden = !this.pages?.started || anyShown && items.length > 0;
-    this.empty.textContent = this.filter === 'waiting' ? 'Nothing is waiting on you.' : this.filter === 'new' ? 'Nothing new anywhere.' : 'No outcomes are available yet.';
+    const hideEmpty = !this.pages?.started || anyShown && items.length > 0;
+    if (this.empty.hidden !== hideEmpty) this.empty.hidden = hideEmpty;
+    const empty = this.filter === 'waiting' ? 'Nothing is waiting on you.' : this.filter === 'new' ? 'Nothing new anywhere.' : 'No outcomes are available yet.';
+    if (this.empty.textContent !== empty) this.empty.textContent = empty;
     const failure = this.failed;
-    this.message.hidden = !failure; this.retry.hidden = !failure;
+    if (this.message.hidden !== !failure) this.message.hidden = !failure;
+    if (this.retry.hidden !== !failure) this.retry.hidden = !failure;
     if (failure) this.message.textContent = `${failure.message ?? 'The outcomes could not be read.'} Retry outcomes.`;
-    this.more.hidden = !this.pages || this.pages.next === null;
+    const hideMore = !this.pages || this.pages.next === null;
+    if (this.more.hidden !== hideMore) this.more.hidden = hideMore;
     this.paintHeader();
     // Restore rows before revealing the host. Cold workspace arrival still
     // gives the current topic list its foreground reads before any stars.
@@ -2290,7 +2303,8 @@ export class OutlineRail {
           element(doc, 'span', { className: 'rail-open-label', textContent: ' Outcomes' }), badge, lamp);
         control.firstChild.setAttribute('aria-hidden', 'true');
       }
-      badge.textContent = String(sum.fresh); badge.hidden = !sum.fresh;
+      if (badge.textContent !== String(sum.fresh)) badge.textContent = String(sum.fresh);
+      if (badge.hidden !== !sum.fresh) badge.hidden = !sum.fresh;
     }
     this.paintWaitingCount();
     // "Pipeline & pages" (the right rail's, things-rail.mjs) carries what is new in
@@ -2300,13 +2314,15 @@ export class OutlineRail {
       const fresh = count(this.pages?.items.find(item => item.id === this.here)?.build?.unread);
       let badge = things.querySelector('.unread-count');
       if (!badge) { badge = element(doc, 'span', { className: 'unread-count' }); badge.setAttribute('aria-hidden', 'true'); things.append(badge); }
-      badge.textContent = String(fresh); badge.hidden = !fresh;
+      if (badge.textContent !== String(fresh) || badge.hidden !== !fresh) {
+        badge.textContent = String(fresh); badge.hidden = !fresh;
+      }
       things.setAttribute('aria-label', fresh ? `Pipeline & pages, ${fresh} new in Build topics` : 'Pipeline & pages');
     }
     const line = doc.getElementById('outline-elsewhere');
     if (line) {
       const away = elsewhere(items, this.here), words = elsewhereWords(away);
-      line.hidden = !words;
+      if (line.hidden !== !words) line.hidden = !words;
       if (words) {
         const lamp = element(doc, 'span', { className: 'outcome-light' }); lamp.dataset.light = 'waiting'; lamp.setAttribute('aria-hidden', 'true'); lamp.hidden = !away.waiting;
         const arrow = element(doc, 'span', { className: 'ol-go', textContent: '›' }); arrow.setAttribute('aria-hidden', 'true');

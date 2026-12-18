@@ -1202,7 +1202,7 @@ test('a line a caller put into words goes once the page reaches Theseus, and a p
 // for one still out when the feed came back; for one begun after, at the next
 // answer of any kind, never only at a reconnection.
 test('a connection line shows only while the page is not connected and nothing has answered since; what it held up goes at the next answer', async () => {
-  const timedOut = 'Reader request timed out. Your writing is kept.', lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const timedOut = 'Reader request timed out. Your writing is kept.', lost = 'Couldn’t refresh this topic.';
   const renewals = [], { f, live } = restartable(renewals);
   await f.initialize(); await drain();
   const said = id => f.get(id).hidden ? '' : f.get(id).textContent;
@@ -1339,7 +1339,7 @@ test('a request that gets no answer while the feed still reads live says so, and
   const { f, sockets, pages, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const lost = 'Couldn’t refresh this item.';
   f.registry.open = () => new RealApi('fixture-session', async () => { throw new TypeError('Failed to fetch'); }).view('source', {});
   f.registry.current = null;
   await f.openSource({ kind: 'message', id: 'm1' }); await drain();
@@ -1357,7 +1357,7 @@ test('a connection line hidden while the feed was up shows again when it goes do
   const { f, sockets, held, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const lost = 'Couldn’t refresh this item.';
   // A request still out when the feed named a commit (and the reads the commit
   // asked for were answered), which then gets no answer.
   const gate = defer();
@@ -1484,8 +1484,8 @@ test('property: after every step of any interleaving of requests, the live feed 
     proxy: () => new Response('', { status: 502 }),
     session: () => new Response(JSON.stringify({ recorded: false, error: { code: 'SESSION_REQUIRED', message: 'Open this instance to establish a session.' } }), { status: 401 }),
   };
-  const words = { refusal: 'This topic is closed.', nothing: 'Connection interrupted. Confirmation is unknown; your writing is kept.',
-    proxy: 'Theseus returned an unreadable response. Confirmation is unknown.', session: 'Open this instance to establish a session.', ranOut: timedOut };
+  const words = { refusal: 'This topic is closed.', nothing: 'Couldn’t refresh this topic.',
+    proxy: 'Couldn’t refresh this topic.', session: 'Open this instance to establish a session.', ranOut: timedOut };
   // Leave one of the document's four foreground places for renewal/bootstrap.
   // Held reads still overlap; an arbitrary queued read cannot finish before
   // the earlier gates which this same sequential driver alone can release.
@@ -6139,7 +6139,7 @@ test('886 actual dossier adapter keeps batched reads background and checks the i
 test('886 Landing-shaped opening counts actual full-feed arrangements and identifies later repaint triggers', async t => {
   const roots = ['head-886-a', 'head-886-b', 'head-886-c', 'head-886-d'];
   const position = (id, revision = 0) => ({ root_id: id, at: { acts: revision, messages: 130 }, order_key: roots.indexOf(id), order_tie: 1,
-    cover_revision: revision, cover: revision ? { stands: `Cover revision ${revision}`, waiting: [], payload: null } : null });
+    cover_read_seq: [revision, 0, 0], cover_revision: revision, cover: revision ? { stands: `Cover revision ${revision}`, waiting: [], payload: null } : null });
   const messages = Array.from({ length: 30 }, (_, index) => ({ id: `reply-886-${index}`, seq: 101 + index, topic_id: 't1', author_id: 'fixture-writer', body: `Landing-shaped reply ${index}`, sent_ms: null,
     reply_to: roots[index % 4], stack_position: position(roots[index % 4]),
     attachments: index === 0 ? [{ id: 'image-886', inline: true, content_type: 'image/png', name: 'Fixture image' }] : [] }));
@@ -6149,7 +6149,10 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
   // not a DossierHeads.changed count: full arrangements render real stacks.
   const trace = s.f.runObservation(`(() => {
     const trace = { phase: 'opening', events: [] }, paint = paintViews, arrange = StackFeed.prototype.arrange;
-    paintViews = function(kind) { trace.events.push({ owner: 'paintViews', kind, phase: trace.phase, stack: new Error().stack }); return paint(kind); };
+    paintViews = function(kind, ...args) {
+      trace.events.push({ owner: 'paintViews', kind, phase: trace.phase, stack: new Error().stack });
+      return paint(kind, ...args);
+    };
     StackFeed.prototype.arrange = function(...args) {
       const stack = new Error().stack, result = arrange.apply(this, args);
       trace.events.push({ owner: 'StackFeed.arrange', phase: trace.phase, stacks: this.state.stacks.length, entries: entries(this.list).length, stack });
@@ -6200,8 +6203,22 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
     await s.f.fresh.options.refresh('acts', revision, read, () => true); await drain();
   };
   await refresh('freshness unchanged', 0); assert.equal(count('freshness unchanged'), 0);
-  await refresh('cover positions changed', 1); assert.equal(count('cover positions changed'), 1);
-  await refresh('acts and positions changed', 2, true); assert.equal(count('acts and positions changed'), 2, 'existing readPositions and readActs each paint the changed feed');
+  const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
+  const shownCover = () => text(entryIn(s.f, roots[0]).closest('.reply-stack')
+    .querySelector(':scope > .dossier-cover > .cover-heading > .cover-stands'));
+  const actsPaints = phase => trace.events.filter(event =>
+    event.owner === 'paintViews' && event.kind === 'acts' && event.phase === phase).length;
+  await refresh('cover positions changed', 1);
+  assert.equal(shownCover(), 'Cover revision 1');
+  assert.equal(actsPaints('cover positions changed'), 1);
+  assert.equal(count('cover positions changed'), 0, 'cover-only positions reuse the existing sections');
+  await refresh('acts and positions changed', 2, true);
+  assert.equal(shownCover(), 'Cover revision 2');
+  assert.equal(actsPaints('acts and positions changed'), 1);
+  assert.equal(count('acts and positions changed'), 1, 'a rename and cover positions share one full arrangement');
+  const changed = s.f.runObservation("feedMessages().get('head-886-a')");
+  assert.equal(changed.acts.name.text, 'Changed dossier name');
+  assert.equal(changed.stack_position.cover.stands, 'Cover revision 2');
   t.diagnostic('886 repaint trace ' + JSON.stringify({ openingAfterFirst, counts: Object.fromEntries(['opening', 'marks', 'image', 'heads', 'freshness unchanged', 'cover positions changed', 'acts and positions changed'].map(phase => [phase, count(phase)])), requests, events: trace.events }));
 });
 

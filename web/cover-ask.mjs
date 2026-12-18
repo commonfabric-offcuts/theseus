@@ -354,11 +354,11 @@ export class CoverAsks {
 
   paintRecipients(topicId) {
     for (const entry of this.drafts.values()) {
-      if (entry.topicId === topicId) this.paint(entry);
+      if (entry.topicId === topicId) this.paint(entry, true);
     }
   }
 
-  paint(entry) {
+  paint(entry, recipientsOnly = false) {
     const text = entry.writing?.body ?? '', typed = this.hasWriting(entry);
     const blocked = attachmentBlock(entry);
     const uploading = blocked && entry.uploads?.selectionWork();
@@ -367,10 +367,16 @@ export class CoverAsks {
       const keeper = this.target(entry, controls)?.keeper;
       const hasTarget = Boolean(keeper);
       const mayReply = this.available(entry.topicId);
+      const name = keeper ? this.nameOf(keeper) : '';
+      // Participant reads also arrive after unrelated acts. Avoid rewriting
+      // the field, its sizing mirror and attachments on every visible cover.
+      const previous = controls.recipient;
+      if (recipientsOnly && previous && previous.keeper === keeper &&
+          previous.name === name && previous.mayReply === mayReply) continue;
+      controls.recipient = { keeper, name, mayReply };
       const available = entry.ready && mayReply && hasTarget;
       fieldBox.hidden = ask.hidden = !hasTarget;
       reply.hidden = hasTarget || !mayReply;
-      const name = keeper ? this.nameOf(keeper) : '';
       const prompt = name ? `Ask ${name} about this…` : 'Ask about this…';
       if (field.placeholder !== prompt) {
         field.placeholder = prompt;
