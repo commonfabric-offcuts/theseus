@@ -16,8 +16,10 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
-    const key = `${width}-${look}`, phone = width === 390;
+  // Give the batch and Undo their own dossier so they cannot change the
+  // opening's saved fold or the Dock history of the original swipe cases.
+  for (const [width, through] of [[1440, true], [1440], [390]]) for (const look of ['black', 'paper']) {
+    const key = `${width}-${look}${through ? '-through' : ''}`, phone = width === 390;
     if (only && !key.startsWith(only)) continue;
     const context = await browser.newContext({ viewport: { width, height: 870 }, colorScheme: 'light',
       reducedMotion: look === 'black' ? 'reduce' : 'no-preference', hasTouch: phone, isMobile: phone });
@@ -191,6 +193,47 @@ try {
       };
       await mode(false);
       assert.equal(await page.locator('#messages .reply-stack:visible').count(), 1);
+      if (through) {
+        await prefer('On', 'Off');
+        await mode(true);
+        // The agent's first reply automatically folded the author's opening.
+        await act('message.fold', () => press(card(root).locator('.message-folded')));
+        const batch = [root, opening, feedCard];
+        const folds = () => Promise.all([...batch, first, last].map(async id =>
+          await card(id).getAttribute('data-folded') === 'true'));
+        const open = [false, false, false, false, false];
+        for (const round of [1, 2]) {
+          assert.deepEqual(await folds(), open);
+          await card(feedCard).focus();
+          const before = actions.length;
+          const result = await act('message.fold_through', () =>
+            swipe(card(feedCard).locator('.message-preview').first(), 'Fold through'));
+          assert.deepEqual(result.folds.map(fold => fold.message_id), batch);
+          assert.deepEqual(await folds(), [true, true, true, false, false]);
+          assert.equal(actions.length, before + 1);
+          await shot('single-through-' + round);
+
+          step = 'Undo Option-swipe';
+          const restored = batch.map(id => page.waitForResponse(response => {
+            const cmd = command(response);
+            return cmd?.kind === 'message.fold' && cmd.target.message_id === id && cmd.args.folded === false;
+          }));
+          await page.keyboard.press('Meta+z');
+          for (const response of await Promise.all(restored)) assert.equal((await response.json()).status, 'committed');
+          await frames();
+          assert.deepEqual(await folds(), open);
+          await shot('single-undo-' + round);
+        }
+        await fold(feedCard, 'single-plain');
+        assert.deepEqual(await folds(), [false, false, true, false, false]);
+        const moved = await act('stack.clear_new', () => swipe(bar, 'Dock'));
+        assert.equal(moved.message_id, root);
+        await page.locator('.one-dossier-caught-up:visible').waitFor();
+        assert.deepEqual(errors, []);
+        results.push({ key, actions, offsets, touch: 'wheel' });
+        console.log(key, 'passed', JSON.stringify(offsets));
+        continue;
+      }
       const undo = text => page.locator('.kept-dossier-toast').filter({ hasText: text }).getByRole('button', { name: 'Undo' });
       // Feed closes into the Dock via an explicit keep. Only Archive clears
       // New via stack.aside. Undo must restore the same dossier each time.
@@ -240,38 +283,6 @@ try {
         await frames();
       }
       await prefer('On', 'Off');
-      if (!phone) {
-        await mode(true);
-        // The agent's first reply automatically folded the author's opening.
-        await act('message.fold', () => press(card(root).locator('.message-folded')));
-        const batch = [root, opening, feedCard];
-        const folds = () => Promise.all([...batch, first, last].map(async id =>
-          await card(id).getAttribute('data-folded') === 'true'));
-        const open = [false, false, false, false, false];
-        for (const round of [1, 2]) {
-          assert.deepEqual(await folds(), open);
-          await card(feedCard).focus();
-          const before = actions.length;
-          const result = await act('message.fold_through', () =>
-            swipe(card(feedCard).locator('.message-preview').first(), 'Fold through'));
-          assert.deepEqual(result.folds.map(fold => fold.message_id), batch);
-          assert.deepEqual(await folds(), [true, true, true, false, false]);
-          assert.equal(actions.length, before + 1);
-          await shot('single-through-' + round);
-
-          step = 'Undo Option-swipe';
-          const restored = batch.map(id => page.waitForResponse(response => {
-            const cmd = command(response);
-            return cmd?.kind === 'message.fold' && cmd.target.message_id === id && cmd.args.folded === false;
-          }));
-          await page.keyboard.press('Meta+z');
-          for (const response of await Promise.all(restored)) assert.equal((await response.json()).status, 'committed');
-          await frames();
-          assert.deepEqual(await folds(), open);
-          await shot('single-undo-' + round);
-        }
-        await mode(false);
-      }
       const toggle = section.locator(':scope > .stack-toggle');
       if (await toggle.getAttribute('data-state') !== 'open') await press(toggle);
       if (await toggle.getAttribute('data-state') === 'folded') await press(toggle);
