@@ -127,8 +127,12 @@ vanishes under the hand.
   focus leaving the line, or another press on its pencil saves a typed name
   in place and closes the box. An empty line closes without creating anything.
   The active title field keeps focus when the Agents view finishes opening.
-  While a new topic saves in place, its title keeps the box's space until
-  the confirmed topic appears in the list.
+  The outcome pencil counts as a topic row while its title field is open.
+  In a full list it borrows the last quiet slot, leaving the current topic
+  and every topic needing the reader visible. Canceling returns the slot.
+  The busy label sits beside the title. On publication the confirmed link
+  takes that space and the topic opens while list and order reads finish.
+  An outside save keeps its title in place until the link can be shown.
   The outside control still does its usual job. Return and Escape with a title
   create and open the new topic or outcome. Empty Escape returns focus to its
   pencil. The folder name box also saves on outside press or focus change,
@@ -282,6 +286,21 @@ each other …", item 547). A reply whose send is not confirmed holds no move
 (`docs/replies-in-doubt.md`; "rail a reply whose send is not confirmed holds no
 move …").
 
+When a command loses its reply, the page names the action in its own notice
+and offers **Check again**. A notice belongs to the original operation, so
+checking or dismissing one leaves the others alone. A matching recorded
+success clears it. A rejection explains that the action could not be saved.
+The browser translates the server's internal explanation before any page or
+inline notice can display it.
+
+Feed actions and folder selections keep their own retry and Undo rules.
+Other actions first look up the receipt for the saved operation. A check
+never creates a fresh command. An explicit unknown result can retry a
+supported sidebar or card change with the same request and revision.
+Checking a send only reads its receipt. Unconfirmed writing stays with its
+existing editor and recovery controls (`web/command-checks.mjs`,
+`tests/command_checks_1338_native.mjs`).
+
 ### The rail's foot
 
 The side rail ends with its foot (item 628): who you are on which instance,
@@ -418,6 +437,13 @@ the same menu on each surface.
 - **Skills and tools** come from `topic_tools` (the tools linked to this
   topic), each opening its page; one linked to a topic whose record is gone
   is named, with no page ([skills-and-tools.md](skills-and-tools.md)).
+
+The **Knowledge** tab combines pull requests, shared web links and previews
+with the other Links in newest-first order. Its Files shelf reads
+`topic_files` in windows of up to 1,000 visible messages. It stops at
+the first files, the start of the topic or four empty windows. If older
+messages remain after four empty windows, **Check older messages** resumes
+the search. **Show more files** also skips empty windows within that limit.
 
 Core's `topic_links` view takes a `topic_id`, an optional `cursor` from the
 previous response, and a bounded `limit`. It returns `items` in descending

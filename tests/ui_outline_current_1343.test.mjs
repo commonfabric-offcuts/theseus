@@ -185,3 +185,37 @@ test('1343 a later root page cannot override the first page’s confirmed home',
     assert.deepEqual(pages.items.map(item => item.id), home ? ['first'] : ['first', 'filed']);
   }
 });
+
+test('1343 a rename updates a held root label without reselecting it after a move', t => {
+  const { mount } = cachedFolders(t);
+  const root = mount(null, { ...topic, version: 1, home: null, aliases: [] });
+  const link = root.links.get(topic.id);
+  root.pointed = true;
+  root.pages.accept({ instance_id: 'instance', outline_scope: 'root', folders: tree,
+    selected_home: placement, items: [], next_cursor: null });
+  root.paint();
+  assert.equal(link.getAttribute('aria-current'), null);
+  root.renameTopic({ topic_id: topic.id, version: 2, title: 'Renamed' });
+  assert.equal(link.querySelector('.topic-rail-title').textContent, 'Renamed');
+  assert.equal(link.getAttribute('aria-current'), null);
+});
+
+test('1343 a pending creation keeps its edited label but yields the bar to its confirmed folder', t => {
+  const { mount } = cachedFolders(t);
+  const root = mount(null, { ...topic, home: null, aliases: [] });
+  const link = root.links.get(topic.id);
+  root.creating.set(topic.id, { confirmed: true, title: topic.title });
+  root.updateCurrent({ ...topic, title: 'Edited' });
+  root.pointed = true;
+  root.paintActorNames();
+  assert.equal(link.querySelector('.topic-rail-title').textContent, 'Edited');
+  assert.equal(link.getAttribute('aria-current'), 'page');
+  root.pages.accept({ instance_id: 'instance', outline_scope: 'root', folders: tree,
+    selected_home: placement, items: [], next_cursor: null });
+  for (const asked of [false, true]) {
+    root.paint(asked);
+    assert.equal(root.host.children[0], link);
+    assert.equal(link.querySelector('.topic-rail-title').textContent, 'Edited');
+    assert.equal(link.getAttribute('aria-current'), null);
+  }
+});

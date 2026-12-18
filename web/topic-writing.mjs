@@ -11,6 +11,8 @@ export function writeTopicOnArrival({ route, topic, registry, shell, field, curr
       !presentation.destinationAvailable || presentation.availabilityUnconfirmed || editor?.unavailable) return false;
   const here = shell.route();
   if (!here || routeKey(here) !== routeKey(route) || !consumeMenuRoute(route, win)) return false;
+  const focused = shell.doc?.activeElement;
+  if (focused?.isConnected && focused.closest?.('.rail-topic-line')) return true;
   shell.drawer?.close();
   field?.focus();
   return true;

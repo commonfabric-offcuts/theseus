@@ -427,7 +427,9 @@ export class Shell {
   // has put the focus itself as it started, it stays.
   land() {
     const doc = this.doc, at = doc?.activeElement, heading = doc?.querySelector('#main h1');
-    if (!heading || (at && at !== doc.body && !inRails(at))) return;
+    // Starting another title during the read owns focus. Blurring it on
+    // arrival would submit the partially written name as an outside save.
+    if (!heading || (at && at !== doc.body && (!inRails(at) || at.closest?.('.rail-topic-line')))) return;
     if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
   }
@@ -862,6 +864,7 @@ export class Shell {
   // forward put back, and what was asked meanwhile is taken up.
   stay({ popped, ready }) {
     this.dropOpening();
+    if (!this.owed) this.outline?.finishTopicArrival?.();
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
