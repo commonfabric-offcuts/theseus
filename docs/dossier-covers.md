@@ -65,8 +65,9 @@ cover revision counts each visual part the writer supplies at most once.
 Writing a nonempty section again counts its parts. For an update to the
 Now/Next strip alone, `stack.cover` accepts `steps` with a `now` or
 `next` line, or both. CLI cover edits and checked replies use this patch.
-The patch credits the updated table when it renders as a strip. Untouched
-sections, cleared parts, note-only revisions, automatic changes, and
+The patch credits the updated table when it renders as a strip. Literal
+Stands words around a complete HTML fence add no Markdown part usage.
+Untouched sections, cleared parts, note-only revisions, automatic changes, and
 whispers add no usage. Replaying a command keeps its original count.
 
 ### Cover changes in the Record

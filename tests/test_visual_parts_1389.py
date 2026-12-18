@@ -172,3 +172,27 @@ class VisualPartCase(test_dossier_covers.CoverCase):
         self.assertEqual(parts_written({"when": track, "what": track}), set())
         steps = "| Slot | Task | Details |\n| --- | --- | --- |\n| Now | | Check |"
         self.assertEqual(parts_written({"how": steps}), {"now-next"})
+
+    def test_timeline_usage_counts_an_event_after_a_blank_column(self):
+        root = self.post("Publish the build")
+        timeline = "| Time | Owner | Event |\n| --- | --- | --- |\n| 09:00 | | Build finished |\n| Next | | Publish |"
+        self.committed(self.cover(root, {"sections": {"when": timeline}}, actor="agent-b"))
+        self.assertEqual(self.usage("agent-b"), dict.fromkeys(PARTS, 0) | {"timeline": 1})
+        self.assertEqual(self.usage("agent-a")["timeline"], 0)
+
+    def test_complete_html_fences_mask_visual_usage_only_in_literal_stands(self):
+        root = self.post("Show the map and checks")
+        shapes = "## Checks\n\n- [x] Ready\n\n## Progress\n\n" + STEPS + "\n\n## Map\n\n"
+        html = "```html\n<p>Map</p>\n```"
+        self.committed(self.cover(root, {"stands": shapes + html}))
+        self.assertEqual(self.usage("agent-a"), dict.fromkeys(PARTS, 0))
+        self.assertEqual(parts_written({"stands": html + "\n\n" + shapes}), set())
+
+        self.committed(self.cover(root, {"sections": {"how": shapes + html}}, revision=1))
+        used = dict.fromkeys(PARTS, 0) | {"checks": 1, "now-next": 1}
+        self.assertEqual(self.usage("agent-a"), used)
+
+        for code in ("~~~~text\n" + html + "\n~~~~", html.removesuffix("\n```"),
+                     "```theseus-chart\n{}\n```\n\n" + html):
+            with self.subTest(code=code):
+                self.assertEqual(parts_written({"stands": shapes + code}), {"checks", "now-next"})

@@ -7,7 +7,7 @@ import math
 import re
 
 from .contract import Refusal, _identifier, organises
-from .cover_echo import _BAR_NUMBER, _bar_table, _checks, _sections
+from .cover_echo import _BAR_NUMBER, _bar_table, _checks, _sections, stands_markdown
 
 
 _PART_FIELDS = ("id", "title", "data_shape", "presentation", "when_to_use", "example")
@@ -20,7 +20,7 @@ _PARTS = (
      "A wide crop under the header. A matching payload picture appears once.",
      "Use it when the picture should orient the reader before they read.",
      "aim-next cover ROOT --hero-from MESSAGE"),
-    ("timeline", "Timeline", "A When table headed Time or When, with an event alongside it. Use Next for a future row.",
+    ("timeline", "Timeline", "A When table headed Time or When, with event text in a later column. Use Next for a future row.",
      "An open timeline with a dot and time per event, and a hollow dot for Next.",
      "Use it to show what happened in order and what happens next.",
      r"aim-next cover ROOT --when $'| Time | Event |\n| --- | --- |\n| 09:00 | Checked |\n| Next | Publish |'"),
@@ -60,9 +60,10 @@ def parts_written(sections, *, payload_image=None, hero_image=None, hero_written
                                        digest and digest == hero_image.get("sha256"))
         if not same_picture:
             used.add("payload-picture")
-    for field, text in sections.items():
-        if not text:
-            continue
+    sources = [(field, text) for field, text in sections.items() if field != "stands" and text]
+    if stands := sections.get("stands"):
+        sources.extend(("stands", fragment) for fragment in stands_markdown(stands) if fragment)
+    for field, text in sources:
         for label, bars, lines, tables in _sections(field, text, keep_fold_marker=True):
             goal = _GOAL_HEADING.search(label)
             chart = bars is not None or goal and math.isfinite(float(goal[1]))
@@ -79,7 +80,7 @@ def parts_written(sections, *, payload_image=None, hero_image=None, hero_written
                 elif "Step" in header and "State" in header:
                     continue
                 elif field == "when" and header[0].casefold() in ("time", "when") and len(header) >= 2:
-                    if any(len(row) >= 2 and row[0] and row[1] for _, row in rows):
+                    if any(row[0] and any(row[1:]) for _, row in rows):
                         used.add("timeline")
                 elif field == "what" and "State" in header:
                     state = header.index("State")
