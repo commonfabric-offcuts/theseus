@@ -1,3 +1,4 @@
+import { swipeLanding } from './after-paint.mjs';
 import { nameForId } from './actor-names.mjs';
 // The right rail of a topic or an outcome's Conversation (docs/rails.md).
 // The Dock comes above Notebook on ordinary topic pages. Pull requests, Files,
@@ -993,6 +994,8 @@ export class ThingsRail {
   // by a newer one, or by a move, says nothing; one that fails keeps what was
   // shown and offers Try again.
   async load(openingTrigger = 'initial') {
+    const landing = swipeLanding(this.doc?.defaultView);
+    if (landing) await landing;
     const handles = this.handles;
     if (!handles) return true;
     const openingNotebook = this.openingNotebook;
@@ -1042,6 +1045,13 @@ export class ThingsRail {
     if (!readable(topicId) || denied(toolsRead.error) ||
         this.knowledgeResources && denied(found[0]?.error)) {
       this.kept.delete(topicId); this.clear(); return true;
+    }
+    // A read already in progress at lift can also finish during the swipe.
+    // Clear revoked access immediately above, then hold ordinary paints.
+    const arriving = swipeLanding(this.doc?.defaultView);
+    if (arriving) {
+      await arriving;
+      if (!current() || !readable(topicId)) return true;
     }
     const messages = found.flatMap(read => read.value ? read.value.messages.map(message => ({ ...message, place: read.value.place })) : []);
     const images = found.flatMap(read => (read.value?.images ?? []).map(image => ({ ...image, place: read.value.place })));

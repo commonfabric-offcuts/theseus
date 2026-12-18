@@ -1,6 +1,6 @@
 import { caretRect } from './notebook-caret.mjs';
 import { typingField } from './writing-input.mjs';
-import { afterPaint } from './after-paint.mjs';
+import { afterPaint, swipeLanding } from './after-paint.mjs';
 
 const CARD = '.message-card, .dossier-cover, .for-you-list-row';
 const REST_MS = 500;
@@ -208,7 +208,9 @@ export function trackInteractionLayout(port, {
     port.clientWidth].join('/');
   function rebase({ afterFrame = false } = {}) {
     saved = null;
-    if (afterFrame) {
+    // The reading timer starts at the gesture. A busy lift can put its
+    // 500 ms callback inside the 440 ms move. Rebase on the landed card.
+    if (afterFrame || swipeLanding(win)) {
       cancelRebase ??= afterPaint(win, rebase);
       return;
     }
@@ -222,6 +224,7 @@ export function trackInteractionLayout(port, {
   }
   function settle() {
     if (!saved || !enabled()) return;
+    if (swipeLanding(win)) return rebase({ afterFrame: true });
     let { place } = saved;
     const { y, end, size } = saved, { node } = place;
     if (viewportSize() !== size || !node.isConnected || !node.getClientRects().length) {
@@ -288,6 +291,7 @@ export function trackInteractionLayout(port, {
     afterPointerGesture();
   }, { signal, capture: true, passive: true });
   scrollTarget.addEventListener('scroll', () => {
+    if (swipeLanding(win)) return rebase({ afterFrame: true });
     if (saved?.y !== port.scrollTop) settle();
     if (!saved || saved.y !== port.scrollTop) afterGesture();
   }, { signal, passive: true });
