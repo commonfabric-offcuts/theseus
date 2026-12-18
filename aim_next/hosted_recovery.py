@@ -14,6 +14,11 @@ DEFAULT_TURNS = 3
 VISIBLE_MS = 24 * 60 * 60 * 1000
 REASON = 'Three consecutive completed turns left deliveries pending without recorded CLI activity.'
 PREFIX = 'hosted_recovery.v1:'
+RECEIPTS = 'hosted_recovery_receipt.v1:'
+INTENTS = 'hosted_recovery_intent.v1:'
+ROLLOUT_PAGE = 16
+ROLLOUT_STATE_LIMIT = 512
+ROLLOUT_AGE_MS = 24 * 60 * 60 * 1000
 ACTIVITY = 'hosted_cli_activity.v1:'
 MAX_RECORD = 32768
 REFRESH_REASON = 'The outcome human owner requested a fresh hosted thread.'
@@ -43,6 +48,40 @@ def put(db, key, value):
         raise Refusal('HOSTED_RECOVERY_INVALID', 'Hosted recovery record exceeds its bound')
     db.execute('INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                (key, raw))
+
+
+def _bounded(rows):
+    rows = list(rows)
+    if len(rows) > ROLLOUT_STATE_LIMIT:
+        raise ValueError('Incomplete thread inventory')
+    return [row[0] for row in rows]
+
+
+def _protected_threads(db):
+    """Runner only. Missing part of the live inventory means retaining everything."""
+    limit = ROLLOUT_STATE_LIMIT + 1
+    threads = set(_bounded(db.execute('SELECT thread_id FROM hosted_seats LIMIT ?', (limit,))))
+    threads.update(_bounded(db.execute('SELECT thread_id FROM hosted_turns INDEXED BY hosted_turns_open '
+                                      'WHERE final_status IS NULL LIMIT ?', (limit,))))
+    for prefix in (route_pins.KEY_PREFIX, PREFIX):
+        keys = _bounded(db.execute('SELECT key FROM metadata WHERE key>=? AND key<? LIMIT ?',
+                                   (prefix, prefix[:-1] + ';', limit)))
+        for key in keys:
+            if prefix == route_pins.KEY_PREFIX:
+                # Includes stopped actors and queue routes sharing a home.
+                threads.add(route_pins._stored(db, key)['destination']['thread_id'])
+                continue
+            state = read(db, key)
+            if state['probe'] is not None:
+                threads.add(state['probe']['thread_id'])
+            intent = state['intent']
+            if intent is not None and intent['phase'] not in ('committed', 'cancelled'):
+                for destination in (intent['old'], intent['new']):
+                    if destination is not None:
+                        threads.add(route_pins._destination(destination, resolve_root=False)['thread_id'])
+            if state['receipt'] is not None:
+                threads.add(state['receipt']['new']['thread_id'])
+    return threads
 
 
 class HostedRecovery:
@@ -172,7 +211,7 @@ class HostedRecovery:
         put(db, PREFIX + actor, value)
         intent = value.get('intent')
         if intent:
-            put(db, 'hosted_recovery_intent.v1:' + intent['id'], dict(v=1, binding=value['binding'], **intent))
+            put(db, INTENTS + intent['id'], dict(v=1, binding=value['binding'], **intent))
 
     def _cli_seq(self, db, actor):
         value = read(db, ACTIVITY + actor)
@@ -370,7 +409,7 @@ class HostedRecovery:
             value = self._recovery_record(db, actor)
             intent = value['intent']
             if action == 'created' and (intent is None or args['intent_id'] != intent['id']):
-                prior = read(db, 'hosted_recovery_intent.v1:' + args['intent_id'])
+                prior = read(db, INTENTS + args['intent_id'])
                 if (not prior or prior.get('binding') != value['binding'] or prior.get('old') != destination
                         or 'creation_started_ms' not in prior):
                     raise Refusal('HOSTED_RECOVERY_STALE', 'Retain the original authorized creation')
@@ -380,7 +419,7 @@ class HostedRecovery:
                 if prior['phase'] == 'committed':
                     return {'status':'late', 'intent':prior}, False
                 prior.update(new=new, phase='cancelled')
-                put(db, 'hosted_recovery_intent.v1:' + prior['id'], prior)
+                put(db, INTENTS + prior['id'], prior)
                 return {'status':'late', 'intent':prior}, True
             if intent is None:
                 self._recovery_context(db, actor, destination)
@@ -440,10 +479,51 @@ class HostedRecovery:
                     put(db, key, dict(old, destination=intent['new']))
                     intent.update(phase='committed', committed_ms=now)
                     value['receipt'] = dict(intent)
-                    put(db, 'hosted_recovery_receipt.v1:' + intent['id'], dict(v=1, binding=value['binding'], **intent))
+                    put(db, RECEIPTS + intent['id'], dict(v=1, binding=value['binding'], **intent))
                     db.execute('UPDATE recipient_schedule SET handed_seq=NULL,retry_count=0,next_due_ms=CASE WHEN claim_token IS NULL THEN ? ELSE claim_until_ms END WHERE recipient_id=?', (now,actor))
             self._save_recovery(db, actor, value)
             return {'status':'ok', 'intent':intent, **({'create':False} if action == 'creating' else {})}, True
+        return self._effect(guard, effect)
+
+    def hosted_rollout_page(self, guard, token, after):
+        """A page of committed replacements, fenced again after the slow copy."""
+        def effect(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, token, now)
+            if ownership != 'running':
+                return dict(status=ownership), False
+            keys = [row[0] for row in db.execute(
+                'SELECT key FROM metadata WHERE key>? AND key<? ORDER BY key LIMIT ?',
+                (after or RECEIPTS, RECEIPTS[:-1] + ';', ROLLOUT_PAGE))]
+            candidates = []
+            try:
+                protected = _protected_threads(db) if keys else set()
+                for key in keys:
+                    receipt = read(db, key)
+                    binding = receipt['binding']
+                    actor = binding['actor_id']
+                    if (key != RECEIPTS + receipt['id'] or binding != self._recovery_binding(actor)
+                            or receipt['phase'] != 'committed' or type(receipt['committed_ms']) is not int
+                            or not 0 < receipt['committed_ms'] <= now - ROLLOUT_AGE_MS
+                            or read(db, INTENTS + receipt['id']) != receipt):
+                        continue
+                    old = route_pins._destination(receipt['old'], resolve_root=False)
+                    new = route_pins._destination(receipt['new'], resolve_root=False)
+                    if (old['kind'] != route_pins.HOSTED_KIND or old['thread_id'] in protected
+                            or new == old or new != dict(old, thread_id=new['thread_id'])):
+                        continue
+                    # This replacement (or a subsequent one from the same
+                    # origin) must still explain the actor's current pin.
+                    pin = route_pins._stored(db, route_pins._key(binding))
+                    latest = self._recovery_record(db, actor)['receipt']
+                    if (pin and latest and pin['binding'] == binding and latest['phase'] == 'committed'
+                            and latest['origin'] == receipt['origin'] and latest['new'] == pin['destination']
+                            and pin['destination'] == dict(old, thread_id=pin['destination']['thread_id'])):
+                        candidates.append(dict(key=key, home=old['codex_home'], thread=old['thread_id']))
+            except (Refusal, route_pins.RoutePinError, KeyError, TypeError, ValueError):
+                # A damaged inventory cannot authorize retirement or stop dispatch.
+                candidates = []
+            return dict(status='ok', candidates=candidates,
+                        after=keys[-1] if len(keys) == ROLLOUT_PAGE else ''), False
         return self._effect(guard, effect)
 
     def _resolve_recovered_pin(self, db, actor, expected, actual):
