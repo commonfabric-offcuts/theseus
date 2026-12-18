@@ -252,22 +252,24 @@ export class TopicPages {
   // the list where what the page knows of it puts it, in its place there.
   get items() {
     const current = this.current, here = current && listOf(current, this.apart) === this.list;
-    const loadedCurrent = this.loaded.get(current?.id), scoped = this.folderId || this.outlineScope === 'root';
-    // The first root page can confirm an unfiled topic even beyond its
-    // cursor. A missing answer, unlike a confirmed null, proves no placement.
-    const inRootNow = here && (this.selectedHome?.topic_id === current.id ? this.selectedHome.home === null :
-      hasPlacement(current) ? current.home === null : this.folders?.length === 0);
-    // The root can confirm a move before either folder has refreshed.
-    // Keep cached aliases, but don't inject the old home as a second row.
+    const loadedCurrent = this.loaded.get(current?.id);
+    // A matching first-page answer settles root membership even if a
+    // later page reflects another move or omitted the placement fields.
+    const root = this.outlineScope === 'root';
+    const confirmed = here && root && this.selectedHome?.topic_id === current.id;
     const home = here && this.folderId && (this.homeOf ? this.homeOf(current) : current.home);
-    const cached = loadedCurrent && (!this.folderId || home === undefined || loadedCurrent.home !== this.folderId);
-    const visibleHere = here && (!scoped || cached || (this.folderId ? home === this.folderId : inRootNow));
+    // Preserve aliases while old folder lists catch up to a move.
+    const inFolder = home === this.folderId ||
+      loadedCurrent && (home === undefined || loadedCurrent.home !== this.folderId);
+    const inRootNow = confirmed ? this.selectedHome.home === null :
+      loadedCurrent || (hasPlacement(current) ? current.home === null : this.folders?.length === 0);
+    const visibleHere = here && (this.folderId ? inFolder : !root || inRootNow);
     const loaded = new Map(this.loaded);
     if (this.conversation && listOf(this.conversation, this.apart) === this.list) loaded.set(this.conversation.id, this.conversation);
     const inRoot = item => this.outlineScope !== 'root' || item === this.conversation || hasPlacement(item) && item.home === null;
     const items = [...loaded.values()].filter(item => item.id !== current?.id && inRoot(item));
     const retained = loaded.get(current?.id);
-    if (visibleHere && (!retained || inRoot(retained))) {
+    if (visibleHere && (confirmed || !retained || inRoot(retained))) {
       const row = { ...retained, ...current };
       if (typeof current.title === 'string' && current.title_truncated === undefined) delete row.title_truncated;
       items.push(row);

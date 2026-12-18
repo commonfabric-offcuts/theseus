@@ -172,3 +172,16 @@ test('1343 repainting names cannot restore selection to a held root row after a 
   root.paintActorNames();
   assert.equal(link.getAttribute('aria-current'), null);
 });
+
+test('1343 a later root page cannot override the first page’s confirmed home', () => {
+  const pages = new TopicPages('instance', 'w', topic);
+  for (const home of ['child', null]) {
+    pages.accept({ instance_id: 'instance', outline_scope: 'root', folders: tree, selected_home: { topic_id: topic.id, home },
+      items: [{ ...topic, id: 'first', list_position: 2, home: null, aliases: [] }], next_cursor: '0:2:first' });
+    // The later row can reflect a move since the first read, or omit its
+    // placements entirely if they did not fit in the page budget.
+    pages.accept({ instance_id: 'instance', items: [home ? { ...topic, home: null, aliases: [] } : topic],
+      next_cursor: null }, pages.next);
+    assert.deepEqual(pages.items.map(item => item.id), home ? ['first'] : ['first', 'filed']);
+  }
+});
