@@ -30,7 +30,7 @@ from itertools import islice
 from . import delegation
 from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
-from . import builder_wake, outcome_rules, owner_signal, pipeline_slices, pipeline_state
+from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_slices, pipeline_state
 from .work import work_by_topic
 from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
@@ -287,6 +287,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
     # ---- reading the records -------------------------------------------------
+
+    def _command_pipeline_checks_watch(self, db, actor, envelope):
+        return checks_watch.register(self, db, actor, envelope["target"], envelope["args"], _now_ms())
 
     def _pipeline_row(self, db, workspace_id):
         return db.execute("SELECT * FROM pipelines WHERE workspace_id=?", (workspace_id,)).fetchone()

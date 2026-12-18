@@ -95,3 +95,17 @@ sequence of the newest unread member, and the signed-in reader’s saved reply
 indicator for this topic. Those extra fields let the Dock show a pencil
 before the dossier is loaded and let the queue ignore New marks already
 cleared by putting it away.
+
+Before a swipe to the Dock, the next dossier is laid out off screen. On
+release, a copy leaves from the drag position and follows a fixed path for
+440 ms. The prepared dossier fades in beneath it. If the next dossier is
+still loading, the copy leaves on time and the new dossier fades in when
+available. The Dock, focus and background layout updates wait for landing.
+Only a confirmed clear changes the queue. Reopening a dossier during that
+wait keeps the reader’s new selection. Reduced motion skips the flight.
+
+In this mode, sending a new dossier to the topic on screen opens the
+confirmed post in the center, including when the pencil’s `#` picker names
+that topic. Scrolling or pressing a key while the send completes does not
+cancel the opening. Choosing another dossier or leaving the topic takes
+precedence. A post to a different destination keeps its Open dossier link.

@@ -89,13 +89,14 @@
   .ol-dossiers{margin:0 0 .1rem 1.15rem}
   .ol-dossiers:empty{margin-bottom:0}
   .ol-dossier{min-height:0;height:1.5rem;padding:0 .5rem;font-size:.8rem;line-height:1.5rem;color:color-mix(in srgb,var(--warn) 88%,var(--ink));border-radius:.3rem}
+  #outline .ol-dossier[data-dossier-id]{border-inline-end-width:0}
   .ol-dossier:hover{background:var(--rail-hover)}
   .ol-dossiers>button{min-height:0;height:1.5rem;padding:0 .5rem;font-size:.75rem}
 
   /* Closed lists with a separate footer control occupy no line. */
   .ol-topics .topic-group{margin:0 .6rem 0 0}
   .ol-topics .topic-group:not([open], .ol-topic-foot>*){display:inline-block}
-  .ol-topics .topic-group[open]{display:block}
+  .ol-topics .topic-group[open]{display:block;margin-inline-end:0}
   .ol-topics .topic-group>summary{min-height:0;height:1.4rem;padding:0 0 0 1.05rem;font-size:.7rem;list-style:none}
   .ol-topics .topic-group>summary::-webkit-details-marker{display:none}
   .ol-adopted #outcome-empty{padding:.1rem 1.05rem;font-size:.75rem}
@@ -131,7 +132,8 @@
 .ol-topics a.nav-item .topic-state[data-state=waiting]:not(.mine){border:1.2px solid var(--muted);background:transparent;line-height:calc(var(--rail-mark) - .2rem)}
 .ol-topics a.nav-item[aria-current=page] .topic-state{color:var(--ink)}
 .ol-topics a.nav-item .topic-state[data-state=waiting]:not(.mine)::before{content:"\2026";font-size:var(--rail-mark-glyph);font-weight:800;color:var(--muted)}
-.ol-topics a.nav-item .unread-count{position:absolute;right:.35rem;top:var(--rail-mark-y);transform:translateY(-50%);margin:0;min-width:1.15rem;height:1rem;padding:0 .3rem;font-size:.66rem;line-height:1rem;font-variant-numeric:tabular-nums}
+.ol-topics a.nav-item .unread-count{position:absolute;right:.35rem;top:var(--rail-mark-y);transform:translateY(-50%);margin:0}
+:is(.ol-topics a.nav-item,.ol-folder-marks) .unread-count{min-width:1.15rem;height:1rem;padding:0 .3rem;font-size:.66rem;line-height:1rem;font-variant-numeric:tabular-nums}
 /* An outcome's light carries a halo while a question waits; the boxed "Waiting on" line under it goes. */
 .ol-name-line .outcome-light[data-light=waiting]{box-shadow:0 0 0 .12rem color-mix(in srgb,var(--highlight) 28%,transparent)}
 }
@@ -169,18 +171,21 @@
   .ol-topics::before{content:"";position:absolute;left:-.6rem;top:.2rem;bottom:.6rem;width:1px;background:var(--rail-hair,var(--line))}
 }
 }
-/* A wait on the reader has its own count beside the question mark.
-   Give the two counts room before the browser lays out the title. */
-:root :is(.ol-topics,.ol-adopted) :is(.topic-list,#topics) a.nav-item:has(>.topic-rail-title){
-  display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:baseline;gap:.25rem;padding-inline-end:.35rem
+/* Outline marks share the row's end padding, with room reserved by their actual widths. */
+:root body #outline :is(.ol-topics,.ol-adopted) :is(.topic-list,#topics) a.nav-item:has(>.topic-rail-title){
+  display:flex;align-items:baseline;gap:.25rem;padding-inline-end:var(--rail-mark-end,.35rem)
 }
-.topic-rail-title{grid-area:1/1;overflow:hidden;text-overflow:ellipsis}
-:is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title)>.topic-state.mine{
-  grid-area:1/2;position:relative;inset:auto;transform:none;display:inline-flex;align-items:center;gap:4px;
+.topic-rail-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+:root #outline :is(.ol-topics,.ol-adopted) .topic-rail-title~:is(.topic-state,.unread-count,.topic-work){
+  flex:none;position:relative;inset:auto;transform:none;margin:0
+}
+:is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title)>.topic-state.mine,
+.ol-folder-marks>.topic-state.mine{
+  display:inline-flex;flex-direction:row-reverse;align-items:center;gap:4px;
   max-width:none;height:auto;margin:0;padding:0;border:0;overflow:visible;background:none;
   color:var(--highlight-text);font-size:.72rem;line-height:1;white-space:nowrap
 }
-.topic-rail-title~.topic-state.mine::before{
+:is(.topic-rail-title~.topic-state.mine,.ol-folder-marks>.topic-state.mine)::before{
   content:"?";display:grid;place-items:center;width:15px;height:15px;border-radius:50%;
   background:var(--highlight);color:var(--highlight-ink);font-size:10px;font-weight:900
 }
@@ -190,16 +195,65 @@
   }
 }
 :root :is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title)>.unread-count{
-  grid-area:1/3;position:relative;inset:auto;transform:none;margin:0;
+  order:2
+}
+.topic-rail-title~.topic-state{order:1}
+:root :is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title):has(>.topic-state.mine)>.unread-count{
   background:var(--count-bg);color:var(--count-ink)
 }
-.topic-rail-title~.topic-work{grid-area:1/4}
+/* Yellow attention badges share the right edge. On a row with a ? wait the grey unread count moves to its left,
+   with a little extra room so "44" and "48 ?" read as two marks. */
+:root body #outline :is(.ol-topics,.ol-adopted) .topic-rail-title~.topic-state.mine{order:3}
+:root body #outline :is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title):has(>.topic-state.mine)>.unread-count{order:2;margin-inline-end:.2rem}
+
+/* The current page follows its home. Folder multi-selection and the
+   separate Done, Archived and starred lists keep their existing signals. */
+#outline :is(.ol-topics,.ol-adopted) a.nav-item[aria-current=page]:has(>.topic-rail-title):not(.topic-group *,[aria-selected=true],[data-folder-alias]),
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]),
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]){
+  --row-current:var(--highlight);
+  background:var(--highlight);color:var(--highlight-ink)
+}
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page])
+  :is(.ol-name,.ol-name-line,.ol-title,.ol-disclosure,.ol-conversation-control,.ol-pencil,.standing,.ol-unfollowed),
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) :is(.glyph,.ol-folder-title),
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true])~.ol-folder-actions .ol-pencil,
+#outline a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias]) :is(.topic-rail-title,.together){
+  color:var(--highlight-ink)
+}
+#outline .ol-folder:has(>.ol-folder-name[data-current-topic]:not([aria-selected=true])){
+  --folder-create-fill:var(--highlight)
+}
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) .outcome-light{
+  background:var(--highlight-ink);border-color:var(--highlight-ink);box-shadow:none
+}
+#outline :is(.ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]),
+  .ol-folder-name[data-current-topic]:not([aria-selected=true]),
+  a.nav-item[aria-current=page]:has(>.topic-rail-title):not(.topic-group *,[aria-selected=true],[data-folder-alias])) .unread-count{
+  background:color-mix(in srgb,var(--highlight-ink) 16%,transparent);color:var(--highlight-ink)
+}
+#outline a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias])>.topic-rail-title~.topic-state.mine,
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .topic-state.mine{
+  background:none;color:var(--highlight-ink)
+}
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) .ol-conversation-waiting,
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .ol-folder-marks>.topic-state.mine::before,
+#outline a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias])>.topic-rail-title~.topic-state.mine::before{
+  background:var(--highlight-ink);color:var(--highlight)
+}
 @media(pointer:coarse),(max-width:760px){
+  .topic-rail-title~.topic-state[data-state=waiting]:not(.mine){
+    display:inline-grid;place-items:center;width:.95rem;height:.95rem;padding:0;border-radius:50%;
+    box-sizing:border-box;border:1.2px solid var(--muted);background:transparent;font-size:0;line-height:1
+  }
+  .topic-rail-title~.topic-state[data-state=waiting]:not(.mine)::before{
+    content:"\2026";font-size:.6rem;font-weight:800;color:var(--muted)
+  }
   .topic-rail-title~.topic-state.mine{z-index:1}
   .topic-rail-title~.topic-state.mine::after{content:"";position:absolute;inset:-10px -3px}
 }
 @media(forced-colors:active){
-  .topic-rail-title~.topic-state.mine::before{forced-color-adjust:none;background:Highlight;color:HighlightText}
+  :is(.topic-rail-title~.topic-state.mine,.ol-folder-marks>.topic-state.mine)::before{forced-color-adjust:none;background:Highlight;color:HighlightText}
 }
 /* The drawer keeps its two-row outcome layout at every density. */
 @media (pointer:coarse), (max-width:760px) {
@@ -289,7 +343,53 @@
   .rail-topic-pending{block-size:2rem;line-height:2rem;font-size:.9rem}
 }
 :root[data-rail-regular]:not([data-rail-roomy]){--rail-mark:1.05rem;--rail-mark-glyph:.66rem;--rail-mark-gap:2.05rem}
-:root[data-rail-regular]:not([data-rail-roomy]) .ol-topics a.nav-item .unread-count{height:1.1rem;font-size:.72rem;min-width:1.3rem}
+:root[data-rail-regular]:not([data-rail-roomy]) :is(.ol-topics a.nav-item,.ol-folder-marks) .unread-count{height:1.1rem;font-size:.72rem;min-width:1.3rem}
 :root[data-rail-regular]:not([data-rail-roomy]) .ol-topics a.nav-item .topic-state{height:1.1rem;font-size:.68rem}
 }
 @media (pointer:fine) and (min-width:1280px){:root[data-rail-regular]:not([data-rail-roomy]):not([data-rail-w]){--rail-col:17.5rem}}
+
+/* A topic pencil occupies the first link's slot. Only refusal text gets
+   another line. Progress uses the space normally occupied by badges. */
+#outline :is(.rail-topic-line,.ol-folder-rename.rail-line) {
+  --topic-height:var(--rail-touch-row, 2.75rem);
+  --topic-start:calc(.65rem + 1px);
+  --topic-size:.9rem;
+  --topic-gap:.15rem;
+  --topic-line:1.5;
+  /* Roomy links use .55rem padding and a 1px border inside a 44px row. */
+  --topic-top:calc(.55rem + 1px);
+  --topic-bottom:calc(var(--topic-height) - 1.35rem - var(--topic-top));
+}
+#outline .rail-topic-line {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0;
+  margin:var(--topic-gap) 0;min-block-size:0;
+}
+#outline[data-only=new] .ol-topics .rail-topic-line { display:grid!important }
+#outline :is(.rail-topic-line,.ol-folder-rename.rail-line) :where(input,.rail-topic-pending) {
+  grid-row:1;grid-column:1/-1;min-width:0;max-width:none;min-height:0;
+  height:var(--topic-height);line-height:var(--topic-line);font-size:var(--topic-size);
+  padding:var(--topic-top) .35rem var(--topic-bottom) var(--topic-start);border:0;
+}
+/* Native inputs round the Roomy 21.6px line differently from plain
+   text. Keep all three name fields aligned inside the 44px slot. */
+#outline :is(.rail-topic-line,.ol-folder-rename.rail-line) input {
+  box-shadow:inset 0 0 0 1px var(--line);
+  padding-block:calc(var(--topic-top) - var(--topic-trim,.25px)) calc(var(--topic-bottom) + var(--topic-trim,.25px));
+}
+#outline :is(.rail-topic-line,.ol-folder-rename.rail-line) input:focus-visible { box-shadow:inset 0 0 0 1px var(--accent),0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent) }
+#outline .rail-topic-line input { font-weight:var(--topic-weight,550) }
+#outline .rail-topic-line .one-line-state { grid-column:1/-1 }
+#outline .rail-topic-line .one-line-state.quiet:not([hidden]) {
+  display:block;grid-row:1;grid-column:2;padding:0 .35rem;white-space:nowrap;font-size:.7rem;
+}
+#outline .rail-topic-line:has(.quiet:not([hidden])) :is(input,.rail-topic-pending) { padding-inline-end:4.5rem }
+@media (pointer:fine) and (min-width:761px) {
+  :root:not([data-rail-roomy]) #outline :is(.rail-topic-line,.ol-folder-rename.rail-line) {
+    --topic-height:1.5rem;--topic-size:.77rem;--topic-start:1.05rem;--topic-gap:0px;
+    --topic-line:var(--topic-height);--topic-top:0px;--topic-bottom:0px;
+    --topic-weight:500;--topic-trim:0px;
+  }
+  :root[data-rail-regular]:not([data-rail-roomy]) #outline :is(.rail-topic-line,.ol-folder-rename.rail-line) {
+    --topic-height:2rem;--topic-size:.9rem;--topic-start:1.15rem;
+  }
+}

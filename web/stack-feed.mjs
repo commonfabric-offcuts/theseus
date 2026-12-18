@@ -101,7 +101,7 @@ function learned(kind, result, viewer, now) {
 const CARD_WORDS = 40;
 const DOING = {
   'stack.level': args => args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
-  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'quieting' : args.done ? 'marking done' : 'archiving',
+  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'docking' : args.done ? 'marking done' : 'archiving',
   'stack.trash': args => args.trashed ? 'moving to Trash' : 'moving out of Trash',
   'stack.tag': args => args.applied ? `adding “${args.name}” to` : `removing “${args.name}” from`,
   'message.star': args => args.starred ? 'starring' : 'unstarring',
@@ -272,6 +272,7 @@ export class StackFeed {
       if (this.noticePage) return this.noticeSwipe(target);
       if (this.singleDossierWorkflow?.view.enabled) return this.singleDossierSwipe(target);
       const gesture = this.gestureTarget(target);
+      if (!gesture && target?.closest?.('.reply-stack')) return null;
       const title = dossierHandle(gesture?.found.section);
       if (title?.contains(target) && !title.matches('.fold-line')) {
         const control = target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
@@ -280,7 +281,7 @@ export class StackFeed {
       }
       if ((gesture?.whole && !positionOf(gesture.found.stack)?.below) || this.starredDossierSwipe(gesture))
         return this.prepareDossierSwipe(gesture);
-      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option); };
+      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option, gesture); };
       act.drag = this.starredDragAt(target);
       return act;
     });
@@ -438,7 +439,9 @@ export class StackFeed {
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     const workflow = this.singleDossierWorkflow;
     const preview = workflow?.pendingPreview;
-    if (!this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
+    // Only the initial selection skips the anchor. A slow clear can still
+    // own pendingPreview when the full arrangement runs at landing.
+    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
         this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
           activateCenter: section => this.releasePreparedLayout(section) })) {
@@ -602,18 +605,21 @@ export class StackFeed {
   sameReadingMembers(messages) {
     return this.readingMembers?.size === messages.size && [...messages.keys()].every(id => this.readingMembers.has(id));
   }
-  updateReading(ids) {
+  updateReading(ids, fallback = () => this.arrange()) {
     if (!this.list.isConnected) return;
     const messages = this.messages(), before = this.arrangeMessages;
     this.arrangeMessages = messages;
     try {
-      if (!this.sameReadingMembers(messages) || (this.preparedDossier &&
-          [...ids].some(id => this.preparedDossier.contains(this.entryFor(id))))) return this.arrange();
+      // Archiving the topic can remove cover waits and change Reply in
+      // the same read. A partial paint reuses the last tool callbacks.
+      if (this.state.on?.canReplyToDossier !== (this.canReplyToDossier?.() !== false) ||
+          !this.sameReadingMembers(messages) || (this.preparedDossier &&
+          [...ids].some(id => this.preparedDossier.contains(this.entryFor(id))))) return fallback();
       let painted;
       // A receipt can paint a name that arrived before the acts repaint.
       this.hold(() => { painted = repaintStackReading(this.list, ids, this.shownMessages()); },
         null, { openingActs: ids });
-      if (!painted) return this.arrange();
+      if (!painted) return fallback();
     } finally { this.arrangeMessages = before; }
   }
   // A 👍 on a folded message's row (item 390), before "Folded": the same
@@ -708,11 +714,12 @@ export class StackFeed {
         this.arrange();
       };
     }
-    button.textContent = `Show agent coordination (${count})`;
+    const words = `Show agent coordination (${count})`;
+    if (button.textContent !== words) button.textContent = words;
     button.setAttribute('aria-pressed', String(this.state.showCoordination));
     button.dataset.news = String(news);
     button.setAttribute('aria-label', `Show agent coordination (${count})${news ? ', new messages' : ''}`);
-    this.filterHost.hidden = count === 0;
+    if (this.filterHost.hidden !== (count === 0)) this.filterHost.hidden = count === 0;
   }
   // Says what just happened, for a screen reader.
   say(words) { this.said.textContent = ''; this.said.textContent = words; }
@@ -831,12 +838,12 @@ export class StackFeed {
     this.notices.delete(op);
     if (why) {
       this.doubts.set(op, { ...act, envelope: error.envelope, after: contact.answered, out: false }); this.listen();
-      if (!QUIET.has(act.kind)) this.notices.set(op, { words: WAITING[why](what) });
+      if (!QUIET.has(act.kind) && !error.error?.checking) this.notices.set(op, { words: WAITING[why](what) });
       this.paintNotice();
     } else {
       // The Open dossiers placement shows the refusal in its own toast.
       if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
-        this.answered(op, notSaved(what, notTaken(error)), 'acts');
+        this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts');
       act.refused?.(error);
     }
     if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();
@@ -846,14 +853,18 @@ export class StackFeed {
   // that fails again waits for a newer answer. Whatever comes of the ask, what
   // was said of the act goes with it, and only a failure that leaves it not
   // settled, or refused, says it again (failed).
-  askAgain() {
+  askAgain(requested = null) {
     for (const [op, doubt] of this.doubts) {
-      if (doubt.out || !(contact.answered > doubt.after)) continue;
+      if (requested) {
+        if (requested !== op || doubt.out) continue;
+      } else {
+        if (doubt.out || !(contact.answered > doubt.after)) continue;
+      }
       doubt.out = true;
       const sent = this.chain.then(() => this.send(doubt.kind, doubt.item, doubt.args, doubt.envelope, doubt.recorded, doubt.projected));
       this.chain = sent.catch(() => {});
       const over = () => { this.doubts.delete(op); this.notices.delete(op); };
-      sent.then(result => { over(); this.paintNotice(); doubt.committed?.(result); }, error => { over(); this.failed(doubt, error, false); })
+      sent.then(result => { over(); this.paintNotice({ settling: true }); doubt.committed?.(result); }, error => { over(); this.failed(doubt, error, false); })
         .finally(() => { this.settled(doubt.item.id); if (this.gone && !this.doubts.size) this.deafen(); });
     }
   }
@@ -880,17 +891,26 @@ export class StackFeed {
     return () => {
       let over = false;
       for (const [key, notice] of this.notices) if (notice.shows === what && notice.at < began) { this.notices.delete(key); over = true; }
-      if (over) this.paintNotice();
+      if (over) this.paintNotice({ settling: true });
     };
   }
   // The page's status line says every act not settled and every refusal not
   // over; with none, a line still showing what it last said goes quiet, and one
   // something else has written since is left as it is.
-  paintNotice() {
+  paintNotice({ settling = false } = {}) {
     const words = [...this.notices.values()].map(notice => notice.words).join(' ');
-    if (words) { if (words !== this.noticeShown || this.line()?.textContent !== words) this.status(words); this.noticeShown = words; return; }
-    if (this.noticeShown && this.line()?.textContent === this.noticeShown) this.status('');
-    this.noticeShown = '';
+    // showLine replaces the text node, then appends the page's close button.
+    // A new writer owns a new node, even if it used exactly the same words.
+    const line = this.line(), text = line?.firstChild ?? line;
+    const ours = this.noticeShown && text === this.noticeText && text?.textContent === this.noticeShown;
+    // Removing one of several notices must not reclaim another writer's line.
+    if (!ours && settling) { this.noticeShown = ''; this.noticeText = null; return; }
+    if (ours ? this.noticeShown !== words : words) {
+      this.status(words);
+      const painted = this.line();
+      this.noticeText = words ? painted?.firstChild ?? painted : null;
+    }
+    this.noticeShown = words;
   }
   // The page goes (unloaded, or a move in place ended its run): an act not
   // settled still goes again as Theseus answers, so it is made once whatever
@@ -940,12 +960,20 @@ export class StackFeed {
         this.archiveReads.set(envelope.operation_id, this.captureArchive?.(item.id, envelope.args.through, projected) ?? null);
       finishArchive = this.archiveReads.get(envelope.operation_id);
     }
-    let receipt;
-    try { receipt = await this.commandOf(envelope, timing); } catch (error) { throw new ActFailure(envelope, { error }); }
+    let receipt, failure;
+    try {
+      receipt = await this.commandOf(envelope, timing, {
+        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null),
+        checkAgain: () => this.askAgain(envelope.operation_id),
+      });
+    } catch (error) { failure = new ActFailure(envelope, { error }); }
     if (receipt?.status !== 'committed') {
       if (clearing && receipt?.recorded === true && receipt.operation_id === envelope.operation_id)
         this.archiveReads.delete(envelope.operation_id);
-      throw new ActFailure(envelope, { receipt });
+      failure ??= new ActFailure(envelope, { receipt });
+      if (kind === 'message.fold' && notTaken(failure).kind === 'conflict')
+        return this.checkSavedFold(item, current, failure);
+      throw failure;
     }
     if (kind === 'stack.tag') return receipt.result;
     if (clearing) {
@@ -985,6 +1013,29 @@ export class StackFeed {
       }
     }
     return receipt.result;
+  }
+  // A reply or a second tab can have saved this very fold. Check just that
+  // message before dropping the optimistic paint or warning. Never resend it.
+  async checkSavedFold(item, current, failure) {
+    const { topic_id, seq, id } = current, { args, expected } = failure.envelope;
+    let row;
+    if (!this.gone && this.readNamed && Number.isSafeInteger(seq)) {
+      try {
+        const page = checkedView(await this.readNamed('message_acts', { topic_id, cursor: seq + 1, limit: 1 }), this.instanceId);
+        if (page.topic_id === topic_id) row = page.items?.[0];
+      } catch { /* The normal acts refresh still follows a failed check. */ }
+    }
+    if (row?.message_id !== id || row.seq !== seq || !(row.acts?.fold_revision > expected.fold_revision) ||
+        typeof row.acts.folded !== 'boolean') {
+      failure.foldNotice = 'Could not check the saved fold. Reading the card again.';
+      throw failure;
+    }
+    const latest = this.messages().get(id) ?? current;
+    for (const copy of new Set([item, current, latest])) copy.acts = laterActs(copy.acts, row.acts);
+    const { folded, fold_revision, starred } = latest.acts;
+    if (args.folded && starred) failure.foldNotice = STARRED_FOLD_REASON;
+    else if (folded === args.folded) return { message_id: id, folded, fold_revision };
+    throw failure;
   }
   // The message's entry, its stack and its card.
   entryFor(id) { return entries(this.list).find(entry => entry.dataset.id === id) ?? null; }
@@ -1808,7 +1859,7 @@ export class StackFeed {
           return this.applySavedFold(item, focus && (doc.activeElement === active || doc.activeElement === doc.body), hide);
         })).then(Boolean, error => this.refuseFold(error.message));
       }
-      if (this.state.peeked.has(item.id)) {
+      if (this.state.peeked.has(item.id) || this.state.reading?.has(item.id) || this.state.landingPeeks?.has(item.id)) {
         this.captureEmptyReply?.(item.id)?.();
         return this.applySavedFold(item, focus);
       }
@@ -1816,7 +1867,8 @@ export class StackFeed {
     const reason = this.foldReason(item, on);
     if (reason) return this.refuseFold(reason, item, readerView);
     if (Boolean(acts.folded) === on) return false;
-    this.state.peeked.delete(item.id);
+    if (on) this.releaseFoldPeek(item.id);
+    else this.state.peeked.delete(item.id);
     const closeReply = on && this.captureEmptyReply?.(item.id);
     const sent = this.act('message.fold', item, { folded: on }, [], { committed: closeReply ? () => {
       if (this.actsOf(item.id, item).folded && closeReply()) this.arrange();
@@ -1852,9 +1904,14 @@ export class StackFeed {
     foldInMotion(this.list.ownerDocument, entry, change, true,
       { afterHold: !floating && this.acting });
   }
+  releaseFoldPeek(id) {
+    this.state.peeked.delete(id);
+    this.state.reading?.delete(id);
+    this.state.landingPeeks?.delete(id);
+  }
   applySavedFold(item, focus, hideReply = null) {
     const timing = timingCall(this, 'beginTiming', 'fold');
-    this.state.peeked.delete(item.id);
+    this.releaseFoldPeek(item.id);
     this.paintMessageFold(item.id, focus, hideReply);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
     finishPaint(timing, 'fold_dom');
@@ -2580,12 +2637,18 @@ export class StackFeed {
   gestureTarget(target) {
     if (target?.closest?.('#reader')) return null;
     const entry = entryOf(this.list, target);
+    // A shrinking fold slot can be inert, so the hit can also be on
+    // the surrounding reply list. Neither is a dossier handle.
+    if (target?.closest?.('.record-fold-space,.stack-record-toggle,.stack-earlier') ||
+        !entry && target?.closest?.('.stack-replies')) return null;
     const section = target?.closest?.('.reply-stack');
+    // A folded head's slot belongs directly to the section, outside the replies.
+    if (target === section && section?.querySelector(':scope > .record-fold-space')) return null;
     const found = stackOf(this.list, entry ?? (section && this.entryFor(section.dataset.stack)));
     if (!found) return null;
     const byline = section?.dataset.unframed === 'true' ? dossierHandle(section) : null;
     const control = byline && target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
-    const chrome = !entry || target.closest('.stack-head,.stack-toggle') ||
+    const chrome = !entry || target.closest('.stack-head,.stack-toggle,.dossier-cover') ||
       byline?.contains(target) && !byline.matches('.fold-line') && !byline.contains(control);
     return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
   }
@@ -2645,8 +2708,10 @@ export class StackFeed {
     return dismiss;
   }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).
-  swipeAct(target, folds, through = false) {
-    const gesture = this.gestureTarget(target);
+  swipeAct(target, folds, through = false, started) {
+    const gesture = started === null ? null : this.gestureTarget(target);
+    if (started && (!gesture || started.whole !== gesture.whole || started.item?.id !== gesture.item?.id ||
+        started.found.stack.id !== gesture.found.stack.id || started.found.section !== gesture.found.section)) return;
     if (!gesture) return this.refuseFold('Nothing to fold here');
     if (gesture.whole && folds) return this.keepDossier(gesture.found.stack, { keyboard: false });
     if (gesture.whole && !folds && positionOf(gesture.found.stack)?.below) return this.setAside(gesture.found.stack, false);
@@ -2723,7 +2788,8 @@ export class StackFeed {
     const workflow = this.singleDossierWorkflow;
     if (workflow?.view.enabled && workflow.view.root === root) {
       const section = workflow.view.section();
-      return workflow.putAway({ archived, departure: section && this.departSingleDossier(section) });
+      // Explicit Close stops at the Dock. Archive and swipe triage still advance.
+      return workflow.putAway({ archived, advance: archived, departure: section && this.departSingleDossier(section) });
     }
   }
 
@@ -2738,16 +2804,25 @@ export class StackFeed {
   singleDossierSwipe(target, desktop = false) {
     const workflow = this.singleDossierWorkflow;
     const view = workflow.view, root = view.root, section = view.section();
-    if (!section?.contains(target) || (workflow.pending && root !== workflow.pendingPreview) || writing(this.doc.activeElement) ||
-        this.doc.getSelection()?.isCollapsed === false) return null;
-    if (target.closest('input,textarea,select,[contenteditable]')) return null;
-    const current = () => !this.gone && view.enabled && view.root === root && view.section() === section &&
-      section.isConnected && !writing(this.doc.activeElement);
+    if (!section?.contains(target) || writing(target) || target.closest('[contenteditable]')) return null;
+    const sameSelection = workflow.sameSelection();
+    // Inline Reply can keep the caret after a post or Dock restore.
+    // Leave text selections, open sheets and other editors alone.
+    const current = () => {
+      const focus = this.doc.activeElement;
+      if (writing(focus) && (focus.selectionStart !== focus.selectionEnd ||
+          !focus.matches('#new-message-sheet:not([open]) #inline-center-dossier-reply textarea[id$="-writing-body"]'))) return false;
+      return !this.gone && sameSelection() && view.enabled && view.root === root && view.section() === section &&
+        section.isConnected && workflow.pendingRoot !== root && this.doc.getSelection()?.isCollapsed !== false;
+    };
+    if (!current()) return null;
     if (this.doc.documentElement.dataset.foldOnSwipe === 'on') {
       // Capture the card at gesture start. A swipe on the name bar always
       // moves the dossier, even when the preference is on.
       const gesture = this.gestureTarget(target);
-      if (gesture?.item && !gesture.whole) {
+      if (!gesture) return null;
+      if (!gesture.whole) {
+        if (!gesture.item) return null;
         const { item } = gesture;
         return Object.assign(() => {
           if (current() && section.contains(target) && this.gestureTarget(target)?.item?.id === item.id)
@@ -2757,7 +2832,11 @@ export class StackFeed {
     }
     return oneDossierSwipe(section, {
       current, desktop, prepareTrash: () => this.prepareSingleDossierTrash(root),
-      capture: node => this.departSingleDossier(node),
+      capture: node => {
+        const departure = this.departSingleDossier(node);
+        if (departure) departure.swipe = node;
+        return departure;
+      },
       putAway: options => { void workflow.putAway(options); },
     });
   }
@@ -2830,6 +2909,7 @@ export class StackFeed {
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;
       const gesture = this.gestureTarget(target);
+      if (!gesture && target.closest?.('.reply-stack')) return null;
       const aboveMore = (gesture?.whole && positionOf(gesture.found.stack)?.below === false) ||
         this.starredDossierSwipe(gesture);
       const dossier = aboveMore ? this.prepareDossierSwipe(gesture, true) : null;
@@ -2838,12 +2918,12 @@ export class StackFeed {
         if (this.gone) return;
         const folds = swipeFolds(across);
         if (folds && dossier) dossier();
-        else this.swipeAct(target, folds, option);
+        else this.swipeAct(target, folds, option, gesture);
       };
       act.allowMeta = Boolean(dossier);
       act.drag = dossier ? dossier.drag : this.starredDragAt(target);
       return act;
-    }, undefined, { allowMeta: true });
+    }, undefined, { allowMeta: true, strictVertical: true });
   }
   // Stack keys on a message or its chevron, never in writing. Left takes the
   // visible outline first; Right opens the stack before it crosses panes.
@@ -2904,8 +2984,9 @@ export class StackFeed {
       event.preventDefault();
       this.undo(); return;
     }
-    const cover = (done || archive) && at.matches?.('.dossier-cover, .stack-frame-head .stack-name');
-    const title = cover || (archive && at.classList?.contains('stack-head')) ||
+    const tab = at.classList?.contains('stack-head') && !at.closest('.only-new');
+    const cover = (done || archive) && (tab || at.matches?.('.dossier-cover, .stack-frame-head .stack-name'));
+    const title = tab || cover || (archive && at.classList?.contains('stack-head')) ||
       at.classList?.contains('stack-toggle') || at.matches?.('.stack-frame-head .stack-name');
     const entry = title ? this.entryFor(at.closest('.reply-stack')?.dataset.stack) : entryOf(this.list, at);
     if (!entry || !(title || at === cardIn(entry) || at.classList?.contains('fold-line'))) return;

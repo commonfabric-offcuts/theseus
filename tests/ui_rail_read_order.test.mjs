@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RailReadOrder } from '../web/rail-read-order.mjs';
 import { reloader } from '../web/live.mjs';
-import { ThingsRail } from '../web/things-rail.mjs';
+import { SECTIONS, ThingsRail } from '../web/things-rail.mjs';
 import { DossierTagPanel } from '../web/dossier-tag-panel.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
@@ -70,6 +70,27 @@ test('visible pagination gaps retain priority while a pass is open', async () =>
   assert.deepEqual(calls, ['Links page 1', 'Links page 2', 'dimming']);
 });
 
+test('1353 Knowledge combines shared links while the ordinary rail keeps pull requests separate', () => {
+  const rows = ['PR', 'WEB', 'PREVIEW'].map(kind => ({ kind, url: 'https://example.org/' + kind, topic_first: true }));
+  rows.push({ ...rows[0], topic_first: false });
+  const rendered = {};
+  const rail = Object.assign(Object.create(ThingsRail.prototype), {
+    handles: { bootstrap: {}, sharedLinks: { rows } }, doc: {}, nothing: {},
+    notebookFrom: null, filesFrom: null, buildFrom: null,
+    sections: new Map(SECTIONS.map(([key]) => [key, { details: {}, body: {} }])),
+    links: { section(items) { rendered.links = items.map(row => row.kind); }, focusKey() {}, restoreFocus() {} },
+    linkSection(items) { rendered.prs = items.map(row => row.href); },
+  });
+  rail.paint({});
+  assert.deepEqual(rendered, { links: ['WEB', 'PREVIEW'], prs: [rows[0].url] });
+  rail.knowledgeResources = { contains: () => false };
+  rail.paint({});
+  assert.deepEqual(rendered, { links: ['PR', 'WEB', 'PREVIEW'], prs: [] });
+  rail.knowledgeResources = null;
+  rail.paint({});
+  assert.deepEqual(rendered, { links: ['WEB', 'PREVIEW'], prs: [rows[0].url] });
+});
+
 const knowledgeFile = (topic, seq) => ({ topic_id: topic.id, cursor: [seq, 'file-' + seq],
   attachment: { id: 'file-' + seq }, source_ref: { kind: 'message', id: 'm-' + seq } });
 
@@ -102,6 +123,74 @@ function knowledgeFilesFixture() {
     return { topic_id: topic.id, items: [knowledgeFile(topic, 1)], next_cursor: null };
   }
 }
+
+function sparseKnowledgeFiles(...windows) {
+  const fixture = knowledgeFilesFixture();
+  const { rail, topic, calls } = fixture;
+  rail.handles.view = async (name, { cursor }) => {
+    if (name === 'topic_tools') return { linked: [] };
+    assert.equal(name, 'topic_files');
+    calls.push(cursor ?? null);
+    const index = cursor ? windows.length - cursor[0] / 1000 : 0;
+    const items = windows[index].map(seq => knowledgeFile(topic, seq));
+    return { topic_id: topic.id, items, ...(!cursor && { total_at_least: items.length }),
+      next_cursor: index + 1 === windows.length ? null : [(windows.length - index - 1) * 1000, null] };
+  };
+  return fixture;
+}
+
+test('1353 Files skips text-only windows, stops on a file and skips another gap on Show more', async () => {
+  const { rail, calls } = sparseKnowledgeFiles([], [], [2800], [], [500]);
+  await rail.reload();
+  assert.deepEqual(calls, [null, [4000, null], [3000, null]]);
+  assert.equal(rail.lastFound.filesCount.label, '1+');
+  assert.deepEqual(rail.lastFound.imagesNext, [2000, null]);
+  await rail.moreKnowledgeFiles({ disabled: false }, rail.lastFound.imagesNext, 1);
+  assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [2800, 500]);
+  assert.equal(rail.lastFound.filesCount.label, '2');
+  assert.equal(rail.lastFound.imagesNext, null);
+  assert.equal(calls.length, 5);
+});
+
+test('1353 Files bounds automatic work, resumes on request and caches the exhausted shelf', async () => {
+  const { rail, calls } = sparseKnowledgeFiles([], [], [], [], [], [1]);
+  await rail.reload();
+  await rail.reload();
+  assert.equal(calls.length, 4);
+  assert.equal(rail.lastFound.filesCount.label, '');
+  assert.deepEqual(rail.lastFound.imagesNext, [2000, null]);
+  await rail.moreKnowledgeFiles({ disabled: false }, rail.lastFound.imagesNext, 0);
+  await rail.reload();
+  assert.deepEqual(calls.slice(4), [[2000, null], [1000, null]]);
+  assert.equal(rail.lastFound.filesCount.label, '1');
+  assert.equal(rail.lastFound.images[0].attachment.id, 'file-1');
+});
+
+test('1353 a confirmed empty Files shelf is distinct from one with unchecked older messages', async () => {
+  const { rail, calls } = sparseKnowledgeFiles([], [], []);
+  await rail.reload();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(rail.lastFound.filesCount, { exact: true, count: 0, label: '0' });
+  assert.equal(rail.lastFound.imagesNext, null);
+});
+
+test('1353 leaving Knowledge during an empty window stops the search before the next read', async () => {
+  const { rail, calls, started, release } = sparseKnowledgeFiles([], [], [3]);
+  const view = rail.handles.view;
+  rail.handles.view = async (name, args) => {
+    if (args.cursor) { started.resolve(); await release.promise; }
+    return view(name, args);
+  };
+  const first = rail.reload();
+  await Promise.race([started.promise, first]);
+  rail.serial++;
+  rail.knowledgeResources = null;
+  release.resolve();
+  await first;
+  assert.deepEqual(calls, [null, [2000, null]]);
+  assert.equal(rail.lastFound, undefined);
+  assert.equal(rail.keptKnowledgeFiles, undefined);
+});
 
 test('Knowledge Files keeps a delayed continuation when another commit refreshes the same topic version', async () => {
   const { rail, calls, started, release } = knowledgeFilesFixture();
@@ -345,7 +434,7 @@ test('the rail starts with a secondary in flight and a refused rail pass release
 
 test('a file change supersedes a cached image and message read at the same topic version', async () => {
   const kept = new Map();
-  const rail = { kept, serial: 0, topicId: 'topic', changed() {} };
+  const rail = { kept, serial: 0, topicId: 'topic', retireReads: ThingsRail.prototype.retireReads, changed() {} };
   const readPlace = ThingsRail.prototype.readPlace.bind(rail);
   const filesChanged = ThingsRail.prototype.filesChanged.bind(rail);
   const place = { id: 'topic', version: 3 };
@@ -385,7 +474,8 @@ test('a Files read overtaken by another rail run cannot repopulate the topic cac
 test('411 an off-topic file change drops only the named pair across page runs', () => {
   const shell = new Shell({ doc: null, win: null });
   const rail = { topicId: 'b', kept: new Map([['a', {}], ['b', {}]]), serial: 1,
-    filesChanged: ThingsRail.prototype.filesChanged, changed: () => assert.fail('an off-topic event cannot restart this rail') };
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged,
+    changed: () => assert.fail('an off-topic event cannot restart this rail') };
   shell.follow(rail);
   const checkpoint = after_seq => ({ instance_id: 'instance', actor_id: 'reader', authority_id: 'a', authority_epoch: 'e', after_seq });
   assert.deepEqual(shell.startFileChanges(checkpoint(5)), checkpoint(5));
@@ -419,7 +509,7 @@ test('411 the saved pair waits for actor coverage before it is used on return', 
 test('411 a gap drops every saved pair and fences the in-flight fill', async () => {
   const shell = new Shell({ doc: null, win: null });
   const rail = { topicId: 'a', serial: 1, kept: new Map([['b', {}]]),
-    filesChanged: ThingsRail.prototype.filesChanged, changed() {} };
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged, changed() {} };
   shell.follow(rail);
   const images = pending();
   const pendingRead = ThingsRail.prototype.readPlace.call(rail, name =>
@@ -478,7 +568,7 @@ test('411 a workspace access change drops its closed topics and fences its activ
       ['a', { value: { place: place('a', 'x') } }],
       ['c', { value: { place: place('c', 'z') } }],
     ]),
-    filesChanged: ThingsRail.prototype.filesChanged,
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged,
     fileWorkspaceChanged: ThingsRail.prototype.fileWorkspaceChanged,
     changed: () => { reloads++; },
   };
@@ -505,6 +595,7 @@ test('411 a message edit discards only matching saved reads and fences an in-fli
   const rail = { topicId: 'b', serial: 1,
     kept: new Map([['a', { value: { messages: [{ id: 'ma' }] } }], ['c', { value: { messages: [{ id: 'mc' }] } }]]),
     messageEdited: ThingsRail.prototype.messageEdited, filesChanged: ThingsRail.prototype.filesChanged,
+    retireReads: ThingsRail.prototype.retireReads,
     changed: () => { reloads++; },
   };
   shell.follow(rail);

@@ -4,7 +4,7 @@ const screenScales = new Map([[144, 2], [192, 2], [216, 3]]);
 const PNG_PREFIX_BYTES = 64 * 1024;
 async function pngMetadata(file, bytes) {
   let start = 0;
-  let scale, exif = false;
+  let dpi, exif = false;
   for (let at = 33; at + 12 <= file.size;) {
     // Ancillary chunks can precede pHYs. Skip their contents, reading the
     // next header when the chunk runs past this window.
@@ -17,20 +17,20 @@ async function pngMetadata(file, bytes) {
     const kind = bytes.getUint32(offset + 4);
     const next = at + 12 + length;
     if (next > file.size || kind === 0x49444154 || kind === 0x49454e44) break;
-    if (kind === 0x70485973 && scale === undefined) { // pHYs
-      scale = 1;
+    if (kind === 0x70485973 && dpi === undefined) { // pHYs
+      dpi = 0;
       if (length === 9 && bytes.getUint8(offset + 16) === 1) {
         const across = bytes.getUint32(offset + 8);
-        if (across === bytes.getUint32(offset + 12)) scale = screenScales.get(Math.round(across * .0254)) ?? 1;
+        if (across === bytes.getUint32(offset + 12)) dpi = across * .0254;
       }
     }
     if (kind === 0x65584966) exif = true; // eXIf
     at = next;
   }
-  return { scale: scale ?? 1, exif };
+  return { dpi, exif };
 }
 
-export async function pngPicture(file) {
+export async function pngInfo(file) {
   if (file.type && file.type !== 'image/png' && file.type !== 'image/apng') return null;
   try {
     const bytes = new DataView(await file.slice(0, PNG_PREFIX_BYTES).arrayBuffer());
@@ -39,6 +39,15 @@ export async function pngPicture(file) {
     const width = bytes.getUint32(16), height = bytes.getUint32(20);
     return width && height ? { width, height, ...await pngMetadata(file, bytes) } : null;
   } catch { return null; }
+}
+
+// Thumbnails recognize just the known screen scales. A standalone image
+// can instead use the physical resolution directly.
+export async function pngPicture(file) {
+  const info = await pngInfo(file);
+  if (!info) return null;
+  const { width, height, dpi, exif } = info;
+  return { width, height, scale: screenScales.get(Math.round(dpi)) ?? 1, exif };
 }
 
 export const shownSize = (width, height, scale = 1) => ({

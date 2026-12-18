@@ -39,6 +39,12 @@ export function readingMovement(doc, within = null, at = doc.activeElement) {
 // :hover alone is not selection (in particular, a rail topic's hover).
 export const plainReturn = event => event?.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 
+export function focusedDossier(host, target = host.ownerDocument.activeElement) {
+  if (!target?.matches?.('.stack-toggle, .stack-head, .stack-frame-head .stack-name') || target.closest('.only-new')) return null;
+  const section = target.closest('.reply-stack');
+  return section?.parentElement === host ? section : null;
+}
+
 // Whether some of the element is actually drawn in the viewport and its
 // scrolling ancestors. A retained .lit or DOM focus outside that area is no
 // visible promise. This reads geometry only; it never scrolls or moves focus.
@@ -100,11 +106,12 @@ export function visibleFeedSelection(doc, host, shown) {
     const surface = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : shown(entry);
     if (returnShown(surface, doc)) return { entry, dossier: surface !== entry && surface?.matches?.('.reply-stack') ? surface : null };
   }
-  // With no lit message, a focused chevron draws the dossier outline, even
-  // after pointer focus. Its current title-bar Reply owns the target (StackFeed).
-  if (!host.querySelector('.lit') && host.contains(at) && at?.matches?.('.stack-toggle') && !at.closest('.only-new') && returnShown(shown(at), doc)) {
-    const entry = at.closest('.reply-stack')?.querySelector(':scope > [data-id]');
-    if (entry) return { entry, dossier: at.closest('.reply-stack') };
+  // A focused dossier handle draws the whole outline. Its title-bar Reply
+  // owns Return even when focus arrived there after Send or a pointer press.
+  const dossier = focusedDossier(host, at);
+  if (dossier && returnShown(dossier, doc)) {
+    const entry = dossier.querySelector(':scope > [data-id]');
+    if (entry) return { entry, dossier };
   }
   return null;
 }
@@ -124,17 +131,15 @@ export const archiveDossierKey = event => event.key === 'ArrowRight' && event.me
 export const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
   !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
 
-// Reader accelerators target the same offered choices as the open palette.
-export function readerDossierKey(event) {
+// Only shortcuts for the displayed card belong to the Reader. The
+// composer owns Return when focus is outside the open message menu.
+export function readerMessageKey(event, { menu = false } = {}) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       event.target?.closest?.('input, textarea, select, [contenteditable], [role="textbox"], .composer')) return null;
-  if (archiveDossierKey(event)) return 'aside';
   if (fileDossierKey(event)) return 'File to wiki…';
-  if (event.ctrlKey) return null;
-  if (event.altKey) return !event.metaKey && !event.shiftKey && event.code === 'KeyT' ? 'Tags…' : null;
-  if (!event.metaKey) return null;
-  if (event.key === 'ArrowRight') return event.shiftKey ? 'mark-done' : 'keep-dossier';
-  return !event.shiftKey && event.key === 'Backspace' ? 'trash' : null;
+  if (event.shiftKey || event.ctrlKey || event.altKey) return null;
+  if (menu && event.metaKey && event.key === 'Enter') return 'reply';
+  return !event.metaKey && event.key === 'x' ? 'fold' : null;
 }
 
 export function keyAction(event) {
@@ -155,6 +160,7 @@ export const KEY_WORDS = [
   ['⌘Return', 'starts a new message in the topic the keys are on, or in the outcome\'s Conversation'],
   ['Option-D · Option-N · Option-S · Option-C · Option-M', 'opens Dossier with Option-D. Option-N opens Note. Option-S opens Search. Option-C opens Conversation. Option-M also opens Dossier. The shortcuts work while typing without inserting a character. Tab and Shift-Tab switch modes from the writing box after its pickers and from the search box. Use Up, Down and Return to open a search result. ⌘Return opens it in a new tab. After clicking Dossier, Note or Conversation, Return or ⌘Return sends. In a text field Return makes a new line and ⌘Return sends'],
   ['⌘↑ ⌘↓', 'move an outcome, or a topic within its outcome, up or down; your order is kept wherever you sign in'],
+  ['⇧⌘-click', 'a topic to write to it in the pencil sheet.'],
   ['⌥-click · ⇧⌥-click', 'dim or undim a topic or outcome name in the left rail with Option-click. Option-Shift-click keeps only that topic and its outcome, or the clicked outcome’s branch, bright. Command-click opens the link in a new tab.'],
   ['⌘Z', 'puts the last move back'],
 ];

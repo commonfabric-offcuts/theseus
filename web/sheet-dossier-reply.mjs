@@ -9,7 +9,7 @@ import { ComposeBar } from './compose-bar.mjs';
 import { clipboardHoldsImage, clipboardImage } from './image-pick.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
-import { imageChoices, namedPastedImage, pasteImageError, writingState } from './writing-helpers.mjs';
+import { imageChoices, imagesReadyForSend, namedPastedImage, pasteImageError, pasteImages, writingState } from './writing-helpers.mjs';
 
 const canReply = item => Boolean(item && !item.whisper && !item.withheld && !item.removal && !item.withdrawal);
 const sourceMatches = (source, ref, { topicId, rootId }, instanceId) =>
@@ -65,12 +65,7 @@ export class SheetDossierReply {
       }
     });
     this.form.addEventListener('submit', event => { event.preventDefault(); this.send(); });
-    this.field.addEventListener('paste', event => {
-      const items = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
-      if (!items.length) return;
-      event.preventDefault();
-      this.addImages(items.map(item => item.getAsFile()));
-    });
+    this.field.addEventListener('paste', event => pasteImages(event, files => this.addImages(files)));
     listenForFileDrop(this.field, () => this.current() && !this.plus.disabled, async files => {
       const choice = this.choice;
       try {
@@ -126,6 +121,9 @@ export class SheetDossierReply {
   }
 
   checkOnOpen(entries) {
+    // Reopening the same posted dossier retains its choice and draft, but
+    // must not revive an earlier shortcut that is still awaiting a picture.
+    this.opening = Symbol();
     this.followFailure = null;
     const choice = this.choice;
     if (choice?.editor && !entries.has(choice.item.id)) choice.sourceState = 'checking';
@@ -188,7 +186,8 @@ export class SheetDossierReply {
       !samePin(presentation.sourceAuthority, registry.runtime.current);
     const writable = current && !blocked && !error;
     const active = writable && !pending && !busy;
-    const state = editor && writingState(editor, { active });
+    const imageWork = active && registry.sessionFor(editor).uploads.selectionWork();
+    const state = editor && writingState(editor, { active, imageWork });
     const related = item ?? this.latest;
     this.field.hidden = !related;
     this.field.readOnly = !active;
@@ -221,7 +220,7 @@ export class SheetDossierReply {
         'The reply’s message is unavailable. Saved writing is kept.';
     const words = !choice ? this.followFailure?.error || (related ? 'Reading reply draft…' : '') :
       error || (!available ? unavailable : busy ? 'Sending reply…' : pending ? 'Checking whether the reply was sent…' :
-      blocked ? 'Continue this saved reply in Conversation.' : choice.imageNotice || imageBarrier(editor) ||
+      blocked ? 'Continue this saved reply in Conversation.' : choice.imageNotice || (imageWork ? 'Uploading images…' : imageBarrier(editor)) ||
       (written(editor.draft) ? registry.status(editor) : this.sentWords));
     if (this.status.textContent !== words) this.status.textContent = words;
     this.paintImages(choice, active);
@@ -425,24 +424,30 @@ export class SheetDossierReply {
     }, id => uploads.preview(id));
   }
 
-  async send() {
+  async send(onConfirmed = null) {
     const choice = this.choice;
     this.paint();
     if (!choice || this.choice !== choice || !this.current() || this.api.signedOut || this.sendButton.disabled) return;
     const { editor, presentation, registry } = choice;
+    const imageWork = registry.sessionFor(editor).uploads.selectionWork();
+    const opening = this.opening;
+    const current = () => this.choice === choice && !this.disposed && !this.host.hidden &&
+      this.opening === opening && this.current() && !this.api.signedOut && !editor.peopleSignedOut &&
+      registry.isCurrent(presentation, editor);
     this.field.focus({ preventScroll: true });
     choice.busy = true;
     this.paint();
     try {
+      if (imageWork && (!await imagesReadyForSend(editor, imageWork) || !current())) return;
       const { localVersion, clientCycleId, sourceRef } = editor;
       const source = checkedView(await this.api.view('source', sourceRef), this.bootstrap.instance_id);
-      if (this.choice !== choice || !this.current() || !registry.isCurrent(presentation, editor) ||
-          localVersion !== editor.localVersion || clientCycleId !== editor.clientCycleId) return;
+      if (!current() || localVersion !== editor.localVersion || clientCycleId !== editor.clientCycleId) return;
       if (!sourceMatches(source, sourceRef, this.posted, this.bootstrap.instance_id)) throw Error('The reply’s message is unavailable. Saved writing is kept.');
       if (editor.conflict || editor.authorityRecovery || hasOtherWriting(editor) || imageBarrier(editor) || pendingReply(editor) ||
           !samePin(presentation.sourceAuthority, registry.runtime.current)) return;
       const sending = registry.send(editor, { presentation, stay: true, replyArchiveConfirmed: false });
       choice.attempt = editor.submissions.at(-1);
+      choice.onConfirmed = onConfirmed;
       const result = await sending;
       if (this.choice !== choice) return;
       if (result?.status === 'confirmed' && !result.detached && !written(editor.draft)) this.finish();
@@ -461,11 +466,14 @@ export class SheetDossierReply {
   }
 
   finish() {
+    const { onConfirmed } = this.choice;
+    this.choice.onConfirmed = null;
     this.choice.attempt = null;
     this.choice.explicit = false;
     this.choice.imageNotice = '';
     this.sentWords = 'Reply sent';
     this.paint();
     this.sent();
+    onConfirmed?.();
   }
 }

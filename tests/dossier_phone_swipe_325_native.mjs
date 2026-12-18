@@ -296,9 +296,8 @@ try {
     assert.equal((await keyboardArchive).status, 'committed');
     const keyboardTarget = page.locator(feedTitle);
     await keyboardTarget.waitFor();
-    const keyboardIndicator = await keyboardTarget.evaluate(node => (
-      node.classList.contains('stack-name') ? getComputedStyle(node).outlineStyle :
-        getComputedStyle(node.closest('.reply-stack')).getPropertyValue('--stack-tab-shadow').trim()));
+    const keyboardIndicator = await keyboardTarget.evaluate(node =>
+      getComputedStyle(node.closest('.reply-stack')).getPropertyValue('--stack-tab-shadow').trim());
     assert.notEqual(keyboardIndicator, '', 'Command-Right keeps the next dossier selected');
     assert.notEqual(keyboardIndicator, 'none', 'Command-Right keeps the keyboard indicator');
     assert.equal(await keyboardTarget.getAttribute('data-dossier-focus'), 'keyboard');

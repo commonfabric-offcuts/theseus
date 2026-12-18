@@ -9,6 +9,7 @@
 }
 .one-dossier-caught-up h2 { margin: 0; font-size: 1.35rem; font-weight: 650; letter-spacing: -.01em; }
 .one-dossier-caught-up p { margin: 0; color: var(--muted); font-size: .95rem; line-height: 1.5; }
+.one-dossier-caught-up [data-dossier-arrival] + p { margin-block-start: .875rem; }
 .one-dossier-caught-up button {
   max-inline-size: 28rem;
   min-inline-size: 0;
@@ -93,7 +94,7 @@
   container: pencil-sheet / inline-size;
 }
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer[data-kind=dossier-reply] {
-  grid-template-columns: auto fit-content(16rem) minmax(0, 1fr) auto auto;
+  grid-template-columns: auto fit-content(16rem) var(--pencil-to-save, minmax(0, 1fr) auto) auto;
   grid-template-areas:
     "kinds who to status close"
     "review review review review review"

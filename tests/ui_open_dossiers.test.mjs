@@ -10,6 +10,38 @@ const remainingPage = rows.slice(40);
 const oldCursor = 'old cursor';
 const freshCursor = 'fresh cursor';
 
+test('Hide quiet starts hidden and only a confirmed Feed reveals it in both Docks', () => {
+  const doc = miniDocument(), details = doc.createElement('details');
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, chooseView() {}, popup: doc.createElement('dialog'), popupHead: doc.createElement('div'),
+    rail: { part: { details, sum: { before() {} } } }, invalidate() {}, paint() {},
+  });
+  dock.popupHide = dock.hideQuietButton();
+  dock.rail.hideQuiet = dock.hideQuietButton();
+  const check = hidden => {
+    assert.equal(dock.popupHide.hidden, hidden);
+    assert.equal(dock.rail.hideQuiet.hidden, hidden);
+  };
+  check(true);
+  dock.paintViewMode();
+  check(true);
+  dock.setSingleDossierMode({ available: false, enabled: false });
+  check(true);
+  dock.setSingleDossierMode({ available: true, enabled: false });
+  for (let i = 0; i < 3; i++) {
+    check(false);
+    for (const host of [dock.popup, details]) assert.equal(host.getAttribute('data-single-dossier-dock'), null);
+    dock.paintViewMode();
+  }
+});
+
+test('a Feed-only reader can hide quiet dossiers without a view preference', () => {
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), { doc: miniDocument(), chooseView: null });
+  dock.popupHide = dock.hideQuietButton();
+  dock.paintViewMode();
+  assert.equal(dock.popupHide.hidden, false);
+});
+
 test('a refused kept swipe restores the last current row that was not refused', () => {
   const rail = Object.assign(Object.create(OpenDossiers.prototype), {
     current: 'original',
@@ -261,4 +293,19 @@ test('1210 an in-flight Dock move holds reply ranks and its Undo restores a shar
   assert.deepEqual(paint([reply, a, row('b', 10, 2)]), ['a', 'b', 'c']);
   view.pointerOver = false;
   assert.deepEqual(paint([reply, a, row('b', 10, 2)]), ['c', 'a', 'b']);
+});
+
+test('the Dock shortcut follows the live center before the swipe updates the row highlight', async () => {
+  const calls = [];
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    singleDossier: true, current: 'old', centeredDossier: () => 'new',
+    readCurrent: () => true, placements: new Map(), close() {},
+    rowProjection: row => ({ root_id: row.dataset.openDossier }),
+    quietDossier: row => calls.push(['quiet', row.root_id]),
+    jump: (id, still, options) => calls.push([options.action, id]),
+  });
+  for (const id of ['new', 'old']) {
+    await dock.dockShortcut({ isConnected: true, dataset: { openDossier: id }, getClientRects: () => [{}] });
+  }
+  assert.deepEqual(calls, [['close', 'new'], ['quiet', 'old']]);
 });

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
-import { GAP } from '../web/message-fold-swipe.mjs';
+import { DONE_GAP } from '../web/message-fold-swipe.mjs';
 
 const [out, engine = 'chromium', only] = process.argv.slice(2);
 const { [engine]: type } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
@@ -92,6 +92,7 @@ try {
       const prefer = async (name, before) => {
         step = 'preference ' + name;
         if (phone) await press(page.locator('#rail-open'));
+        if (!await pref.isVisible()) await press(page.locator('#rail .rail-prefs summary'));
         await pref.scrollIntoViewIfNeeded();
         assert.equal(await choice(before).getAttribute('aria-pressed'), 'true');
         assert.equal(await pref.locator('[title]').count(), 0);
@@ -105,8 +106,8 @@ try {
         if (phone) await page.keyboard.press('Escape');
         await frames();
       };
-      const swipe = async (node, action, atTop = false) => {
-        if (!phone) await page.waitForTimeout(GAP + 30);
+      const swipe = async (node, action, atTop = false, preview = '') => {
+        await page.waitForTimeout(DONE_GAP + 30);
         if (!atTop) await node.scrollIntoViewIfNeeded();
         const box = await node.boundingBox();
         const x = Math.round(box.x + Math.min(box.width / 2, 65)), y = Math.round(box.y + Math.min(box.height / 2, 12));
@@ -115,6 +116,7 @@ try {
         const checkBand = async () => {
           assert.equal(await band.textContent(), action);
           assert.equal(await band.locator('svg').count(), 1);
+          if (preview) await shot(preview);
           if (await band.evaluate(node => node.classList.contains('feed-dossier-swipe-band'))) {
             assert.equal(await bar.evaluate(tab => {
               const tools = tab.closest('.reply-stack').querySelector(':scope > .stack-tools');
@@ -274,6 +276,34 @@ try {
       await act('stack.clear_new', () => swipe(card(opening).locator('.message-preview').first(), 'Dock'));
       await caught.waitFor();
       assert.match(await caught.locator('h2').textContent(), /caught up/i);
+
+      // Restoring from the Dock can leave the cursor in Reply. A swipe on
+      // the header still belongs to the dossier, and must preserve the draft.
+      await reopen();
+      const reply = page.locator('#inline-center-dossier-reply textarea:visible');
+      const draft = 'Keep this with the restored dossier';
+      await reply.fill(draft);
+      assert.ok(await reply.evaluate(field => field === document.activeElement));
+      const restored = await act('stack.clear_new', () => swipe(bar, 'Dock', false, 'restore-swipe'));
+      assert.equal(restored.message_id, root);
+      await caught.waitFor();
+      await reopen();
+      await page.waitForFunction(text =>
+        document.querySelector('#inline-center-dossier-reply textarea[id$="-writing-body"]')?.value === text, draft);
+      await shot('restore-draft');
+
+      await press(page.locator('#inline-kind-message'));
+      await page.locator('#inline-writing-body').fill('A new workshop dossier');
+      const posted = await act('message.send', () => press(page.locator('#inline-send')));
+      const fresh = page.locator(`#messages [data-center-dossier][data-dossier="${posted.message_id}"]`);
+      await fresh.waitFor();
+      // Also exercise the actual focus left by posting, without an extra tap.
+      if (look === 'black') await reply.focus();
+      const movedPost = await act('stack.clear_new', () =>
+        swipe(fresh.locator('.message-preview').first(), 'Dock', false, 'post-swipe'));
+      assert.equal(movedPost.message_id, posted.message_id);
+      await caught.waitFor();
+      await shot('post-docked');
       await mode(false);
       assert.deepEqual(errors, []);
       results.push({ key, actions, offsets, touch: phone ? cdp ? 'CDP' : 'dispatched touch' : 'wheel' });

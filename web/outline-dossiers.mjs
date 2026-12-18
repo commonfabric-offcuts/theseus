@@ -1,3 +1,4 @@
+import { swipeLanding } from './after-paint.mjs';
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
 import { dossierPreview } from './message-preview.mjs';
@@ -220,6 +221,12 @@ export class OutlineDossiers {
   }
   sync() {
     if (!this.outline.handles || this.outline.starsPaused && !this.saved?.size) return;
+    const landing = swipeLanding(this.outline.doc?.defaultView);
+    if (landing) {
+      // Several mutations can request the same layout read.
+      this.pendingSync ??= landing.then(() => { this.pendingSync = null; this.sync(); });
+      return;
+    }
     const parents = this.parents(), ids = new Set(parents.map(starTopicId));
     for (const [id, state] of this.states) {
       if (!ids.has(id) && state.visible) {
@@ -502,13 +509,13 @@ export class OutlineDossiers {
       let words = link.querySelector('.ol-dossier-words');
       if (!words) {
         words = doc.createElement('span'); words.className = 'ol-dossier-words';
-        link.replaceChildren('★ ', words);
       }
       words.replaceChildren(title);
+      link.replaceChildren('★ ', words);
       link.unreadTarget = null;
       let counted = '';
       if (!this.pageStars) {
-        const badge = paintUnread(words, item);
+        const badge = paintUnread(link, item);
         if (badge) {
           counted = `, ${item.unread} unread`;
           if (item.oldest_unread?.id) {

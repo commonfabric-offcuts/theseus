@@ -16,6 +16,7 @@ import { paintAddress, visitingAddressTip } from './people.mjs';
 import { appendOutside, paintOutsideWriting } from './outside-agent.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
+import { sendFailureDetail, sendFailureReason } from './send-failure.mjs';
 import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows, openImage } from './image-rows.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
@@ -1623,7 +1624,12 @@ export class Reader {
       card.open = item.status !== 'confirmed';
       card.append(node('summary', names[item.status] ?? 'Confirmation unknown'));
       card.append(node('pre', item.snapshot.body));
-      if (item.receipt?.error?.message) card.append(node('p', item.receipt.error.message, 'muted'));
+      if (item.receipt?.error) {
+        const reason = sendFailureReason(item.receipt.error, { body: item.snapshot.body });
+        card.append(node('p', reason, 'muted'));
+        const detail = sendFailureDetail(item.receipt.error, reason);
+        if (detail) card.append(node('p', detail, 'muted'));
+      }
       if (['preparing', 'prepared'].includes(item.status)) {
         const retry = node('button', 'Check confirmation'); retry.type = 'button';
         retry.onclick = async () => { retry.disabled = true; try { await this.callbacks.reconcile(this.sessions.reply, item); } finally { if (retry.isConnected) retry.disabled = false; } };

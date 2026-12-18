@@ -824,6 +824,12 @@ are absolute local times.
   topic and a public clock source. If you already opened a stray topic, close
   it with a pointer to the bound topic from `item`. The item also shows any
   prerequisites that kept earlier items in Next.
+- `watch-checks OUTCOME RUN --repo OWNER/NAME --head FULL_SHA [--check-run] [--attempt N] [--timeout SECONDS] [--operation ID]`
+  records a GitHub Actions run for the release coordinator with the Build
+  role. Use `--check-run` for an individual check instead. The timeout is
+  1 to 86400 seconds and defaults to 7200. The hosted runner wakes the
+  coordinator on completion or expiry. A repeat preserves the original
+  deadline and any recorded result. See [GitHub Checks](landing-on-dev.md#github-checks).
 - `audit-window OUTCOME [open|closed] [--expected N]` reads the release
   pipeline's judged window, or records a transition by the owner or
   coordinator at its current revision. The Audit handoff timer reads that

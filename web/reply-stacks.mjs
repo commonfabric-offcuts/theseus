@@ -2721,8 +2721,10 @@ function paintStack(section, stack, byId, context) {
     const previous = p.cover;
     restoreCoverUpdateFocus = Boolean(active && previous?.querySelector(coverUpdateControl) === active);
     p.cover = cover ? coverSheet(doc, cover, coverContext, previous) : null;
-    if (p.cover) p.cover.tabIndex = -1;
-    if (previous !== p.cover) previous?.remove();
+    if (previous !== p.cover) {
+      if (p.cover) p.cover.tabIndex = -1;
+      previous?.remove();
+    }
     p.coverKey = key;
   }
   const coverSlot = p.cover && (state.on?.coverSlot?.(p.cover, {
@@ -2802,17 +2804,34 @@ function paintStack(section, stack, byId, context) {
 // the page's end.
 // A read changes presentation, never Core position/structure. Snapshot those
 // facts as bytes: shared message objects may be mutated in place later. Body,
-// names and covers are presentation, not grouping/order inputs. Keep position's
-// observation clock: changing which position wins can change the effective key.
+// names and covers are presentation, not grouping/order inputs. Compare the
+// winning position separately: a clock tick alone is harmless, but it can
+// select a different order key when two members disagree.
 const readingFrames = new WeakMap();
+function structural(value) {
+  if (!value) return value;
+  const { name, name_revision, cover, cover_revision, cover_read_seq, cover_refresh, cover_refresh_revision,
+    cover_nature, ...facts } = value;
+  return facts;
+}
+function placement(position) {
+  if (!position) return position;
+  const { at, has_other_messages, ...facts } = structural(position);
+  return facts;
+}
+function readingPosition(stack) {
+  const effective = placement(positionOf(stack));
+  // A fetched head is added after sorting. Its newer observation must
+  // not hide a change to the key that ordered the loaded members.
+  // The original members include the author's now-hidden withdrawn asks.
+  const source = stack.sourceStack ?? stack;
+  if (!source.sourceHead || !source.replies.length) return JSON.stringify(effective);
+  const [head, ...replies] = source.replies;
+  return JSON.stringify([effective, placement(positionOf({ dossier: source.dossier, head, replies }))]);
+}
 function readingProjection(item) {
   const { unread, reactions, replied, awaiting_reply, body, acts, stack_position, ...other } = item;
-  const structural = value => {
-    if (!value) return value;
-    const { name, name_revision, cover, cover_revision, cover_read_seq, cover_refresh, cover_refresh_revision, ...facts } = value;
-    return facts;
-  };
-  return JSON.stringify([other, structural(acts), structural(stack_position)]);
+  return JSON.stringify([other, structural(acts), placement(stack_position)]);
 }
 function readingMode(state) {
   return JSON.stringify([state.viewer, state.showCoordination, state.moreOpen,
@@ -2823,6 +2842,7 @@ function rememberReadingFrame(list, messages, byId, state, options) {
     shapes: new Map([...new Set([...byId.keys(), ...state.stacks.flatMap(stack => [stack.dossier,
       ...(stack.sourceStack ? [stack.sourceStack.head.id, ...stack.sourceStack.replies.map(item => item.id)] : [])])])]
       .filter(id => messages.get(id)).map(id => [id, readingProjection(messages.get(id))])),
+    positions: new Map(state.stacks.map(stack => [stack.id, readingPosition(stack)])),
     levels: new Map(state.stacks.map(stack => [stack.id, levelOf(state, stack.id)])) });
 }
 function hasCardWriting(entry) {
@@ -2862,6 +2882,15 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
     if (found) affected.add(found.stack);
     else if (messages.has(id)) return false;
   }
+  // The hold affects which replies a closed dossier shows. When it moves,
+  // both ends must change together or drawn() can disagree with the DOM.
+  const heldReply = destination ? state.heldReply : state.on?.heldReply?.();
+  if (heldReply !== state.heldReply) {
+    for (const id of [state.heldReply, heldReply]) {
+      const stack = index.get(id)?.stack;
+      if (stack && stack.head.id !== id) affected.add(stack);
+    }
+  }
   const ready = [];
   for (const stack of affected) {
     const section = state.sections.get(stack.id);
@@ -2888,8 +2917,10 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
           Object.hasOwn(entry.dataset, 'windowReference') || Object.hasOwn(entry.dataset, 'exchangePlaceholder'))) return false;
       byId.set(item.id, entry);
     }
-    ready.push({ before: stack, stack: { ...stack, head: members[0], replies: members.slice(1),
-      ...(source ? { sourceStack: { ...source, head: messages.get(source.head.id), replies: source.replies.map(item => messages.get(item.id)) } } : {}) }, section, byId });
+    const next = { ...stack, head: members[0], replies: members.slice(1),
+      ...(source ? { sourceStack: { ...source, head: messages.get(source.head.id), replies: source.replies.map(item => messages.get(item.id)) } } : {}) };
+    if (frame.positions.get(stack.id) !== readingPosition(next)) return false;
+    ready.push({ before: stack, stack: next, section, byId });
   }
   const { keep = () => false, unread = () => false, nameOf = id => id, colorOf = () => null, doc = list.ownerDocument } = frame.options;
   // Layout preparation reuses the connected cards but does not keep reading,
@@ -2907,6 +2938,7 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
       opened: new Set(runs.opened), shown: new Set(runs.shown) });
     drawnIndexes.set(paintState, index);
   } else forgetClosedReplySources(state);
+  paintState.heldReply = heldReply;
   const focused = doc.activeElement;
   const active = list.contains(focused) && !departing?.contains(focused) ? focused : null, moved = [];
   const restoreFocus = keepArrangementFocus(doc, active);
@@ -2964,6 +2996,11 @@ export function repaintStackReading(list, ids, messages, { center = null, prepar
   } finally { restoreFocus(); }
 }
 
+// Only open dossiers in this feed have a place to protect. Even when More
+// shows an archived dossier, its next qualifying reply returns it at the top.
+const canHoldReplyPlace = (state, view, stack) =>
+  !state.apart.has(stack.id) && !state.below.has(stack.id) && !stack.archivedAtPaint && !view.hidden(stack);
+
 // A live reply can change the order key before it is painted. Capture only
 // the dossiers receiving those replies, while their old sections are in place.
 export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewer, { includeOffscreen = false } = {}) {
@@ -2979,13 +3016,13 @@ export function holdVisibleReplyPlaces(list, arrivals, messages, entryFor, viewe
     }
   }
   if (!roots.size) return;
-  const line = state.newLine;
+  const view = shownView(state), line = state.newLine;
   if (line?.dataset.line === 'new' && !line.inert && !state.replyLineHeld && replyPlaceVisible(list, line))
     state.replyLineHeld = line;
   for (const stack of state.stacks) {
     const root = stack.dossier;
     const replies = roots.get(root);
-    if (!replies || state.apart.has(stack.id)) continue;
+    if (!replies || !canHoldReplyPlace(state, view, stack)) continue;
     const hold = state.replyPlaces.get(root);
     if (hold) {
       for (const id of replies) hold.arrivals.add(id);
@@ -3042,9 +3079,15 @@ export function releaseReplyPlaces(list, { offscreen = false, offerAbove = null 
 
 function heldReplyOrder(state, stacks) {
   if (!state.replyPlaces.size) return stacks;
-  const holds = state.replyPlaces, retained = new Set();
-  const result = stacks.map(stack => {
+  // The previous paint owns the visibility flags. A fetched or changing
+  // head can have a different ID from the newly gathered branch.
+  const view = shownView(state), holds = state.replyPlaces, eligible = new Map(), retained = new Set();
+  for (const stack of state.stacks) {
     const place = holds.get(stack.dossier);
+    if (place && canHoldReplyPlace(state, view, stack)) eligible.set(stack.dossier, place);
+  }
+  const result = stacks.map(stack => {
+    const place = eligible.get(stack.dossier);
     if (!place || state.apart.has(stack.id)) return stack;
     const position = positionOf(stack);
     if ((position?.place_revision ?? 0) !== place.placeRevision || (position?.aside_revision ?? 0) !== place.asideRevision) return stack;
@@ -3155,6 +3198,9 @@ export function arrangeStacks(list, messages, options = {}) {
     const sent = state.sentRows.get(stack.id);
     if (sent && !stack.replies.some(item => item.id === sent)) state.sentRows.delete(stack.id);
     const position = positionOf(stack);
+    // A link can reveal an archived dossier outside More. Remember its
+    // boundary before a live read updates the messages' positions in place.
+    stack.archivedAtPaint = Boolean(position?.below);
     if (!position || !('level_revision' in position)) continue;
     const next = { root: position.root_id, level: position.level, revision: position.level_revision };
     const before = state.savedLevels.get(stack.id);

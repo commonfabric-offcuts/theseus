@@ -4,6 +4,7 @@ import { hasPlacement } from './topic-navigation.mjs';
 import { validFolderTree } from './outline-folders.mjs';
 import { onMac } from './writing-input.mjs';
 import { saveRailNameOnExit, trackRailNameWrite } from './quick-create.mjs';
+import { railRenameOverlay } from './rail-rename.mjs';
 
 const rowSelector = 'a.nav-item[data-topic-id]';
 const folderSelector = 'button.ol-folder-name';
@@ -541,8 +542,12 @@ export class FolderSelection {
       result.kind === envelope.kind && result.recorded === true && ['committed', 'rejected'].includes(result.status);
     if (!checking) {
       try {
-        const answer = await handles.api.command(envelope,
-          { whileBusy: () => this.outline.handles === handles && this.admits(handles) });
+        const answer = await handles.api.command(envelope, {
+          whileBusy: () => this.outline.handles === handles && this.admits(handles),
+          checkAgain: () => {
+            if (this.pending?.envelope === envelope) void this.submit(this.pending);
+          },
+        });
         if (exact(answer) || answer?.error && answer.error.code !== 'REQUEST_UNCONFIRMED') return answer;
       } catch (error) {
         const answer = attemptOf(error)?.details;
@@ -557,7 +562,10 @@ export class FolderSelection {
       if (checking && !automatic && answer?.instance_id === envelope.instance_id && answer.operation_id === envelope.operation_id &&
           answer.recorded === false && answer.status === 'unknown' && this.outline.handles === handles &&
           this.admits(handles)) return this.receipt(handles, envelope, false);
-    } catch {
+    } catch (error) {
+      // The outline's checkedView throws for a recorded rejection too.
+      // Retire the same operation as the page notice and release the bar.
+      if (exact(error?.details) && error.details.status === 'rejected') return error.details;
       // Keep the original operation available to check from the bar.
     }
     return null;
@@ -607,7 +615,9 @@ export class FolderSelection {
     this.busy = true;
     this.paint();
     this.say(checking ? 'Checking the folder change…' : 'Saving…');
+    if (checking) handles.api.commandChecks?.checking(action.envelope.operation_id, true);
     const answer = await this.receipt(handles, action.envelope, checking, automatic);
+    if (!answer) handles.api.commandChecks?.checking(action.envelope.operation_id, false);
     if (this.pending !== action) return;
     this.busy = false;
     this.pending = answer ? null : action;
@@ -645,6 +655,7 @@ export class FolderSelection {
       this.undo(undoCreation);
       return;
     }
+    if (mode === 'rename' && answer.status === 'committed') this.outline.renameFolderShown?.(outcome, answer.result.folder);
     const handledByForm = settleRename?.(answer);
     if (answer.status !== 'committed') {
       this.keep();
@@ -811,8 +822,18 @@ export class FolderSelection {
     void this.submit({ outcome, envelope, mode: edit ? 'edit-undo' : 'undo', parentId: change.folder?.parent_id });
   }
 
+  closeIdleRename() {
+    if (this.renameHasWriting?.()) return false;
+    this.cancelRename?.(false);
+    return true;
+  }
+
   startRename({ handles, outcome, folder, operationId: creationId,
     inlineButton = this.surface ? null : outcome.folders.rows.get(folder.id)?.button }) {
+    if (this.outline.topicRename?.closeIdle() === false) {
+      this.outline.tree.say('Finish the topic name you are editing first.');
+      return;
+    }
     const button = inlineButton?.getClientRects().length ? inlineButton : null;
     this.cancelRename?.();
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
@@ -820,31 +841,31 @@ export class FolderSelection {
     input.type = 'text'; input.value = folder.name;
     input.setAttribute('aria-label', 'Folder name');
     form.append(input);
-    if (button) {
-      button.hidden = true;
-      button.after(form);
-    } else {
+    const overlay = button?.parentElement
+      ? railRenameOverlay(button.parentElement, button, '.ol-folder-title', form) : null;
+    if (!overlay) {
       this.inlineRename = form;
       this.bar.append(form);
       this.paint();
     }
     const close = (restoreFocus = true) => {
       stop();
-      this.cancelRename = null;
-      if (button) button.hidden = false;
-      else { this.inlineRename = null; this.paint(); }
+      this.cancelRename = this.renameHasWriting = null;
+      if (!overlay) { this.inlineRename = null; this.paint(); }
       if (restoreFocus && form.contains(this.doc.activeElement)) (button ?? (this.surface ? this.anchor?.link : outcome.name))?.focus({ preventScroll: true });
+      overlay?.close();
       form.remove();
       this.outline.tree.soon();
     };
     this.cancelRename = close;
     input.onkeydown = event => {
-      if (event.key !== 'Escape') return;
+      if (event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
       close();
     };
     let action, inBackground;
+    this.renameHasWriting = () => Boolean(action) || input.value !== folder.name;
     const settleRename = answer => {
       if (this.cancelRename !== close) return false;
       if (answer.status === 'committed') close(!inBackground);

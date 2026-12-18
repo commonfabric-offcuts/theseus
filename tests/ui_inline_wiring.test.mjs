@@ -1202,7 +1202,7 @@ test('a line a caller put into words goes once the page reaches Theseus, and a p
 // for one still out when the feed came back; for one begun after, at the next
 // answer of any kind, never only at a reconnection.
 test('a connection line shows only while the page is not connected and nothing has answered since; what it held up goes at the next answer', async () => {
-  const timedOut = 'Reader request timed out. Your writing is kept.', lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const timedOut = 'Reader request timed out. Your writing is kept.', lost = 'Couldn’t refresh this topic.';
   const renewals = [], { f, live } = restartable(renewals);
   await f.initialize(); await drain();
   const said = id => f.get(id).hidden ? '' : f.get(id).textContent;
@@ -1339,7 +1339,7 @@ test('a request that gets no answer while the feed still reads live says so, and
   const { f, sockets, pages, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const lost = 'Couldn’t refresh this item.';
   f.registry.open = () => new RealApi('fixture-session', async () => { throw new TypeError('Failed to fetch'); }).view('source', {});
   f.registry.current = null;
   await f.openSource({ kind: 'message', id: 'm1' }); await drain();
@@ -1357,7 +1357,7 @@ test('a connection line hidden while the feed was up shows again when it goes do
   const { f, sockets, held, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const lost = 'Couldn’t refresh this item.';
   // A request still out when the feed named a commit (and the reads the commit
   // asked for were answered), which then gets no answer.
   const gate = defer();
@@ -1484,8 +1484,8 @@ test('property: after every step of any interleaving of requests, the live feed 
     proxy: () => new Response('', { status: 502 }),
     session: () => new Response(JSON.stringify({ recorded: false, error: { code: 'SESSION_REQUIRED', message: 'Open this instance to establish a session.' } }), { status: 401 }),
   };
-  const words = { refusal: 'This topic is closed.', nothing: 'Connection interrupted. Confirmation is unknown; your writing is kept.',
-    proxy: 'Theseus returned an unreadable response. Confirmation is unknown.', session: 'Open this instance to establish a session.', ranOut: timedOut };
+  const words = { refusal: 'This topic is closed.', nothing: 'Couldn’t refresh this topic.',
+    proxy: 'Couldn’t refresh this topic.', session: 'Open this instance to establish a session.', ranOut: timedOut };
   // Leave one of the document's four foreground places for renewal/bootstrap.
   // Held reads still overlap; an arbitrary queued read cannot finish before
   // the earlier gates which this same sequential driver alone can release.
@@ -1679,6 +1679,24 @@ test('superseded inline check cannot clear a newer check or accept for a replace
 
 // The writing registered under its key, as the registry holds it.
 const registered = (f, editor, underWay = () => false) => f.registry.sessions.set(editor.key, { editor, underWay });
+
+test('a newly confirmed reply forces an acts read alongside the topic, once per local version', () => {
+  for (const source of ['message', 'topic']) {
+    const f = fixture();
+    const confirm = (version, reply_to) => {
+      f.editor.submissions.push({ id: 'reply-' + version, status: 'confirmed', authority: f.bootstrap.authority,
+        snapshot: { reply_to }, receipt: { result: { topic: { version } } } });
+      f.events.length = 0;
+      f.changed(f.editor);
+      f.changed(f.editor);
+      return f.events.filter(([name]) => ['invalidate', 'request'].includes(name));
+    };
+    assert.deepEqual(confirm(1, null), [['invalidate', 'topic', 1], ['request']]);
+    f.editor.context.sourceRef = { kind: source, id: source === 'message' ? 'm1' : 't1' };
+    for (const version of [2, 3]) assert.deepEqual(confirm(version, source === 'message' ? null : 'm1'),
+      [['invalidate', 'acts', 0, true], ['invalidate', 'topic', version], ['request']]);
+  }
+});
 
 test('inline pending stays beside inline only; modal pending remains in the topic summary', () => {
   const f = fixture(); f.editor.submissions.push({ id: 'inline-submission' });
@@ -1906,6 +1924,18 @@ test('the Review list shows the replies its button counts, and keeps one checked
   const retry = f.get('review-content').children.find(card => card.dataset.id === 'retry');
   assert.match(retry.querySelector('h3').textContent, /Not sent — your words are back in the box/);
   assert.match(retry.querySelector('[data-refusal]').textContent, /couldn't open this draft/);
+  const detail = retry.querySelector('[data-refusal-detail]');
+  assert.equal(detail.hidden, true);
+  modal.submissions.at(-1).receipt.error = { code: 'INVALID_ARGUMENT', message: 'INVALID_ARGUMENT: Choose a recipient.' };
+  f.changed(modal);
+  assert.equal(retry.querySelector('[data-refusal]').textContent, 'Check the message and its recipients.');
+  assert.equal(detail.hidden, false);
+  assert.equal(detail.textContent, 'Choose a recipient.');
+  modal.submissions.at(-1).receipt.error = { code: 'FORBIDDEN', message: 'Only the author can post here.' };
+  f.changed(modal);
+  assert.equal(retry.querySelector('[data-refusal]').textContent, 'Only the author can post here.');
+  assert.equal(detail.hidden, true);
+  assert.equal(detail.textContent, '');
 });
 
 // The Review list belongs to the writing registered under its button's key:
@@ -6109,7 +6139,7 @@ test('886 actual dossier adapter keeps batched reads background and checks the i
 test('886 Landing-shaped opening counts actual full-feed arrangements and identifies later repaint triggers', async t => {
   const roots = ['head-886-a', 'head-886-b', 'head-886-c', 'head-886-d'];
   const position = (id, revision = 0) => ({ root_id: id, at: { acts: revision, messages: 130 }, order_key: roots.indexOf(id), order_tie: 1,
-    cover_revision: revision, cover: revision ? { stands: `Cover revision ${revision}`, waiting: [], payload: null } : null });
+    cover_read_seq: [revision, 0, 0], cover_revision: revision, cover: revision ? { stands: `Cover revision ${revision}`, waiting: [], payload: null } : null });
   const messages = Array.from({ length: 30 }, (_, index) => ({ id: `reply-886-${index}`, seq: 101 + index, topic_id: 't1', author_id: 'fixture-writer', body: `Landing-shaped reply ${index}`, sent_ms: null,
     reply_to: roots[index % 4], stack_position: position(roots[index % 4]),
     attachments: index === 0 ? [{ id: 'image-886', inline: true, content_type: 'image/png', name: 'Fixture image' }] : [] }));
@@ -6119,7 +6149,10 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
   // not a DossierHeads.changed count: full arrangements render real stacks.
   const trace = s.f.runObservation(`(() => {
     const trace = { phase: 'opening', events: [] }, paint = paintViews, arrange = StackFeed.prototype.arrange;
-    paintViews = function(kind) { trace.events.push({ owner: 'paintViews', kind, phase: trace.phase, stack: new Error().stack }); return paint(kind); };
+    paintViews = function(kind, ...args) {
+      trace.events.push({ owner: 'paintViews', kind, phase: trace.phase, stack: new Error().stack });
+      return paint(kind, ...args);
+    };
     StackFeed.prototype.arrange = function(...args) {
       const stack = new Error().stack, result = arrange.apply(this, args);
       trace.events.push({ owner: 'StackFeed.arrange', phase: trace.phase, stacks: this.state.stacks.length, entries: entries(this.list).length, stack });
@@ -6170,8 +6203,22 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
     await s.f.fresh.options.refresh('acts', revision, read, () => true); await drain();
   };
   await refresh('freshness unchanged', 0); assert.equal(count('freshness unchanged'), 0);
-  await refresh('cover positions changed', 1); assert.equal(count('cover positions changed'), 1);
-  await refresh('acts and positions changed', 2, true); assert.equal(count('acts and positions changed'), 2, 'existing readPositions and readActs each paint the changed feed');
+  const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
+  const shownCover = () => text(entryIn(s.f, roots[0]).closest('.reply-stack')
+    .querySelector(':scope > .dossier-cover > .cover-heading > .cover-stands'));
+  const actsPaints = phase => trace.events.filter(event =>
+    event.owner === 'paintViews' && event.kind === 'acts' && event.phase === phase).length;
+  await refresh('cover positions changed', 1);
+  assert.equal(shownCover(), 'Cover revision 1');
+  assert.equal(actsPaints('cover positions changed'), 1);
+  assert.equal(count('cover positions changed'), 0, 'cover-only positions reuse the existing sections');
+  await refresh('acts and positions changed', 2, true);
+  assert.equal(shownCover(), 'Cover revision 2');
+  assert.equal(actsPaints('acts and positions changed'), 1);
+  assert.equal(count('acts and positions changed'), 1, 'a rename and cover positions share one full arrangement');
+  const changed = s.f.runObservation("feedMessages().get('head-886-a')");
+  assert.equal(changed.acts.name.text, 'Changed dossier name');
+  assert.equal(changed.stack_position.cover.stands, 'Cover revision 2');
   t.diagnostic('886 repaint trace ' + JSON.stringify({ openingAfterFirst, counts: Object.fromEntries(['opening', 'marks', 'image', 'heads', 'freshness unchanged', 'cover positions changed', 'acts and positions changed'].map(phase => [phase, count(phase)])), requests, events: trace.events }));
 });
 
@@ -7880,6 +7927,65 @@ for (const close of [false, true]) test(`753 a pencil Send waits from image capt
   assert.equal(drafts.length, close ? 0 : 1);
   if (!close) assert.deepEqual(drafts[0].attachments, f.editor.draft.attachments);
   assert.equal(f.editor.draft.attachments.length, 1);
+});
+
+for (const change of ['none', 'body', 'offer', 'hide', 'opening', 'failed capture']) {
+  test(`1315 sending a picture from the Feed while capture is pending — ${change}`, async () => {
+    const f = await imageNote926(null, { popped: false });
+    f.choose('message');
+    f.write('');
+    f.editor.offerAddressing(['station'], 'ask');
+    const release = defer(), capture = f.uploads.journal.capture, sent = [];
+    f.uploads.journal.capture = async (...args) => {
+      await release.promise;
+      if (change === 'failed capture') throw Error('No device space');
+      return capture(...args);
+    };
+    f.inline.callbacks.send = async editor => { sent.push(structuredClone(editor.draft)); };
+    const paste = f.inline.field.handlers.paste({ clipboardData: { files: [f.file] }, preventDefault() {} });
+    const sending = f.inline.send();
+    assert.equal(f.inline.waitingImageSend(), true, 'the first keystroke can precede the capture task');
+    assert.equal(f.inline.state().sendDisabled, true);
+    await f.inline.send();
+    assert.deepEqual(sent, []);
+    // A late read for another tab does not change this message's recipient.
+    f.inline.noteTarget = 'last-notebook-page';
+    if (change === 'body') f.editor.edit({ body: 'Updated text' });
+    if (change === 'offer') f.editor.offerAddressing(['someone-else'], 'tell');
+    if (change === 'hide') f.inline.root.hidden = true;
+    if (change === 'opening') f.inline.opening = Symbol();
+    release.resolve();
+    await Promise.all([paste, sending]);
+    assert.equal(f.inline.waitingImageSend(), false);
+    assert.equal(sent.length, change === 'none' ? 1 : 0);
+    if (sent.length) {
+      assert.deepEqual(sent[0].addressees, ['station']);
+      assert.equal(sent[0].intent, 'ask');
+      assert.equal(sent[0].attachments.length, 1);
+    }
+  });
+}
+
+test('1315 a changed # destination cancels the picture send', async () => {
+  const f = await imageNote926();
+  f.editor.edit({ pencil_destination: { topicId: 'station' } });
+  const upload = f.uploads.add(f.file);
+  const ready = writing.imagesReadyForSend(f.editor, f.uploads.selectionWork());
+  f.editor.edit({ pencil_destination: { topicId: 'elsewhere' } });
+  await upload;
+  assert.equal(f.editor.draft.attachments.length, 1);
+  assert.equal(await ready, false);
+});
+
+test('1315 an image-only Note waits, then adds the selected card once', async () => {
+  const f = await imageNote926(), added = destinations911(f);
+  f.write(''); f.choose('note-card'); await drain(); target911(f, 'n-older');
+  const upload = f.uploads.add(f.file);
+  const sending = f.inline.send();
+  assert.equal(f.inline.waitingImageSend(), true);
+  await f.inline.send();
+  await Promise.all([upload, sending]);
+  assert.deepEqual(added.map(({ id, job }) => [id, job.attachments.length]), [['n-older', 1]]);
 });
 
 test('911 Add card receives the shared ready images and consumes them only after confirmation', async () => {
@@ -9682,6 +9788,6 @@ test('a consumed Reader swipe keeps its latch over the feed and leaves vertical 
   assert.equal(send(feed, 0, 12, 32), false);
   assert.equal(send(feed, 85, 0, 48), true);
   assert.deepEqual(acts, [[reader, -85]]);
-  assert.equal(send(feed, 85, 0, 350), true);
+  assert.equal(send(feed, 85, 0, 448), true);
   assert.deepEqual(acts, [[reader, -85], [feed, 85]]);
 });

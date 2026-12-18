@@ -1,3 +1,4 @@
+import { swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
@@ -28,7 +29,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
-import { archiveDossierKey, fileDossierKey, readerDossierKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
+import { archiveDossierKey, fileDossierKey, readerMessageKey, pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection, focusedDossier } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
@@ -154,8 +155,9 @@ export class MessageMenu {
       const still = pointer ? pointer.x === event.screenX && pointer.y === event.screenY : this.touch;
       pointer = { x: event.screenX, y: event.screenY };
       // While the bar's ⋯ menu is open the light stays on its message.
-      if (still || this.menuOpen()) return;
+      if (still || this.menuOpen() || swipeLanding(doc.defaultView)) return;
       cardToolInput(false);
+      if (focusedDossier(this.host, doc.activeElement)) return;
       const header = this.cardLayer?.contains(event.target) && event.target.closest?.('.message-window-header');
       if (header && this.lit?.closest('.message-window') === header.closest('.message-window')) {
         // The header lies on the way to a window-aligned bar. Moving across it
@@ -250,7 +252,8 @@ export class MessageMenu {
     doc.addEventListener('focusin', event => {
       const entry = this.entryOf(event.target), reverse = reverseTab;
       reverseTab = null;
-      if (entry && entry !== this.lit) this.light(entry);
+      if (focusedDossier(host, event.target)) this.light(null);
+      else if (entry && entry !== this.lit) this.light(entry);
       // Safari may focus the page itself when a clicked stack unfolds. That
       // is not a move to another control and must keep the selected message.
       else if (!entry && !pageItself(event.target, doc) && !this.ownsControls(event.target)) this.light(null);
@@ -276,7 +279,8 @@ export class MessageMenu {
       if (event.isComposing || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Enter', ' '].includes(event.key)) return;
       reverseTab = event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey ? event : null;
       const at = doc.activeElement, entry = this.entryOf(at);
-      if (entry && !this.lit) this.light(entry);
+      if (focusedDossier(host, at)) this.light(null);
+      else if (entry && !this.lit) this.light(entry);
       else if (!entry && !pageItself(at, doc) && !this.ownsControls(at)) this.light(null);
     }, true);
     doc.addEventListener('keydown', event => this.key(event));
@@ -329,25 +333,28 @@ export class MessageMenu {
     }, true);
     const toolEntries = new Set();
     let toolFrame = null, resizeTools = false;
+    const paintTools = () => {
+      const landing = swipeLanding(doc.defaultView);
+      if (landing) { landing.then(paintTools); return; }
+      toolFrame = null;
+      const changed = resizeTools ? this.cardEntries() : [...toolEntries];
+      toolEntries.clear();
+      resizeTools = false;
+      const tools = [];
+      for (const entry of changed) {
+        if (!entry.isConnected || entry.dataset.windowReference) continue;
+        const item = this.item(entry.dataset.id);
+        if (!item) continue;
+        const card = cardIn(entry);
+        tools.push([card, this.cardToolState(card, item)]);
+      }
+      for (const [card, state] of tools) this.paintCardTools(card, state);
+      this.place();
+    };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
       else resizeTools = true;
-      toolFrame ??= doc.defaultView.requestAnimationFrame(() => {
-        toolFrame = null;
-        const changed = resizeTools ? this.cardEntries() : [...toolEntries];
-        toolEntries.clear();
-        resizeTools = false;
-        const tools = [];
-        for (const entry of changed) {
-          if (!entry.isConnected || entry.dataset.windowReference) continue;
-          const item = this.item(entry.dataset.id);
-          if (!item) continue;
-          const card = cardIn(entry);
-          tools.push([card, this.cardToolState(card, item)]);
-        }
-        for (const [card, state] of tools) this.paintCardTools(card, state);
-        this.place();
-      });
+      toolFrame ??= doc.defaultView.requestAnimationFrame(paintTools);
     };
     doc.defaultView.addEventListener('resize', () => refreshTools());
     doc.fonts?.addEventListener('loadingdone', () => refreshTools());
@@ -360,7 +367,6 @@ export class MessageMenu {
     // page's size changes, and the bar follows its card. Its ⋯ changes width
     // too ("Link copied"), and the bar keeps to its corner.
     this.sizes = new doc.defaultView.ResizeObserver(() => this.place());
-    this.sizes.observe(doc.body); this.sizes.observe(host); this.sizes.observe(this.buttons.more);
     // A reply stack's head that comes to show only its row loses its bar, and
     // gets it back once its full message shows again, as a message a dossier
     // folds and unfolds does (barless). A lit message
@@ -471,14 +477,19 @@ export class MessageMenu {
   // keys leave them alone (pane-keys.mjs, writing): whether the press fell
   // there or the focus is there (a press on the bar takes no focus). One that
   // ends a drag selecting words leaves it, so the words stay selected.
-  claim(target) {
+  claim(target, selectDossier = true) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
     if (!at || at.closest('.message-edit-in-card, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply, [data-card-tool]') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
-    const header = at.closest('.stack-toggle');
+    const tab = selectDossier && this.host.contains(at) && !at.closest('.only-new')
+      ? at.closest('.stack-head:not(.stack-tab-details)') : null;
+    const control = tab && at.closest('a, button, [role=button], .stack-act, input, textarea, select, [contenteditable]');
+    const title = tab && !tab.contains(control) ? tab : null;
+    const header = title ?? at.closest('.stack-toggle');
     const entry = header ? null : this.entryOf(at);
     const stop = header ?? (entry && (cardIn(entry).hidden ? entry.querySelector('.fold-line') : cardIn(entry)));
     if (!stop || stop === this.doc.activeElement || !stop.getClientRects().length) return;
+    if (title) stop.tabIndex = -1;
     stop.focus({ preventScroll: true });
     if (header) this.light(null);
   }
@@ -489,10 +500,17 @@ export class MessageMenu {
   // other dialog, so typing and their keys never go elsewhere.
   hover(event) {
     if (event.buttons || open || this.host.closest('[inert]') || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
-    this.claim(event.target);
+    this.claim(event.target, false);
   }
   light(entry) {
     if (preparedDossierOf(entry)) entry = null;
+    // With no lit card there is nothing to place. In particular a late wakes
+    // notice can resize the page during WebKit's first rail layout in Agents.
+    if (entry && !this.lit) {
+      this.sizes.observe(this.doc.body);
+      this.sizes.observe(this.host);
+      this.sizes.observe(this.buttons.more);
+    } else if (!entry && this.lit) this.sizes.disconnect();
     if (this.lit && this.lit !== entry) {
       this.lit.classList.remove('lit'); cardIn(this.lit).classList.remove('lit');
       // "Link copied" was said of the message the light leaves.
@@ -693,9 +711,9 @@ export class MessageMenu {
     return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
-  paint() {
+  paint(affected = this.cardEntries()) {
     const cards = [];
-    for (const entry of this.cardEntries()) {
+    for (const entry of affected) {
       if (entry.dataset.windowReference) continue;
       const item = this.item(entry.dataset.id);
       if (!item) continue;
@@ -936,25 +954,27 @@ export class MessageMenu {
     const reading = !event.shiftKey && this.doc.getSelection?.()?.isCollapsed !== false;
     const entries = this.entries();
     if (!entries.length) return;
-    // A dossier's chevron holding the focus is where the keys are, whether it
-    // is a stop of its own or stands for its dossier's head; else the lit message.
-    const selected = (at?.matches?.('.stack-toggle') ? stopAt(this.host, at, entries) : null)
-      ?? this.lit ?? entries.find(entry => entry.dataset.id === this.host.dataset.lastMessage);
+    // Start from the focused dossier's chevron or its opening message.
+    const dossier = focusedDossier(this.host, at);
+    const handle = dossier?.querySelector(':scope > .stack-toggle') ?? dossier?.querySelector(':scope > [data-id]');
+    const selected = dossier ? stopAt(this.host, handle, entries)
+      : this.lit ?? entries.find(entry => entry.dataset.id === this.host.dataset.lastMessage);
     const index = entries.indexOf(selected);
     const inView = entries.find(entry => entry.getBoundingClientRect().bottom > 0);
     // Focus on the list's own control between the stops (More messages, a
     // stack's line) is where the keys are: ↑ the stop drawn just above it, ↓
     // the one just below.
     const between = inList && at !== this.host && !entry && !at.closest('.stack-toggle');
+    const fromGap = dossier ? !selected : between;
     const after = stop => Boolean(at.compareDocumentPosition(stop) & at.DOCUMENT_POSITION_FOLLOWING);
     const step = event.key === 'ArrowDown' ? 1 : -1;
-    const next = between ? (step > 0 ? entries.find(after) : entries.findLast(stop => !after(stop)))
+    const next = fromGap ? (step > 0 ? entries.find(after) : entries.findLast(stop => !after(stop)))
       : index < 0 ? inView ?? entries[0] : entries[index + step];
     if (!next) {
       // Past the last message (or above the first, with no buttons over the
       // feed), the keys go on to what lies that way in the page's column: More
       // messages, the People row, the Notebook and the reply (arrow-reach.mjs).
-      const from = between || !selected ? at : cardIn(selected).hidden ? selected.querySelector('.fold-line') : cardIn(selected);
+      const from = fromGap || !selected ? at : cardIn(selected).hidden ? selected.querySelector('.fold-line') : cardIn(selected);
       const within = this.host.closest('#main') ?? null;
       // reach can approach a control by scrolling, or try to focus it. Confirm
       // the actual movement too: a refused focus is not a reading destination.
@@ -1195,12 +1215,11 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   const keys = event => {
     event.stopPropagation();
     if (reader) {
-      const action = readerDossierKey(event) ?? (event.metaKey && event.key === 'Enter' && !event.shiftKey &&
-        !event.ctrlKey && !event.altKey && !event.isComposing ? 'reply' : null);
+      const action = readerMessageKey(event, { menu: true });
       if (action) {
         event.preventDefault();
         const choice = buttons.find(button => button.dataset.menuKey === action);
-        if (choice && !event.repeat && (action !== 'aside' || choice.dataset.menuKeys === ARCHIVE_KEYS)) choice.click();
+        if (choice && !event.repeat) choice.click();
         return;
       }
     }

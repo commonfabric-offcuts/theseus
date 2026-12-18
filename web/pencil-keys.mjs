@@ -84,6 +84,20 @@ export function pencilModeTab(event, composer) {
   return true;
 }
 
+export function bindPencilReplyTab(host, composer) {
+  // An unselected @everyone closes on Tab without consuming it. Remember
+  // the picker before the field handles the key, but only act on bubble.
+  const pickerTabs = new WeakSet();
+  host.addEventListener('keydown', event => {
+    if (event.key === 'Tab' && event.target.getAttribute('aria-expanded') === 'true') pickerTabs.add(event);
+  }, true);
+  host.addEventListener('keydown', event => {
+    if (event.key === 'Tab' && !pickerTabs.has(event) && composer.dossierPencilOpen &&
+        composer.mode === 'dossier-reply' && event.target === composer.hostedReplyField)
+      pencilModeTab(event, composer);
+  });
+}
+
 // Called on the main writing field, after its mention and image pickers.
 export function pencilWritingKey(event, composer) {
   const { field, mode, kind, root } = composer;
@@ -152,6 +166,15 @@ export function pencilKey(event, composer) {
         cancelInput();
       }
     }
+    return true;
+  }
+  // A floating pencil has one active editor, even with focus on a toolbar
+  // control or a tab. Search owns Command-Return for opening a result.
+  if (sheet?.open && composer.popped && !composer.agentDay && composer.mode !== 'search' &&
+      event.key === 'Enter' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+      root.contains(doc.activeElement) && root.contains(event.target)) {
+    consume();
+    if (!event.repeat) composer.sendFromPencil();
     return true;
   }
   if (composer.mode === 'search' || composer.mode === 'dossier-reply' || event.target === composer.$?.('kind-search')) return false;
