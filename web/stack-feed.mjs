@@ -101,7 +101,7 @@ function learned(kind, result, viewer, now) {
 const CARD_WORDS = 40;
 const DOING = {
   'stack.level': args => args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
-  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'quieting' : args.done ? 'marking done' : 'archiving',
+  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'docking' : args.done ? 'marking done' : 'archiving',
   'stack.trash': args => args.trashed ? 'moving to Trash' : 'moving out of Trash',
   'stack.tag': args => args.applied ? `adding “${args.name}” to` : `removing “${args.name}” from`,
   'message.star': args => args.starred ? 'starring' : 'unstarring',
@@ -272,6 +272,7 @@ export class StackFeed {
       if (this.noticePage) return this.noticeSwipe(target);
       if (this.singleDossierWorkflow?.view.enabled) return this.singleDossierSwipe(target);
       const gesture = this.gestureTarget(target);
+      if (!gesture && target?.closest?.('.reply-stack')) return null;
       const title = dossierHandle(gesture?.found.section);
       if (title?.contains(target) && !title.matches('.fold-line')) {
         const control = target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
@@ -280,7 +281,7 @@ export class StackFeed {
       }
       if ((gesture?.whole && !positionOf(gesture.found.stack)?.below) || this.starredDossierSwipe(gesture))
         return this.prepareDossierSwipe(gesture);
-      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option); };
+      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option, gesture); };
       act.drag = this.starredDragAt(target);
       return act;
     });
@@ -438,7 +439,9 @@ export class StackFeed {
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     const workflow = this.singleDossierWorkflow;
     const preview = workflow?.pendingPreview;
-    if (!this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
+    // Only the initial selection skips the anchor. A slow clear can still
+    // own pendingPreview when the full arrangement runs at landing.
+    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
         this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
           activateCenter: section => this.releasePreparedLayout(section) })) {
@@ -831,7 +834,7 @@ export class StackFeed {
     this.notices.delete(op);
     if (why) {
       this.doubts.set(op, { ...act, envelope: error.envelope, after: contact.answered, out: false }); this.listen();
-      if (!QUIET.has(act.kind)) this.notices.set(op, { words: WAITING[why](what) });
+      if (!QUIET.has(act.kind) && !error.error?.checking) this.notices.set(op, { words: WAITING[why](what) });
       this.paintNotice();
     } else {
       // The Open dossiers placement shows the refusal in its own toast.
@@ -846,9 +849,13 @@ export class StackFeed {
   // that fails again waits for a newer answer. Whatever comes of the ask, what
   // was said of the act goes with it, and only a failure that leaves it not
   // settled, or refused, says it again (failed).
-  askAgain() {
+  askAgain(requested = null) {
     for (const [op, doubt] of this.doubts) {
-      if (doubt.out || !(contact.answered > doubt.after)) continue;
+      if (requested) {
+        if (requested !== op || doubt.out) continue;
+      } else {
+        if (doubt.out || !(contact.answered > doubt.after)) continue;
+      }
       doubt.out = true;
       const sent = this.chain.then(() => this.send(doubt.kind, doubt.item, doubt.args, doubt.envelope, doubt.recorded, doubt.projected));
       this.chain = sent.catch(() => {});
@@ -950,7 +957,12 @@ export class StackFeed {
       finishArchive = this.archiveReads.get(envelope.operation_id);
     }
     let receipt, failure;
-    try { receipt = await this.commandOf(envelope, timing); } catch (error) { failure = new ActFailure(envelope, { error }); }
+    try {
+      receipt = await this.commandOf(envelope, timing, {
+        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null),
+        checkAgain: () => this.askAgain(envelope.operation_id),
+      });
+    } catch (error) { failure = new ActFailure(envelope, { error }); }
     if (receipt?.status !== 'committed') {
       if (clearing && receipt?.recorded === true && receipt.operation_id === envelope.operation_id)
         this.archiveReads.delete(envelope.operation_id);
@@ -2621,12 +2633,18 @@ export class StackFeed {
   gestureTarget(target) {
     if (target?.closest?.('#reader')) return null;
     const entry = entryOf(this.list, target);
+    // A shrinking fold slot can be inert, so the hit can also be on
+    // the surrounding reply list. Neither is a dossier handle.
+    if (target?.closest?.('.record-fold-space,.stack-record-toggle,.stack-earlier') ||
+        !entry && target?.closest?.('.stack-replies')) return null;
     const section = target?.closest?.('.reply-stack');
+    // A folded head's slot belongs directly to the section, outside the replies.
+    if (target === section && section?.querySelector(':scope > .record-fold-space')) return null;
     const found = stackOf(this.list, entry ?? (section && this.entryFor(section.dataset.stack)));
     if (!found) return null;
     const byline = section?.dataset.unframed === 'true' ? dossierHandle(section) : null;
     const control = byline && target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
-    const chrome = !entry || target.closest('.stack-head,.stack-toggle') ||
+    const chrome = !entry || target.closest('.stack-head,.stack-toggle,.dossier-cover') ||
       byline?.contains(target) && !byline.matches('.fold-line') && !byline.contains(control);
     return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
   }
@@ -2686,8 +2704,10 @@ export class StackFeed {
     return dismiss;
   }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).
-  swipeAct(target, folds, through = false) {
-    const gesture = this.gestureTarget(target);
+  swipeAct(target, folds, through = false, started) {
+    const gesture = started === null ? null : this.gestureTarget(target);
+    if (started && (!gesture || started.whole !== gesture.whole || started.item?.id !== gesture.item?.id ||
+        started.found.stack.id !== gesture.found.stack.id || started.found.section !== gesture.found.section)) return;
     if (!gesture) return this.refuseFold('Nothing to fold here');
     if (gesture.whole && folds) return this.keepDossier(gesture.found.stack, { keyboard: false });
     if (gesture.whole && !folds && positionOf(gesture.found.stack)?.below) return this.setAside(gesture.found.stack, false);
@@ -2795,7 +2815,9 @@ export class StackFeed {
       // Capture the card at gesture start. A swipe on the name bar always
       // moves the dossier, even when the preference is on.
       const gesture = this.gestureTarget(target);
-      if (gesture?.item && !gesture.whole) {
+      if (!gesture) return null;
+      if (!gesture.whole) {
+        if (!gesture.item) return null;
         const { item } = gesture;
         return Object.assign(() => {
           if (current() && section.contains(target) && this.gestureTarget(target)?.item?.id === item.id)
@@ -2805,7 +2827,11 @@ export class StackFeed {
     }
     return oneDossierSwipe(section, {
       current, desktop, prepareTrash: () => this.prepareSingleDossierTrash(root),
-      capture: node => this.departSingleDossier(node),
+      capture: node => {
+        const departure = this.departSingleDossier(node);
+        if (departure) departure.swipe = node;
+        return departure;
+      },
       putAway: options => { void workflow.putAway(options); },
     });
   }
@@ -2878,6 +2904,7 @@ export class StackFeed {
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;
       const gesture = this.gestureTarget(target);
+      if (!gesture && target.closest?.('.reply-stack')) return null;
       const aboveMore = (gesture?.whole && positionOf(gesture.found.stack)?.below === false) ||
         this.starredDossierSwipe(gesture);
       const dossier = aboveMore ? this.prepareDossierSwipe(gesture, true) : null;
@@ -2886,12 +2913,12 @@ export class StackFeed {
         if (this.gone) return;
         const folds = swipeFolds(across);
         if (folds && dossier) dossier();
-        else this.swipeAct(target, folds, option);
+        else this.swipeAct(target, folds, option, gesture);
       };
       act.allowMeta = Boolean(dossier);
       act.drag = dossier ? dossier.drag : this.starredDragAt(target);
       return act;
-    }, undefined, { allowMeta: true });
+    }, undefined, { allowMeta: true, strictVertical: true });
   }
   // Stack keys on a message or its chevron, never in writing. Left takes the
   // visible outline first; Right opens the stack before it crosses panes.
