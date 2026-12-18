@@ -292,6 +292,7 @@ export class Reactions {
   constructor({ api, instanceId, viewer, authority, doc = null, learned = () => {}, committed = () => {}, recorded = () => {}, resolved = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
     Object.assign(this, { api, instanceId, viewer, authority, doc, learned, committed, recorded, resolved, cleared, reading, changed, current });
     this.busy = new Set(); this.pending = new Map();
+    this.emojiPending = new Map();
   }
   async read(id, timing) {
     const landed = this.reading(id);
@@ -348,12 +349,61 @@ export class Reactions {
     if (on && earlierThumbs(item).some(thumb => thumb.actor_id === this.viewer)) expected.message_revision = revisionOf(item);
     return this.send('message.thumb', item, { thumbed: on }, expected, said, timing);
   }
-  react(item, emoji, reacted) {
+  emojiFeedback(item) {
+    const pending = this.emojiPending.get(item.id);
+    if (!pending) return [];
+    const revisions = reactionsOf(item).emoji_revisions ?? {};
+    for (const [key, change] of pending) {
+      if (!samePin(change.authority, this.authority()) || change.revision !== null && revisions[change.emoji] >= change.revision) {
+        pending.delete(key);
+      }
+    }
+    if (!pending.size) this.emojiPending.delete(item.id);
+    return [...pending.values()];
+  }
+  async react(item, emoji, reacted) {
     if (emoji === '👍') return this.thumb(item, reacted);
+    if (this.busy.has(item.id) || !this.current()) return null;
     const revisions = reactionsOf(item).emoji_revisions ?? {};
     const key = emoji.replaceAll('\ufe0f', '');
     const canonical = Object.keys(revisions).find(known => known.replaceAll('\ufe0f', '') === key);
-    return this.send('message.react', item, { emoji, reacted }, { emoji_revision: canonical ? revisions[canonical] : 0 });
+    const authority = this.authority();
+    const stillHere = () => this.current() && samePin(authority, this.authority());
+    if (!stillHere()) return null;
+    this.emojiFeedback(item);
+    const pending = this.emojiPending.get(item.id) ?? new Map();
+    const prior = pending.get(key);
+    const change = { emoji: canonical ?? emoji, reacted, authority, revision: null, slow: false };
+    this.emojiPending.set(item.id, pending);
+    pending.set(key, change);
+    this.changed(item.id);
+    const timer = setTimeout(() => {
+      if (!stillHere()) return;
+      change.slow = true;
+      this.changed(item.id);
+    }, 1000);
+    try {
+      const expected = Math.max(revisions[canonical] ?? 0, prior?.revision ?? 0);
+      const receipt = await this.send('message.react', item, { emoji, reacted }, { emoji_revision: expected });
+      if (receipt?.recorded && receipt.status === 'committed' && receipt.result?.message_id === item.id &&
+          receipt.result?.reacted === reacted && integer(receipt.result.emoji_revision)) {
+        change.emoji = receipt.result.emoji;
+        change.revision = receipt.result.emoji_revision;
+      }
+      return receipt;
+    } finally {
+      clearTimeout(timer);
+      change.slow = false;
+      // A committed chip stays in place until a view includes its revision,
+      // including when the immediate confirmation read was interrupted.
+      if (!stillHere()) pending.delete(key);
+      else if (change.revision === null) {
+        if (prior) pending.set(key, prior);
+        else pending.delete(key);
+      }
+      if (!pending.size && this.emojiPending.get(item.id) === pending) this.emojiPending.delete(item.id);
+      if (stillHere()) this.changed(item.id);
+    }
   }
   async suggestions() {
     const answer = await this.api.view('emoji_suggestions', {}, { readClass: 'foreground' });

@@ -1,10 +1,10 @@
 import { menuDoor } from './menu-door.mjs';
-import { dismissPopoverOnPress } from './dismiss.mjs';
 import { noteAt } from './press-note.mjs';
+import { thumbed } from './reactions.mjs';
+import { openEmojiPicker, refreshEmojiPicker } from './emoji-picker.mjs';
 
-const defaults = ['❤️', '😂', '🎉', '🙌', '👀', '🚀', '🔥', '✅'];
 const initialized = new WeakSet();
-const openPicker = new WeakMap();
+const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
 
 function button(doc, text, className) {
   return Object.assign(doc.createElement('button'), { type: 'button', className, textContent: text });
@@ -14,15 +14,20 @@ export function mayReact(item, viewer) {
   return Boolean(item && !item.removal && !item.withheld && item.author_id !== viewer);
 }
 
-export function emojiGroups(item, viewer, nameOf) {
+export function emojiGroups(item, viewer, nameOf, pending = []) {
   const groups = new Map();
   if (item?.removal || item?.withheld) return groups;
-  for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
+  const newer = new Set(pending.map(({ emoji }) => emojiKey(emoji)));
+  const add = (emoji, id, name) => {
     if (!groups.has(emoji)) groups.set(emoji, { names: [], mine: false });
     const group = groups.get(emoji);
     group.names.push(id === viewer ? 'You' : (name || nameOf(id)));
     group.mine ||= id === viewer;
+  };
+  for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
+    if (id !== viewer || !newer.has(emojiKey(emoji))) add(emoji, id, name);
   }
+  for (const { emoji, reacted } of pending) if (reacted) add(emoji, viewer);
   return groups;
 }
 
@@ -35,17 +40,28 @@ function installHolds(doc) {
   doc.defaultView.addEventListener('pagehide', stop, { once: true });
 }
 
-export function paintEmojiChips(line, item, viewer, { current, nameOf, react, suggest, notice }) {
+export function paintEmojiChips(line, item, viewer, { current, nameOf, react, suggest, notice, feedback }) {
   const doc = line.ownerDocument;
-  const groups = emojiGroups(item, viewer, nameOf), allowed = mayReact(item, viewer);
+  const pending = item && feedback ? feedback(item) : [];
+  const groups = emojiGroups(item, viewer, nameOf, pending), allowed = mayReact(item, viewer);
   const focus = line.contains(doc.activeElement) ? doc.activeElement : null;
   const prior = line.dataset.messageId === item?.id ? new Map([...line.children].map(chip => [chip.dataset.emoji, chip])) : new Map();
   line.dataset.messageId = item?.id ?? '';
   const parts = [];
-  const toggle = (emoji, on) => {
+  const toggle = async (emoji, on, at, fromPicker = false) => {
     const source = current(item.id);
-    if (mayReact(source, viewer)) return react(source, emoji, on);
-    return null;
+    if (!mayReact(source, viewer)) return;
+    let receipt;
+    try { receipt = await react(source, emoji, on); }
+    catch (error) {
+      if (!fromPicker) { notice(error, at.isConnected ? at : add); return; }
+    }
+    const latest = current(item.id);
+    if (fromPicker && receipt?.status !== 'committed' && at.isConnected && mayReact(latest, viewer)) {
+      const observed = emoji === '👍' ? thumbed(latest, viewer) : Boolean(latest.reactions?.emoji?.some(
+        record => record.actor_id === viewer && emojiKey(record.emoji) === emojiKey(emoji)));
+      if (observed !== on) notice(Error(`Couldn't ${on ? 'add' : 'remove'} ${emoji}. Try again`), at);
+    }
   };
   for (const [emoji, { names, mine }] of groups) {
     const tag = allowed ? 'BUTTON' : 'SPAN';
@@ -58,11 +74,15 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     const description = `${emoji} ${names.join(', ')}`;
     chip.dataset.emojiNames = description;
     chip.setAttribute('aria-label', description);
+    const changing = pending.find(change => change.emoji === emoji);
+    chip.toggleAttribute('data-emoji-pending', changing?.slow === true);
     if (allowed) {
       chip.setAttribute('aria-pressed', String(mine));
+      chip.setAttribute('aria-busy', String(changing?.revision === null));
       chip.onclick = event => {
         event.stopPropagation();
-        Promise.resolve(toggle(emoji, !mine)).catch(error => notice(error, chip));
+        if (changing?.revision === null) return;
+        void toggle(emoji, !mine, chip);
       };
     }
     parts.push(chip);
@@ -73,9 +93,18 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     add.dataset.emoji = '';
     add.setAttribute('aria-label', 'Add emoji reaction');
     add.setAttribute('aria-haspopup', 'dialog');
+    add.toggleAttribute('data-emoji-pending', pending.some(change => change.slow && !groups.has(change.emoji)));
+    const mine = () => {
+      const source = current(item.id);
+      const groups = emojiGroups(source, viewer, nameOf, source && feedback ? feedback(source) : []);
+      const selected = new Set([...groups].filter(([, group]) => group.mine).map(([emoji]) => emojiKey(emoji)));
+      if (source && thumbed(source, viewer)) selected.add('👍');
+      return selected;
+    };
     add.onclick = event => {
       event.stopPropagation();
-      openEmojiPicker(add, suggest, emoji => toggle(emoji, true));
+      if (!mayReact(current(item.id), viewer)) return;
+      openEmojiPicker(add, { suggest, mine, choose: emoji => toggle(emoji, !mine().has(emojiKey(emoji)), add, true) });
     };
     parts.push(add);
   }
@@ -84,6 +113,7 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
   line.hidden = parts.length === 0;
   if (focus && !focus.isConnected) add?.focus({ preventScroll: true });
   if (groups.size) installHolds(doc);
+  refreshEmojiPicker(add);
 }
 
 export function paintMessageEmoji(card, item, viewer, controls) {
@@ -102,94 +132,4 @@ export function paintMessageEmoji(card, item, viewer, controls) {
     foot.insertBefore(line, foot.querySelector(':scope > :is(.message-card-tools, .message-card-reply)'));
   }
   paintEmojiChips(line, item, viewer, controls);
-}
-
-function openEmojiPicker(anchor, suggest, choose) {
-  const doc = anchor.ownerDocument, win = doc.defaultView;
-  const previous = openPicker.get(doc);
-  previous?.close(previous.anchor === anchor);
-  if (previous?.anchor === anchor) return;
-  const root = doc.createElement('div');
-  root.className = 'emoji-picker';
-  root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-label', 'Add emoji reaction');
-  const quick = doc.createElement('div');
-  quick.className = 'emoji-choices';
-  const form = doc.createElement('form');
-  const input = doc.createElement('input');
-  input.type = 'text';
-  input.placeholder = 'Any emoji…';
-  input.setAttribute('aria-label', 'Any emoji');
-  input.autocomplete = 'off';
-  const submit = button(doc, 'Add', 'emoji-submit');
-  submit.type = 'submit';
-  form.append(input, submit);
-  const status = doc.createElement('p');
-  status.setAttribute('role', 'status');
-  root.append(quick, form, status);
-  const box = anchor.getBoundingClientRect();
-  const place = () => {
-    const below = box.bottom + 4, above = box.top - root.offsetHeight - 4;
-    root.style.top = Math.max(8, below + root.offsetHeight + 8 <= win.innerHeight ? below : above) + 'px';
-    root.style.left = Math.max(8, Math.min(box.left, win.innerWidth - root.offsetWidth - 8)) + 'px';
-  };
-  const dismissal = dismissPopoverOnPress(doc, root, target => root.contains(target) || anchor.contains(target),
-    restore => picker.close(restore));
-  const scrolled = event => {
-    if (root.contains(event.target)) return;
-    const next = anchor.getBoundingClientRect();
-    if (!anchor.isConnected || Math.abs(box.top - next.top) > 1 || Math.abs(box.left - next.left) > 1) {
-      picker.close(root.contains(doc.activeElement));
-    }
-  };
-  const picker = { anchor, close(restore) {
-    if (openPicker.get(doc) !== picker) return;
-    openPicker.delete(doc);
-    dismissal();
-    doc.removeEventListener('scroll', scrolled, true);
-    win.removeEventListener('resize', place);
-    root.remove();
-    if (restore && anchor.isConnected) anchor.focus({ preventScroll: true });
-  } };
-  let busy = false;
-  const send = async value => {
-    if (busy) return;
-    const emoji = value.trim();
-    if (!emoji) { status.textContent = 'Choose one emoji.'; place(); return; }
-    busy = true;
-    status.textContent = 'Saving…';
-    place();
-    try {
-      const receipt = await choose(emoji);
-      if (receipt?.status === 'committed') picker.close(true);
-      else status.textContent = 'Reaction could not be confirmed. Try again.';
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      busy = false;
-      if (root.isConnected) place();
-    }
-  };
-  const fill = popular => {
-    const choices = [...new Set([...popular, ...defaults])].slice(0, 8);
-    // A suggestion read arriving during a press or after Tab cannot move its button.
-    if (quick.contains(doc.activeElement) || pressed) return;
-    quick.replaceChildren(...choices.map(emoji => {
-      const choice = button(doc, emoji, 'emoji-choice');
-      choice.setAttribute('aria-label', `Add ${emoji}`);
-      choice.onclick = () => send(emoji);
-      return choice;
-    }));
-    place();
-  };
-  let pressed = false;
-  quick.onpointerdown = () => { pressed = true; };
-  form.onsubmit = event => { event.preventDefault(); send(input.value); };
-  openPicker.set(doc, picker);
-  (anchor.closest('dialog[open]') ?? doc.body).append(root);
-  doc.addEventListener('scroll', scrolled, true);
-  win.addEventListener('resize', place);
-  fill([]);
-  input.focus({ preventScroll: true });
-  suggest().then(emoji => { if (root.isConnected) fill(emoji); }).catch(() => {});
 }

@@ -520,6 +520,7 @@ export class SheetDossier {
       current: id => this.reactions.current() ? this.entries.get(id)?.item : null,
       nameOf,
       react: (source, emoji, on) => this.reactions.react(source, emoji, on),
+      feedback: source => this.reactions.emojiFeedback(source),
       suggest: () => this.reactions.suggestions(),
       notice: error => { this.status.textContent = error.message; }
     });

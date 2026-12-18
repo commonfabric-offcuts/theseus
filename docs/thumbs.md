@@ -240,5 +240,14 @@ reaction and its change are visible only to its two participants.
 Opening the page picker reads `emoji_suggestions` with empty arguments. Its
 `emoji` list ranks up to eight current reactions on public messages in
 topics the reader can see. Whispers and retracted messages do not contribute.
-The picker fills open spaces with common choices and accepts a typed or
-pasted emoji.
+The picker fills open spaces with common choices. Its category grid uses
+Unicode Emoji 15.1 without skin-tone variants. Search matches word prefixes
+in English names and CLDR keywords. On a keyboard, typing a letter opens
+search, arrows move between emoji, and Return chooses the focused emoji.
+Escape clears search or closes the picker. On a phone it opens as a bottom
+sheet, and the search button opens the keyboard.
+
+Choosing a reaction closes the picker and updates the chip while the same
+revision-fenced command is in flight. A slow confirmation shows a dot. A
+refusal restores the recorded chip state. Existing skin-tone reactions
+remain usable on their chips.

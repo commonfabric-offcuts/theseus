@@ -14,8 +14,9 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) {
-    const phone = width === 390, label = `${width}-${colorScheme}`;
+  for (const width of [390, 1280]) for (const look of ['paper', 'black']) {
+    const phone = width === 390, label = `${width}-${look}`;
+    const colorScheme = look === 'black' ? 'dark' : 'light';
     const topic = 'emoji-' + label, other = 'aim-ux';
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Garden notes' }] });
     const post = async (sender, body) => {
@@ -31,13 +32,14 @@ try {
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     };
     await react('🚀', '-rocket');
-    const person = await control({ method: 'emoji_reactor', topic_id: topic, register: label === '390-light' });
+    const person = await control({ method: 'emoji_reactor', topic_id: topic, register: label === '390-paper' });
     for (const sender of [person, actor]) {
       const receipt = await control({ method: 'agent_thumb', sender, message_id: message, operation_id: topic + '-thumb-' + sender });
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     }
     const context = await browser.newContext({ viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone, colorScheme });
     try {
+      await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       const page = await context.newPage(), errors = [], writes = [];
       page.setDefaultTimeout(8000);
       page.on('pageerror', error => errors.push(error.message));
@@ -74,8 +76,10 @@ try {
       }
       await press(add);
       const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
-      const input = picker.getByRole('textbox', { name: 'Any emoji' });
-      try { await picker.getByRole('button', { name: 'Add 🚀', exact: true }).waitFor(); }
+      const input = picker.getByRole('searchbox', { name: 'Search emoji' });
+      const search = picker.getByRole('button', { name: 'Search emoji', exact: true });
+      const frequent = picker.locator('.emoji-picker-group').first().locator('.emoji-choice');
+      try { await picker.locator('button[aria-label="Flags"]:enabled').waitFor(); }
       catch (error) {
         const detail = await page.evaluate(() => ({ focus: document.activeElement?.outerHTML.slice(0, 300),
           reader: document.querySelector('#reader')?.open,
@@ -86,23 +90,103 @@ try {
         console.error({ label, errors, detail });
         throw error;
       }
+      assert.equal(await input.isVisible(), false);
+      assert.equal(await picker.locator('.emoji-category').count(), 10);
+      assert.equal(await frequent.count(), 8);
+      const pickerBox = await picker.boundingBox(), cell = await frequent.first().boundingBox();
+      assert.ok(pickerBox.x >= 0 && pickerBox.y >= 0 && pickerBox.x + pickerBox.width <= width + 1 &&
+        pickerBox.y + pickerBox.height <= 851, 'picker fits in the viewport');
+      if (phone) {
+        assert.ok(Math.abs(pickerBox.y + pickerBox.height - 850) <= 1, 'sheet reaches the phone bottom edge');
+        assert.ok(cell.width >= 44 && cell.height >= 44, JSON.stringify(cell));
+        assert.equal(await picker.evaluate(node => node.contains(document.activeElement)), false, 'opening a sheet leaves focus outside');
+      } else {
+        assert.equal(await frequent.first().evaluate(node => node === document.activeElement), true);
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await frequent.nth(1).evaluate(node => node === document.activeElement), true);
+      }
       await picker.screenshot({ path: join(output, label + '-picker.png') });
-      await page.keyboard.insertText('👩🏽‍💻');
-      await page.keyboard.press('Enter');
-      const authored = card.locator('[data-emoji="👩🏽‍💻"][aria-pressed="true"]');
-      await authored.waitFor();
+      if (phone) await press(search);
+      else {
+        await page.keyboard.press('t');
+        assert.equal(await input.inputValue(), 't');
+      }
+      assert.equal(await input.evaluate(node => node === document.activeElement), true);
+      await input.fill('tada');
+      const party = picker.locator('.emoji-choices:visible [data-emoji="🎉"]');
+      await party.waitFor();
+      assert.equal(await picker.locator('.emoji-choice:visible').count(), 1, 'finds a CLDR word absent from the name');
+      await picker.screenshot({ path: join(output, label + '-search.png') });
+      const routePath = '**/api/command';
+      const gate = Promise.withResolvers();
+      const hold = async route => {
+        const command = route.request().postDataJSON();
+        if (command?.kind === 'message.react' && command.args.emoji === '🎉') await gate.promise;
+        return route.continue();
+      };
+      await page.route(routePath, hold);
+      const authored = card.locator('[data-emoji="🎉"][aria-pressed="true"]');
+      try {
+        if (phone) await press(party);
+        else await page.keyboard.press('Enter');
+        await picker.waitFor({ state: 'hidden' });
+        await authored.waitFor();
+        assert.equal(await authored.getAttribute('aria-busy'), 'true');
+        await authored.and(card.locator('[data-emoji-pending]')).waitFor();
+      } finally {
+        gate.resolve();
+        await page.unroute(routePath, hold);
+      }
+      await authored.and(card.locator('[aria-busy=false]')).waitFor();
       assert.match(await authored.textContent(), /You$/);
+      await press(add);
+      await press(search);
+      await input.fill('tada');
+      const selected = picker.locator('.emoji-choices:visible [data-emoji="🎉"]');
+      await selected.waitFor();
+      assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+      const removed = page.waitForResponse(response => {
+        if (!response.url().endsWith('/api/command')) return false;
+        const command = response.request().postDataJSON();
+        return command?.kind === 'message.react' && command.args.reacted === false;
+      });
+      await press(selected);
+      await removed;
       await picker.waitFor({ state: 'hidden' });
-      await press(authored);
       await authored.waitFor({ state: 'detached' });
       assert.deepEqual(writes.map(command => [command.args.emoji, command.args.reacted, command.expected.emoji_revision]),
-        [['👩🏽‍💻', true, 0], ['👩🏽‍💻', false, 1]]);
+        [['🎉', true, 0], ['🎉', false, 1]]);
+      const refusal = Promise.withResolvers();
+      const reject = async route => {
+        const command = route.request().postDataJSON();
+        if (command?.kind !== 'message.react' || command.args.emoji !== '🦊') return route.continue();
+        await refusal.promise;
+        return route.fulfill({ json: { instance_id: command.instance_id, operation_id: command.operation_id,
+          kind: command.kind, recorded: false, status: 'rejected', result: null, affected: [],
+          error: { code: 'FORBIDDEN', message: 'The fixture refused this reaction.', retryable: false } } });
+      };
+      await page.route(routePath, reject);
+      try {
+        await press(add);
+        await press(search);
+        await input.fill('fox');
+        await press(picker.locator('.emoji-choices:visible [data-emoji="🦊"]'));
+        await card.locator('[data-emoji="🦊"][aria-busy=true]').waitFor();
+        refusal.resolve();
+        await page.getByText("Couldn't add 🦊. Try again", { exact: true }).waitFor();
+        assert.equal(await card.locator('[data-emoji="🦊"]').count(), 0);
+      } finally {
+        refusal.resolve();
+        await page.unroute(routePath, reject);
+      }
       await press(add);
+      await press(search);
       await input.waitFor();
-      await page.keyboard.insertText('not emoji');
-      await page.keyboard.press('Enter');
-      await picker.getByText(/Choose one emoji/).waitFor();
-      await rocket.focus();
+      await input.fill('no matching emoji words');
+      await picker.getByText('No matching emoji', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await input.isVisible(), false);
+      assert.equal(await picker.isVisible(), true);
       await page.keyboard.press('Escape');
       await picker.waitFor({ state: 'hidden' });
       assert.equal(await add.evaluate(node => node === node.ownerDocument.activeElement), true);
@@ -115,8 +199,9 @@ try {
       await reader.locator('#reader-emoji [data-emoji="🚀"]').waitFor();
       assert.equal(await reader.locator('#thumb-source').getAttribute('aria-pressed'), 'true');
       await press(reader.locator('#reader-emoji .emoji-add'));
-      await press(picker.getByRole('button', { name: 'Add 🚀', exact: true }));
+      await press(picker.locator('.emoji-picker-group').first().locator('[data-emoji="🚀"]'));
       await reader.locator('#reader-emoji [data-emoji="🚀"][aria-pressed="true"]').waitFor();
+      await reader.locator('#reader-emoji [data-emoji="🚀"][aria-busy=false]').waitFor();
       await picker.waitFor({ state: 'hidden' });
       await press(reader.locator('#reader-close'));
       await reader.waitFor({ state: 'hidden' });
@@ -198,7 +283,7 @@ try {
       const otherCard = page.locator(`.message-card[data-id="${otherMessage}"]`);
       await add.scrollIntoViewIfNeeded();
       await press(add);
-      await input.waitFor();
+      await picker.waitFor();
       await press(otherCard.locator('.message-preview'));
       await picker.waitFor({ state: 'hidden' });
       assert.equal(await otherCard.locator('.card-reply-composer').count(), 0, 'dismissing the picker leaves the other card idle');
