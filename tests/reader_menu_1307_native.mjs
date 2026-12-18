@@ -79,22 +79,19 @@ try {
         assert.equal(state.focus, 'reply');
         assert.ok(state.bounds.left >= -1 && state.bounds.right <= width + 1 && state.overflow <= 1);
         assert.ok(!state.labels.some(label => ['Mark topic done', 'Archive topic'].includes(label)));
-        assert.equal(await choice('pin-message').isDisabled(), name === 'opening');
+        assert.equal(await menu.getByRole('group', { name: 'Pin to top' }).count(), Number(name !== 'opening'));
+        if (name !== 'opening') assert.ok(await choice('pin-message').isEnabled());
         const expected = ['reply', ...(name === 'other' ? [] : ['retract-message']), 'star',
           ...(name === 'other' ? ['Mark unread', 'Ask for update'] : ['Edit']), 'Copy Link', 'Copy text',
-          ...(phone ? [] : ['floating-window']), 'open-tab', 'open-window', 'keep-dossier', 'mark-done', 'aside', 'trash',
-          'File to wiki…', 'Tags…', 'pin-dossier', 'pin-cover', 'pin-message', 'Start a new dossier', 'Start a topic from this',
-          'Move dossier to a new topic', 'Move to topic…', ...(phone ? [] : ['layout-wide', 'layout-stacked']),
-          'reader-above', 'reader-below', 'reader-close', 'reader-reply'];
-        if (name === 'opening') {
-          expected.splice(expected.indexOf('Move to topic…') + 1, 0, 'cover-refresh');
-          assert.equal(await choice('cover-refresh').getAttribute('data-menu-label'), 'Ask for a cover');
-        }
-        assert.deepEqual(state.keys, [...expected, 'fold']);
-        for (const [action, shortcut] of [['keep-dossier', '⌘→'], ['mark-done', '⇧⌘→'], ['aside', '⌃⌘→'],
-          ['trash', '⌘⌫'], ['File to wiki…', '⌥K'], ['Tags…', '⌥T']]) {
-          assert.equal(await choice(action).getAttribute('data-menu-keys'), shortcut);
-        }
+          ...(phone ? [] : ['floating-window']), 'open-tab', 'open-window',
+          ...(name === 'opening' ? [] : ['pin-message']),
+          'Start a new dossier', 'Start a topic from this', 'File to wiki…', ...(phone ? [] : ['layout-wide', 'layout-stacked']),
+          'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold'];
+        assert.deepEqual(state.keys, expected);
+        assert.equal(await choice('File to wiki…').getAttribute('data-menu-keys'), '⌥K');
+        assert.equal(await choice('File to wiki…').getAttribute('data-menu-label'),
+          name === 'opening' ? 'File to wiki…' : 'File its dossier to wiki…');
+        assert.deepEqual(await menu.locator('.palette-keys kbd').allTextContents(), ['↑', '↓', 'esc', '⌘↵', 'x']);
         assert.equal(await menu.locator('[data-menu-key^="layout-"]').count(), phone ? 0 : 2);
         assert.equal(await choice('floating-window').count(), phone ? 0 : 1);
         if (name === 'other' && !phone) {
@@ -112,6 +109,18 @@ try {
         await page.locator('#reader[open]').waitFor({ state: 'detached' });
         result.checks.push(name);
       }
+      const dossier = page.getByRole('menu', { name: 'This dossier', exact: true });
+      const frame = page.locator(`#messages > .reply-stack[data-dossier="${root}"]:visible`).first();
+      const more = frame.locator(':scope > .stack-tools [data-tool=menu]');
+      await (phone ? frame.locator('.dossier-cover:visible, .message-card:visible').first() : more).focus();
+      await press(more);
+      await dossier.waitFor();
+      const dossierKeys = await dossier.locator('[data-menu-key]').evaluateAll(nodes => nodes.map(node => node.dataset.menuKey));
+      for (const action of ['mark-done', 'aside', 'trash', 'Tags…', 'pin-dossier', 'pin-cover',
+        'Move dossier to a new topic', 'Move to topic…']) assert.ok(dossierKeys.includes(action), action);
+      await page.keyboard.press('Escape');
+      await dossier.waitFor({ state: 'hidden' });
+      result.checks.push('dossier actions');
       if (!phone && look === 'black') {
         await press(page.locator('#topic-menu'));
         await page.getByText('Mark Done', { exact: true }).filter({ visible: true }).first().waitFor();
@@ -128,73 +137,78 @@ try {
       assert.equal(await menu.count(), 0);
       assert.equal(await notebook.getByRole('menuitem', { name: /Copy link to Revision 1/i }).count(), 1);
       result.checks.push('notebook');
-      if (look === 'black') {
-        const command = async (kind, id, activate) => {
-          const [receipt] = await Promise.all([page.waitForResponse(response => {
-            if (response.url() !== origin + '/api/command') return false;
-            const request = response.request().postDataJSON();
-            return request.kind === kind && request.target.message_id === id;
-          }), activate()]);
-          const answer = await receipt.json();
-          assert.equal(answer.status, 'committed', JSON.stringify(answer));
-          return receipt.request().postDataJSON().args;
-        };
+      const command = async (kind, id, activate) => {
+        const [receipt] = await Promise.all([page.waitForResponse(response => {
+          if (response.url() !== origin + '/api/command') return false;
+          const request = response.request().postDataJSON();
+          return request.kind === kind && request.target.message_id === id;
+        }), activate()]);
+        const answer = await receipt.json();
+        assert.equal(answer.status, 'committed', JSON.stringify(answer));
+        return receipt.request().postDataJSON().args;
+      };
+      await read(other);
+      for (const pinned of [true, false]) {
+        const args = await command('topic_pin.set', other, () => press(choice('pin-message')));
+        assert.deepEqual(args, { kind: 'message', pinned });
+        await page.waitForFunction(count => document.querySelectorAll('#topic-pins .topic-pin-open').length === count, Number(pinned));
+        await show();
+      }
+      result.checks.push('pin and unpin reply');
+      const lifecycle = [];
+      page.on('request', request => {
+        if (request.url() === origin + '/api/command' && ['stack.aside', 'stack.trash'].includes(request.postDataJSON().kind))
+          lifecycle.push(request.postDataJSON().kind);
+      });
+      const wiki = page.getByRole('dialog', { name: 'File to wiki', exact: true });
+      for (const open of [true, false]) {
+        if (!open) await page.locator('#reader-menu').focus();
+        for (const key of ['Meta+ArrowRight', 'Shift+Meta+ArrowRight', 'Control+Meta+ArrowRight', 'Meta+Backspace', 'Alt+KeyT'])
+          await page.keyboard.press(key);
+        assert.equal(await page.locator('#reader[open]').count(), 1);
+        assert.equal(await page.locator('#reader .dossier-tag-picker').count(), 0);
+        assert.equal(await menu.count(), Number(open));
+        const [filing] = await Promise.all([page.waitForRequest(request => request.url() === origin + '/api/view' &&
+          request.postDataJSON().name === 'wiki_dossier_wikis'), page.keyboard.press('Alt+KeyK')]);
+        assert.equal(filing.postDataJSON().args.message_id, root);
+        await wiki.waitFor();
+        await page.keyboard.press('Escape');
+        await wiki.waitFor({ state: 'hidden' });
+      }
+      assert.deepEqual(lifecycle, []);
+      await page.locator('#reader-menu').focus();
+      const fold = () => command('message.fold', other, () => page.keyboard.press('x'));
+      assert.equal((await fold()).folded, true);
+      await show();
+      assert.equal((await fold()).folded, false);
+      await show();
+      await page.keyboard.press('Meta+Enter');
+      await page.locator('#writing-body:focus').waitFor();
+      await page.locator('#reader-menu').focus();
+      await page.keyboard.press('Escape');
+      await page.locator('#reader[open]').waitFor({ state: 'detached' });
+      result.checks.push('only message shortcuts, filing the public dossier, Escape closes Reader');
+      if (!phone) {
         await read(other);
-        for (const [pin, target] of [['message', other], ['dossier', root], ['cover', root]]) {
-          for (const pinned of [true, false]) {
-            const args = await command('topic_pin.set', target, () => press(choice('pin-' + pin)));
-            assert.deepEqual(args, { kind: pin, pinned });
-            await page.waitForFunction(count => document.querySelectorAll('#topic-pins .topic-pin-open').length === count, Number(pinned));
-            await show();
-          }
-        }
-        result.checks.push('pin and unpin all three');
-        if (!phone) {
-          await page.keyboard.press('Alt+KeyK');
-          const wiki = page.getByRole('dialog', { name: 'File to wiki', exact: true });
-          await wiki.waitFor();
-          await page.keyboard.press('Escape');
-          await wiki.waitFor({ state: 'hidden' });
-          await page.locator('#reader-menu').focus();
-          await page.keyboard.press('Alt+KeyT');
-          await page.locator('#reader .dossier-tag-picker').waitFor();
-          await page.keyboard.press('Escape');
-          result.checks.push('File and Tags shortcuts');
-          await read(other);
-          await press(choice('floating-window'));
-          const floating = page.locator('#message-windows [data-floating-entry][data-id="' + other + '"]');
-          await floating.waitFor();
-          assert.equal(await page.locator('#reader[open]').count(), 0);
-          await press(page.locator('.message-window-close:visible').first());
-          result.checks.push('floating reply');
-          await read(own);
-          await page.keyboard.press('Escape');
-          const writing = page.locator('#writing-body');
-          await writing.focus();
-          await page.keyboard.press('Meta+ArrowRight');
-          assert.equal(await page.locator('#reader[open]').count(), 1);
-          // WebKit selects a word on right-click over text. With a selection
-          // the browser owns that gesture, so use the blank message surface.
-          await page.locator('#source-body').click({ button: 'right', position: { x: 8, y: 4 } });
-          await menu.waitFor();
-          await press(choice('Edit'));
-          await page.locator('#message-edit-field').waitFor();
-          result.checks.push('writing guard and context menu Edit');
-        }
-        for (const [action, shortcut] of [['keep-dossier', 'Meta+ArrowRight'], ['mark-done', 'Shift+Meta+ArrowRight'],
-          ['aside', 'Control+Meta+ArrowRight'], ['trash', 'Meta+Backspace']]) {
-          const opening = await post('person', 'Report for ' + action);
-          const reply = await post(agent, 'An observation for ' + action, opening);
-          await read(reply);
-          const args = await command(action === 'trash' ? 'stack.trash' : 'stack.aside', opening,
-            () => phone ? press(choice(action)) : page.keyboard.press(shortcut));
-          if (action === 'trash') assert.equal(args.trashed, true);
-          else {
-            assert.equal(Boolean(args.keep), action === 'keep-dossier');
-            assert.equal(Boolean(args.done), action === 'mark-done');
-          }
-          result.checks.push(action);
-        }
+        await press(choice('floating-window'));
+        const floating = page.locator('#message-windows [data-floating-entry][data-id="' + other + '"]');
+        await floating.waitFor();
+        assert.equal(await page.locator('#reader[open]').count(), 0);
+        await press(page.locator('.message-window-close:visible').first());
+        result.checks.push('floating reply');
+        await read(own);
+        await page.keyboard.press('Escape');
+        const writing = page.locator('#writing-body');
+        await writing.focus();
+        await page.keyboard.press('Meta+ArrowRight');
+        assert.equal(await page.locator('#reader[open]').count(), 1);
+        // WebKit selects a word on right-click over text. With a selection
+        // the browser owns that gesture, so use the blank message surface.
+        await page.locator('#source-body').click({ button: 'right', position: { x: 8, y: 4 } });
+        await menu.waitFor();
+        await press(choice('Edit'));
+        await page.locator('#message-edit-field').waitFor();
+        result.checks.push('writing guard and context menu Edit');
       }
       assert.deepEqual(result.errors, []);
     } catch (error) {
