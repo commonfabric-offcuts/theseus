@@ -6127,7 +6127,7 @@ test('886 actual dossier adapter keeps batched reads background and checks the i
 test('886 Landing-shaped opening counts actual full-feed arrangements and identifies later repaint triggers', async t => {
   const roots = ['head-886-a', 'head-886-b', 'head-886-c', 'head-886-d'];
   const position = (id, revision = 0) => ({ root_id: id, at: { acts: revision, messages: 130 }, order_key: roots.indexOf(id), order_tie: 1,
-    cover_revision: revision, cover: revision ? { stands: `Cover revision ${revision}`, waiting: [], payload: null } : null });
+    cover_read_seq: [revision, 0, 0], cover_revision: revision, cover: revision ? { stands: `Cover revision ${revision}`, waiting: [], payload: null } : null });
   const messages = Array.from({ length: 30 }, (_, index) => ({ id: `reply-886-${index}`, seq: 101 + index, topic_id: 't1', author_id: 'fixture-writer', body: `Landing-shaped reply ${index}`, sent_ms: null,
     reply_to: roots[index % 4], stack_position: position(roots[index % 4]),
     attachments: index === 0 ? [{ id: 'image-886', inline: true, content_type: 'image/png', name: 'Fixture image' }] : [] }));
@@ -6137,7 +6137,10 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
   // not a DossierHeads.changed count: full arrangements render real stacks.
   const trace = s.f.runObservation(`(() => {
     const trace = { phase: 'opening', events: [] }, paint = paintViews, arrange = StackFeed.prototype.arrange;
-    paintViews = function(kind) { trace.events.push({ owner: 'paintViews', kind, phase: trace.phase, stack: new Error().stack }); return paint(kind); };
+    paintViews = function(kind, ...args) {
+      trace.events.push({ owner: 'paintViews', kind, phase: trace.phase, stack: new Error().stack });
+      return paint(kind, ...args);
+    };
     StackFeed.prototype.arrange = function(...args) {
       const stack = new Error().stack, result = arrange.apply(this, args);
       trace.events.push({ owner: 'StackFeed.arrange', phase: trace.phase, stacks: this.state.stacks.length, entries: entries(this.list).length, stack });
@@ -6188,8 +6191,22 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
     await s.f.fresh.options.refresh('acts', revision, read, () => true); await drain();
   };
   await refresh('freshness unchanged', 0); assert.equal(count('freshness unchanged'), 0);
-  await refresh('cover positions changed', 1); assert.equal(count('cover positions changed'), 1);
-  await refresh('acts and positions changed', 2, true); assert.equal(count('acts and positions changed'), 2, 'existing readPositions and readActs each paint the changed feed');
+  const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
+  const shownCover = () => text(entryIn(s.f, roots[0]).closest('.reply-stack')
+    .querySelector(':scope > .dossier-cover > .cover-heading > .cover-stands'));
+  const actsPaints = phase => trace.events.filter(event =>
+    event.owner === 'paintViews' && event.kind === 'acts' && event.phase === phase).length;
+  await refresh('cover positions changed', 1);
+  assert.equal(shownCover(), 'Cover revision 1');
+  assert.equal(actsPaints('cover positions changed'), 1);
+  assert.equal(count('cover positions changed'), 0, 'cover-only positions reuse the existing sections');
+  await refresh('acts and positions changed', 2, true);
+  assert.equal(shownCover(), 'Cover revision 2');
+  assert.equal(actsPaints('acts and positions changed'), 1);
+  assert.equal(count('acts and positions changed'), 1, 'a rename and cover positions share one full arrangement');
+  const changed = s.f.runObservation("feedMessages().get('head-886-a')");
+  assert.equal(changed.acts.name.text, 'Changed dossier name');
+  assert.equal(changed.stack_position.cover.stands, 'Cover revision 2');
   t.diagnostic('886 repaint trace ' + JSON.stringify({ openingAfterFirst, counts: Object.fromEntries(['opening', 'marks', 'image', 'heads', 'freshness unchanged', 'cover positions changed', 'acts and positions changed'].map(phase => [phase, count(phase)])), requests, events: trace.events }));
 });
 
