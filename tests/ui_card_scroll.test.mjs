@@ -265,3 +265,40 @@ test('838 a late hover read retains the source height measured before the reply 
   assert.equal(f.card.style.maxHeight, '150px', 'undocking must not leave a composer-sized message');
   assert.equal(f.card.dataset.full, undefined, 'loading the whole text does not expand the card');
 });
+
+test('a partially read cover resumes only on actual pointer movement', () => {
+  const doc = miniDocument(), cover = doc.byId('cover'), listeners = {};
+  cover.closest = () => cover;
+  cover.scrollTop = 300;
+  let pending;
+  doc.addEventListener = (type, handle) => { listeners[type] = handle; };
+  doc.elementFromPoint = () => cover;
+  doc.defaultView = {
+    addEventListener: doc.addEventListener,
+    MutationObserver: class { disconnect() {} },
+    setTimeout(callback, ms) { assert.equal(ms, 500); pending = callback; return callback; },
+    clearTimeout(id) { if (pending === id) pending = null; },
+  };
+  new CardScroll({}).watchCovers(doc);
+  const active = () => cover.classList.contains('scroll-in-place');
+  const point = (type, x, extra) => listeners[type]({ type, target: cover, pointerType: 'mouse',
+    clientX: x, clientY: 40, screenX: x, screenY: 40, ...extra });
+  point('pointermove', 50, { target: null });
+  point('pointerover', 50);
+  listeners.wheel();
+  // WebKit may update screen coordinates when it retargets a stationary pointer.
+  point('pointermove', 50, { screenX: 150 });
+  point('pointermove', 51, { buttons: 1 });
+  point('pointermove', 52, { pointerType: 'touch' });
+  assert.equal(active(), false);
+  point('pointermove', 53);
+  assert.equal(active(), true);
+  assert.equal(pending, null);
+  point('pointerout', 60);
+  assert.equal(active(), false);
+  cover.scrollTop = 0;
+  point('pointermove', 55);
+  assert.equal(active(), false);
+  pending();
+  assert.equal(active(), true);
+});
