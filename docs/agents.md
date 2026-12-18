@@ -952,6 +952,9 @@ Everywhere result, which has no `elsewhere` field. Page positions and cursor
 formats stay the same.
 With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id`, and the reader's
 `outcome_color`. The wait supplies its author and time even for a payload.
+For a message wait or a payload, `wait.message_id` and `wait.message_revision`
+identify the selected source. A payload's own destination, when present, is
+`wait.link`. A separate wait in the same dossier does not inherit it.
 The window reads separately after topic opening and refreshes on live changes.
 On desktop it opens on the current outcome from a topic or outcome page.
 The topic header still opens the topic's waits. The line below the list

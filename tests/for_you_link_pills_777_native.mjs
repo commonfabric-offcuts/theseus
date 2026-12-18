@@ -102,19 +102,41 @@ for (const width of [1280, 390]) {
     const boundaryPage = await context.newPage();
     boundaryPage.setDefaultTimeout(8000);
     const sources = new Map();
-    let allowComplete;
+    let allowComplete, busyOnce = true;
     const held = new Promise(resolve => { allowComplete = resolve; });
     const sourceId = response => {
       if (!response.url().endsWith('/api/view') || response.request().method() !== 'POST') return null;
       const request = response.request().postDataJSON();
       return request.name === 'source' ? request.args?.source_ref?.id : null;
     };
+    // A busy response has no source to cache. Count completed reads and
+    // require the same reuse after a real retry as after a first success.
+    boundaryPage.on('response', response => {
+      const id = sourceId(response);
+      if (id && response.ok()) sources.set(id, (sources.get(id) ?? 0) + 1);
+    });
     await boundaryPage.route('**/api/view', async route => {
       const request = route.request().postDataJSON();
+      // Current message waits carry the cover writer's instructions. Recreate
+      // the legacy clipped excerpt here, with real source reads and edits.
+      if (request.name === 'for_you') {
+        const response = await route.fetch();
+        const answer = await response.json();
+        for (const { wait } of answer.items ?? []) {
+          const target = Object.values(boundary).find(item => item.id === wait.message_id);
+          if (target) wait.text = target.excerpt;
+        }
+        return route.fulfill({ response, json: answer });
+      }
       const id = request.name === 'source' && request.args?.source_ref?.id;
       if (!Object.values(boundary).some(source => source.id === id)) return route.continue();
-      sources.set(id, (sources.get(id) ?? 0) + 1);
-      if (id === boundary.complete.id) await held;
+      if (id === boundary.complete.id) {
+        await held;
+        if (busyOnce) {
+          busyOnce = false;
+          return route.fulfill({ status: 503, json: { error: { code: 'SERVER_BUSY', message: 'Fixture read lane busy' } } });
+        }
+      }
       if (id === boundary.denied.id)
         return route.fulfill({ status: 200, json: { error: { code: 'FORBIDDEN', message: 'Fixture denial' } } });
       return route.continue();
@@ -149,7 +171,7 @@ for (const width of [1280, 390]) {
     assert.equal(await denied.locator('.for-you-link').count(), 0);
     assert.match(await denied.locator('.agent-card-wait-source').textContent(), /example\.test\/denied/);
     assert.equal(await denied.locator('.for-you-dossier').isVisible(), true);
-    const reread = boundaryPage.waitForResponse(response => response.url().endsWith('/api/view') &&
+    const reread = boundaryPage.waitForResponse(response => response.ok() && response.url().endsWith('/api/view') &&
       response.request().method() === 'POST' && response.request().postDataJSON().name === 'for_you');
     await control({ method: 'for-you-link-unrelated' });
     await (await reread).finished();

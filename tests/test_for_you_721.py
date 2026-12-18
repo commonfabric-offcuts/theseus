@@ -1009,6 +1009,19 @@ class ForYouCase(ReaderCase):
                                     expected={"thumb_revision": 0}))
         self.assertEqual(self.for_you()["items"], [card])
 
+    def test_window_carries_the_selected_payload_link_and_message(self):
+        root, source = self.preview("Review a sketch", "A different caption")
+        link = "?topic=t1&message=" + root
+        self.cover(root, payload={"kind": "preview", "message_id": source, "text": "Review", "link": link})
+        row, = self.for_you(window=True)["items"]
+        self.assertEqual((row["wait"]["message_id"], row["wait"]["link"]), (source, link))
+        self.assertEqual(row["wait"]["message_revision"], 1)
+        self.assertNotIn("link", self.for_you()["items"][0]["wait"])
+        ask = self.ask("Choose a date", root=root)
+        row, = self.for_you(window=True)["items"]
+        self.assertEqual(row["wait"]["message_id"], ask)
+        self.assertNotIn("link", row["wait"])
+
     def test_window_excludes_the_current_dossier_and_hides_a_dismissed_cover_until_it_changes(self):
         current = self.ask("Which route?")
         preview, source = self.preview("Sketch for your review", "Accept the sketch")
