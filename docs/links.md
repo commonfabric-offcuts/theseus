@@ -253,10 +253,9 @@ moves and the picker for joined sources. A floating window's header offers
 Tab and Window. Each opens the dossier link and closes just that floating
 window. The card inside still has its own message menu.
 
-The Reader's header also offers Archive/Bring back, Add to pipeline and
-Rename on a loaded dossier's first message. Start a new dossier quotes
-the full message and its link in the existing
-New message composer; in the Reader it also moves the reply text and its
+The Reader’s ⋯ keeps dossier settings out of the message menu, even
+on an opening. Start a new dossier quotes the full message and its link in
+the existing New message composer. In the Reader it also moves the reply text and its
 effective audience, only when both drafts can safely make that move. The feed
 offers Show full message. The Reader adds Quote selection and layout.
 Edit on the person's own message turns the Reader to its edit mode in

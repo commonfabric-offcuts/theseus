@@ -131,17 +131,15 @@ export const archiveDossierKey = event => event.key === 'ArrowRight' && event.me
 export const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
   !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
 
-// Reader accelerators target the same offered choices as the open palette.
-export function readerDossierKey(event) {
+// Only shortcuts for the displayed card belong to the Reader. The
+// composer owns Return when focus is outside the open message menu.
+export function readerMessageKey(event, { menu = false } = {}) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       event.target?.closest?.('input, textarea, select, [contenteditable], [role="textbox"], .composer')) return null;
-  if (archiveDossierKey(event)) return 'aside';
   if (fileDossierKey(event)) return 'File to wiki…';
-  if (event.ctrlKey) return null;
-  if (event.altKey) return !event.metaKey && !event.shiftKey && event.code === 'KeyT' ? 'Tags…' : null;
-  if (!event.metaKey) return null;
-  if (event.key === 'ArrowRight') return event.shiftKey ? 'mark-done' : 'keep-dossier';
-  return !event.shiftKey && event.key === 'Backspace' ? 'trash' : null;
+  if (event.shiftKey || event.ctrlKey || event.altKey) return null;
+  if (menu && event.metaKey && event.key === 'Enter') return 'reply';
+  return !event.metaKey && event.key === 'x' ? 'fold' : null;
 }
 
 export function keyAction(event) {

@@ -77,7 +77,9 @@ for (const below of [false, true]) test('705 menu shortcut belongs to Archive on
   assert.equal(all.find(i => i.key === 'aside').keys, below ? '' : '⌘→');
   assert.equal(all.find(i => i.key === 'move-down').keys, '⌘↓');
 });
+// Keep the original case names for release comparisons (1347).
+// Reader has no Archive action or shortcut.
 test('705 Reader archive offers no feed-only keyboard hint', () => {
   const menu = stackMenuItems({ position: true, found: true, reader: true, below: false }, () => {});
-  assert.equal(menu.first.find(i => i.key === 'aside').keys, '');
+  assert.equal([...menu.first, ...menu.last].some(i => i.key === 'aside'), false);
 });
