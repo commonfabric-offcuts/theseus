@@ -2432,6 +2432,7 @@ html[data-reconnecting], html[data-reconnecting] :is(button, a, [role=button]) {
 .emoji-picker-name,.emoji-picker-empty{padding:.3rem .7rem;color:var(--muted);font-size:.8rem;line-height:1.25rem}
 .emoji-picker-name{border-top:1px solid var(--line);min-height:1.25rem}
 .emoji-picker [hidden]{display:none}
+.emoji-picker-backdrop{position:fixed;inset:0;z-index:999;touch-action:none}
 .emoji-picker-sheet{inset-inline:0;bottom:0;width:auto;max-height:min(67dvh,calc(var(--emoji-viewport,100dvh) - 12px));
   border-radius:1rem 1rem 0 0;padding-bottom:env(safe-area-inset-bottom)}
 .emoji-picker-sheet .emoji-picker-tabs button,.emoji-picker-sheet .emoji-choice,.emoji-picker-sheet .emoji-picker-search{min-height:44px}

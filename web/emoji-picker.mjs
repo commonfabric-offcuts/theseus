@@ -33,6 +33,7 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
   const touch = win.matchMedia('(pointer: coarse)').matches;
   const sheet = win.matchMedia('(pointer: coarse), (max-width: 600px)').matches;
   const root = node(doc, 'div', 'emoji-picker');
+  const backdrop = sheet ? node(doc, 'div', 'emoji-picker-backdrop') : null;
   root.classList.toggle('emoji-picker-sheet', sheet);
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-label', 'Add emoji reaction');
@@ -223,7 +224,7 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     setFocus(visible[Math.max(0, Math.min(visible.length - 1, visible.indexOf(at) + step))]);
   };
 
-  const dismissal = dismissPopoverOnPress(doc, root, target => root.contains(target) || anchor.contains(target),
+  const dismissal = dismissPopoverOnPress(doc, root, target => target === backdrop || root.contains(target) || anchor.contains(target),
     restore => picker.close(restore), event => {
       if (search.hidden) return true;
       event.preventDefault();
@@ -239,13 +240,24 @@ export function openEmojiPicker(anchor, { suggest, mine, choose }) {
     win.removeEventListener('resize', place);
     viewport?.removeEventListener('resize', place);
     viewport?.removeEventListener('scroll', place);
+    backdrop?.remove();
     root.remove();
     anchor.setAttribute('aria-expanded', 'false');
     if (restore && anchor.isConnected) anchor.focus({ preventScroll: true });
   } };
   openPickers.set(doc, picker);
   anchor.setAttribute('aria-expanded', 'true');
-  (anchor.closest('dialog[open]') ?? doc.body).append(root);
+  const host = anchor.closest('dialog[open]') ?? doc.body;
+  if (backdrop) {
+    // Leave the hit target in place through the click on a touch screen.
+    // Removing the sheet on pointerdown can send WebKit's click to the page.
+    backdrop.onclick = event => {
+      event.stopPropagation();
+      picker.close(false);
+    };
+    host.append(backdrop);
+  }
+  host.append(root);
   doc.addEventListener('scroll', scrolled, true);
   win.addEventListener('resize', place);
   viewport?.addEventListener('resize', place);

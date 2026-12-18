@@ -299,9 +299,13 @@ try {
       await press(add);
       await picker.waitFor();
       const routeBeforeDismiss = page.url();
-      const outside = phone ? page.locator('a:visible, button:visible').filter({ hasText: /^Agents$/ }).first()
-        : otherCard.locator('.message-preview.formatted');
-      await press(outside);
+      if (phone) {
+        const agents = await page.locator('a:visible, button:visible').filter({ hasText: /^Agents$/ }).first().boundingBox();
+        assert.ok(agents);
+        await page.touchscreen.tap(agents.x + agents.width / 2, agents.y + agents.height / 2);
+      } else {
+        await press(otherCard.locator('.message-preview.formatted'));
+      }
       await picker.waitFor({ state: 'hidden' });
       assert.equal(page.url(), routeBeforeDismiss, 'dismissing the sheet does not follow the link behind it');
       assert.equal(await otherCard.locator('.card-reply-composer').count(), 0, 'dismissing the picker leaves the other card idle');
