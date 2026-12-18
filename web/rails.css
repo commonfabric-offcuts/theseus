@@ -29,7 +29,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 #outline[hidden],#things[hidden],.things-backdrop[hidden],#things-open,#outline-elsewhere{display:none}
 
 /* ---- The outline ---- */
-.outline{margin-top:.2rem;--rail-selection-line:#488c83}
+.outline{margin-top:.2rem;--rail-selection-line:#488c83;--rail-mark-end:.35rem}
 .ol-sums{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1rem}
 .ol-sums .chip{min-height:2.25rem;padding:.2rem .7rem;font-size:.82rem;cursor:pointer}
 .ol-sums .chip .n{font-weight:700;margin-right:.25rem}
@@ -87,21 +87,29 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-topics .topic-list a.nav-item{display:block;width:100%;max-width:none;margin:.15rem 0}
 .ol-topics .topic-group{margin:.2rem 0}
 .ol-topics .topic-group>summary{cursor:pointer;color:var(--muted);font-size:.85rem;padding:.35rem .2rem}
-.ol-folder{position:relative;--folder-header-height:2rem;--folder-action-width:1.65rem}
-.ol-folder-name{display:flex;align-items:center;gap:.35rem;width:100%;min-height:var(--folder-header-height);padding:.2rem .5rem;border:0;border-radius:.5rem;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:.85rem;font-weight:600}
-.ol-folder-actions{position:absolute;inset:0 0 auto auto;display:flex;align-items:center;pointer-events:none}
-.ol-folder-create-buttons{display:flex;border-radius:.4rem}
+.ol-folder{
+  position:relative;--folder-header-height:2rem;--folder-action-width:1.65rem;
+  /* A parent's hover and selection never paint its nested folder rows. */
+  --folder-badge-opacity:1;--folder-action-opacity:0;--folder-action-events:none;
+  --folder-action-fill:transparent;--folder-create-fill:var(--rail-hover,var(--row-hover))
+}
+.ol-folder-name{display:flex;align-items:center;gap:.35rem;width:100%;min-height:var(--folder-header-height);padding:.2rem .5rem;padding-inline-end:var(--rail-mark-end);border:0;border-radius:.5rem;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:.85rem;font-weight:600}
+.ol-folder-actions{position:absolute;inset-block-start:0;inset-inline-end:0;display:flex;align-items:center;pointer-events:none}
+.ol-folder-create-buttons{display:flex;border-radius:.4rem;background:var(--folder-action-fill)}
 .ol-folder-create-buttons>.ol-pencil{width:var(--folder-action-width);height:var(--folder-header-height);min-height:0}
-.ol-folder-marks.ol-folder-action-marks{display:none}
 .ol-folder-name[hidden]~.ol-folder-actions{display:none}
 .ol-folder>.rail-line{margin:.1rem .3rem .3rem 1.15rem}
 .ol-folder-name:hover{background:var(--rail-hover,var(--row-hover))}
 .ol-folder-name>.glyph{flex:none;color:var(--muted)}
 .ol-folder-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ol-folder-marks{display:inline-flex;align-items:center;gap:.2rem;flex:none}
-.ol-folder-marks .unread-count{color:var(--muted)}
-.ol-folder-name[aria-selected=true] .unread-count{color:var(--count-ink)}
-.ol-folder-marks .topic-state.mine{color:var(--highlight-text);font-weight:650}
+.ol-folder-marks{display:inline-flex;align-items:center;gap:.25rem;flex:none;margin-inline-start:auto;opacity:var(--folder-badge-opacity)}
+.ol-folder-marks>.unread-count{margin:0}
+.ol-folder-marks>.unread-count:has(~.topic-state.mine){margin-inline-end:.2rem}
+/* Topic rows have a trailing border except in the dense desktop rail. */
+.ol-folder-name{border-inline-end:1px solid transparent}
+@media(pointer:fine) and (min-width:761px){
+  :root:not([data-rail-roomy]) .ol-folder-name{border-inline-end:0}
+}
 @media(pointer:fine) and (hover:hover) and (min-width:761px){:root:not([data-rail-roomy]) .ol-folder{--folder-header-height:1.5rem;--folder-action-width:1.45rem}:root:not([data-rail-roomy]) .ol-folder-name{padding-block:0}}
 .ol-folder-body{margin-inline-start:.95rem;padding-inline-start:.35rem;border-inline-start:1px solid var(--line)}
 .ol-folder-body[hidden]{display:none}
@@ -187,27 +195,24 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .rail-topic-pending{block-size:2.75rem;line-height:2.75rem;padding-inline:.55rem;font-size:.9rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(hover:hover){.ol-row:hover>.ol-pencil,.ol-heading:hover .ol-pencil{opacity:1}.ol-pencil:hover{color:var(--ink);background:var(--soft)}}
 @media(hover:none),(max-width:760px){.ol-pencil{opacity:1}}
-.ol-folder-create-buttons>.ol-pencil{pointer-events:none}
-.ol-row:has(>.ol-pencil:focus)>.ol-pencil,
-.ol-folder:has(>.ol-folder-name:focus-visible)>.ol-folder-actions .ol-pencil,
-.ol-folder-create-buttons>.ol-pencil[aria-expanded=true],
-.ol-folder-actions:focus-within .ol-pencil{opacity:1;pointer-events:auto}
+.ol-row:has(>.ol-pencil:focus)>.ol-pencil{opacity:1;pointer-events:auto}
+.ol-folder-create-buttons>.ol-pencil{opacity:var(--folder-action-opacity);pointer-events:var(--folder-action-events)}
+.ol-folder:has(>.ol-folder-name:focus-visible,>.ol-folder-actions:focus-within,>.ol-folder-actions .ol-pencil[aria-expanded=true]){
+  --folder-badge-opacity:0;--folder-action-opacity:1;--folder-action-events:auto;
+  --folder-action-fill:var(--folder-create-fill)
+}
 @media(hover:hover){
-  .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover)>.ol-folder-actions .ol-pencil{opacity:1;pointer-events:auto}
+  .ol-folder:has(>.ol-folder-name:hover,>.ol-folder-actions:hover){
+    --folder-badge-opacity:0;--folder-action-opacity:1;--folder-action-events:auto;
+    --folder-action-fill:var(--folder-create-fill)
+  }
+  .ol-folder:has(>.ol-folder-actions:hover)>.ol-folder-name{background:var(--folder-create-fill)}
 }
 /* Match the selected folder's ink as well as its fill, including an open pencil. */
 #outline .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions .ol-pencil{color:#f5fffc}
+.ol-folder:has(>.ol-folder-name[aria-selected=true]){--folder-create-fill:#164b48}
 @media(hover:hover) and (pointer:fine) and (min-width:761px){
-  .ol-folder-actions{inset-inline-end:.5rem}
-  .ol-folder-action-marks:not(:empty){display:inline-flex;visibility:hidden;margin-inline-start:.25rem}
-  /* The invisible marks keep the same width as the real badges at the right edge. */
-  .ol-folder:has(>.ol-folder-name:is(:hover,:focus-visible),>.ol-folder-actions:is(:hover,:focus-within),
-    >.ol-folder-actions .ol-pencil[aria-expanded=true])>.ol-folder-name>.ol-folder-marks{margin-inline-start:auto}
-  .ol-folder:has(>.ol-folder-name:is(:hover,:focus-visible),>.ol-folder-actions:is(:hover,:focus-within))
-    >.ol-folder-actions>.ol-folder-create-buttons,
-  .ol-folder-create-buttons>.ol-pencil[aria-expanded=true]{background:var(--folder-create-fill,var(--rail-hover,var(--row-hover)))}
-  /* Keep the creation controls on the same fill as the selected rail row. */
-  .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions{--folder-create-fill:#164b48}
+  .ol-folder-actions{inset-inline-end:var(--rail-mark-end)}
   /* Continue the selected row's edge across the creation controls' fill. */
   .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions>.ol-folder-create-buttons{position:relative}
   .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions>.ol-folder-create-buttons::after{
@@ -220,8 +225,10 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 @media(pointer:coarse){.ol-pencil{opacity:1}}
 @media(hover:none),(pointer:coarse),(max-width:760px){
   .ol-folder{--folder-header-height:2.75rem;--folder-action-width:2.75rem}
-  .ol-folder-name{padding-inline-end:calc(2 * var(--folder-action-width))}
-  .ol-folder-create-buttons>.ol-pencil{pointer-events:auto}
+  .ol-folder:not([data-folder-fresh],[data-folder-waiting]){
+    --folder-action-opacity:1;--folder-action-events:auto
+  }
+  .ol-folder:not([data-folder-fresh],[data-folder-waiting])>.ol-folder-name{padding-inline-end:calc(2 * var(--folder-action-width))}
 }
 .ol-key{display:none;font-size:.78rem;margin:.8rem 0 0}
 /* The keys move through the outline and the right rail as trees (key-tree.mjs): the row the keys are on wears the ring. */
