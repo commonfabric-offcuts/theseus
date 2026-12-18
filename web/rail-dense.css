@@ -327,7 +327,7 @@
   margin:var(--topic-gap) 0;min-block-size:0;
 }
 #outline[data-only=new] .ol-topics .rail-topic-line { display:grid!important }
-#outline :is(.rail-topic-line,.ol-folder-rename.rail-line) :is(input,.rail-topic-pending) {
+#outline :is(.rail-topic-line,.ol-folder-rename.rail-line) :where(input,.rail-topic-pending) {
   grid-row:1;grid-column:1/-1;min-width:0;max-width:none;min-height:0;
   height:var(--topic-height);line-height:var(--topic-line);font-size:var(--topic-size);
   padding:var(--topic-top) .35rem var(--topic-bottom) var(--topic-start);border:0;
