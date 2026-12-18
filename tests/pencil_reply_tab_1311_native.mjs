@@ -29,11 +29,11 @@ try {
   assert.equal(arrival.status, 'committed', JSON.stringify(arrival.error));
 
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  async function openTopic() {
+  async function openPage(query) {
     const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(6000);
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(origin + '/?topic=' + topic_id);
+    await page.goto(origin + '/?' + query);
     await page.locator('body[data-ready=true]').waitFor();
     await verifyPencilBuild(page, build);
     return page;
@@ -53,7 +53,7 @@ try {
     }
   }
   if (!pencilOnly) {
-    const feed = await openTopic();
+    const feed = await openPage('topic=' + topic_id);
     const stack = feed.locator('#messages .reply-stack[data-dossier="' + root + '"]');
     await stack.locator('.stack-head:visible').first().hover();
     await stack.locator(':scope > .stack-tools [data-tool="reply"]').click();
@@ -79,7 +79,7 @@ try {
       intent: 'tell', addressees: [actor], reply_to: root, reply_without_quote: 'Another station report.',
     } });
   assert.equal(update.status, 'committed', JSON.stringify(update.error));
-  const page = await openTopic();
+  const page = await openPage('topic=' + topic_id);
   const shot = label => page.screenshot({ path: out + '/' + engine + '-' + label + '.png', animations: 'disabled' });
   await page.locator('[data-single-dossier-view] [data-center-dossier][data-dossier="' + root + '"]').waitFor();
   await nativeTab(page.locator('#new-message-sheet:not([open]) #inline-center-dossier-reply'));
@@ -170,11 +170,14 @@ try {
   await sheet.waitFor({ state: 'hidden' });
   await page.locator('[data-single-dossier-view] [data-center-dossier] .message-card')
     .getByText('An intentionally docked dossier draft.', { exact: true }).first().waitFor();
+  await dock.getByRole('tab', { name: 'Reply', exact: true, selected: true }).waitFor();
+  await shot('docked-reply');
 
-  await page.goto(origin + '/?workspace=w1');
-  await page.locator('body[data-ready=true]').waitFor();
-  await page.getByRole('button', { name: 'New message', exact: true }).click();
-  await sheet.getByRole('tab', { name: 'Conversation', exact: true, selected: true }).waitFor();
+  const outcome = await openPage('workspace=w1');
+  await outcome.getByRole('button', { name: 'New message', exact: true }).click();
+  await outcome.locator('#new-message-sheet[open]').getByRole('tab',
+    { name: 'Conversation', exact: true, selected: true }).waitFor();
+  await outcome.screenshot({ path: out + '/' + engine + '-outcome-conversation.png', animations: 'disabled' });
   assert.deepEqual(errors, []);
   console.log(engine, 'floating defaults, shortcuts, docked drafts and Cmd-Return passed');
 } finally {
