@@ -128,7 +128,10 @@ try {
   }
   await first.scrollIntoViewIfNeeded();
   assert.equal(reads.get(ids.main), 1, 'opening controls and scrolling reuse the source');
+  const editedRead = page.waitForResponse(response => sourceId(response.request()) === ids.main && response.ok());
   await control({ method: 'for-you-resource-edit', source: ids.main });
+  // The projected context can show the new link before the full source arrives.
+  await (await editedRead).finished();
   await strip.getByRole('link', { name: 'New plan' }).waitFor();
   assert.equal(await strip.getByRole('link', { name: 'Plan 1' }).count(), 0);
   assert.equal(reads.get(ids.main), 2, 'edit reads the new revision once');

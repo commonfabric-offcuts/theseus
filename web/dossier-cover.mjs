@@ -61,7 +61,7 @@ function writtenSections(cover) {
 }
 
 export function structuredCover(cover) {
-  return Boolean(cover && (cover.birth || cover.sections?.length || cover.owner_name));
+  return Boolean(cover && (cover.birth || cover.hero || cover.sections?.length || cover.owner_name));
 }
 
 function firstLine(text, doc) {
@@ -963,6 +963,7 @@ export function paintSharedCoverLinks(doc, options) {
       row = element(doc, 'div', 'cover-line cover-links');
       rows.set(row, JSON.stringify(['cover-links', true]));
       const previous = sheet.querySelector(':scope > .cover-payload')
+        ?? sheet.querySelector(':scope > .cover-hero')
         ?? sheet.querySelector(':scope > .cover-header')
         ?? sheet.querySelector(':scope > .cover-reader-waits')
         ?? sheet.querySelector(':scope > .cover-heading');
@@ -972,6 +973,11 @@ export function paintSharedCoverLinks(doc, options) {
     if (items.length) drawCoverLinks(doc, row, items, context, options);
     restoreCoverScroll(sheet, top);
   }
+}
+
+// The same picture may have been attached again under a different media ID.
+export function sameCoverPicture(image, other) {
+  return Boolean(image && other && (image.id === other.id || image.sha256 && image.sha256 === other.sha256));
 }
 
 export function coverSheet(doc, cover, context, previous = null) {
@@ -1006,6 +1012,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const node = remember(element(doc, 'div', `cover-line ${className}`), [className, value]);
     sheet.append(node); return node;
   };
+  const hero = cover.hero;
+  const heroImage = coverActions?.payloadImage && hero?.image;
   const payload = cover.payload;
   const canAccept = pendingPayload(payload) && !ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner &&
     payload.message_id && coverActions;
@@ -1027,7 +1035,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     waitState.settled.has(payloadOrder.sourceId));
   const drawPayload = () => {
     if (payloadReceipt) return;
-    const key = [payload, cover.owner, ctx.ownerName, ctx.acceptedByName];
+    const key = [payload, cover.owner, ctx.ownerName, ctx.acceptedByName, heroImage];
     const row = canAccept ? element(doc, 'span', 'cover-payload cover-reader-wait') : line('cover-payload', key);
     if (canAccept) {
       row.append(waitByline(doc, row, payload, 'sent a preview to accept', cover, ctx));
@@ -1040,14 +1048,15 @@ export function coverSheet(doc, cover, context, previous = null) {
     const anchor = payload.link && sharedLinkAnchor(doc, { url: payload.link, title: payload.text }, title);
     anchor?.classList.add('cover-delivery-link');
     const kind = element(doc, 'span', 'cover-delivery-kind', payload.kind?.toUpperCase() ?? 'Payload');
-    const image = payload.image && coverActions?.payloadImage?.(payload.image, payload.message_id, ctx.topicId);
+    const image = payload.image && !sameCoverPicture(heroImage, payload.image) &&
+      coverActions?.payloadImage?.(payload.image, payload.message_id, ctx.topicId);
     if (canAccept) {
       const preview = element(doc, 'span', 'cover-wait-preview');
       preview.append(kind, anchor || title);
       row.append(preview);
       if (image) row.append(image);
     } else {
-      row.append(image || kind, anchor || title);
+      row.append(kind, anchor || title);
       const credit = coverCredit(doc, payload, ctx);
       if (credit) row.append(credit);
     }
@@ -1125,8 +1134,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.release = 'true';
       if (shipment || done) row.prepend(acceptance);
     } else row.append(acceptance);
+    if (image && !canAccept) row.append(image);
     if (payload.message_id && ctx.topicId && payload.has_other_attachments !== false) {
-      coverActions?.payloadFiles?.(row, payload.message_id, ctx.topicId, payload.image?.id);
+      coverActions?.payloadFiles?.(row, payload.message_id, ctx.topicId, payload.image?.id, heroImage, payload.removed_file_indices);
     }
   };
   const drawLinks = () => {
@@ -1146,6 +1156,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     sheet.dataset.coverLayout = view.nature;
     line('cover-header', [view, cover.writer ?? cover.by]).append(coverHeader(doc, cover, view, ctx));
   }
+  const heroRow = heroImage && line('cover-hero', hero);
   const readerWait = Boolean(canAccept && !payloadReceipt || waitState.receipts.size ||
     waits.some((wait, index) => !wait.met && isReaderWait(wait) && !waitState.settled.has(waitSource(wait, index))));
   const choiceCard = readerWait;
@@ -1521,6 +1532,11 @@ export function coverSheet(doc, cover, context, previous = null) {
   return sheet;
 
   function finishWaits(host, keptRows) {
+    // Only paint the row that survived reconciliation. A throwaway cached
+    // thumbnail would retain a blob URL without ever entering the document.
+    if (heroRow && keptRows.has(heroRow)) {
+      heroRow.append(coverActions.payloadImage(heroImage, hero.message_id, ctx.topicId, 'cover-hero-image'));
+    }
     // Freshness can confirm the answer before the press has shown its receipt.
     // Keep that control in place for the current Ask and originating cover.
     for (const prior of sameScope ? kept.readerWaits : []) {
@@ -1644,7 +1660,7 @@ function sharedLinks(cover, context) {
 
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
-  cover.stands, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
+  cover.stands, cover.hero, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.waiting?.map(wait => wait.check && askCheckTier({ wait: { ...wait.check, ask_id: wait.ask_id } }, clock.now())),
   cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,

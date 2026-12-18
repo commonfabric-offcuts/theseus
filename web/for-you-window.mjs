@@ -8,7 +8,7 @@ import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
-import { forYouQuestionLinks, forYouRow, forYouWords, waitExcerptCharacters } from './for-you-row.mjs';
+import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
 import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
@@ -113,44 +113,6 @@ function forYouTitle(heading, count) {
   return tally;
 }
 
-// Keep a compact excerpt when the words would push the row's controls down.
-function keepPillsReachable(words) {
-  if (words.textContent.length <= 180 && words.textContent.split('\n', 4).length < 4) return;
-  const links = words.querySelectorAll('.for-you-link');
-  if (!links.length) return;
-  const strip = node(words.ownerDocument, 'div', 'for-you-link-strip');
-  for (const pill of links) {
-    pill.replaceWith(pill.textContent);
-    strip.append(pill);
-  }
-  words.after(strip);
-  return strip;
-}
-
-function replaceLinkHeading(preview, words) {
-  const { heading } = preview;
-  const links = () => [...heading.querySelectorAll('.for-you-link'), ...(preview.strip?.querySelectorAll('.for-you-link') ?? [])];
-  const active = heading.ownerDocument.activeElement;
-  const index = links().indexOf(active);
-  preview.strip?.remove();
-  heading.replaceChildren(...words);
-  preview.strip = keepPillsReachable(heading);
-  if (index < 0) return;
-  const next = links()[index];
-  const target = next?.href === active.href ? next : heading.parentElement.querySelector('.for-you-dossier');
-  target?.focus({ preventScroll: true });
-}
-
-const linkCount = element => element.querySelectorAll('.for-you-link').length;
-const foldWaitExcerpt = words => words.trim().replace(/\s+/gu, ' ');
-
-function hasUnconfirmedTail(doc, heading, wait) {
-  if (wait.kind !== 'message' || !/https?:\/\/\S+$/iu.test(wait.text)) return false;
-  const candidate = node(doc, 'span', '');
-  candidate.append(...forYouWords(doc, wait.text));
-  return linkCount(candidate) > linkCount(heading);
-}
-
 function matchesWaitSource(item, source) {
   const { wait } = item;
   return source?.source_ref?.kind === 'message' && source.source_ref.id === wait.message_id &&
@@ -158,23 +120,20 @@ function matchesWaitSource(item, source) {
     Number.isSafeInteger(source.revision) && typeof source.body === 'string';
 }
 
-function verifiedWaitWords(item, source) {
-  const head = [...source.body].slice(0, waitExcerptCharacters).join('');
-  if (foldWaitExcerpt(head) !== item.wait.text) return null;
-  const full = foldWaitExcerpt(source.body);
-  const end = full.indexOf(' ', item.wait.text.length);
-  return end < 0 ? full : full.slice(0, end);
-}
-
-function takeQuestionLinks(...parts) {
-  const links = new Map();
-  for (const part of parts) {
+function projectedLinks(doc, wait, heading, summary) {
+  const links = [];
+  const payload = forYouPayloadLink(doc, wait.link);
+  if (payload) links.push(payload);
+  for (const part of [heading, summary]) {
     for (const link of part?.querySelectorAll('.for-you-link') ?? []) {
       link.replaceWith(link.textContent);
-      if (links.size < 3 && !links.has(link.href)) links.set(link.href, link);
+      // An edited Ask's heading can contain the stored quote prefix. Only
+      // the projected context and the full, unquoted source are linkable.
+      if (part === heading && wait.ask_id && wait.edited_ms != null) continue;
+      links.push(link);
     }
   }
-  return [...links.values()];
+  return links;
 }
 
 function forYouContext(doc, wait, heading, title) {
@@ -1211,6 +1170,11 @@ export class ForYouWindow {
     if (Boolean(row.superseded) === superseded) return;
     row.superseded = superseded;
     row.actions.inert = superseded;
+    if (row.sourcePreview) {
+      // A draft can keep an obsolete row mounted after its wait changed.
+      row.sourcePreview.strip.inert = superseded;
+      if (superseded) row.sourcePreview.attempt = null;
+    }
     if (row.corner) row.corner.disabled = superseded;
     row.status.textContent = superseded ? 'Close this reply to update the wait.' : '';
   }
@@ -1771,12 +1735,12 @@ export class ForYouWindow {
 
   async readRowSource(row, attempt) {
     const { item, sourcePreview: preview } = row;
-    const { message_id: id, revision, edited_ms: edited, text: excerpt } = item.wait;
+    const { message_id: id, message_revision, revision, edited_ms: edited } = item.wait;
     const current = () => this.current() && !this.fenced && !this.listeners.signal.aborted &&
       this.rows.get(rowId(item)) === row && !row.result && !row.superseded && !row.element.hidden &&
       preview.attempt === attempt && row.element.isConnected;
     const onSurface = () => current() && this.sourceReadBody()?.contains(row.element);
-    const key = JSON.stringify([item.topic_id, revision, edited, preview.question ? null : excerpt]);
+    const key = JSON.stringify([item.topic_id, message_revision ?? revision, edited]);
     try {
       let read = this.sourceReads.get(id);
       if (read?.key !== key) {
@@ -1802,36 +1766,32 @@ export class ForYouWindow {
         preview.attempt = null;
         return;
       }
-      if (preview.question) {
-        // The wire revision of a go-ahead stays at one after edits. The
-        // projected edit time identifies which set of words the card shows.
-        if ((source.edited_ms ?? null) !== (edited ?? null)) return;
-        const body = replyWords(source.body, source.reply_basis, source.author_kind === 'agent' && Boolean(source.reply_to));
-        const links = forYouQuestionLinks(this.doc, body);
-        const held = this.holdReadingRow();
-        this.paintQuestionResources(row, links, source, current);
-        held?.();
-      } else {
-        const text = verifiedWaitWords(item, source);
-        if (!text) return;
-        const words = node(this.doc, 'span', '');
-        words.append(...forYouWords(this.doc, text));
-        if (linkCount(words) <= preview.visibleLinks) return;
-        const held = this.holdReadingRow();
-        replaceLinkHeading(preview, words.childNodes);
-        held?.();
-      }
+      // Go-ahead revisions stay at one after edits. Their projected edit
+      // time identifies the words shown. Other waits identify the message
+      // separately from the cover caption, which can be entirely different.
+      if (item.wait.ask_id && (source.edited_ms ?? null) !== (edited ?? null)) return;
+      if (message_revision != null && source.revision !== message_revision) return;
+      const body = replyWords(source.body, source.reply_basis, source.author_kind === 'agent' && Boolean(source.reply_to));
+      const links = forYouSourceLinks(this.doc, body);
+      const held = this.holdReadingRow();
+      this.paintResources(row, item.wait.ask_id ? links : [...preview.links, ...links], source, current);
+      held?.();
       this.schedulePlace();
     } finally {
       if (preview.attempt === attempt && !this.sourceRowVisible(row, this.sourceReadBody())) preview.attempt = null;
     }
   }
 
-  paintQuestionResources(row, links, source, current) {
+  paintResources(row, candidates, source, current) {
     const preview = row.sourcePreview, { strip } = preview;
     const active = this.doc.activeElement;
     const focused = strip.contains(active);
     const scroll = strip.scrollLeft;
+    const links = [];
+    for (const link of candidates) {
+      if (!links.some(other => other.href === link.href)) links.push(link);
+      if (links.length === 3) break;
+    }
     strip.replaceChildren(...links);
     const pictures = [], files = [];
     for (const file of source?.attachments ?? []) {
@@ -1861,21 +1821,17 @@ export class ForYouWindow {
     for (const row of this.rows.values()) {
       const { item, sourcePreview: preview } = row;
       if (!preview || (id != null && item.wait.message_id !== id) ||
-          (topic != null && (!preview.question || item.topic_id !== topic))) continue;
+          (topic != null && item.topic_id !== topic)) continue;
       const cached = this.sourceReads.get(item.wait.message_id);
       if (topic != null && (!cached || cached.hasFiles === false)) continue;
       if (!refresh) held = this.holdReadingRow();
       this.sourceReads.delete(item.wait.message_id);
       preview.attempt = null;
-      if (preview.question) {
-        // Keep existing links for a file-only update. An edit may have
-        // removed those links too, so clear them until the list catches up.
-        preview.refreshing = true;
-        const links = topic == null ? [] : [...preview.strip.querySelectorAll('.for-you-link')];
-        this.paintQuestionResources(row, links);
-      } else {
-        replaceLinkHeading(preview, forYouWords(this.doc, item.wait.text, { partial: true }));
-      }
+      // A file-only change leaves links intact. On a message edit keep
+      // only links authored separately on the cover until the reread.
+      preview.refreshing = true;
+      const links = topic == null ? (item.wait.ask_id ? [] : preview.links) : [...preview.strip.querySelectorAll('.for-you-link')];
+      this.paintResources(row, links);
       refresh = true;
     }
     held?.();
@@ -2001,25 +1957,14 @@ export class ForYouWindow {
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     entry.status = status;
-    let resources;
-    if (wait.ask_id && this.readSource) {
-      resources = node(doc, 'div', 'for-you-link-strip for-you-question-resources');
-      entry.sourcePreview = { heading, question: true, strip: resources };
-      // Core's edited heading is an excerpt of the stored words, including a
-      // quoted reply prefix. The projected context already excludes that prefix.
-      if (wait.edited_ms != null) takeQuestionLinks(heading);
-      this.paintQuestionResources(entry, takeQuestionLinks(wait.edited_ms == null ? heading : null, summary));
-    } else {
-      if (this.readSource && hasUnconfirmedTail(doc, heading, wait))
-        entry.sourcePreview = { heading, visibleLinks: linkCount(heading), attempt: null, strip: null };
-      const strip = keepPillsReachable(heading);
-      if (entry.sourcePreview) entry.sourcePreview.strip = strip;
+    if (summary) card.append(summary);
+    if (!release && wait.message_id && this.readSource) {
+      const strip = node(doc, 'div', 'for-you-link-strip for-you-question-resources');
+      const links = projectedLinks(doc, wait, heading, summary);
+      entry.sourcePreview = { strip, links };
+      this.paintResources(entry, links);
+      card.append(strip);
     }
-    if (summary) {
-      card.append(summary);
-      if (!resources) keepPillsReachable(summary);
-    }
-    if (resources) card.append(resources);
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
     const openReply = opener => {

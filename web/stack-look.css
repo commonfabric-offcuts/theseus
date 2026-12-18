@@ -991,6 +991,12 @@
   .cover-footer-meta .cover-refresh-glyph{width:44px;min-height:44px}
   .cover-help>.cover-section-heading{min-height:44px}
 }
+.cover-hero{grid-column:1 / -1}
+.cover-hero-image{display:block}
+.cover-hero-image>.image-thumb:not([hidden]){
+  display:block;width:100%;max-width:none;height:auto;max-height:13rem;
+  object-fit:cover;object-position:top;border-radius:.55rem;margin:0;cursor:pointer
+}
 .cover-header-content{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem .75rem}
 .cover-nature{font-weight:650}
 .cover-status,.cover-phase-bars{display:inline-flex;align-items:center;gap:.32rem}
@@ -1022,8 +1028,11 @@
 .cover-shipped-answer{display:inline-flex;align-items:center;gap:.25em;min-inline-size:0;max-inline-size:100%;white-space:nowrap}
 .cover-shipped-answer .cover-payload-accepted{display:block;min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
 .cover-payload-files{grid-column:2/-1;min-inline-size:0}
-.cover-payload-image,.cover-payload-image>.image-thumb{inline-size:40px;block-size:40px}
-.cover-payload-image>.image-thumb{object-fit:cover;border-radius:.35rem;cursor:pointer;max-inline-size:none;margin:0}
+.cover-payload-image{grid-column:1/-1;inline-size:100%;min-inline-size:0}
+.cover-payload-image>.image-thumb:not([hidden]){
+  display:block;box-sizing:border-box;inline-size:100%;block-size:auto;max-block-size:50vh;
+  object-fit:contain;object-position:center;border:1px solid var(--line);border-radius:.35rem;cursor:pointer;margin:0
+}
 .cover-links{display:grid;gap:.16rem}
 .cover-link-list{list-style:none;padding:0;margin:0;min-inline-size:0}
 .cover-link-row{min-block-size:1.65rem;border-radius:.2rem}
@@ -2704,7 +2713,7 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 }
 .for-you-question-resources .image-thumb:focus-visible{outline-offset:-3px}
 .for-you-question-resources button.sent-file-tile{
-  min-height:1.45rem;width:max-content;max-width:10rem;padding:.1rem .45rem;
+  min-height:1.45rem;width:max-content;max-width:10rem;padding:.1rem .45rem;justify-content:center;
   border:1px solid var(--line);border-radius:1rem;background:var(--soft);color:var(--ink)
 }
 .for-you-question-resources .sent-file-tile:hover{background:var(--row-hover)}

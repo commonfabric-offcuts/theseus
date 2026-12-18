@@ -16,7 +16,8 @@
     &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr) 18rem}
     &[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge] .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
   }
-  .rail{padding:1rem .55rem 1rem .2rem}
+  /* Leave room for the 2px row outline and its 2px offset. */
+  .rail{padding:1rem .55rem 1rem max(.2rem,4px)}
   .rail .brand{margin:0 0 .7rem .35rem;gap:.25rem}
   .rail .wordmark{font-size:1.05rem}
   .rail .presence-dot{width:.38rem;height:.38rem}

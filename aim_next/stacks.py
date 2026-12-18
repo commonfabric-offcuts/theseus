@@ -305,6 +305,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)",
         bindings).fetchall()
     owners, shipment_topics, preview_topics, settlement_waits = {}, {}, {}, {}
+    heroes = set()
     for row in rows:
         kind = row["kind"]
         acts = found.setdefault(row["message_id"], dict(EMPTY))
@@ -322,6 +323,9 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                root=row["message_id"], owner_name=owner["owner_name"])
+            if acts["cover"] and value.get("hero"):
+                hero = value["hero"]
+                heroes.add((row["message_id"], hero["message_id"], hero["media_id"]))
             if actor == owner["owner_id"] and acts["cover"] and cover_values.item_shipment_payload(acts["cover"]["payload"]):
                 shipment_topics.setdefault(row["topic_id"], {})[row["message_id"]] = acts["cover"]["payload"]
                 settlement_waits[row["message_id"]] = value["waiting"]
@@ -355,6 +359,16 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
     from .source_item_covers import bulk_sequence, payload_releases, project, release_destination, source_sequences_by_root, sources_by_root
     from .preview_answers import preview_answers
     roots = context.setdefault('roots', StackRoots(db, actor))
+    # Keep the saved reference out of every response unless the same picture
+    # is still visible on that message in this dossier. Removing a picture
+    # or moving a reply out of the dossier must not substitute a new hero.
+    if heroes:
+        sources = sorted({mid for _, mid, _ in heroes if not withheld(mid)})
+        roots.prefetch(sources)
+        for mid, image in cover_values.cover_pictures(db, actor, sources):
+            root = roots.root(mid)
+            if (root, mid, image["id"]) in heroes:
+                found[root]["cover"]["hero"] = {"message_id": mid, "image": image}
     live_payloads = payload_releases(db, actor, shipment_topics, roots)
     for mid, answer in preview_answers(db, actor, preview_topics).items():
         found[mid]["cover"] = cover_values.shown_preview_answer(found[mid]["cover"], settlement_waits[mid], mid, answer)

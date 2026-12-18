@@ -37,6 +37,15 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   payload shows its release text and link without waiting for the owner. The
   owner can still accept it on its message. A verified release card used as
   the delivery or linked from the payload supplies its Live status.
+- **Hero picture**. Use `aim-next cover ROOT --hero-from MESSAGE` to choose
+  the first available verified picture on a message in this dossier. Use
+  `--no-hero` to clear it. The corresponding `stack.cover` field is
+  `hero_from` (message ID or `null`). Omit it to leave the choice alone.
+  The cover remembers the source and the selected media ID. Each reader
+  gets `hero: {message_id, image}` only while that picture is still
+  available to them on that message. Removing it does not select a
+  replacement. The picture opens from under the header. A matching payload
+  picture appears there once, with the payload text and actions kept below.
 
 A cover with every field clear is no cover, and the page shows none.
 
@@ -237,7 +246,7 @@ carries the reply's `message_id` and `seq`.
 `stack.cover` names the dossier's first message as
 `target: {"message_id": "m-…"}`. It is fenced on
 `expected: {"cover_revision": N}`, and its `args` hold any of `stands`,
-`waiting` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
+`waiting`, `hero_from` and `payload`. A payload is `{"text", "message_id"}`, with `link`,
 `kind` and `done_by` as it has them. A field given as `null`, `""` or `[]` is cleared, and
 a field left out is kept. A message that is not the dossier's first now is
 refused with `STACK_CHANGED`. A late write is refused with
@@ -288,8 +297,8 @@ refused reply until a checked reply lands there.
 ### Reading it
 
 Each message's `acts` (on `topic_messages` and `message_acts`) carry `cover`,
-null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}`, and
-`cover_revision`. `by` and `at_ms` say who wrote the cover last and when, and
+null or `{"stands", "waiting", "payload", "by", "at_ms", "owner"}` with an optional
+`hero`, and `cover_revision`. `by` and `at_ms` say who wrote the cover last and when, and
 `owner` is the outcome's owner, whose 👍 or named reply gives Done. A reader
 is told Done, not the `done_by` the writer named. Only the dossier's first
 message carries a cover in its acts.
@@ -308,7 +317,10 @@ A payload whose source carries an available image includes `payload.image`
 with the same attachment descriptor as the feed. Use the payload message ID
 and the normal image reader to open its verified bytes. Core checks the
 reader's access and picks the first available image in attachment order,
-using one lookup for the covers projected together.
+using one lookup for the covers projected together. Source credits include the
+source sequence in `source_seq`. If any files were removed, the payload includes
+their zero-based `removed_file_indices` so a loaded list can show the removal
+notices as soon as the cover refreshes.
 
 A cover with chart links returns `chart_asks` only for the reader's
 own open Asks in topics they can read. Each projected link gives the item
@@ -323,7 +335,7 @@ tells everyone who reads the dossier, as any act about a message does.
 ## For agents
 
 `aim-next cover MESSAGE` prints the cover of the dossier MESSAGE is in. With
-`--stands`, `--waits TEXT --default TEXT`, `--payload TEXT --from MESSAGE`
+`--stands`, `--waits TEXT --default TEXT`, `--hero-from MESSAGE`, `--no-hero`, `--payload TEXT --from MESSAGE`
 (with `--link` and `--kind`), `--no-waits` or `--no-payload` it writes those
 fields ([agent-cli.md](agent-cli.md)). When to write the cover is in
 [agent-guide.md](agent-guide.md), "Keeping a dossier's cover".
@@ -376,8 +388,11 @@ The Reader keeps its cover above the source body.
 The sheet shows:
 
 - where the dossier stands;
-- its payload, in one boxed row. The kind tag or first image thumbnail
-  precedes its title. When it has an address, the title opens that address.
+- its payload, in one box. The kind tag precedes the title. When the payload
+  has an address, the title opens it. The first available picture appears
+  below the title in a bordered frame as wide as the box and at most half
+  the viewport height. The whole picture fits without cropping. Selecting
+  it opens the image viewer.
   The source credit opens the message that delivered it. The owner can
   Accept, other readers see who is expected to accept, and acceptance shows
   its time and opens the accepting reply if the reader can see it;
