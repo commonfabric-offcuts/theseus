@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
+import { DONE_GAP, GAP } from '../web/message-fold-swipe.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
@@ -99,6 +100,10 @@ try {
     const { x, y, height } = await row.boundingBox();
     await other.dispatchEvent('wheel', { deltaX: -20 });
     await wheel(20);
+    // The reversed pull still belongs to the other row. Start the
+    // pointer-release check on the kept row with a fresh gesture.
+    await setTimeout(GAP + 30);
+    assert.equal(await flashes(), 0);
     await page.mouse.move(x + 22, y + height / 2);
     if (phone) await wheel(-90);
     else await page.mouse.wheel(-90, 0);
@@ -113,7 +118,7 @@ try {
 
     await wheel(-89, -1, -1, -1, -1, -1);
     assert.equal(await flashes(), 2, 'a flick acts once on the trailing events');
-    await setTimeout(300);
+    await setTimeout(DONE_GAP + 30);
 
     await wheel(-87);
     await setTimeout(350);
