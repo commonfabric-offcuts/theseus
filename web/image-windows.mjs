@@ -1,7 +1,7 @@
 import { FloatingWindow, clamp, raiseWindowGroup, windowDrag } from './floating-window.mjs';
 import { imageDensity, stepZoom, zoomKey } from './image-view.mjs';
 import { wheelDeltas } from './window-scroll.mjs';
-import { imageTabGesture, imageWindowHref, openImageTab } from './image-window-links.mjs';
+import { imageKey, imageTabGesture, imageWindowHref, messagePictures, openImageTab, pictureArrowKey, pictureArrows, pictureRun } from './image-window-links.mjs';
 import { attachmentMenuItems, imageAddress, verifiedImage } from './image-rail-menu.mjs';
 import { imageUpdate } from './image-update.mjs';
 import { glyph } from './glyphs.mjs';
@@ -26,11 +26,9 @@ function button(doc, text, action, label) {
 
 const geometry = state => state && [state.x, state.y, state.width, state.height].every(Number.isFinite) &&
   state.width > 0 && state.height > 0;
-const keyOf = ref => JSON.stringify([ref.source_ref.id, ref.attachment.id]);
-
 class ImageWindow {
   constructor(owner, ref, saved, opener) {
-    Object.assign(this, { owner, ref, opener, serial: 0, zoom: null });
+    Object.assign(this, { owner, ref, opener, serial: 0, zoom: null, openingKey: imageKey(ref) });
     const { layer, win } = owner, doc = layer.ownerDocument;
     const offset = owner.windows.size * 24;
     const width = Math.min(640, Math.round(win.innerWidth * .65));
@@ -115,6 +113,7 @@ class ImageWindow {
     this.status.setAttribute('role', 'status');
     this.status.textContent = 'Opening image…';
     frame.body.append(this.image, this.status);
+    this.arrows = pictureArrows(frame.body, direction => this.stepPicture(direction));
     this.link = doc.createElement('a');
     const message = doc.createElement('span');
     message.textContent = ' message';
@@ -127,6 +126,9 @@ class ImageWindow {
     };
     this.dimensions = doc.createElement('span');
     this.dimensions.className = 'image-window-dimensions';
+    this.position = doc.createElement('span');
+    this.position.className = 'picture-run-position';
+    this.position.setAttribute('aria-live', 'polite');
     this.minus = button(doc, '−', () => this.step(-1), 'Zoom out');
     this.percent = doc.createElement('span');
     this.percent.className = 'image-window-percent';
@@ -136,12 +138,21 @@ class ImageWindow {
     const sizes = doc.createElement('div');
     sizes.className = 'image-window-sizes';
     sizes.append(this.fit, this.screen);
-    frame.footer.append(this.link, this.dimensions, this.minus, this.percent, this.plus, sizes);
+    frame.footer.append(this.link, this.dimensions, this.position, this.minus, this.percent, this.plus, sizes);
+    this.setPictureRun(ref);
     this.controls = [this.copy, this.expand, this.minus, this.plus, this.fit, this.screen];
     for (const control of this.controls) control.disabled = true;
     frame.layout = () => this.layout();
     frame.panel.addEventListener('keydown', event => {
-      if (this.image.hidden || frame.state.folded) return;
+      if (frame.state.folded) return;
+      const direction = pictureArrowKey(event);
+      if (direction && this.run.pictures.length > 1) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.stepPicture(direction);
+        return;
+      }
+      if (this.image.hidden) return;
       const action = zoomKey(event);
       if (!action) return;
       event.preventDefault();
@@ -172,7 +183,7 @@ class ImageWindow {
       }
     }, { passive: false });
     let panX, panY;
-    windowDrag(frame.body, event => plainClick(event) && this.canPan, {
+    windowDrag(frame.body, event => plainClick(event) && this.canPan && !event.target.closest('.picture-arrow'), {
       start: () => {
         panX = this.view.left;
         panY = this.view.top;
@@ -188,7 +199,8 @@ class ImageWindow {
     });
     this.image.onload = () => {
       if (!owner.current() || !this.url) return;
-      this.frame.aspect = this.image.naturalWidth / this.image.naturalHeight;
+      if (!this.preserveAspect || !this.frame.aspect)
+        this.frame.aspect = this.image.naturalWidth / this.image.naturalHeight;
       this.dimensions.textContent = `${this.image.naturalWidth} × ${this.image.naturalHeight}`;
       if (this.density > 1) this.dimensions.textContent += ' · ' + Number(this.density.toFixed(2)) + '×';
       this.status.hidden = true;
@@ -203,6 +215,49 @@ class ImageWindow {
 
   justPanned() { return this.panEnded != null && this.owner.win.performance.now() - this.panEnded < 350; }
 
+  setPictureRun(ref, source = null) {
+    const pictures = ref.useMessagePictures && source
+      ? messagePictures(source.attachments ?? [], ref.source_ref, source.topic_id)
+      : ref.pictures;
+    this.run = pictureRun({ ...ref, pictures });
+    this.index = this.run.pictures.findIndex(picture => imageKey(picture) === imageKey(ref));
+    this.paintPictureRun();
+  }
+
+  adoptOpener(ref) {
+    this.ref = ref;
+    this.setPictureRun(ref, this.media?.source);
+    void this.load();
+  }
+
+  paintPictureRun() {
+    const length = this.run.pictures.length;
+    this.arrows.paint(this.index, length, this.sending);
+    this.position.hidden = length < 2;
+    this.position.textContent = length < 2 ? '' : `${this.index + 1} of ${length}` + (this.run.files ? ' · Files' : '');
+  }
+
+  stepPicture(direction) {
+    if (!this.current() || this.sending) return;
+    const index = this.index + direction, next = this.run.pictures[index];
+    if (!next) return;
+    this.index = index;
+    this.ref = next;
+    this.preserveAspect = true;
+    this.media = this.update = null;
+    this.ask.hidden = true;
+    this.askOrigin = {};
+    this.waiting = this.checking = this.retryCheck = false;
+    this.menu?.close(false);
+    this.link.removeAttribute('href');
+    this.frame.setName('Opening image…');
+    this.frame.byline.replaceChildren();
+    this.status.textContent = 'Opening image…';
+    this.clearImage();
+    this.paintPictureRun();
+    void this.load();
+  }
+
   async load() {
     const serial = ++this.serial;
     const current = () => serial === this.serial && this.owner.desktop.matches && this.owner.current();
@@ -215,6 +270,7 @@ class ImageWindow {
       this.media = media;
       this.density = density;
       const { source, attachment } = media;
+      if (this.ref.useMessagePictures) this.setPictureRun(this.ref, source);
       this.frame.setName(attachment.name || 'Image');
       const author = this.owner.nameOf(messageWriter(source));
       const byline = this.frame.byline;
@@ -235,10 +291,10 @@ class ImageWindow {
   }
 
   clearImage() {
+    this.image.removeAttribute('src');
     if (this.url) this.owner.win.URL.revokeObjectURL(this.url);
     this.url = null;
     this.ask.disabled = true;
-    this.image.removeAttribute('src');
     this.image.hidden = true;
     this.zoom = this.view = null;
     this.canPan = false;
@@ -265,7 +321,7 @@ class ImageWindow {
   destination() { return topicTarget(this.media.source.topic_id, this.ref.source_ref.id); }
 
   current() {
-    return this.owner.current() && this.owner.windows.get(keyOf(this.ref)) === this;
+    return this.owner.current() && this.owner.windows.get(this.openingKey) === this;
   }
 
   async paintUpdate(update) {
@@ -307,6 +363,7 @@ class ImageWindow {
     if (this.retryCheck) return this.paintUpdate(this.update);
     let failure;
     this.sending = true;
+    this.paintPictureRun();
     this.paintAsk();
     try {
       // The picture may have been removed since the last live refresh.
@@ -320,6 +377,7 @@ class ImageWindow {
       failure = error;
     } finally {
       this.sending = false;
+      this.paintPictureRun();
       // An interrupted post may already be confirmed by this reread.
       if (this.current()) await this.paintUpdate(this.update);
       if (failure && this.current() && !this.retryCheck) this.owner.notice(failure);
@@ -344,6 +402,10 @@ class ImageWindow {
         act: () => this.owner.win.open(imageWindowHref(this.ref), '_blank', 'noopener') },
       { label: 'Open message ›', glyph: 'chevron', disabled: !this.media,
         act: () => this.media && this.owner.openMessage(this.destination(), anchor) },
+      ...(this.run.pictures.length > 1 ? [
+        item(this.arrows.previous, 'Previous picture', 'back', '←'),
+        item(this.arrows.next, 'Next picture', 'chevron', '→'),
+      ] : []),
       { ...item(this.expand, this.expand.getAttribute('aria-label'), 'full'), separator: true },
       item(this.fit, 'Fit', 'layout', '0'),
       item(this.screen, 'Screen size', 'image', '1'),
@@ -455,19 +517,20 @@ export class ImageWindows {
 
   open(ref, opener, saved = null) {
     if (!this.useWindows()) return;
-    const key = keyOf(ref);
-    let item = this.windows.get(key);
+    const key = imageKey(ref);
+    let item = [...this.windows.values()].find(window => imageKey(window.ref) === key);
     if (!item) {
       if (this.windows.size >= limit) {
         this.notice('Bring something back before opening another window.');
         return;
       }
       item = new ImageWindow(this, ref, saved, opener);
-      this.windows.set(key, item);
+      if (this.windows.has(key)) item.openingKey = Symbol(key);
+      this.windows.set(item.openingKey, item);
       this.layer.append(item.frame.panel);
       item.frame.place();
       void item.load();
-    }
+    } else if (!saved) item.adoptOpener(ref);
     item.frame.raise();
     if (!saved) {
       if (!item.frame.panel.contains(opener)) item.opener = opener;
@@ -486,7 +549,7 @@ export class ImageWindows {
   }
 
   close(item) {
-    this.windows.delete(keyOf(item.ref));
+    this.windows.delete(item.openingKey);
     item.dispose();
     if (item.opener?.isConnected) item.opener.focus({ preventScroll: true });
     this.changed();

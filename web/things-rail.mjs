@@ -1678,6 +1678,8 @@ export class ThingsRail {
       paintRailTileTags(link, tags);
       return link;
     };
+    const files = Boolean(this.knowledgeResources);
+    const pictures = files ? images.filter(image => !image.download && image.attachment.content_type !== 'application/pdf') : [];
     const grid = () => element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
       const attachment = image.attachment;
       if (attachment.content_type === 'application/pdf') {
@@ -1720,7 +1722,7 @@ export class ThingsRail {
       link.className = 'thumb'; link.setAttribute('aria-label', label);
       link.dataset.railImage = image.attachment.id; link.railImage = image;
       markFile(link, image);
-      bindImageTile(link, image);
+      bindImageTile(link, { ...image, pictures, files });
       paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
         () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
         undefined, { linkModifiers: true, alt: railImageLabel(link.railTagResource) });
