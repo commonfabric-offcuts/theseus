@@ -22,7 +22,7 @@ import re
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_pictures, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from .for_you_checks import pending_checks
@@ -731,6 +731,28 @@ class Covers:
             recorded.pop("section_written_ms", None)
         return self._record_act(db, "cover", message, "", actor, recorded, revision, tell=tell, at_ms=at_ms)
 
+    def _cover_receipt_acts(self, db, actor, root, *, include_payload=True):
+        acts = current_acts(db, actor, [root]).get(root, EMPTY)
+        cover = acts["cover"] or {}
+        if include_payload:
+            payload_images(db, actor, [cover])
+        # Command receipts bypass the view exposure boundary. Account for both
+        # pictures they actually return, including a shared source only once.
+        ids = sorted({part["message_id"] for part in (cover.get("hero"), cover.get("payload"))
+                      if part and part.get("image")})
+        if ids:
+            from .message_edit import growing
+            from .removal import first_exposures
+            db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)",
+                           [(mid, actor, _now_ms()) for mid in first_exposures(db, actor, ids)])
+            if self._actor_kind(db, actor) == "agent":
+                pairs = db.execute("SELECT m.id," + revision() + " FROM messages m "
+                                   "WHERE m.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)).fetchall()
+                db.executemany("INSERT INTO message_exposures(actor_id,message_id,revision) VALUES (?,?,?) "
+                               "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)",
+                               [(actor, mid, number) for mid, number in growing(db, actor, pairs)])
+        return acts
+
     def _command_stack_birth(self, db, actor, envelope):
         root, topic = self._acted_message(db, actor, envelope["target"])
         args, expected = envelope["args"], envelope["expected"]
@@ -780,7 +802,7 @@ class Covers:
         revisions["cover_revision"] += 1
         version = self._record_cover(db, actor, root, before, value, revisions["cover_revision"])
         version = self._cover_refreshed(db, actor, root, before, value, revisions["cover_revision"], version)
-        cover = current_acts(db, actor, [root["id"]])[root["id"]]["cover"]
+        cover = self._cover_receipt_acts(db, actor, root["id"], include_payload=False)["cover"]
         return dict(revisions, message_id=root["id"], topic_id=root["topic_id"], cover=cover, acts_version=version), [
             {"kind": "acts", "id": root["topic_id"], "version": version}]
 
@@ -811,6 +833,16 @@ class Covers:
             fields["chart_asks"] = [ref for ref in fields["chart_asks"]
                                     if self._chart_ask_ref(db, actor, ref, release_by_workspace)]
         value = dict(before, **fields)
+        if "hero_from" in fields:
+            source_id = value.pop("hero_from")
+            if source_id is None:
+                value.pop("hero", None)
+            else:
+                self._cover_payload(db, actor, message, source_id, what="hero picture")
+                picture = next(cover_pictures(db, actor, [source_id]), None)
+                if not picture:
+                    raise Refusal("INVALID_ARGUMENT", "Choose a dossier message with an available picture")
+                value["hero"] = {"message_id": source_id, "media_id": picture[1]["id"]}
         if "stands" in fields and not fields.get("chart_asks"):
             value.pop("chart_asks", None)
         if nature is not None:
@@ -851,15 +883,13 @@ class Covers:
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
         restates_section = section_patch and any(section_patch.values())
         if value == before and note is None and not restates_section:
-            acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
-            payload_images(db, actor, [acts["cover"]])
+            acts = self._cover_receipt_acts(db, actor, message["id"])
             if "cover_nature" in acts:
                 result["nature"] = acts["cover_nature"]
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
         version = self._record_cover(db, actor, message, before, value, current + 1, note, section_patch=section_patch)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
-        acts = current_acts(db, actor, [message["id"]])[message["id"]]
-        payload_images(db, actor, [acts["cover"]])
+        acts = self._cover_receipt_acts(db, actor, message["id"])
         if "cover_nature" in acts:
             result["nature"] = acts["cover_nature"]
         return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
