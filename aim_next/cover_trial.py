@@ -137,6 +137,9 @@ def apply_reply_check(store, db, actor, checked):
         summary = _cover_summary(root, revision, value)
         if summary == _cover_summary(root, revision, proposed):
             raise CheckStopped(actor, workspace_id, summary)
+        if "sections" in fields:
+            fields.pop("sections")
+            fields["steps"] = {key: update[key] for key in ("now", "next") if key in update}
         changed, affected = store._command_stack_cover(db, actor, {
             "target": {"message_id": root}, "args": fields, "expected": {"cover_revision": revision}})
         action = "updated"

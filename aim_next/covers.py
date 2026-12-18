@@ -19,6 +19,7 @@ fenced on.
 import json
 import re
 
+from . import cover_echo
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
@@ -32,6 +33,7 @@ from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_a
 from .standing_conversation import is_conversation
 from .whispers import STAYS, VISIBLE
 from .removal import ACTIVE
+from .visual_parts import VisualParts, parts_written, record_part_use
 
 
 COVER_WAIT_SCHEMA = [
@@ -75,7 +77,7 @@ def dossier_wait_kind(authors):
     return "questions" if next(dossier_question_ids(authors), None) is not None else "to_accept"
 
 
-class Covers:
+class Covers(VisualParts):
     def _validate_cover_quote(self, db, actor, topic_id, reply_to, quote, private_to):
         from .whispers import quote_allowed
 
@@ -799,6 +801,8 @@ class Covers:
             name = _value("name", {"name": args["name"], "minted": True})
             self._record_act(db, "name", root, "", actor, name, 1, tell=False)
             revisions["name_revision"] = 1
+        if stands and not before["stands"]:
+            record_part_use(db, topic["workspace_id"], actor, parts_written({"stands": stands}))
         revisions["cover_revision"] += 1
         version = self._record_cover(db, actor, root, before, value, revisions["cover_revision"])
         version = self._cover_refreshed(db, actor, root, before, value, revisions["cover_revision"], version)
@@ -810,8 +814,13 @@ class Covers:
         message, topic = self._acted_message(db, actor, envelope["target"])
         args = dict(envelope["args"])
         note = _line(args.pop("note"), "The revision note", 300) if "note" in args else None
-        fields = written(args) if args or note is None else {}
-        changes_cover = bool(fields)
+        steps = args.pop("steps", None)
+        if "steps" in envelope["args"] and (not isinstance(steps, dict) or not steps or
+                                             set(steps) - {"now", "next"} or
+                                             any(not isinstance(words, str) for words in steps.values())):
+            raise Refusal("INVALID_ARGUMENT", "Cover steps name Now or Next with text")
+        fields = written(args) if args or (note is None and not steps) else {}
+        changes_cover = bool(fields or steps)
         # A cover is the dossier's, on its first message as the writer's Core finds it.
         if StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
@@ -822,11 +831,20 @@ class Covers:
         if envelope["expected"]["cover_revision"] != current:
             raise Refusal("REVISION_CONFLICT", "This cover changed since it was read; nothing was changed", {"cover_revision": current})
         before = stored_value(self._act_value(db, message["id"], "cover", ""))
-        if note is not None and not fields and current == 0:
+        if note is not None and not changes_cover and current == 0:
             raise Refusal("INVALID_ARGUMENT", "Write the first cover before adding a note on its own")
         if "waiting" in fields:
             fields["waiting"] += [w for w in before["waiting"] if w.get("ask_id")]
-        section_patch = fields.pop("sections", None)
+        authored_sections = fields.pop("sections", None)
+        section_patch = authored_sections
+        if steps:
+            section_patch = dict(authored_sections or {})
+            how = section_patch.get("how", before.get("sections", {}).get("how")) or ""
+            try:
+                how = cover_echo.write_cover_steps(how, steps.get("now"), steps.get("next"))
+            except ValueError as error:
+                raise Refusal("INVALID_ARGUMENT", str(error)) from error
+            section_patch["how"] = written({"sections": {"how": how}})["sections"]["how"]
         nature = fields.pop("nature", None)
         if "chart_asks" in fields:
             release_by_workspace = {}
@@ -892,6 +910,21 @@ class Covers:
         acts = self._cover_receipt_acts(db, actor, message["id"])
         if "cover_nature" in acts:
             result["nature"] = acts["cover_nature"]
+        if message["private_to"] is None:
+            authorship = dict(authored_sections or {})
+            if steps and "how" in authorship:
+                authorship["how"] = section_patch["how"]
+            if "stands" in fields:
+                authorship["stands"] = fields["stands"]
+            cover = acts["cover"] or {}
+            payload = cover.get("payload") if "payload" in fields else None
+            hero = cover.get("hero") or {}
+            used = parts_written(authorship, payload_image=payload.get("image") if payload else None,
+                                 hero_image=hero.get("image"), hero_written="hero_from" in fields)
+            if steps and "how" not in authorship:
+                # The patch changes the one aligned Slot table accepted by the step editor.
+                used |= parts_written({"how": section_patch["how"]}, aligned_slots=True) & {"now-next"}
+            record_part_use(db, topic["workspace_id"], actor, used)
         return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
             {"kind": "acts", "id": message["topic_id"], "version": version}]
 
