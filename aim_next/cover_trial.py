@@ -92,7 +92,7 @@ def _updated_fields(value, update):
     return fields
 
 
-def check_reply(store, db, actor, topic, parent, snapshot, intent, selection, *, eligible, decision):
+def check_reply(store, db, actor, topic, parent, selection, *, eligible):
     if selection is not None:
         check_values(selection)
     if not eligible:
@@ -113,13 +113,8 @@ def check_reply(store, db, actor, topic, parent, snapshot, intent, selection, *,
                          "WHERE a.message_id=? AND a.kind='cover' AND a.owner='' ORDER BY a.revision DESC LIMIT 1",
                          (root,)).fetchone()
     value = stored_value(json.loads(current["value"]) if current else None)
-    if not has_cover_words(value) and selection is None:
-        return None
     if selection is None:
-        opens_wait = intent == "ask" and any(recipient != actor for recipient in snapshot["addressees"])
-        if (current["writer"] == actor or store._actor_kind(db, parent["author_id"]) == "human"
-                or opens_wait or (store._reply_settles_ask(db, topic, parent, actor, None, snapshot.get("part", False), decision)
-                                  and store._ask_waits(db, topic, parent, actor))):
+        if has_cover_words(value) and current["writer"] == actor:
             raise CheckStopped(actor, workspace_id, _cover_summary(root, current["revision"], value))
         return None
     revision = current["revision"] if current else 0

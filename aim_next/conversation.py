@@ -861,7 +861,7 @@ class Conversation:
                 snapshot["body"] = self._checked_message_words(
                     db, writer, readers, snapshot["body"], topic["workspace_id"], protected=protected)
         check = cover_trial.check_reply(
-            self, db, actor, topic, parent, snapshot, intent, cover_check, decision=decision_reply,
+            self, db, actor, topic, parent, cover_check,
             eligible=agent_post and parent is not None and private is None and actor == writer and not record_only)
         if cover_check is not None:
             # Report the current cover when an explicit check is stale, even

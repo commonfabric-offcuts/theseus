@@ -127,8 +127,12 @@ vanishes under the hand.
   focus leaving the line, or another press on its pencil saves a typed name
   in place and closes the box. An empty line closes without creating anything.
   The active title field keeps focus when the Agents view finishes opening.
-  While a new topic saves in place, its title keeps the box's space until
-  the confirmed topic appears in the list.
+  The outcome pencil counts as a topic row while its title field is open.
+  In a full list it borrows the last quiet slot, leaving the current topic
+  and every topic needing the reader visible. Canceling returns the slot.
+  The busy label sits beside the title. On publication the confirmed link
+  takes that space and the topic opens while list and order reads finish.
+  An outside save keeps its title in place until the link can be shown.
   The outside control still does its usual job. Return and Escape with a title
   create and open the new topic or outcome. Empty Escape returns focus to its
   pencil. The folder name box also saves on outside press or focus change,

@@ -88,7 +88,7 @@ test('B1 a background landing waits until shown and a departed landing clears no
 test('B2 Return on an unread topic row reaches the unread landing in both rails', t => {
   const had = globalThis.document, doc = miniDocument(); globalThis.document = doc; t.after(() => { globalThis.document = had; });
   const item = { id: 'beds', title: 'Spring beds', unread: 2 }, opened = [];
-  const rail = { links: new Map(), rowItems: new WeakMap(), activate: TopicRail.prototype.activate, pages: {}, reader: 'fixture', title: () => item.title, question: () => 'question', open: (...args) => opened.push(args) };
+  const rail = { links: new Map(), creating: new Map(), rowItems: new WeakMap(), activate: TopicRail.prototype.activate, pages: {}, reader: 'fixture', title: () => item.title, question: () => 'question', open: (...args) => opened.push(args) };
   const outline = TopicRail.prototype.row.call(rail, item);
   outline.onclick({ button: 0, detail: 0, target: outline, preventDefault() {} });
   assert.equal(opened[0]?.[3], 'unread', 'B2: Return on the topic row must reach what its unread count promises');

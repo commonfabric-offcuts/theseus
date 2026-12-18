@@ -970,9 +970,10 @@ test('844 the outline reads its own current-outcome topics when the home keeps i
 test('1046 a superseded list read cannot remove the pending topic slot', async () => {
   const outline = Object.create(OutlineRail.prototype);
   const projections = [], settled = [];
-  const rail = { epoch: 0, pages: { readAt: 1 }, links: new Map(),
+  const rail = { epoch: 0, pages: { readAt: 1 }, creating: new Map([['t-new', { confirmed: true }]]),
+    paint() { if (!this.creating.has('t-new')) settled.push('t-new'); },
     load: () => new Promise(resolve => projections.push(resolve)) };
-  const outcome = { rail, pendingTopic: { id: 't-new', done: () => settled.push('t-new') } };
+  const outcome = { rail };
   Object.assign(outline, { handles: {}, outcomes: new Map([['w1', outcome]]), ownRail: () => rail });
   outline.refreshAfterCreation('w1', 't-new');
 
