@@ -27,6 +27,10 @@ THREADS = {'managed-a':'11111111-2222-4333-8444-555555555555','managed-b':'aaaaa
 ROLE = 'Keep exact role λ.\nPreserve trailing spaces.  '
 
 
+def read_manifest(out):
+    return json.loads((out/'manifest.json').read_text())
+
+
 class Availability(unittest.TestCase):
     def test_ready_seat_api_exists(self):
         self.assertTrue(AVAILABLE,'1332 API absent; not behavioral parity')
@@ -138,7 +142,7 @@ class SeatCase(unittest.TestCase):
             if code:self.assertEqual(error.code,code)
             if preserve:self.assertEqual(before,self.preserved())
             return error
-        out=self.output(request);manifest=json.loads((out/'manifest.json').read_text());docs={str(p.relative_to(out)):json.loads(p.read_text()) for p in out.glob('seats/*/request.json')}
+        out=self.output(request);manifest=read_manifest(out);docs={str(p.relative_to(out)):json.loads(p.read_text()) for p in out.glob('seats/*/request.json')}
         configs={k:v['config'] for k,v in manifest['projections'].items()};actual={k:json.loads(Path(v['plan']['config']).read_text()) for k,v in manifest['projections'].items()}
         EVIDENCE['prohibited_outputs'].append({'test':self.id(),'result':result,'output_exists':out.exists(),'documents':docs,'manifest':manifest,'referenced_configs':actual,'projections':configs})
         self.fail('prohibited projection actually staged: '+result['status'])
@@ -147,11 +151,62 @@ class SeatCase(unittest.TestCase):
         before=self.preserved();request=copy.deepcopy(self.request);result=self.call();entry=self.request['seats'][0];sid=entry['seat_id']
         value=json.loads((self.output()/'seats'/sid/'request.json').read_text());old=json.loads(entry['plan_bytes']);cfg=json.loads((Path(self.request['hosted_request']['output_dir'])/'managed-a.hosted.json').read_text())
         self.assertEqual(value,{'seat_id':sid,'plan':dict(old,profile=cfg['profile'],config=str(Path(self.request['hosted_request']['output_dir'])/'managed-a.hosted.json'),cli=cfg['cli'])})
-        manifest=json.loads((self.output()/'manifest.json').read_text());self.assertEqual(manifest['projections'][sid]['role'],ROLE)
+        manifest=read_manifest(self.output());self.assertEqual(manifest['projections'][sid]['role'],ROLE)
         control=json.loads(manifest['observations'][sid]['control_bytes']);self.assertEqual((control['owner_id'],control['desired'],control['revision']),('fixture-owner','stopped',2))
         self.assertEqual(before,self.preserved());self.assertEqual(request,self.request);self.assertTrue(result['durability_confirmed'] and result['requires_adoption'])
         self.assertEqual(entry['seat_snapshot']['state'],'ready');self.assertIsNotNone(entry['seat_snapshot']['first_message_id'])
         EVIDENCE['preservation'].append({'whole_bytes_equal':True,'control':control,'plan':old,'snapshot':entry['seat_snapshot'],'source_request':entry['source_request_bytes']})
+
+    def test_v1_legacy_and_current_snapshots_keep_their_own_digests_and_manifest_rows(self):
+        request = copy.deepcopy(self.request)
+        request['seats'] = copy.deepcopy(self.case['entries'])
+        legacy, current = request['seats']
+        for key in ('model', 'reasoning_effort'):
+            self.assertIsNone(legacy['seat_snapshot'].pop(key))
+            self.assertIsNone(current['seat_snapshot'][key])
+        self.rejected(request, code='SEATS_INVALID_REQUEST')  # Still carries the current shape's digest.
+        legacy['seat_digest'] = io.digest_record(legacy['seat_snapshot'])
+        original = copy.deepcopy(request)
+        self.assertEqual(seats.inspect_destination_seats(request)['status'], 'not_started')
+        self.call(request)
+        self.assertEqual(request, original)
+        manifest = read_manifest(self.output())
+        self.assertEqual(manifest['request'], original)
+        for entry in original['seats']:
+            self.assertEqual(manifest['observations'][entry['seat_id']]['row'], entry['seat_snapshot'])
+        self.assertEqual(seats.inspect_destination_seats(original)['status'], 'cold_seats_observed')
+
+    def test_v1_snapshot_shape_is_exact_even_with_a_matching_digest(self):
+        for missing, extra in [(key, {}) for key in ('model', 'reasoning_effort', 'template_id')] + [
+                (None, {'unknown': None}), (None, {'model': False}), (None, {'reasoning_effort': 1}),
+                (None, {'model': 'x' * 201}), (None, {'reasoning_effort': 'hi\0gh'})]:
+            with self.subTest(missing=missing, extra=extra):
+                request = copy.deepcopy(self.request)
+                entry = request['seats'][0]
+                if missing:
+                    del entry['seat_snapshot'][missing]
+                entry['seat_snapshot'].update(extra)
+                entry['seat_digest'] = io.digest_record(entry['seat_snapshot'])
+                self.rejected(request, code='SEATS_INVALID_REQUEST')
+                self.assertFalse(self.output().exists())
+
+    def test_seat_settings_cannot_be_changed_or_hidden_by_a_legacy_snapshot(self):
+        self.use(self.new_case('settings', named_controller=True))
+        snapshot = self.request['seats'][0]['seat_snapshot']
+        self.assertEqual((snapshot['model'], snapshot['reasoning_effort']), ('retained-model', 'high'))
+        for change in ({'model': 'other'}, {'reasoning_effort': 'low'}, {}):
+            with self.subTest(change=change):
+                request = copy.deepcopy(self.request)
+                entry = request['seats'][0]
+                if change:
+                    entry['seat_snapshot'].update(change)
+                else:
+                    del entry['seat_snapshot']['model'], entry['seat_snapshot']['reasoning_effort']
+                entry['seat_digest'] = io.digest_record(entry['seat_snapshot'])
+                self.rejected(request, code='SEATS_SNAPSHOT_STALE')
+                self.assertFalse(self.output().exists())
+        self.call()
+        self.assertEqual(seats.inspect_destination_seats(self.request)['status'], 'cold_seats_observed')
 
     def test_ready_eligibility_family_rejects_genuine_delivery_stage_with_complete_witnesses(self):
         self.use(self.new_case('delivery-only',ready=False));row=self.request['seats'][0]['seat_snapshot']
@@ -164,7 +219,7 @@ class SeatCase(unittest.TestCase):
         self.assertEqual((row['inviter_id'],row['owner_id']),('fixture-owner','fixture-owner'))
         old=json.loads(entry['control_bytes']);self.assertEqual((old['owner_id'],old['desired'],old['revision']),('fixture-controller','stopped',2))
         self.assertIsInstance(old['changed_ms'],int);self.assertEqual(old['binding']['authority_epoch'],self.request['hosted_request']['profiles_request']['profiles'][0]['source_bytes'] and self.case['fx'].binding['authority_epoch'])
-        before=self.preserved();result=self.call();manifest=json.loads((self.output()/'manifest.json').read_text());observed=manifest['observations'][sid]
+        before=self.preserved();result=self.call();manifest=read_manifest(self.output());observed=manifest['observations'][sid]
         self.assertEqual(observed['row'],row);self.assertEqual(observed['control_bytes'],entry['control_bytes']);self.assertEqual(before,self.preserved())
         self.assertEqual(observed['workspace_owner'],'fixture-owner');self.assertEqual(result['seats'][sid]['plan']['model'],'retained-model')
         EVIDENCE['named_controller'].append({'test':self.id(),'row':row,'workspace_owner':observed['workspace_owner'],'before_control_bytes':entry['control_bytes'],'after_control_bytes':observed['control_bytes'],'unchanged_whole_bytes':True,'result':result})
