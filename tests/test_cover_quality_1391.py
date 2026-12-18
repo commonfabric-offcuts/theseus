@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+from unittest import mock
+
+import test_dossier_covers
+import test_topic_images
+from aim_next.profile import load_profile
+from aim_next.visual_parts import visual_parts
+from tools import cover_review
+
+
+METRICS = "Feed took 210 ms, Reader 180 ms and Search 320 ms."
+ROWS = "Feed: ready\nReader: testing\nSearch: on hold"
+TABLE = "| Work | State |\n| --- | --- |\n| Feed | Ready |"
+
+
+class CoverQualityCase(test_dossier_covers.CoverCase):
+    ready_picture = test_topic_images.TopicImagesCase.ready
+
+    def test_plain_comparisons_and_label_variations(self):
+        for words, part in (("Reader 94%, Feed 82%, Search 95%.", "Chart"),
+                            ("Feed 210, Reader 180, Search 320 ms.", "Chart"),
+                            ("Results were 1, 2 and 3.", "Chart"),
+                            ("- **Feed:** ready\n- **Reader:** checking\n- **Search:** pending", "Status table"),
+                            ("Feed: ready; Reader: running; Search: queued", "Status table")):
+            with self.subTest(words=words):
+                result = self.committed(self.cover(self.post(), {"stands": words}))
+                self.assertIn(part, result["warnings"][0]["message"])
+
+    def test_suggests_the_registered_part_once_on_commit_not_on_read_or_noop(self):
+        root = self.post()
+        code, out, err = self.run_cli("--json", "cover", root, "--nature", "Build", "--stands", METRICS)
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(err.count("aim-next cover --parts"), 1)
+        self.assertIn("Chart", err)
+        self.assertEqual(len(err.splitlines()), 1)
+        self.assertNotIn("210", err)
+        self.assertEqual(json.loads(out.splitlines()[-1])["result"]["cover"]["stands"], METRICS)
+        self.assertEqual(self.shown(root)["stands"], METRICS)
+        for args in [(), ("--stands", METRICS), ("--note", "Reviewed."), ("--why", "Checking.")]:
+            code, _, err = self.run_cli("cover", root, *args)
+            self.assertEqual((code, err), (0, ""))
+        code, _, err = self.run_cli("cover", root, "--what", ROWS)
+        self.assertEqual(code, 0)
+        self.assertIn("Status table", err)
+        self.assertEqual(err.count("aim-next cover --parts"), 1)
+        code, _, err = self.run_cli("cover", root, "--expected", "0", "--what", METRICS)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("--parts", err)
+        self.assertIn("REVISION_CONFLICT", err)
+
+    def test_existing_parts_suppress_the_hint_and_do_not_count_a_suggestion_as_use(self):
+        root = self.post()
+        code, _, err = self.run_cli("cover", root, "--nature", "Build", "--what", TABLE, "--stands", METRICS)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.run_cli("cover", root, "--stands", ROWS)[2], "")
+        self.assertEqual(self.run_cli("cover", root, "--what", "", "--now", "Test", "--stands", METRICS)[2], "")
+        counts = self.store.view("agent-a", "visual_parts", {"workspace_id": "w1"})["usage"]["counts"]
+        self.assertEqual(counts["status-table"], 1)
+        self.assertEqual(counts["now-next"], 1)
+        self.assertEqual(counts["chart"], 0)
+
+    def test_retained_picture_and_non_table_parts_suppress_guidance(self):
+        self.ready_picture("hero-picture", "one.png")
+        root = self.post()
+        image = self.post("Illustration", reply_to=root, attachments=[{"id": "hero-picture"}])
+        self.committed(self.cover(root, {"hero_from": image}))
+        self.assertNotIn("warnings", self.committed(self.cover(root, {"stands": METRICS}, revision=1)))
+        for fields in ({"stands": "~~~theseus-chart\n{}\n~~~\n" + METRICS},
+                       {"stands": ROWS, "sections": {"why": "- [x] Checked\n- [ ] Report"}}):
+            self.assertNotIn("warnings", self.committed(self.cover(self.post(), fields)))
+
+    def test_rough_cover_and_checked_reply_use_the_same_advice(self):
+        root = self.post()
+        reply = self.post("I will compare.", actor="agent-a", reply_to=root)
+        code, out, err = self.run_cli("birth", reply, "--root", root, "--expected-name", "0",
+                                      "--expected-cover", "0", "--nature", "Build", "--stands", METRICS)
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("Chart", err)
+        self.committed(self.command("cover_trial.set", {"enabled": True},
+                                    target={"workspace_id": "w1", "actor_id": "agent-a"}))
+        code, out, err = self.run_cli("reply", root, "--without-quote", "Report the three states.",
+                                      "--cover-root", root, "--cover-revision", "1", "--stands", ROWS, "Done.")
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("Status table", err)
+        self.assertEqual(self.shown(root)["stands"], ROWS)
+
+    def test_humans_and_short_or_unrelated_numbers_stay_quiet(self):
+        root = self.post()
+        result = self.committed(self.cover(root, {"stands": METRICS}, actor="owner"))
+        self.assertNotIn("warnings", result)
+        for words in ("One took 3 ms, two took 5 ms.", "Reader: ready\nSearch: pending",
+                      "2 files, 3 people and 4 weeks.", "On 2026-12-18 at 10:30, check #123 and v2.3.4.",
+                      "Use 3 ms, 5 KB and 6%.", "Visit https://example.org/1/2/3 and open `1, 2, 3`",
+                      "> " + METRICS, "~~~text\n" + METRICS + "\n~~~"):
+            with self.subTest(words=words):
+                code, _, err = self.run_cli("cover", root, "--stands", words)
+                self.assertEqual((code, err), (0, ""))
+
+    def test_registry_title_and_unavailable_advice_never_gate_the_write(self):
+        root = self.post()
+        parts = visual_parts()
+        next(part for part in parts if part["id"] == "chart")["title"] = "Comparison bars"
+        with mock.patch("aim_next.visual_parts.visual_parts", return_value=parts):
+            code, _, err = self.run_cli("cover", root, "--nature", "Build", "--stands", METRICS)
+            self.assertEqual(code, 0)
+            self.assertIn("Comparison bars", err)
+        with mock.patch("aim_next.visual_parts.visual_parts", side_effect=RuntimeError("no advisory")):
+            code, _, err = self.run_cli("cover", root, "--stands", ROWS)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.shown(root)["stands"], ROWS)
+
+
+class ReviewCase(test_dossier_covers.CoverCase):
+    def test_sample_discloses_truncation_and_uses_the_current_feed(self):
+        for _ in range(9):
+            self.committed(self.cover(self.post(), {"stands": "Active"}))
+        profile = load_profile(self.profiles["agent-a"])
+        page = self.store.view("agent-a", "topic_dossiers", {"topic_id": "t1", "limit": 8})
+        report = cover_review.worksheet(profile, ["t1"])
+        self.assertEqual(report["topics_with_more"], ["t1"])
+        self.assertEqual({r["root"] for r in report["reviews"]}, {d["root_id"] for d in page["dossiers"]})
+
+    def test_weekly_sample_uses_public_roots_and_scoped_counts(self):
+        private = self.post("Whisper", whisper=True, addressees=["agent-a"])
+        self.committed(self.cover(private, {"stands": "Private words"}))
+        self.post("No cover")
+        first, second = self.post(), self.post()
+        self.committed(self.cover(first, {"steps": {"now": "Reading"}}))
+        self.committed(self.cover(second, {"waiting": [{"text": "Which day?", "default": "Friday"}],
+                                          "sections": {"what": TABLE}}, actor="agent-b"))
+        profile = load_profile(self.profiles["agent-a"])
+        report = cover_review.worksheet(profile, ["t1", "t1"])
+        self.assertEqual(report["viewport"], [390, 844])
+        self.assertEqual({row["root"]: row["target"] for row in report["reviews"]},
+                         {first: "Now", second: "wait"})
+        self.assertEqual(len(report["reviews"]), 2)
+        for text in (private, "Private words", "Which day?", "Reading"):
+            self.assertNotIn(text, json.dumps(report))
+        self.assertEqual(report["usage"]["w1"]["agent-a"]["now-next"], 1)
+        self.assertIsNone(report["usage"]["w1"]["agent-b"])
+        for row in report["reviews"]:
+            row.update(visible=row["root"] == first, plain_english=True,
+                       faster_part="none" if row["root"] == first else "timeline")
+        report["usage"] = {}
+        scores = Path(self.temp.name) / "scores.json"
+        scores.write_text(json.dumps(report))
+        tool = Path(__file__).resolve().parents[1] / "tools" / "cover_review.py"
+        run = subprocess.run([sys.executable, "-I", "-B", str(tool), "--profile", str(self.profiles["agent-a"]),
+                              "--topic", "t1", "--scores", str(scores)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        scored = json.loads(run.stdout)
+        self.assertEqual([(row["root"], row["score"]) for row in scored["reviews"]], [(second, 1), (first, 3)])
+        self.assertEqual(scored["usage"]["w1"]["agent-a"]["now-next"], 1)
+
+    def test_review_rejects_missing_ratings_wrong_viewport_and_stale_revisions(self):
+        root = self.post()
+        self.committed(self.cover(root, {"stands": "Update"}))
+        profile = load_profile(self.profiles["agent-a"])
+        report = cover_review.worksheet(profile, ["t1"])
+        row, = report["reviews"]
+        self.assertEqual((row["target"], row["visible"]), ("missing", False))
+        with self.assertRaises(ValueError):
+            cover_review.score(report, report)
+        row.update(visible=False, plain_english=False, faster_part="chart")
+        self.assertEqual(cover_review.score(report, report)["reviews"][0]["score"], 0)
+        for change in ({"viewport": [800, 900]}, {"reviews": [row, row]},
+                       {"reviews": [dict(row, faster_part="invented")]}, {"reviews": [dict(row, visible=True)]}):
+            with self.assertRaises(ValueError):
+                cover_review.score(report, dict(report, **change))
+        self.committed(self.cover(root, {"stands": "Changed"}, revision=1))
+        with self.assertRaisesRegex(ValueError, "changed"):
+            cover_review.score(cover_review.worksheet(profile, ["t1"]), report)

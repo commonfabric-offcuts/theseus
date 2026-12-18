@@ -1123,7 +1123,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             from .outside_agents import PATH_NOTE
             warnings = {warning.get("code") for warning in result.get("warnings", ())}
             for warning in result.get("warnings", ()):
-                if warning.get("code") == PATH_NOTE:
+                if warning.get("code") in (PATH_NOTE, "COVER_PART_SUGGESTED"):
                     self.out.warning(warning["message"])
             if agent_tldr.MISSING in warnings:
                 _diagnostic(self.out.stderr, "TLDR_MISSING: Message sent. Start long agent messages with one bold sentence of up to 160 characters.")

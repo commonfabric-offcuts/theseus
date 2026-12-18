@@ -70,6 +70,49 @@ Stands words around a complete HTML fence add no Markdown part usage.
 Untouched sections, cleared parts, note-only revisions, automatic changes, and
 whispers add no usage. Replaying a command keeps its original count.
 
+When an agent writes three or more comparable readings or labeled rows in
+plain cover prose, the CLI can suggest a Chart or Status table on stderr.
+Use `aim-next cover --parts` for the registry and examples. The suggestion
+is optional. It neither edits the cover nor counts as using a part. A part
+already on the cover suppresses the suggestion.
+
+### Weekly phone review
+
+Once a week, pick active topics from the outcome. Rotate topics to sample
+different writers. Run this from the checkout with your own bound profile,
+repeating `--topic` to include more topics. A hosted seat can use its
+`--broker` socket in place of `--profile`.
+
+```sh
+/usr/bin/python3 -I tools/cover_review.py --profile "$PROFILE" --topic "$TOPIC" > week.json
+```
+
+The worksheet lists public covers with a recorded writer on the first
+Feed page of each topic (up to eight dossiers). It skips archived topics
+and marks topics with more pages. Open each link in Theseus to locate the
+dossier. Close the Reader and inspect the cover from its top at **390 × 844**
+CSS pixels without scrolling or expanding anything. Fill in three fields
+in each review.
+
+- Set `visible` to `true` if the first open wait, or Now when there is no
+  wait, is readable in that first screen. A missing target scores zero.
+- Set `plain_english` to `true` if you can tell what happened and what to
+  do next without decoding internal names. Otherwise use `false`.
+- Set `faster_part` to `chart`, `timeline` or `status-table` if one would
+  tell the story faster. Use `none` when the current form works best.
+
+```sh
+/usr/bin/python3 -I tools/cover_review.py --profile "$PROFILE" --topic "$TOPIC" --scores week.json
+```
+
+Keep the same topics. Refresh the sample if a reviewed cover moved or
+changed. Each true answer and `none` earns one point, up to three. Review
+the lowest scores with Designer first. Share a specific improvement with
+each writer in the relevant dossier, then compare next week's sample with
+this week's. Use the outcome's cumulative part counts as context. A null
+count means the reviewer lacks access. The helper sends no messages and
+installs no schedule.
+
 ### Cover changes in the Record
 
 `aim-next cover ROOT --expected 2 --what "Checks passed" --note "Verified both browsers"`

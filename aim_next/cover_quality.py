@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+"""Optional advice for newly written cover prose. Never copy the prose into a warning."""
+
+import re
+from collections import Counter
+
+from . import visual_parts
+from .cover_echo import _sections, stands_markdown
+
+
+SUGGESTION = "COVER_PART_SUGGESTED"
+
+# Mask common references before counting readings. A list's numbering is not data.
+_REFERENCE = re.compile(
+    r"\x60[^\x60]*\x60|https?://\S+|^\s*\d+[.)]\s+|#\d+|"
+    r"\b(?:item|release|build|pr|issue|revision)\s+\d+\b|\bv?\d+(?:\.\d+){2,}|"
+    r"\b\d{1,4}(?:[/-]\d{1,2}){2}\b|\b\d{1,2}:\d\d(?::\d\d)?\b", re.I)
+_READING = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?[ \t]*(%|[a-zA-Z]+)?")
+_ROW = re.compile(r"^\s*(?:[-*+]\s+)?\w[^:;|]{0,55}?(?::| [—–-])\s+\S")
+
+
+def _comparison(lines):
+    units = Counter()
+    rows = 0
+    for line in lines:
+        if not line:
+            continue
+        prose = _REFERENCE.sub(" ", line).replace("**", "")
+        for match in _READING.finditer(prose):
+            unit = match[1] or ""
+            if unit.casefold() in ("and", "or", "vs", "to", "then"):
+                unit = ""
+            # A series may state its shared unit only at the end.
+            if unit and units[""] >= 2 and len(units) == 1:
+                return "chart"
+            units[unit] += 1
+            if units[unit] >= 3:
+                return "chart"
+        rows += sum(bool(_ROW.match(row)) for row in prose.split(";"))
+    if rows >= 3:
+        return "status-table"
+
+
+def suggestion(before, value, cover):
+    """Inspect changed text, but respect parts anywhere in the resulting cover."""
+    fields = dict(value.get("sections", {}), stands=value["stands"])
+    old = dict(before.get("sections", {}), stands=before["stands"])
+    for key, text in fields.items():
+        if not text or text == old.get(key):
+            continue
+        for _, _, lines, _ in _sections(key, text):
+            part = _comparison(lines)
+            if not part:
+                continue
+            if any((cover.get(field) or {}).get("image") for field in ("payload", "hero")):
+                return
+            stands = fields["stands"]
+            if stands and stands_markdown(stands) != (stands,):
+                return
+            if visual_parts.parts_written(fields):
+                return
+            title = next(p["title"] for p in visual_parts.visual_parts() if p["id"] == part)
+            return {"code": SUGGESTION, "message": f"Try {title} for this comparison. See aim-next cover --parts."}

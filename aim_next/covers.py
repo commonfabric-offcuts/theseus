@@ -755,6 +755,16 @@ class Covers(VisualParts):
                                [(actor, mid, number) for mid, number in growing(db, actor, pairs)])
         return acts
 
+    def _cover_advice(self, db, actor, result, before, value):
+        # Advisory failures must not undo a valid write or change the cover itself.
+        try:
+            from .cover_quality import suggestion
+            warning = suggestion(before, value, result["cover"])
+            if warning and self._actor_kind(db, actor) == "agent":
+                result["warnings"] = [warning]
+        except Exception:
+            pass
+
     def _command_stack_birth(self, db, actor, envelope):
         root, topic = self._acted_message(db, actor, envelope["target"])
         args, expected = envelope["args"], envelope["expected"]
@@ -807,8 +817,9 @@ class Covers(VisualParts):
         version = self._record_cover(db, actor, root, before, value, revisions["cover_revision"])
         version = self._cover_refreshed(db, actor, root, before, value, revisions["cover_revision"], version)
         cover = self._cover_receipt_acts(db, actor, root["id"], include_payload=False)["cover"]
-        return dict(revisions, message_id=root["id"], topic_id=root["topic_id"], cover=cover, acts_version=version), [
-            {"kind": "acts", "id": root["topic_id"], "version": version}]
+        result = dict(revisions, message_id=root["id"], topic_id=root["topic_id"], cover=cover, acts_version=version)
+        self._cover_advice(db, actor, result, before, value)
+        return result, [{"kind": "acts", "id": root["topic_id"], "version": version}]
 
     def _command_stack_cover(self, db, actor, envelope):
         message, topic = self._acted_message(db, actor, envelope["target"])
@@ -925,8 +936,9 @@ class Covers(VisualParts):
                 # The patch changes the one aligned Slot table accepted by the step editor.
                 used |= parts_written({"how": section_patch["how"]}, aligned_slots=True) & {"now-next"}
             record_part_use(db, topic["workspace_id"], actor, used)
-        return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
-            {"kind": "acts", "id": message["topic_id"], "version": version}]
+        result.update(cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version)
+        self._cover_advice(db, actor, result, before, value)
+        return result, [{"kind": "acts", "id": message["topic_id"], "version": version}]
 
     def _cover_settle(self, db, actor, message_id):
         """The owner gave or took back a 👍 on message_id: each cover whose payload it delivered takes Done as the

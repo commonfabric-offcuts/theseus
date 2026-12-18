@@ -867,7 +867,7 @@ class Conversation:
             # Report the current cover when an explicit check is stale, even
             # if the same reply also supplied an outdated wait revision.
             linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private)
-        checked_cover, cover_affected = cover_trial.apply_reply_check(self, db, actor, check)
+        checked_cover, cover_affected, cover_warnings = cover_trial.apply_reply_check(self, db, actor, check)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
         if owner_wait_notice or private_agent_notice:
             counts = False
@@ -1053,6 +1053,8 @@ class Conversation:
                   "delivery": {"queued": len(audience), "unavailable_subscribers": sorted(unavailable)}, **advisory}
         if checked_cover is not None:
             result["cover_check"] = checked_cover
+            if cover_warnings:
+                result["warnings"] = [*result.get("warnings", []), *cover_warnings]
         if replaced:
             result["replaced_questions"] = replaced
         if answers_wait and settles:
