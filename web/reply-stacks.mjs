@@ -2721,8 +2721,10 @@ function paintStack(section, stack, byId, context) {
     const previous = p.cover;
     restoreCoverUpdateFocus = Boolean(active && previous?.querySelector(coverUpdateControl) === active);
     p.cover = cover ? coverSheet(doc, cover, coverContext, previous) : null;
-    if (p.cover) p.cover.tabIndex = -1;
-    if (previous !== p.cover) previous?.remove();
+    if (previous !== p.cover) {
+      if (p.cover) p.cover.tabIndex = -1;
+      previous?.remove();
+    }
     p.coverKey = key;
   }
   const coverSlot = p.cover && (state.on?.coverSlot?.(p.cover, {
