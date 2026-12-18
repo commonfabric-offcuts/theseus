@@ -236,11 +236,11 @@ try {
         // Model a committed receipt followed by an interrupted read. Do not
         // update the fixture's read state or send an independent live update.
         const requests = [];
-        let interruptedReads = 0;
+        const interruptedAfter = new Set();
         const loseRead = route => {
           const query = route.request().postDataJSON();
           if (query.name !== 'reactions' || query.args.message_id !== message) return route.continue();
-          interruptedReads++;
+          if (requests.length) interruptedAfter.add(requests.at(-1).operation_id);
           return route.fulfill({ json: { error: { code: 'INTERRUPTED', message: 'The fixture lost the reaction read.' } } });
         };
         const write = route => {
@@ -269,7 +269,7 @@ try {
           assert.equal(await authored.count(), Number(!initiallySelected), 'the last confirmed state is restored');
           assert.deepEqual(requests.map(command => command.args.reacted), [!initiallySelected, initiallySelected]);
           assert.equal(requests[1].expected.emoji_revision, requests[0].expected.emoji_revision + 1);
-          assert.equal(interruptedReads, 2);
+          assert.deepEqual(interruptedAfter, new Set(requests.map(command => command.operation_id)));
         } finally {
           await page.unrouteAll({ behavior: 'wait' });
         }
