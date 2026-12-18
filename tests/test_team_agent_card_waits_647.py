@@ -251,7 +251,8 @@ class TeamAgentCardWaitsCase(ReaderCase):
 
         rows = matching_waits()
         self.assertEqual(rows["agent-a"]["count"], 3)
-        self.assertEqual(rows["agent-a"]["first"]["text"], "First piece of written feedback")
+        self.assertEqual(rows["agent-a"]["first"]["message_id"], first)
+        self.assertEqual(rows["agent-a"]["first"]["text"], "Read this (default: Wait for acknowledgement)")
         self.assertEqual(rows["agent-a"]["first"]["kind"], "message")
         self.assertEqual(rows["agent-b"]["count"], 1)
         self.assertEqual(rows["agent-b"]["first"]["more_here"], 1)

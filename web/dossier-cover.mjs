@@ -928,6 +928,15 @@ function drawDecided(doc, row, decisions, ctx) {
   row.append(section);
 }
 
+// A retained row can be the browser's scroll anchor while earlier rows
+// change height. Preserve the active sheet's own offset across both paints.
+function coverScrollTop(sheet) {
+  return sheet.classList.contains('scroll-in-place') ? sheet.scrollTop : null;
+}
+function restoreCoverScroll(sheet, top) {
+  if (top != null && sheet.scrollTop !== top) sheet.scrollTop = top;
+}
+
 // A background link snapshot only repaints the exposed cover rows. In
 // particular it never performs a second first-card feed arrangement.
 export function paintSharedCoverLinks(doc, options) {
@@ -937,11 +946,12 @@ export function paintSharedCoverLinks(doc, options) {
     const { context, cover, rows } = kept;
     const items = sharedLinks(cover, context);
     let row = [...rows.keys()].find(node => node.classList.contains('cover-links'));
+    if (!items.length && !row) continue;
+    const top = coverScrollTop(sheet);
     if (!items.length) {
-      if (row) { rows.delete(row); row.remove(); }
-      continue;
-    }
-    if (!row) {
+      rows.delete(row);
+      row.remove();
+    } else if (!row) {
       row = element(doc, 'div', 'cover-line cover-links');
       rows.set(row, JSON.stringify(['cover-links', true]));
       const previous = sheet.querySelector(':scope > .cover-payload')
@@ -951,7 +961,8 @@ export function paintSharedCoverLinks(doc, options) {
       if (previous) previous.after(row);
       else sheet.prepend(row);
     }
-    drawCoverLinks(doc, row, items, context, options);
+    if (items.length) drawCoverLinks(doc, row, items, context, options);
+    restoreCoverScroll(sheet, top);
   }
 }
 
@@ -974,6 +985,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   sheet.setAttribute('role', 'note'); sheet.setAttribute('aria-label', 'Dossier cover');
   const rows = new Map(), scope = JSON.stringify([ctx.viewer, ctx.topicId, ctx.rootId, ctx.readOnly, ctx.privateRoot]);
   const kept = sheetRows.get(previous), sameScope = kept?.scope === scope;
+  const scrollTop = sameScope ? coverScrollTop(previous) : null;
   const preferred = new Map();
   const waitState = sameScope ? kept.waitState
     : { receipts: new Map(), settled: new Map(), decisionsToOpen: new Set(), moved: new Set() };
@@ -1489,6 +1501,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     refreshCoverChoiceSections(doc, previous, showingChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
     finishWaits(previous, desired);
+    restoreCoverScroll(previous, scrollTop);
     return previous;
   }
   refreshCoverItemStages(sheet, cover.items);

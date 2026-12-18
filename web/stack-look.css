@@ -2548,6 +2548,31 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
   text-align: start;
 }
 .for-you-scope-link:hover { background: var(--row-hover); text-decoration: underline; }
+.for-you-window>.floating-window-footer:has(.for-you-counts) { padding: 0; }
+.for-you-scope-link:has(.for-you-counts) + .for-you-checking { padding: .15rem 1.1rem .15rem .35rem; }
+.for-you-scope-link:has(.for-you-counts) {
+  display: flex; align-items: center; gap: .3rem; inline-size: 100%; min-inline-size: 0;
+  min-block-size: 3.05rem; padding: .45rem 1.45rem .45rem .7rem; color: var(--ink); text-decoration: none;
+}
+/* Keep a count with its label when a third group needs another line. The
+   space between groups holds a dot, clipped at the start of a new line. */
+.for-you-counts { display: flex; flex-wrap: wrap; gap: .2rem 1rem; min-inline-size: 0; overflow: hidden; }
+.for-you-count { position: relative; display: flex; align-items: center; gap: .3rem; min-inline-size: 0; }
+.for-you-count + .for-you-count::before {
+  content: "·"; position: absolute; inset-inline-end: 100%; inline-size: 1rem; color: var(--muted); text-align: center;
+}
+.for-you-count-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.for-you-waiting, .for-you-count .unread-count { flex: none; font-variant-numeric: tabular-nums; }
+.for-you-waiting {
+  display: inline-flex; align-items: center; gap: 3px; padding: 0 3px 0 .4rem; block-size: 1.1rem; border-radius: 1rem;
+  background: var(--highlight); color: var(--highlight-ink); font-size: .72rem; font-weight: 750;
+}
+.for-you-question-mark {
+  display: grid; place-items: center; inline-size: 13px; block-size: 13px; border-radius: 50%;
+  background: var(--highlight-ink); color: var(--highlight); font-size: 9px; font-weight: 900;
+}
+.for-you-count .unread-count { margin: 0; min-inline-size: 1.15rem; padding: 0 .3rem; font-size: .66rem; line-height: 1rem; }
+.for-you-scope-arrow { flex: none; margin-inline-start: auto; color: var(--muted); }
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-row{display:grid;grid-template-columns:minmax(0,1fr);gap:.42rem;min-width:0;padding:.65rem .7rem}
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-meta{display:flex;align-items:center;gap:.28rem;overflow:hidden;
   white-space:nowrap;color:var(--muted);font-size:.72rem}

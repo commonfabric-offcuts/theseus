@@ -18,7 +18,7 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
 const pin = { label: 'Pin to top', glyph: 'pin', choices: new Map([
   ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'],
 ]) };
-const readerPin = { ...pin, choices: new Map([...pin.choices, ['pin-message', 'This message']]) };
+const readerPin = { ...pin, choices: new Map([['pin-message', 'This message']]) };
 const layout = { label: 'Layout', glyph: 'layout', choices: new Map([
   ['layout-wide', 'Wide'], ['layout-stacked', 'Stacked'],
 ]) };
@@ -44,42 +44,42 @@ function groupRows(rows, families) {
 
 // A card and a dossier share the arrangement, but never the scope of an act.
 // Only the joined message itself has a direct split. The picker is a dossier act.
-export function cardPaletteParts(items) {
+export function cardPaletteParts(items, { reader = false } = {}) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   return {
     leading: pick(['reply']),
     retract: byKey.get('retract-message'),
     marks: pick(['star', 'Mark unread', 'Mark read', 'Ask for update', 'Edit', 'Copy Link', 'Copy text']),
-    sections: [
+    sections: reader ? [
+      groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
+      groupRows(pick(['pin-message', ...quote.choices.keys(), 'File to wiki…']), [readerPin, quote]),
+      groupRows(pick([...layout.choices.keys()]), [layout]),
+      pick(['Quote selection', 'Discarded reply drafts', 'Withdraw question']),
+    ] : [
       groupRows(pick(['open-reader']), [open]),
       groupRows(pick(['File to wiki…', 'pin-message', ...quote.choices.keys(), 'split']), [quote]),
       pick(['Show full message', 'Discarded reply drafts', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
     ],
-    keys: [], link: null, danger: [],
+    keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : [], link: null, danger: [],
   };
 }
 
-function dossierPaletteParts(items, showRename, reader) {
-  const pins = reader ? readerPin : pin;
+function dossierPaletteParts(items, showRename) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   return {
     leading: pick(['reply']),
-    retract: byKey.get(reader ? 'retract-message' : 'retract-opening'),
-    marks: pick(['star', 'Mark unread', 'Mark read', reader ? 'Ask for update' : COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
+    retract: byKey.get('retract-opening'),
+    marks: pick(['star', 'Mark unread', 'Mark read', COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
     sections: [
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
       pick(['keep-dossier', 'mark-done', 'aside', 'trash']),
-      groupRows(pick(['File to wiki…', 'Tags…', ...pins.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
-        ...(showRename ? ['rename'] : [])]), [pins, quote, move]),
-      ...(reader ? [
-        pick([COVER_REQUEST_KEY, 'Quote selection', 'Add to pipeline', 'Discarded reply drafts', 'Withdraw question']),
-        groupRows(pick([...layout.choices.keys()]), [layout]),
-      ] : []),
+      groupRows(pick(['File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+        ...(showRename ? ['rename'] : [])]), [pin, quote, move]),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
     ],
-    keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
+    keys: items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
     link: null,
     danger: [],
   };
@@ -110,7 +110,8 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
 
 export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
   const arranged = dossier || card || reader;
-  const parts = card ? cardPaletteParts(items) : arranged ? dossierPaletteParts(items, showRename, reader) : messagePaletteParts(items, { showRename });
+  const parts = reader || card ? cardPaletteParts(items, { reader }) :
+    dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(items, { showRename });
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);

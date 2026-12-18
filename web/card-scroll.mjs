@@ -165,7 +165,7 @@ export class CardScroll {
       const end = previous.get(card), revision = revisionOf(item);
       const unchanged = end?.item.id === item.id && end.revision === revision;
       this.ends.set(card, { item, revision, retry: unchanged && end.retry });
-      card.dataset.dossierEnd = 'true';
+      if (card.dataset.dossierEnd !== 'true') card.dataset.dossierEnd = 'true';
       if (!item.preview || card.dataset.whole === 'shown' || unchanged) continue;
       this.observeDossierEnd(card);
     }

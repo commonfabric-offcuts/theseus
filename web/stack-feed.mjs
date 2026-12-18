@@ -101,7 +101,7 @@ function learned(kind, result, viewer, now) {
 const CARD_WORDS = 40;
 const DOING = {
   'stack.level': args => args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
-  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'quieting' : args.done ? 'marking done' : 'archiving',
+  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'docking' : args.done ? 'marking done' : 'archiving',
   'stack.trash': args => args.trashed ? 'moving to Trash' : 'moving out of Trash',
   'stack.tag': args => args.applied ? `adding “${args.name}” to` : `removing “${args.name}” from`,
   'message.star': args => args.starred ? 'starring' : 'unstarring',
@@ -439,7 +439,9 @@ export class StackFeed {
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     const workflow = this.singleDossierWorkflow;
     const preview = workflow?.pendingPreview;
-    if (!this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
+    // Only the initial selection skips the anchor. A slow clear can still
+    // own pendingPreview when the full arrangement runs at landing.
+    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
         this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
           activateCenter: section => this.releasePreparedLayout(section) })) {
@@ -603,18 +605,21 @@ export class StackFeed {
   sameReadingMembers(messages) {
     return this.readingMembers?.size === messages.size && [...messages.keys()].every(id => this.readingMembers.has(id));
   }
-  updateReading(ids) {
+  updateReading(ids, fallback = () => this.arrange()) {
     if (!this.list.isConnected) return;
     const messages = this.messages(), before = this.arrangeMessages;
     this.arrangeMessages = messages;
     try {
-      if (!this.sameReadingMembers(messages) || (this.preparedDossier &&
-          [...ids].some(id => this.preparedDossier.contains(this.entryFor(id))))) return this.arrange();
+      // Archiving the topic can remove cover waits and change Reply in
+      // the same read. A partial paint reuses the last tool callbacks.
+      if (this.state.on?.canReplyToDossier !== (this.canReplyToDossier?.() !== false) ||
+          !this.sameReadingMembers(messages) || (this.preparedDossier &&
+          [...ids].some(id => this.preparedDossier.contains(this.entryFor(id))))) return fallback();
       let painted;
       // A receipt can paint a name that arrived before the acts repaint.
       this.hold(() => { painted = repaintStackReading(this.list, ids, this.shownMessages()); },
         null, { openingActs: ids });
-      if (!painted) return this.arrange();
+      if (!painted) return fallback();
     } finally { this.arrangeMessages = before; }
   }
   // A 👍 on a folded message's row (item 390), before "Folded": the same
@@ -709,11 +714,12 @@ export class StackFeed {
         this.arrange();
       };
     }
-    button.textContent = `Show agent coordination (${count})`;
+    const words = `Show agent coordination (${count})`;
+    if (button.textContent !== words) button.textContent = words;
     button.setAttribute('aria-pressed', String(this.state.showCoordination));
     button.dataset.news = String(news);
     button.setAttribute('aria-label', `Show agent coordination (${count})${news ? ', new messages' : ''}`);
-    this.filterHost.hidden = count === 0;
+    if (this.filterHost.hidden !== (count === 0)) this.filterHost.hidden = count === 0;
   }
   // Says what just happened, for a screen reader.
   say(words) { this.said.textContent = ''; this.said.textContent = words; }
@@ -832,7 +838,7 @@ export class StackFeed {
     this.notices.delete(op);
     if (why) {
       this.doubts.set(op, { ...act, envelope: error.envelope, after: contact.answered, out: false }); this.listen();
-      if (!QUIET.has(act.kind)) this.notices.set(op, { words: WAITING[why](what) });
+      if (!QUIET.has(act.kind) && !error.error?.checking) this.notices.set(op, { words: WAITING[why](what) });
       this.paintNotice();
     } else {
       // The Open dossiers placement shows the refusal in its own toast.
@@ -847,9 +853,13 @@ export class StackFeed {
   // that fails again waits for a newer answer. Whatever comes of the ask, what
   // was said of the act goes with it, and only a failure that leaves it not
   // settled, or refused, says it again (failed).
-  askAgain() {
+  askAgain(requested = null) {
     for (const [op, doubt] of this.doubts) {
-      if (doubt.out || !(contact.answered > doubt.after)) continue;
+      if (requested) {
+        if (requested !== op || doubt.out) continue;
+      } else {
+        if (doubt.out || !(contact.answered > doubt.after)) continue;
+      }
       doubt.out = true;
       const sent = this.chain.then(() => this.send(doubt.kind, doubt.item, doubt.args, doubt.envelope, doubt.recorded, doubt.projected));
       this.chain = sent.catch(() => {});
@@ -951,7 +961,12 @@ export class StackFeed {
       finishArchive = this.archiveReads.get(envelope.operation_id);
     }
     let receipt, failure;
-    try { receipt = await this.commandOf(envelope, timing); } catch (error) { failure = new ActFailure(envelope, { error }); }
+    try {
+      receipt = await this.commandOf(envelope, timing, {
+        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null),
+        checkAgain: () => this.askAgain(envelope.operation_id),
+      });
+    } catch (error) { failure = new ActFailure(envelope, { error }); }
     if (receipt?.status !== 'committed') {
       if (clearing && receipt?.recorded === true && receipt.operation_id === envelope.operation_id)
         this.archiveReads.delete(envelope.operation_id);
@@ -2816,7 +2831,11 @@ export class StackFeed {
     }
     return oneDossierSwipe(section, {
       current, desktop, prepareTrash: () => this.prepareSingleDossierTrash(root),
-      capture: node => this.departSingleDossier(node),
+      capture: node => {
+        const departure = this.departSingleDossier(node);
+        if (departure) departure.swipe = node;
+        return departure;
+      },
       putAway: options => { void workflow.putAway(options); },
     });
   }

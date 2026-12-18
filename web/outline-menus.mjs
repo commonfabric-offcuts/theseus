@@ -423,6 +423,10 @@ export class OutlineMenus {
       return;
     }
     if (key === 'up' || key === 'down') return this.outline.moveTopic(topic.id, key === 'up' ? -1 : 1, opener);
+    if (key === 'rename' && !this.outline.phone && opener?.matches('a.nav-item[data-topic-id]')) {
+      const outcome = this.outline.outcomes.get(opener.closest('.ol-outcome')?.dataset.workspaceId);
+      if (outcome && this.outline.topicRename.allows(outcome, topic)) return this.outline.topicRename.start(outcome, topic, opener);
+    }
     if (handles.route?.kind === 'topic' && handles.route.id === topic.id && handles.topicMenuAction &&
         await handles.topicMenuAction(topic, key, opener) !== false) return;
     if (this.outline.handles !== handles || handles.readable?.() === false) return;
@@ -507,6 +511,9 @@ export class OutlineMenus {
     if (this.outline.handles !== handles || handles.readable?.() === false) { this.notice('The page changed. Open the menu again.'); return; }
     try {
       if (await act() === false && this.outline.handles === handles) this.notice('The action was not performed because the destination did not open.');
-    } catch (error) { if (this.outline.handles === handles && !reportScriptFault(error)) this.notice(`The action could not be performed: ${error.message}`); }
+    } catch (error) {
+      if (this.outline.handles === handles && !error.checking && !reportScriptFault(error))
+        this.notice(`The action could not be performed: ${error.message}`);
+    }
   }
 }
