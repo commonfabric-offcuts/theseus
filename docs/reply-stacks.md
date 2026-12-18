@@ -1240,14 +1240,13 @@ what a stack shows, the page draws it again. A refusal reads the acts back and d
 
 ### When an answer is lost
 
-An act whose answer does not say whether Core recorded it is not settled, and
-the page says so on its status line, by the act and the card it was made on,
-until Core answers that same request (`web/stack-feed.mjs`, item 547):
+The page names an unsettled act and the card it was made on until Core
+answers that same request (`web/stack-feed.mjs`, `web/command-checks.mjs`).
 
-- The connection dropped, or the answer could not be read: "Not known yet
-  whether folding “The card's first line” was saved: the connection was
-  interrupted. The page asks Theseus again." Theseus answered that it could not
-  confirm it (`REQUEST_UNCONFIRMED`): "… Theseus could not confirm it."
+- When the connection drops, the answer is unreadable or Theseus returns
+  `REQUEST_UNCONFIRMED`, the rail says “Couldn’t confirm folding ‘The card’s
+  first line’. Theseus is checking whether it saved.” **Check again** asks
+  about that act immediately. A check already in progress continues.
 - Theseus answered that it took nothing yet (its request lane busy, a busy
   database or authority, a receipt to try again): "Folding “…” is not saved
   yet: Theseus was busy. The page sends it again." A session the server

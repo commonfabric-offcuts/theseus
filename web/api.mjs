@@ -170,6 +170,12 @@ export function unconfirmed(error) {
   const answer = attemptOf(error)?.details;
   return !answer || answer.error?.code === 'REQUEST_UNCONFIRMED';
 }
+// The wire explanation is for clients. Keep the code for recovery, but
+// give both error.message and callers that copy details.error safe words.
+function publicAnswer(body) {
+  if (body?.error?.code !== 'REQUEST_UNCONFIRMED') return body;
+  return { ...body, error: { ...body.error, message: 'Theseus couldn’t confirm the request.' } };
+}
 // What became of a change Core did not commit, from its attempt's failure
 // (error) or Core's receipt, as every act on a card says it (stack-feed.mjs):
 // 'unreached', no Theseus answered (a lost connection, which lines.mjs says
@@ -234,7 +240,7 @@ export class Deadline {
   }
 }
 // Theseus's JSON answer to a response, or null when what answered was not Theseus.
-const answerOf = response => response.json().catch(() => null);
+const answerOf = response => response.json().then(publicAnswer).catch(() => null);
 const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // Every attempt an Api makes: when it began, and, when Theseus answered it
 // (what it asked for, or a refusal of Theseus's own), that it did (contact).
@@ -475,6 +481,9 @@ export class Api {
       catch (error) {
         const back = replay && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
         if (!back) throw error;
+        // A reconnect can replay the saved command inside request(), before
+        // its owner sees the interrupted attempt. Show that wait as well.
+        if (!read && unconfirmed(error)) this.commandChecks?.waiting(data, options);
         await waitForConnection(back, options, error);
         return send(reading, false);
       }
@@ -551,6 +560,7 @@ export class Api {
       if (exact?.length === 1 && exact[0].requestStart > 0 && exact[0].fetchStart > 0)
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
+    body = publicAnswer(body);
     if (!response.ok) throw new AttemptError(body.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
     return body;
   }
@@ -570,8 +580,10 @@ export class Api {
     const saved = JSON.parse(JSON.stringify(envelope));
     const changesContent = saved.kind !== 'performance.record';
     if (changesContent) this.invalidateViews();
-    return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy }).finally(() => { if (changesContent) this.invalidateViews(); });
+    const send = () => this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
+      { current: options?.whileBusy });
+    const result = changesContent && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
+    return result.finally(() => { if (changesContent) this.invalidateViews(); });
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
@@ -603,6 +615,10 @@ export class Api {
     const read = (timing && !observingTeam) || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger, timing);
+    if (name === 'operation' && this.commandChecks) return read.then(answer => {
+      this.commandChecks.observe(args.operation_id, answer, args);
+      return answer;
+    });
     return positions ? read.then(expandPositions) : read;
   }
 
@@ -665,8 +681,9 @@ export class Api {
       if (opening) await waitForConnection(opening, options);
       return attempted(this, () => this.sendUpload(saved, blob, options), options?.signal);
     };
-    return this.retryBusy(send, options?.signal, options?.timing,
-      { current: options?.whileBusy }).finally(() => this.invalidateViews());
+    const publish = () => this.retryBusy(send, options?.signal, options?.timing, { current: options?.whileBusy });
+    const result = this.commandChecks ? this.commandChecks.run(saved, publish, options) : publish();
+    return result.finally(() => this.invalidateViews());
   }
 
   async retryBusy(send, signal, timing, { current, read = false } = {}) {
@@ -708,6 +725,7 @@ export class Api {
     let body;
     try { body = await response.json(); }
     catch (error) { throw new AttemptError('Image confirmation is unreadable.', response.status, null, { cause: error }); }
+    body = publicAnswer(body);
     if (!response.ok) throw new AttemptError(body.error?.message ?? 'Image upload was refused.', response.status, body);
     return body;
   }

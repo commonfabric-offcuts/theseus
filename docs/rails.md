@@ -275,6 +275,21 @@ each other …", item 547). A reply whose send is not confirmed holds no move
 (`docs/replies-in-doubt.md`; "rail a reply whose send is not confirmed holds no
 move …").
 
+When a command loses its reply, the page names the action in its own notice
+and offers **Check again**. A notice belongs to the original operation, so
+checking or dismissing one leaves the others alone. A matching recorded
+success clears it. A rejection explains that the action could not be saved.
+The browser translates the server's internal explanation before any page or
+inline notice can display it.
+
+Feed actions and folder selections keep their own retry and Undo rules.
+Other actions first look up the receipt for the saved operation. A check
+never creates a fresh command. An explicit unknown result can retry a
+supported sidebar or card change with the same request and revision.
+Checking a send only reads its receipt. Unconfirmed writing stays with its
+existing editor and recovery controls (`web/command-checks.mjs`,
+`tests/command_checks_1338_native.mjs`).
+
 ### The rail's foot
 
 The side rail ends with its foot (item 628): who you are on which instance,

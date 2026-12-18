@@ -33,6 +33,7 @@ import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-targe
 import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
+import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
 import { fileDossierKey, readerDossierKey } from './pane-keys.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
@@ -5158,8 +5159,8 @@ function feedOf() {
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     beginTiming,
-    send: async (envelope, timing) => {
-      const receipt = await api.command(envelope, { timing });
+    send: async (envelope, timing, recovery) => {
+      const receipt = await api.command(envelope, { timing, ...recovery });
       if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result);
       return receipt;
     },
@@ -10650,6 +10651,8 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
+  const client = api;
+  api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
   const openTiming = shell.openingTiming?.(thisRun);
   api.openingTiming = openTiming;
   openTiming?.modulesRan(openTiming.kind === 'cold' ?

@@ -42,7 +42,10 @@ export class RailMenuCommands {
     const task = (async () => {
       let receipt;
       try { receipt = await handles.api.command(request, { timing }); }
-      catch { throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.'); }
+      catch (error) {
+        if (error.checking) throw error;
+        throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.', { cause: error });
+      }
       if (receipt?.recorded === true || receipt?.status === 'committed') this.pending.delete(key);
       if (receipt?.status !== 'committed') throw Object.assign(
         Error(receipt?.error?.message ?? 'The action was not confirmed. Choose it again to retry the same request.'),

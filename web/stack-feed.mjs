@@ -101,7 +101,7 @@ function learned(kind, result, viewer, now) {
 const CARD_WORDS = 40;
 const DOING = {
   'stack.level': args => args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
-  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'quieting' : args.done ? 'marking done' : 'archiving',
+  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'docking' : args.done ? 'marking done' : 'archiving',
   'stack.trash': args => args.trashed ? 'moving to Trash' : 'moving out of Trash',
   'stack.tag': args => args.applied ? `adding “${args.name}” to` : `removing “${args.name}” from`,
   'message.star': args => args.starred ? 'starring' : 'unstarring',
@@ -831,7 +831,7 @@ export class StackFeed {
     this.notices.delete(op);
     if (why) {
       this.doubts.set(op, { ...act, envelope: error.envelope, after: contact.answered, out: false }); this.listen();
-      if (!QUIET.has(act.kind)) this.notices.set(op, { words: WAITING[why](what) });
+      if (!QUIET.has(act.kind) && !error.error?.checking) this.notices.set(op, { words: WAITING[why](what) });
       this.paintNotice();
     } else {
       // The Open dossiers placement shows the refusal in its own toast.
@@ -846,9 +846,9 @@ export class StackFeed {
   // that fails again waits for a newer answer. Whatever comes of the ask, what
   // was said of the act goes with it, and only a failure that leaves it not
   // settled, or refused, says it again (failed).
-  askAgain() {
+  askAgain(requested = null) {
     for (const [op, doubt] of this.doubts) {
-      if (doubt.out || !(contact.answered > doubt.after)) continue;
+      if (doubt.out || (requested ? requested !== op : !(contact.answered > doubt.after))) continue;
       doubt.out = true;
       const sent = this.chain.then(() => this.send(doubt.kind, doubt.item, doubt.args, doubt.envelope, doubt.recorded, doubt.projected));
       this.chain = sent.catch(() => {});
@@ -950,7 +950,12 @@ export class StackFeed {
       finishArchive = this.archiveReads.get(envelope.operation_id);
     }
     let receipt, failure;
-    try { receipt = await this.commandOf(envelope, timing); } catch (error) { failure = new ActFailure(envelope, { error }); }
+    try {
+      receipt = await this.commandOf(envelope, timing, {
+        describe: () => doing(kind, item, args, kind.startsWith('stack.') ? this.dossierName(item.id) : null),
+        checkAgain: () => this.askAgain(envelope.operation_id),
+      });
+    } catch (error) { failure = new ActFailure(envelope, { error }); }
     if (receipt?.status !== 'committed') {
       if (clearing && receipt?.recorded === true && receipt.operation_id === envelope.operation_id)
         this.archiveReads.delete(envelope.operation_id);

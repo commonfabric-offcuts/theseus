@@ -541,8 +541,12 @@ export class FolderSelection {
       result.kind === envelope.kind && result.recorded === true && ['committed', 'rejected'].includes(result.status);
     if (!checking) {
       try {
-        const answer = await handles.api.command(envelope,
-          { whileBusy: () => this.outline.handles === handles && this.admits(handles) });
+        const answer = await handles.api.command(envelope, {
+          whileBusy: () => this.outline.handles === handles && this.admits(handles),
+          checkAgain: () => {
+            if (this.pending?.envelope === envelope) void this.submit(this.pending);
+          },
+        });
         if (exact(answer) || answer?.error && answer.error.code !== 'REQUEST_UNCONFIRMED') return answer;
       } catch (error) {
         const answer = attemptOf(error)?.details;
