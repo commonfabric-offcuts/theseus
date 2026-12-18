@@ -185,12 +185,18 @@ try {
       localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true })),
       { instance, actor });
     await page.goto(origin + '/?topic=filed');
-    await page.locator('body[data-ready=true]').waitFor();
+    await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
     const scope = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
     const name = id => scope.locator('.ol-folder[data-folder-id="' + id + '"] > .ol-folder-name');
     const childRow = id => scope.locator('.ol-folder[data-folder-id="' + id + '"] a[data-topic-id=filed]');
-    for (const id of [parent, child, alias]) await name(id).locator('.ol-folder-title').click();
+    const disclosure = scope.locator('.ol-disclosure');
+    if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+    await name(parent).locator('.topic-state.mine').waitFor();
+    await name(parent).locator('.ol-folder-title').click();
+    await name(child).locator('.topic-state.mine').waitFor();
+    await name(child).locator('.ol-folder-title').click();
     await childRow(child).locator('.topic-state.mine').waitFor();
+    await name(alias).locator('.ol-folder-title').click();
     await childRow(alias).locator('.ol-alias-arrow').waitFor();
     await name(alias).locator('.ol-folder-title').click();
     await childRow(child).focus();
