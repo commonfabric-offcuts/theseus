@@ -130,6 +130,27 @@ class CoverQualityCase(test_dossier_covers.CoverCase):
 
 
 class ReviewCase(test_dossier_covers.CoverCase):
+    def test_now_target_follows_rendered_strips_not_editable_cells(self):
+        reading = "| Slot | Work |\n| --- | --- |\n| Now | 42 |"
+        detail = "| Slot | Work | Detail |\n| --- | --- | --- |\n| Now | | Read map |"
+        chart = "## Time {bars}\n\n" + reading
+        for fields, expected in (
+            ({"stands": reading + "\n\n~~~html\n<p>Literal</p>\n~~~"}, "missing"),
+            ({"sections": {"how": chart}}, "missing"),
+            ({"sections": {"what": chart.replace("42", "Read map")}}, "Now"),
+            ({"sections": {"what": "## Load {bars goal=50}\n\n" + reading.replace("42", "42 ms")}}, "missing"),
+            ({"sections": {"how": detail}}, "Now"),
+            ({"stands": chart + "\n\n" + reading}, "Now"),
+            ({"stands": detail.replace("Read map", "")}, "missing"),
+            ({"stands": detail.replace("Now", "Next")}, "missing"),
+        ):
+            with self.subTest(fields=fields):
+                root = self.post()
+                self.committed(self.cover(root, fields))
+                page = self.store.view("agent-a", "cover_review", {"topic_id": "t1"})
+                row = next(c for c in page["covers"] if c["root"] == root)
+                self.assertEqual(row["target"], expected)
+
     def test_review_projection_requires_topic_access_and_only_returns_public_metadata(self):
         root = self.post("Public message")
         self.committed(self.cover(root, {"stands": "Public cover", "steps": {"now": "Read it"}}))

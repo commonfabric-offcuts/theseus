@@ -33,7 +33,7 @@ from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_a
 from .standing_conversation import is_conversation
 from .whispers import STAYS, VISIBLE
 from .removal import ACTIVE
-from .visual_parts import VisualParts, parts_written, record_part_use
+from .visual_parts import VisualParts, has_rendered_now, parts_written, record_part_use
 
 
 COVER_WAIT_SCHEMA = [
@@ -993,7 +993,7 @@ class Covers(VisualParts):
             if acceptance or any(not wait.get("met") for wait in cover["waiting"]):
                 target = "wait"
             else:
-                target = "Now" if cover_echo.cover_step_words(cover).get("now") else "missing"
+                target = "Now" if has_rendered_now(cover) else "missing"
             result["covers"].append({"root": root, "writer": cover["writer"],
                                      "revision": cover["revision"], "target": target})
         return result

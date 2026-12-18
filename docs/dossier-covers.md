@@ -98,7 +98,9 @@ in each review.
 
 - Set `visible` to `true` if the first open wait, including a preview
   awaiting the owner's acceptance, is readable in that first screen.
-  Check Now when there is no wait. A missing target scores zero.
+  Check Now when there is no wait. The worksheet counts a Now row with
+  work in any detail column of a Slot strip. A chart or literal example
+  supplies no action. A missing target scores zero for visibility.
 - Set `plain_english` to `true` if you can tell what happened and what to
   do next without decoding internal names. Otherwise use `false`.
 - Set `faster_part` to `chart`, `timeline` or `status-table` if one would
