@@ -95,6 +95,26 @@ test('1338 dismissal releases the notice but not the editor’s in-flight receip
   assert.deepEqual(await published, saved);
 });
 
+test('1338 closing Check again during the third read still delivers the refusal once', async () => {
+  const change = request('message.refresh'), checked = [];
+  const saved = { ...receipt(change), status: 'rejected', error: { code: 'REVISION_CONFLICT' } };
+  const gate = Promise.withResolvers(), read = Promise.withResolvers();
+  const { api, host, calls } = fixture((data, index) => {
+    if (index <= 3) return missing();
+    read.resolve();
+    return gate.promise;
+  });
+  await assert.rejects(api.command(change, { onChecked: answer => checked.push(answer) }));
+  host.querySelector('button').onclick();
+  await read.promise;
+  host.querySelector('.page-notice-close').onclick();
+  gate.resolve(response(saved));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(checked, [saved]);
+  assert.equal(host.children.length, 0);
+  assert.equal(calls.length, 4);
+});
+
 test('1338 operator posts ask only under the saved principal, outcome and exact request', async () => {
   const sending = { ...request('message.post'), v: 1, args: { body: 'Olá!' }, target: { topic_id: 't' },
     expected: { authority: { authority_id: 'a', authority_epoch: 'e' } }, for_actor: 'owner', for_workspace: 'outcome' };

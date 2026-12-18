@@ -161,9 +161,12 @@ export class CommandChecks {
       else if (row.resume) row.resume();
       else if (!row.reading) {
         this.paint(row, true);
-        void this.lookup(row).then(() => {
+        void this.lookup(row).then(answer => {
           this.paint(row, false);
-          if (row.receipt && this.current()) row.onChecked?.(row.receipt);
+          // Closing the notice removes it from observe() while the read
+          // can still confirm the request for its original control.
+          const receipt = row.receipt ?? answer;
+          if (this.current() && matches(row, receipt)) row.onChecked?.(receipt);
         });
       }
     };
