@@ -50,8 +50,13 @@ export class OutcomePencil {
     const workspace = this.workspace();
     if (this.disposed || this.api.signedOut || !workspace || this.sheet.open) return;
     this.composer ??= this.mount(workspace);
-    this.composer.pop(mode, options);
+    if (options?.destination) this.composer.popDestination(options.destination, options.returnFocus);
+    else this.composer.pop(mode, options);
     return this.composer;
+  }
+
+  openDestination(destination, returnFocus) {
+    this.open('message', { destination, returnFocus });
   }
 
   openTag(name, opener) {

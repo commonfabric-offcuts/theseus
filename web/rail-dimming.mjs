@@ -6,8 +6,8 @@ const folderRow = 'button.ol-folder-name';
 const folderId = row => row.closest('.ol-folder[data-folder-id]')?.dataset.folderId;
 
 export class RailDimming {
-  constructor({ host, storage, enabled = () => true, doc = host.ownerDocument }) {
-    Object.assign(this, { host, doc, enabled }); this.choices = new DimChoices(storage); this.press = null;
+  constructor({ host, storage, enabled = () => true, composeTopics = null, doc = host.ownerDocument }) {
+    Object.assign(this, { host, doc, enabled, composeTopics }); this.choices = new DimChoices(storage); this.press = null;
     this.sync = new DimmingSync({ choices:this.choices, storage, visible:()=>this.doc.visibilityState!=='hidden', changed:()=>this.paint() });
     // Capture only Option presses on rail rows. Command/Control and every
     // other control keep the existing browser or navigation/menu owner.
@@ -51,6 +51,8 @@ export class RailDimming {
   act(event) {
     const target = this.target(event.target);
     if (!target || !this.enabled() || !this.choices.key) return;
+    // On writing pages a topic's unshifted Option-click opens the pencil.
+    if (target.topic && !event.shiftKey && this.composeTopics?.()) return;
     event.preventDefault(); event.stopPropagation();
     if (this.press?.row === target.row && this.press.done) return;
     if (this.press?.row === target.row) this.press.done = true;
