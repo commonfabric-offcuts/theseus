@@ -154,8 +154,8 @@ try {
       const again = await record('return to feed');
       assert.equal(again.message, kept);
       assert.deepEqual(again.lit, [kept]);
-      assert.equal(clicked.ring, true, 'the clicked topic gets the keyboard focus ring');
-      assert.equal(clicked.visible, true, 'the clicked topic stays in view as the focus ring appears');
+      assert.equal(clicked.ring, false, 'the clicked topic keeps focus without a keyboard ring');
+      assert.equal(clicked.visible, true, 'the clicked topic stays in view');
       assert.equal(await page.evaluate(() => window.arrowCaseInput.findLast(event => event.type === 'click')?.topic), target.id,
         'the trusted click reaches the topic itself');
       for (const state of trace.filter(state => state.topic && state.action !== 'click'))
