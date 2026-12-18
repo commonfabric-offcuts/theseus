@@ -90,6 +90,9 @@ try {
     const target = name === 'Reply' ? field : sheet.locator(name === 'Search' ? '#inline-search-query' : '#inline-writing-body');
     assert.equal(await target.evaluate(node => node === document.activeElement), true, name + ' should own focus');
   }
+  await check('Dossier');
+  await shot('default-dossier');
+  await sheet.getByRole('tab', { name: 'Reply', exact: true }).click();
   await field.waitFor();
   await check('Reply');
   await field.fill('Keep the morning report');
@@ -132,6 +135,38 @@ try {
   assert.equal(await field.inputValue(), 'Keep ');
   assert.deepEqual(errors, []);
   console.log(engine, 'destination, mention and image pickers kept priority');
+
+  const dock = page.locator('#new-message-sheet:not([open]) #inline-composer');
+  const dockedReply = dock.locator('#inline-center-dossier-reply textarea[id$="-writing-body"]');
+  async function closeTo(kind) {
+    await sheet.locator('#new-message-close').click();
+    await dock.locator(`#inline-kind [aria-selected=true]:text-is("${kind}")`).waitFor();
+  }
+  await closeTo('Reply');
+  await dockedReply.waitFor();
+  assert.equal(await dockedReply.inputValue(), 'Keep ');
+  for (const [key, name] of [['Alt+d', 'Dossier'], ['Alt+s', 'Search'], ['Alt+n', 'Note'], ['Alt+c', 'Conversation']]) {
+    await page.locator('#new-message').focus();
+    await page.keyboard.press(key);
+    await sheet.waitFor();
+    await sheet.getByRole('tab', { name, exact: true, selected: true }).waitFor();
+    await closeTo('Reply');
+  }
+
+  await dock.getByRole('tab', { name: 'Dossier', exact: true }).click();
+  const dockedDossier = dock.locator('#inline-writing-body');
+  await dockedDossier.fill('An intentionally docked dossier draft.');
+  await page.locator('#new-message').click();
+  await check('Dossier');
+  await closeTo('Dossier');
+  assert.equal(await dockedDossier.inputValue(), 'An intentionally docked dossier draft.');
+
+  await page.locator('#new-message').click();
+  await check('Dossier');
+  await page.keyboard.press('Meta+Enter');
+  await sheet.waitFor({ state: 'hidden' });
+  await page.locator('#messages .message-body').filter({ hasText: 'An intentionally docked dossier draft.' }).first().waitFor();
+  console.log(engine, 'floating defaults, shortcuts, docked drafts and Cmd-Return passed');
 } finally {
   await browser?.close();
   fixture.stdin.end();
