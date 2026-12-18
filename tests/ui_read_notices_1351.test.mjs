@@ -6,6 +6,8 @@ import { Freshness } from '../web/freshness.mjs';
 import { lineText } from '../web/lines.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
+import { ThingsRail } from '../web/things-rail.mjs';
+import { WorkspaceLinks } from '../web/workspace-links.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -45,6 +47,47 @@ test('1351 read errors name the surface even when copied inline, and never expos
   }
   assert.equal(notices.rows.size, 0, 'only display readers offer a button');
 });
+
+for (const [query, subject] of [['workspace_links', 'Links'], ['topic_links_by_tag', 'Links'], ['topic_pages_by_tag', 'the Notebook']]) {
+  test('1351 the rail retries only the failed second page of ' + query, async t => {
+    const tagged = query !== 'workspace_links', tag = { name: 'Survey', key: 'survey' };
+    let failed = false, painted;
+    const { api, calls, row, notices, host } = fixture(({ name, args }) => {
+      const answer = { instance_id: 'i1', workspace_id: 'w', topic_id: 't', key: tag.key,
+        items: [], linked: [], next_cursor: null };
+      if (name === query) {
+        if (!args.cursor) {
+          answer.items = [{ id: 'page', seq: 42, title: 'Guide', url: 'https://example.org/', revision: 1, removed: false }];
+          answer.next_cursor = 42;
+        } else if (!failed) {
+          failed = true;
+          return response(wire, 500);
+        }
+      }
+      return response(answer);
+    });
+    t.after(() => notices.dispose());
+    const rail = Object.assign(Object.create(ThingsRail.prototype), {
+      handles: { api, bootstrap, workspaceId: 'w', topic: { id: 't' }, pickedTag: () => tagged ? tag : null,
+        view: (name, args) => api.view(name, args) },
+      serial: 0, host, holder: host, filesWant: 24, notebookWant: 20, knowledgeResources: !tagged,
+      readingVisible: () => false, paint: data => { painted = data; }, paintReadStatus() {},
+      readKnowledgeFileShelf: async () => ({ images: [], messages: [] }),
+    });
+    rail.links = Object.assign(Object.create(WorkspaceLinks.prototype), { rail });
+    const loading = rail.load();
+    await tick();
+    assert.ok(failed);
+    assert.equal(row()?.line.textContent, 'Couldn’t refresh ' + subject + '.');
+    const page = calls.find(call => call.data.name === query && call.data.args.cursor === 42);
+    const count = calls.length;
+    await row().button.onclick();
+    assert.equal(await loading, true);
+    assert.deepEqual(calls.slice(count), [page]);
+    assert.equal((query === 'topic_pages_by_tag' ? painted.notebook : painted.links.items)[0].title, 'Guide');
+    assert.equal(notices.rows.size, 0);
+  });
+}
 
 test('1351 Try again shares one in-flight query and delivers the answer to the original renderer', async () => {
   const gate = Promise.withResolvers();

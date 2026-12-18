@@ -15,12 +15,13 @@ const { control, exit, errors } = fixtureControl(fixture);
 const results = [];
 let browser;
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, agent, instance_id } = await control({ method: 'ready' });
   browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [label, view, subject] of [
     ['feed', 'topic_messages', 'the feed'], ['topic', 'topic', 'this topic'],
     ['sidebar', 'workspace_topics', 'the sidebar'], ['knowledge', 'knowledge', 'Knowledge'],
     ['for-you', 'for_you', 'For you'], ['opening', 'topic_opening', 'this topic'],
+    ['links', 'workspace_links', 'Links'], ['shared', 'topic_links', 'Links'],
   ]) for (const fault of ['refused', 'interrupted']) {
     if (only && label !== only) continue;
     const topic = 'read-' + label + '-' + fault;
@@ -32,7 +33,8 @@ try {
     const record = { label, fault, errors: [], attempts: [], writes: [], manual: [] };
     results.push(record);
     const gate = Promise.withResolvers(), retried = Promise.withResolvers();
-    let armed = label === 'opening' || label === 'sidebar' || label === 'for-you', clicking = false, done = false;
+    const shared = label === 'shared', links = shared || label === 'links';
+    let armed = label === 'opening' || label === 'sidebar' || label === 'for-you' || shared, clicking = false, done = false;
     const capture = () => page.screenshot({ path: join(out, label + '-' + fault + '.png'), animations: 'disabled' });
     page.on('pageerror', e => record.errors.push(e.message));
     try {
@@ -56,6 +58,12 @@ try {
         if (clicking && !done) record.manual.push(data.name);
         if (!armed || done || data.name !== view || label === 'feed' && data.args.direction !== 'after')
           return route.continue();
+        // Start with one known page, so the failed request has a real cursor.
+        if (links && !data.args.cursor) {
+          const item = { seq: 42, title: 'Survey', url: 'https://example.org/guide', revision: 1, removed: false,
+            root_id: 'a', message_id: 'a', author_id: agent, position: 0, sent_ms: 1000, topic_first: true, kind: 'PAGE' };
+          return route.fulfill({ json: { instance_id, ...data.args, items: [item], next_cursor: shared ? [42, 0] : 42 } });
+        }
         record.attempts.push(data);
         if (!clicking || !await page.evaluate(() => window.retried)) return fault === 'interrupted' ? route.abort('failed') : route.fulfill({
           status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED', message: 'The request could not be confirmed; reconcile its operation.' } },
@@ -64,10 +72,11 @@ try {
         retried.resolve(data);
         await gate.promise;
         done = true;
+        if (links) return route.fulfill({ json: { instance_id, ...data.args, items: [], next_cursor: null } });
         return route.continue().catch(() => {});
       });
       await page.goto(origin + '/?topic=' + topic);
-      if (live || label === 'knowledge') {
+      if (live || label === 'knowledge' || label === 'links') {
         await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
         await page.waitForLoadState('networkidle');
         armed = true;
@@ -79,7 +88,7 @@ try {
           operation_id: topic + '-delivery', body: 'Fresh observations from the workshop.' });
         assert.equal(sent.status, 'committed');
       }
-      if (label === 'knowledge') await page.getByRole('tab', { name: /^Knowledge/ }).click();
+      if (label === 'knowledge' || label === 'links') await page.getByRole('tab', { name: /^Knowledge/ }).click();
       const row = page.locator('.read-notice').filter({ hasText: 'Couldn’t refresh ' + subject + '.' }).first();
       await row.waitFor();
       record.words = await row.innerText();
@@ -99,6 +108,10 @@ try {
       if (live) await page.waitForFunction(() => document.querySelector('#messages').innerText.includes('Fresh observations from the workshop.'));
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(record.retryCount, 1);
+      if (links) {
+        assert.deepEqual(record.attempts[0].args.cursor, shared ? [42, 0] : 42);
+        assert.deepEqual(record.manual.filter(name => ['topic_tools', 'memory_items', 'workspace_links', 'topic_links'].includes(name)), [view]);
+      }
       assert.deepEqual(record.writes, []);
       assert.deepEqual(record.errors, []);
       assert.deepEqual(await page.evaluate(() => window.leaked), []);
