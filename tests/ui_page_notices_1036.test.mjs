@@ -134,8 +134,41 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
 
 test('1036 actual WakeLights paint keeps a dismissed wake warning hidden across fresh wake facts',()=>{
  const {doc,host}=fixture(),notice=doc.byId('wakes-status');notice.className='notice';host.append(notice);
- const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');const bodies=[...source.matchAll(/painted: \(\) => \{ const words = wakeLights\.notice\(\);[^\n]+?\}/g)];assert.equal(bodies.length,1);
- let words='No wakes are going out.';const paint=vm.runInNewContext('('+bodies[0][0].slice('painted: '.length)+')',{$:id=>doc.byId(id),finishPageNotice,wakeLights:{notice:()=>words}});
+ let words='No wakes are going out.';
+ const paint = wakePainter(notice, () => words);
  paint();assert.equal(notice.hidden,false);notice.querySelector('button.page-notice-close').onclick();
  for(const next of [null,'One agent is paused.','No wakes are going out.']){words=next;paint();assert.equal(notice.hidden,true);}
+});
+
+function wakePainter(status, notice) {
+  const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('const wakeLights = new WakeLights(');
+  const end = source.indexOf('const wakeLight = person', start);
+  assert.ok(start >= 0 && end > start);
+  return vm.runInNewContext(source.slice(start, end) + 'wakeLights.painted', {
+    $: id => id === 'wakes-status' ? status : null, finishPageNotice,
+    WakeLights: class { constructor({ painted }) { this.painted = painted; this.notice = notice; } }
+  });
+}
+
+test('1350 a repeated wake warning leaves the focused Close button attached', () => {
+  const doc = miniDocument(), status = doc.byId('wakes-status');
+  doc.byId('page-notices').append(status);
+  let text = '', writes = 0;
+  Object.defineProperties(status, {
+    ownerDocument: { value: doc }, parentElement: { get: () => status.parent },
+    firstChild: { get: () => text ? doc.createTextNode(text) : status.children[0] },
+    textContent: {
+      get: () => text + status.children.map(node => node.textContent).join(''),
+      set(words) { text = words; writes++; status.replaceChildren(); }
+    }
+  });
+  const paint = wakePainter(status, () => 'Wakes paused.');
+  paint();
+  const close = status.querySelector('button.page-notice-close');
+  close.focus();
+  paint();
+  assert.equal(writes, 1);
+  assert.equal(doc.activeElement, close);
+  assert.equal(status.textContent, 'Wakes paused.×');
 });

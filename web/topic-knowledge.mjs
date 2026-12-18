@@ -221,8 +221,8 @@ export class TopicKnowledge {
 
   active() { return !this.abort.signal.aborted && this.current(); }
 
-  async view(name, args) {
-    return this.read(name, args, this.abort.signal, () => this.active());
+  async view(name, args, current = () => this.active()) {
+    return this.read(name, args, this.abort.signal, current);
   }
 
   scope() {
