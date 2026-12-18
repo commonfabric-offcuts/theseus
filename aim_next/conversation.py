@@ -468,7 +468,8 @@ class Conversation:
 
     def _command_message_post(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        fields = POST_FIELDS | {"mention_exclusions"} if "pencil_draft" in envelope["expected"] else POST_FIELDS
+        expected = envelope.get("expected") or {}
+        fields = POST_FIELDS | {"mention_exclusions"} if "pencil_draft" in expected else POST_FIELDS
         if set(target) != {"topic_id"} or "body" not in args or set(args) - fields:
             raise Refusal("INVALID_ARGUMENT", "A post names one topic and carries its body, and optionally attachments, addressees, intent, reply_to, quotes and whisper")
         if "cover_check" in args and not isinstance(args["cover_check"], dict):
@@ -489,7 +490,6 @@ class Conversation:
         if snapshot.get("reply_to") is not None:
             _identifier(snapshot["reply_to"], "reply_to")
         topic_id = _identifier(target["topic_id"], "topic_id")
-        expected = envelope["expected"]
         pencil_draft = None
         if "open_destination" in expected or "pencil_draft" in expected:
             destination_kind = expected.get("open_destination")
@@ -861,7 +861,7 @@ class Conversation:
                 snapshot["body"] = self._checked_message_words(
                     db, writer, readers, snapshot["body"], topic["workspace_id"], protected=protected)
         check = cover_trial.check_reply(
-            self, db, actor, topic, parent, snapshot, intent, cover_check, decision=decision_reply,
+            self, db, actor, topic, parent, cover_check,
             eligible=agent_post and parent is not None and private is None and actor == writer and not record_only)
         if cover_check is not None:
             # Report the current cover when an explicit check is stale, even

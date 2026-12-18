@@ -19,9 +19,11 @@ MANIFEST_LIMIT = 12 * 1024 * 1024
 PLAN_FIELDS = frozenset(('profile', 'config', 'cwd', 'cli', 'codex_home', 'codex_executable',
                          'model', 'reasoning_effort', 'permission_mode'))
 INT_FIELDS = frozenset(('version', 'ready_seq', 'created_ms', 'end_ms', 'end_version'))
+RUNTIME_FIELDS = ('model', 'reasoning_effort')
 TEXT_FIELDS = ('id', 'workspace_id', 'agent_id', 'inviter_id', 'owner_id', 'role', 'state', 'stage',
-               'runner_token', 'thread_id', 'reason', 'first_message_id', 'end_state', 'end_by', 'template_id')
+               'runner_token', 'thread_id', 'reason', 'first_message_id', 'end_state', 'end_by', 'template_id') + RUNTIME_FIELDS
 ROW_FIELDS = frozenset(TEXT_FIELDS) | INT_FIELDS
+LEGACY_ROW_FIELDS = ROW_FIELDS.difference(RUNTIME_FIELDS)
 
 
 def _json(raw, limit):
@@ -32,10 +34,10 @@ def _json(raw, limit):
 
 
 def _snapshot(row):
-    io.require(type(row) is dict and set(row) == ROW_FIELDS and len(io.encode(row)) <= 65536,
+    io.require(type(row) is dict and set(row) in (ROW_FIELDS, LEGACY_ROW_FIELDS) and len(io.encode(row)) <= 65536,
                'SEATS_INVALID_REQUEST')
     for key in TEXT_FIELDS:
-        value = row[key]; limit = 16384 if key == 'role' else 200
+        value = row.get(key); limit = 16384 if key == 'role' else 200
         io.require(value is None or type(value) is str and len(value.encode('utf-8')) <= limit and '\0' not in value,
                    'SEATS_INVALID_REQUEST')
     for key in INT_FIELDS:
@@ -168,6 +170,11 @@ def _context(store, fence, request, snapshots):
         db, _ = _connect(store.path); db.execute('BEGIN'); fence.verify(); store._check_instance(db); result = {}
         for entry in request['seats']:
             row = _row(db, entry['seat_id'])
+            # Schema 70 added two nullable columns. Keep the exact v1 digest and
+            # observation shape, but never hide a setting from a legacy request.
+            if entry['seat_snapshot'].keys() == LEGACY_ROW_FIELDS:
+                io.require(all(row[key] is None for key in RUNTIME_FIELDS), 'SEATS_SNAPSHOT_STALE')
+                row = {key: row[key] for key in LEGACY_ROW_FIELDS}
             io.require(row == entry['seat_snapshot'] and row['version'] == entry['expected_version'], 'SEATS_SNAPSHOT_STALE')
             plan = _bounded_text(db, 'hosted_seats', 'plan', 'id', row['id'], 65536)
             io.require(plan is not None, 'SEATS_NOT_READY'); io.require(plan == entry['plan_bytes'], 'SEATS_SNAPSHOT_STALE')

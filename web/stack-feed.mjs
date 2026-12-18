@@ -272,6 +272,7 @@ export class StackFeed {
       if (this.noticePage) return this.noticeSwipe(target);
       if (this.singleDossierWorkflow?.view.enabled) return this.singleDossierSwipe(target);
       const gesture = this.gestureTarget(target);
+      if (!gesture && target?.closest?.('.reply-stack')) return null;
       const title = dossierHandle(gesture?.found.section);
       if (title?.contains(target) && !title.matches('.fold-line')) {
         const control = target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
@@ -280,7 +281,7 @@ export class StackFeed {
       }
       if ((gesture?.whole && !positionOf(gesture.found.stack)?.below) || this.starredDossierSwipe(gesture))
         return this.prepareDossierSwipe(gesture);
-      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option); };
+      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option, gesture); };
       act.drag = this.starredDragAt(target);
       return act;
     });
@@ -2630,12 +2631,18 @@ export class StackFeed {
   gestureTarget(target) {
     if (target?.closest?.('#reader')) return null;
     const entry = entryOf(this.list, target);
+    // A shrinking fold slot can be inert, so the hit can also be on
+    // the surrounding reply list. Neither is a dossier handle.
+    if (target?.closest?.('.record-fold-space,.stack-record-toggle,.stack-earlier') ||
+        !entry && target?.closest?.('.stack-replies')) return null;
     const section = target?.closest?.('.reply-stack');
+    // A folded head's slot belongs directly to the section, outside the replies.
+    if (target === section && section?.querySelector(':scope > .record-fold-space')) return null;
     const found = stackOf(this.list, entry ?? (section && this.entryFor(section.dataset.stack)));
     if (!found) return null;
     const byline = section?.dataset.unframed === 'true' ? dossierHandle(section) : null;
     const control = byline && target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
-    const chrome = !entry || target.closest('.stack-head,.stack-toggle') ||
+    const chrome = !entry || target.closest('.stack-head,.stack-toggle,.dossier-cover') ||
       byline?.contains(target) && !byline.matches('.fold-line') && !byline.contains(control);
     return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
   }
@@ -2695,8 +2702,10 @@ export class StackFeed {
     return dismiss;
   }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).
-  swipeAct(target, folds, through = false) {
-    const gesture = this.gestureTarget(target);
+  swipeAct(target, folds, through = false, started) {
+    const gesture = started === null ? null : this.gestureTarget(target);
+    if (started && (!gesture || started.whole !== gesture.whole || started.item?.id !== gesture.item?.id ||
+        started.found.stack.id !== gesture.found.stack.id || started.found.section !== gesture.found.section)) return;
     if (!gesture) return this.refuseFold('Nothing to fold here');
     if (gesture.whole && folds) return this.keepDossier(gesture.found.stack, { keyboard: false });
     if (gesture.whole && !folds && positionOf(gesture.found.stack)?.below) return this.setAside(gesture.found.stack, false);
@@ -2804,7 +2813,9 @@ export class StackFeed {
       // Capture the card at gesture start. A swipe on the name bar always
       // moves the dossier, even when the preference is on.
       const gesture = this.gestureTarget(target);
-      if (gesture?.item && !gesture.whole) {
+      if (!gesture) return null;
+      if (!gesture.whole) {
+        if (!gesture.item) return null;
         const { item } = gesture;
         return Object.assign(() => {
           if (current() && section.contains(target) && this.gestureTarget(target)?.item?.id === item.id)
@@ -2887,6 +2898,7 @@ export class StackFeed {
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;
       const gesture = this.gestureTarget(target);
+      if (!gesture && target.closest?.('.reply-stack')) return null;
       const aboveMore = (gesture?.whole && positionOf(gesture.found.stack)?.below === false) ||
         this.starredDossierSwipe(gesture);
       const dossier = aboveMore ? this.prepareDossierSwipe(gesture, true) : null;
@@ -2895,12 +2907,12 @@ export class StackFeed {
         if (this.gone) return;
         const folds = swipeFolds(across);
         if (folds && dossier) dossier();
-        else this.swipeAct(target, folds, option);
+        else this.swipeAct(target, folds, option, gesture);
       };
       act.allowMeta = Boolean(dossier);
       act.drag = dossier ? dossier.drag : this.starredDragAt(target);
       return act;
-    }, undefined, { allowMeta: true });
+    }, undefined, { allowMeta: true, strictVertical: true });
   }
   // Stack keys on a message or its chevron, never in writing. Left takes the
   // visible outline first; Right opens the stack before it crosses panes.

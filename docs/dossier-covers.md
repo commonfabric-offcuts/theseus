@@ -268,10 +268,9 @@ hosts. A coordinator cannot change how the agent replies in another
 outcome. It requires no schema change.
 
 An enrolled agent replying to a public dossier with a written cover must
-check it if the agent wrote the current cover, answers a person, or opens
-or settles a wait. `message.post` and `submission.prepare` accept
-`cover_check: {root_id, cover_revision, update?}`. A prepared send keeps the
-check with its frozen writing. Omit `update` to
+check it when the agent wrote the current cover. `message.post` and
+`submission.prepare` accept `cover_check: {root_id, cover_revision, update?}`.
+A prepared send keeps the check with its frozen writing. Omit `update` to
 confirm the revision as read. An update accepts any of `stands`, `now`,
 and `next`. The reply and optional cover revision commit together.
 `COVER_CHECK_NEEDED` and a stale cover refusal leave the reply unrecorded

@@ -55,7 +55,12 @@ export function railTopicWritingFixture({ OutlineRail, Shell, InlineComposer, To
     tree: { say() {} },
     handles: { api, bootstrap, navigationCurrent: () => { const choice = navigationChoice; return () => choice === navigationChoice; } },
     open: (route, title) => { navigationChoice++; return navigation.openTarget(route, title); } });
-  const outcome = { id: 'outcome', item: { title: 'Fixture outcome' }, row, newTopic };
+  const pages = { readAt: 0, order: { level: true }, loaded: new Map([['made', {}]]) };
+  const outcome = { id: 'outcome', item: { title: 'Fixture outcome' }, row, newTopic,
+    topics: { hidden: true }, fold: { measure() {} },
+    rail: { pages, creating: new Map(), paint() {}, load() { pages.readAt++; return true; } } };
+  rail.host = host;
+  rail.outcomes = new Map([[outcome.id, outcome]]);
   rail.topicLine(outcome);
   const input = () => host.querySelector('input');
   const press = key => input().listeners.keydown({ key, preventDefault() {}, stopPropagation() {} });
