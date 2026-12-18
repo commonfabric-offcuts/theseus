@@ -506,14 +506,49 @@ export function revealTopicGroup(group) {
   group.open = true;
 }
 
+export function isPencilClick(event) {
+  return !event.defaultPrevented && event.button === 0 && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey;
+}
+
+// Match the labels and identities returned by search(post_destinations).
+export function pencilTarget(workspace, item) {
+  const label = text => [...text.trim().replace(/\s+/gu, ' ')].slice(0, 160).join('');
+  const conversation = item.kind === 'conversation';
+  return { kind: conversation ? 'outcome' : 'topic', topicId: item.id, workspaceId: workspace.id,
+    outcome: label(workspace.title), topic: conversation ? 'Conversation' : label(item.title) };
+}
+
+// Modal dialogs make the links below them inert. Remember the pressed
+// link by geometry, then check the real hit after the backdrop drops.
+// Never replay a click or follow a link that moved under the pointer.
+const pencilLinks = new WeakMap();
+export function bindPencilLink(link, compose) {
+  if (compose) pencilLinks.set(link, compose);
+}
+export function topicBehindPencil(doc, event) {
+  if (!isPencilClick(event)) return;
+  const selector = 'a.nav-item[data-topic-id], a.ol-conversation-control, a.outcome-topic-card';
+  for (const link of doc.querySelectorAll(selector)) {
+    if (!pencilLinks.has(link)) continue;
+    const rect = link.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
+    const href = link.href;
+    return click => {
+      if (!isPencilClick(click) || link.href !== href ||
+          doc.elementFromPoint(click.clientX, click.clientY)?.closest(selector) !== link) return;
+      pencilLinks.get(link)(link);
+    };
+  }
+}
+
 // The topic list: the topics neither done nor archived, then a "Done (N)" line
 // and an "Archived (N)" line that each open to list theirs. Whether each line
 // is open is kept per person on this browser; a closed one is not read.
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, levelOrder, foldersAtLevel });
+  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -679,6 +714,7 @@ export class TopicRail {
       // The row and its unread count share the oldest-unread destination (1174).
       // Without unread, a topic waiting on the reader lands on its question in the feed.
       link.onclick = event => this.activate(item.id, event);
+      if (this.compose) bindPencilLink(link, opener => this.compose(this.rowItems.get(link), opener));
       this.links.set(item.id, link);
     }
     // A row drawn again with what it already shows is left alone, so the
@@ -734,6 +770,11 @@ export class TopicRail {
   activate(id, event) {
     const link = this.links.get(id);
     const item = this.rowItems.get(link);
+    if (this.compose && isPencilClick(event) && this.canCompose?.() !== false) {
+      event.preventDefault();
+      if (item) this.compose(item, event.currentTarget ?? link);
+      return;
+    }
     if (this.selectTopic?.(item, link, event)) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -804,6 +845,7 @@ export class TopicRail {
         more: list.more.hidden || list.details && !list.details.open ? null : () => this.load(list),
         rows: (list.details && !list.details.open ? [] : this.rows(list)).map(({ item, link }) => ({
           item: structuredClone(item), href: link.href, activate: event => this.activate(item.id, event),
+          compose: pencilLinks.get(link),
         })),
       })),
     };
