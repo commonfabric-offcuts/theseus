@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CoverAsks } from '../web/cover-ask.mjs';
+import { drawChoiceMessage } from '../web/choice-message.mjs';
 import { configureCoverActions, copyOfCover, coverSheet, coverPills, doneWords, payloadPill, coverKey, coverOf } from '../web/dossier-cover.mjs';
 import { laterActs, stackCover } from '../web/stack-order.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
@@ -141,6 +142,74 @@ test('a proposed payload puts its source and disclosure directly before Accept',
   } finally {
     configureCoverActions(null);
   }
+});
+
+const draftLines = Array.from({ length: 16 }, (_, n) => 'Draft line ' + (n + 1)).join('\n');
+const fencedDraft = '~~~text\n' + draftLines + '\n~~~';
+function draftAsk(body, truncated = false) {
+  const text = 'Send this?';
+  const wait = { actor_id: 'owner', ask_id: 'm-draft', revision: 1, text,
+    ask_context: { body: text + '\n\n' + body, revision: 1, truncated } };
+  return coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+}
+
+test('1396 a single dominant draft stays whole on both Ask and proposed payload cards', () => {
+  const body = 'For tomorrow 🗓️\n\n' + fencedDraft + '\n\nThank you.';
+  const payload = { ...COVER.payload, choice_context: { body, revision: 1, truncated: false } };
+  configureCoverActions({ accept() {} });
+  try {
+    for (const sheet of [draftAsk(body), coverSheet(miniDocument(), { ...COVER, waiting: [], payload }, context())]) {
+      assert.equal(of(sheet, 'md-pre')[0].text, draftLines);
+      assert.equal(of(sheet, 'cover-choice-more').length, 0);
+      assert.equal(of(sheet, 'md-fence')[0].querySelector('.fence-copy').getAttribute('aria-label'), 'Copy');
+      const button = of(sheet, 'cover-copy-message')[0];
+      assert.equal(button.text, 'Copy message');
+      assert.equal(button.getAttribute('aria-label'), 'Copy message');
+      assert.ok(button.parent.children.indexOf(button) > button.parent.children.indexOf(of(sheet, 'cover-choice-message')[0]));
+    }
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
+test('1396 mixed previews keep the fold, with a Copy control for each available fence', () => {
+  for (const body of [fencedDraft + '\n\n~~~other~~~', 'Background. '.repeat(30) + '\n' + fencedDraft]) {
+    const sheet = draftAsk(body);
+    assert.equal(of(sheet, 'cover-copy-message').length, 0);
+    const more = of(sheet, 'cover-choice-more')[0];
+    assert.doesNotMatch(of(sheet, 'md-pre')[0].text, /Draft line 16/);
+    assert.equal(of(sheet, 'fence-copy').length, 1);
+    more.onclick({ stopPropagation() {} });
+    assert.equal(of(sheet, 'md-pre')[0].text, draftLines);
+    assert.equal(of(sheet, 'fence-copy').length, of(sheet, 'md-pre').length);
+  }
+});
+
+test('1396 the local fold never makes a clipped source look safe to copy', () => {
+  const sheet = draftAsk('~~~first~~~\n\n~~~text\n' + draftLines, true);
+  for (const expanded of [false, true]) {
+    if (expanded) of(sheet, 'cover-choice-more')[0].onclick({ stopPropagation() {} });
+    assert.equal(of(sheet, 'cover-copy-message').length, 0);
+    assert.equal(of(sheet, 'fence-copy').length, 1);
+    assert.equal(of(sheet, 'fence-copy-unavailable').length, 1);
+  }
+  assert.equal(of(draftAsk('~~~text\n' + draftLines, true), 'cover-copy-message').length, 0);
+});
+
+test('1396 Agent Day keeps its ordinary twelve-line disclosure', () => {
+  const doc = miniDocument(), row = doc.createElement('div');
+  drawChoiceMessage(doc, row, { body: fencedDraft }, 't-1', 'm-ask');
+  assert.equal(of(row, 'fence-copy').length, 0);
+  assert.equal(of(row, 'cover-choice-more').length, 1);
+  assert.doesNotMatch(row.text, /Draft line 16/);
+});
+
+test('1396 stands and structured cover sections use block Copy without a draft action', () => {
+  const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [],
+    stands: 'Ready.\n\n## Example\n\n~~~copy this~~~',
+    sections: [{ key: 'what', text: fencedDraft }] }, context());
+  assert.equal(of(sheet, 'fence-copy').length, 2);
+  assert.equal(of(sheet, 'cover-copy-message').length, 0);
 });
 
 test('Ask about pairs the namer with the full fresh decision quote on a decision-only card', () => {

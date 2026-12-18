@@ -1062,7 +1062,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     const context = payload.choice_context;
     if (canAccept && context && (context.truncated || context.body.trim() !== payload.text)) {
-      drawChoiceMessage(doc, row, context, ctx.topicId, payload.message_id);
+      drawChoiceMessage(doc, row, context, ctx.topicId, payload.message_id, { cover: true });
     }
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
@@ -1187,7 +1187,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     const { key, label, text, at_ms: at } = field;
     const title = element(doc, 'span', 'cover-section-label', label);
     const blocks = parseBlocks(text, { coverFragments: true });
-    const nodes = formatNodes(text, { doc });
+    const nodes = formatNodes(text, { doc, copyFences: true });
     const positions = coverShapeNodes(doc, nodes, blocks, key);
     const { section, summary, body } = coverDisclosure(title, {
       ...ctx, doc, sectionId: JSON.stringify(['structured', key]),
@@ -1303,7 +1303,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (inBlock || !ask.body.includes(wait.text) && ask.revision === wait.revision) {
         row.append(' ', quotable(words, `wait.${index}`, wait.text));
       }
-      drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id);
+      drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
     }
     else {
       row.append(' ', quotable(words, `wait.${index}`, wait.text));
