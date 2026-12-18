@@ -559,7 +559,9 @@ dialog.agent-calendar-dialog {
   object-position: var(--image-crop-position);
   border-radius: .22rem;
 }
-.agent-output-photo:has(> .agent-output-image[src]) :is(.file-kind, .file-date) { display: none; }
+.agent-output-photo:has(> .agent-output-image[src]) .file-kind,
+.agent-card-outputs .agent-output-photo:has(> .agent-output-image[src]) .file-date { display: none; }
+.agent-card-output-sheet .agent-output-photo:has(> .agent-output-image[src]) { grid-template-rows: minmax(0, 1fr) auto auto; }
 .agent-output-photo:has(> .agent-output-image[src]) .file-name { -webkit-line-clamp: 1; }
 .agent-output-empty { position: absolute; inset: .5rem 0 auto; }
 .agent-output-release-slot { min-height: 1.55rem; }

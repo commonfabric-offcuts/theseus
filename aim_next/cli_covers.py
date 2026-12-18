@@ -78,6 +78,9 @@ def register(verb):
     cover.add_argument("--waits", action="append", default=[])
     cover.add_argument("--default", dest="defaults", action="append", default=[])
     cover.add_argument("--no-waits", dest="no_waits", action="store_true")
+    hero = cover.add_mutually_exclusive_group()
+    hero.add_argument("--hero-from", metavar="MESSAGE", help="Choose the first picture on this dossier message")
+    hero.add_argument("--no-hero", action="store_true", help="Clear the cover picture")
     # What the dossier produced, the message that delivered it, and its link and kind.
     cover.add_argument("--payload")
     cover.add_argument("--from", dest="payload_from")
@@ -135,6 +138,8 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
         if wait.get('reason'):
             details.append(wait['reason'])
         lines.append("  waits on %s: %s (%s)" % (wait.get('actor_id', owner), wait['text'], '; '.join(details)))
+    if hero := cover.get("hero"):
+        lines.append("  hero: %s  [%s]" % (hero["image"]["name"], hero["message_id"]))
     payload = cover["payload"]
     if payload:
         lines.append("  payload%s: %s  [%s #%s]%s" % (" (%s)" % payload["kind"] if payload.get("kind") else "", payload["text"],
@@ -245,6 +250,8 @@ class CoverVerbs:
             args["nature"] = options.nature
         if options.note is not None:
             args["note"] = options.note
+        if options.hero_from is not None or options.no_hero:
+            args["hero_from"] = options.hero_from
         if options.stands is not None:
             args["stands"] = options.stands
         sections = {key: getattr(options, key) for key in COVER_SECTIONS if getattr(options, key) is not None}

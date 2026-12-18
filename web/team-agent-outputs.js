@@ -1,6 +1,7 @@
 import { arrangeCardFocusRows, cardFocusRow } from './team-card-focus.js';
 import { paintFileTile } from './file-tile.mjs';
 import { cardDisclosure } from './team-agent-disclosure.js';
+import { readInTurn } from './image-pick.mjs';
 import { bindImageTile } from './image-window-links.mjs';
 import { isPictureAttachment } from './api.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
@@ -59,17 +60,18 @@ export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => 
     const href = outputHref(row, doc.baseURI);
     const tile = doc.createElement(href ? 'a' : 'span');
     if (href) tile.href = href;
-    if (href && row.kind === 'file' && isPictureAttachment(row.attachment)) bindImageTile(tile, row);
+    const picture = row.kind === 'file' && isPictureAttachment(row.attachment) && !row.attachment.removal;
+    if (href && picture) bindImageTile(tile, row);
     paintFileTile(doc, tile, {
       name: compact && row.kind === 'release' ? String(row.release) : row.title,
       kind: outputLabel(row), time: outputDate(doc, row.recorded_ms, compact && row.kind === 'release'),
     });
-    if (compact && row.kind === 'file' && row.attachment.content_type?.startsWith('image/') && thumbnail) {
+    if (picture && thumbnail) {
       const photo = node(doc, 'img', 'agent-output-image');
       photo.alt = '';
       tile.classList.add('agent-output-photo');
       tile.prepend(photo);
-      thumbnail(photo, row);
+      thumbnail(photo, row, tile);
     }
     if (compact && row.kind === 'page' && row.opening?.trim()) {
       tile.querySelector('.file-name').append(node(doc, 'small', 'agent-output-opening', row.opening.trim()));
@@ -122,6 +124,57 @@ export function releasesOutsideTiles(outputs, releases) {
   return releases.filter(row => !tiled.has(row.release));
 }
 
+// A card and an open history own separate URLs. History pages share one
+// observer, watching the tiles because an image without a source has no box.
+function outputThumbnails(readImage, dialog) {
+  if (!readImage) return {};
+  const urls = new Map(), waiting = new Map();
+  let active = true;
+  const Observer = dialog?.ownerDocument.defaultView?.IntersectionObserver;
+  const observer = Observer && new Observer(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      observer.unobserve(target);
+      waiting.get(target)?.();
+      waiting.delete(target);
+    }
+  }, { root: dialog });
+  const thumbnail = (image, row, tile) => {
+    const current = () => active && (!dialog || dialog.open) && image.isConnected;
+    const load = async () => {
+      try {
+        const blob = await readInTurn(() => current() && readImage(row.attachment, row.source_ref), { later: true });
+        if (!blob || !current()) return;
+        const url = URL.createObjectURL(blob);
+        urls.set(image, url);
+        image.onerror = () => {
+          if (urls.delete(image)) URL.revokeObjectURL(url);
+          image.remove();
+        };
+        image.src = url;
+      } catch { image.remove(); } // The label, name and date remain readable.
+    };
+    if (!observer) return void load();
+    waiting.set(tile, load);
+    observer.observe(tile);
+  };
+  // A card refresh may keep an unchanged, focused tile and its pending read.
+  const prune = tiles => {
+    for (const [image, url] of urls) {
+      if (tiles?.contains(image)) continue;
+      URL.revokeObjectURL(url);
+      urls.delete(image);
+    }
+  };
+  const clear = () => {
+    active = false;
+    observer?.disconnect();
+    waiting.clear();
+    prune();
+  };
+  return { thumbnail, prune, clear };
+}
+
 export class TeamCardOutputs {
   constructor({host, workspace, read, openPdf, readImage}) {
     Object.assign(this, {host, workspace, read, openPdf, readImage, doc: host.ownerDocument});
@@ -146,9 +199,10 @@ export class TeamCardOutputs {
     notice.setAttribute('role', 'status');
     notice.hidden = true;
     section.append(heading, all, body, releases, notice);
-    this.views.get(row.actor_id)?.clearThumbnails?.();
+    this.views.get(row.actor_id)?.photos.clear?.();
     const summary = fold ? cardDisclosure(section, 'outputs', 'Outputs', heading) : null;
-    const view = {body, tiles, empty, releases, all, notice, compact, limit, summary};
+    const photos = compact ? outputThumbnails(this.readImage) : {};
+    const view = {body, tiles, empty, releases, all, notice, compact, limit, summary, photos};
     this.views.set(row.actor_id, view);
     this.paint(view, this.cache.get(row.actor_id));
     return section;
@@ -179,25 +233,11 @@ export class TeamCardOutputs {
 
     const outputKey = JSON.stringify([outputs, outputs?.length === 0 && releaseRows.length > 0]);
     if (view.outputKey === outputKey) return;
-    view.clearThumbnails?.();
-    const urls = new Set();
-    let current = true;
-    view.clearThumbnails = () => {
-      current = false;
-      for (const url of urls) URL.revokeObjectURL(url);
-      urls.clear();
-    };
+    const { photos } = view;
     const fresh = renderAgentOutputTiles(doc, outputs ?? [], {
       openPdf: this.openPdf,
       compact: view.compact,
-      thumbnail: this.readImage && ((image, row) => {
-        void this.readImage(row.attachment, row.source_ref).then(blob => {
-          if (!current || !image.isConnected) return;
-          const url = URL.createObjectURL(blob);
-          urls.add(url);
-          image.src = url;
-        }).catch(() => {});
-      }),
+      thumbnail: photos.thumbnail,
       onError: words => { notice.textContent = words; notice.hidden = !words; },
     });
     for (let index = fresh.childElementCount; index < limit; index += 1) {
@@ -207,6 +247,7 @@ export class TeamCardOutputs {
     }
     body.setAttribute('aria-busy', String(!outputs));
     arrangeCardFocusRows(doc, tiles, [...fresh.children], all);
+    photos.prune?.(tiles);
     empty.hidden = !outputs || outputs.length > 0 || releaseRows.length > 0;
     view.outputKey = outputKey;
   }
@@ -229,7 +270,7 @@ export class TeamCardOutputs {
   observe(grid) {
     for (const [actor, view] of this.views) {
       if (!grid.contains(view.body)) {
-        view.clearThumbnails?.();
+        view.photos.clear?.();
         this.views.delete(actor);
       }
     }
@@ -257,8 +298,10 @@ export class TeamCardOutputs {
     content.append(grid, status, more);
     dialog.append(header, content);
     this.host.append(dialog);
+    const photos = outputThumbnails(this.readImage, dialog);
     close.onclick = () => dialog.close();
     dialog.addEventListener('close', () => {
+      photos.clear?.();
       dialog.remove();
       if (this.dialog === dialog) this.dialog = null;
       const current = this.views.get(actor)?.all ?? opener;
@@ -280,6 +323,7 @@ export class TeamCardOutputs {
         });
         if (!dialog.open) return;
         const page = renderAgentOutputTiles(doc, answer.outputs, {
+          thumbnail: photos.thumbnail,
           openPdf: this.openPdf, onError: words => { status.textContent = words || pagingStatus; },
         });
         grid.append(...page.children);
@@ -301,7 +345,7 @@ export class TeamCardOutputs {
 
   dispose() {
     this.disposed = true;
-    for (const view of this.views.values()) view.clearThumbnails?.();
+    for (const view of this.views.values()) view.photos.clear?.();
     this.dialog?.close();
   }
 }

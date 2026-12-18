@@ -25,11 +25,11 @@ const crops = {
   edition: edition('night', 'photo'),
   'swiss-photo': edition('swiss', 'photo'),
   'swiss-whole': edition('swiss', 'whole'),
-  cover: `<span class="cover-payload-image">${img}</span>`,
   things: `<div class="things-thumbs"><a class="thumb">${img}</a></div>`,
   'agent-output': '<div class="agent-output-grid"><a class="file-tile agent-output-photo"><img class="agent-output-image" alt=""><span class="file-name">Image</span></a></div>',
 };
 const whole = {
+  cover: `<span class="cover-payload-image">${img}</span>`,
   'broadsheet-whole': broadsheet('whole'),
   'poster-whole': family('poster', 'whole'),
   'clipping-whole': family('clipping', 'whole'),
