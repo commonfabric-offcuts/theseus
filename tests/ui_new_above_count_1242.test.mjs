@@ -6,7 +6,7 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 import { seenRanges } from '../web/card-reading.mjs';
 
 const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
-const start = source.indexOf('function paintNewAbove() {');
+const start = source.indexOf('function inArrivalScope(');
 const end = source.indexOf('const newBelow =', start);
 assert.ok(start >= 0 && end > start, 'actual New above painter boundaries');
 const code = source.slice(start, end);
@@ -24,7 +24,7 @@ const readEnd = source.indexOf('// A card counts as on screen', readStart);
 const eligibilityCode = eligibilityStart < 0 ? '' : source.slice(eligibilityStart, readStart);
 const readCode = source.slice(readStart, readEnd);
 
-function fixture() {
+function fixture(stackFeed = null) {
   const doc = miniDocument(), list = doc.createElement('div'), main = doc.createElement('main');
   list.root = true; list.style = {}; list.hidden = false; doc.visibilityState = 'visible'; doc.hasFocus = () => !flags.unfocused;
   let columnReads = 0, geometryReads = 0, released = 0, remembered = 0, scrolls = 0, noteReads = 0; const reports = [], halfShown = new Set(), atMiddle = new Set();
@@ -38,7 +38,7 @@ function fixture() {
     window.scrollY = top;
     scrolls++;
   } };
-  const ports = { preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
+  const ports = { stackFeed, preparedDossierOf, desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, singleDossier: null, arrivalsForFeed: new Set(), window, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
     authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, topicAgents: null, bootstrap: { actor: 'viewer' },
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
@@ -48,8 +48,8 @@ function fixture() {
     rememberListAnchor: () => { remembered++; }, readWitness: () => { noteReads++; },
     $: id => ({ messages: list, main })[id], entries: () => list.children,
     stackState: () => ({ waiting: new Set() }), drawn: (_, id) => entries.get(id)?.drawn !== false };
-  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(), newBelow = new Map(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + arrivalPositionCode + windowLandingCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
-    '\nreturn { paintNewAbove, jumpToNewAbove, cardsSeen, offers: newAbove, below: newBelow, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; }, windows: value => { messageWindows = value; } };')(...Object.values(ports));
+  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(), newBelow = new Map(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null, newBelowJump = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + arrivalPositionCode + windowLandingCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
+    '\nreturn { paintNewAbove, jumpToNewAbove, cardsSeen, pruneOffCenterArrivals, center: root => { singleDossier = { enabled: true, root }; }, pending: arrivalsForFeed, jump: id => { newBelowJump = { id }; }, currentJump: () => newBelowJump?.id, offers: newAbove, below: newBelow, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; }, windows: value => { messageWindows = value; } };')(...Object.values(ports));
   const add = (id, extra = {}) => {
     const entry = doc.createElement('article'); entry.dataset.id = id; entry.dataset.seq = String(records.size + 1); entry.drawn = true; entry.top = -100;
     entry.contains = node => node === entry;
@@ -82,6 +82,36 @@ test('1242 count reconciles record/entry/topic truth while retaining connected a
   assert.deepEqual([...f.api.offers], ['visible']);
   assert.equal(f.api.pill().textContent, 'New above · 1 ↑');
   assert.equal(f.counts().geometryReads, 0, 'count is arrival offers, not a viewport estimate');
+});
+
+test('1340 an off-center arrival leaves both offers and the pending paint, including on Caught up', () => {
+  const f = fixture();
+  for (const [id, root] of [['centered', 'center'], ['other', 'away'], ['floating', 'away']]) {
+    f.add(id, { stack_position: { root_id: root } });
+    f.api.below.set(id, null);
+    f.api.pending.add(id);
+  }
+  f.api.center('center');
+  f.api.windows({ isMoved: id => id === 'floating' });
+  f.api.jump('other');
+  assert.equal(f.api.pruneOffCenterArrivals(), true);
+  assert.equal(f.api.currentJump(), undefined);
+  assert.deepEqual([...f.api.offers], ['centered', 'floating']);
+  assert.deepEqual([...f.api.below.keys()], ['centered', 'floating']);
+  assert.deepEqual([...f.api.pending], ['centered', 'floating']);
+  f.api.paintNewAbove();
+  assert.equal(f.api.pill().textContent, 'New above · 2 ↑');
+
+  f.api.center(null);
+  f.api.jump('floating');
+  assert.equal(f.api.pruneOffCenterArrivals(), true);
+  assert.equal(f.api.currentJump(), 'floating');
+  f.api.paintNewAbove();
+  assert.deepEqual([...f.api.offers], ['floating']);
+  assert.deepEqual([...f.api.below.keys()], ['floating']);
+  assert.deepEqual([...f.api.pending], ['floating']);
+  assert.equal(f.api.pill().textContent, 'New above · 1 ↑');
+  assert.equal(f.counts().geometryReads, 0);
 });
 
 test('1242 activation reveals/scrolls/focuses the current arrival and retires only that identity', () => {
@@ -176,6 +206,23 @@ test('1242 changing count updates one accessible control and hides it at zero', 
 });
 
 
+test('a swipe holds the read report and its geometry until landing', () => {
+  let settle;
+  const workflow = { defer(key, read) { assert.equal(key, 'reading'); settle = read; return true; } };
+  const f = fixture({ singleDossierWorkflow: workflow });
+  const entry = f.add('next');
+  entry.top = 0;
+  const observe = f.api.cardsSeen(f.halfShown, item => item.isIntersecting);
+  observe([{ target: entry, isIntersecting: true, intersectionRatio: 1 }]);
+  assert.equal(f.counts().geometryReads, 0);
+  assert.equal(f.reports.length, 0);
+  workflow.defer = () => false;
+  f.flags.geometry = true;
+  settle();
+  assert.equal(f.counts().geometryReads, 1);
+  assert.equal(f.reports.length, 1);
+});
+
 test('1242 actual read pass clears manually read arrivals and reuses its existing card measurements', () => {
   const f = fixture(), arrivals = Array.from({ length: 5 }, (_, i) => f.add('manual-' + i));
   f.flags.geometry = true; for (const entry of arrivals) entry.top = 0;
@@ -218,7 +265,7 @@ test('1242 observer and actual read owner share refusal eligibility', () => {
     if (fault === 'hidden-feed') f.list.hidden = true;
     if (fault === 'landing') f.api.landing(true);
     if (fault === 'no-read-owner') f.api.reading(null);
-    const notePorts = { retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
+    const notePorts = { stackFeed: null, retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
       readThrough: fault === 'no-read-owner' ? null : {}, topic: {id:'topic'}, topicUnavailable: false,
       authorityReviewPending: () => false, review: {open:fault === 'review'}, document:f.doc,
       registry:{}, laidOut:false, sightNewArrivals() {} };

@@ -597,6 +597,10 @@ export class TopicRail {
       if (touch.clientX < box.left || touch.clientX > box.right || touch.clientY < box.top || touch.clientY > box.bottom) event.preventDefault();
     }, { passive: false });
     this.links = new Map();
+    // An inline title owns its slot through publish, even when the list
+    // sees the commit before the command reply. Confirmed arrivals stay
+    // at the pencil until a post-publish read reconciles their level.
+    this.creating = new Map();
     this.closeProjection = closingTopics(host.ownerDocument ?? globalThis.document);
     this.stopCloseProjection = this.closeProjection?.subscribe(this, (rail, change) => rail.closingChanged(change));
     // The person's own order of these topics (outline-order.mjs): a move, here
@@ -617,6 +621,7 @@ export class TopicRail {
       if (link.dataset?.topicId !== change.topic.id) continue;
       const item = this.rowItems.get(link);
       if (item && !this.closeProjection.project(this.pages.instanceId, this.pages.workspaceId, [item]).length) {
+        this.creating.delete(item.id);
         link.remove(); this.links.delete(item.id);
       }
     }
@@ -649,7 +654,15 @@ export class TopicRail {
   get empty() {
     return this.pages.started && this.lists.every(list => list.pages.items.length === 0) && !(this.groups?.done || this.groups?.archived);
   }
-  title(id) { for (const list of this.lists) { const item = list.pages.items.find(item => item.id === id); if (item) return item.title; } return id; }
+  title(id) {
+    const arrival = this.creating.get(id);
+    if (arrival?.confirmed) return topicListTitle(arrival.title, this.pages.titleLimit);
+    for (const list of this.lists) {
+      const item = list.pages.items.find(item => item.id === id);
+      if (item) return item.title;
+    }
+    return id;
+  }
   // The message of the question a topic waits on the reader for, as the lists last read it, or null.
   question(id, advance = false) {
     for (const list of this.lists) {
@@ -662,6 +675,13 @@ export class TopicRail {
   // fresh list replaces it. Current-topic facts are separate from selection.
   updateCurrent(topic) {
     this.selected = structuredClone(topic);
+    const arrival = this.creating.get(topic?.id);
+    if (arrival?.confirmed && topic.title && topic.title !== arrival.title) {
+      // A renamed heading outranks a list sent before that edit, even
+      // when a subsequent click clears the current topic.
+      Object.assign(arrival, { title: topic.title, renamed: true });
+      this.invalidate();
+    }
     if (topic) for (const list of this.lists) list.pages.current = structuredClone(topic);
     this.paint();
   }
@@ -672,6 +692,7 @@ export class TopicRail {
   removePlacements(ids) {
     if (!ids.length) return;
     this.invalidate();
+    for (const id of ids) this.creating.delete(id);
     for (const list of this.lists) for (const id of ids) {
       if (list.pages.current?.id === id || list.pages.loaded.has(id)) (list.moved ??= new Set()).add(id);
     }
@@ -679,6 +700,10 @@ export class TopicRail {
   }
 
   row(item) {
+    // Pointer hold freezes placement only. A stale read must not repaint
+    // the old name while the pointer remains in the list.
+    const arrival = this.creating.get(item.id);
+    if (arrival?.renamed) item = { ...item, title: this.title(item.id) };
     let link = this.links.get(item.id);
     if (!link) {
       link = document.createElement('a'); link.className = 'nav-item'; link.dataset.topicId = item.id;
@@ -814,7 +839,7 @@ export class TopicRail {
     // Each list in the person's own order; what they never placed where the list puts it.
     const saved = book.ids(this.scope), mixed = this.pages.order?.level;
     const rows = this.lists.map(list => {
-      const items = list.pages.items.filter(item => owner.get(item.id) === list);
+      const items = list.pages.items.filter(item => owner.get(item.id) === list && this.creating.get(item.id)?.confirmed !== false);
       return (mixed ? items : arrangeItems(items, saved)).map(item => this.row(item));
     });
     // Folder labels and disclosure facts update even while the pointer
@@ -822,6 +847,9 @@ export class TopicRail {
     const folderRows = this.denied ? [] : this.foldersAtLevel?.(this.pages, asked) ?? [];
     const hold = this.pointed && !asked, focused = document.activeElement;
     this.owed = hold;
+    if (hold) for (const [id, entry] of this.creating) {
+      if (entry.confirmed && !owner.has(id) && this.links.has(id)) this.row({ id, title: this.title(id) });
+    }
     if (!hold) {
       // The focused row stays in the list that holds it, where it is, until focus moves on.
       const kept = this.lists.find(list => !list.moved?.has(focused?.dataset?.topicId) &&
@@ -841,6 +869,18 @@ export class TopicRail {
           nodes = placeLevel([...folderNodes.keys()], [...topicNodes.keys()], saved)
             .map(id => folderNodes.get(id) ?? topicNodes.get(id));
         } else if (folders.length) nodes = [...folders.map(({ box }) => box), ...nodes];
+        if (!index && !this.denied && this.creating.size) {
+          for (const [id, entry] of this.creating) {
+            if (!entry.confirmed || list.moved?.has(id) || owner.has(id) && owner.get(id) !== list) continue;
+            // Use the actual link as soon as it exists. The receipt only
+            // confirms an id, so never add a fabricated row to pages.loaded.
+            const at = nodes.findIndex(node => node.dataset.topicId === id);
+            entry.needsPlacement = at > 0;
+            const link = at < 0 ? this.row({ id, title: this.title(id) }) : nodes.splice(at, 1)[0];
+            nodes.unshift(link);
+            owner.set(id, list);
+          }
+        }
         // The outline's star rows belong to their topic. Keep their elements
         // in place when the refreshed topic page confirms the same parent.
         const children = nodes.flatMap(node => {

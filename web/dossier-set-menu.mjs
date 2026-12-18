@@ -499,7 +499,7 @@ export class DossierSetMenu {
     }
   }
 
-  async send(handles, operation) {
+  async send(handles, operation, checked = null) {
     const { rowArchive, dossierUndo, quietHide } = operation;
     const discardUndo = () => {
       rowArchive?.undo?.discard();
@@ -533,7 +533,10 @@ export class DossierSetMenu {
     operation.running = true;
     let receipt;
     try {
-      receipt = await handles.api.command(request);
+      receipt = checked ?? await handles.api.command(request, { onChecked: answer => {
+        if (this.pending.get(scope) === operation && !operation.running)
+          void this.send(handles, operation, answer);
+      } });
     } catch (error) {
       receipt = error.details;
     } finally {

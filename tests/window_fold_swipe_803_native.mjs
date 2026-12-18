@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { DONE_GAP } from '../web/message-fold-swipe.mjs';
 
 const [out, chosen = '.'] = process.argv.slice(2);
 assert.ok(out, 'pass evidence output directory');
@@ -48,7 +49,7 @@ try {
     };
 
     const lines = Array.from({ length: 14 }, (_, i) => `Paragraph ${i + 1}: regional transmission maintenance schedules and reserve margins.`).join('\n\n');
-    const wideFence = '```text\n' + 'wide_schedule_column_value '.repeat(45) + '\n```';
+    const wideFence = '```text\n' + Array(4).fill('wide_schedule_column_value '.repeat(12)).join('\n') + '\n```';
 
     // 1) A message window with a direct reply (multi-message floating window)
     const msgRoot = await post(`Message window opening.\n\n${lines}`);
@@ -215,8 +216,8 @@ try {
     assert.equal(await msgWindow.getAttribute('data-folded'), 'false', 'window itself stays open');
     await page.screenshot({ path: join(out, `${theme}-message-window-root-folded.png`) });
 
-    // 1d. Swiping right again (after 250 ms gap) unfolds root message!
-    await page.waitForTimeout(280);
+    // 1d. Swiping right again (after the quiet interval) unfolds root message!
+    await page.waitForTimeout(DONE_GAP + 30);
     const unfoldRootDone = waitFoldCommit(msgRoot, false);
     await moveCenter(winRootCard.locator(':scope > .message-folded'), 0.5, 0.5);
     await page.mouse.wheel(-120, 0);
@@ -240,7 +241,7 @@ try {
     await winHeader.locator('.card-star').click();
     await page.waitForFunction(id => document.querySelector(`.message-window[data-window-message="${id}"] .message-card`)?.dataset.starred === 'true', msgRoot);
     await msgBody.evaluate(el => { el.scrollTop = 60; });
-    await page.waitForTimeout(280);
+    await page.waitForTimeout(DONE_GAP + 30);
     await moveCenter(winRootCard.locator('.message-preview'), 0.5, 0.4);
     await page.mouse.wheel(-120, 0);
     const feedback = winRootCard.locator('.starred-fold-feedback');
@@ -250,7 +251,7 @@ try {
     await page.waitForFunction(id => document.querySelector(`.message-window[data-window-message="${id}"] .message-card`)?.dataset.starred === 'false', msgRoot);
 
     // 1g. Folding root, clicking window footer Reply unfolds it while replying, and Escape re-applies fold
-    await page.waitForTimeout(280);
+    await page.waitForTimeout(DONE_GAP + 30);
     await msgBody.evaluate(el => { el.scrollTop = 0; });
     await waitFrames();
     const refoldRootDone = waitFoldCommit(msgRoot, true);
@@ -286,9 +287,14 @@ try {
     await c2.locator('.md-pre').scrollIntoViewIfNeeded();
     await waitFrames();
     const beforeFence = foldCommands.length;
-    await moveCenter(c2.locator('.md-pre'), 0.5, 0.5);
+    const fence = c2.locator('.md-pre');
+    await page.evaluate(() => document.addEventListener('wheel', event => {
+      window.fenceWheel = event.target.closest('.md-pre')?.closest('[data-id]')?.dataset.id;
+    }, { capture: true, once: true }));
+    await moveCenter(fence, 0.5, 0.5);
     await page.mouse.wheel(-150, 0);
-    await page.waitForTimeout(280);
+    await page.waitForTimeout(DONE_GAP + 30);
+    assert.equal(await page.evaluate(() => window.fenceWheel), coverReply2, 'the wheel reached the code block');
     assert.equal(foldCommands.length, beforeFence, 'sideways-scrolling code block ignores fold swipe');
 
     // 2b. Trackpad right swipe on c1 folds ONLY c1 (with live foldInMotion sliding c2/c3 up), not c2, c3, or the window!
@@ -335,6 +341,7 @@ try {
     await touchFoldDone;
     assert.equal(await c3.getAttribute('data-folded'), 'true');
 
+    await page.waitForTimeout(DONE_GAP + 30);
     const touchUnfoldDone = waitFoldCommit(coverReply3, false);
     await touchSwipeRight(c3.locator(':scope > .message-folded'), 120, 4);
     await touchUnfoldDone;
