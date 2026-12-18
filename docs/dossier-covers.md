@@ -37,6 +37,15 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   payload shows its release text and link without waiting for the owner. The
   owner can still accept it on its message. A verified release card used as
   the delivery or linked from the payload supplies its Live status.
+- **Hero picture**. Use `aim-next cover ROOT --hero-from MESSAGE` to choose
+  the first available verified picture on a message in this dossier. Use
+  `--no-hero` to clear it. The corresponding `stack.cover` field is
+  `hero_from` (message ID or `null`). Omit it to leave the choice alone.
+  The cover remembers the source and the selected media ID. Each reader
+  gets `hero: {message_id, image}` only while that picture is still
+  available to them on that message. Removing it does not select a
+  replacement. The picture opens from under the header. A matching payload
+  picture appears there once, with the payload text and actions kept below.
 
 A cover with every field clear is no cover, and the page shows none.
 

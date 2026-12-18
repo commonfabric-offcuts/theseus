@@ -192,7 +192,7 @@ import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
-import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
@@ -1951,8 +1951,8 @@ function sentAttachmentControl(attachment, sourceRef, current, notice, { topicId
     current: () => control.isConnected && current(), notice, downloads });
 }
 
-function drawCoverPayloadImage(attachment, messageId, topicId) {
-  const host = node('span', undefined, 'cover-payload-image');
+function drawCoverImage(attachment, messageId, topicId, className = 'cover-payload-image') {
+  const host = node('span', undefined, className);
   const source = { kind: 'message', id: messageId }, page = shell.page;
   const available = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
@@ -1960,7 +1960,7 @@ function drawCoverPayloadImage(attachment, messageId, topicId) {
     if (!available()) return null;
     const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
     return available() && media.inline ? media.blob : null;
-  }, undefined, { alt: 'Open ' + (attachment.name || 'payload image'), cardControl: true,
+  }, undefined, { alt: 'Open ' + (attachment.name || 'cover image'), cardControl: true,
     imageSource: { attachment, source_ref: source, topic_id: topicId } });
   bindAttachmentMenu(host, { ...attachmentActions({ attachment, source, topicId, api,
     instanceId: bootstrap.instance_id, current: available, notice: () => {}, inline: true }),
@@ -1968,7 +1968,8 @@ function drawCoverPayloadImage(attachment, messageId, topicId) {
   return host;
 }
 
-function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
+function drawCoverPayloadFiles(words, messageId, topicId, imageId, hero) {
+  const additional = file => file.id !== imageId && !sameCoverPicture(hero, file);
   const known = views && feedMessages().get(messageId);
   const host = node('span', undefined, 'attachments cover-payload-files');
   const page = shell.page, source = { kind: 'message', id: messageId };
@@ -1983,12 +1984,12 @@ function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
       return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
         JSON.stringify(latest.attachments ?? []) === original;
     };
-    paintSentAttachmentTiles(host, attachments.filter(file => file.id !== imageId), { source, topicId, api, instanceId: bootstrap.instance_id,
+    paintSentAttachmentTiles(host, attachments.filter(additional), { source, topicId, api, instanceId: bootstrap.instance_id,
       current: showing, notice: failure => showLine(line, failure || '') });
     host.append(line);
   };
   if (known?.topic_id === topicId) {
-    if (!known.withheld && !known.removal && known.attachments?.some(file => file.id !== imageId)) {
+    if (!known.withheld && !known.removal && known.attachments?.some(additional)) {
       words.append(host);
       paint(known.attachments);
     }
@@ -10841,7 +10842,7 @@ async function initialize() {
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
     transfer: transferCoverAsk, review: showCoverAskRecovery,
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
-  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage, payloadFiles: drawCoverPayloadFiles,
+  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     colorOf: id => colorShown(id), outsidePerson, canReply: coverWritingAvailable,
     reply: (...args) => run(() => replyBelowCover(...args)),
     replyToChoice: (...args) => run(() => replyToChoice(...args)),

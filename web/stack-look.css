@@ -991,6 +991,12 @@
   .cover-footer-meta .cover-refresh-glyph{width:44px;min-height:44px}
   .cover-help>.cover-section-heading{min-height:44px}
 }
+.cover-hero{grid-column:1 / -1}
+.cover-hero-image{display:block}
+.cover-hero-image>.image-thumb:not([hidden]){
+  display:block;width:100%;max-width:none;height:auto;max-height:13rem;
+  object-fit:cover;object-position:top;border-radius:.55rem;margin:0;cursor:pointer
+}
 .cover-header-content{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem .75rem}
 .cover-nature{font-weight:650}
 .cover-status,.cover-phase-bars{display:inline-flex;align-items:center;gap:.32rem}

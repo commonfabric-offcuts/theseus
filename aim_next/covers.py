@@ -22,7 +22,7 @@ import re
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_pictures, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from .for_you_checks import pending_checks
@@ -811,6 +811,16 @@ class Covers:
             fields["chart_asks"] = [ref for ref in fields["chart_asks"]
                                     if self._chart_ask_ref(db, actor, ref, release_by_workspace)]
         value = dict(before, **fields)
+        if "hero_from" in fields:
+            source_id = value.pop("hero_from")
+            if source_id is None:
+                value.pop("hero", None)
+            else:
+                self._cover_payload(db, actor, message, source_id, what="hero picture")
+                picture = next(cover_pictures(db, actor, [source_id], hero=True), None)
+                if not picture:
+                    raise Refusal("INVALID_ARGUMENT", "Choose a dossier message with an available picture")
+                value["hero"] = {"message_id": source_id, "media_id": picture[1]["id"]}
         if "stands" in fields and not fields.get("chart_asks"):
             value.pop("chart_asks", None)
         if nature is not None:

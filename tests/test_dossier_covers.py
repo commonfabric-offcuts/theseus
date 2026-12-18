@@ -15,6 +15,7 @@ import json
 from unittest import mock
 
 from test_agent_verbs import AgentVerbCase
+import test_topic_images
 
 
 MISSING_LEAD = "TLDR_MISSING: add --stands: one sentence the reader needs first\n"
@@ -415,6 +416,57 @@ class WhisperCase(CoverCase):
         # The owner's 👍 on the whispered payload makes it Done for them both.
         self.committed(self.thumb(answer))
         self.assertEqual(self.shown(root, "agent-a")["payload"]["done"]["how"], "thumb")
+
+    def test_hero_from_cli_pins_the_first_picture_and_clear_preserves_payload(self):
+        ready = test_topic_images.TopicImagesCase.ready
+        ready(self, "hero-file", "note.txt", content_type="text/plain", data=b"note")
+        ready(self, "hero-one", "one.png")
+        ready(self, "hero-two", "one.gif", content_type="image/gif")
+        root = self.post()
+        reply = self.post("Album", reply_to=root, attachments=[{"id": "hero-file"}, {"id": "hero-one"}, {"id": "hero-two"}])
+        code, out, err = self.run_cli("cover", root, "--nature", "Build", "--stands", "Ready",
+                                      "--hero-from", reply, "--payload", "Album", "--from", reply)
+        self.assertEqual(code, 0, err)
+        self.assertIn("hero: one.png", out)
+        cover = self.shown(root, "agent-b")
+        self.assertEqual(cover["hero"], {"message_id": reply, "image": cover["payload"]["image"]})
+        self.assertEqual(cover["hero"]["image"]["id"], "hero-one")
+        self.assertFalse(self.committed(self.cover(root, {"hero_from": reply}, 1))["changed"])
+        self.rejected(self.cover(root, {"hero_from": None}, 0), "REVISION_CONFLICT")
+        self.committed(self.cover(root, {"stands": "Revised"}, 1))
+        placed = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [reply]})
+        self.assertEqual(placed["items"][0]["stack_position"]["cover"]["hero"], cover["hero"])
+        self.committed(self.command("message.edit", {"body": "Reordered", "attachments": [{"id": "hero-two"}, {"id": "hero-one"}]},
+                                    target={"message_id": reply}, expected={"message_revision": 1}))
+        self.assertEqual(self.shown(root)["hero"], cover["hero"])
+        self.sql("INSERT INTO attachment_removals VALUES ('hero-one','owner',1,'remove-hero')")
+        self.assertNotIn("hero", self.shown(root))
+        self.assertNotIn("hero-one", json.dumps(self.store.view("owner", "dossier_cover", {"message_id": root})))
+        self.assertEqual(self.shown(root)["payload"]["image"]["id"], "hero-two")
+        code, out, err = self.run_cli("cover", root, "--no-hero")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("hero:", out)
+        self.assertEqual(self.shown(root)["stands"], "Revised")
+        self.assertNotIn("hero", self.rows()[-1][0])
+        self.assertEqual(self.rows()[-1][0]["revision_entry"]["changed_fields"], ["hero"])
+
+    def test_hero_refuses_private_unavailable_and_unrelated_sources(self):
+        test_topic_images.TopicImagesCase.ready(self, "hero", "one.png")
+        picture = [{"id": "hero"}]
+        root = self.post()
+        source = self.post("Picture", reply_to=root, attachments=picture)
+        private = self.post("Private", reply_to=root, whisper=True, addressees=["agent-a"], attachments=picture)
+        other = self.post("Another dossier", attachments=picture)
+        self.rejected(self.cover(root, {"hero_from": private}), "WHISPER_STAYS_PRIVATE")
+        self.rejected(self.cover(root, {"hero_from": private}, actor="agent-b"), "INVALID_ARGUMENT")
+        for invalid in (root, other, "missing", {"message_id": source, "image": picture[0]}):
+            self.rejected(self.cover(root, {"hero_from": invalid}), "INVALID_ARGUMENT")
+        self.rejected(self.cover(root, {"hero": {"message_id": source, "media_id": "hero"}}), "INVALID_ARGUMENT")
+        self.assertEqual(self.rows(), [])
+        self.committed(self.cover(root, {"hero_from": source, "stands": "Shared"}))
+        self.committed(self.command("message.retract", target={"message_id": source}))
+        self.assertNotIn("hero", self.shown(root, "agent-b"))
+        self.rejected(self.cover(root, {"hero_from": source}, 1), "INVALID_ARGUMENT")
 
     def test_a_whisper_is_never_the_payload_of_a_dossier_on_the_record(self):
         root, _, _ = self.dossier()
