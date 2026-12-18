@@ -423,6 +423,10 @@ export class OutlineMenus {
       return;
     }
     if (key === 'up' || key === 'down') return this.outline.moveTopic(topic.id, key === 'up' ? -1 : 1, opener);
+    if (key === 'rename' && !this.outline.phone && opener?.matches('a.nav-item[data-topic-id]')) {
+      const outcome = this.outline.outcomes.get(opener.closest('.ol-outcome')?.dataset.workspaceId);
+      if (outcome && this.outline.topicRename.allows(outcome, topic)) return this.outline.topicRename.start(outcome, topic, opener);
+    }
     if (handles.route?.kind === 'topic' && handles.route.id === topic.id && handles.topicMenuAction &&
         await handles.topicMenuAction(topic, key, opener) !== false) return;
     if (this.outline.handles !== handles || handles.readable?.() === false) return;
