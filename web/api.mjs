@@ -170,6 +170,31 @@ export function unconfirmed(error) {
   const answer = attemptOf(error)?.details;
   return !answer || answer.error?.code === 'REQUEST_UNCONFIRMED';
 }
+// The wire explanation is for clients. Keep the code for recovery, but
+// give both error.message and callers that copy details.error safe words.
+// Only describe the visible resource. Never print a path, arguments or an
+// operation id, including when an inline reader copies the error itself.
+const readSubjects = {
+  topic: 'this topic', topic_opening: 'this topic', topic_messages: 'the feed', topic_dossiers: 'the feed',
+  topic_unread: 'the feed', message_acts: 'the feed', stack_positions: 'the feed', dossier_moves: 'the feed',
+  workspace_topics: 'the sidebar', workspaces: 'the sidebar', workspace_counts: 'the sidebar',
+  unfollowed_outcomes: 'the sidebar', outcome_light: 'the sidebar', workspace: 'this outcome',
+  topic_images: 'the images', topic_files: 'the files', topic_files_by_tag: 'the files',
+  topic_links: 'the links', workspace_links: 'the links', topic_links_by_tag: 'the links',
+  topic_pages_by_tag: 'the Notebook', dossier_tag_names: 'the tags',
+  topic_tools: 'the tools', memory_items: 'the Notebook', memory_current: 'this page', pipeline: 'the pipeline',
+  for_you: 'For you', attention: 'For you', workspace_team: 'the team', workspace_members: 'the team',
+  actors: 'the team', source: 'this item', changes: 'this page', stars: 'your stars',
+};
+export function readSubject(name) {
+  if (/^(outcome_)?knowledge(?:_|$)/.test(name)) return 'Knowledge';
+  return Object.hasOwn(readSubjects, name) ? readSubjects[name] : null;
+}
+export const readMessage = name => 'Couldn’t refresh ' + (readSubject(name) ?? 'this view') + '.';
+function publicAnswer(body, view) {
+  if (body?.error?.code !== 'REQUEST_UNCONFIRMED') return body;
+  return { ...body, error: { ...body.error, message: view ? readMessage(view) : 'Theseus couldn’t confirm the request.' } };
+}
 // What became of a change Core did not commit, from its attempt's failure
 // (error) or Core's receipt, as every act on a card says it (stack-feed.mjs):
 // 'unreached', no Theseus answered (a lost connection, which lines.mjs says
@@ -234,7 +259,7 @@ export class Deadline {
   }
 }
 // Theseus's JSON answer to a response, or null when what answered was not Theseus.
-const answerOf = response => response.json().catch(() => null);
+const answerOf = response => response.json().then(publicAnswer).catch(() => null);
 const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // Every attempt an Api makes: when it began, and, when Theseus answered it
 // (what it asked for, or a refusal of Theseus's own), that it did (contact).
@@ -475,6 +500,9 @@ export class Api {
       catch (error) {
         const back = replay && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
         if (!back) throw error;
+        // A reconnect can replay the saved command inside request(), before
+        // its owner sees the interrupted attempt. Show that wait as well.
+        if (!read && unconfirmed(error)) this.commandChecks?.waiting(data, options);
         await waitForConnection(back, options, error);
         return send(reading, false);
       }
@@ -496,6 +524,7 @@ export class Api {
     return answer;
   }
   async attempt(path, data, { signal, readClass, timing, passiveSession } = {}) {
+    const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
     const receive = operation => {
@@ -531,7 +560,7 @@ export class Api {
         ...(signal ? { signal } : {}),
       }));
     } catch (error) {
-      throw interrupted('Connection interrupted. Confirmation is unknown; your writing is kept.', error);
+      throw interrupted(view ? readMessage(view) : 'Connection interrupted. Confirmation is unknown; your writing is kept.', error);
     }
     timingCall(timing, 'mark', 'response_headers', fields);
     try {
@@ -543,7 +572,7 @@ export class Api {
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
     try { body = await receive(() => response.json()); } catch (error) {
-      throw new AttemptError('Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+      throw new AttemptError(view ? readMessage(view) : 'Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
     try {
@@ -551,7 +580,12 @@ export class Api {
       if (exact?.length === 1 && exact[0].requestStart > 0 && exact[0].fetchStart > 0)
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
-    if (!response.ok) throw new AttemptError(body.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
+    body = publicAnswer(body, view);
+    if (!response.ok || (path === '/api/command' || view) && body?.error?.code === 'REQUEST_UNCONFIRMED') {
+      const error = new AttemptError(body?.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
+      if (view) error.view = view;
+      throw error;
+    }
     return body;
   }
 
@@ -570,8 +604,10 @@ export class Api {
     const saved = JSON.parse(JSON.stringify(envelope));
     const changesContent = saved.kind !== 'performance.record';
     if (changesContent) this.invalidateViews();
-    return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy }).finally(() => { if (changesContent) this.invalidateViews(); });
+    const send = () => this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
+      { current: options?.whileBusy });
+    const result = changesContent && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
+    return result.finally(() => { if (changesContent) this.invalidateViews(); });
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
@@ -603,6 +639,10 @@ export class Api {
     const read = (timing && !observingTeam) || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger, timing);
+    if (name === 'operation' && this.commandChecks) return read.then(answer => {
+      this.commandChecks.observe(args.operation_id, answer, args);
+      return answer;
+    });
     return positions ? read.then(expandPositions) : read;
   }
 
@@ -665,8 +705,9 @@ export class Api {
       if (opening) await waitForConnection(opening, options);
       return attempted(this, () => this.sendUpload(saved, blob, options), options?.signal);
     };
-    return this.retryBusy(send, options?.signal, options?.timing,
-      { current: options?.whileBusy }).finally(() => this.invalidateViews());
+    const publish = () => this.retryBusy(send, options?.signal, options?.timing, { current: options?.whileBusy });
+    const result = this.commandChecks ? this.commandChecks.run(saved, publish, options) : publish();
+    return result.finally(() => this.invalidateViews());
   }
 
   async retryBusy(send, signal, timing, { current, read = false } = {}) {
@@ -708,7 +749,9 @@ export class Api {
     let body;
     try { body = await response.json(); }
     catch (error) { throw new AttemptError('Image confirmation is unreadable.', response.status, null, { cause: error }); }
-    if (!response.ok) throw new AttemptError(body.error?.message ?? 'Image upload was refused.', response.status, body);
+    body = publicAnswer(body);
+    if (!response.ok || body?.error?.code === 'REQUEST_UNCONFIRMED')
+      throw new AttemptError(body?.error?.message ?? 'Image upload was refused.', response.status, body);
     return body;
   }
 

@@ -215,7 +215,7 @@ test('1170 cancelling the last reader retains the interrupted body result', asyn
   await reading.promise;
   controller.abort();
   await assert.rejects(view, {
-    name: 'AttemptError', status: 200, message: 'Theseus returned an unreadable response. Confirmation is unknown.',
+    name: 'AttemptError', status: 200, message: 'Couldn’t refresh this outcome.',
   });
 });
 

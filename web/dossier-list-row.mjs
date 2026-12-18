@@ -44,7 +44,7 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
     if (button.getAttribute('aria-current') !== 'true') button.setAttribute('aria-current', 'true');
   } else button.removeAttribute('aria-current');
   if (starInTitle) button.toggleAttribute('data-title-star', Boolean(row.starred));
-  if (done) done.hidden = row.done !== true;
+  if (done && done.hidden !== (row.done !== true)) done.hidden = row.done !== true;
   if (title.textContent !== row.title) title.textContent = row.title;
   if (row.reply_draft && !controls.replyDraft) {
     const pencil = controls.replyDraft = element(button.ownerDocument, 'span', 'open-dossier-reply-draft');

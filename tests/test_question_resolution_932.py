@@ -160,8 +160,14 @@ class QuestionResolution932(fixtures.ReaderCase):
     def test_legacy_source_linked_manual_cover_is_cleared_with_its_question(self):
         ask = self.ask(actor='owner', asked=['agent-a'])
         cover = self.store.view('owner', 'dossier_cover', {'message_id': ask})
-        self.committed(self.command('stack.cover', {'nature': 'Question', 'waiting': [{'text': 'Legacy question?', 'default': 'Wait', 'message_id': ask}]},
+        self.committed(self.command('stack.cover', {'nature': 'Question', 'waiting': [{'text': 'Legacy question?', 'default': 'Wait'}]},
             target={'message_id': ask}, expected={'cover_revision': cover['cover_revision']}))
+        # New writes refuse a link to the owner's own question. Restore the old
+        # source in this temporary record before exercising resolution.
+        self.sql("UPDATE message_acts SET value=json_set(value,'$.waiting[0].message_id',?) "
+                 "WHERE message_id=? AND kind='cover' AND revision=?", (ask, ask, cover['cover_revision'] + 1))
+        linked = self.store.view('owner', 'dossier_cover', {'message_id': ask})['cover']
+        self.assertEqual(linked['waiting'][0]['message_id'], ask)
         self.committed(self.resolve(ask, 'owner'))
         cover = self.store.view('owner', 'dossier_cover', {'message_id': ask})['cover']
         self.assertFalse((cover or {}).get('waiting'))

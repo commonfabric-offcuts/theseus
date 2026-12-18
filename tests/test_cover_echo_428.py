@@ -81,7 +81,8 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         self.assertNotIn(": checks,", output)
         self.assertNotIn("header has", output)
 
-        waiting = self.write(root, "--waits", "Choose a time?", "--default", "Tomorrow", warning="")
+        source = self.post("Review time", actor="agent-a", reply_to=root)
+        waiting = self.write(source, "--waits", "Choose a time?", "--default", "Tomorrow", warning="")
         self.assertNotIn("warning: no next step", waiting)
         payload = self.write(root, "--no-waits", "--payload", "Draft review", "--from", root, warning="")
         self.assertNotIn("warning: no next step", payload)
@@ -123,10 +124,12 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
                     text = "\n".join(example["markdown"])
                     field = example["field"]
                     options = ["--" + field, text]
+                    source = root
                     if "open_wait" in example:
                         wait = example["open_wait"]
                         options.extend(("--waits", wait["text"], "--default", wait["default"]))
-                    output = self.write(root, *options)
+                        source = self.post(wait["text"], actor="agent-a", reply_to=root)
+                    output = self.write(source, *options)
                     echoes = [line.strip() for line in output.splitlines()
                               if ": strip" in line or ": bars" in line]
                     expected = example["shape"]

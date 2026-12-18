@@ -1,7 +1,9 @@
+import { swipeLanding } from './after-paint.mjs';
 import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
+import { displayRead } from './read-notices.mjs';
 // The outline on the left of a topic (pipeline
 // items 272 and 902; docs/rails.md): every outcome, with its own remembered
 // disclosure. The chevron always toggles topics. The name opens the page
@@ -41,7 +43,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -64,10 +66,11 @@ import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 import { waitingFavicon } from './waiting-favicon.mjs';
-import { OutlineFolders, folderCounts, validFolderTree } from './outline-folders.mjs';
+import { OutlineFolders, canFileCurrent, folderCounts, validFolderTree } from './outline-folders.mjs';
 import { FolderSelection, leavesPlacement } from './folder-selection.mjs';
 import { FolderDrag } from './folder-drag.mjs';
 import { FolderMoves } from './folder-move.mjs';
+import { RailRenameClick, RailTopicRename } from './rail-rename.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -247,6 +250,8 @@ export class OutlineRail {
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
     this.folderSelection = new FolderSelection(this);
+    this.topicRename = new RailTopicRename(this);
+    this.renameClick = new RailRenameClick(doc, target => this.topicRename.cancelPending(target));
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
     this.folderMoves = new FolderMoves(this);
     this.folderDrag = new FolderDrag(this);
@@ -330,6 +335,11 @@ export class OutlineRail {
   // a topic and a Conversation, and stays put while the run reads. The place
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed) {
+    this.topicRename?.begin(feed);
+    if (!feed) {
+      this.renameClick?.clear();
+      this.topicRename?.closeIdle();
+    }
     this.savedScrollTop = null;
     this.menus.reset();
     this.handover?.close();
@@ -497,6 +507,7 @@ export class OutlineRail {
       if (handles.deferOutlineStars) handles.api?.openingTiming?.trackStarWork(projection);
     }
     this.refreshCreatedLists();
+    this.topicRename?.resume(handles);
   }
   startStars(handles) {
     if (this.handles !== handles || !this.starsPaused) return;
@@ -547,6 +558,7 @@ export class OutlineRail {
     this.notebookStars.saved = null;
   }
   clearRows() {
+    this.topicRename?.clear();
     this.clearCardRail();
     this.createdLists?.clear();
     this.closeOutcomeLine?.(false);
@@ -664,7 +676,10 @@ export class OutlineRail {
   // The outline is how a person moves, so it reads in the foreground lane, as
   // the side rail did. A run's own reads go through that run (handles.view):
   // one still waiting for its turn when the run goes is never sent.
-  own(handles) { return (name, args) => handles.view(name, args, 'foreground'); }
+  own(handles) {
+    return (name, args) => displayRead(handles.api, name, args,
+      () => handles.view(name, args, 'foreground'), { whileBusy: () => handles === this.handles });
+  }
   followedItems() {
     const items = this.pages?.items ?? [];
     return this.following?.included(items) ?? items;
@@ -752,6 +767,10 @@ export class OutlineRail {
         }
       }
       if (wants('outcomes')) await reread(this.pages, read, max);
+      // Learning a new order can synchronously repaint the rail.
+      const beforeOrder = swipeLanding(this.doc?.defaultView);
+      if (beforeOrder) await beforeOrder;
+      if (!mine()) return true;
       book.learn(scopeOf(null), this.pages.order);
       // The outcome being read is in the outline, however far down the list it is.
       while (wants('outcomes') && mine() && !this.pages.loaded.has(here) && this.pages.next !== null) this.pages.accept(await read({ limit: max, cursor: this.pages.next }), this.pages.next);
@@ -760,6 +779,11 @@ export class OutlineRail {
       // the loaded rows' counts, leaving list metadata and paging untouched.
       if (!wants('outcomes') && (wants('counts') || wants('following'))) await this.loadCounts(view, handles, mine);
       if (!mine()) return true;
+      const landing = swipeLanding(this.doc?.defaultView);
+      if (landing) {
+        await landing;
+        if (!mine()) return true;
+      }
       if (wants('outcomes')) this.readOutcomesKey = outcomesKey;
       this.failed = preferenceError || false;
     }
@@ -791,6 +815,8 @@ export class OutlineRail {
       reads.push(this.loadTopics(outcome));
     }
     const settled = await Promise.all(reads.map(read => Promise.resolve(read).catch(() => false)));
+    const landing = swipeLanding(this.doc?.defaultView);
+    if (landing) await landing;
     if (!mine()) return true;
     this.paint();
     // Reuse the invalidation window. An ordinary in-place navigation can
@@ -911,7 +937,17 @@ export class OutlineRail {
     topics.append(own);
     outcome = { id, item, li, row, disclosure, name, title, unreadMark, unfollowedMark, standing, waiting: null, topics, own, newFolder, newTopic, conversation: null, conversationRead: false, rail: null,
       parts: { host, foldButton, more, retry, message, done, archived }, balloon, waitingBadge, conversationStars };
+    const composeConversation = () => {
+      const id = this.conversationTopicId(outcome);
+      if (id) this.handles?.compose?.(pencilTarget(outcome.item, { id, kind: 'conversation' }), balloon);
+      else this.tree.say('This Conversation is unavailable.');
+    };
+    bindPencilLink(balloon, composeConversation);
     balloon.addEventListener('click', event => {
+      if (this.handles?.compose && isPencilClick(event)) {
+        event.preventDefault();
+        return composeConversation();
+      }
       if (!plainClick(event)) return;
       event.preventDefault();
       ++this.badgeChoice;
@@ -920,7 +956,18 @@ export class OutlineRail {
     outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
       selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
-      rename: row => this.folderSelection.changeFolder('rename', outcome, row),
+      activate: (row, event, toggle) => {
+        const open = !row.body.hidden;
+        const name = !event.target.closest('.ol-folder-marks,.glyph');
+        return this.renameClick.choose(row.button, event, {
+          eligible: !this.phone && this.folderSelection.ready(this.handles),
+          activate: toggle,
+          rename: () => {
+            outcome.folders.setOpen(row, open);
+            if (name) this.folderSelection.changeFolder('rename', outcome, row);
+          },
+        });
+      },
       changed: row => {
         this.tree.soon();
         const run = this.run;
@@ -1497,7 +1544,8 @@ export class OutlineRail {
         this.tree.say('Your order changed on another device; this shows it now.');
         this.readOrder(scope, target, level);
       }
-      else if (result.failed && !reportScriptFault(result.failed)) this.tree.say(`Your order could not be saved, so it is back as it was: ${result.failed.message}`);
+      else if (result.failed && !result.failed.checking && !reportScriptFault(result.failed))
+        this.tree.say(`Your order could not be saved, so it is back as it was: ${result.failed.message}`);
       return result;
     });
   }
@@ -1517,6 +1565,9 @@ export class OutlineRail {
         // Coming from the feed chooses its Topic, even after folding this
         // outcome or filtering it away. Keep the other outcomes as they are.
         if (!this.isOpen(outcome.id) || outcome.li.hidden) this.setOpen(outcome, true, { load: false });
+        const current = outcome.folders?.currentButton;
+        if (current && outcome.folders.selectedHome?.id === topic.id)
+          return this.tree.focus(each => each.el === current, { ring: true });
         const matches = [...outcome.topics.querySelectorAll('a[data-topic-id]')].filter(el => el.dataset.topicId === topic.id);
         const row = matches.find(el => !el.closest('[hidden]')) ?? matches[0];
         revealTopicGroup(row?.closest('details.topic-group'));
@@ -1560,7 +1611,7 @@ export class OutlineRail {
     const area = element(doc, 'div', { className: 'ol-folder-topics' }, message, host, more, retry, footer);
     folder.body.append(area);
     const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,
-      undefined, folder.folder.id);
+      undefined, folder.folder.id, topic => outcome.folders.homeOf(topic));
     return this.makeRail(outcome, { pages, host, more, retry, message, done, archived }, area);
   }
   createFolder(workspaceId) {
@@ -1583,6 +1634,27 @@ export class OutlineRail {
       row.newTopic.onclick();
     };
   }
+  renameRowCurrent(row) {
+    const handles = this.handles;
+    return () => this.handles === handles && row.isConnected && row.getClientRects().length > 0;
+  }
+
+  renameFolderShown(outcome, folder) {
+    const current = this.outcomes.get(outcome.id), rail = current?.rail;
+    const held = current?.folders.rows.get(folder.id)?.folder;
+    if (!held || held.revision >= folder.revision || !rail?.pages.folders) return;
+    rail.invalidate();
+    rail.pages.folders = rail.pages.folders.map(each => each.id === folder.id ? folder : each);
+    rail.paint();
+  }
+
+  renameTopicShown(outcome, result) {
+    this.handles?.topicTitleSaved?.(result);
+    outcome.rail?.renameTopic(result);
+    for (const row of outcome.folders.rows.values()) row.rail?.renameTopic(result);
+    if (this.cardRail?.pages.workspaceId === outcome.id) this.cardRail.renameTopic(result);
+  }
+
   makeRail(outcome, { pages, ...parts }, area, cards = false) {
     const folderId = pages.folderId, cardRun = cards ? this.run : null;
     const readOwner = () => {
@@ -1604,11 +1676,19 @@ export class OutlineRail {
           if (Array.isArray(pages.folders)) this.folderSelection?.foldersChanged(outcome);
           this.refreshFolders(outcome);
         }
+        if (!folderId) outcome.folders.selectTopicHome(outcome.rail?.selected, pages.selectedHome);
         return outcome.folders.atLevel(folderId);
       },
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
+      canCompose: () => Boolean(this.handles?.compose),
+      compose: (item, opener) => this.handles?.compose?.(pencilTarget(outcome.item, item), opener),
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
+      activateTopic: cards ? null : (item, link, event, open) => this.renameClick.choose(link, event, {
+        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.topic-state'),
+        activate: open,
+        rename: () => this.topicRename.request(outcome, item, link),
+      }),
       denied: error => {
         const denied = readFailure(error).kind === 'forbidden';
         if (denied) clearOutlineSnapshot(this.tabStorage);
@@ -1628,6 +1708,7 @@ export class OutlineRail {
           }
         }
         if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
+        this.topicRename?.position();
         this.tree.soon();
         this.scheduleSnapshot();
       },
@@ -1635,17 +1716,20 @@ export class OutlineRail {
         let conversation;
         const view = async (name, query) => {
           if (!current()) throw new Superseded();
-          const handles = this.handles;
+          let handles = this.handles;
           if (handles?.topicRail === outcome.rail && handles?.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
           const background = openingTrigger === 'folder-sync';
-          const answer = await this.read(name, query, background ? 'background' : 'foreground',
-            current, background ? undefined : openingTrigger);
+          const answer = await displayRead(() => (handles ??= this.handles)?.api, name, query,
+            () => this.read(name, query, background ? 'background' : 'foreground', current, background ? undefined : openingTrigger),
+            { whileBusy: () => handles === this.handles && current() });
           if (!current()) throw new Superseded();
           return answer;
         };
         const read = query => readTopicList(view, query, value => { conversation = value; });
-        let answer = await read(args);
-        if (args.scope === 'root' && !args.cursor && !args.done && !args.archived) {
+        const firstRoot = args.scope === 'root' && !args.cursor && !args.done && !args.archived;
+        const selected = firstRoot && !cards && outcome.rail?.selected;
+        let answer = await read(canFileCurrent(selected) ? { ...args, selected_topic_id: selected.id } : args);
+        if (firstRoot) {
           if (answer.folders_truncated === true) {
             const { scope, order_scope, ...flat } = args;
             answer = { ...await read(flat), outline_scope: 'flat' };
@@ -1656,6 +1740,9 @@ export class OutlineRail {
             throw Error('The folder tree could not be confirmed. Retry topics.');
           }
         }
+        // The child rail paints its own result before loadTopics returns.
+        const landing = swipeLanding(this.doc?.defaultView);
+        if (landing) await landing;
         if (!current()) throw new Superseded();
         if (conversation !== undefined) { outcome.conversation = conversation; outcome.conversationRead = true; }
         return answer;
@@ -1718,7 +1805,11 @@ export class OutlineRail {
       const owns = each => current() && each.folderRefreshToken === pending;
       const counted = new Set();
       const max = handles.bootstrap.limits?.page_max ?? PAGE;
-      const read = workspace_ids => handles.view('workspace_counts', { workspace_ids, folder_counts: true }, 'background');
+      const read = workspace_ids => {
+        const args = { workspace_ids, folder_counts: true };
+        return displayRead(handles.api, 'workspace_counts', args,
+          () => handles.view('workspace_counts', args, 'background'), { whileBusy: current });
+      };
       try {
         for (let start = 0; start < countable.length && current(); start += max) {
           const outcomes = countable.slice(start, start + max);
@@ -2064,7 +2155,7 @@ export class OutlineRail {
       const choice = outcomeColors.forDisplay(item);
       if (choice?.color) outcome.li.dataset.color = choice.color; else delete outcome.li.dataset.color;
       shown.add(item.id);
-      outcome.li.hidden = !visible;
+      if (outcome.li.hidden !== !visible) outcome.li.hidden = !visible;
       outcome.li.toggleAttribute('data-open', open);
       outcome.li.toggleAttribute('data-fresh', showActivity && count(item.unread) > 0);
       outcome.li.toggleAttribute('data-waiting', showActivity ? waitingIn(item) > 0 : unfollowed && count(item.uncovered_waiting) > 0);
@@ -2072,7 +2163,7 @@ export class OutlineRail {
       outcome.disclosure.setAttribute('aria-expanded', String(open));
       outcome.disclosure.setAttribute('aria-label', `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
       // The same outline owner keeps these rows between topic and outcome pages.
-      outcome.own.hidden = false;
+      if (outcome.own.hidden) outcome.own.hidden = false;
       const topicLabel = `Topics in ${item.title}`;
       if (outcome.topics.getAttribute('aria-label') !== topicLabel) outcome.topics.setAttribute('aria-label', topicLabel);
       if (open && this.savedTopicPages?.has(item.id)) this.ownRail(outcome);
@@ -2112,18 +2203,22 @@ export class OutlineRail {
     }
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
     const sum = totals(this.followedItems());
-    this.newCount.textContent = String(sum.fresh);
+    if (this.newCount.textContent !== String(sum.fresh)) this.newCount.textContent = String(sum.fresh);
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
     this.onlyWaiting.setAttribute('aria-pressed', String(this.filter === 'waiting'));
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';
     this.host.dataset.only = this.filter ?? '';
     const anyShown = items.some(item => shownUnder(this.filter, item, this.following));
-    this.empty.hidden = !this.pages?.started || anyShown && items.length > 0;
-    this.empty.textContent = this.filter === 'waiting' ? 'Nothing is waiting on you.' : this.filter === 'new' ? 'Nothing new anywhere.' : 'No outcomes are available yet.';
+    const hideEmpty = !this.pages?.started || anyShown && items.length > 0;
+    if (this.empty.hidden !== hideEmpty) this.empty.hidden = hideEmpty;
+    const empty = this.filter === 'waiting' ? 'Nothing is waiting on you.' : this.filter === 'new' ? 'Nothing new anywhere.' : 'No outcomes are available yet.';
+    if (this.empty.textContent !== empty) this.empty.textContent = empty;
     const failure = this.failed;
-    this.message.hidden = !failure; this.retry.hidden = !failure;
+    if (this.message.hidden !== !failure) this.message.hidden = !failure;
+    if (this.retry.hidden !== !failure) this.retry.hidden = !failure;
     if (failure) this.message.textContent = `${failure.message ?? 'The outcomes could not be read.'} Retry outcomes.`;
-    this.more.hidden = !this.pages || this.pages.next === null;
+    const hideMore = !this.pages || this.pages.next === null;
+    if (this.more.hidden !== hideMore) this.more.hidden = hideMore;
     this.paintHeader();
     // Restore rows before revealing the host. Cold workspace arrival still
     // gives the current topic list its foreground reads before any stars.
@@ -2208,7 +2303,8 @@ export class OutlineRail {
           element(doc, 'span', { className: 'rail-open-label', textContent: ' Outcomes' }), badge, lamp);
         control.firstChild.setAttribute('aria-hidden', 'true');
       }
-      badge.textContent = String(sum.fresh); badge.hidden = !sum.fresh;
+      if (badge.textContent !== String(sum.fresh)) badge.textContent = String(sum.fresh);
+      if (badge.hidden !== !sum.fresh) badge.hidden = !sum.fresh;
     }
     this.paintWaitingCount();
     // "Pipeline & pages" (the right rail's, things-rail.mjs) carries what is new in
@@ -2218,13 +2314,15 @@ export class OutlineRail {
       const fresh = count(this.pages?.items.find(item => item.id === this.here)?.build?.unread);
       let badge = things.querySelector('.unread-count');
       if (!badge) { badge = element(doc, 'span', { className: 'unread-count' }); badge.setAttribute('aria-hidden', 'true'); things.append(badge); }
-      badge.textContent = String(fresh); badge.hidden = !fresh;
+      if (badge.textContent !== String(fresh) || badge.hidden !== !fresh) {
+        badge.textContent = String(fresh); badge.hidden = !fresh;
+      }
       things.setAttribute('aria-label', fresh ? `Pipeline & pages, ${fresh} new in Build topics` : 'Pipeline & pages');
     }
     const line = doc.getElementById('outline-elsewhere');
     if (line) {
       const away = elsewhere(items, this.here), words = elsewhereWords(away);
-      line.hidden = !words;
+      if (line.hidden !== !words) line.hidden = !words;
       if (words) {
         const lamp = element(doc, 'span', { className: 'outcome-light' }); lamp.dataset.light = 'waiting'; lamp.setAttribute('aria-hidden', 'true'); lamp.hidden = !away.waiting;
         const arrow = element(doc, 'span', { className: 'ol-go', textContent: '›' }); arrow.setAttribute('aria-hidden', 'true');

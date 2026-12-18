@@ -71,6 +71,30 @@ class WorkspaceTopicFoldersCase(ReaderCase):
         self.assertEqual(self.ids(folder_id=home["id"], done=True), ["t2"])
         self.assertEqual(self.ids(folder_id=home["id"], archived=True), ["t4"])
 
+    def test_selected_home_is_scoped_to_the_first_open_root_page(self):
+        self.open_topic("t2")
+        self.open_topic("t3")
+        parent = self.folder("Parent")["id"]
+        home = self.folder("Home", parent_id=parent, topic_ids=["t1"])["id"]
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO folder_entries VALUES (?,?,1)", (parent, "t1"))
+        self.committed(self.command("workspace.create", {"id": "other", "title": "Other", "purpose": ""}))
+        self.open_topic("elsewhere", workspace="other")
+        self.folder("Private", workspace="other", topic_ids=["elsewhere"])
+        root = self.topics(scope="root", limit=1, build=False)
+        self.assertNotIn("selected_home", root)
+        self.assertTrue(root["next_cursor"])
+        for topic, expected in (("t1", home), ("t2", None), ("missing", None), ("elsewhere", None)):
+            selected = self.topics(scope="root", limit=1, build=False, selected_topic_id=topic)
+            self.assertEqual(selected.pop("selected_home"), {"topic_id": topic, "home": expected})
+            self.assertEqual(selected, root)
+        for args in ({}, {"folder_id": home}, {"scope": "root", "cursor": root["next_cursor"]},
+                     {"scope": "root", "done": True}, {"scope": "root", "archived": True},
+                     {"scope": "root", "selected_topic_id": None}):
+            answer = self.store.view("owner", "workspace_topics",
+                                     {"workspace_id": "w1", "selected_topic_id": "t1", **args})
+            self.assertEqual(answer.get("error", {}).get("code"), "INVALID_ARGUMENT", answer)
+
     def test_open_aliases_leave_done_and_archive_counts_to_the_home(self):
         for topic in ("t2", "t3"):
             self.open_topic(topic)

@@ -624,7 +624,7 @@ export class OpenDossiers {
     // A switchable Dock waits for the reader's preference. A Feed-only
     // Dock has no switch and never receives a mode change.
     const feed = !this.singleDossier && (!this.chooseView || this.viewSwitchAvailable);
-    for (const button of [this.popupHide, this.rail?.hideQuiet]) if (button) button.hidden = !feed;
+    for (const button of [this.popupHide, this.rail?.hideQuiet]) if (button && button.hidden !== !feed) button.hidden = !feed;
     if (!this.viewSwitchAvailable && !this.popViewSwitch) return;
     this.popup.toggleAttribute('data-single-dossier-dock', this.singleDossier);
     this.rail?.part.details.toggleAttribute('data-single-dossier-dock', this.singleDossier);
@@ -639,14 +639,14 @@ export class OpenDossiers {
     }
     for (const group of [this.popViewSwitch, this.rail?.viewSwitch]) {
       if (!group) continue;
-      group.hidden = !this.viewSwitchAvailable;
+      if (group.hidden !== !this.viewSwitchAvailable) group.hidden = !this.viewSwitchAvailable;
       for (const button of group.children) {
         button.setAttribute('aria-pressed', String((button.dataset.view === 'one') === Boolean(this.singleDossier)));
         button.setAttribute('aria-disabled', String(Boolean(this.viewChanging)));
       }
     }
     if (this.popCount) {
-      this.popCount.hidden = !this.viewSwitchAvailable;
+      if (this.popCount.hidden !== !this.viewSwitchAvailable) this.popCount.hidden = !this.viewSwitchAvailable;
       const count = this.displayCount(this.count) ?? '';
       if (this.popCount.textContent !== String(count)) this.popCount.textContent = count;
     }
@@ -670,7 +670,7 @@ export class OpenDossiers {
   paintPinnedButton() {
     const button = this.pinnedButton;
     if (!button) return;
-    button.hidden = !this.singleDossier;
+    if (button.hidden !== !this.singleDossier) button.hidden = !this.singleDossier;
     const words = dockLabel(this.displayCount(this.count));
     if (button.getAttribute('aria-label') !== words) button.setAttribute('aria-label', words);
     button.toggleAttribute('data-new', Boolean(this.unfiltered.noticeUnread) ||
@@ -744,7 +744,7 @@ export class OpenDossiers {
     if (at < this.countAt) return;
     this.countAt = at;
     this.count = count;
-    this.button.hidden = false;
+    if (this.button.hidden) this.button.hidden = false;
     const display = this.displayCount(count);
     const words = `(${display})`, label = dockLabel(display);
     if (this.button.textContent !== words) this.button.textContent = words;
@@ -1575,7 +1575,7 @@ export class OpenDossiers {
       if (showBadge) controls.unread.dataset.lands = 'unread';
       else delete controls.unread.dataset.lands;
       if (controls.unreadAction) {
-        controls.unreadAction.hidden = !showBadge;
+        if (controls.unreadAction.hidden !== !showBadge) controls.unreadAction.hidden = !showBadge;
         const name = shown.unread ? `Go to first unread in ${row.title}` : `Open ${row.title} with a wait`;
         if (controls.unreadAction.getAttribute('aria-label') !== name)
           controls.unreadAction.setAttribute('aria-label', name);
