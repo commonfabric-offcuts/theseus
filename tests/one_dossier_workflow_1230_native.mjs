@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
-import { GAP as wheelGestureGap } from '../web/message-fold-swipe.mjs';
+import { DONE_GAP } from '../web/message-fold-swipe.mjs';
 
 const [out, engine = 'chromium', ...flags] = process.argv.slice(2);
 assert.ok(out);
@@ -130,14 +130,17 @@ try {
         }
       }
     }
-    for (let n = 0; n < (hidden ? 2 : 59); ++n) await post(`Quiet dossier ${n + 1}`);
+    // Keep the swiped dossier and the depth fixtures out of the grouped Notices row.
+    await post('Trail conditions', { reply_to: nextAtDepth.message_id,
+      reply_without_quote: 'A second observation in the baseline dossier.' });
+    for (let n = 0; n < (hidden ? 2 : 59); ++n) await post(`Quiet dossier ${n + 1}`, { sender: 'person' });
     if (ask) await control({ method: 'mark', operation_id: `${key}-new-on-old`,
       message_ids: [nextAtDepth.message_id, folded.message_id, table, picture, middle].filter(Boolean), marked: true });
     if (ask && restoredDraft) await commit({ method: 'private_writing', kind: 'reply', message_id: ask.message_id,
       topic_id: topic, body: draft });
     const section = root => page.locator(`#messages .reply-stack[data-dossier="${root}"]:visible`);
     const center = page.locator('#messages .reply-stack:visible');
-    const put = () => page.getByRole('button', { name: 'Put away' });
+    const put = () => page.locator('#messages button[data-center-put-away]:visible');
     const dockRow = root => page.locator(`button[data-open-dossier="${root}"]:visible`);
     const off = page.getByRole('button', { name: 'Every dossier in the feed' });
     const on = page.getByRole('button', { name: 'One dossier at a time' });
@@ -481,7 +484,7 @@ try {
           });
           await page.keyboard.press('Meta+z');
           assert.equal(await page.evaluate(() => window.dossierPaint.earlyUndo?.defaultPrevented), true);
-          await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, wheelGestureGap);
+          await page.waitForFunction(gap => performance.now() - window.dossierPaint.start >= gap, DONE_GAP);
         }
         followUpReceipt = clearReceipt(nextAtDepth.message_id);
         followUpReceipt.catch(() => {});
@@ -589,8 +592,7 @@ try {
     await page.locator('#inline-composer').screenshot({ path: join(out, `${key}-composer.png`), animations: 'disabled' });
     const lateClear = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
       response.request().postDataJSON()?.kind === 'stack.clear_new').then(response => response.json());
-    await press(put());
-    const lateCleared = await lateClear;
+    const [lateCleared] = await Promise.all([lateClear, press(put())]);
     assert.equal(lateCleared.status, 'committed', JSON.stringify(lateCleared));
     assert.ok(late);
     const arrival = await control({ method: 'agent_view', actor, name: 'topic_messages',

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { DONE_GAP } from '../web/message-fold-swipe.mjs';
 
 const [output, ...modes] = process.argv.slice(2);
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
@@ -20,7 +21,7 @@ const feedSelector = id => `#messages > .reply-stack[data-dossier="${id}"]`;
 const activeDossier = page => page.evaluate(() => document.activeElement?.closest('.reply-stack')?.dataset.dossier ?? null);
 
 try {
-  const { origin, actor, agent } = await control({ method: 'ready' });
+  const { origin, actor } = await control({ method: 'ready' });
   browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
   for (const mode of modes.length ? modes : ['light', 'dark', 'interrupted', 'rapid', 'scroll', 'closed', 'phone', 'reduced', 'other-focus',
     'rail-key', 'pointer', 'key', 'timing', 'refused', 'undo-from-feed', 'refused-undo']) {
@@ -35,7 +36,8 @@ try {
     const ids = [];
     for (let index = 0; index < (mode === 'scroll' ? 24 : 4); index++) {
       const { message_id } = await commit('agent_message', 'post-' + index, {
-        sender: agent, source: 'topic', join: true, read: true,
+        // Standalone agent posts share a Notices row. Each swipe needs its own Dock row.
+        sender: 'person', source: 'topic', read: true,
         divergence_reason: 'Separate dossiers exercise focus ownership.', body: 'Dossier notes ' + index,
       });
       await commit('stack_act', 'name-' + index, { sender: actor, kind: 'stack.name', message_id, args: { name: 'Dossier ' + index } });
@@ -173,7 +175,7 @@ try {
         assert.equal(await page.locator('.shelf-ghost').count(), 0, 'confirmed Undo stops the departing flight');
       } else if (mode === 'rail-key') {
         await waitFocus(first);
-        await page.waitForTimeout(265);
+        await page.waitForTimeout(DONE_GAP + 15);
         await swipe(second);
         await page.keyboard.press('ArrowDown');
         const next = await focused();
@@ -192,9 +194,8 @@ try {
         assert.deepEqual(await current(), [first]);
         if (mode === 'pointer') await page.mouse.up();
       } else if (mode === 'rapid') {
-        // The wheel recognizer needs 250 ms without a wheel event to admit a new
-        // gesture. The first copy is still in its 440 ms flight.
-        await page.waitForTimeout(265);
+        // The first flight is paused while the next independent swipe starts.
+        await page.waitForTimeout(DONE_GAP + 15);
         await page.locator('.shelf-ghost').waitFor({ state: 'attached' });
         await swipe(second);
         await waitFocus(second);

@@ -137,7 +137,8 @@ test('item 674 original repaint quarantine fails reselect then final source rest
 const swipeSource = readFileSync(new URL('../web/message-fold-swipe.mjs', import.meta.url), 'utf8');
 const swipeMethod = swipeSource.match(/^export function touchSwipe\([^\n]*\) \{\n[\s\S]*?^\}\n/m)[0].replace(/^export /, '');
 function swipeCheck(method) {
-  const bind = vm.runInNewContext(method + '\ntouchSwipe', { ACROSS: 80, VERTICAL: 40, endDrag() {} });
+  const bind = vm.runInNewContext(method + '\ntouchSwipe', { ACROSS: 80, VERTICAL: 40, endDrag() {},
+    bursts: new WeakMap(), consumeTail: () => false, consume() {} });
   for (const selected of [true, false]) {
     const acts = [], listeners = new Map();
     let isCollapsed = true, prevented = false;

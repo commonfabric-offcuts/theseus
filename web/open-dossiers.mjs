@@ -6,7 +6,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { writing } from './pane-keys.mjs';
 import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
-import { finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
+import { continuingWheelSwipe, finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { closeUp } from './fold-motion.mjs';
 import { dossierRailRow, flashKeptRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
@@ -1308,6 +1308,7 @@ export class OpenDossiers {
 
   listenForSwipe(box) {
     box.addEventListener('wheel', event => {
+      if (continuingWheelSwipe(box.ownerDocument, event)) return;
       if (this.editorsOwnInput(event.target)) { this.finishWheel(false); return; }
       wheelSwipe(box, event, (target, across) => {
         if (across > 0) {
