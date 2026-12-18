@@ -1372,7 +1372,7 @@ async function showPending(key, opener, registry, owner = null) {
       explanation.textContent = refused ? refusalWords(item, error) : '';
       explanation.hidden = !refused;
       const detail = card.querySelector('[data-refusal-detail]');
-      detail.textContent = sendFailureDetail(error);
+      detail.textContent = sendFailureDetail(error, explanation.textContent);
       detail.hidden = !detail.textContent;
       // Rejected rows from another device carry only their status in the list.
       // Read their saved refusal once, while Review is open.
