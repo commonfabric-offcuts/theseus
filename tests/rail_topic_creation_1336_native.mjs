@@ -240,9 +240,14 @@ try {
       const draft = editor(folder.id);
       let attempts = 0;
       await page.route('**/api/command', async route => {
-        if (route.request().postDataJSON().kind !== 'opening.save') return route.continue();
+        const request = route.request().postDataJSON();
+        if (request.kind !== 'opening.save') return route.continue();
         attempts++;
-        await route.abort();
+        // A lost connection is replayed automatically by the transport.
+        // This check is for a recorded refusal and a later pencil press.
+        await route.fulfill({ status: 403, json: { instance_id: request.instance_id,
+          operation_id: request.operation_id, kind: request.kind, recorded: true, status: 'rejected',
+          error: { code: 'FORBIDDEN', message: 'This title was refused.' } } });
       });
       await name.hover();
       await page.locator('#ol-pencil-' + folder.id).click();
@@ -254,6 +259,7 @@ try {
       assert.equal(await fold.getAttribute('aria-expanded'), 'false');
       if (fold === disclosure) await disclosure.click();
       await refusal.waitFor();
+      assert.match(await refusal.textContent(), /This title was refused/);
       await name.hover();
       await page.locator('#ol-pencil-' + folder.id).click();
       assert.equal(await draft.inputValue(), 'Keep the refused title');

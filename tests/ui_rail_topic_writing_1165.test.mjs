@@ -117,6 +117,7 @@ test('1165 the existing departure guard can refuse a confirmed creation navigati
 
 test('1165 writing arrival round-trips through the normal topic URL and is consumed once', t => {
   const f = fixture(t), route = { kind: 'topic', id: 'made', act: 'topic-write' };
+  f.doc.body.focus(); // A direct URL arrival has no newer title in progress.
   f.win.location.href = new URL(routeHref(route), f.win.location.href).href;
   assert.deepEqual(parseRoute(new URL(f.win.location.href)), route);
   const args = { route, topic: { id: 'made' }, registry: f.registry, shell: f.shell, field: f.field, current: () => true, win: f.win };
@@ -213,6 +214,23 @@ test('1336 a final departure refusal retires the reserved slot without a new rea
   assert.equal(f.outcome.fold.arriving, 'made');
   f.shell.decide({ still: () => false }, null);
   assert.equal(f.outcome.fold.arriving, null);
+});
+
+test('1336 a second title keeps focus when both the page and writing action finish', async t => {
+  const f = fixture(t), route = { kind: 'topic', id: 'made', act: 'topic-write' };
+  f.rail.host.id = 'rail';
+  const title = f.input();
+  title.value = 'Not finished';
+  f.win.location.href = new URL(routeHref(route), f.win.location.href).href;
+  const heading = f.doc.createElement('h1');
+  f.doc.querySelector = () => heading;
+  f.shell.land();
+  assert.equal(f.doc.activeElement, title);
+  assert.equal(writeTopicOnArrival({ route, topic: { id: 'made' }, registry: f.registry, shell: f.shell,
+    field: f.field, current: () => true, win: f.win }), true);
+  assert.equal(f.doc.activeElement, title);
+  assert.equal(new URL(f.win.location.href).hash, '');
+  assert.equal(f.commands.length, 0);
 });
 
 test('1336 a second name can submit while the first departure guard is pending', async t => {
