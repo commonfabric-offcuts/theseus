@@ -46,8 +46,8 @@ export function standing({ best, known, floor, failed, feed }) {
 
 export class HealthLight {
   // read: the health_light view; feed: the live feed's state ('live', 'down', or null).
-  constructor({ link, read, feed = () => null, observe = null }) {
-    Object.assign(this, { link, read, feed, observe });
+  constructor({ link, read, feed = () => null, observe = null, held = null }) {
+    Object.assign(this, { link, read, feed, observe, held });
     this.best = null; this.known = -1; this.floor = -1; this.failed = false;
     this.running = null; this.again = false; this.asking = -1;
   }
@@ -114,6 +114,7 @@ export class HealthLight {
   }
 
   paint() {
+    if (this.held?.()) return;
     const said = standing(this.facts());
     const red = said === 'lit' || said === 'unread';
     if (this.link.classList.contains('red') !== red) this.link.classList.toggle('red', red);

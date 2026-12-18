@@ -13,7 +13,6 @@ function fold(t) {
     addEventListener: (name, fn) => fonts.set(name, fn),
     removeEventListener: (name, fn) => { if (fonts.get(name) === fn) fonts.delete(name); },
   };
-  f.area.parentElement = f.area.parent; f.area.parentElement.parentElement = f.area.parent.parent;
   const Observed = f.doc.defaultView.MutationObserver;
   class Observer extends Observed {
     constructor(fn) { super(fn); this.targets = []; this.queued = []; }

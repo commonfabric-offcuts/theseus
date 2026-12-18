@@ -24,7 +24,7 @@ export class RailDimming {
       if (this.queued) return; this.queued = true;
       queueMicrotask(() => { this.queued = false; this.paintRows(); });
     });
-    this.observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current','data-topic-id','data-folder-id','data-workspace-id','data-only','data-waiting','data-cover-waiting','class'] });
+    this.observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-current','data-topic-id','data-folder-id','data-workspace-id','data-only','data-waiting','data-cover-waiting','data-folder-waiting','class'] });
     doc.defaultView.addEventListener?.('storage', event => {
       if (this.sync.key) return; // Core changes, not another tab's unconfirmed cache, drive this owner.
       if (this.choices.key && (event.key === this.choices.key || event.key === null)) { this.choices.refresh(); this.paint(); }
@@ -35,7 +35,9 @@ export class RailDimming {
   }
   bind(instance, actor, handles = null) {
     if (handles?.api && handles.bootstrap?.authority) this.sync.connect(handles);
-    else { this.sync.disconnect(); this.choices.bind(instance,actor); this.paint(); }
+    else { this.sync.disconnect(); this.choices.bind(instance,actor); }
+    // A new footer needs listeners even when the synced value is unchanged.
+    this.paint();
   }
   target(target) {
     const row = target?.closest?.(`a.ol-name[data-workspace-id], a.nav-item[data-topic-id], ${folderRow}`);
@@ -68,6 +70,14 @@ export class RailDimming {
     this.paint();
     return changed;
   }
+  topicDimmed(workspace, topic) {
+    return this.enabled() && this.choices.key && valid(workspace) && valid(topic)
+      ? this.choices.dimmed(workspace, topic) : null;
+  }
+  setTopicDimmed(workspace, topic, value) {
+    const before = this.topicDimmed(workspace, topic);
+    return before !== null && (before === value || this.choices.toggle(workspace, topic));
+  }
   paintRows() {
     if (!this.enabled() || !this.choices.key) return;
     const waiting = this.host.dataset.only === 'waiting';
@@ -76,7 +86,9 @@ export class RailDimming {
       li.dataset.dimmed = String(this.choices.dimmed(workspace) || waiting && !li.hasAttribute('data-waiting'));
       for (const row of li.querySelectorAll(`a.nav-item[data-topic-id], ${folderRow}`)) {
         if (row.classList?.contains('ol-folder-name')) {
-          row.dataset.dimmed = String(this.choices.folderDimmed(workspace, folderId(row)));
+          // The rollup exposes waits on closed folders. Waking one leaves the saved choice intact.
+          const waitingInside = row.parentElement?.hasAttribute('data-folder-waiting');
+          row.dataset.dimmed = String(!waitingInside && this.choices.folderDimmed(workspace, folderId(row)));
           continue;
         }
         const matches = row.hasAttribute('data-cover-waiting') || Boolean(row.querySelector('.topic-state.mine'));
@@ -92,15 +104,17 @@ export class RailDimming {
       let group = foot.querySelector('.rail-dim');
       if (!group) {
         group = this.doc.createElement('span'); group.className = 'rail-dim'; group.setAttribute('role','group'); group.setAttribute('aria-label','Dim view');
-        const label = this.doc.createElement('span'); label.textContent = 'Dim'; group.append(label);
+        group.setAttribute('aria-describedby','pref-dim');
         for (const choice of [0,1,2]) {
           const button = this.doc.createElement('button'); button.type = 'button'; button.textContent = String(choice); button.dataset.dimSet = String(choice);
           button.setAttribute('aria-label', choice ? `Dim view ${choice}` : 'Show all rows');
           group.append(button);
         }
-        const density = foot.querySelector('.rail-density'); if (density) density.after(group); else foot.append(group);
+        (foot.querySelector('[data-pref=dim]') ?? foot).append(group);
       }
-      group.title = this.sync.key ? this.sync.status : this.choices.kept ? 'Dim views are kept in this browser' : 'This browser could not keep dim views; they last for this page';
+      const description = this.sync.key ? this.sync.status
+        : this.choices.kept ? 'Dim views are kept in this browser' : 'This browser could not keep dim views; they last for this page';
+      group.setAttribute('aria-description', description);
       // In-place navigation restores listener-free footer copies (901).
       for (const button of group.querySelectorAll('button[data-dim-set]')) {
         const choice = Number(button.dataset.dimSet);
@@ -111,7 +125,7 @@ export class RailDimming {
       if (this.sync.key && this.sync.error) {
         if (!retry) { retry=this.doc.createElement('button');retry.type='button';retry.className='rail-dim-retry';group.append(retry); }
         retry.textContent='Retry';retry.setAttribute('aria-label',this.sync.pending?'Retry Dim save':'Refresh Dim choices');
-        retry.title=this.sync.status;retry.onclick=()=>this.sync.retry();
+        retry.onclick=()=>this.sync.retry();
       } else retry?.remove();
     }
     this.paintRows();

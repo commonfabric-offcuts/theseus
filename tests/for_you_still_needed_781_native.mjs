@@ -94,7 +94,7 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
       return {
         hasCorner: Boolean(corner),
         icon: iconBox && { width: iconBox.width, height: iconBox.height, hidden: icon.getAttribute('aria-hidden') },
-        title: corner?.title,
+        title: corner?.getAttribute('title'),
         aria: corner?.getAttribute('aria-label'),
         hasPill: Boolean(el.querySelector('.for-you-still-needed')),
         hasDismiss: Boolean(el.querySelector('.for-you-dismiss')),
@@ -106,7 +106,7 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
     });
     assert.equal(freshGeom.hasCorner, true, `${label}: fresh Ask has the Still needed? corner`);
     assert.deepEqual(freshGeom.icon, { width: 14, height: 14, hidden: 'true' });
-    assert.equal(freshGeom.title, 'Still needed?');
+    assert.equal(freshGeom.title, null);
     assert.equal(freshGeom.aria, 'Ask if still needed');
     assert.equal(freshGeom.hasPill, false);
     assert.equal(freshGeom.hasDismiss, false);

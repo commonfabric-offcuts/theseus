@@ -45,7 +45,8 @@ test('1160 reassignment moves a key across item kinds and removes the old keycap
   assert.equal(f.hotkeys.choices.values.length,1);assert.equal(f.hotkeys.choices.values[0].target.kind,'health');
   assert.equal(f.rows[0].querySelector('.rail-hotkeycap'),null);
   assert.equal(health.querySelector('.rail-hotkeycap').textContent,'1');
-  assert.match(health.querySelector('.rail-hotkeycap').title,/Option\+1/);
+  assert.equal(health.querySelector('.rail-hotkeycap').getAttribute('title'),null);
+  assert.equal(health.getAttribute('aria-keyshortcuts'),'Alt+1');
   f.hotkeys.assign(health,'0');assert.equal(f.hotkeys.choices.values.length,1);assert.equal(health.getAttribute('aria-keyshortcuts'),'Alt+0');
 });
 
@@ -122,7 +123,7 @@ test('1160 the Key row retains its menu buttons and exposes reassignment, clear 
   f.hotkeys.decorateMenu({root,anchor:f.rows[1]},items);
   const chips=root.querySelector('.rail-hotkey-chips');assert.ok(chips);assert.equal(chips.children.length,11);
   assert.equal(chips.children[0].textContent,'1');assert.equal(chips.children[0].classList.contains('taken'),true);
-  assert.match(chips.children[0].title,/Topic 0.*move it here/);
+  assert.match(chips.children[0].getAttribute('aria-description'),/Topic 0.*move it here/);
   assert.equal(chips.children[10].textContent,'×');assert.equal(chips.children[10].getAttribute('aria-checked'),'true');
   chips.children[0].focus();chips.listeners.keydown({key:'ArrowRight',preventDefault(){},stopPropagation(){}});
   assert.equal(f.doc.activeElement,chips.children[1]);

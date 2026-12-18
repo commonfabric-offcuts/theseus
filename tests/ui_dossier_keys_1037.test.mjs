@@ -64,6 +64,27 @@ test('952 Shift-Command-Right marks the dossier of the focused card done once', 
   assert.equal(f.press('child1', 'ArrowRight', { shiftKey: true, repeat: true }), true);
   assert.deepEqual(f.acts, [['mark-done', 'root1', 'child1']]);
 });
+test('1331 the selected dossier tab owns dossier commands', () => {
+  const f = fixture();
+  const tab = f.feed.state.sections.get('root1').querySelector('.stack-head');
+  f.feed.markDone = (stack, options) => f.acts.push(['mark-done', stack.id, options.focusId]);
+  f.feed.trashStack = stack => f.acts.push(['trash', stack.id]);
+  f.feed.fold = (entry, level) => { f.acts.push(['fold', entry.dataset.id, level]); return true; };
+  f.feed.keepDossier = stack => f.acts.push(['keep', stack.id]);
+  f.feed.dockShortcuts = true;
+  assert.equal(f.press(tab, 'ArrowRight', { shiftKey: true }), true);
+  assert.equal(f.press(tab, 'Backspace'), true);
+  assert.equal(f.press(tab, 'ArrowLeft', { metaKey: false }), true);
+  assert.equal(f.press(tab, 'ArrowRight', { metaKey: false }), true);
+  assert.equal(f.press(tab, 'ArrowRight'), true);
+  assert.equal(f.press(tab, 'z'), true);
+  assert.equal(f.press(tab, 'x', { metaKey: false }), false);
+  assert.deepEqual(f.acts, [
+    ['mark-done', 'root1', 'root1'], ['trash', 'root1'], ['fold', 'root1', 'fold'],
+    ['fold', 'root1', 'open'], ['keep', 'root1'], ['undo'],
+  ]);
+});
+
 test('327 a focused feed dossier with no confirmed position keeps Command-Backspace', () => {
   const f = fixture();
   const at = cardIn(f.feed.entryFor('root1'));

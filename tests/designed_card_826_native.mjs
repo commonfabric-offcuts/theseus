@@ -136,7 +136,7 @@ try {
     const named = await control({ method: 'stack_act', sender: agent, kind: 'stack.name',
       message_id: topic.root, operation_id: 'name-' + topic.id, args: { name: title } });
     assert.equal(named.status, 'committed', JSON.stringify(named));
-    designs.set(topic.root, { family, face: patterns[family].face, palette: patterns[family].palette, crop: 'whole', loudness: 1, seed: 42 });
+    designs.set(topic.root, { family, face: patterns[family].face, palette: patterns[family].palette, crop: 'photo', loudness: 1, seed: 42 });
   }
   for (const [width, driver] of [[1280, chromium], [390, webkit]]) {
     const phone = width === 390;

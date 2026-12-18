@@ -197,7 +197,7 @@ test('818 a dossier window keeps its cursor when the next page would crowd out a
   assert.equal(views.messagesPage(initial, { initial: true }), true);
   views.dossierPaging = { topicId: 't', replies: new Map([['m1', 8]]) };
   const load = appFunctions('async function loadDossierMembers(', 'async function dossierRootForMessage(', {
-    views, windowTargets, listAccessEpoch: 0, bootstrap: { instance_id: 'i' }, openDossierPage: () => true,
+    views, windowTargets, stackFeed: null, listAccessEpoch: 0, bootstrap: { instance_id: 'i' }, openDossierPage: () => true,
     api: { view: async () => structuredClone(earlier) }, pressHold: { over: async () => {} },
     checkedView: answer => answer, paintViews: () => {},
   }, 'loadDossierMembers');
@@ -252,7 +252,7 @@ test('1247 actual app retirement releases DOM, observers, stack/body owners but 
 
 test('1247 focus, edit, Reader, held press and exact placing receipt consume protection; old confirmed history does not', () => {
   const entry = { dataset: { seq: '1' }, contains: active => active === 'field' };
-  const env = { messageWindows: null, windowTargets: new Set(['target']), document: { activeElement: 'field' }, messageEntries: new Map([['m1', entry]]), halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
+  const env = { singleDossier: null, stackFeed: null, messageWindows: null, windowTargets: new Set(['target']), document: { activeElement: 'field' }, messageEntries: new Map([['m1', entry]]), halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
     reader: { source: { source_ref: { kind: 'message', id: 'reader' } } }, registry: { current: null, sessions: new Map([['reply', { editor: { submissions: [
       { id: 'placing', status: 'confirmed', receipt: { result: { message_id: 'placed' } } }, { id: 'old', status: 'confirmed', receipt: { result: { message_id: 'old-sent' } } }, { id: 'unknown', status: 'unknown' }] } }]]) },
     messageEdit: { id: 'edit' }, menu: null, views: { messages: new Map([['m1', item(1)]]) }, listActAnchor: null, anchorHold: null,
@@ -283,7 +283,7 @@ test('1247 pending reply placement survives window pressure; actual adoption han
     assert.equal(local.parentElement, destination, 'local reply uses its retained dossier destination');
     const image = doc.createElement('img'); local.append(image);
     const entries = new Map([['m1', r.list.querySelector('[data-id=m1]')], ['m2', parent]]);
-    const env = { messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries, halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
+    const env = { singleDossier: null, stackFeed: null, messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries, halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
       reader: null, registry: { cards: new Map(), current: null, sessions: new Map([['writing', { editor }]]) }, messageEdit: null, menu: null,
       views: null, listActAnchor: null, anchorHold: null, pendingSendReplyTo, writtenMessageId: () => null,
       pendingSendCard: id => r.list.querySelectorAll('[data-pending-send]').find(card => card.dataset.pendingSend === id) };
@@ -377,7 +377,7 @@ test('1247 gap buttons activate explicit reads and retain their nodes across unc
     Object.defineProperty(value, 'parentElement', { get: () => value.parent }); return value;
   };
   Object.defineProperty(list, 'parentElement', { get: () => list.parent }); parent.append(list); list.after = value => parent.append(value);
-  const env = { views: { windowOptions() {}, windowGaps: [{ before: 61, after: 1 }], windowPressure: null }, windowGapHost: null,
+  const env = { singleDossier: null, views: { windowOptions() {}, windowGaps: [{ before: 61, after: 1 }], windowPressure: null }, windowGapHost: null,
     coldArrivals: null, node, $: () => list, topicUnavailable: false, run: act => act(), readWindowGap: gap => reads.push(gap) };
   const ports = appFunctions('function paintWindowGaps', 'const movedDossiers', env, '{ paintWindowGaps, host: () => windowGapHost }');
   ports.paintWindowGaps(); const host = ports.host(), button = host.children[0];
@@ -577,7 +577,7 @@ test('returning a kept dossier never shows a larger loaded count than the latest
     control.textContent = words ?? '';
     return control;
   };
-  const env = { views: { windowOptions() {}, dossierPaging: paging }, windowGapHost: null,
+  const env = { singleDossier: null, views: { windowOptions() {}, dossierPaging: paging }, windowGapHost: null,
     coldArrivals: null, topicUnavailable: false, node, $: () => feed, stackState: () => state, positionOf: () => null };
   const panel = appFunctions('function paintWindowGaps', 'const movedDossiers', env,
     '{ paintWindowGaps, host: () => windowGapHost }');

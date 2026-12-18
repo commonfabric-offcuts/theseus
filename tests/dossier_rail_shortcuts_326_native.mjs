@@ -71,7 +71,7 @@ try {
     const rail = page.locator('#things');
     const section = rail.locator('.things-sec[data-key=dossiers]');
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
-    const notice = rail.locator('.dossier-set-notice');
+    const notice = page.locator('.toast-tray > .dossier-set-notice');
     const toast = page.locator('.kept-dossier-toast');
     const press = locator => phone ? locator.tap() : locator.click();
     const capture = name => page.screenshot({ path: join(out, `${label}-${name}.png`), animations: 'disabled' });
@@ -152,8 +152,8 @@ try {
     await undo(() => page.keyboard.press('Meta+z'), `Took “${trashName}” out of Trash`);
     await row(creek).waitFor();
 
-    await row(creek).click({ modifiers: ['Shift'] });
-    await row(trail).click({ modifiers: ['Meta'] });
+    await row(creek).click({ modifiers: ['Meta', 'Shift'] });
+    await row(trail).press('Space');
     const openBefore = await section.locator('button[data-open-dossier]').evaluateAll(rows =>
       rows.map(button => button.dataset.openDossier));
     const trailAt = openBefore.indexOf(trail.message_id);

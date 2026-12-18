@@ -17,6 +17,7 @@ from .agent_tldr import receipt_fields
 
 PREFIX = 'assessment.v1:'
 THREAD = 'assessment_thread.v1:'
+ROLLOUT_RETIREMENT = 'hosted_rollout_retirement.v1:'
 ACTIVE = 'assessment_active.v1:'
 REPORT_OPTIONS = ('reply_passage', 'reply_without_quote', 'no_tldr')
 RECOMMENDATIONS = frozenset(('continue', 'remove-blocker', 'clarify-scope', 'add-help',
@@ -168,9 +169,11 @@ class Assessments:
             if record['thread_id'] != thread or record['runtime_digest'] != digest:
                 raise Refusal('ASSESSMENT_THREAD_MISMATCH', 'Resume the recorded assessment thread; never rebind it')
             return {'assessment_id':record['id'], 'thread_id':thread}, []
-        used = db.execute('SELECT value FROM metadata WHERE key=?', (THREAD+thread,)).fetchone()
+        # The runner records retirement under the same SQLite writer lock.
+        used = db.execute('SELECT 1 FROM metadata WHERE key IN (?,?)',
+                          (THREAD+thread, ROLLOUT_RETIREMENT+thread)).fetchone()
         if used is not None:
-            raise Refusal('ASSESSMENT_THREAD_REUSED', 'Another assessment already owns this thread')
+            raise Refusal('ASSESSMENT_THREAD_REUSED', 'Use a fresh thread for this assessment')
         # Also refuse all standing seats, including the assessor's own route.
         pinned = db.execute("SELECT 1 FROM metadata WHERE key>='route_pin.v1:' AND key<'route_pin.v1;' AND "
                             "json_valid(value) AND json_extract(value,'$.destination.thread_id')=? LIMIT 1", (thread,)).fetchone()

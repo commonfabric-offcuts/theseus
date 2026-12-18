@@ -44,6 +44,14 @@ class WaitSource770Case(CoverCase):
         self.assertEqual((code, err), (0, ""), out)
         self.assertEqual(self.shown(root)["waiting"], [self.wait(message_id=source)])
 
+    def test_cli_refuses_to_link_a_manual_wait_to_the_owners_own_root(self):
+        root, _, _ = self.dossier()
+        code, out, err = self.run_cli("cover", root, "--nature", "Question",
+                                      "--waits", "Choose a date", "--default", "Keep the current date")
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertIn("Send them an Ask instead", err)
+        self.assertEqual(self.rows(), [])
+
     def test_omitted_and_null_sources_are_not_backfilled(self):
         root, _, _ = self.dossier()
         waits = [self.wait(), self.wait(message_id=None)]
@@ -69,7 +77,8 @@ class WaitSource770Case(CoverCase):
 
     def test_a_private_dossier_can_link_its_own_private_source(self):
         root = self.post("Private dossier", whisper=True, addressees=["agent-a"])
-        source = self.post("Private detail", reply_to=root, whisper=True, addressees=["agent-a"])
+        source = self.post("Private detail", actor="agent-a", reply_to=root, whisper=True,
+                           addressees=["owner"])
         self.committed(self.cover(root, {"waiting": [self.wait(message_id=source)]}))
         self.assertEqual(self.shown(root, "agent-a")["waiting"][0]["message_id"], source)
         self.assertEqual(self.shown(root, "agent-b"), "absent")
@@ -91,18 +100,20 @@ class WaitSource770Case(CoverCase):
         self.assertEqual(value["waiting"], waits, "reader projection never edits stored values")
 
     def test_existing_ask_and_answer_fence_survive_manual_wait_writes(self):
-        root, _, _ = self.dossier()
+        root, source, _ = self.dossier()
         question = dict(actor_id="owner", text="Choose a date?", options=["Keep", "Move"], default="Keep", reason=None)
         ask = self.post("Choose a date?", actor="agent-a", reply_to=root, intent="ask", addressees=["owner"],
                         go_ahead=True, ask_wait=dict(root_id=root, cover_revision=0, questions=[question]),
                         reply_passage=self.weekend_passage(root))
         before = self.shown(root)["waiting"][0]
         self.assertEqual((before["ask_id"], before["go_ahead"], before["answer_revision"]), (ask, True, 0))
-        self.committed(self.cover(root, {"waiting": [self.wait(message_id=root)]}, revision=1))
-        after = self.shown(root)["waiting"]
-        self.assertEqual(after, [self.wait(message_id=root), before])
+        manual = self.wait(message_id=source)
+        self.committed(self.cover(root, {"waiting": [manual]}, revision=1))
+        linked, preserved = self.shown(root)["waiting"]
+        self.assertEqual({key: linked[key] for key in manual}, manual)
+        self.assertEqual(preserved, before)
         self.assertNotIn("go_ahead", self.shown(root, "agent-b")["waiting"][1])
         self.committed(self.command("message.answer", {"answer": "yes"}, target={"message_id": ask},
                                     expected={"answer_revision": 0}, actor="owner"))
-        self.assertEqual(self.shown(root)["waiting"], [self.wait(message_id=root)])
+        self.assertEqual(self.shown(root)["waiting"], [linked])
 

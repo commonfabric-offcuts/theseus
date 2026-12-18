@@ -166,7 +166,7 @@ test('781: Ask rows render <4h corner ✕, 4–24h outlined pill after Reply…,
     assert.equal(icon.getAttribute('aria-hidden'), 'true');
     assert.equal(icon.getAttribute('width'), '14');
     assert.equal(icon.getAttribute('height'), '14');
-    assert.equal(corner.title, 'Still needed?');
+    assert.equal(corner.getAttribute('title'), null);
     assert.equal(corner.getAttribute('aria-label'), 'Ask if still needed');
     assert.equal(r.querySelector('.agent-card-wait-meta').nextElementSibling, corner);
     assert.equal(r.querySelector('.for-you-still-needed'), null);
@@ -286,11 +286,14 @@ test('781: keepReply guard, retry operation reuse vs recorded failure reset, and
   const pill = upgraded.querySelector('.for-you-still-needed');
   assert.ok(pill);
 
-  // Cancelling keepReply aborts before calling for_you.check
+  // Cancelling the save for a reply hosted in For you aborts the check.
+  const composer = upgraded.ownerDocument.createElement('div');
+  composer.className = 'card-reply-composer';
+  upgraded.querySelector('.for-you-reply').append(composer);
   env.setKeepReply(async () => false);
   await pill.onclick();
   assert.equal(env.checkCalls.length, 0);
-  env.setKeepReply(async () => true);
+  composer.remove();
 
   // Unrecorded network error reuses operation_id on retry; recorded rejection resets operation_id
   const ops = [];
@@ -447,7 +450,7 @@ test('781: age-boundary redraws at 4h and 24h preserve focused Reply…, answer 
     env.setNow(BASE_NOW + 100);
     env.fy.redrawAgedRows();
     const hold4 = [...env.fy.rows.get('root-a-focus-choice').element.querySelectorAll('.ask-choice-group button.ask-choice-chip')][1];
-    assert.equal(hold4.title, 'Hold');
+    assert.equal(hold4.dataset.option, 'Hold');
     assert.equal(env.doc.activeElement, hold4, 'selected option chip keeps focus across 4h boundary');
 
     env.setNow(BASE_NOW + 20 * HOUR + 200);
@@ -566,7 +569,7 @@ test('781: age-boundary redraws at 4h and 24h preserve focused Reply…, answer 
     // Focus "Hold" (index 0) on firstAsk, then deliver a newer Ask in the same dossier with ["Approve", "Hold"]
     const firstChoices = [...env.fy.rows.get('root-shared-dossier').element.querySelectorAll('.ask-choice-group button.ask-choice-chip')]
       .filter(c => !c.classList.contains('ask-choice-other') && !c.classList.contains('for-you-still-needed'));
-    assert.equal(firstChoices[0].title, 'Hold');
+    assert.equal(firstChoices[0].dataset.option, 'Hold');
     firstChoices[0].focus();
     assert.equal(env.doc.activeElement, firstChoices[0]);
 

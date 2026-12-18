@@ -161,7 +161,8 @@ try {
         await sheet.getByRole('button', { name: '＋ Add', exact: true }).click();
         await buttons(sheet, 'New wiki Learns');
         await shot('new-wiki');
-        await sheet.getByLabel('Name', { exact: true }).fill('Field observations ' + pairing);
+        const wikiName = 'Field observations ' + pairing;
+        await sheet.getByLabel('Name', { exact: true }).fill(wikiName);
 
         // Keep the real request in flight so the browser renders the disabled controls.
         let releaseCreate;
@@ -183,7 +184,7 @@ try {
           releaseCreate();
         }
         await sheet.waitFor({ state: 'hidden' });
-        await frame.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+        await frame.getByRole('heading', { name: wikiName, exact: true }).waitFor();
       } finally {
         await page.context().close();
       }

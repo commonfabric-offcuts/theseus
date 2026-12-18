@@ -45,7 +45,8 @@ const pressTab = (menu, shiftKey = false) => {
 test('663 own editable bar starts with the shared pencil and offers More', () => {
   const f = fixture(); assert.deepEqual(visible(f.menu), ['edit', 'more']);
   const pencil = f.menu.buttons.edit;
-  assert.equal(pencil.title, 'Edit'); assert.equal(pencil.getAttribute('aria-label'), 'Edit');
+  assert.equal(pencil.title, '');
+  assert.equal(pencil.getAttribute('aria-label'), 'Edit');
   assert.equal(pencil.children[0].getAttribute('data-glyph'), 'pencil');
   assert.equal(pencil.children[0].getAttribute('data-source'), 'new-message-890');
   assert.equal(pencil.children[0].getAttribute('aria-hidden'), 'true');

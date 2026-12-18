@@ -286,11 +286,11 @@ test('the picker is a labelled popover of the palette and the agent\'s own color
   assert.equal(p.root.getAttribute('aria-label'), 'Color for fable');
   assert.equal(p.root.parent, doc.body);
   assert.deepEqual(buttons().map(b => b.getAttribute('aria-label') ?? b.textContent), [...AGENT_PALETTE, 'Default (green)']);
-  // Each swatch says its color's name in words under its color, and in its title.
-  assert.deepEqual(buttons().slice(0, -1).map(b => [b.title, b.children.map(c => [c.className, c.textContent ?? ''])]),
+  // Each swatch says its color's name in words under its color, with an accessible name.
+  assert.deepEqual(buttons().slice(0, -1).map(b => [b.getAttribute('aria-label'), b.children.map(c => [c.className, c.textContent ?? ''])]),
     AGENT_PALETTE.map(name => [name, [['swatch-tag', ''], ['swatch-name', name]]]));
-  assert.deepEqual(buttons().filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.title), ['rose']);
-  assert.equal(doc.activeElement.title, 'rose', 'the current color has the focus');
+  assert.deepEqual(buttons().filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.getAttribute('aria-label')), ['rose']);
+  assert.equal(doc.activeElement.getAttribute('aria-label'), 'rose', 'the current color has the focus');
   assert.deepEqual(p.root.style, { position: 'fixed', top: '104px', left: '40px' }, 'just below its name');
   // A name near the bottom of the window: the picker opens above it.
   const low = new El(doc, 'button'); low.getBoundingClientRect = () => ({ left: 900, top: 700, bottom: 720 }); doc.body.append(low);
@@ -303,11 +303,11 @@ test('the picker is reached and left by keyboard: arrows and Tab go round it, Es
   const { doc, key, buttons, anchor, p } = picker();
   assert.equal(doc.activeElement.textContent, 'Default (green)', 'no choice: the agent\'s own is pressed and has the focus');
   assert.equal(buttons().at(-1).getAttribute('aria-pressed'), 'true');
-  assert.ok(key('ArrowRight').prevented); assert.equal(doc.activeElement.title, 'green', 'the arrows go round');
-  key('ArrowDown'); assert.equal(doc.activeElement.title, 'blue');
+  assert.ok(key('ArrowRight').prevented); assert.equal(doc.activeElement.getAttribute('aria-label'), 'green', 'the arrows go round');
+  key('ArrowDown'); assert.equal(doc.activeElement.getAttribute('aria-label'), 'blue');
   key('ArrowLeft'); key('ArrowLeft'); assert.equal(doc.activeElement.textContent, 'Default (green)', 'round to the agent\'s own');
   assert.equal(key('Tab').prevented, true, 'Tab from the last goes round to the first');
-  assert.equal(doc.activeElement.title, 'green');
+  assert.equal(doc.activeElement.getAttribute('aria-label'), 'green');
   assert.equal(key('Tab').prevented, false, 'Tab inside moves as the browser moves it');
   key('End'); assert.equal(doc.activeElement, buttons().at(-1));
   assert.ok(key('Escape').prevented);
@@ -373,7 +373,7 @@ test('closing gives the focus to what the opener named, such as the card a name 
 
 test('choosing sends the color and closes; a refusal is said and the picker stays', async () => {
   const { p, buttons, choices, doc, anchor } = picker({ receipts: [{ status: 'rejected', error: { message: 'This color changed since it was read; nothing was changed' } }] });
-  await buttons().find(b => b.title === 'violet').onclick();
+  await buttons().find(b => b.getAttribute('aria-label') === 'violet').onclick();
   assert.deepEqual(choices, ['violet']);
   assert.equal(p.root.parent, doc.body, 'refused: still open');
   const notice = p.root.all().find(n => n.getAttribute('role') === 'status');
@@ -386,11 +386,11 @@ test('choosing sends the color and closes; a refusal is said and the picker stay
 
 test('a lost answer says the choice may be saved and that a press again sends the same request', async () => {
   const { p, buttons, choices, doc } = picker({ receipts: [Error('connection lost')] });
-  await buttons().find(b => b.title === 'violet').onclick();
+  await buttons().find(b => b.getAttribute('aria-label') === 'violet').onclick();
   const notice = p.root.all().find(n => n.getAttribute('role') === 'status');
   assert.deepEqual([notice.hidden, notice.textContent], [false, 'Connection interrupted; whether the color was saved is unknown. Press again to send the same request.']);
   assert.equal(p.root.parent, doc.body, 'still open, for the press again');
-  await buttons().find(b => b.title === 'violet').onclick();
+  await buttons().find(b => b.getAttribute('aria-label') === 'violet').onclick();
   assert.deepEqual(choices, ['violet', 'violet']);
   assert.equal(p.root.parent, null);
 });

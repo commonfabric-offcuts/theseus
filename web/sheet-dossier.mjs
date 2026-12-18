@@ -438,7 +438,7 @@ export class SheetDossier {
         notice.textContent = item.withheld ? 'Message being edited.' : item.removal.kind === 'unsent' ? 'Message unsent.' : 'Message retracted.';
         card.append(notice);
       } else {
-        paintCardWords(card, item, cardWordOptions(item, { revision: item.revision, displayRules: this.displayRules?.() }));
+        paintCardWords(card, item, cardWordOptions(item, { revision: item.revision, copyFences: true, displayRules: this.displayRules?.() }));
         this.addAttachments(card, item, downloads);
         this.addDetails(card, item, rootId);
       }
@@ -553,14 +553,14 @@ export class SheetDossier {
     }));
     if (item.intent !== 'ask' || item.withdrawal) return;
 
-    const question = questionOf(item), choices = question?.choice_rows ?? [];
+    const question = questionOf(item), choices = question?.choice_rows ?? [], checks = question?.checks ?? [];
     const waiting = question?.archived === false && question.state === 'waiting' && question.waiting_on?.includes(viewer);
     const pickable = waiting && choices.some(row => row.actor_id === viewer && row.can_choose === true);
     const replyAfterEdit = waiting && choices.some(row => row.actor_id === viewer && row.can_reply_after_edit === true);
     const staleAction = choices.some(row => row.can_close_stale || row.can_reopen_stale);
     const goAhead = this.goAheadAvailable(item);
     const decision = item.go_ahead ? this.goAheadRow(item) : null;
-    if (!choices.length && !decision && !waiting) return;
+    if (!choices.length && !checks.length && !decision && !waiting) return;
     const panel = doc.createElement('section');
     panel.className = 'sheet-dossier-ask';
     panel.setAttribute('aria-label', 'Ask');
@@ -573,14 +573,16 @@ export class SheetDossier {
       });
       panel.append(label);
     }
-    if (choices.length) {
+    if (choices.length || checks.length) {
       const host = doc.createElement('div');
       host.className = 'sheet-dossier-choices';
       const words = item.body.trim();
-      const asked = choices[0].text;
-      paintChoiceRows(host, choices, { ...context, readOnly: !pickable && !replyAfterEdit && !staleAction, replyAfterEdit, choices: this.askChoices,
+      const asked = choices[0]?.text;
+      paintChoiceRows(host, choices, { ...context, readOnly: !pickable && !replyAfterEdit && !staleAction && !checks.some(check =>
+        check.can_check || check.can_pull_back || check.can_reply), replyAfterEdit, choices: this.askChoices,
+        reviewReply: ask => this.reply.begin(ask, { replace: () => this.askChoices.current() && this.entries.get(ask.id)?.item === ask }),
         current: () => this.askChoices.current() && this.entries.get(item.id)?.item === item }, {
-        showQuestion: choices.length > 1 || item.preview || !(words === asked || words.endsWith('\n\n' + asked)),
+        showQuestion: choices.length > 1 || item.preview || !(words === asked || words.endsWith('\n\n' + asked)), ask: item, checks,
       });
       panel.append(host);
     }

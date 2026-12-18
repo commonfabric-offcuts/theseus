@@ -147,23 +147,24 @@ export async function whispersChecks({ check, page, until, control, view, facts,
     assert.deepEqual(p.errors, []);
   });
 
-  await check('whispers a second name makes a chosen whisper a Tell and says why; taking it away makes it a whisper again', async () => {
+  await check('whispers a second name pauses sending while the choice stays private', async () => {
     const second = 'fixture-planning-agent';
     await control({ method: 'agent_message', operation_id: 'whispers-second-joins', body: 'Joining to plan.', sender: second, join: true, whole_topic: true });
     const p = await page('whispers-second', null, true); await p.open(1);
     await replace(p, 'Who has the launch copy?');
     await addressTo(p, agent);
-    assert.equal((await choice(p)).tell, 'checked', 'a Tell by default');
+    assert.equal((await choice(p)).ask, 'checked', 'an Ask by default');
     await chooseWhisper(p);
     await addressTo(p, second);
-    assert.deepEqual(await choice(p), { whisper: 'disabled', tell: 'checked', ask: '' }, 'two names cannot whisper');
-    assert.equal(await p.evaluate(`document.querySelector('#intent-row button[data-intent="whisper"]').title`), 'A whisper goes to one person. With more than one name, choose Tell or Ask.');
-    assert.match(await line(p), new RegExp(`^Everyone in this topic will see this\\. A whisper goes to one person\\. Nothing you wrote is lost\\. Adding ${second} made this a Tell\\.`));
-    assert.equal(await word(p), 'Tell');
+    assert.deepEqual(await choice(p), { whisper: 'checkeddisabled', tell: '', ask: '' }, 'the two names still hold the private choice');
+    assert.equal(await p.evaluate(`document.querySelector('#intent-row button[data-intent="whisper"]').getAttribute('aria-label')`), 'Whisper, A whisper goes to one person. With more than one name, choose Tell or Ask.');
+    assert.match(await line(p), /A whisper goes to one person/u);
+    assert.equal(await word(p), 'Whisper');
+    assert.equal(await p.evaluate("document.querySelector('#send-reply').disabled"), true);
     assert.equal(await field(p), 'Who has the launch copy?', 'the words stay');
     await shot(p, 'whispers-switched');
     await unname(p, second);
-    await until(async () => (await choice(p)).whisper === 'checked', 'taking the second name away whispers again');
+    await until(async () => (await choice(p)).whisper === 'checked', 'taking the second name away enables Whisper');
     assert.equal(await word(p), 'Whisper');
     assert.deepEqual(p.errors, []);
   });

@@ -120,7 +120,7 @@ export class TopicAgentRoster {
   paint(answer) {
     this.host.hidden = !answer;
     if (!answer) { this.paintFirst(); return; }
-    const { people, busy, manage, error } = this.state();
+    const { people, busy, mayAdd, error } = this.state();
     const here = people.filter(agent);
     const joined = new Set(here.map(actorId));
     const teamIds = new Set(answer.items.map(actorId));
@@ -141,19 +141,19 @@ export class TopicAgentRoster {
       if (focus) back.focus({ preventScroll: true });
     }
     this.outcome.textContent = `${answer.title} team`;
-    this.line.hidden = !manage && this.page.management?.add.hidden !== false;
-    this.label.hidden = !manage;
-    this.none.hidden = !manage || addable.length > 0;
-    this.other.hidden = !manage || (!this.expanded && otherCount === 0);
+    this.line.hidden = !mayAdd && this.page.management?.add.hidden !== false;
+    this.label.hidden = !mayAdd;
+    this.none.hidden = !mayAdd || addable.length > 0;
+    this.other.hidden = !mayAdd || (!this.expanded && otherCount === 0);
     this.other.textContent = this.expanded ? 'Other agents ⌄' :
       `Other agents${otherCount === null ? '' : ` · ${otherCount}`} ›`;
     this.other.setAttribute('aria-expanded', String(Boolean(this.expanded)));
-    this.others.hidden = !manage || !this.expanded;
-    const otherRows = this.expanded && manage ? this.directory().filter(row =>
+    this.others.hidden = !mayAdd || !this.expanded;
+    const otherRows = this.expanded && mayAdd ? this.directory().filter(row =>
       topicWorker(row) && !teamIds.has(actorId(row)) && !joined.has(actorId(row))) : [];
     const active = this.doc.activeElement;
     const choices = (rows, outside) => rows.map(row => this.choice(row, busy, outside));
-    const onTeam = choices(manage ? addable : [], false);
+    const onTeam = choices(mayAdd ? addable : [], false);
     const outside = choices(otherRows, true);
     arrange(this.team, onTeam, this.team.contains(active) ? active : null);
     arrange(this.others, outside, this.others.contains(active) ? active : null);
@@ -174,7 +174,7 @@ export class TopicAgentRoster {
     if (!this.firstButton.hidden) {
       const title = first.title().trim();
       this.firstDestination.textContent = title;
-      this.firstHint.title = title;
+      this.firstHint.setAttribute('aria-description', title);
     }
   }
 

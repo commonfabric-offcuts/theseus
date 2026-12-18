@@ -496,11 +496,20 @@ For a route with configured servers, provisioning, reattach and recovery send
 `config.mcp_servers` on start and resume. Codex 0.167's start and resume
 replies do not echo this map. Before accepting the thread, the host uses the
 thread ID with `mcpServerStatus/list` to verify that each configured server
-is connected with the expected transport and, for HTTP, origin. Codex does not
-return the full URL or a local command line in that status. A connector
-whose status cannot be confirmed leaves the thread unavailable with
-`mcp_settings_not_applied`. After repairing a failed connection or completing
-its login, restart the runner to recreate the failed Codex MCP connection.
+has the expected transport and, for HTTP, origin. Codex reports the HTTP
+origin without the full URL or a local command line. Initial provisioning
+requires every connector to be connected. On reattach and recovery, a
+configured HTTP connector can stay unavailable when its one status record
+has the exact configured name and origin and says `authenticationRequired`.
+The host checks every other connector before handing work. All other
+unconfirmed responses leave the thread unavailable with
+`mcp_settings_not_applied`.
+
+The wake names the connectors that still need sign-in. Health gives the owner
+one line per affected seat with its connector names and directions to get the
+sign-in links. Other viewers see a general notice. Signal sends the owner
+one line per connector incident. Completing sign-in takes effect on the next
+host restart. A healthy attach clears the condition and retires unsent notices.
 
 ### Dispatch
 
@@ -735,6 +744,40 @@ Health also returns a readable source reference for current work or a waiting
 question, when that viewer can read it. The link never grants additional topic
 or whisper access. A first failed dispatch reports its recorded reason without
 waiting for repeated-failure alarms.
+
+### Archive replaced hosted threads
+
+The hosted runner reads `archive_root` from the landing configuration for
+its own instance. It uses `THESEUS_LANDING_CONFIG` or the account's
+`~/.config/theseus/landing.json`. The root must be an existing directory
+on a mounted volume under `/Volumes`. If the instance selections disagree
+or the drive is missing, the originals stay in place.
+
+Only the old side of a committed recovery or owner refresh is eligible.
+The receipt and saved intent must agree, the current pin must still match
+the replacement history, and both the replacement and the last file write
+must be at least 24 hours old. The runner excludes every pinned thread,
+managed seat thread, assessment thread, open turn, pending recovery or
+observation, and loaded host context. Missing or incomplete state preserves
+the files. The runner reads at most 16 receipts per page and skips cleanup
+if an inventory of pins, seat rows, open turns or recovery states exceeds
+512 entries.
+
+Machine sampling schedules one background copy at a time and defers it
+during disk comparisons. A sweep starts again an hour after its last page.
+The worker verifies the session ID and streams the file to a private
+`codex-rollouts/<home hash>/` directory under the archive root. It checks
+the saved bytes against the source SHA-256, including on retries. After
+the disk checks, the guarded runner rechecks the lease and references and
+reserves the thread for retirement in one Core write. An earlier assessment
+attachment prevents the reservation. A later attachment must use a fresh
+thread. A restart may retry only the same replacement receipt and digest.
+No file operations occur in that transaction. Before unlinking, the runner
+checks both files again and observes the lease deadline. The
+`rollout_archived` event in the host log records both paths, the digest,
+the byte length and the allocated bytes released. On shutdown the runner
+signals the worker between chunks and waits up to two seconds for cleanup.
+No deployment or operator cleanup script moves rollouts.
 
 ### End a managed seat
 

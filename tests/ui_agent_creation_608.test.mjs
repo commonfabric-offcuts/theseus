@@ -1,6 +1,93 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AgentCreation } from '../web/agent-creation.mjs';
+import { AgentCreation, AgentDraft } from '../web/agent-creation.mjs';
+import { AgentColors } from '../web/colors.mjs';
+
+test('resuming setup restores only the confirmed agent’s color and keeps newer choices', () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+  const bootstrap = {
+    instance_id: 'fixture', actor: 'owner', actor_kind: 'human',
+    authority: { authority_id: 'authority', authority_epoch: 'epoch' },
+  };
+  const fresh = () => new AgentColors({ api: {}, instanceId: 'fixture', authority: () => bootstrap.authority });
+  const colors = fresh();
+  const options = { bootstrap, storage, colors, workspace: 'work' };
+  const creator = new AgentCreation(options);
+  const save = actor_id => creator.save({ configured: true, receipts: {
+    agent: { result: { agent: { id: 'zinnia', name: 'Zinnia' } } },
+    color: { result: { actor_id, color: 'violet', color_revision: 1 } },
+  } });
+  save('other');
+  new AgentCreation(options);
+  assert.equal(colors.chosen('other'), null);
+  assert.equal(colors.chosen('zinnia'), null);
+  save('zinnia');
+  new AgentCreation(options);
+  assert.equal(colors.chosen('zinnia'), 'violet');
+  assert.equal(colors.envelope('zinnia', 'peach').envelope.expected.color_revision, 1);
+  colors.remember('zinnia', { color: 'peach', color_revision: 2 });
+  new AgentCreation(options);
+  assert.equal(colors.chosen('zinnia'), 'peach');
+  const reloaded = new AgentCreation({ ...options, colors: fresh() });
+  assert.equal(reloaded.colors.chosen('zinnia'), 'peach');
+  assert.equal(reloaded.colors.envelope('zinnia', 'green').envelope.expected.color_revision, 2);
+  assert.equal(reloaded.record.receipts.color.result.color, 'violet');
+  reloaded.colors.remember('zinnia', { color: null, color_revision: 3 });
+  reloaded.keepLatestColor();
+  const reset = new AgentCreation({ ...options, colors: fresh() });
+  assert.equal(reset.colors.chosen('zinnia'), null);
+  assert.equal(reset.colors.envelope('zinnia', 'green').envelope.expected.color_revision, 3);
+});
+
+for (const hosted of [true, false]) {
+  test(`Team refreshes during a delayed ${hosted ? 'seat' : 'sign-in'} read cause one follow-up`, async () => {
+    const agent = { id: 'arrival' }, team = { workspace_id: 'work' };
+    const seat = { id: 'seat', agent_id: agent.id, version: 1, state: 'pending' };
+    const first = Promise.withResolvers();
+    const reads = [];
+    const draft = Object.assign(Object.create(AgentDraft.prototype), {
+      workspace: team.workspace_id, teams: new Map(), current: () => true,
+      creation: { record: { form: { primary: { id: team.workspace_id } } } },
+      created: { agent, seat: hosted ? seat : null }, done: {}, state: { dataset: {} },
+      paint() {}, finish() {},
+      read(view, target) {
+        reads.push([view, target]);
+        if (reads.length === 1) return first.promise;
+        return hosted ? { seat: { ...seat, version: 2, state: 'ready' } } : { ...target, signed_in_ms: 200 };
+      },
+    });
+    const pending = draft.observe(team);
+    await draft.observe(team);
+    await draft.observe(team);
+    assert.equal(reads.length, 1);
+    first.resolve(hosted ? { seat } : { ...team, actor_id: agent.id, signed_in_ms: null });
+    await pending;
+    assert.equal(reads.length, 2);
+    assert.deepEqual(reads[1], reads[0]);
+    assert.equal(draft.settled, true);
+  });
+}
+
+test('a canceled roster catch-up keeps setup until Team catches up with the Ready seat', async () => {
+  const seat = { id: 'seat', agent_id: 'arrival', version: 1, state: 'pending' };
+  const team = state => ({ workspace_id: 'work', items: [{ actor_id: seat.agent_id, seat_state: state }] });
+  let refreshes = 0, finishes = 0;
+  const draft = Object.assign(Object.create(AgentDraft.prototype), {
+    workspace: 'work', teams: new Map(), current: () => true,
+    creation: { record: { form: { primary: { id: 'work' } } } },
+    created: { agent: { id: seat.agent_id }, seat }, state: { dataset: {} }, done: {},
+    paint() {}, finish() { finishes++; },
+    read: async () => ({ seat: { ...seat, state: 'ready', version: 2 } }),
+    refresh: async () => { refreshes++; return false; },
+  });
+  await draft.observe(team('pending'));
+  assert.equal(refreshes, 1);
+  assert.equal(finishes, 0);
+  await draft.observe(team('ready'));
+  assert.equal(refreshes, 1);
+  assert.equal(finishes, 1);
+});
 
 test('hosted creation writes the kickoff prompt with the seat and keeps the Core baseline', async () => {
   const requests = [];

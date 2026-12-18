@@ -60,8 +60,7 @@ function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = fal
   const mine = mayThumb(item, viewer) && thumbs.some(thumb => thumb.actor_id === viewer);
   const chip = node(doc, mine && repeat ? 'button' : 'span', undefined, 'reaction-count reaction-stale');
   chip.append(node(doc, 'span', '👍', 'reaction-stale-emoji'), doc.createTextNode(' ' + thumbs.length));
-  chip.title = 'Thumbed before the latest edit: ' + thumbNames(thumbs, viewer, nameOf).join(', ');
-  chip.setAttribute('aria-label', chip.title);
+  chip.setAttribute('aria-label', 'Thumbed before the latest edit: ' + thumbNames(thumbs, viewer, nameOf).join(', '));
   if (mine) {
     chip.setAttribute('aria-pressed', 'false');
     if (repeat) {
@@ -121,8 +120,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     const words = names ? `Thumbs-up: ${names}.` : 'Thumbs-up: none yet.';
     const add = first ? 'Press to mark it read and understood.' : 'Press to add yours.';
     const action = mine ? 'Press to take yours off.' : add;
-    count.title = allowed ? `${words} ${action}` : words;
-    count.setAttribute('aria-label', count.title);
+    count.setAttribute('aria-label', allowed ? `${words} ${action}` : words);
     if (allowed) {
       count.type = 'button';
       count.dataset.react = 'thumb';
@@ -153,7 +151,7 @@ export function paintThumbPending(button, pending = null) {
   if (!button) return;
   if (pending === null) { button.removeAttribute('aria-busy'); delete button.dataset.thumbPending; return; }
   button.setAttribute('aria-busy', 'true'); button.dataset.thumbPending = String(pending);
-  button.title = thumbPendingWords(pending); button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-label', thumbPendingWords(pending));
 }
 
 // One owner of the decision words, eligibility and recorded answers. A card
@@ -249,8 +247,7 @@ export function paintReaderThumb(button, item, viewer, busy = false, pending = n
   // This is the reader's own action; the message carries the shared count.
   button.textContent = '👍';
   button.setAttribute('aria-pressed', String(on)); button.disabled = busy;
-  button.title = on ? 'You said you read and understood it. Press to take it back.' : 'Thumbs-up: read and understood';
-  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-label', on ? 'You said you read and understood it. Press to take it back.' : 'Thumbs-up: read and understood');
   paintThumbPending(button, pending);
   if (pending !== null) button.textContent = '👍 …';
 }
@@ -263,8 +260,7 @@ export function paintReaderReactions(line, item, viewer, kind, { busy = false, a
   if (thumbs.length) {
     const names = thumbNames(thumbs, viewer, nameOf).join(', ');
     parts.push(node(doc, 'span', `👍 ${thumbs.length} ${names}`));
-    line.title = `👍 ${names}: read and understood`;
-  } else line.removeAttribute('title');
+  }
   if (earlier.length) parts.push(earlierThumbChip(doc, item, earlier, viewer, { busy, repeat, nameOf }));
   parts.push(...answerParts(doc, item, viewer, kind, { buttons: true, busy, answer, nameOf, prior: [...line.children] }));
   // Reuse a decision button while it still answers this exact source. A

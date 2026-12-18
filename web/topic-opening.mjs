@@ -1,22 +1,34 @@
 import { checkedView, scopedChangesPage, supportsAdmission } from './freshness.mjs';
 import { topicLinkNeedsLookup } from './topic-link-route.mjs';
+import { displayView } from './read-notices.mjs';
 
 const OPENING_DOSSIERS = 8;
 // Core includes a root, up to two recent replies, and one moved reply per dossier.
 const OPENING_CARDS = OPENING_DOSSIERS * 4;
 
 export function openingTopic(route, confirmedTopicId = null) {
-  return route?.kind === 'topic' && !topicLinkNeedsLookup(route, confirmedTopicId) &&
-    Object.keys(route).every(key => ['kind', 'id', 'at', 'page'].includes(key)) ? route.id : null;
+  if (route?.kind !== 'topic' || topicLinkNeedsLookup(route, confirmedTopicId)) return null;
+  // These two actions run after admission on the ordinary topic page.
+  // Neither can be combined with a page, landing address, or menu choice.
+  const keys = Object.keys(route);
+  if (keys.includes('act')) return ['topic-write', 'topic-rename'].includes(route.act) &&
+    keys.every(key => ['kind', 'id', 'act'].includes(key)) ? route.id : null;
+  return keys.every(key => ['kind', 'id', 'at', 'page'].includes(key)) ? route.id : null;
 }
 
-export async function readTopicOpening(api, bootstrap, topicId, options) {
+export function answerDismissalArgs(bootstrap, dismissals) {
+  const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
+  return dismissals?.key === key && dismissals.answers?.size
+    ? { dismissed_answers: Object.fromEntries(dismissals.answers) } : {};
+}
+
+export async function readTopicOpening(api, bootstrap, topicId, options, dismissals) {
   if (!topicId || !supportsAdmission(bootstrap)) return null;
   let answer;
   try {
-    answer = checkedView(await api.view('topic_opening', { topic_id: topicId }, options), bootstrap.instance_id);
+    answer = checkedView(await displayView(api, 'topic_opening', { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) }, options), bootstrap.instance_id);
   } catch (error) {
-    // An earlier server, unsupported topic kind or full page can still open
+    // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.
     const code = error.details?.error?.code ?? error.code;
     if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
@@ -32,7 +44,7 @@ export function confirmTopicOpening(answer, bootstrap, topicId) {
     const feed = checkedView(answer.feed, bootstrap.instance_id);
     const checkpoint = scopedChangesPage(answer.topic_changes, bootstrap, { kind: 'topic', id: topicId });
     const actor = scopedChangesPage(answer.actor_changes, bootstrap, { kind: 'actor', id: bootstrap.actor });
-    if (answer.topic_id !== topicId || header.topic?.id !== topicId || header.topic.kind !== 'topic' ||
+    if (answer.topic_id !== topicId || header.topic?.id !== topicId || !['topic', 'conversation'].includes(header.topic.kind) ||
         typeof header.topic.workspace_id !== 'string' || header.summary?.topic_id !== topicId ||
         !Array.isArray(header.participants) || feed.topic_id !== topicId ||
         !Array.isArray(feed.dossiers) || feed.dossiers.length > OPENING_DOSSIERS ||

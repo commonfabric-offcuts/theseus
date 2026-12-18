@@ -617,7 +617,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await shot(p, 'reading-' + name.replaceAll(' ', '-') + '-note');
       const b = await p.evaluate(`(()=>{const n=document.querySelector(${JSON.stringify(corner)}),b=n.getBoundingClientRect();return {w:b.width,h:b.height,name:n.getAttribute('aria-label'),title:n.title}})()`);
       assert.ok(b.w>=44-layoutTolerancePx&&b.h>=44-layoutTolerancePx, 'layoutTolerancePx=1: note corner is a 44px target');
-      assert.equal(b.name, 'Open your private note'); assert.equal(b.title,b.name);
+      assert.equal(b.name, 'Open your private note'); assert.equal(b.title, '');
       await closeReader(p, size==='laptop'?'laptop':'phone');
       // Close returns to the corner; a native Tab/Shift-Tab returns there too.
       await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(corner)})`), 'focus returns to note corner');
@@ -1758,9 +1758,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       assert.match((await said()).words, /^You replied at \d{1,2}:\d{2}/, device + ': it says when');
       if (device === 'laptop') {
         await away(p);
-        await until(async () => (await said()).shown === 0, 'laptop: the words are hidden until the pointer comes');
         await p.point(arrow, 'move');
-        await until(async () => (await said()).shown === 1, 'laptop: under the pointer it says "You replied at"');
+        assert.equal((await said()).shown, 0, 'laptop: hovering the reply arrow opens nothing');
         await shot(p, 'reading-replied-laptop');
         await p.point(arrow);
       } else {
@@ -1807,7 +1806,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       shown:b.width>0&&b.height>0&&w.getClientRects().length>0,inside:b.left>=k.left&&b.right<=k.right&&b.top>=k.top&&b.bottom<=k.bottom,
       running:[...w.children].filter(d=>getComputedStyle(d).animationName==='item-waiting').length,
       ink:[...w.children].every(d=>getComputedStyle(d).backgroundColor===ink)}})(document.querySelector(${JSON.stringify(card(id))}))`);
-  const showing = d => d !== null && d.count === 3 && d.role === 'img' && d.label === WAITING && d.title === WAITING && d.shown && d.inside && d.ink;
+  const showing = d => d !== null && d.count === 3 && d.role === 'img' && d.label === WAITING && d.title === '' && d.shown && d.inside && d.ink;
   // What Core says of each of the person's messages in a topic: whether it waits for a reply, by its words.
   const waits = async topic => Object.fromEntries((await view('topic_messages', { topic_id: topic, direction: 'before', limit: 50 })).items
     .filter(item => item.author_id === facts.actor).map(item => [item.body, item.awaiting_reply]));
@@ -2013,7 +2012,13 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   // A topic with aim-core and aim-ux in it, and two messages of aim-core's to the person.
   const atSeed = topic => seed(topic, [['ux', { sender: 'aim-ux', join: true, body: 'aim-ux is here too.' }],
     ['a', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Message A from aim-core.' }],
-    ['b', { sender: 'aim-core', addressees: [facts.actor], body: 'Message B from aim-core.' }]]);
+    ['b', { sender: 'aim-core', addressees: [facts.actor], body: 'Message B from aim-core.' }]]
+    .map(([key, args]) => [key, { ...args, divergence_reason: 'Seed independent recipient checks in this fixture.' }]));
+
+  const linkedReader = async (p, topic, id, starts) => {
+    await p.send('Page.navigate', { url: facts.origin + '/?' + new URLSearchParams({ topic, message: id }) });
+    await until(async () => (await readerOn(p))?.includes(starts), `The Reader opens on ${starts}`);
+  };
 
   await check('reading a leading @name says who the writing goes to as it is typed, "To aim-ux", in the topic\'s composer and the Reader, and with none the default', async () => {
     for (const device of Object.keys(DEVICES)) {
@@ -2027,28 +2032,28 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           await becomes(() => toLine(p, line), want, `${device} ${field}: after "${text}" the line says ${JSON.stringify(want)}`);
         }
       };
-      // The topic's composer goes to everyone here by default, and to aim-ux once the writing starts with @aim-ux.
+      // The topic's composer goes to everyone by default. Prose mentions add recipients.
       await into(p, device, '#inline-writing-body');
       await becomes(() => toLine(p, '#inline-writing-to'), 'To everyone here', device + ' composer: nobody named, everyone here');
-      await types('composer', '#inline-writing-to', [['@aim', 'To everyone here'], ['-ux', 'To aim-ux'], [' and @AIM-CORE', 'To aim-ux'], [' see above', 'To aim-ux']]);
+      await types('composer', '#inline-writing-to', [['@aim', 'To everyone here'], ['-ux', 'To aim-ux'], [' and @AIM-CORE', 'To aim-ux and aim-core'], [' see above', 'To aim-ux and aim-core']]);
       await shot(p, 'reading-at-hint-composer-' + device);
-      // Not at the start, or naming nobody here: plain text, and the default stands, said quietly.
+      // A middle mention also adds its recipient. An unmatched mention leaves the default audience.
       await p.evaluate(`document.querySelector('#inline-writing-body').select()`);
-      await types('composer', '#inline-writing-to', [['Hello @aim-ux', 'To everyone here']]);
+      await types('composer', '#inline-writing-to', [['Hello @aim-ux', 'To aim-ux']]);
       await p.evaluate(`document.querySelector('#inline-writing-body').select()`);
       await types('composer', '#inline-writing-to', [['@nobody hello', 'To everyone here'], ['', 'To everyone here']]);
       assert.equal(await p.evaluate(`document.querySelector('#inline-notice').hidden`), true, device + ' composer: an @word naming nobody raises no notice');
-      // The Reader's reply goes to the author it answers by default, and to aim-ux once it starts with @aim-ux.
-      await openReader(p, device, ids.a, 'Message A from aim-core.');
+      // The Reader preserves the reply author while @aim-ux adds a recipient.
+      await linkedReader(p, topic, ids.a, 'Message A from aim-core.');
       await into(p, device, '#writing-body');
       await becomes(() => toLine(p, '#writing-to'), 'To aim-core', device + ' Reader: the author it answers by default');
-      await types('Reader', '#writing-to', [['@aim-u', 'To aim-core'], ['x', 'To aim-ux'], [', @aim-core: both', 'To aim-ux and aim-core']]);
+      await types('Reader', '#writing-to', [['@aim-u', 'To aim-core'], ['x', 'To aim-core and aim-ux'], [', @aim-core: both', 'To aim-core and aim-ux']]);
       await shot(p, 'reading-at-hint-reader-' + device);
       await p.evaluate(`document.querySelector('#writing-body').select()`);
       await types('Reader', '#writing-to', [['Thanks', 'To aim-core']]);
       // The @word stays in the writing as typed.
       await p.evaluate(`document.querySelector('#writing-body').select()`);
-      await types('Reader', '#writing-to', [['@aim-ux over to you', 'To aim-ux']]);
+      await types('Reader', '#writing-to', [['@aim-ux over to you', 'To aim-core and aim-ux']]);
       assert.equal(await valueOf(p, '#writing-body'), '@aim-ux over to you', device + ' Reader: the words stay as written');
       await closeReader(p, device);
       assert.deepEqual(p.errors, []);
@@ -2056,7 +2061,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     }
   });
 
-  await check('reading a reply to someone else\'s message that starts with @name is recorded to that member, and one without keeps its author', async () => {
+  await check('reading a reply with a prose @name is recorded to that member and the author', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-at-send-' + device;
       const ids = await atSeed(topic);
@@ -2075,7 +2080,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       };
       // A reply in the Reader, written and sent as the person does; what the line said before Send.
       const reply = async (id, starts, text) => {
-        await openReader(p, device, id, starts);
+        await linkedReader(p, topic, id, starts);
         await into(p, device, '#writing-body');
         await p.send('Input.insertText', { text });
         await until(async () => await valueOf(p, '#writing-body') === text, `${device}: "${text}" is written`);
@@ -2100,14 +2105,14 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         await press(p, device, '#inline-send');
         await until(async () => (await mine()).some(([body]) => body === text), `${device}: Core holds "${text}"`);
       }
-      // Core records the @named member in place of the author it answers, the words as written, and the default without one.
+      // Core records the reply target and the prose recipient, and keeps the words as written.
       assert.deepEqual(await mine(), [
-        ['@aim-ux can you reply here when your tool is running?', ['aim-ux'], ids.a],
-        ['Thanks, @aim-ux will look', ['aim-core'], ids.b],
+        ['@aim-ux can you reply here when your tool is running?', ['aim-core', 'aim-ux'], ids.a],
+        ['Thanks, @aim-ux will look', ['aim-core', 'aim-ux'], ids.b],
         ['@aim-ux please check the build', ['aim-ux'], null],
-        ['For everyone', [], null]], device + ': Core records each to the member its leading @name names, else to the default');
+        ['For everyone', [], null]], device + ': Core adds each prose recipient to the saved addressees');
       // Each as the composer said before Send.
-      assert.deepEqual(said, ['To aim-ux', 'To aim-core', 'To aim-ux', 'To everyone here'], device + ': the line said whom Core then recorded');
+      assert.deepEqual(said, ['To aim-core and aim-ux', 'To aim-core and aim-ux', 'To aim-ux', 'To everyone here'], device + ': the line said whom Core then recorded');
       assert.deepEqual(p.errors, []);
       await p.close();
     }
@@ -2123,7 +2128,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await control({ method: 'navigation_workspaces', workspaces: [{ id: outcome, title: 'At names ' + device, team: ['fable', 'aim-spec'], coordinator: 'fable' }] });
       const conversation = (await view('conversation', { workspace_id: outcome })).conversation.topic_id;
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'At names ' + device, workspace_id: outcome }] });
-      const say = async (n, topicId, more) => (await control({ method: 'agent_message', operation_id: `${outcome}-${n}`, topic_id: topicId, source: 'topic', ...more })).result.message_id;
+      const say = async (n, topicId, more) => (await control({ method: 'agent_message', operation_id: `${outcome}-${n}`, topic_id: topicId, source: 'topic', ...more,
+        ...(more.reply_to ? { reply_without_quote: 'The synthetic reply addresses the whole question.' }
+          : { divergence_reason: 'Seed independent audience checks in this fixture.' }) })).result.message_id;
       const status = await say(0, conversation, { sender: 'fable', addressees: [facts.actor], body: 'The wake check is in.' });
       const fable = await say(1, topic, { sender: 'fable', join: true, addressees: [facts.actor], body: 'Fable in the topic.' });
       await say(2, topic, { sender: 'warp', join: true, body: 'Warp is here too.' });
@@ -2152,17 +2159,17 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${id}"]')) && window.fetchesOut === 0`), device + ': the page shows the message sent');
       };
 
-      // In the conversation, a reply to fable's message that starts with @aim-spec goes to aim-spec, as the line says.
+      // In the conversation, a reply to fable's message that starts with @aim-spec also goes to aim-spec, as the line says.
       const tony = '@aim-spec can you reply here when your tool for watching this topic is running?';
       const p = await open('reading-at-team-conversation-' + device, device, conversation, status);
-      await openReader(p, device, status, 'The wake check is in.');
+      await linkedReader(p, conversation, status, 'The wake check is in.');
       await into(p, device, '#writing-body');
       await becomes(() => toLine(p, '#writing-to'), 'To fable', device + ' conversation Reader: fable, whose message it answers, by default');
-      await types(p, '#writing-to', [['@aim-sp', 'To fable'], [tony.slice('@aim-sp'.length), 'To aim-spec']]);
+      await types(p, '#writing-to', [['@aim-sp', 'To fable'], [tony.slice('@aim-sp'.length), 'To fable and aim-spec']]);
       await shot(p, 'reading-at-team-conversation-' + device);
       await press(p, device, '#send-reply');
       await settled(p, conversation, tony);
-      assert.deepEqual(await recorded(conversation, tony), [['aim-spec'], status], device + ': Core records it to aim-spec, in place of fable');
+      assert.deepEqual(await recorded(conversation, tony), [['fable', 'aim-spec'], status], device + ': Core records it to fable and aim-spec');
       // aim-spec answers it where it was asked.
       const asked = (await view('topic_messages', { topic_id: conversation, direction: 'before', limit: 50 })).items.find(entry => entry.body === tony).id;
       const running = await say(3, conversation, { sender: 'aim-spec', reply_to: asked, addressees: [facts.actor], body: 'It is running now.' });
@@ -2182,18 +2189,18 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       // In the outcome's topic, a reply to fable's message names aim-spec, on the team and not in the topic.
       const q = await open('reading-at-team-topic-' + device, device, topic, fable);
       const over = '@aim-spec over to you';
-      await openReader(q, device, fable, 'Fable in the topic.');
+      await linkedReader(q, topic, fable, 'Fable in the topic.');
       await into(q, device, '#writing-body');
-      await types(q, '#writing-to', [['@aim-spec', 'To aim-spec'], [' over to you', 'To aim-spec']]);
+      await types(q, '#writing-to', [['@aim-spec', 'To fable and aim-spec'], [' over to you', 'To fable and aim-spec']]);
       await press(q, device, '#send-reply');
       await settled(q, topic, over);
-      assert.deepEqual(await recorded(topic, over), [['aim-spec'], fable], device + ': Core records the topic\'s reply to aim-spec, in place of fable');
+      assert.deepEqual(await recorded(topic, over), [['fable', 'aim-spec'], fable], device + ': Core records the topic\'s reply to aim-spec, in place of fable');
       // warp, in the topic and not on the team, is someone writing here goes to, and no one in the conversation:
       // the same words moved there by one tap on To go to fable, whose message they answer.
       const there = '@warp are you there?';
-      await openReader(q, device, again, 'Fable again in the topic.');
+      await linkedReader(q, topic, again, 'Fable again in the topic.');
       await into(q, device, '#writing-body');
-      await types(q, '#writing-to', [[there, 'To warp']]);
+      await types(q, '#writing-to', [[there, 'To fable and warp']]);
       // On a phone In is in the who panel, which the who chip opens and Done closes (docs/reader.md).
       const panel = shown => q.evaluate(`!document.querySelector('#who-panel').hidden === ${shown}`);
       if (device === 'phone') { await press(q, device, '#who-chip'); await until(() => panel(true), 'phone: the who panel opens'); }
@@ -2251,7 +2258,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await control({ method: 'agent_thumb', operation_id: name + '-ux', sender: 'aim-ux', message_id: ids.elsewhere });
       await fromAbout();
       assert.ok(await readerCounts(p, 1, ['aim-ux']), `${device}: the Reader shows 👍 1 and aim-ux: ${JSON.stringify(await readerSays(p))}`);
-      assert.deepEqual(await thumb(), { text: '👍', title: 'Thumbs-up: read and understood', label: 'Thumbs-up: read and understood' }, `${device}: the composer's 👍 stays the reader's own`);
+      assert.deepEqual(await thumb(), { text: '👍', title: '', label: 'Thumbs-up: read and understood' }, `${device}: the composer's 👍 stays the reader's own`);
       await shot(p, name);
       await closeReader(p, device);
       assert.deepEqual(p.errors, []); await p.close();
@@ -2265,19 +2272,19 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         ['theirs', { sender: 'aim-core', join: true, body: 'A message with another person’s thumbs-up.' }]]);
       await control({ method: 'agent_thumb', operation_id: topic + '-other', sender: 'aim-ux', message_id: ids.theirs });
       const p = await open(topic, device, topic, ids.theirs);
-      const button = () => p.evaluate(`(b=>({text:b.textContent,pressed:b.getAttribute('aria-pressed'),title:b.title}))(document.querySelector('#thumb-source'))`);
+      const button = () => p.evaluate(`(b=>({text:b.textContent,pressed:b.getAttribute('aria-pressed'),label:b.getAttribute('aria-label')}))(document.querySelector('#thumb-source'))`);
       const count = () => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.theirs) + ' .reaction-number')})?.textContent`);
-      const off = { text: '👍', pressed: 'false', title: 'Thumbs-up: read and understood' };
+      const off = { text: '👍', pressed: 'false', label: 'Thumbs-up: read and understood' };
       await readerByClick(p, device, ids.theirs, 'A message with another');
       assert.deepEqual(await button(), off, device + ': someone else’s reaction is not on the composer button');
       assert.equal(await count(), '1', device + ': the message retains the aggregate');
-      assert.ok(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.theirs) + ' .reaction-count')}).title.includes('aim-ux')`), device + ': the message names the other reader');
+      assert.ok(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.theirs) + ' .reaction-count')}).getAttribute('aria-label').includes('aim-ux')`), device + ': the message names the other reader');
       await press(p, device, '#thumb-source');
       await until(async () => await thumbsBy(ids.theirs, facts.actor) === 1 && await readerOn(p) === null, device + ': your thumb records once and closes the Reader');
       await until(() => foldedRow(p, ids.theirs), device + ': your thumb folds the card');
       await unfoldRow(p, device, ids.theirs);
       await readerByClick(p, device, ids.theirs, 'A message with another');
-      assert.deepEqual(await button(), { text: '👍', pressed: 'true', title: 'You said you read and understood it. Press to take it back.' }, device + ': your own state is selected without the aggregate');
+      assert.deepEqual(await button(), { text: '👍', pressed: 'true', label: 'You said you read and understood it. Press to take it back.' }, device + ': your own state is selected without the aggregate');
       assert.equal(await count(), '2', device + ': both reactions remain on the message');
       assert.ok(await readerCounts(p, 2, ['you', 'aim-ux']), device + ': and the Reader shows both: ' + JSON.stringify(await readerSays(p)));
       await press(p, device, '#thumb-source');
@@ -3580,11 +3587,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     const ids = await seed(topic, [['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'From aim-core.' }],
       ['mine', { sender: 'person', addressees: ['aim-core'], body: 'Mine, for aim-core to thumb up.' }]]);
     const p = await open('reading-live-thumb', 'laptop', topic, ids.mine);
-    const count = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(ids.mine) + ' > .message-reactions .reaction-count')});return c?{number:c.querySelector('.reaction-number').textContent,title:c.title}:null})()`);
+    const count = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(ids.mine) + ' > .message-reactions .reaction-count')});return c?{number:c.querySelector('.reaction-number').textContent,label:c.getAttribute('aria-label')}:null})()`);
     assert.equal(await count(), null, 'no count before the agent thumbs it up');
     await control({ method: 'agent_thumb', operation_id: topic + '-on', sender: 'aim-core', message_id: ids.mine });
     await until(async () => (await count())?.number === '1', 'the card counts the agent\'s thumbs-up, with no reload');
-    assert.equal((await count()).title, '👍 aim-core: read and understood', 'and names the agent');
+    assert.match((await count()).label, /^Thumbs-up: aim-core\./, 'and names the agent');
     await control({ method: 'agent_thumb', operation_id: topic + '-off', sender: 'aim-core', message_id: ids.mine, thumbed: false });
     await until(async () => await count() === null, 'taken back, the count goes');
     assert.deepEqual(p.errors, []);

@@ -1,15 +1,14 @@
-import { WorkspacePages, routeHref, paintUnread, reread, PAGE, landsOnUnread, topicTarget, UNREAD_TIP, UNREAD_LOOKUP_ERROR } from './topic-navigation.mjs';
+import { WorkspacePages, routeHref, paintUnread, reread, PAGE, landsOnUnread, topicTarget, UNREAD_LOOKUP_ERROR } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { BRING_BACK, BRING_BACK_BUSY, BRING_BACK_TITLE, bringBackName, endedRowWords, wordButton } from './outcome-end.mjs';
 
 export class OutcomeRail {
-  // peek, when given, opens what a row's light is made of (outcome-light.mjs);
-  // painted hears the rows after every read, so a line that counts them
+  // Painted hears the rows after every read, so a line that counts them
   // agrees, and null when they could not be read, so it shows no stale rows.
   // reader and bringBack(item): on the Outcomes home, the owner of an archived or completed outcome brings it back from
   // its row under "Archived (N)" (item 404); bringBack resolves once Core has taken it, or throws its words.
-  constructor({instanceId,current,host,more,retry,message,empty,read,open,denied,pageMax=PAGE,peek=null,painted=()=>{},reader=null,bringBack=null,readUnread=null,navigationCurrent=()=>()=>true}) {
-    Object.assign(this,{current,host,more,retry,message,empty,open,isDenied:denied,pageMax,peek,painted,reader,bringBack,readUnread,navigationCurrent});
+  constructor({instanceId,current,host,more,retry,message,empty,read,open,denied,pageMax=PAGE,painted=()=>{},reader=null,bringBack=null,readUnread=null,navigationCurrent=()=>()=>true}) {
+    Object.assign(this,{current,host,more,retry,message,empty,open,isDenied:denied,pageMax,painted,reader,bringBack,readUnread,navigationCurrent});
     this.unreadChoice=0;
     // Reached outcomes fold into one "Reached (N)" line at the end of the list, which opens them (D42); archived and
     // completed ones into one "Archived (N)" line directly above it (item 404).
@@ -110,10 +109,9 @@ export class OutcomeRail {
       // The grey line carries where the outcome stands (item 86); the id stays at the top of its own page.
       paintRowLight(link.children[1],item.light);
       if(item.title_truncated)link.children[1].append(' · title shortened');
-      this.peek?.attach(link,item);
       const badge=paintUnread(link.children[0],item);
       if(badge&&this.readUnread){
-        badge.dataset.lands='unread';badge.title=UNREAD_TIP;
+        badge.dataset.lands='unread';
         const keys=document.createElement('span');keys.className='sr-only';
         keys.textContent='. Return opens the oldest unread message';link.children[0].append(keys);
       }
@@ -126,7 +124,6 @@ export class OutcomeRail {
     // An open line reads its rows again with the list, so an outcome archived or brought back elsewhere shows here live.
     if(this.ended.open&&!this.ended.hidden&&this.pages.started)this.readEnded();
     this.empty.hidden=this.denied||!this.pages.started||items.length>0;
-    this.peek?.refresh();
   }
   async openUnread(item,choice) {
     const navigationCurrent=this.navigationCurrent();

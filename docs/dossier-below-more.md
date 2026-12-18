@@ -1,9 +1,10 @@
 # A dossier below More (355)
 
-Swipe right on a dossier title to put the whole dossier below More messages
-for you. On a laptop, a two-finger trackpad swipe archives as it passes 80
-pixels across. On a phone, swipe the title at least 80 pixels to the right
-and lift. Rows in the Dock also swipe right to archive. A closed row
+Swipe right on a dossier title to close it into the Dock for you.
+On a laptop, swipe 80 pixels across with two fingers on the trackpad.
+Hold Command to archive or Shift and Command to move the dossier to Trash.
+On a phone, swipe the title at least 80 pixels to the right and lift.
+Use the menu for Archive or Trash. A closed Dock row
 flashes on a right swipe and returns to the feed and lands at its title on
 a left swipe of at least 80 pixels. An open row springs back after a left swipe.
 
@@ -19,10 +20,10 @@ A refused write restores the previous state. The card flies to its row in
 440 ms and returns in 300 ms. With reduced motion
 the move happens at once.
 Swiping a starred message closes its dossier. Swiping another message folds it for you. The menu offers Archive
-and Bring back. In a topic, the Reader's More menu describes the Archive
-action for a starred dossier as “Close · it stays in the Dock”. Command-Z
+and Bring back. The dossier menu describes what happens to a starred
+dossier when closed. The Reader’s ⋯ omits this action. Command-Z
 reverses the act. More works even with no older page. On desktop with the
-Dock open, swiping a starred dossier in the feed makes its rail row current
+Dock open, swiping a dossier into the Dock from the feed makes its rail row current
 at release. Focus moves to that row when the flight lands, using only the
 rail's scroll. A newer press, key or focus change keeps its own focus while
 the swiped row remains current. Archive, moving to or out of Trash, and removing the star that kept a dossier on show use one-line
@@ -75,7 +76,11 @@ Topic-message pages also carry
 where `name` and `name_revision` are the dossier's short name as its first
 message holds it (docs/reply-stacks.md), so a page holding only replies shows it,
 and `join_revision` is its first message's join revision, so such a page joins
-the whole dossier fenced as Core holds it (item 550). `placed` and
+the whole dossier fenced as Core holds it (item 550). A position also carries
+`joined_source_id`, the ID of one current, readable joined source, when the
+dossier has any, even on a page without the source. Its removal triggers a
+refresh to check for another source. A reply alone or a previous
+join that has been split back out leaves this field absent. `placed` and
 `place_revision` are the reader's own place for the dossier, on its first
 message, and its revision: such a page sorts the dossier by it and places it
 fenced on it, whatever of the dossier it has loaded (item 550). `places` lists

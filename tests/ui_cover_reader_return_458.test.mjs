@@ -19,7 +19,7 @@ function readerCover({ loaded = false, removeOnClose = false } = {}) {
   } };
   const bindings = {
     $: id => id === 'reader-cover' ? readerHost : {},
-    installCoverQuote: options => options, reader, registry, topic, messageEntries,
+    installCoverQuote: options => options, reader, registry, topic, messageEntries, dossierPaging: {},
     coverActionAvailable: id => id === topic.id, run: work => work(),
     landOnMessage: async (id, { current, dossier }) => {
       assert.equal(id, 'root');

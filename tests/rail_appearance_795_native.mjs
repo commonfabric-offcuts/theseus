@@ -196,7 +196,7 @@ try {
                     assert.equal(picked.selected, index);
                     assert.ok(picked.swatchesUnpainted, label + ' swatch buttons stay transparent');
                     assert.equal(picked.highlight, hex);
-                    assert.equal(picked.ink, name === 'red' ? '#fff' : '#1b1404');
+                    assert.equal(picked.ink, '#1b1404');
                     assert.match(picked.text, /^#[0-9a-f]{6}$/);
                     assert.match(picked.soft, /^#[0-9a-f]{6}$/);
                     const warm = ['red', 'orange', 'salmon', 'apricot'].includes(name);

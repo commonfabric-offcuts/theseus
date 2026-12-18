@@ -14,6 +14,7 @@ import { feedFence } from './feed-fence-copy.mjs';
 // window, so the page still scrolls
 // beside the card. Opening it still shows it whole.
 import { formatWords } from './message-format.mjs';
+import { cardWordOptions } from './message-card-content.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { isBusy } from './api.mjs';
 
@@ -35,7 +36,7 @@ const COVER_REST_MS = 500;
 
 export class CardScroll {
   // press: the page's PressHold, which a redraw of the words waits on.
-  constructor({ read, press = null, displayRules = () => [], changes = null, changed = () => {}, hold = paint => paint() }) { this.read = read; this.press = press; this.displayRules = displayRules; this.changes = changes; this.changed = changed; this.hold = hold; this.loading = new WeakMap(); this.wholes = new Map(); this.revisions = new Map(); this.strikes = new Map(); this.bases = new Map(); this.epochs = new Map(); this.ends = new Map(); }
+  constructor({ read, press = null, displayRules = () => [], changes = null, changed = () => {}, hold = paint => paint(), editableCode = () => false }) { this.read = read; this.press = press; this.displayRules = displayRules; this.changes = changes; this.changed = changed; this.hold = hold; this.editableCode = editableCode; this.loading = new WeakMap(); this.wholes = new Map(); this.revisions = new Map(); this.strikes = new Map(); this.bases = new Map(); this.epochs = new Map(); this.ends = new Map(); }
   // Cover words are already drawn. One set of feed listeners offers native
   // scrolling to the cover someone stops on, focuses, or taps.
   watchCovers(doc) {
@@ -164,7 +165,7 @@ export class CardScroll {
       const end = previous.get(card), revision = revisionOf(item);
       const unchanged = end?.item.id === item.id && end.revision === revision;
       this.ends.set(card, { item, revision, retry: unchanged && end.retry });
-      card.dataset.dossierEnd = 'true';
+      if (card.dataset.dossierEnd !== 'true') card.dataset.dossierEnd = 'true';
       if (!item.preview || card.dataset.whole === 'shown' || unchanged) continue;
       this.observeDossierEnd(card);
     }
@@ -235,8 +236,12 @@ export class CardScroll {
     // The words the reader had scrolled to inside the box hold their place:
     // the page scrolls by as much as the box's own scroll gives back.
     const top = preview.getBoundingClientRect().top;
-    formatWords(preview, body, { replyBasis: item.preview ? this.bases.get(item.id) : item.reply_basis, agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed', revision: item.preview ? this.revisions.get(item.id) : revisionOf(item),
-      struck: item.preview ? this.strikes.get(item.id) : item.struck, displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, item.preview ? this.revisions.get(item.id) : revisionOf(item)) ?? true });
+    const revision = item.preview ? this.revisions.get(item.id) : revisionOf(item);
+    formatWords(preview, body, cardWordOptions({ ...item, preview: false,
+      reply_basis: item.preview ? this.bases.get(item.id) : item.reply_basis,
+      struck: item.preview ? this.strikes.get(item.id) : item.struck },
+    { revision, copyFences: 'feed', editableCode: this.editableCode(item), displayRules: this.displayRules(),
+      showChanges: this.changes?.shown(item.id, revision) ?? true }));
     preview.classList.add('scroll-in-place');
     card.dataset.whole = 'shown'; card.dataset.full = 'shown'; this.changed(card, item);
     card.classList.remove('scroll-in-place'); card.classList.add('show-full');
@@ -318,7 +323,7 @@ export class CardScroll {
       // Lighting a preview fetches the full text. Keep the same Copy button
       // under keyboard focus until the reader leaves it.
       const active = preview.ownerDocument?.activeElement;
-      if (active?.matches?.('.fence-copy') && preview.contains(feedFence(active) ?? active)) {
+      if (active?.matches?.('.fence-copy, .inline-code-copy') && preview.contains(feedFence(active) ?? active)) {
         active.addEventListener('blur', () => this.expand(card, item, current), { once: true });
         return false;
       }
@@ -344,7 +349,10 @@ export class CardScroll {
       }
       const paint = () => {
         card.style.maxHeight = cap;
-        formatWords(preview, body, { replyBasis: this.bases.get(item.id), agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed', revision: this.revisions.get(item.id), struck: this.strikes.get(item.id), displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, revisionOf(item)) ?? true });
+        formatWords(preview, body, cardWordOptions({ ...item, preview: false,
+          reply_basis: this.bases.get(item.id), struck: this.strikes.get(item.id) },
+        { revision: this.revisions.get(item.id), copyFences: 'feed', editableCode: this.editableCode(item),
+          displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, revisionOf(item)) ?? true }));
         preview.classList.add('scroll-in-place');
         card.classList.add('scroll-in-place');
         edges(card);

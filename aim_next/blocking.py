@@ -20,6 +20,7 @@ from .contract import Refusal, _identifier, _prefix
 from .outcome_asks import held_ask, record_ask
 from .reactions import answered_since, answered_yes, reaction_row
 from .standing_conversation import is_conversation
+from .stale_asks import closure_key
 from .message_edit import current_words, withheld
 
 # What an ask that holds something is read with (messages m): what _ask_waits and the order read. Its line is read
@@ -103,8 +104,10 @@ class AskWaits:
                 + ("ask_message_id IS NOT NULL" if include_archived else WAITS_FROM_AN_ASK)
                 + " AND NOT EXISTS (SELECT 1 FROM question_closures WHERE message_id=?)"
                   " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=?)"
-                  " AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=?)",
-                (topic["id"], member, message["id"], message["id"], message["id"])).fetchone() is None:
+                  " AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=?)"
+                  " AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=?)",
+                (topic["id"], member, message["id"], message["id"], message["id"],
+                 closure_key(message["id"], member))).fetchone() is None:
             return False
         linked = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], member)).fetchone()
         if linked is not None and not linked["active"]:
@@ -179,10 +182,16 @@ class Blocking:
             "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK + (" AND b.workspace_id=?" if workspace_id is not None else ""),
             (actor,) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
         from .dossier_feed import VisibleWaitDossiers
+        from .unfollow import Routes
 
+        # Global attention omits covered Asks before taking the first five.
+        # A direct outcome light still describes all of its own blockers.
+        routes = Routes(db, actor) if rows and workspace_id is None else None
         visibility = VisibleWaitDossiers(db, actor)
         found = []
         for row in sorted(rows, key=lambda row: order(row["kind"], row)):
+            if routes is not None and not routes.shows(row["workspace_id"], row["id"]):
+                continue
             topic = {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}
             if not self._ask_waits(db, topic, row, actor) or not visibility.includes(row["topic_id"], row["id"]):
                 continue

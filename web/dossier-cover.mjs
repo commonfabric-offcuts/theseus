@@ -1,3 +1,4 @@
+import { outsideMark } from './outside-agent.mjs';
 import { coverWithChoices, currentQuestionCover } from './question-state.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverExampleControl } from './cover-example.mjs';
@@ -16,12 +17,13 @@ import { drawSettledEntries, refreshSettledCredit, settledParagraphParts } from 
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
-import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
+import { askReview, choiceControls } from './ask-choice-controls.mjs';
+import { askCheckTier, checkDayLimit } from './ask-check-age.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { clock, timeNode } from './times.mjs';
-import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -124,7 +126,6 @@ function clippedLead(text) {
 
 function leadSnippet(doc, className, text) {
   const snippet = element(doc, 'span', className, clippedLead(text));
-  snippet.title = text;
   return snippet;
 }
 
@@ -231,8 +232,6 @@ export function doneWords(done, context) {
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
 
-const proposedTitle = ([whose, theirs]) => `Proposed: done by ${whose} thumbs up on its message, or a reply of ${theirs} to it named as the word`;
-
 // The payload's pill: a box while proposed, a tick once done, with how and when.
 export function payloadPill(doc, payload, context) {
   const done = payload.done ?? null;
@@ -249,18 +248,13 @@ export function payloadPill(doc, payload, context) {
     pill.classList.add('cover-acceptance');
     const name = done ? context.acceptedByName ?? context.ownerName : context.ownerName;
     const words = element(doc, 'span', 'pill-words', done ? `${name} accepted` : `Waiting on ${name}'s ok`);
-    if (done) {
-      pill.append(glyph('kept', doc, 15));
-      if (Number.isSafeInteger(done.at_ms)) pill.title = `${words.textContent} at ${timeNode(done.at_ms, doc).textContent}`;
-    } else pill.title = words.textContent;
+    if (done) pill.append(glyph('kept', doc, 15));
     pill.append(words);
     return pill;
   }
   const words = element(doc, 'span', 'pill-words', doneWords(done, context));
   if (done && Number.isSafeInteger(done.at_ms)) words.append(' at ', timeNode(done.at_ms, doc));
   pill.append(glyph(done ? 'kept' : 'payload', doc, 15), words);
-  pill.title = done?.how === 'answer' ? words.textContent : done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
-    : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
   return pill;
 }
 
@@ -328,20 +322,53 @@ function refreshWaitState(row, next) {
   label.replaceChildren(...current.childNodes);
 }
 
-// The cover as its sheet: where it stands; the payload, with its label, words,
-// link and pill and the message it came from; then each thing waiting on the
-// outcome's owner, with its default. context: { viewer, nameOf, topicId }.
+const systemWaitReasons = new Set([
+  'No choices or default were supplied; waiting for your response.',
+  'No choices were supplied; waiting for your response.',
+  'The topic started waiting for your reply.',
+]);
+
+const writtenWaitReason = reason => reason && !systemWaitReasons.has(reason.trim()) ? reason : null;
+
+function defaultLabel(wait, { viewer, owner, nameOf }) {
+  if (!wait.ask_id) return 'Default';
+  const actor = wait.actor_id ?? owner;
+  if (viewer && actor === viewer) return "If you don't answer";
+  const name = actor && nameOf?.(actor);
+  return name ? `If ${name} doesn't answer` : 'If nobody answers';
+}
+
+const optionWords = options => options.length ? `Options: ${options.join(' | ')}` : 'No choices';
+
+// The written details beside a cover's question and in its hover summary.
 export function waitWords(wait, context = {}) {
-  if (!(wait.options?.length) && wait.default == null) {
+  const reason = writtenWaitReason(wait.reason);
+  if (!wait.options?.length && wait.default == null) {
     const actor = wait.actor_id ?? context.owner;
-    const mine = typeof context.viewer === 'string' && context.viewer.length > 0 && actor === context.viewer;
-    return mine ? 'Waiting for your answer.' : 'Waiting for an answer.';
+    return reason ??
+      (context.viewer && actor === context.viewer ? 'Waiting for your answer.' : 'Waiting for an answer.');
   }
   const details = [];
-  if ('options' in wait) details.push(wait.options.length ? `Options: ${wait.options.join(' | ')}` : 'No choices');
-  details.push(wait.default == null ? 'No default promised' : `Default: ${wait.default}.`);
-  if (wait.reason) details.push(wait.reason);
+  if ('options' in wait) details.push(optionWords(wait.options));
+  details.push(wait.default == null ? 'No default promised' : `${defaultLabel(wait, context)}: ${wait.default}.`);
+  if (reason) details.push(reason);
   return details.join(' · ');
+}
+
+const leadingBlankLines = /^(?:[^\S\r\n]*\r?\n)+/;
+const leadingQuotesAndBlanks = /^(?:(?: {0,3}>[^\r\n]*|[^\S\r\n]*)\r?\n)+/;
+
+function askCardContext(context, question) {
+  const prefix = leadingQuotesAndBlanks.exec(context.body)?.[0] ?? '';
+  const source = context.body.slice(prefix.length);
+  const firstBreak = source.indexOf('\n');
+  const opening = firstBreak < 0 ? source : source.slice(0, firstBreak);
+  if (opening.trim() !== question.trim()) return context;
+  // Keep any leading quote, including its original Markdown and the break
+  // before later context, while the question is shown in the heading.
+  const rest = firstBreak < 0 ? '' : source.slice(firstBreak);
+  const body = prefix.trim() ? prefix + rest : rest.replace(leadingBlankLines, '');
+  return body.trim() || context.truncated ? { ...context, body } : null;
 }
 
 function revisionLine(doc, cover, context) {
@@ -580,7 +607,6 @@ function capStandsTitle(doc, heading) {
   if (!onlyLink) ellipsis.setAttribute('aria-hidden', 'true');
   continuation.append(...tail);
   heading.replaceChildren(...lead, ellipsis, continuation);
-  heading.title = full;
   return true;
 }
 
@@ -767,9 +793,12 @@ const WAIT_RECEIPT_MS = 3000;
 function waitByline(doc, row, source, verb, cover, ctx) {
   const bar = element(doc, 'span', 'cover-wait-byline');
   const author = source.author_id ?? cover.writer ?? cover.by;
-  const tag = author && coverActions?.colorOf?.(author);
+  const provenance = source.outside === true ? source : author && coverActions?.outsidePerson?.(author);
+  const tag = provenance?.outside !== true && author && coverActions?.colorOf?.(author);
   if (tag) row.classList.add('cover-wait-tagged', 'agent-' + tag);
   if (author) bar.append(element(doc, 'span', 'cover-wait-author', whom(author, ctx)));
+  const outside = outsideMark(doc, provenance);
+  if (outside) bar.append(outside);
   const target = source.message_id ?? source.ask_id ?? ctx.rootId;
   const lead = ctx.readOnly || !target ? element(doc, 'span', '', verb)
     : waitLink(doc, verb, source, ctx);
@@ -777,7 +806,7 @@ function waitByline(doc, row, source, verb, cover, ctx) {
   bar.append(lead);
   const sent = source.sent_ms ?? cover.at_ms;
   if (Number.isSafeInteger(sent)) bar.append(timeNode(sent, doc));
-  bar.dataset.credit = JSON.stringify([author, tag, verb, target, sent]);
+  bar.dataset.credit = JSON.stringify([author, tag, verb, target, sent, outside?.textContent]);
   return markSourceDecoration(bar);
 }
 
@@ -890,7 +919,6 @@ function drawDecided(doc, row, decisions, ctx) {
     arrow.append(literalTextAt(doc, ' → ', text.length));
     chosen.append(literalTextAt(doc, answer.option, text.length + 3));
     words.append(question, arrow, chosen);
-    words.title = decisionWords(choice);
     const credit = element(doc, 'span', 'cover-decision-credit');
     credit.append(element(doc, 'span', 'cover-decision-clip', whom(answer.actor_id, ctx)),
       timeNode(answer.at_ms, doc));
@@ -898,6 +926,15 @@ function drawDecided(doc, row, decisions, ctx) {
     body.append(decision);
   }
   row.append(section);
+}
+
+// A retained row can be the browser's scroll anchor while earlier rows
+// change height. Preserve the active sheet's own offset across both paints.
+function coverScrollTop(sheet) {
+  return sheet.classList.contains('scroll-in-place') ? sheet.scrollTop : null;
+}
+function restoreCoverScroll(sheet, top) {
+  if (top != null && sheet.scrollTop !== top) sheet.scrollTop = top;
 }
 
 // A background link snapshot only repaints the exposed cover rows. In
@@ -909,11 +946,12 @@ export function paintSharedCoverLinks(doc, options) {
     const { context, cover, rows } = kept;
     const items = sharedLinks(cover, context);
     let row = [...rows.keys()].find(node => node.classList.contains('cover-links'));
+    if (!items.length && !row) continue;
+    const top = coverScrollTop(sheet);
     if (!items.length) {
-      if (row) { rows.delete(row); row.remove(); }
-      continue;
-    }
-    if (!row) {
+      rows.delete(row);
+      row.remove();
+    } else if (!row) {
       row = element(doc, 'div', 'cover-line cover-links');
       rows.set(row, JSON.stringify(['cover-links', true]));
       const previous = sheet.querySelector(':scope > .cover-payload')
@@ -923,7 +961,8 @@ export function paintSharedCoverLinks(doc, options) {
       if (previous) previous.after(row);
       else sheet.prepend(row);
     }
-    drawCoverLinks(doc, row, items, context, options);
+    if (items.length) drawCoverLinks(doc, row, items, context, options);
+    restoreCoverScroll(sheet, top);
   }
 }
 
@@ -946,6 +985,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   sheet.setAttribute('role', 'note'); sheet.setAttribute('aria-label', 'Dossier cover');
   const rows = new Map(), scope = JSON.stringify([ctx.viewer, ctx.topicId, ctx.rootId, ctx.readOnly, ctx.privateRoot]);
   const kept = sheetRows.get(previous), sameScope = kept?.scope === scope;
+  const scrollTop = sameScope ? coverScrollTop(previous) : null;
   const preferred = new Map();
   const waitState = sameScope ? kept.waitState
     : { receipts: new Map(), settled: new Map(), decisionsToOpen: new Set(), moved: new Set() };
@@ -1121,6 +1161,9 @@ export function coverSheet(doc, cover, context, previous = null) {
     words.append(...inlineNodes(text, { doc }));
     line('cover-criterion', [label, text]).append(element(doc, 'span', 'cover-label', label), ' ', quotable(words, 'done_when', text));
   }
+  const closed = cover.closed_asks ?? [], now = clock.now();
+  const older = closed.filter(({ check }) => now - check.closed_ms >= checkDayLimit);
+  let settledBody = null;
   for (const field of sections) {
     const { key, label, text, at_ms: at } = field;
     const title = element(doc, 'span', 'cover-section-label', label);
@@ -1132,6 +1175,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       initiallyOpen: nodes.some(node => node.dataset?.coverShape === 'strip'),
     });
     section.classList.add('cover-structured-section');
+    if (key === 'settled') settledBody = body;
     const progress = positions.get(-1);
     for (const [index, position] of positions) {
       if (index < 0) continue;
@@ -1178,7 +1222,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     } else body.append(...nodes.filter((_, index) => !evidence.has(index)));
     wrapCoverItemReferences(doc, body);
     quotable(body, `section.${key}`, text);
-    line('cover-field', [key, text]).append(section);
+    line('cover-field', [key, text, key === 'settled' ? older : null]).append(section);
   }
   const items = linkedItems(doc, cover.items, { ...ctx, rootId: cover.root_id ?? ctx.rootId }, sameScope ? kept.items : null);
   if (items) {
@@ -1217,8 +1261,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.askRevision = String(wait.revision);
     }
     const context = wait.ask_context;
-    const ask = !met && isReaderWait(wait) && context && (context.truncated || context.body.trim() !== wait.text)
-      ? context : null;
+    const ask = inBlock && context ? askCardContext(context, wait.text) : null;
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');
@@ -1250,7 +1293,6 @@ export function coverSheet(doc, cover, context, previous = null) {
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const afterAnswer = waitContext.answering;
     if (inBlock) {
-      waitContext.defaultFirst = true;
       if (coverActions?.replyToChoice) {
         waitContext.otherLabel = 'Other…';
         waitContext.otherReply = (ask, opener) => {
@@ -1274,7 +1316,14 @@ export function coverSheet(doc, cover, context, previous = null) {
         };
       };
     }
-    const choices = choiceControls(doc, wait, { ...waitContext, answering: afterAnswer });
+    const review = wait.check && askReview(doc, { check: wait.check, now: clock.now(),
+      ask: { id: wait.ask_id, topic_id: ctx.topicId, sent_ms: wait.check.sent_ms,
+        edited_ms: wait.check.edited_ms, revision: wait.revision, body: wait.text } }, waitContext);
+    if (review?.position === 'before' && review.line) row.append(review.line);
+    const reason = writtenWaitReason(wait.reason);
+    const openAnswer = !wait.options?.length && wait.default == null;
+    const choices = choiceControls(doc, wait, { ...waitContext, answering: afterAnswer, review,
+      showLiteralDefault: !wait.ask_id, showReason: Boolean(reason) && !openAnswer });
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
       group.prepend(link);
@@ -1286,14 +1335,16 @@ export function coverSheet(doc, cover, context, previous = null) {
       cue.textContent = `Choose in ${destination} below.`;
       row.append(markSourceDecoration(cue));
     }
-    if (!choices && (wait.default != null || !destination && !inBlock)) {
-      const { options: waitOptions, ...withoutOptions } = wait;
-      const detailWait = destination && !waitOptions?.length ? withoutOptions : wait;
+    if (openAnswer && reason) row.append(element(doc, 'span', 'cover-note cover-open-answer-reason', reason));
+    else if ((!choices && (wait.default != null || !destination && !inBlock)) ||
+        (choices && wait.ask_id && wait.default != null && !wait.options.includes(wait.default))) {
+      const { options: waitOptions, reason: waitReason, ...plainWait } = wait;
+      const detailWait = choices ? plainWait : destination && !waitOptions?.length ? { ...plainWait, reason: waitReason } : wait;
       const detail = waitWords(detailWait, ctx), note = element(doc, 'span', 'cover-note');
       if (!quote || wait.default == null) note.textContent = detail;
       else {
-        const options = 'options' in detailWait ? (waitOptions.length ? `Options: ${waitOptions.join(' | ')} · ` : 'No choices · ') : '';
-        const at = options.length + 'Default: '.length;
+        const options = 'options' in detailWait ? `${optionWords(waitOptions)} · ` : '';
+        const at = options.length + defaultLabel(detailWait, ctx).length + ': '.length;
         const value = literalWords(element(doc, 'span'), wait.default, cover.revision);
         note.append(detail.slice(0, at), quotable(value, `default.${index}`, wait.default), detail.slice(at + wait.default.length));
       }
@@ -1304,6 +1355,12 @@ export function coverSheet(doc, cover, context, previous = null) {
       (choices.querySelector('.ask-choice-lines') ?? choices).prepend(answers);
     }
     else if (answers) row.append(answers);
+    if (!choices && review?.button) {
+      const group = element(doc, 'span', 'ask-review-actions');
+      group.append(review.button, review.status);
+      row.append(group);
+    }
+    if (review?.position !== 'before' && review?.line) row.append(review.line);
     if (inBlock) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       const choiceButtons = choices?.querySelector('button.ask-choice-chip');
@@ -1312,6 +1369,31 @@ export function coverSheet(doc, cover, context, previous = null) {
         row.append(replyToWait(doc, message, ctx, 'Reply'));
       }
       readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), answerWait: wait, ...order });
+    }
+  }
+  if (closed.length) {
+    const recent = closed.filter(({ check }) => now - check.closed_ms < checkDayLimit);
+    const appendClosed = (field, entries) => {
+      for (const { ask, check } of entries) {
+        const node = askReview(doc, { ask, check, now, inSettled: true }, {
+          ...ctx, reviewReply: coverActions?.reply ? (item, opener) => coverActions.reply(item.id, item.topic_id, opener) : undefined,
+        }).line;
+        const question = element(doc, 'p', 'cover-wait-question', ask.body);
+        const byline = waitByline(doc, node, { ask_id: ask.id, author_id: check.author_id, sent_ms: ask.sent_ms },
+          ctx.viewer === check.reader_id ? 'asked you' : `asked ${whom(check.reader_id, ctx)}`, cover, ctx);
+        node.firstChild.after(byline, question);
+        field.append(markSourceDecoration(node));
+      }
+    };
+    if (recent.length) appendClosed(line('cover-closed-asks', recent), recent);
+    if (older.length) {
+      if (!settledBody) {
+        const title = element(doc, 'span', 'cover-section-label', 'Settled');
+        const fold = coverDisclosure(title, { ...ctx, doc, sectionId: JSON.stringify(['structured', 'settled']), initiallyOpen: false });
+        line('cover-closed-settled', older).append(fold.section);
+        settledBody = fold.body;
+      }
+      appendClosed(settledBody, older);
     }
   }
   const decided = [];
@@ -1333,7 +1415,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     const row = line('cover-wait', [wait]);
     const choices = choiceControls(doc, wait, { ...ctx, ...ctx.waitActions?.(wait) });
-    if (choices) row.append(element(doc, 'span', 'cover-words', wait.text), choices);
+    if (choices) row.append(element(doc, 'span', 'cover-words', withoutInlineEmphasis(wait.text)), choices);
   }
   if (decided.length) {
     decided.sort((a, b) => b.answer.at_ms - a.answer.at_ms);
@@ -1419,6 +1501,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     refreshCoverChoiceSections(doc, previous, showingChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
     finishWaits(previous, desired);
+    restoreCoverScroll(previous, scrollTop);
     return previous;
   }
   refreshCoverItemStages(sheet, cover.items);
@@ -1507,12 +1590,10 @@ export function coverPills(doc, cover, context) {
       const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
       const count = pending.length;
       pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
-      pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
       draws.push(pill);
     }
     if (met.length) {
       const pill = metWaitPill(doc, ctx, met[0], met.length);
-      pill.title = met.map(wait => wait.text).join('\n');
       draws.push(pill);
     }
     for (const pill of waitPills) pill.remove();
@@ -1535,7 +1616,6 @@ export function coverPills(doc, cover, context) {
   const request = coverRequestLine(doc, cover, ctx); if (request) pills.append(request);
   if (!pills.children.length) return null;
   const revised = revisionLine(doc, cover, ctx); if (revised) pills.append(revised);
-  if (cover.stands) pills.title = cover.stands;
   return pills;
 }
 
@@ -1555,6 +1635,8 @@ function sharedLinks(cover, context) {
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
+  cover.waiting?.map(wait => wait.check && askCheckTier({ wait: { ...wait.check, ask_id: wait.ask_id } }, clock.now())),
+  cover.closed_asks?.map(entry => [entry, clock.now() - entry.check.closed_ms >= checkDayLimit]),
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
   cover.writer, cover.refresh, cover.refresh_revision, sharedLinks(cover, context), context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot, context.namer,
 ]) : '');

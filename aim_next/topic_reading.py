@@ -39,6 +39,7 @@ from .whispers import VISIBLE
 # group, or a personal mark (marks.MARKED). Leaving the topic deactivates its
 # subscription. A person's New is limited to messages for them.
 SUBSCRIBED = "g.recipient_id=? AND g.kind='subscription' AND g.active=1"
+LISTENING = "g.recipient_id=? AND g.kind IN ('subscription','dossier') AND g.active=1"
 ADDRESSED = "g.recipient_id=? AND g.kind='direct' AND g.topic_id='' AND g.participant_epoch=0 AND g.active=1"
 
 
@@ -118,7 +119,7 @@ def unread_delivery(reader, *, human=None, message="m", root=None, creator=None)
 def unread_groups(db, actor, topic_id):
     """The groups whose pending deliveries are unread for actor in one topic, by the counts' own rule."""
     return [row[0] for row in db.execute(
-        "SELECT g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE " + SUBSCRIBED + " AND g.topic_id=? "
+        "SELECT g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE " + LISTENING + " AND g.topic_id=? "
         "UNION ALL SELECT g.id FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE " + ADDRESSED,
         (actor, topic_id, actor))]
 
@@ -159,7 +160,7 @@ DISCARDED_COUNT = ("CASE WHEN json_type(s.metadata,'$.reply_through')='integer' 
 DISCARDED_SAVED = "json_type(s.metadata,'$.discarded_reply')='object'"
 
 
-def writing_fields(db, actor, items):
+def writing_fields(db, actor, items, *, reply_topic=None):
     """Add `yours` to every item of one page."""
     keys = {message_key(item["id"]): item["id"] for item in items}
     found = {mid: {"note": False, "reply": False, "version": 0} for mid in keys.values()}
@@ -169,7 +170,10 @@ def writing_fields(db, actor, items):
             found[keys[key]]["version"] += sum(mark.revision for mark in destinations.values())
         marks = ",".join("?" * len(keys))
         for table, field in (("notes", "note"), ("drafts", "reply")):
-            for row in db.execute("SELECT source_key,revision,payload FROM %s WHERE actor_id=? AND source_key IN (%s)" % (table, marks), [actor] + list(keys)):
+            scope = " AND topic_id=?" if field == "reply" and reply_topic is not None else ""
+            binds = [actor] + list(keys) + ([reply_topic] if scope else [])
+            for row in db.execute("SELECT source_key,revision,payload FROM %s WHERE actor_id=? AND source_key IN (%s)%s" %
+                                  (table, marks, scope), binds):
                 payload, yours = json.loads(row["payload"]), found[keys[row["source_key"]]]
                 yours["version"] += row["revision"]
                 # A note is its words; a reply is its words and its images.
@@ -180,11 +184,13 @@ def writing_fields(db, actor, items):
         # messages (editor_submissions), never by the reader's whole send history (actor_submissions, which ORDER BY
         # seq alone would choose), so a page costs the same however many replies they prepared elsewhere.
         newest = {}
+        scope = " AND s.topic_id=?" if reply_topic is not None else ""
+        binds = [actor] + list(keys) + ([reply_topic] if scope else [])
         for row in db.execute("SELECT s.source_key,s.topic_id,s.seq,m.seq AS published,%s AS kept,%s AS saved"
                               " FROM submissions s INDEXED BY editor_submissions"
                               " LEFT JOIN messages m ON %s"
-                              " WHERE s.actor_id=? AND s.source_key IN (%s) ORDER BY s.seq"
-                              % (DISCARDED_COUNT, DISCARDED_SAVED, SENT_MESSAGE, marks), [actor] + list(keys)):
+                              " WHERE s.actor_id=? AND s.source_key IN (%s)%s ORDER BY s.seq"
+                              % (DISCARDED_COUNT, DISCARDED_SAVED, SENT_MESSAGE, marks, scope), binds):
             yours = found[keys[row["source_key"]]]
             sent = row["published"] is not None
             yours["version"] += sent + row["kept"]

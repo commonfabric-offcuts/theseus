@@ -144,6 +144,7 @@ export class FeedPassages {
       this.light(entry, hit, true);
     };
     for (const surface of [host, cardLayer].filter(Boolean)) {
+      surface.addEventListener('code-copy', () => this.clear());
       surface.addEventListener('pointerdown', press, true);
       surface.addEventListener('mousedown', event => { if (this.shifted) event.preventDefault(); }, true);
       surface.addEventListener('click', event => {

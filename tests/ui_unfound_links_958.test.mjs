@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { resolveTopicLink, topicLinkNeedsLookup } from '../web/topic-link-route.mjs';
-import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
+import { isKnowledgeRoute, parseRoute, routeHref } from '../web/topic-navigation.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { bindingOf } from '../web/freshness.mjs';
 import { movesInPlace } from '../web/in-place-navigation.mjs';
@@ -18,8 +18,8 @@ const query=text=>parseRoute(new URL(text,'https://fixture/'));
 const refusal=code=>Object.assign(Error('Read refused'),{details:{error:{code}}});
 function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},opening=null}={}) {
   const calls=[], notices=[], writing={body:'Exact unsaved writing',selection:[3,8]}, opener={isConnected:true};
-  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,TopicOpeningTiming,bindingOf,movesInPlace,openingTopic,
-    landingSerial:0,retired:false,reader:null,topic:{id:'t-current',workspace_id:'w1'},views:{},
+  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,isKnowledgeRoute,TopicOpeningTiming,bindingOf,movesInPlace,openingTopic,
+    landingSerial:0,singleDossier:null,retired:false,reader:null,topicKnowledgeHost:null,topic:{id:'t-current',workspace_id:'w1'},views:{},
     bootstrap:{instance_id:'i'},linkOwnerScope:null,pageHereOutcome:null,
     api:{view:async(name,args,options)=>{calls.push(['read',name,args,options]);return read(name,args);}},
     topicNavigation:{serial:0,current:opening?{kind:'topic',id:'t-current'}:null,cancelPending(){this.serial++;},
@@ -30,7 +30,7 @@ function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},
     notebookSheet:surface==='sheet'?{showing:true,current:{say:words=>notices.push(['sheet',words])}}:null,
     linkNotice:surface==='cards'?words=>notices.push(['cards',words]):null,
     stayedWhy:error=>notices.push([surface,error.message]),
-    shell:{handles:{},leave:href=>calls.push(['leave',href]),stayed:()=>{}},
+    shell:{handles:{},route:()=>({kind:'topic',id:'t-current'}),leave:href=>calls.push(['leave',href]),stayed:()=>{}},
     registry:{current:{opener,writing}},document:{activeElement:opener},
     $:()=>({}),showLine:()=>{},run:job=>job(),
     openNotebook:async id=>calls.push(['openNotebook',id]),
@@ -39,6 +39,40 @@ function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},
   vm.runInContext(source.slice(start,end),context,{filename:'app.mjs:openDestination'});
   return {calls,notices,writing,context,open:(route,written=true)=>context.openDestination(route,'words',opener,written)};
 }
+test('only the current arrival can restore a marked reload, a Team member or the Agents tab', () => {
+  const start = source.indexOf('function takeAgentsReload('), end = source.indexOf('function emptyTopicForFirstMessage(', start);
+  assert.ok(start >= 0 && end > start);
+  for (const current of [true, false]) for (const queued of [true, false]) for (const reload of [true, false]) {
+    const { context, calls } = fixture();
+    const saved = { place: 't-current', actor: 'reader', instance: 'i', build: 'old', options: { member: 'saved' } };
+    context.agentsReloadArrival = reload ? saved : null;
+    context.bootstrap.actor = 'reader';
+    context.shell.build = 'new';
+    context.shell.queuedBeforeReady = queued;
+    context.showTopicAgents = options => calls.push(options.member);
+    vm.runInContext(source.slice(start, end), context);
+    context.restoreTopicAgents({ member: 'from-team' }, () => current);
+    context.restoreTopicAgents({}, () => current);
+    assert.equal(context.agentsReloadArrival, null);
+    assert.deepEqual(calls, current && !queued ? [reload ? 'saved' : 'from-team', undefined] : []);
+  }
+});
+
+test('Agents from the same topic waits for the Reader and respects a superseding choice', async () => {
+  for (const outcome of ['closed', 'refused', 'superseded']) {
+    const { open, context, calls } = fixture({ surface: 'reader' });
+    context.topicUnavailable = false;
+    context.reader = { dialog: { open: true }, async close() {
+      calls.push('close');
+      if (outcome !== 'refused') this.dialog.open = false;
+      if (outcome === 'superseded') context.landingSerial++;
+    } };
+    context.openAgentsTab = () => calls.push('agents');
+    await open(query('?topic=t-current&view=agents'));
+    assert.deepEqual(calls, outcome === 'closed' ? ['close', 'agents'] : ['close']);
+  }
+});
+
 const invalidQueries=[
   '?topic=Name&page=n-…',
   '?topic='+canonical,

@@ -24,10 +24,32 @@ function takeDesign(item, source) {
 // Revisions of the dossier's name, cover and personal place, its historical
 // places (550) and the reader's starred messages (635) each affect its drawing.
 // A position snapshot alone is not a change.
-const PLACING = ['level', 'level_revision', 'trashed', 'trash_revision', 'root_id', 'through', 'below', 'aside_revision', 'aside_keep', 'name_revision', 'place_revision', 'cover_revision', 'cover_refresh_revision', 'order_key', 'order_tie', 'order_entry_key'];
+const PLACING = ['level', 'level_revision', 'trashed', 'trash_revision', 'root_id', 'joined_source_id', 'through', 'below', 'aside_revision', 'aside_keep', 'name_revision', 'place_revision', 'cover_revision', 'cover_refresh_revision', 'order_key', 'order_tie', 'order_entry_key'];
 const starsOf = position => (position.starred ?? []).join(' ');
 const samePlaces = (a, b) => JSON.stringify(a?.places ?? []) === JSON.stringify(b?.places ?? []);
 const samePlace = (a, b) => (a ? b !== undefined && b !== null && PLACING.every(key => a[key] === b[key]) && samePlaces(a, b) && starsOf(a) === starsOf(b) && JSON.stringify(a.cover) === JSON.stringify(b.cover) : !b);
+// A cover read advances a watermark on every root in the topic. Retain it
+// for later reads without marking the other covers as changed. Any other act
+// (including a new field) can change membership, order or message controls.
+const coverFields = new Set(['cover', 'cover_revision', 'cover_refresh', 'cover_refresh_revision', 'cover_nature']);
+function actPaint() {
+  const ids = new Set();
+  let full = false;
+  return {
+    learn(id, before, after, position = false) {
+      if (!before || !after) full = true;
+      if (full) return;
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (key === 'cover_read_seq' || position && (key === 'at' || key === 'has_other_messages')) continue;
+        if (before[key] === after[key] || JSON.stringify(before[key]) === JSON.stringify(after[key])) continue;
+        if (!coverFields.has(key)) { full = true; return; }
+        ids.add(id);
+      }
+    },
+    get changed() { return full || ids.size > 0; },
+    get covers() { return !full && ids.size ? [...ids] : undefined; },
+  };
+}
 const invalid = message => Object.assign(Error(message), { code: 'INVALID_FRESHNESS_VIEW' });
 const behind = () => Object.assign(Error('The requested version is not available yet.'), { code: 'RESOURCE_NOT_CURRENT' });
 // A reply's line reads how the message it answers begins: its first 120
@@ -65,8 +87,8 @@ export class TopicViews {
   // reading(what): a read of what shows the cards ('acts', 'reaction:<id>')
   // begins; the function it returns is called once that read has landed, so
   // what was said of an act on a card goes (stack-feed.mjs answered).
-  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, audienceChanged = null, window = null, evicted = () => {}, offPageActs = () => {} }) {
-    Object.assign(this, { instanceId, topicId, reader, paint, invalidate, holds, reading, actMessages, arrived, audienceChanged, offPageActs });
+  constructor({ instanceId, topicId, reader = null, paint = () => {}, invalidate = () => {}, requestRefresh = () => {}, holds = () => false, reading = () => () => {}, actMessages = null, arrived = () => {}, audienceChanged = null, window = null, evicted = () => {}, offPageActs = () => {} }) {
+    Object.assign(this, { instanceId, topicId, reader, paint, invalidate, requestRefresh, holds, reading, actMessages, arrived, audienceChanged, offPageActs });
     this.windowOptions = window; this.evicted = evicted; this.windowEpoch = 0;
     this.windowHints = new Map(); this.windowGaps = []; this.windowRoots = new Set(); this.windowPressure = null;
     this.windowKnowledge = 0; this.windowReadFloor = 0; this.windowAt = 0;
@@ -117,6 +139,9 @@ export class TopicViews {
     this.starHistoryChanged = false;
   }
   resetStars() {
+    // In a windowed feed stars already arrive with acts and positions.
+    // There is no history read, so do not insert and remove a loading row.
+    if (this.windowOptions) return;
     ++this.starSerial; this.starRoots.clear(); this.starCursor = null; this.starsLoaded = false;
     this.starredPending = true; this.starredError = null;
     this.invalidate('starred', 0, true); this.paint('starred');
@@ -194,6 +219,15 @@ export class TopicViews {
   learnRemoval(id, removal) {
     if (!removal || this.removals.has(id)) return;
     this.removals.set(id, removal);
+    // A removal need not advance the join clock. Hide the old source now,
+    // then let the position read find another one, including outside this page.
+    let lostSource = false;
+    for (const item of (this.actMessages?.() ?? this.messages).values()) {
+      if (item.stack_position?.joined_source_id !== id) continue;
+      item.stack_position = { ...item.stack_position, joined_source_id: null };
+      lostSource = true;
+    }
+    if (lostSource) this.invalidate('acts', 0, true);
     if (this.windowOptions) this.rememberWindowHint(id, { removal });
     if (removal.kind === 'unsent') {
       this.messages.delete(id); this.runs.delete(id); this.starRoots.delete(id);
@@ -233,7 +267,7 @@ export class TopicViews {
     terminalFields(item);
     if (known.acts) item.acts = laterActs(known.acts, item.acts);
     item.yours = this.laterYours(known, item);
-    item.stack_position = laterPosition(known.stack_position, item.stack_position);
+    item.stack_position = this.visiblePosition(known.stack_position, item.stack_position);
     if (item.stack_position?.root_id === item.id) takeDesign(item, known);
     this.messages.set(item.id, item); this.revised.add(item.id);
     this.requote(item);
@@ -402,7 +436,7 @@ export class TopicViews {
       }
       if (known?.acts) item.acts = laterActs(known.acts, item.acts);
       item.yours = this.laterYours(known, item);
-      item.stack_position = laterPosition(known?.stack_position, item.stack_position);
+      item.stack_position = this.visiblePosition(known?.stack_position, item.stack_position);
       if (item.stack_position?.root_id === item.id) takeDesign(item, known);
       this.messages.set(item.id, item); this.runs.set(item.id, runs?.get(item.id) ?? run);
     }
@@ -425,6 +459,13 @@ export class TopicViews {
     }
     if (live) this.arrived(answer.items);
     this.trimWindow(preferred, windowOptions);
+    // A removal can arrive before the first page that names its source.
+    // Core omits an absent join. Only a masked source without a replacement
+    // has null here. Refresh once for the retained page, even on idle Live.
+    if (this.removals.size && answer.items.some(({ id }) => this.messages.get(id)?.stack_position?.joined_source_id === null)) {
+      this.invalidate('acts', 0, true);
+      this.requestRefresh({ changes: false });
+    }
     if (draw) this.paintMessages();
     return true;
   }
@@ -672,23 +713,28 @@ export class TopicViews {
     // Each act takes the later of what the page holds and the answer, by its
     // revision: an answer read before a commit the page has since heard of
     // puts back nothing (stack-order.mjs, laterActs).
-    let changed = false;
+    const paint = actPaint();
     const currentMessages = this.actMessages?.() ?? this.messages;
     for (const [id, acts] of found) {
       const item = currentMessages.get(id) ?? (alone?.id === id ? alone : null), later = item && laterActs(item.acts, acts);
-      if (item && JSON.stringify(item.acts) !== JSON.stringify(later)) { item.acts = later; changed = true; }
+      if (item && JSON.stringify(item.acts) !== JSON.stringify(later)) {
+        paint.learn(id, item.acts, later);
+        item.acts = later;
+      }
     }
     // A message the answers never named has had no act made.
-    if (alone && !alone.acts) { alone.acts = {}; changed = true; }
+    if (alone && !alone.acts) { paint.learn(alone.id, null, {}); alone.acts = {}; }
     // What was learned is drawn even when reading the places after it fails
     // (superseded, or deferred behind the page's own reads): the next read
     // learns nothing new, so it would draw nothing.
-    let positionsChanged = false;
-    try { positionsChanged = await this.readPositions(read, current); }
-    finally {
-      if (changed) this.paint('acts');
+    let complete = false;
+    try {
+      await this.readPositions(read, current, paint);
+      complete = current();
+    } finally {
+      if (paint.changed) this.paint('acts', complete ? paint.covers : undefined);
       // An Archive row can change even when its dossier is outside this window.
-      else if (moved && !positionsChanged && current()) this.offPageActs();
+      else if (moved && current()) this.offPageActs();
       // Acts count apart from the topic's versions, so the neighbours are
       // asked for afresh (force), even over a read already under way that
       // began before this act.
@@ -697,40 +743,65 @@ export class TopicViews {
     if (current()) landed();
     return true;
   }
+  // An older page can carry the same act clock as a retraction. A terminal
+  // source cannot displace its replacement, even on the same clock.
+  visiblePosition(known, answer) {
+    const next = laterPosition(known, answer);
+    if (!this.removals.has(next?.joined_source_id)) return next;
+    // A newly paged reply has no prior position of its own. Its siblings
+    // may already have learned a replacement on the same snapshot.
+    for (const item of this.messages.values()) {
+      const p = item.stack_position;
+      if (p?.root_id === next.root_id && p.at.acts === next.at.acts && p.joined_source_id &&
+          !this.removals.has(p.joined_source_id)) return { ...next, joined_source_id: p.joined_source_id };
+    }
+    return { ...next, joined_source_id: null };
+  }
   // Keeps the later of each read position, for every loaded message of its
   // dossier. True when what places a dossier changed (samePlace): every act in
   // the topic raises a position's snapshot (at), and that alone draws nothing.
   // A row is the word on its own message: one sharing a root only by the
   // position a join or split made stale is read in the same answer, and its
   // own row places it (item 470).
-  learnPositions(rows) {
+  learnPositions(rows, rechecking = null, paint = null) {
     let changed = false;
     const messages = this.actMessages?.() ?? this.messages;
+    const take = (item, position) => {
+      if (!samePlace(position, item.stack_position)) {
+        changed = true;
+        paint?.learn(item.id, item.stack_position, position, true);
+      }
+      item.stack_position = position;
+    };
     const read = new Set(rows.filter(row => row.stack_position).map(row => row.message_id));
     for (const row of rows) {
       if (!row.stack_position) continue;
       const item = messages.get(row.message_id);
       if (!item) continue;
-      const position = laterPosition(item.stack_position, row.stack_position);
-      if (position === row.stack_position && typeof row.unread === 'boolean') {
+      const known = item.stack_position;
+      let position = this.visiblePosition(known, row.stack_position);
+      // Unsending the newest act can lower Core's visible clock. Use only
+      // the replacement source from a read begun after the removal.
+      if (position === known && rechecking?.get(item.id) === known && known.root_id === row.stack_position.root_id &&
+          !this.removals.has(row.stack_position.joined_source_id)) {
+        position = { ...known, joined_source_id: row.stack_position.joined_source_id };
+      }
+      if (typeof row.unread === 'boolean' && laterPosition(known, row.stack_position) === row.stack_position) {
         const changedReading = position.root_id !== item.stack_position?.root_id && item.unread !== row.unread;
         if (changedReading) item.unread = row.unread;
         // An edit or message page may already know the new root. The
         // position's confirmed audience still retires an earlier arrival cue.
         if (changedReading || row.for_reader === false) this.audienceChanged?.(item.id, row.for_reader, changedReading);
       }
-      if (!samePlace(position, item.stack_position)) changed = true;
-      item.stack_position = position;
+      take(item, position);
       for (const [id, other] of messages) {
         if (read.has(id) || other.stack_position?.root_id !== position.root_id) continue;
-        const next = laterPosition(other.stack_position, position);
-        if (!samePlace(next, other.stack_position)) changed = true;
-        other.stack_position = next;
+        take(other, laterPosition(other.stack_position, position));
       }
     }
     return changed;
   }
-  async readPositions(read, current = () => true) {
+  async readPositions(read, current = () => true, paint = null) {
     // A cached pre-355 Core has no position contract; its ordinary act reads
     // remain usable until the page is reloaded onto the new release.
     const messages = this.actMessages?.() ?? this.messages;
@@ -740,6 +811,11 @@ export class TopicViews {
     try {
       for (let start = 0; start < ids.length; start += 100) {
         const args = { topic_id: this.topicId, message_ids: ids.slice(start, start + 100) };
+        const rechecking = new Map();
+        for (const id of args.message_ids) {
+          const position = messages.get(id)?.stack_position;
+          if (position?.joined_source_id === null) rechecking.set(id, position);
+        }
         let raw = await read('stack_positions', this.audienceChanged ? { ...args, reading: true } : args);
         if (!current()) return;
         // An open tab can outlast the Core advertising dossier reading.
@@ -747,7 +823,9 @@ export class TopicViews {
         const answer = checkedView(raw, this.instanceId);
         if (!current()) return;
         if (answer.topic_id !== this.topicId || !Array.isArray(answer.items)) throw invalid('The dossier positions belong to another topic.');
-        changed = this.learnPositions(answer.items) || changed;
+        // During readActs the outer finally owns the combined paint, even
+        // if a later page fails. Standalone position reads own their paint.
+        if (this.learnPositions(answer.items, rechecking, paint) && !paint) changed = true;
       }
     } finally { if (changed) this.paint('acts'); }
     return changed;
@@ -914,6 +992,11 @@ export class TopicViews {
       if (answer.items.length !== 1 || item.id !== id || item.seq !== known.seq || item.topic_id !== this.topicId)
         throw invalid('The answer link is for another message.');
       known.answered_in = item.answered_in;
+      if (known.added_edit_asks?.length && revisionOf(item) >= revisionOf(known)) {
+        known.awaiting_edit_ask = item.awaiting_edit_ask;
+        known.awaiting_reply = item.awaiting_reply;
+        known.awaiting_ask_reply = item.awaiting_ask_reply;
+      }
       this.paint('answered_in', id);
       return true;
     }

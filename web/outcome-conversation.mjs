@@ -36,10 +36,10 @@ const itemLink = (doc, host, words, kind, id) => {
 
 // Three dots pulsing in turn, in the card's own ink, for an item that waits for
 // an answer (item 389): still under reduced motion (aim.css), and named for a
-// screen reader and the pointer by words. A topic page draws the same dots on
+// screen reader by words. A topic page draws the same dots on
 // the reader's own message until someone replies (item 475, card-reading.mjs).
 export function waitingDots(doc, words) {
-  const dots = element(doc, 'span', { className: 'item-waiting', title: words }, element(doc, 'span'), element(doc, 'span'), element(doc, 'span'));
+  const dots = element(doc, 'span', { className: 'item-waiting' }, element(doc, 'span'), element(doc, 'span'), element(doc, 'span'));
   dots.setAttribute('role', 'img'); dots.setAttribute('aria-label', words);
   return dots;
 }
@@ -55,6 +55,32 @@ export function paintAbout(card, message, reader, open, doc = document, nameOf =
   const author = nameOf(about.author_id);
   if (shows(line, open, JSON.stringify([about, mine, author]))) return;
   line.replaceChildren(`About ${mine ? 'your' : `${author}'s`} message in `, itemLink(doc, line, about.topic_title, 'message', about.message_id));
+}
+
+// Core projects what became of an item. Keep the links in place when a
+// refresh returns the same decisions, including replies bound to a whisper.
+export function paintConversationItem(card, message, open, doc = document, nameOf = nameForId) {
+  let line = card.querySelector(':scope > .item-tags');
+  const item = !message?.withheld && !message?.withdrawal && !message?.removal && message?.item;
+  if (!item) { line?.remove(); return; }
+  if (!line) { line = element(doc, 'span', { className: 'item-tags' }); card.append(line); }
+  const takes = item.takes.map(take => [take, take.kind === 'answer' ? nameOf(take.actor_id) : null]);
+  if (shows(line, open, JSON.stringify([item.state, takes]))) return;
+  const tag = (label, detail = null) => element(doc, 'span', { className: 'item-tag-group' },
+    element(doc, 'span', { className: 'item-tag', textContent: label }), detail);
+  const tags = item.state === 'new' ? [tag('New')] : [];
+  for (const [take, by] of takes) {
+    if (take.kind === 'answer') {
+      tags.push(tag(take.part ? 'Answered in part' : 'Answered', take.readable
+        ? itemLink(doc, line, `${by}’s reply`, 'message', take.ref) : by));
+    } else if (take.kind === 'topic') {
+      tags.push(tag('Taken into a topic', take.readable
+        ? itemLink(doc, line, take.title, 'topic', take.ref) : 'A topic you can’t open'));
+    } else if (take.kind === 'pipeline') {
+      tags.push(tag('On the pipeline', take.numbers.join(', ')));
+    }
+  }
+  line.replaceChildren(...tags);
 }
 
 // The small "Asks you" label after the author's name, on a card whose ask waits on the reader.
@@ -94,7 +120,8 @@ export function conversationDestination(host, { topic, conversation, outcome, ch
   }
   places.forEach(([value, label, title], i) => {
     const button = host.children[i];
-    button.textContent = label; button.title = title;
+    button.textContent = label;
+    button.setAttribute('aria-label', title);
     button.setAttribute('aria-pressed', String(value === at));
   });
 }
@@ -158,7 +185,7 @@ export function paintAnswerers(host, { coordinator, members, names, reader, togg
     const button = element(doc, 'button', { type: 'button', className: 'choice-chip', dataset: { answerer: id } });
     paintActorChoice(button, id, nameOf(id));
     button.setAttribute('aria-pressed', String(pressed));
-    if (fallback) button.title = `${nameOf(id)} answers when you name nobody`;
+    if (fallback) button.setAttribute('aria-description', `${nameOf(id)} answers when you name nobody`);
     button.onclick = () => { if (!fallback) toggle(id, !pressed); };
     return button;
   }));

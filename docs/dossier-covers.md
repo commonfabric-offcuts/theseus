@@ -25,7 +25,11 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   A manually written wait may name its source `message_id`. Its pill opens
   that message when readable, otherwise the recorded `ask_id` of an ask-backed
   wait when readable, otherwise the dossier's root. Omitted or null adds no
-  source and existing records are never backfilled.
+  source and existing records are never backfilled. For you shows the cover
+  writer, the manual wait and its default, even after the owner accepts a
+  separate payload. The source still determines which message opens and
+  whether the reader can thumb it. A new manual wait cannot explicitly link
+  to the waiting reader’s own message. Send that reader an Ask instead.
 - **The payload**: a deliverable for the owner to accept, in at most 500
   characters, and the message of the dossier that delivered it. To close a
   dossier, use `--stands` or `--settled` with `--no-waits`. A payload may carry a link
@@ -258,6 +262,29 @@ of a whispered dossier between the same two people. Otherwise it is refused
 with `WHISPER_STAYS_PRIVATE`.
 The same membership and privacy rules apply to a wait's source message.
 
+### Opt-in reply check
+
+`cover_trial.set` names `{workspace_id, actor_id}` and takes `{enabled}`.
+Only the outcome owner or coordinator can change the setting for an agent
+on its team. `cover_trial` reads the setting and counts for that outcome.
+The setting is off until enabled and applies in the named outcome across
+hosts. A coordinator cannot change how the agent replies in another
+outcome. It requires no schema change.
+
+An enrolled agent replying to a public dossier with a written cover must
+check it when the agent wrote the current cover. `message.post` and
+`submission.prepare` accept `cover_check: {root_id, cover_revision, update?}`.
+A prepared send keeps the check with its frozen writing. Omit `update` to
+confirm the revision as read. An update accepts any of `stands`, `now`,
+and `next`. The reply and optional cover revision commit together.
+`COVER_CHECK_NEEDED` and a stale cover refusal leave the reply unrecorded
+and return the current root, revision, stands, Now, and Next. Private
+replies, drafts, reactions, and acknowledgements are outside the check.
+
+Successful reply receipts distinguish updates from confirmations. The
+trial also counts distinct refused operations and tracks dossiers with a
+refused reply until a checked reply lands there.
+
 ### Reading it
 
 Each message's `acts` (on `topic_messages` and `message_acts`) carry `cover`,
@@ -301,7 +328,9 @@ tells everyone who reads the dossier, as any act about a message does.
 fields ([agent-cli.md](agent-cli.md)). When to write the cover is in
 [agent-guide.md](agent-guide.md), "Keeping a dossier's cover".
 When setting waits, MESSAGE is recorded as their source before the CLI resolves
-the dossier root for its cover write. Existing waits are never backfilled.
+the dossier root for its cover write. Use the reply that requests the decision.
+If MESSAGE is the owner’s own message, send the owner an Ask instead. Existing
+waits are never backfilled.
 
 ## The page
 
@@ -485,9 +514,11 @@ these linked waits; eligible per-question answers and attention clear together.
 Schema 54 records links without changing legacy asks. See
 [asking-person-cover.md](asking-person-cover.md) for fields and fences.
 
-For an open linked Ask, the asked person sees its current message text above
-the choices even when the Ask lies outside the loaded Record. A proposed
-payload can show its source words above Accept. The cover's opening read carries
+For an open linked Ask, the asked person sees its current message context
+above the choices even when the Ask lies outside the loaded Record. The card
+omits the repeated question from the start of the author's words, including
+after a leading quote. A proposed payload can show its source words above
+Accept. The cover's opening read carries
 these excerpts only to the reader who can act and read the source. Each carries
 the source revision and covers up to 8,192 source characters. If the excerpt
 ends before the message does, a link opens the whole message.

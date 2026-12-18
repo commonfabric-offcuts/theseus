@@ -1,4 +1,18 @@
 const pending = new WeakMap();
+const flights = new WeakMap();
+
+// The center is already drawn. Its post-paint reads (including those
+// triggered by scroll and resize observers) belong to the landing frame.
+export function holdAfterPaint(win, landing) {
+  flights.set(win, landing);
+  landing.then(() => {
+    if (flights.get(win) === landing) flights.delete(win);
+  });
+}
+
+export function swipeLanding(win) {
+  return flights.get(win);
+}
 
 // A read may return a write. Run all reads after layout, then apply the
 // writes together so one callback's styling cannot force another's read.
@@ -13,6 +27,8 @@ export function afterPaint(win, read) {
     batch = { jobs: new Set() };
     pending.set(win, batch);
     const finish = () => {
+      const landing = flights.get(win);
+      if (landing) { landing.then(finish); return; }
       const writes = [];
       const run = callback => {
         try { return callback(); }

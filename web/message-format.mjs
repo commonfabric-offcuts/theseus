@@ -17,10 +17,11 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
 import { addressAt, addressStarts, lastWords, linkNode, topicAt, topicStarts, wordNodes, writtenLink } from './links.mjs';
-import { deferFencePaint, fenceCopyButton } from './fence-copy.mjs';
+import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
 import { interactiveHTML } from './interactive-html.mjs';
+import { broadcastTokens } from './at-names.mjs';
 
 // ---- Words and where each of their characters is in the message
 
@@ -721,6 +722,21 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+// Draw only the distinct navigable links a compact list can show. Parsing
+// the full body finds links after an excerpt without ever drawing its prose.
+export function inlineLinkNodes(input, { limit, ...options }) {
+  const words = Mapped.of(String(input ?? ''));
+  const seen = new Set(), nodes = [];
+  for (const span of readInlineSpans(words)) {
+    const link = span?.link;
+    if (!link?.href || link.bare || seen.has(link.href)) continue;
+    for (const node of inlineNodes(words.slice(span.start, span.end), options)) nodes.push(node);
+    seen.add(link.href);
+    if (seen.size >= limit) break;
+  }
+  return nodes;
+}
+
 // The reply classifier needs the authored words with paired emphasis removed.
 // Leave other markup, including the literal contents of code spans, intact.
 export function withoutInlineEmphasis(text) {
@@ -900,17 +916,12 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
     if (block.box) edgeFades(code);
     if (!copyFences || !block.fenced) return code;
     const wrap = el(doc, 'span', 'md-block md-fence', [code], span);
-    if (block.complete) {
-      const control = fenceCopyButton(doc, block.words.text);
-      if (copyFences === 'feed' && wrap.style?.setProperty) pairFeedFence(wrap, control);
-      else wrap.append(placed(control, { start: span.end, end: span.end }));
-    }
-    else {
+    if (!block.complete) {
       const cue = el(doc, 'span', 'fence-copy-unavailable');
       cue.setAttribute('role', 'note');
       cue.setAttribute('aria-label', 'Open message to copy');
       wrap.append(placed(cue, { start: span.end, end: span.end }));
-    }
+    } else if (copyFences !== 'designed') addFenceCopy(doc, wrap, code, copyFences === 'feed');
     return wrap;
   }
   if (block.kind === 'quote') {
@@ -1162,7 +1173,7 @@ function designLeadingPunctuation(nodes, source, concealed) {
 // Only a standalone top-level link in authored prose moves into a designed card's
 // link slot. Slice the original mapping so words on either side keep their
 // source positions. A quoted or fenced URL stays in its original block.
-export function formatDesignedWords(text, { doc, partial = false, concealed = [] }) {
+export function formatDesignedWords(text, { doc, partial = false, concealed = [], copyFences = false }) {
   const raw = String(text ?? ''), source = Mapped.of(raw);
   const blocks = blocksOf(source, partial, 0);
   const hidden = designWords(doc, concealed.map(([start, end]) => [source.pos(start), source.at(end)]));
@@ -1172,7 +1183,7 @@ export function formatDesignedWords(text, { doc, partial = false, concealed = []
     const punctuation = designLeadingPunctuation(visible, raw, hidden.overlaps);
     return punctuation.length ? visible.flatMap(designWords(doc, punctuation).trim) : visible;
   };
-  const draw = (block, cut) => clean([blockNode(block, doc, cut, undefined, false, false, hidden.overlaps)]);
+  const draw = (block, cut) => clean([blockNode(block, doc, cut, undefined, copyFences && 'designed', false, hidden.overlaps)]);
   const prose = [], links = [];
   for (const [index, block] of blocks.entries()) {
     const cut = partial && index === blocks.length - 1;
@@ -1219,6 +1230,52 @@ export function formatDesignedWords(text, { doc, partial = false, concealed = []
     show(words.text.length, cut);
   }
   return { prose, links };
+}
+
+function addFenceCopy(doc, wrap, code, external) {
+  const control = fenceCopyButton(doc, code.textContent);
+  if (external && wrap.style?.setProperty) pairFeedFence(wrap, control);
+  else {
+    const end = SOURCE.get(wrap).end;
+    wrap.append(placed(control, { start: end, end }));
+  }
+}
+
+export function wireCodeWords(host, { doc = host.ownerDocument, editable = false, external = false, designed = false } = {}) {
+  const visit = (node, linked = null) => {
+    for (const child of [...(node.childNodes ?? [])]) {
+      if (child.nodeType !== 1) continue;
+      const span = SOURCE.get(child);
+      if ((span || linked) && child.classList.contains('md-code')) {
+        const button = wireInlineCode(doc, child, { editable, external, linked: Boolean(linked) });
+        if (button && linked) linked.push({ code: child, button });
+        else if (button) child.append(placed(button, { start: span.end, end: span.end }));
+      } else if (span?.link && child.tagName === 'A') {
+        // Named labels borrow the link's source range. Keep their controls
+        // outside the anchor so selection and link activation stay separate.
+        const buttons = [];
+        visit(child, buttons);
+        if (buttons.length) {
+          const controls = doc.createElement('span');
+          controls.className = 'linked-code-controls';
+          const edge = { start: span.end, end: span.end };
+          for (const { code, button } of buttons) {
+            controls.append(placed(button, edge));
+            placeLinkedCopy(controls, code, button);
+          }
+          child.after(placed(controls, edge));
+        }
+      } else {
+        // A designed fence can copy the visible text after mentions are filtered.
+        if (designed && span && child.classList.contains('md-fence') && child.childNodes.length === 1 &&
+            child.childNodes[0].classList?.contains('md-pre')) {
+          addFenceCopy(doc, child, child.childNodes[0], external);
+        }
+        visit(child, linked);
+      }
+    }
+  };
+  visit(host);
 }
 
 // A Notebook revision opened in place shows its source verbatim, with links.
@@ -1280,6 +1337,8 @@ export function formatWords(host, text, options = {}) {
   });
   host.classList.toggle('edit-plain-flow', plainFlow);
   host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
+  if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
+  if (options.broadcastWords) paintBroadcastWords(host, text, doc);
   if (marker) placeInlineReplyMarker(host, marker);
   if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
   host.classList.add('formatted');
@@ -1317,6 +1376,12 @@ export const drawnRevision = host => REVISIONS.get(host);
 export function sliceFormattedText(doc, node, start, end) {
   const words = SOURCE.get(node)?.words?.slice(start, end);
   return words ? placed(doc.createTextNode(words.text), { words }) : null;
+}
+
+// An alternate label still has the exact source extent of the text it shows.
+export function labelFormattedText(doc, original, label) {
+  const words = SOURCE.get(original)?.words;
+  return words && placed(doc.createTextNode(label), { start: words.at(0), end: words.end() });
 }
 
 export function literalTextAt(doc, text, offset) {
@@ -1385,8 +1450,8 @@ export function composeFormattedWords(host, text, revision, parts) {
 // one passage, shown as a block. A passage never cuts a link, code or a
 // mark: the sentences one spans join, as the line's own reading says. images, for a Notebook page: images.of(line)
 // names the image a line puts there, and that line is a passage of its own holding images.node(image, doc).
-export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, editablePlain = false, afterDraw } = {}) {
-  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, editablePlain, afterDraw }))) return;
+export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, editablePlain = false, broadcastWords = false, afterDraw } = {}) {
+  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, editablePlain, broadcastWords, afterDraw }))) return;
   body = String(body ?? '');
   host.replaceChildren();
   const basis = notebook ? null : replyBasisPresentation(body, { replyBasis, agentReply });
@@ -1444,10 +1509,37 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
     if (!SOURCE.has(node)) placed(node, { start, end });
     host.append(node);
   });
+  if (copyFences) wireCodeWords(host, { doc, editable: editablePlain });
+  if (broadcastWords) paintBroadcastWords(host, body, doc);
   if (showChanges) { strike(host, struck); mark(host, struck?.added); }
   DRAWN.set(host, body);
   DISPLAY_RULES.set(host, displayRules);
   afterDraw?.();
+}
+
+function paintBroadcastWords(host, body, doc) {
+  if (!body?.includes('@')) return;
+  const tokens = new Map(broadcastTokens(body));
+  if (!tokens.size) return;
+  for (const node of textsIn(host)) {
+    const mapped = SOURCE.get(node)?.words;
+    if (!mapped?.text.includes('@') || node.parentElement?.closest('code, pre, blockquote, .md-quote, .md-pre, strong')) continue;
+    const parts = [];
+    const text = (start, end) => placed(doc.createTextNode(mapped.text.slice(start, end)), { words: mapped.slice(start, end) });
+    let at = 0;
+    for (const [from, to] of broadcastTokens(mapped.text)) {
+      if (tokens.get(mapped.pos(from)) !== mapped.at(to)) continue;
+      if (at < from) parts.push(text(at, from));
+      const bold = placed(doc.createElement('strong'), { start: mapped.pos(from), end: mapped.at(to) });
+      bold.append(text(from, to));
+      parts.push(bold);
+      at = to;
+    }
+    if (parts.length) {
+      if (at < mapped.text.length) parts.push(text(at, mapped.text.length));
+      node.replaceWith(...parts);
+    }
+  }
 }
 
 // Words a person had read that its agent author's edit took away (item 614,
@@ -1483,7 +1575,7 @@ export function strike(host, changes) {
     const del = doc.createElement('del');
     placed(del, { start: at, end: at, changeDecoration: true });
     del.className = 'struck-words';
-    del.title = 'Words you read before the author changed them';
+    del.setAttribute('aria-description', 'Words you read before the author changed them');
     if (!Array.isArray(changes)) del.append(changeLabel(doc, 'removed: ', at));
     del.append(placed(doc.createTextNode(words), { start: at, end: at }));
     const gap = () => placed(doc.createTextNode(' '), { start: at, end: at });

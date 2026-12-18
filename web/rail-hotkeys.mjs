@@ -128,7 +128,6 @@ export class RailHotkeys {
         const line=row.querySelector('.ol-name-line'); if(line)line.append(cap);else row.prepend(cap);
       }
       if (cap.textContent!==mine.digit) cap.textContent=mine.digit;
-      cap.title=`⌥${mine.digit} (Option+${mine.digit}) opens ${item.label}`;
       row.classList.add('rail-has-hotkey'); row.setAttribute('aria-keyshortcuts','Alt+'+mine.digit);
     }
     const keys = this.root.querySelector('.ol-keys');
@@ -161,7 +160,7 @@ export class RailHotkeys {
     const chips=this.doc.createElement('div'); chips.className='rail-hotkey-chips';
     const first=choices[0].button; first.parentElement.insertBefore(group,first); group.append(label,chips);
     for (const {item,button} of choices) {
-      button.replaceChildren(item.railDigit??'×'); button.title=item.railTip; button.classList.toggle('taken',item.railTaken);
+      button.replaceChildren(item.railDigit??'×'); button.setAttribute('aria-description', item.railTip); button.classList.toggle('taken',item.railTaken);
       button.setAttribute('aria-label',item.label); button.setAttribute('role','menuitemradio'); button.setAttribute('aria-checked',String(item.checked)); chips.append(button);
     }
     chips.addEventListener('keydown',event=>{

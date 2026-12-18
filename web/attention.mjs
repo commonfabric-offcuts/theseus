@@ -1,4 +1,5 @@
 import { nameForId } from './actor-names.mjs';
+import { outsideMark, outsideName } from './outside-agent.mjs';
 import { checkedView } from './freshness.mjs';
 import { wordNodes } from './links.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -52,7 +53,7 @@ export class Attention {
     for (const item of fresh.reverse()) this.notify(item);
   }
   notify(item) {
-    const title = `${this.nameOf(item.message.author_id)} in ${item.topic.title}${item.topic.title_truncated ? '…' : ''}`;
+    const title = `${outsideName(this.nameOf(item.message.author_id), item.message)} in ${item.topic.title}${item.topic.title_truncated ? '…' : ''}`;
     const shown = new this.notifications(title, { body: item.message.body.slice(0, 200), tag: item.id });
     shown.onclick = () => { this.focus(); shown.close?.(); this.open?.(item); };
   }
@@ -149,7 +150,10 @@ export function paintSent(host, answer, actions) {
   const list = element('ul', { className: 'sent-list' }, ...items.map(item => {
     const id = item.message.id;
     const place = item.topic.title + (item.topic.title_truncated ? '…' : '');
-    const words = element('span', { className: 'muted' }, ` ${nameOf(item.message.author_id)}: `,
+    const name = nameOf(item.message.author_id);
+    const provenance = outsideMark(host.ownerDocument, item.message);
+    const byline = provenance ? [name, provenance, ': '] : [name + ': '];
+    const words = element('span', { className: 'muted' }, ' ', ...byline,
       ...wordNodes(item.message.body, { partial: item.message.preview }), item.message.preview ? '…' : '');
     if (item.topic_readable) {
       const link = part(element('a', { href: '?topic=' + encodeURIComponent(item.topic.id), textContent: place }), id, 'open');
@@ -174,7 +178,7 @@ export function paintSent(host, answer, actions) {
     said.setAttribute?.('role', 'status');
     if (entry?.source) {
       return element('li', { className: 'closed-topic' }, ...head,
-        element('p', { className: 'sent-whole' }, `${nameOf(item.message.author_id)}: `, ...wordNodes(entry.source.body)), ...entry.controls, mark, said);
+        element('p', { className: 'sent-whole' }, ...byline.map(part => typeof part === 'string' ? part : part.cloneNode(true)), ...wordNodes(entry.source.body)), ...entry.controls, mark, said);
     }
     const more = part(element('button', { type: 'button', textContent: entry?.pending ? 'Reading…' : 'Read it here' }), id, 'more');
     more.onclick = () => readWhole(item);

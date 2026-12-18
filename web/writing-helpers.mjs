@@ -1,10 +1,30 @@
-import { imageBarrier, imageTypes } from './upload-state.mjs';
-import { holdsWriting, written } from './editor.mjs';
+import { currentImages, imageBarrier, imageTypes } from './upload-state.mjs';
+import { addressingChoice, holdsWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { timeNode } from './times.mjs';
 
 // Shared descriptions and admission decisions only. Each surface keeps its
 // nodes, focus, events and captured presentation; sessions still own the work.
 export const recipientChoices = names => names.map(name => ({ name, removeLabel: `Remove ${name}` }));
+
+// Publishing the selected files changes attachments and the draft version.
+// Only allow that change, and only for the exact selections present at Send.
+const imageSendFields = [...WRITING_FIELDS, 'wiki_subject', 'pencil_destination']
+  .filter(field => field !== 'attachments' && field !== 'caret');
+export async function imagesReadyForSend(editor, work) {
+  const cycle = editor.clientCycleId;
+  const writing = draft => JSON.stringify(imageSendFields.map(field => draft[field]));
+  // On an empty reply, Editor.edit takes the displayed offer when the first
+  // attachment arrives. Compare against that recipient and intent at Send.
+  const { draft, offeredAddressees, addressingOffer } = editor;
+  const before = writing(offeredAddressees.length ? { ...draft, addressees: offeredAddressees,
+    ...(addressingOffer && draft.intent == null && draft.whisper == null ? addressingChoice(addressingOffer.intent) : {}),
+  } : draft);
+  const results = await Promise.allSettled(work.tasks);
+  const selections = currentImages(editor);
+  return results.every(result => result.status === 'fulfilled') && !imageBarrier(editor) &&
+    editor.clientCycleId === cycle && writing(editor.draft) === before &&
+    selections.length === work.selections.length && selections.every((entry, index) => entry === work.selections[index]);
+}
 
 // active: every act on this writing is admitted. writable: typing is, which
 // can hold while the acts wait (the Reader during a step). sign: the saving
@@ -32,7 +52,7 @@ export function writingState(editor, { active = true, writable = active, note = 
 export function paintSaveTime(status, ms) {
   const host = status.parentElement, doc = status.ownerDocument, old = host.querySelector(':scope > time.save-time');
   if (!Number.isSafeInteger(ms)) { old?.remove(); return; }
-  if (old && old.dataset.ms === String(ms)) return;
+  if (old?.dataset.ms === String(ms)) return;
   const shown = timeNode(ms, doc); shown.className = 'save-time';
   if (old) old.replaceWith(shown); else host.append(shown);
 }
@@ -89,6 +109,7 @@ export function imageChoices(uploads, active = true) {
     const needsAttention = !running && !e.remove_requested && Boolean(e.local_error || e.bytes_state === 'memory-only' ||
       (!e.ready_descriptor && e.origin !== 'retained-ref') || (e.ready_descriptor && state !== 'Ready'));
     return { id: e.selection_id, text: `${name} · ${state}`, file, needsAttention,
+      rememberPictureSize: (width, height) => uploads.rememberPictureSize?.(e, width, height),
       view: JSON.stringify([state, e.version, a?.phase, a?.retry_allowed, running, active]), actions };
   });
 }

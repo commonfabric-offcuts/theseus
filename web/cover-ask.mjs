@@ -6,7 +6,7 @@ import { WritingInput } from './writing-input.mjs';
 import { MentionPick } from './mention-pick.mjs';
 import { retainTouchSendFocus } from './compose-bar.mjs';
 import { paintImageRows } from './image-rows.mjs';
-import { imageChoices, namedPastedImage } from './writing-helpers.mjs';
+import { imageChoices, imagesReadyForSend, namedPastedImage, pasteImages } from './writing-helpers.mjs';
 import { clipboardHoldsImage, clipboardImage } from './image-pick.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 
@@ -261,13 +261,8 @@ export class CoverAsks {
       field.focus({ preventScroll: true });
     };
     field.addEventListener('paste', event => {
-      const images = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
-      if (!images.length || !admits()) return;
-      event.preventDefault();
-      return this.attach(entry, controls, images.map(item => {
-        const file = item.getAsFile();
-        return file && namedPastedImage(file);
-      }));
+      if (admits()) return pasteImages(event, files =>
+        this.attach(entry, controls, files.map(file => file && namedPastedImage(file))));
     });
     listenForFileDrop(field, admits, files => this.attach(entry, controls, files, true));
   }
@@ -279,7 +274,9 @@ export class CoverAsks {
     try {
       if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add file.');
       const uploads = this.ensureUploads(entry);
-      if (!entry.writing) await this.write(entry, target, '', true);
+      // Journal writes and capture serialize on the same key. Register the
+      // selection in this paste event so the next keystroke can wait for it.
+      if (!entry.writing) this.write(entry, target, '', true);
       if (!this.canWrite(entry) || !controls.row.isConnected) return;
       const results = await Promise.allSettled(files.map(file => uploads.add(file, { fromFilePicker })));
       const failures = results.filter(result => result.status === 'rejected');
@@ -357,22 +354,29 @@ export class CoverAsks {
 
   paintRecipients(topicId) {
     for (const entry of this.drafts.values()) {
-      if (entry.topicId === topicId) this.paint(entry);
+      if (entry.topicId === topicId) this.paint(entry, true);
     }
   }
 
-  paint(entry) {
+  paint(entry, recipientsOnly = false) {
     const text = entry.writing?.body ?? '', typed = this.hasWriting(entry);
     const blocked = attachmentBlock(entry);
+    const uploading = blocked && entry.uploads?.selectionWork();
     for (const controls of entry.controls) {
       const { fieldBox, field, mirror, hintName, ask, composer, status, reply } = controls;
       const keeper = this.target(entry, controls)?.keeper;
       const hasTarget = Boolean(keeper);
       const mayReply = this.available(entry.topicId);
+      const name = keeper ? this.nameOf(keeper) : '';
+      // Participant reads also arrive after unrelated acts. Avoid rewriting
+      // the field, its sizing mirror and attachments on every visible cover.
+      const previous = controls.recipient;
+      if (recipientsOnly && previous && previous.keeper === keeper &&
+          previous.name === name && previous.mayReply === mayReply) continue;
+      controls.recipient = { keeper, name, mayReply };
       const available = entry.ready && mayReply && hasTarget;
       fieldBox.hidden = ask.hidden = !hasTarget;
       reply.hidden = hasTarget || !mayReply;
-      const name = keeper ? this.nameOf(keeper) : '';
       const prompt = name ? `Ask ${name} about this…` : 'Ask about this…';
       if (field.placeholder !== prompt) {
         field.placeholder = prompt;
@@ -385,10 +389,10 @@ export class CoverAsks {
       const busy = Boolean(entry.busy || entry.adopting);
       reply.disabled = busy;
       field.readOnly = busy;
-      ask.disabled = !available || busy || !typed || Boolean(blocked);
+      ask.disabled = !available || busy || !typed || Boolean(blocked && !uploading);
       composer.disabled = !available || busy || Boolean(blocked);
       composer.hidden = !hasTarget || !typed;
-      status.textContent = entry.notice || blocked || '';
+      status.textContent = entry.notice || (uploading ? entry.busy ? 'Sending…' : 'Uploading images…' : blocked || '');
       if (controls.attachmentsMounted) {
         controls.plus.hidden = !available || !(typed || fieldBox.contains(field.ownerDocument.activeElement) ||
           controls.panel.contains(field.ownerDocument.activeElement));
@@ -498,12 +502,18 @@ export class CoverAsks {
   }
 
   async submit(entry, opener, direct) {
-    if (!this.canWrite(entry) || !this.hasWriting(entry) || attachmentBlock(entry)) return;
+    if (!this.canWrite(entry) || !this.hasWriting(entry)) return;
+    const { editor, writing } = entry;
+    const imageWork = direct && entry.uploads?.selectionWork();
+    if (!imageWork && attachmentBlock(entry)) return;
     entry.busy = true;
     entry.notice = '';
     this.paint(entry);
     let moved;
     try {
+      if (imageWork && (!await imagesReadyForSend(editor, imageWork) || entry.editor !== editor ||
+          entry.writing !== writing || !opener.isConnected || !this.eligible(writing.keeper, entry.topicId) ||
+          attachmentBlock(entry))) return;
       await entry.saving;
       if (entry.saveFailed) await this.save(entry);
       if (entry.saveFailed || !this.available(entry.topicId)) return;

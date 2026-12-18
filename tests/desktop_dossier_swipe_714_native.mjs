@@ -47,9 +47,9 @@ try {
       const notebook = page.locator('#notebook-sheet-dialog[open]');
       await notebook.waitFor();
       if (!await notebook.evaluate(node => node.classList.contains('notebook-docked'))) {
-        await notebook.locator('.notebook-menu').click();
-        await page.getByRole('menuitemcheckbox', { name: 'Side by side', exact: true }).click();
+        await notebook.getByRole('button', { name: 'Side by side', exact: true }).click();
       }
+      await page.getByRole('tab', { name: 'Feed', exact: true }).click();
       await rail.waitFor({ state: 'hidden' });
     }
     const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
@@ -114,9 +114,10 @@ try {
     }
     const command = page.waitForRequest(request => request.url().endsWith('/api/command') &&
       request.postDataJSON()?.kind === 'stack.aside').then(value => ({ value }), error => ({ error }));
+    if (!kept && !phone) await page.keyboard.down('Meta');
     if (phone) {
       const touch = (type, dx) => input.send('Input.dispatchTouchEvent', {
-        type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx, y }],
+        type, modifiers: 4, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx, y }],
       });
       await touch('touchStart', 0);
       await touch('touchMove', 26);
@@ -129,8 +130,10 @@ try {
       await page.mouse.wheel(-29, 0);
       await page.mouse.wheel(-42, 0);
     }
+    if (!kept && !phone) await page.keyboard.up('Meta');
     const { value, error } = await command;
     assert.ok(value, error?.message);
+    assert.equal(value.postDataJSON().args.keep === true, kept);
     const response = await value.response();
     assert.equal((await response.json()).status, 'committed');
     await page.waitForFunction(() => {
@@ -162,7 +165,7 @@ try {
       assert.equal(land, undefined);
       assert.equal(slide, undefined);
     } else {
-      assert.ok(fade && !fade.settings.delay && fade.settings.duration === 100, 'the green band fades on release');
+      assert.ok(fade && !fade.settings.delay && fade.settings.duration === 100, 'the swipe band fades on release');
       assert.ok(summary.bandVisibleUntil === null || summary.bandVisibleUntil <= 120, JSON.stringify(summary));
       if (phone || narrow || closed) {
         assert.equal(land, undefined, 'there is no rail flight when the rail is away');
@@ -187,7 +190,7 @@ try {
   }
 } catch (error) {
   await page?.screenshot({ path: dir + '/failure.png' }).catch(() => {});
-  await writeFile(dir + '/failure.json', JSON.stringify(await page?.evaluate(() => window.dossierMotion).catch(() => null), null, 2));
+  await writeFile(dir + '/failure.json', JSON.stringify(await page?.evaluate(() => window.dossierMotion).catch(() => null) ?? null, null, 2));
   throw error;
 } finally {
   await browser?.close();

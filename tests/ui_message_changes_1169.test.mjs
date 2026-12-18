@@ -65,11 +65,9 @@ test('1169 byline switch is keyboard-operable and stops enclosing card and quote
   const button = byClass(host, 'message-changes-toggle')[0];
   assert.equal(byClass(button, 'message-changes-glyph')[0].textContent, '✓');
   assert.equal(button.attributes.role, 'button');
-  assert.equal(button.title, 'Accept changes');
   assert.equal(button.attributes['aria-label'], 'Accept changes');
   assert.equal(button.attributes['aria-pressed'], 'false');
   button.onkeydown(event);
-  assert.equal(button.title, 'Show changes');
   assert.equal(button.attributes['aria-label'], 'Show changes');
   assert.equal(button.attributes['aria-pressed'], 'true');
   assert.deepEqual([event.prevented, event.stopped], [1, 1]);

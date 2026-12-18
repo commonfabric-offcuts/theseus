@@ -200,6 +200,14 @@ class RefreshCore(unittest.TestCase):
 class RefreshHost(HostCase):
     turns = [{'reply': 'Fresh-seat effect', 'reply_to_delivery': True}]
 
+    def provision(self, *args, **kwargs):
+        # The refresh checks below expect the role in the configured CLI
+        # repository. The synthetic launcher has no seat files by default.
+        role = self.root / 'docs' / 'seats' / (AGENT + '.md')
+        role.parent.mkdir(parents=True, exist_ok=True)
+        role.write_text('Synthetic seat for hosted refresh checks.')
+        return super().provision(*args, **kwargs)
+
     def setUp(self):
         super().setUp()
         retain_case(self, self.root)
@@ -240,6 +248,37 @@ class RefreshHost(HostCase):
         starts = [r['in']['params'] for r in self.wire() if r.get('in', {}).get('method') == 'thread/start']
         self.assertEqual(len(starts), 1)
         self.assertIn(str(self.root / 'docs' / 'seats' / (AGENT + '.md')), starts[0]['developerInstructions'])
+
+    def test_recovery_activates_and_delivers_with_a_matching_connector_needing_sign_in(self):
+        route = json.loads(self.config.read_text())
+        names = ('drive', 'calendar', 'mail')
+        route.update(v=2, permission_mode='workspace', reasoning_effort=None, instructions='',
+                     mcp_servers={name: {'url': 'https://mcp.example.org/' + name} for name in names})
+        self.config.write_text(json.dumps(route))
+        script_file = self.home / 'fake-script.json'
+        script = json.loads(script_file.read_text())
+        replies = {name: {'data': [{'name': name, 'httpOrigin': 'https://mcp.example.org',
+                                   'runtimeStatus': 'authenticationRequired', 'tools': {}}]} for name in names}
+        script_file.write_text(json.dumps(dict(script, mcp_status_replies=replies)))
+        self.open_topic('The replacement still receives this delivery.')
+        self.request_refresh()
+        runner = self.runner()
+        replacement = runner.event('host_thread_replaced')['new_thread']
+        runner.event('host_turn_end', status='completed', thread=replacement)
+        self.assertFalse(self.pending())
+        notices = self.sql("SELECT value FROM metadata WHERE key LIKE 'owner_signal.notice.connector:%'")
+        self.assertCountEqual(
+            [json.loads(row[0])['connector_alert'] for row in notices],
+            [f"{AGENT} can't use {name} until you sign in again." for name in names],
+        )
+        self.assertEqual(self.store.view("lead", "health", {})["connector_sign_in"], [
+            f"{AGENT} can't use calendar, drive or mail until you sign in again. "
+            "Ask tony-hands for the sign-in links. They work after the next restart.",
+        ])
+        starts = [row['in']['params'] for row in self.wire() if row.get('in', {}).get('method') == 'turn/start']
+        self.assertEqual(starts[0]['threadId'], replacement)
+        self.assertIn('unavailable until signed in: drive, calendar, mail.', starts[0]['input'][-1]['text'])
+        self.stopped_cleanly(runner)
 
     def test_connector_refusal_keeps_the_prepared_replacement_for_retry(self):
         servers = {'fixture': {'command': '/usr/bin/python3', 'args': ['fixture.py']}}
