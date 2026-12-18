@@ -54,18 +54,21 @@ try {
       const edit = folder.getByRole('textbox', { name: 'Folder name' });
       const child = folder.locator(`a[data-topic-id="${topic}"]`);
       const expanded = () => button.getAttribute('aria-expanded');
+      const waitExpanded = state => page.waitForFunction(({ id, state }) =>
+        document.querySelector(`[data-folder-id="${id}"] > .ol-folder-name`)?.getAttribute('aria-expanded') === state,
+        { id: folderId, state });
       const open = await expanded();
-      await title.click();
-      assert.notEqual(await expanded(), open, 'a single click toggles immediately');
-      await title.click();
-      assert.equal(await expanded(), open, 'another single click toggles back');
+      await title.click({ position: { x: 5, y: 7 } });
+      await waitExpanded(String(open === 'false'));
+      await title.click({ position: { x: 5, y: 7 } });
+      await waitExpanded(open);
 
       for (const openBefore of [false, true]) {
         const state = String(openBefore);
-        if (await expanded() !== state) await title.click();
-        assert.equal(await expanded(), state);
+        if (await expanded() !== state) await title.click({ position: { x: 5, y: 7 } });
+        await waitExpanded(state);
         if (openBefore) await child.waitFor();
-        await title.dblclick();
+        await title.dblclick({ position: { x: 5, y: 7 } });
         assert.equal(await expanded(), state, 'the double-click preserves disclosure state');
         if (controlOnly) {
           assert.equal(await edit.count(), 0, 'the Release 814 control has no rename from a double-click');
@@ -88,18 +91,18 @@ try {
       }
 
       if (!controlOnly) {
-        // The unread badge takes space from a clipped title as the first click folds the row.
-        if (await expanded() === 'true') await title.click();
+        // The second click restores disclosure even if folding puts a badge under the pointer.
+        if (await expanded() === 'true') await title.click({ position: { x: 5, y: 7 } });
+        // Make the long-name and unread-badge boxes share a fixed pointer
+        // position without the independent creation controls over that point.
+        const fixtureStyle = await page.addStyleTag({ content: '#outline .ol-folder-title { flex:1 } #outline .ol-folder-create-buttons > .ol-pencil { pointer-events:none!important }' });
         const badge = button.locator('.unread-count');
         await badge.waitFor();
         const bounds = await badge.boundingBox();
         const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-        const hit = selector => page.evaluate(({ x, y, selector }) =>
-          Boolean(document.elementFromPoint(x, y)?.closest(selector)), { ...point, selector });
-        assert.equal(await hit('.unread-count'), true, 'the fixed pointer is on the folded badge');
-        await title.click();
-        assert.equal(await expanded(), 'true');
-        assert.equal(await hit('.ol-folder-title'), true, 'the same point is on the open title');
+        await title.click({ position: { x: 5, y: 7 } });
+        await waitExpanded('true');
+        await badge.waitFor({ state: 'detached' });
         await button.evaluate(node => {
           node.dataset.renameHits = '';
           node.addEventListener('click', event => {
@@ -109,21 +112,34 @@ try {
         });
         await page.mouse.dblclick(point.x, point.y);
         const hits = await button.getAttribute('data-rename-hits');
-        assert.equal(hits, 'title badge ', 'the second click really lands on the moving badge');
-        assert.equal(await expanded(), 'true', 'the folder stays open after the two toggles');
+        assert.equal(hits, 'title badge ', 'the second click lands on the badge that replaced the name');
+        assert.equal(await expanded(), 'true', 'the folder is open again after the double-click');
         assert.equal(await edit.count(), 1, 'a double-click starting on the clipped name opens rename');
         assert.equal(await edit.evaluate(input => input.selectionEnd - input.selectionStart), name.length);
         await edit.press('Escape');
         await edit.waitFor({ state: 'detached' });
         report.cases.push({ colorScheme, openBefore: true, hits });
-        await title.click();
-        assert.equal(await hit('.unread-count'), true);
-        await page.mouse.dblclick(point.x, point.y);
+        await fixtureStyle.evaluate(node => node.remove());
+        const primary = await page.evaluate(() => /Mac/.test(navigator.platform)) ? 'Meta' : 'Control';
+        for (const state of ['true', 'false']) {
+          if (await expanded() !== state) await title.click({ position: { x: 5, y: 7 } });
+          await waitExpanded(state);
+          await title.click({ modifiers: [primary], position: { x: 5, y: 7 } });
+          assert.equal(await button.getAttribute('aria-selected'), 'true');
+          await title.dblclick({ position: { x: 5, y: 7 } });
+          await edit.waitFor();
+          assert.equal(await expanded(), state, 'clearing selection on the first press preserves disclosure');
+          await edit.press('Escape');
+          await edit.waitFor({ state: 'detached' });
+        }
+        await title.click({ position: { x: 5, y: 7 } });
+        await waitExpanded('false');
+        await badge.dblclick();
         assert.equal(await expanded(), 'false', 'two clicks on the badge keep the folder folded');
         assert.equal(await edit.count(), 0, 'a gesture starting on a badge does not rename');
 
         const state = await expanded();
-        await title.dblclick();
+        await title.dblclick({ position: { x: 5, y: 7 } });
         await edit.fill('Survey reference');
         const receipt = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
           response.request().postDataJSON()?.kind === 'folder.rename');

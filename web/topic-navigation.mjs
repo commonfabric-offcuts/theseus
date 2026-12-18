@@ -508,8 +508,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, levelOrder, foldersAtLevel });
+  constructor({ pages, host, more, retry, message, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, levelOrder, foldersAtLevel });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -708,12 +708,33 @@ export class TopicRail {
     if (this.selectTopic?.(item, link, event)) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const badge = landsOnWaiting(event.target);
-    if (!badge && (hasUnread(item) || landsOnUnread(event.target, event)))
-      return this.open(id, this.title(id), null, 'unread');
-    const message = this.question(id, true);
-    if (badge || message || hasReaderWait(item, this.reader)) return this.open(id, this.title(id), message, 'waiting');
-    return this.open(id, this.title(id), null);
+    const badge = landsOnWaiting(event.target), unread = landsOnUnread(event.target, event);
+    const open = () => {
+      const now = this.rowItems.get(link);
+      if (!badge && (hasUnread(now) || unread)) return this.open(id, this.title(id), null, 'unread');
+      const message = this.question(id, true);
+      if (badge || message || hasReaderWait(now, this.reader)) return this.open(id, this.title(id), message, 'waiting');
+      return this.open(id, this.title(id), null);
+    };
+    if (this.activateTopic) return this.activateTopic(item, link, event, open);
+    return open();
+  }
+
+  // Apply a fenced title receipt to each loaded appearance of the topic.
+  renameTopic({ topic_id: id, title, version }) {
+    const renamed = item => ({ ...item, title, version, title_truncated: false });
+    if (this.selected?.id === id && this.selected.version < version) this.selected = renamed(this.selected);
+    for (const { pages } of this.lists) {
+      const item = pages.loaded.get(id);
+      if (item && item.version < version) pages.loaded.set(id, renamed(item));
+      if (pages.current?.id === id && pages.current.version < version) pages.current = renamed(pages.current);
+    }
+    const link = this.links.get(id), item = link && this.rowItems.get(link);
+    if (item && item.version < version) {
+      this.invalidate();
+      const clipped = topicListTitle(title, this.pages.titleLimit);
+      this.row({ ...renamed(item), title: clipped, title_truncated: clipped !== title });
+    }
   }
   // Use the order this rail drew, including rows held under the pointer.
   rows(list) {
