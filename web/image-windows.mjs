@@ -44,6 +44,7 @@ class ImageWindow {
     });
     frame.panel.classList.add('image-window');
     frame.more.setAttribute('aria-label', 'More image actions');
+    this.askOrigin = {}; // Survives live media reloads, never a close and reopen.
     this.ask = button(doc, '', () => this.askForUpdate(), 'Ask for update');
     this.ask.hidden = true;
     this.copy = button(doc, '', () => this.copyImage.act(), 'Copy image');
@@ -221,7 +222,7 @@ class ImageWindow {
       if (Number.isSafeInteger(source.sent_ms))
         byline.append(' · ', timeNode(source.sent_ms, this.frame.panel.ownerDocument));
       this.link.href = routeHref(this.destination());
-      this.update = imageUpdate(this.owner.handles, media, this.owner.win);
+      this.update = imageUpdate(this.owner.handles, media, this.owner.win, this.askOrigin);
       void this.paintUpdate(this.update);
       if (unchanged) return;
       this.clearImage();
@@ -304,21 +305,24 @@ class ImageWindow {
   async askForUpdate() {
     if (!this.current() || !this.update || this.ask.disabled) return;
     if (this.retryCheck) return this.paintUpdate(this.update);
+    let failure;
     this.sending = true;
     this.paintAsk();
     try {
       // The picture may have been removed since the last live refresh.
       const media = await this.readImage();
-      const update = imageUpdate(this.owner.handles, media, this.owner.win);
+      const update = imageUpdate(this.owner.handles, media, this.owner.win, this.askOrigin);
       if (!update || !this.current()) return;
       await update.send(() => {
         if (this.current()) this.owner.close(this);
       }, () => this.current() && Boolean(this.media));
     } catch (error) {
-      if (this.current()) this.owner.notice(error);
+      failure = error;
     } finally {
       this.sending = false;
-      if (this.current()) void this.paintUpdate(this.update);
+      // An interrupted post may already be confirmed by this reread.
+      if (this.current()) await this.paintUpdate(this.update);
+      if (failure && this.current() && !this.retryCheck) this.owner.notice(failure);
     }
   }
 

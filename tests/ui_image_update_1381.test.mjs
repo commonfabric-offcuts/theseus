@@ -18,7 +18,7 @@ function fixture() {
     status: 'committed', recorded: true, result: { message_id: 'request' } });
   const handles = { bootstrap, api: { command: async request => { sent.push(request); return receipt(request); } },
     view: async (name, args) => { reads.push([name, args]); return ask; } };
-  const open = () => imageUpdate(handles, { source, attachment }, win);
+  const open = origin => imageUpdate(handles, { source, attachment }, win, origin);
   return { data, sent, reads, win, bootstrap, source, attachment, ask, receipt, handles, open };
 }
 
@@ -149,4 +149,73 @@ test('1381 only an exact unknown retires an old epoch and never posts without a 
   await open().send(() => {});
   assert.notEqual(sent[1].operation_id, sent[0].operation_id);
   assert.equal(sent[1].expected.authority.authority_epoch, bootstrap.authority.authority_epoch);
+});
+
+test('1381 another tab records the Ask before the sender receives its receipt', async () => {
+  const { open, sent, handles, receipt, ask, data } = fixture();
+  let closed = 0, check;
+  handles.view = async name => name === 'operation' ? receipt(sent[0]) : ask;
+  handles.api.command = async (request, { onChecked }) => {
+    sent.push(request);
+    check = () => onChecked(receipt(request));
+    assert.equal(await open().waiting(), true);
+    assert.equal(closed, 0, 'the other window only observes the Ask');
+    return receipt(request);
+  };
+  await open().send(() => closed++);
+  check();
+  assert.equal(closed, 1);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse([...data.values()][0]), { message_id: 'request' });
+  assert.equal(await open().waiting(), true);
+});
+
+for (const peerFirst of [false, true]) {
+  const order = peerFirst ? 'after another tab saves the Ask' : 'on its own';
+  test('1381 interrupted sender recovers once ' + order + ' across media reloads', async () => {
+    const { open, handles, sent, receipt, ask } = fixture();
+    const origin = {};
+    let closed = 0, check;
+    handles.api.command = async (request, { onChecked }) => {
+      sent.push(request);
+      check = () => onChecked(receipt(request));
+      throw Error('interrupted');
+    };
+    handles.view = async name => name === 'operation' ? receipt(sent[0]) : ask;
+    await assert.rejects(open(origin).send(() => closed++), /interrupted/);
+    assert.equal(closed, 0);
+    if (peerFirst) {
+      assert.equal(await open().waiting(), true);
+      assert.equal(closed, 0);
+    }
+    await open(origin).waiting();
+    assert.equal(closed, 1, 'the first confirming repaint closes the original window');
+    check();
+    assert.equal(await open().waiting(), true);
+    assert.equal(closed, 1);
+    assert.equal(sent.length, 1);
+  });
+}
+
+test('1381 late confirmation cannot overwrite or close a newer attempt', async () => {
+  const { open, handles, sent, receipt, ask, data } = fixture();
+  const origin = {};
+  let closed = 0;
+  const checks = [];
+  handles.api.command = async (request, { onChecked }) => {
+    sent.push(request);
+    checks.push(() => onChecked(receipt(request)));
+    throw Error('lost');
+  };
+  handles.view = async name => name === 'operation' ? receipt(sent[0]) : ask;
+  await assert.rejects(open(origin).send(() => closed++), /lost/);
+  ask.question = { state: 'answered', waiting_on: [] };
+  assert.equal(await open().waiting(), false);
+  await assert.rejects(open(origin).send(() => closed++), /lost/);
+  assert.notEqual(sent[0].operation_id, sent[1].operation_id);
+  checks[0]();
+  assert.equal(closed, 0);
+  assert.deepEqual(JSON.parse([...data.values()][0]), sent[1]);
+  checks[1]();
+  assert.equal(closed, 1);
 });

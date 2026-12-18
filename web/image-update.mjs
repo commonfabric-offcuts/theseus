@@ -4,7 +4,7 @@ import { mayAskForUpdate } from './cover-refresh.mjs';
 // This asks for a new drawing in a reply, not an edit of the original message.
 // Keep the exact attempt until Core confirms it, then only the ID of the Ask.
 // A picture can be reopened independently of the feed or its sibling pictures.
-export function imageUpdate(handles, { source, attachment }, win) {
+export function imageUpdate(handles, { source, attachment }, win, origin = {}) {
   const { bootstrap, api, view } = handles;
   const { instance_id, actor, authority } = bootstrap;
   if (source.whisper || !mayAskForUpdate(source, actor)) return null;
@@ -31,16 +31,18 @@ export function imageUpdate(handles, { source, attachment }, win) {
   }
 
   async function waiting() {
-    const saved = read();
-    if (!saved) return false;
-    if (saved.operation_id) {
+    const stored = read();
+    // A second tab may have replaced the envelope with a message ID. The
+    // sending window still needs the receipt for its own operation.
+    const saved = stored?.operation_id ? stored : origin.pending?.envelope;
+    if (saved) {
       // Even after a change of epoch the original operation may have committed.
       // Only a definitive unknown can retire an attempt that can no longer run.
       const same = sameEpoch(saved);
       const answer = await view('operation', { operation_id: saved.operation_id }, 'foreground');
       if (answer.instance_id === instance_id && answer.operation_id === saved.operation_id &&
           answer.status === 'unknown' && answer.recorded === false) {
-        if (!same && read()?.operation_id === saved.operation_id) win.localStorage.removeItem(key);
+        if (!same) retire(saved);
       } else if (!settle(saved, answer) && read()?.operation_id === saved.operation_id) {
         throw Error('The earlier image request could not be confirmed.');
       }
@@ -56,15 +58,27 @@ export function imageUpdate(handles, { source, attachment }, win) {
     return false;
   }
 
+  function retire(envelope) {
+    if (read()?.operation_id === envelope.operation_id) win.localStorage.removeItem(key);
+    if (origin.pending?.envelope.operation_id === envelope.operation_id) delete origin.pending;
+  }
+
   function settle(envelope, receipt) {
     if (receipt?.operation_id !== envelope.operation_id || receipt.instance_id !== instance_id ||
-        receipt.kind !== envelope.kind || !receipt.recorded || read()?.operation_id !== envelope.operation_id) return false;
-    if (receipt.status === 'committed' && receipt.result?.message_id) {
+        receipt.kind !== envelope.kind || !receipt.recorded) return false;
+    if (receipt.status === 'rejected') retire(envelope);
+    if (receipt.status !== 'committed' || !receipt.result?.message_id) return false;
+
+    // Only replace our own stored attempt. Closing the originating window is
+    // independent of which tab recorded the receipt, and happens at most once.
+    if (read()?.operation_id === envelope.operation_id)
       win.localStorage.setItem(key, JSON.stringify({ message_id: receipt.result.message_id }));
-      return true;
+    const pending = origin.pending;
+    if (pending?.envelope.operation_id === envelope.operation_id) {
+      delete origin.pending;
+      pending.confirmed();
     }
-    if (receipt.status === 'rejected') win.localStorage.removeItem(key);
-    return false;
+    return true;
   }
 
   async function send(confirmed, current = () => true) {
@@ -78,11 +92,8 @@ export function imageUpdate(handles, { source, attachment }, win) {
     if (saved?.message_id || (saved && !sameEpoch(saved))) throw Error('Check the earlier image request first.');
     const envelope = saved ?? request(win.crypto.randomUUID());
     win.localStorage.setItem(key, JSON.stringify(envelope));
-    const accept = receipt => {
-      if (!settle(envelope, receipt)) return false;
-      confirmed();
-      return true;
-    };
+    origin.pending = { envelope, confirmed };
+    const accept = receipt => settle(envelope, receipt);
     const answer = await api.command(envelope, { onChecked: accept });
     if (!accept(answer)) throw Error(answer?.error?.message ?? 'Ask again to retry the same image request.');
   }
