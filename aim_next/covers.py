@@ -19,10 +19,10 @@ fenced on.
 import json
 import re
 
+from . import cover_echo
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_echo import write_cover_steps
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
@@ -819,7 +819,7 @@ class Covers(VisualParts):
             section_patch = dict(authored_sections or {})
             how = section_patch.get("how", before.get("sections", {}).get("how")) or ""
             try:
-                how = write_cover_steps(how, steps.get("now"), steps.get("next"))
+                how = cover_echo.write_cover_steps(how, steps.get("now"), steps.get("next"))
             except ValueError as error:
                 raise Refusal("INVALID_ARGUMENT", str(error)) from error
             section_patch["how"] = written({"sections": {"how": how}})["sections"]["how"]
