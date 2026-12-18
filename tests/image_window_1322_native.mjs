@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { crc32 } from 'node:zlib';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
@@ -81,8 +82,26 @@ try {
     page = await context.newPage();
     page.setDefaultTimeout(7000);
     page.on('pageerror', error => faults.push(error.message));
-    let reads = 0;
-    page.on('request', request => { if (request.url().endsWith('/api/media/read')) reads++; });
+    let reads = 0, lastActivity = 0;
+    // A rendered Ask can still have live feed reads in flight. Reloading at
+    // that point cancels them in WebKit. Keep all page errors fatal and wait
+    // for the fixture's short requests to drain, excluding its live stream.
+    const pending = new Set();
+    page.on('request', request => {
+      if (request.url().endsWith('/api/media/read')) reads++;
+      if (request.method() === 'POST') pending.add(request);
+    });
+    const finished = request => { if (pending.delete(request)) lastActivity = Date.now(); };
+    page.on('requestfinished', finished);
+    page.on('requestfailed', finished);
+    const reload = async () => {
+      const deadline = Date.now() + 7000;
+      while (pending.size || Date.now() - lastActivity < 500) {
+        assert.ok(Date.now() < deadline, 'fixture requests did not settle before reload');
+        await delay(50);
+      }
+      await page.reload();
+    };
     await page.goto(origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
@@ -133,7 +152,7 @@ try {
     await check('100%', screen);
     await capture(look + '-screen');
     await button('Full height').click();
-    await page.reload();
+    await reload();
     await image.waitFor();
     near((await panel.boundingBox()).height, 884);
     await button('Back to its size').click();
@@ -323,8 +342,6 @@ try {
     assert.deepEqual(request.args.addressees, [agent]);
     assert.ok(request.args.body.includes(longName));
     await panel.waitFor({ state: 'detached' });
-    // Wait for the live feed to render the committed reply before reloading.
-    // WebKit cancels background reads if we reload during that update.
     const reply = page.locator('.message-card[data-id="' + receipt.result.message_id + '"]');
     await reply.waitFor();
     assert.ok((await reply.textContent()).includes('Please redraw'));
@@ -337,7 +354,7 @@ try {
     };
     await waiting();
     await capture(look + '-before-reload');
-    await page.reload();
+    await reload();
     await waiting();
     await capture(look + '-waiting');
     const answer = await control({ method: 'agent_message', sender: agent, operation_id: '1381-answer-' + look,
