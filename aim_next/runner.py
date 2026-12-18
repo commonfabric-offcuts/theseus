@@ -14,7 +14,7 @@ from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
-from . import builder_wake
+from . import builder_wake, checks_watch
 from . import runner_faults
 from . import wake_diagnostics
 
@@ -388,7 +388,8 @@ class Runner:
             ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
             restart = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "restart"), None)
             ship = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "ship"), None)
-            wake_first = restart or ship
+            check = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "checks"), None)
+            wake_first = restart or check or ship
             # Each routed recipient is one primary-key probe; people and agents
             # without a route are never read, claimed or attempted here. A
             # sustained inbox at another seat must not starve a restart or ship.
@@ -1085,6 +1086,8 @@ class Runner:
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
+                    if queue_hint:
+                        result.update(checks_watch.schedule(self, db, json.loads(routed)))
                     if restart_skips:
                         result["restart_skips"] = restart_skips
                     revisions = (signal_sender_revisions if signal_sender_revisions is not None
@@ -1119,6 +1122,15 @@ class Runner:
             "AND d.state='pending' AND g.active=1",
             (message["id"], recipient),
         ).fetchone() is not None
+
+    def record_checks_poll(self, guard, runner_token, watch, conclusion):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            changed = checks_watch.observed(self, db, watch, conclusion, now)
+            return {"status": "recorded" if changed else "stale"}, changed
+        return self._effect(guard, action, content_unchanged=True)
 
     def record_machine_health(self, guard, runner_token, sample, sender_revision=None):
         def action(db, now):

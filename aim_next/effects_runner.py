@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import broker_routes, codex_host, hosted_notice, machine_health, owner_signal, wake_adapter, wake_diagnostics, work_context
+from . import broker_routes, checks_poll, codex_host, hosted_notice, machine_health, owner_signal, wake_adapter, wake_diagnostics, work_context
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
@@ -137,10 +137,11 @@ class EffectsLoop:
         self.read_floor = 0.0
         self.dirty_at = None
         self.last_hint_read = -float('inf')
-        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal','machine')}
+        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal','machine','checks')}
         self.busy_counts = {key:0 for key in self.gates}
         self.owner_signal = owner_signal
         self.machine_sampler = machine_sampler
+        self.checks_watch = self.checks_deadline = self.checks_poll = None
         self.machine_due = 0.0
         self.signal_due = self.signal_batch = self.signal_outcome = None
         self.signal_poll_at = 0.0
@@ -280,7 +281,7 @@ class EffectsLoop:
         except Exception as error:
             # A hosted claim stays outstanding while its RPC runs; renewals and
             # schedule reads go on beside it with the same pacing.
-            if ((self.outstanding is None or action in ('renew','schedule','signal','machine')) and getattr(error,'code',None)=='DATABASE_BUSY'
+            if ((self.outstanding is None or action in ('renew','schedule','signal','machine','checks')) and getattr(error,'code',None)=='DATABASE_BUSY'
                     and getattr(error,'retryable',False) is True and self._cleanup_known(error)):
                 count = self.busy_counts[action]
                 self.gates[action] = self.clock.monotonic()+min(2**min(count,6),60)
@@ -367,6 +368,8 @@ class EffectsLoop:
         # A diagnostic read never supplies or changes the held token/lease.
         self.due = value['next_due_ms']
         self.signal_due = value.get('owner_signal_due_ms')
+        self.checks_watch = value.get('checks_watch')
+        self.checks_deadline = value.get('checks_deadline')
         if self.host is not None:
             self.host.apply_controls(value.get('hosted_controls', {}))
             skips = {decision["lane"]: decision for decision in value.get("restart_skips", ())}
@@ -803,6 +806,48 @@ class EffectsLoop:
             self.read_needed = True
         return None
 
+    def _checks_at(self, now, wall):
+        if self.token is None or self.watch.stopped:
+            return float("inf")
+        if self.checks_poll is not None:
+            due = self.checks_poll.next_at
+        elif self.checks_watch is not None:
+            due = now + max(0, self.checks_watch["due_ms"] - wall) / 1000
+        else:
+            return float("inf")
+        if self.checks_deadline:
+            due = min(due, now + max(0, self.checks_deadline["deadline_ms"] - wall) / 1000)
+        return max(due, self.gates["checks"])
+
+    def _checks_tick(self, now, wall):
+        # Expire even a second wait while a slow GitHub request is outstanding.
+        watch = self.checks_deadline
+        if watch and wall >= watch["deadline_ms"]:
+            if self.checks_poll and self.checks_poll.watch == watch:
+                self.checks_poll.close()
+                self.checks_poll = None
+            conclusion = None
+        else:
+            if self.checks_poll is None:
+                self.checks_poll = checks_poll.Poll(self.checks_watch, now, wall)
+            if not self.checks_poll.finished(now, wall):
+                return None
+            watch, conclusion = self.checks_poll.watch, self.checks_poll.conclusion
+        result = self._preclaim("checks", lambda: self.store.record_checks_poll(
+            self.guard, self.token, watch, conclusion))
+        if result is None:
+            return None
+        stopped = self._paused_or_lost(result)
+        if stopped:
+            return stopped
+        if result.get("status") not in ("recorded", "stale"):
+            raise LoopFault()
+        if self.checks_poll and self.checks_poll.watch == watch:
+            self.checks_poll = None
+        self.checks_watch = self.checks_deadline = None
+        self.read_needed = True
+        return None
+
     def _signal_at(self, now, wall):
         if self.owner_signal is None or self.token is None or self.watch.stopped:
             return float('inf')
@@ -924,6 +969,10 @@ class EffectsLoop:
                     result = self._signal_tick(now, wall)
                     if result: return result
                     continue
+                if not renew and now >= self._checks_at(now, wall):
+                    result = self._checks_tick(now, wall)
+                    if result: return result
+                    continue
                 if not renew and now >= self._machine_at():
                     result = self._machine_tick(now)
                     if result: return result
@@ -936,7 +985,7 @@ class EffectsLoop:
                     continue
                 deadlines = [self._read_at(), self._signal_at(now, wall)]
                 if not renew:
-                    deadlines.append(self._machine_at())
+                    deadlines.extend((self._machine_at(), self._checks_at(now, wall)))
                 if self.seats is not None and self.seats.deadline is not None:
                     deadlines.append(self.seats.deadline)
                 if self.seats is not None and self.seats.next_deadline() is not None:
@@ -974,6 +1023,8 @@ class EffectsLoop:
             self.cleanup_uncertain = True
             return self._fault('storage_failure',fault=safe_fault(error))
         finally:
+            if self.checks_poll is not None:
+                self.checks_poll.close()
             # Host.close still calls Core after this loop exits. Those cleanup
             # receipts use the bounded retry and cannot keep a stopped host alive.
             self.running = False
