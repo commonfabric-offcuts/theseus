@@ -319,10 +319,10 @@ def _day_bounds(now, name):
 
 
 class TeamOutputs:
-    def _team_batch_ids(self, args):
+    def _team_batch_ids(self, args, limit=LIMITS["workspace_members"]):
         requested = args.get("actor_ids")
         allow_missing = args.get("allow_missing", False)
-        if not isinstance(requested, list) or not 1 <= len(requested) <= LIMITS["workspace_members"]:
+        if not isinstance(requested, list) or not 1 <= len(requested) <= limit:
             raise Refusal("INVALID_ARGUMENT", "Name a bounded list of Team agent IDs")
         if type(allow_missing) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Use a boolean for allow_missing")

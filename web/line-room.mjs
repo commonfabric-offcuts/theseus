@@ -1,3 +1,5 @@
+import { swipeLanding } from './after-paint.mjs';
+
 // The New line (unanswered.mjs) can be scrolled to the top of the window, its unread messages wholly above it,
 // however little of the page follows it. Since item 465 the topic's Team is in the header, not after the messages,
 // and on a short window the page ended with the oldest unread message still showing above the line. The room is
@@ -24,11 +26,16 @@
 export function keepLineRoom(main, list) {
   const doc = main?.ownerDocument, win = doc?.defaultView;
   if (!win?.requestAnimationFrame || !win.MutationObserver || !win.ResizeObserver) return;
-  let frame = 0, needed = 0;
+  let frame = 0, needed = 0, waiting = null;
   const kept = () => parseFloat(main.style.getPropertyValue('--line-room')) || 0;
   const fit = () => {
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
+    const landing = swipeLanding(win);
+    if (landing) {
+      waiting ??= landing.then(() => { waiting = null; fit(); });
+      return;
+    }
     const line = list.querySelector(':scope > .new-line');
     const shows = line?.getClientRects().length && !line.classList.contains('new-line-read') && win.getComputedStyle(line).visibility !== 'hidden';
     const end = contentEnd(main, win);

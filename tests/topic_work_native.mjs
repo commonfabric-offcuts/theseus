@@ -11,30 +11,30 @@ export async function workChecks({ check, page, until, control, view, shot }) {
   const row = rowOf('t1');
   // The key under the topics: the topic list's own, or on a topic page the outline's, which holds that list (outline-rail.mjs).
   const KEY = "([...document.querySelectorAll('#topics-key, .ol-key')].find(e=>e.getClientRects().length>0)??document.querySelector('#topics-key'))";
-  const read = (p, selector = row) => p.evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)});return r?{title:r.title,dot:Boolean(r.querySelector('.topic-work')),words:[...r.querySelectorAll('.sr-only')].map(e=>e.textContent),size:(()=>{const d=r.querySelector('.topic-work');if(!d)return null;const b=d.getBoundingClientRect();return [b.width,b.height]})()}:null})()`);
+  const read = (p, selector = row) => p.evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)});return r?{activity:[...r.querySelectorAll('.sr-only')].map(e=>e.textContent).find(w=>w.startsWith(' · '))?.slice(3),dot:Boolean(r.querySelector('.topic-work')),words:[...r.querySelectorAll('.sr-only')].map(e=>e.textContent),size:(()=>{const d=r.querySelector('.topic-work');if(!d)return null;const b=d.getBoundingClientRect();return [b.width,b.height]})()}:null})()`);
 
-  await check('work a topic someone just posted in carries the dot, and its title says who and when, nothing more', async () => {
+  await check('work a topic someone just posted in carries the dot and names who worked and when', async () => {
     const geometryTolerance = 2, ringSizeTarget = 8; // CSS pixels; a 16px ring or overhang still fails.
     await control({ method: 'agent_message', operation_id: 'work-agent-posts', body: 'Picked this up.', topic_id: 't1', addressees: [] });
     const p = await page('work-row', null, true);
-    // In the Compact rail (956, K) a topic carries no ring: its title and words still say who worked and when,
+    // In the Compact rail (956, K) a topic carries no ring: its spoken words still say who worked and when,
     // and the ring stays in the row for Roomy and the phone, where it is drawn.
     const ringHidden = async q => q.evaluate(`(()=>{const d=document.querySelector(${JSON.stringify(row + ' .topic-work')});return Boolean(d)&&getComputedStyle(d).display==='none'})()`);
-    const shown = await until(async () => { const r = await read(p); return r?.title.startsWith('fixture-notebook-agent · ') && (r.size?.[0] > 0 || await ringHidden(p)) && r; }, 'row shows the agent post as activity');
+    const shown = await until(async () => { const r = await read(p); return r?.activity?.startsWith('fixture-notebook-agent · ') && (r.size?.[0] > 0 || await ringHidden(p)) && r; }, 'row shows the agent post as activity');
     const work = (await view('topic', { topic_id: 't1' })).topic.work;
     assert.equal(work.observed, true);
     assert.equal(shown.dot, true, 'observed work has the dot');
     // A state and a time (item 86): who worked in it, and when; never what they did.
-    assert.match(shown.title, /^fixture-notebook-agent · \d{1,2}:\d{2}\s[AP]M$/);
+    assert.match(shown.activity, /^fixture-notebook-agent · \d{1,2}:\d{2}\s[AP]M$/);
     // The row's other words for screen readers, its unread count (", 1 unread"),
-    // come and go with what is read; the work's words are the title's. Item
+    // come and go with what is read. Item
     // 613 also describes the row's Return action, separately from its work.
     const unreadHint = '. Return shows the oldest unread message';
-    assert.deepEqual(shown.words.filter(words => !/^, \d+ unread/.test(words) && words !== unreadHint), [' · ' + shown.title], 'screen readers hear the work title');
+    assert.deepEqual(shown.words.filter(words => !/^, \d+ unread/.test(words) && words !== unreadHint), [' · ' + shown.activity], 'screen readers hear the activity');
     assert.deepEqual(shown.words.filter(words => words === unreadHint), [unreadHint], 'screen readers hear the unread Return action once');
     const compactK = await ringHidden(p);
     if (!compactK) assert.ok(shown.size[0] > 0 && shown.size[0] <= ringSizeTarget + geometryTolerance && shown.size[1] <= ringSizeTarget + geometryTolerance, 'the ring is small: ' + shown.size);
-    for (const r of await p.evaluate(`[...document.querySelectorAll('#topics .nav-item')].map(a=>a.title)`)) assert.doesNotMatch(r, /nobody|no one/i);
+    for (const r of await p.evaluate(`[...document.querySelectorAll('#topics .nav-item .sr-only')].map(a=>a.textContent)`)) assert.doesNotMatch(r, /nobody|no one/i);
     // A hollow ring in the quiet text color, not the filled accent dot of
     // presence and unread; and a key, in words, at laptop and phone width.
     const ring = async q => q.evaluate(`(()=>{const d=document.querySelector(${JSON.stringify(row + ' .topic-work')}),c=getComputedStyle(d),k=${KEY},b=k.getBoundingClientRect();
@@ -106,7 +106,7 @@ export async function workChecks({ check, page, until, control, view, shot }) {
     const first = await page('work-own', null, true);
     const mine = await until(async () => await read(first, own), 'row for a topic only the reader wrote in');
     assert.equal(mine.dot, false, 'the reader\'s own post lights no ring');
-    assert.equal(mine.title, 'Quiet', 'nothing by anyone else, so quiet, never that nobody works');
+    assert.equal(mine.activity, 'Quiet', 'nothing by anyone else, so quiet, never that nobody works');
     const alone = (await view('topic', { topic_id: 'work-own' })).topic.work;
     assert.deepEqual([alone.observed, alone.seen_ms, alone.by, alone.how], [false, null, null, null]);
     await shot(first, 'work-own-no-dot');
@@ -116,8 +116,8 @@ export async function workChecks({ check, page, until, control, view, shot }) {
     await control({ method: 'agent_message', operation_id: 'work-own-person', body: 'Thanks.', topic_id: 'work-own', sender: 'person', addressees: [] });
     const later = await page('work-own-later', null, true);
     const lit = await until(async () => { const r = await read(later, own); return r?.dot && r; }, 'the agent\'s post lights the row');
-    assert.match(lit.title, /^fixture-notebook-agent · \d{1,2}:\d{2}\s[AP]M$/, 'the words name the agent, not the reader\'s later post');
-    assert.doesNotMatch(lit.title, /you/);
+    assert.match(lit.activity, /^fixture-notebook-agent · \d{1,2}:\d{2}\s[AP]M$/, 'the words name the agent, not the reader\'s later post');
+    assert.doesNotMatch(lit.activity, /you/);
     const work = (await view('topic', { topic_id: 'work-own' })).topic.work;
     assert.deepEqual([work.observed, work.by, work.how], [true, 'fixture-notebook-agent', 'posted']);
     await shot(later, 'work-own-others-dot');

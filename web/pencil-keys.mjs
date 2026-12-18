@@ -84,6 +84,20 @@ export function pencilModeTab(event, composer) {
   return true;
 }
 
+export function bindPencilReplyTab(host, composer) {
+  // An unselected @everyone closes on Tab without consuming it. Remember
+  // the picker before the field handles the key, but only act on bubble.
+  const pickerTabs = new WeakSet();
+  host.addEventListener('keydown', event => {
+    if (event.key === 'Tab' && event.target.getAttribute('aria-expanded') === 'true') pickerTabs.add(event);
+  }, true);
+  host.addEventListener('keydown', event => {
+    if (event.key === 'Tab' && !pickerTabs.has(event) && composer.dossierPencilOpen &&
+        composer.mode === 'dossier-reply' && event.target === composer.hostedReplyField)
+      pencilModeTab(event, composer);
+  });
+}
+
 // Called on the main writing field, after its mention and image pickers.
 export function pencilWritingKey(event, composer) {
   const { field, mode, kind, root } = composer;
@@ -140,22 +154,35 @@ export function pencilKey(event, composer) {
         kind === 'search' && !composer.search || kind === 'conversation' && !composer.conversation) return consumed;
     if (!consumed) consume();
     if (!event.repeat) {
-      // pop starts at the writing's end for a pointer opening; these keys keep
-      // the selection already being written, even across a modal opening.
+      // Preserve the existing selection on the ordinary pencil. The single
+      // dossier pencil places the caret at the end when it activates a tab.
       const start = field.selectionStart, end = field.selectionEnd, direction = field.selectionDirection, target = composer.noteTarget;
       if (!sheet?.open) { composer.pop(composer.outcome ? kind : undefined); composer.noteTarget = target; }
       if (composer.chooseKind(kind)) {
-        if (kind !== 'search') field.focus({ preventScroll: true });
-        field.setSelectionRange(start, end, direction);
+        if (!composer.pencilOwnsTabFocus) {
+          if (kind !== 'search') field.focus({ preventScroll: true });
+          field.setSelectionRange(start, end, direction);
+        }
         cancelInput();
       }
     }
     return true;
   }
-  if (composer.mode === 'search' || event.target === composer.$?.('kind-search')) return false;
+  // A floating pencil has one active editor, even with focus on a toolbar
+  // control or a tab. Search owns Command-Return for opening a result.
+  if (sheet?.open && composer.popped && !composer.agentDay && composer.mode !== 'search' &&
+      event.key === 'Enter' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+      root.contains(doc.activeElement) && root.contains(event.target)) {
+    consume();
+    if (!event.repeat) composer.sendFromPencil();
+    return true;
+  }
+  if (composer.mode === 'search' || composer.mode === 'dossier-reply' || event.target === composer.$?.('kind-search')) return false;
+  if (composer.dossierPencilOpen && composer.$('kind').contains(event.target)) return false;
+  if (composer.$?.('center-dossier-reply')?.contains?.(event.target)) return false;
   if (composer.$?.('conversation-feedback')?.contains?.(event.target) ||
       composer.$?.('sheet-dossier')?.contains?.(event.target)) return false;
-  if (event.target?.closest?.('.taller-field')) return false;
+  if (event.target?.closest?.('.sheet-close, .taller-field, .pencil-post-destination, .pencil-post-options')) return false;
   if (event.target?.closest?.('.mention-issue button, .agent-send-receipt a[href]') ||
       composer.bar?.mentionMatches && composer.$?.('who-panel')?.contains?.(event.target)) return false;
   const noticeButton = event.target?.closest?.('button');

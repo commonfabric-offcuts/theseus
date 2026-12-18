@@ -79,15 +79,15 @@ export async function inlineChecks({ check, page, until, root, facts, view, cont
   await check('inline messages say when they were sent, in the log and in the reader', async () => {
     const p=await page('message-times',null,true);
     // The fixture's messages were sent moments ago: the time alone (or, in a
-    // run that crosses midnight, yesterday's), with the date in its title.
-    const shown=/^(Yesterday )?\d{1,2}:\d{2} (AM|PM)$/, dated=/^\d{1,2}:\d{2} (AM|PM) (Sun|Mon|Tue|Wed|Thu|Fri|Sat) [A-Z][a-z]{2} \d{1,2}$/;
-    const times=await p.evaluate('[...document.querySelectorAll("#messages .message-card .message-time")].map(node=>({text:node.textContent,title:node.querySelector("time")?.title}))');
+    // run that crosses midnight, yesterday's), with the timestamp on the time element.
+    const shown=/^(Yesterday )?\d{1,2}:\d{2} (AM|PM)$/;
+    const times=await p.evaluate('[...document.querySelectorAll("#messages .message-card .message-time")].map(node=>({text:node.textContent,title:node.querySelector("time")?.dateTime}))');
     assert.ok(times.length>0,'the log shows times');
-    for(const time of times){assert.match(time.text.replace(/^ · /,''),shown);assert.match(time.title,dated,'its title keeps the date');}
+    for(const time of times){assert.match(time.text.replace(/^ · /,''),shown);assert.ok(Number.isFinite(Date.parse(time.title)), 'the time holds the timestamp');}
     await p.open(1);
-    const origin=await p.evaluate('({text:document.querySelector("#reader-origin").textContent,title:document.querySelector("#reader-origin time")?.title})');
+    const origin=await p.evaluate('({text:document.querySelector("#reader-origin").textContent,title:document.querySelector("#reader-origin time")?.dateTime})');
     assert.match(origin.text.split(' · ').at(-1),shown,'the reader says when the message was sent');
-    assert.match(origin.title,dated);
+    assert.ok(Number.isFinite(Date.parse(origin.title)));
     assert.deepEqual(p.errors,[]);
   });
   await check('inline nothing lights while writing; a clicked passage lights and Return quotes it', async () => {

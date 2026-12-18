@@ -1,5 +1,6 @@
 // Interactive outcome handoff; Core alone authorizes and assembles context.
 import { openMessageMenu } from './message-menu.mjs';
+import { mountToast } from './toast-tray.mjs';
 
 export const COPIED = 'Onboarding prompt copied.';
 export const COPY_FAILED = 'Could not copy. The prompt is here to read and select. Use Copy or try Retry copy.';
@@ -46,8 +47,8 @@ export class OnboardingPrompt {
     this.retry.onclick = () => this.copy(this.variant);
     this.dialog.append(el('div', { className: 'onboarding-head' }, el('h2', { id: 'onboarding-title', textContent: 'Onboarding prompt' }), this.closeButton),
       this.choices, this.state, this.text, this.retry);
-    this.toast = el('p', { id: 'onboarding-toast', className: 'onboarding-toast', hidden: true }); this.toast.setAttribute('role', 'status');
-    this.dialog.append(this.toast); document.body.append(this.dialog);
+    this.toast = el('p', { id: 'onboarding-toast', className: 'release-toast onboarding-toast' }); this.toast.setAttribute('role', 'status');
+    document.body.append(this.dialog);
     this.dialog.addEventListener('cancel', event => { event.preventDefault(); this.close(); });
     this.dialog.addEventListener('close', () => this.clear());
     this.dialog.addEventListener('pointerdown', event => { this.outside = event.target === this.dialog && this.outsideBox(event); });
@@ -69,7 +70,7 @@ export class OnboardingPrompt {
   }
   clear() {
     this.serial++; this.text.value = ''; this.text.hidden = true; this.state.textContent = '';
-    this.retry.hidden = true; this.toast.hidden = true; this.variant = null;
+    this.retry.hidden = true; this.toastMount?.dismiss(); this.variant = null;
   }
   close() { this.clear(); this.dialog.close(); this.button.focus(); }
   open() {
@@ -80,7 +81,7 @@ export class OnboardingPrompt {
   async copy(variant) {
     if (!owns(this.workspace, this.reader) || !this.dialog.open || !['codex', 'claude'].includes(variant)) return;
     const serial = ++this.serial, workspace = this.workspace.id;
-    this.variant = variant; this.toast.hidden = true; this.text.value = ''; this.text.hidden = true;
+    this.variant = variant; this.toastMount?.dismiss(); this.text.value = ''; this.text.hidden = true;
     this.retry.hidden = true; this.state.textContent = 'Reading the current prompt…';
     const current = () => serial === this.serial && this.dialog.open && owns(this.workspace, this.reader) && this.workspace.id === workspace;
     const text = Promise.resolve().then(() => this.read('onboarding_prompt', { workspace_id: workspace, variant })).then(answer => {
@@ -102,7 +103,9 @@ export class OnboardingPrompt {
     if (!current()) return;
     this.state.textContent = copied ? COPIED : COPY_FAILED;
     this.retry.textContent = copied ? 'Copy current prompt' : 'Retry copy'; this.retry.hidden = false;
-    if (copied) { this.toast.textContent = COPIED; this.toast.hidden = false; }
-    else { this.text.focus(); this.text.select(); }
+    if (copied) {
+      this.toast.textContent = COPIED;
+      this.toastMount = mountToast(document, this.toast, { host: this.dialog, followClose: false });
+    } else { this.text.focus(); this.text.select(); }
   }
 }

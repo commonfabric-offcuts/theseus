@@ -898,22 +898,35 @@ test('the right rail\'s read of the Build topics brings Core\'s list of those be
 // its oldest unread message, and the rest of the row opens it as before (docs/rails.md).
 test('a press on a Build row\'s unread count opens its topic at the oldest unread message; the rest of the row opens it as before', async t => {
   const { ThingsRail } = await import('../web/things-rail.mjs');
-  const { paintMarks } = await import('../web/topic-navigation.mjs');
   const { miniDocument } = await import('./fixtures/mini_dom.mjs');
   const doc = miniDocument(), had = globalThis.document;
   globalThis.document = doc; t.after(() => { globalThis.document = had; });
   const opened = [], closed = [];
-  const rail = { doc, wide: { matches: false }, close: shut => closed.push(shut), handles: { open: (target, title) => opened.push([target, title]) } };
+  const rail = Object.assign(Object.create(ThingsRail.prototype), {
+    doc, wide: { matches: false }, close: shut => closed.push(shut),
+    handles: { workspaceId: 'garden', bootstrap: { actor: 'tony' },
+      open: (target, title) => opened.push([target, title]) },
+  });
   const row = (id, unread) => {
-    const link = ThingsRail.prototype.placeLink.call(rail, { kind: 'topic', id }, 'Beds ' + id);
-    paintMarks(link, { id, title: 'Beds ' + id, unread, addressed: 0 }, 'tony');
+    const title = 'Beds ' + id;
+    const item = { id, title, unread, addressed: unread, state: unread ? 'waiting' : 'active',
+      waiting_on: unread ? ['tony'] : [] };
+    const section = rail.pipelineSection({ rows: { now: [], review: [], other: [{ title, topic: id, item }] } },
+      { topicId: 'elsewhere' }, 1);
+    const link = section.node().querySelector('a.row');
     return [link, link.querySelector('.unread-count')];
   };
   const [link, count] = row('t-beds', 3);
-  assert.deepEqual([count.dataset.lands, count.title], ['unread', 'Show the oldest unread message']);
+  assert.ok(count, 'the Build row retains its unread mark');
+  assert.equal(count.classList.contains('addressed'), true);
+  assert.deepEqual([count.dataset.lands, count.getAttribute('title')], ['unread', null]);
+  const wait = link.querySelector('.topic-state.mine');
+  assert.ok(wait, 'the Build row keeps its waiting mark');
+  assert.equal(wait.textContent, 'Waiting on you');
+  assert.equal(wait.getAttribute('title'), null);
   link.onclick({ button: 0, target: count, preventDefault() {} });
   link.onclick({ button: 0, target: link, preventDefault() {} });
-  assert.deepEqual(opened, [[{ kind: 'topic', id: 't-beds', at: 'unread' }, 'Beds t-beds'], [{ kind: 'topic', id: 't-beds' }, 'Beds t-beds']]);
+  assert.deepEqual(opened, [[{ kind: 'topic', id: 't-beds', at: 'unread' }, 'Beds t-beds'], [{ kind: 'topic', id: 't-beds', at: 'waiting' }, 'Beds t-beds']]);
   assert.deepEqual(closed, [false, false], 'on a phone the drawer closes either way');
   const [, none] = row('t-calm', 0);
   assert.equal(none, null, 'a topic with nothing unread shows no count');
@@ -957,9 +970,10 @@ test('844 the outline reads its own current-outcome topics when the home keeps i
 test('1046 a superseded list read cannot remove the pending topic slot', async () => {
   const outline = Object.create(OutlineRail.prototype);
   const projections = [], settled = [];
-  const rail = { epoch: 0, pages: { readAt: 1 }, links: new Map(),
+  const rail = { epoch: 0, pages: { readAt: 1 }, creating: new Map([['t-new', { confirmed: true }]]),
+    paint() { if (!this.creating.has('t-new')) settled.push('t-new'); },
     load: () => new Promise(resolve => projections.push(resolve)) };
-  const outcome = { rail, pendingTopic: { id: 't-new', done: () => settled.push('t-new') } };
+  const outcome = { rail };
   Object.assign(outline, { handles: {}, outcomes: new Map([['w1', outcome]]), ownRail: () => rail });
   outline.refreshAfterCreation('w1', 't-new');
 

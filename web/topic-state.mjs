@@ -52,7 +52,7 @@ const askParts = (item, reader, nameOf) => asksOf(item).map(ask => ({ words: `${
   since: Number.isSafeInteger(ask.since_ms) ? ask.since_ms : null }));
 
 // "fable asked you, since 7:41 AM Thu Nov 5": how long each open ask has
-// waited, dated, for a title.
+// waited, with dates.
 export function askLines(item, reader, nameOf) {
   const asks = asksOf(item);
   return askParts(item, reader, nameOf).map(({ words, since }, index) => words +
@@ -85,15 +85,12 @@ export function workNote(work, reader, waiting = '', nameOf) {
   return when ? `Quiet since ${when}` : 'Quiet';
 }
 
-// A row with observed work carries a small dot; every row's title and
-// screen-reader text say what was seen and when. A waiting row's title begins
-// with its pill's words; its screen-reader words follow the pill, which the
-// row already says, so they do not say it twice.
+// A row with observed work carries a small dot. Its screen-reader text
+// says what was seen and when without repeating the waiting pill.
 export function paintWork(host, item, reader, nameOf) {
   const pill = pillMarked(item) && waitsOn(item).length ? stateLabel(item, reader, nameOf) : '';
   const note = workNote(item?.work, reader, pill, nameOf);
-  if (!note) { host.removeAttribute('title'); return; }
-  host.setAttribute('title', note);
+  if (!note) return;
   if (item.work.observed) {
     const dot = document.createElement('span');
     dot.className = 'topic-work'; dot.setAttribute('aria-hidden', 'true');
@@ -127,8 +124,7 @@ export function paintState(host, item, reader, nameOf, showWaitBadge = false) {
     mark.setAttribute('aria-label', count ? `${label} · ${waitWords(item.wait_counts)}` : label);
     if (count) mark.textContent = String(count);
   } else mark.textContent = label;
-  // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
-  mark.title = stateTitle(item, reader, nameOf);
+  if (item.state_note || asksOf(item).length) mark.setAttribute('aria-description', stateTitle(item, reader, nameOf));
   host.append(mark);
 }
 

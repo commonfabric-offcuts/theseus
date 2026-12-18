@@ -91,6 +91,38 @@ def placement_counts(counts):
 
 
 class TopicDossiersCase(StackCase):
+    def test_open_dossier_draft_marker_is_opt_in_and_reader_owned(self):
+        root = self.post("Earlier dossier")
+        self.post("Later dossier")
+        self.committed(self.save_draft("second-topic", {"kind": "new_topic", "id": "second", "workspace_id": "w1"},
+                                       "t2", "Other topic", opening={"workspace_id": "w1", "title": "Other", "participants": []}))
+        self.committed(self.prepare("second-topic", "t2", submission="second-topic", send_op="send-second-topic"))
+        self.committed(self.command("topic.create_and_send", {"submission_id": "second-topic"},
+                                    target={"topic_id": "t2"}, op="send-second-topic"))
+        draft = {"source_ref": {"kind": "message", "id": root}, "topic_id": "t1",
+                 "generation": "draft-1230", "body": "Private draft words",
+                 "attachments": [], "quotes": [], "addressees": []}
+        target = {"draft_id": "draft-1230"}
+        self.committed(self.command("draft.save", dict(draft, topic_id="t2"), target={"draft_id": "other-destination"},
+                                    expected={"draft_revision": 0}))
+        self.committed(self.prepare("other-destination", "t2", submission="elsewhere", send_op="send-elsewhere"))
+        self.committed(self.command("draft.save", draft, target=target, expected={"draft_revision": 0}))
+        args = {"topic_id": "t1", "limit": 1, "one_dossier": True}
+        first = self.store.view("owner", "topic_open_dossiers", args)
+        self.assertFalse(first["items"][0]["reply_draft"])
+        args["cursor"] = first["next_cursor"]
+        second = self.store.view("owner", "topic_open_dossiers", args)["items"][0]
+        self.assertEqual(second["root_id"], root)
+        self.assertIs(second["reply_draft"], True)
+        self.assertNotIn("Private draft words", json.dumps(second))
+        other = self.store.view("agent-a", "topic_open_dossiers", args)["items"][0]
+        self.assertIs(other["reply_draft"], False)
+        ordinary = self.store.view("owner", "topic_open_dossiers", dict(args, one_dossier=False))["items"][0]
+        self.assertNotIn("reply_draft", ordinary)
+        self.committed(self.command("draft.save", dict(draft, body=""), target=target, expected={"draft_revision": 1}))
+        cleared = self.store.view("owner", "topic_open_dossiers", args)["items"][0]
+        self.assertIs(cleared["reply_draft"], False)
+
     def page(self, cursor=None, limit=2):
         args = {"topic_id": "t1", "limit": limit}
         if cursor is not None:
@@ -125,6 +157,9 @@ class TopicDossiersCase(StackCase):
             self.assertEqual(self.counts()["unread_by_author"], {})
             self.assertEqual([row["root_id"] for row in listing["items"]][:2], [latest, kept])
             self.assertEqual(classified.call_count, first_scan, "both views reuse the same reader checkpoint")
+            notices = self.store.view("owner", "topic_open_dossiers", dict(args, include_notices=True, limit=1))
+            self.assertEqual((notices["notice_count"], notices["notice_unread"]), (1, 0))
+            self.assertEqual(classified.call_count, first_scan, "the notice summary reuses the warm visible roots")
 
             self.committed(self.join(latest, opening["dossiers"][-1]["root_id"]))
             joined = self.store.view("owner", "topic_opening", args)["feed"]
@@ -324,6 +359,34 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(denied["counts"], placement_counts(self.store.view("agent-b", "topic_dossier_counts", args)["counts"]))
         visible = self.store.view("agent-a", "topic_open_dossiers", args)
         self.assertIn(hidden, [row["root_id"] for row in visible["items"]])
+
+    def test_open_list_notices_use_visible_membership_and_public_agent_openings(self):
+        lone = self.post("A notice")
+        self.post("An ordinary opening", actor="owner")
+        self.post("A question", addressees=["owner"], intent="ask")
+        self.post("A private post", actor="owner", addressees=["agent-a"], whisper=True)
+        hidden_reply = self.post("Notice with a whisper")
+        self.participation("agent-b", True)
+        self.post("Private reply", actor="owner", addressees=["agent-b"], reply_to=hidden_reply, whisper=True)
+        replied = self.post("Notice with a reply")
+        self.post("Public reply", actor="owner", reply_to=replied)
+        joined_into = self.post("Notice with an older joined post")
+        self.committed(self.act("stack.join", lone, {"into": joined_into}))
+        plain = self.post("A newer notice")
+        foreground = self.post("A newer ordinary opening", actor="owner")
+        args = {"topic_id": "t1"}
+        for reader, expected in (("owner", {plain}), ("agent-a", {hidden_reply, plain})):
+            ordinary = self.store.view(reader, "topic_open_dossiers", args)["items"]
+            self.assertFalse(any("notice" in item for item in ordinary))
+            notices = self.store.view(reader, "topic_open_dossiers", dict(args, include_notices=True))["items"]
+            self.assertEqual({row["root_id"] for row in notices if row.get("notice")}, expected)
+            for row in notices:
+                if row["root_id"] in expected:
+                    self.assertEqual(row["notice"], {"seq": row["placement"]["observed_through"], "aside_revision": 0})
+            front = self.store.view(reader, "topic_open_dossiers", dict(args, include_notices=True, limit=1))
+            self.assertEqual([row["root_id"] for row in front["items"]], [foreground])
+            self.assertEqual(front["notice_count"], len(expected))
+            self.assertEqual(front["notice_unread"], sum(row["unread"] for row in notices if "notice" in row))
 
     def test_open_list_displays_kinds_without_replacing_legacy_birth_words(self):
         recorded = {}

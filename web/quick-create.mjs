@@ -170,8 +170,8 @@ export function pendingRailNameWrites(doc) {
 }
 
 export class OneLine {
-  constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '', listen }) {
-    Object.assign(this, { submit, cancel, open, listen });
+  constructor({ id, label, placeholder = '', value = '', submit, cancel, open = () => {}, className = '', listen, beforeList }) {
+    Object.assign(this, { submit, cancel, open, listen, beforeList });
     this.input = element('input', { id, type: 'text', autocomplete: 'off', enterKeyHint: 'go', placeholder, value, spellcheck: true });
     this.input.setAttribute('aria-label', label);
     this.state = element('p', { className: 'one-line-state', hidden: true });
@@ -267,17 +267,21 @@ export function lineFromButton({ button, after, line }) {
     if (restoreFocus) button.focus();
   };
   const settle = (fromPencil = false) => {
-    if (line.busy || line.pendingTopic) return;
+    // Opening a folded ancestor is not consent to retry a hidden draft.
+    if (line.busy || line.pendingTopic || line.awaitingFocus || line.root.closest?.('[hidden]')) return;
     if (hasTitle(line.input.value)) {
       void line.go(true);
       if (fromPencil) button.focus();
-    } else close(fromPencil);
+    } else line.cancel(fromPencil);
   };
   line.cancel = close;
   button.setAttribute('aria-expanded', 'false');
   button.onclick = () => {
     if (line.root.isConnected) { settle(true); return; }
-    after.after(line.root); button.setAttribute('aria-expanded', 'true');
+    const list = line.beforeList?.();
+    if (list) list.before(line.root);
+    else after.after(line.root);
+    button.setAttribute('aria-expanded', 'true');
     stop = saveRailNameOnExit(line.root, settle, button, line.listen);
     line.focus();
   };

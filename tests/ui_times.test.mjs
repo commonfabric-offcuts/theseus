@@ -3,7 +3,7 @@
 // time painted before midnight changes its words at midnight.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clock, dayStart, nextDayStart, datedTime, shownTime, timeNode, paintTimeRange, repaintTimes, watchDays } from '../web/times.mjs';
+import { clock, dayStart, nextDayStart, datedTime, shownTime, timeNode, spokenNode, paintTimeRange, repaintTimes, watchDays } from '../web/times.mjs';
 
 // One zone with daylight saving, whatever the machine's: 8 March 2026 has 23
 // hours there and 1 November 2026 has 25.
@@ -67,17 +67,33 @@ function timers(start) {
   };
 }
 
+test('Notebook edit dates follow the reader’s day and keep the year only for other years', t => {
+  const now = clock.now; t.after(() => { clock.now = now; });
+  const { doc } = page();
+  clock.now = () => at(2026, 11, 16, 23, 59);
+  const days = [at(2026, 11, 16), at(2026, 11, 15), at(2026, 11, 14), at(2026, 11, 9), at(2025, 11, 9)];
+  const nodes = days.map(ms => spokenNode(ms, 'editDay', doc));
+  doc.body.append(...nodes);
+  assert.deepEqual(nodes.map(node => node.textContent), ['today', 'yesterday', 'Mon', 'Dec 9', 'Dec 9, 2025']);
+  clock.now = () => at(2026, 11, 17);
+  repaintTimes(doc);
+  assert.equal(nodes[0].textContent, 'yesterday');
+  clock.now = () => at(2027, 0, 1);
+  repaintTimes(doc);
+  assert.equal(nodes[0].textContent, 'Dec 16, 2026');
+});
+
 test('a shown time is a <time> whose words follow the day and whose title keeps the date', t => {
   const now = clock.now; t.after(() => { clock.now = now; });
   const { doc } = page(), sent = at(2026, 10, 5, 16, 40);
   clock.now = () => at(2026, 10, 5, 20, 0);
   const node = timeNode(sent, doc);
   doc.body.append(node, new Node('time'));
-  assert.deepEqual([node.tag, node.textContent, node.title, node.dateTime, node.dataset.ms], ['time', '4:40 PM', '4:40 PM Thu Nov 5', new Date(sent).toISOString(), String(sent)]);
+  assert.deepEqual([node.tag, node.textContent, node.title, node.dateTime, node.dataset.ms], ['time', '4:40 PM', undefined, new Date(sent).toISOString(), String(sent)]);
   clock.now = () => at(2026, 10, 6, 0, 0);
   repaintTimes(doc);
   assert.equal(node.textContent, 'Yesterday 4:40 PM');
-  assert.equal(node.title, '4:40 PM Thu Nov 5');
+  assert.equal(node.title, undefined);
   clock.now = () => at(2026, 10, 7, 0, 0);
   repaintTimes(doc);
   assert.equal(node.textContent, '4:40 PM Thu Nov 5');
@@ -90,7 +106,7 @@ test('a cover time range shares a day and period when possible', t => {
   clock.now = () => at(2026, 10, 5, 14);
   paintTimeRange(node, at(2026, 10, 5, 7, 1), at(2026, 10, 5, 7, 54));
   assert.equal(node.textContent, '7:01–7:54 AM');
-  assert.equal(node.title, '7:01 AM Thu Nov 5 – 7:54 AM Thu Nov 5');
+  assert.equal(node.title, undefined);
   clock.now = () => at(2026, 10, 6, 0);
   repaintTimes(doc);
   assert.equal(node.textContent, 'Yesterday 7:01–7:54 AM');

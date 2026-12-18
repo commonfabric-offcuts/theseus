@@ -1,6 +1,6 @@
 export const newPersonAppearanceKey = reader => 'theseus-new-person:' + reader;
 
-const choices = {
+export const newPersonLook = {
   'theseus-look': 'paper',
   'theseus-type': 'editorial',
   'theseus-agent-colors': 'vivid',
@@ -11,7 +11,7 @@ export function saveNewPersonAppearance(win, reader) {
   if (typeof reader !== 'string' || !reader) return;
   try {
     const storage = win.localStorage;
-    for (const [key, value] of Object.entries(choices)) {
+    for (const [key, value] of Object.entries(newPersonLook)) {
       if (key === 'theseus-rail-spacing' && storage.getItem('theseus-rail-roomy') === '1') continue;
       if (storage.getItem(key) === null) storage.setItem(key, value);
     }

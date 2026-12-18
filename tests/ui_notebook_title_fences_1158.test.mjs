@@ -119,6 +119,24 @@ test('1158 redraw uses a fresh title revision while read-only painting leaves wr
   assert.equal(w.value.body,raw);assert.equal(calls.length,0);
 });
 
+test('Notebook passages bind a confirmed save before the next page read', async t => {
+  const original = card('Original', 'The original words.', null);
+  const { p, w, bindings } = await fixture(t, original, { passages: true });
+  const body = card('Revised', 'The saved words.', null);
+  const source = { ...p.source, body, source_ref: { ...p.source.source_ref, revision: 2 } };
+  w.base = { ...w.base, source, revision: 2 };
+  w.value = { ...w.value, body };
+  p.deck = parseDeck(body);
+  p.paint();
+
+  const binding = bindings.findLast(bind => bind.node === p.list.children[0]);
+  assert.equal(p.source.source_ref.revision, 1);
+  assert.equal(binding?.source, source);
+  assert.equal(binding.current(), true);
+  w.value = { ...w.value, body: card('Local', 'An unsaved change.', null) };
+  assert.equal(binding.current(), false);
+});
+
 test('1158 Cards titles and default literal formatter keep their prior literal contract',async t=>{
   const {p}=await fixture(t);Object.setPrototypeOf(p,DeckPage.prototype);DeckPage.prototype.paint.call(p);
   assert.equal(title(p).textContent,'```command```');assert.equal(title(p).querySelector('.md-pre'),null);

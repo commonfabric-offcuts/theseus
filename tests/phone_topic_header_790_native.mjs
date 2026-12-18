@@ -42,7 +42,8 @@ try {
           title: box(document.querySelector('#topic-title')),
         };
       });
-      await page.goto(origin + '/?topic=t1');
+      // The phone chip counts waits in the open topic. Open the one seeded above.
+      await page.goto(origin + '/?topic=t-for-you-paging');
       await page.locator('body[data-ready=true] #topic-title').waitFor();
       assert.ok(await layout(), 'topic has a phone controls row');
       await page.locator('#phone-note').waitFor();

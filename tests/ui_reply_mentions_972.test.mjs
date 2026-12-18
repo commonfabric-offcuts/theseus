@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mentionQuery, mentionChoices, MentionPick } from '../web/mention-pick.mjs';
+import { mentionQuery, mentionChoices, markMentionSeat, MentionPick } from '../web/mention-pick.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { addressedTo } from '../web/at-names.mjs';
 
@@ -37,6 +37,29 @@ function fixture() {
   return {field,doc,host,state,picker,type,key};
 }
 
+test('For you mentions keep the ended marker through roster updates without a title', () => {
+  const f = fixture();
+  f.host.className = 'for-you-reply';
+  f.type('@alpha');
+  const row = f.picker.list.children[0];
+  markMentionSeat(row, true);
+  assert.equal(row.getAttribute('data-seat-ended'), '');
+  assert.equal(row.getAttribute('aria-description'), 'Seat ended');
+  assert.equal(row.title, '');
+
+  f.state.members[0].seat_ended = true;
+  f.type('@alph');
+  const reopened = f.picker.list.children[0];
+  assert.equal(reopened.getAttribute('data-seat-ended'), '');
+  assert.equal(reopened.getAttribute('aria-description'), 'Seat ended');
+  assert.equal(reopened.title, '');
+
+  f.host.className = 'feed-reply';
+  markMentionSeat(reopened, true);
+  assert.equal(reopened.title, '');
+  assert.equal(reopened.getAttribute('aria-description'), 'Seat ended');
+});
+
 test('keys select, Return replaces only the token, and completion keeps the field focused', () => {
   const f=fixture();f.type('Before @zz after',8);
   assert.equal(f.picker.open,true);assert.equal(f.key('ArrowDown').handled,true);
@@ -71,10 +94,10 @@ test('composition, context closure and disposal dismiss without stealing other p
   f.type('@a');f.picker.dispose();assert.equal(f.picker.list.parent,null);assert.deepEqual(f.field.listeners,{});
 });
 
-test('leading completion retains recipient precedence; a middle mention leaves explicit recipients alone', () => {
+test('completion adds the member to explicit recipients at the start or in the middle', () => {
   const f=fixture();f.type('Ask @b');f.key('Tab');
-  assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['alpha']);
-  f.type('@b');f.key('Tab');assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['beta']);
+  assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['alpha','beta']);
+  f.type('@b');f.key('Tab');assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['alpha','beta']);
 });
 
 test('completion inserts a unique human name with its registered casing', () => {

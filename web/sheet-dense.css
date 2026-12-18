@@ -19,7 +19,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   box-shadow:0 18px 44px -18px rgb(0 0 0/.42),0 2px 6px -2px rgb(0 0 0/.14);
 
   #inline-composer{
-    grid-template-columns:var(--plus-width,1.75rem) auto auto minmax(0,1fr) auto auto auto;
+    grid-template-columns:var(--plus-width,1.75rem) auto auto var(--pencil-to-save,minmax(0,1fr) auto) auto auto;
     grid-template-areas:
       "kinds kinds who to status act close"
       "review review review review review review review"
@@ -297,16 +297,62 @@ dialog.composer-home[open]:not(.notebook-mode){
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer {
   --pencil-height-limit: calc(var(--vv-height, 100dvh) - 3rem);
   min-height: min(var(--pencil-held-height, 0px), var(--pencil-height-limit));
-  grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(min-content, 1fr);
+  grid-template-rows: repeat(5, minmax(min-content, auto)) var(--pencil-writing-row, minmax(min-content, 1fr));
 }
 /* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
 @media (min-width:761px) {
+  /* Give the active pencil's recipient its space before the save sign.
+     Warnings still get their original content-sized track. */
+  #new-message-sheet.composer-home:not(.notebook-mode) #inline-composer {
+    --save-ring: calc(.45rem + 2px);
+    &:not([data-kind=dossier-reply]):has(> .compose-head > .save-status > :is([data-save=saving], [data-save=saved])),
+    &[data-kind=dossier-reply]:has(#inline-center-dossier-reply .save-status > :is([data-save=saving], [data-save=saved])) {
+      --pencil-to-save: minmax(0, max-content) minmax(var(--save-ring), 1fr);
+    }
+
+    /* The recipient label is plain text. Ellipsize it in the button's
+       content box and keep the arrow in the reserved end padding. */
+    > .compose-head > .who-chip:not([hidden]) {
+      display: block;
+      min-width: 4rem;
+      padding-inline-end: 1.35rem;
+      &::before { position: absolute; inset-inline-end: .55rem; inset-block-start: 50%; }
+    }
+
+    /* Only the first flex line is visible. The ring, complete clauses
+       and hover time each wrap as a unit using the actual text width. */
+    .compose-head > .save-status:has(> :is([data-save=saving], [data-save=saved])) {
+      max-inline-size: 100%;
+      font-size: .7rem;
+      &, & > span {
+        min-inline-size: var(--save-ring);
+        flex-wrap: wrap;
+        align-content: start;
+        justify-content: end;
+        line-height: 1.4;
+        max-block-size: 1lh;
+        row-gap: 1lh;
+        overflow: clip;
+      }
+      & > span {
+        display: inline-flex;
+        padding-inline-start: 0;
+        column-gap: .28em;
+        white-space: nowrap;
+      }
+      & > span::before {
+        position: static;
+        margin-block: calc((1lh - var(--save-ring)) / 2);
+      }
+    }
+  }
   #new-message-sheet[open][data-width-edges]:not(.notebook-mode) {
     container: pencil-sheet / inline-size;
   }
   /* Leave room for the full audience line when the controls share a row. */
   @container pencil-sheet (width < 584px) {
-    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) > #inline-composer:not(:has(>#inline-retry:not([hidden]))) {
+    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) >
+      #inline-composer:not(:has(>#inline-retry:not([hidden]))):where(:not([data-kind=dossier-reply])) {
       grid-template-columns:var(--plus-width,1.75rem) minmax(0,1fr) fit-content(min(10rem,30cqi)) auto auto auto;
       grid-template-areas:
         "kinds kinds kinds kinds kinds kinds"
@@ -316,12 +362,11 @@ dialog.composer-home[open]:not(.notebook-mode){
         "panel panel panel panel panel panel"
         "strip strip strip strip strip strip"
         "plus field field field field field";
-      grid-template-rows:repeat(6,minmax(min-content,auto)) minmax(min-content,1fr);
+      grid-template-rows:repeat(6,minmax(min-content,auto)) var(--pencil-writing-row, minmax(min-content,1fr));
 
       >.pencil-destination{min-width:0;max-width:100%;margin-block-end:.25rem;flex-wrap:wrap}
       .pencil-kinds{flex-wrap:wrap}
-      >.compose-head>.who-chip{display:block;max-width:none;padding-inline-end:1.35rem}
-      >.compose-head>.who-chip::before{position:absolute;inset-inline-end:.55rem;inset-block-start:50%}
+      >.compose-head>.who-chip{max-width:none}
       >.compose-head>.to-note{min-width:0}
       >.compose-head>.save-status{max-width:min(8rem,30cqi)}
       >.compose-head>.save-status>span:not(:is([data-save=saved],[data-save=saving])),
@@ -336,6 +381,72 @@ dialog.composer-home[open]:not(.notebook-mode){
     grid-template-rows: repeat(6, minmax(min-content, auto)) minmax(min-content, 1fr);
   }
 }
+/* The selected route and Send share the full row, even in a narrow sheet. */
+#new-message-sheet.composer-home[open]:not(.notebook-mode) > #inline-composer:has(>.compose-head #inline-post-destination:not([hidden])) {
+  grid-template-columns: var(--plus-width,1.75rem) minmax(0,1fr) auto auto;
+  grid-template-areas:
+    "kinds kinds kinds close"
+    "who who status status"
+    "act act act act"
+    "review review review review"
+    "notice notice notice notice"
+    "panel panel panel panel"
+    "strip strip strip strip"
+    "plus field field field";
+  grid-template-rows: repeat(7,minmax(min-content,auto)) minmax(min-content,1fr);
+
+  >.compose-head>.compose-actions { min-width:0; justify-self:stretch; }
+  >.compose-head>.to-note { display:none; }
+  >.pencil-destination { min-width:0; }
+  .pencil-kinds { flex-wrap:wrap; }
+}
+.pencil-post-destination {
+  align-items:center;
+  gap:.3rem;
+  min-width:0;
+  min-height:2.5rem;
+  padding:.35rem .45rem;
+  border:1px solid var(--sheet-hair);
+  border-radius:.5rem;
+  background:transparent;
+  color:var(--ink);
+  font-size:.78rem;
+  line-height:1.25;
+  text-align:left;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.pencil-post-destination:not([hidden]) { display:flex; }
+.pencil-post-destination:hover { background:var(--soft); }
+.pencil-post-destination>span:first-child { min-width:0; }
+.pencil-post-destination>span:last-child { flex:none; color:var(--sheet-quiet); }
+/* Reserve the writing row for the caret and its list. The footer stays outside it. */
+#new-message-sheet[open] #inline-composer > .field-box:has(> .pencil-post-options:not([hidden])) {
+  min-block-size: min(16.5rem, calc(var(--vv-height, 100dvh) * .45));
+}
+.pencil-post-options {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 8;
+  max-height: min(13rem, var(--picker-space, 13rem));
+  overscroll-behavior: contain;
+}
+.pencil-post-options[data-above] { transform: translateY(-100%); }
+.pencil-post-options > button {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: .75rem;
+}
+.pencil-post-options > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pencil-post-options > button > .muted { font-size: .75rem; max-width: min(32vw, 15rem); text-align: end; }
+@media (max-width: 760px), (pointer: coarse) {
+  .pencil-post-options > button, .pencil-post-destination { min-height: 2.75rem; }
+  .pencil-post-options > button { grid-template-columns: minmax(0, 1fr); gap: .125rem; }
+  .pencil-post-options > button > span { white-space: normal; overflow-wrap: anywhere; }
+  .pencil-post-options > button > .muted { max-width: none; text-align: start; }
+}
 /* Below the side-by-side preview, the added Design rows also need their content height. */
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer:has(#inline-design-mobile:not([hidden])) {
   grid-auto-rows: minmax(min-content, auto);
@@ -348,6 +459,7 @@ dialog.composer-home[open]:not(.notebook-mode){
 #new-message-sheet[open]:not(.notebook-mode) #inline-composer:is([data-kind=message], [data-kind=note-card]) #inline-writing-body {
   min-height: max(var(--pencil-field-floor, 3.4rem), 100%) !important;
 }
+
 #new-message-sheet[open]:not(.notebook-mode) :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
   flex-grow: 1;
 }
@@ -360,6 +472,20 @@ dialog.composer-home[open]:not(.notebook-mode){
 }
 .pencil-height-edge { display: none; }
 @media (min-width: 761px) and (pointer: fine) {
+  #new-message-sheet[open]:not(.notebook-mode, [data-pencil-height])
+    > #inline-composer:is([data-kind=message][data-tall], [data-kind=conversation]:not([data-conversation-sent])) {
+    --pencil-writing-row: minmax(0, 1fr);
+    --pencil-auto-field-max: calc(var(--vv-height, 100dvh) * .8);
+
+    > .field-box { align-self: stretch; min-height: 0; }
+    /* Keep the measured text height while CSS caps it to the room left by the other rows. */
+    #inline-writing-body {
+      --fit: css-limit;
+      flex-shrink: 1;
+      min-height: 3.4rem !important;
+      max-height: min(var(--pencil-auto-field-max), 100%);
+    }
+  }
   #new-message-sheet[open]:not(.notebook-mode) > .pencil-height-edge {
     display: block;
     position: absolute;

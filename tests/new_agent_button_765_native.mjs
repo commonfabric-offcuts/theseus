@@ -145,7 +145,7 @@ try {
       });
       const add = await open(page, origin, surface);
       assert.equal(await add.isDisabled(), true);
-      assert.equal(await add.getAttribute('title'), "You can't add an agent here");
+      assert.equal(await add.getAttribute('aria-description'), "You can't add an agent here");
       const before = await add.evaluate(button => getComputedStyle(button).backgroundColor);
       await add.hover();
       const after = await add.evaluate(button => {

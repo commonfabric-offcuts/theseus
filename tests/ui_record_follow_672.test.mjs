@@ -1,12 +1,15 @@
+import { preparedDossierOf } from '../web/reply-stacks.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+const scope = source.indexOf('function inArrivalScope(');
+const prune = source.indexOf('function pruneOffCenterArrivals(', scope);
 const start = source.indexOf('const newBelow =');
 const end = source.indexOf('function watchListAnchor(', start);
-assert.ok(start >= 0 && end > start);
+assert.ok(scope >= 0 && prune > scope && start > prune && end > start);
 
 function nearBottom(withWindow = false) {
   const id = 'arrival';
@@ -31,15 +34,17 @@ function nearBottom(withWindow = false) {
     const values = new Map();
     return { getPropertyValue: key => values.get(key) ?? '', setProperty: (key, value) => values.set(key, value) };
   };
-  const main = { append() {}, hasAttribute: () => false, style: style() };
+  const main = { append() {}, hasAttribute: () => false, querySelector: () => null, style: style() };
   const context = vm.createContext({
+    preparedDossierOf, singleDossier: null,
     window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledgeHost: null, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
-    activeWritingPlace: () => null,
+    activeWritingPlace: () => null, actedListCard: () => null, listActAnchor: null, savedDossierHold: null,
+    feedViewportTop: () => 0, cardIn: entry => entry,
     readingFeedTop: () => 0, cardRead: () => false, revisionOf: item => item?.revision ?? 1, newAbove: new Set(), newAboveButton: null, getComputedStyle: () => ({ fontSize: '16px' }),
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
-    stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null,
+    stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null, holdVisibleReplyPlaces() {},
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
     $: name => ({ messages: list, main,
       'inline-composer': { getBoundingClientRect: () => ({ top: 1100 }) } })[name],
@@ -49,7 +54,7 @@ function nearBottom(withWindow = false) {
       getBoundingClientRect: () => ({ height: 36 }),
     }),
   });
-  vm.runInContext(source.slice(start, end), context, { filename: 'actual-app:record-arrivals' });
+  vm.runInContext(source.slice(scope, prune) + source.slice(start, end), context, { filename: 'actual-app:record-arrivals' });
   const ids = [id];
   if (withWindow) {
     const moved = 'in-window';
@@ -168,4 +173,42 @@ test('716 a counted revision clears only after one sustained second of qualified
   context.sightNewArrivals(visible);
   assert.equal(retained('arrival'), false);
   assert.ok(retained('another'), 'the unobserved identity stays counted');
+});
+
+test('1210 a near-bottom arrival cannot follow past a partly visible topic header', () => {
+  const page = nearBottom();
+  const { context } = page;
+  const element = context.$;
+  context.$ = id => id === 'main'
+    ? { querySelector: () => ({ getBoundingClientRect: () => ({ top: -20, bottom: 40, height: 60 }) }) }
+    : element(id);
+  assert.equal(vm.runInContext('canFollowRecord()', context), false);
+});
+
+test('1310 at the header only an unrepresented root waits, even when the returning dossier was archived', () => {
+  const { context } = nearBottom(), waiting = new Set();
+  context.topicHeaderInView = () => true;
+  context.stackState = () => ({ stacks: [{ id: 'dossier', dossier: 'dossier' }], below: new Set(['dossier']), waiting });
+  context.views.messages.get('arrival').reply_to = 'dossier';
+  context.views.messages.set('fresh', { id: 'fresh', topic_id: 'topic', author_id: 'agent' });
+  assert.equal(context.holdFeedArrivals(context.$('messages'), new Set(['arrival', 'fresh'])), true);
+  assert.deepEqual([...waiting], ['fresh']);
+});
+
+test('1310 a previous arrival cannot resume scrolling after a newer dossier returns', () => {
+  const page = nearBottom(), { context } = page;
+  page.frame(0);
+  assert.equal(page.scrolls.length, 1, 'the first arrival starts a glide');
+  // A newer reply brings its dossier above the reading place. Its paint
+  // shifts the old destination while the first glide still has a frame queued.
+  const id = 'returning';
+  context.views.messages.set(id, { id, reply_to: 'b', author_id: 'agent', stack_position: { root_id: 'b' } });
+  context.messageEntries.set(id, { dataset: { id, seq: '3' }, isConnected: true,
+    getBoundingClientRect: () => ({ top: -350, bottom: -100, height: 250 }) });
+  const next = context.beforeRecordArrival(new Set([id]));
+  page.growCard(250);
+  context.afterRecordArrival(next);
+  page.frame(30);
+  assert.equal(page.scrolls.length, 1, 'the old glide must not retarget after the new paint');
+  assert.equal(page.pill(), '↓ 1 new', 'the earlier card is still offered below');
 });

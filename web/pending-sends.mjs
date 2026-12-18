@@ -3,7 +3,7 @@ import { cardClass } from './author-colors.mjs';
 import { paintAuthor } from './marks.mjs';
 import { paintReplyLine } from './replies.mjs';
 import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
-import { paintCardImages, dropCardImages } from './card-images.mjs';
+import { paintCardImages, layoutCardPictures, dropCardImages } from './card-images.mjs';
 import { samePin } from './upload-state.mjs';
 import { cardIn } from './fold.mjs';
 import { sendAttemptTime, sendFailureKey, notSentLabel } from './send-failure.mjs';
@@ -81,7 +81,7 @@ export function pendingSendReplyTo(item) {
     typeof source.whisper === 'boolean' && (!source.whisper || item.snapshot?.whisper === true) ? ref.id : null;
 }
 
-export function pendingSendVisual(editor, item, { authorKind = 'human', parent = null } = {}) {
+export function pendingSendVisual(editor, item, { authorKind = 'human', parent = null, pictureSize = () => undefined } = {}) {
   const snapshot = item.snapshot;
   const replyTo = pendingSendReplyTo(item);
   // Unknown, unrelated or private-incompatible parent words are not context
@@ -94,7 +94,9 @@ export function pendingSendVisual(editor, item, { authorKind = 'human', parent =
     const entry = link && editor.uploadState.entries.find(entry => entry.selection_id === link.selection_id);
     const ready = entry?.ready_descriptor;
     if (!ready || ready.media_id !== ref.id || ready.state !== 'ready' || ready.media_revision !== 2) return { ...ref };
-    return { ...ref, ...Object.fromEntries(['name', 'content_type', 'size_bytes', 'sha256', 'inline'].filter(key => ready[key] !== undefined).map(key => [key, ready[key]])) };
+    const size = ready.width && ready.height ? { width: ready.width, height: ready.height } : pictureSize(ref);
+    return { ...ref, ...Object.fromEntries(['name', 'content_type', 'size_bytes', 'sha256', 'inline']
+      .filter(key => ready[key] !== undefined).map(key => [key, ready[key]])), ...size };
   });
   return { id: `local:${editor.context.instanceId}:${item.id}`, topic_id: item.topicId,
     author_id: editor.context.actor, author_kind: authorKind, body: snapshot.body, attachments,
@@ -116,7 +118,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
   failureReason = () => '', review = () => {}, retargetReview = () => {}, hidden = () => false,
   visual = (editor, item) => pendingSendVisual(editor, item), nameOf = id => id,
   author = (node, item) => paintAuthor(node, nameOf(item.author_id), null, false),
-  readImage = async () => null, displayRules = [], end = null } = {}) {
+  readImage = async () => null, pictureLayout = null, displayRules = [], editableCode = () => false, end = null } = {}) {
   if (!host) return;
   if (!current()) { clearPendingSends(host); return; }
   const doc = host.ownerDocument, kept = new Set(), cards = cardsOf(host), groups = new Map();
@@ -155,7 +157,8 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       const heading = card.querySelector(':scope > .message-author'); author(heading, message);
       let status = card.querySelector('.pending-send-state');
       if (!status) { status = doc.createElement('span'); status.className = 'pending-send-state'; status.setAttribute('role', 'status'); heading.append(status); }
-      paintCardWords(card, message, cardWordOptions(message, { displayRules }));
+      // Match the confirmed card's presentation so adoption keeps its word nodes and their focus.
+      paintCardWords(card, message, cardWordOptions(message, { displayRules, copyFences: 'feed', editableCode: editableCode(message) }));
       let reply = card.querySelector(':scope > .message-reply-to');
       if (message.reply_to) {
         if (!reply) { reply = doc.createElement('span'); reply.className = 'message-reply-to'; card.insertBefore(reply, card.querySelector('.message-preview')); }
@@ -166,6 +169,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
         const blob = await readImage(editor, item, attachment);
         return current() && !item.detached ? blob : null;
       }, false);
+      layoutCardPictures(card, message, pictureLayout);
       const automatic = checking(editor, item);
       const active = automatic || underway(editor, item) && !item.blocked;
       const time = refused ? sendAttemptTime(item) : '';

@@ -29,8 +29,19 @@ test('only canonical topic and unread destinations use the opening snapshot', ()
   assert.equal(openingTopic(route), id);
   assert.equal(openingTopic({ ...route, at: 'unread' }), id);
   for (const destination of [{ ...route, id: 'By name' }, { ...route, message: 'm' },
-    { ...route, page: 'p', revision: '2' }, { ...route, act: 'topic-rename' }, { kind: 'conversation', id }]) {
+    { ...route, page: 'p', revision: '2' }, { ...route, act: 'topic-settings' }, { kind: 'conversation', id }]) {
     assert.equal(openingTopic(destination), null);
+  }
+});
+
+test('1336 only standalone topic writing and rename actions share the canonical snapshot', () => {
+  for (const act of ['topic-write', 'topic-rename']) {
+    const route = { kind: 'topic', id, act };
+    assert.equal(openingTopic(route), id);
+    for (const extra of [{ id: 'By name' }, { kind: 'workspace' }, { message: 'm' }, { at: 'unread' },
+      { page: 'p' }, { choice: 'edit' }, { land: true }, { unrelated: true }]) {
+      assert.equal(openingTopic({ ...route, ...extra }), null);
+    }
   }
 });
 

@@ -8,6 +8,7 @@ import { TopicRail, paintMarks } from '../web/topic-navigation.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { seenRanges } from '../web/card-reading.mjs';
+import { forgetSeenReplyOffers } from '../web/reply-stacks.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const source = app.slice(app.indexOf('async function loadToUnread()'), app.indexOf('// Where the oldest unread message is, read again'));
@@ -33,7 +34,7 @@ function fixture({ renewed = false, fold = 'folded' } = {}) {
   const entry = { dataset: { id: 'old', seq: '1' }, isConnected: true,
     closest: selector => selector === '.reply-stack' ? { dataset: { fold } } : null };
   const later = { dataset: { id: 'later', seq: '2' }, isConnected: true };
-  const bindings = { shell: { drawer: { isOpen: () => false } }, views: { line: { id: 'old' }, oldestUnread: { id: 'old' },
+  const bindings = { stackFeed: null, shell: { drawer: { isOpen: () => false } }, views: { line: { id: 'old' }, oldestUnread: { id: 'old' },
     messages: new Map([['old', { id: 'old', seq: 1, topic_id: 'beds', author_id: 'outside', stack_position: { root_id: 'root' } }], ['later', { id: 'later', seq: 2, topic_id: 'beds', author_id: 'outside' }]]), runOf: () => 'run', sighted() {} },
     loadUntil: async wanted => { transient = true; actions.noteRead(); if (wanted()?.id === 'root' && renewed) { revision = 3; marks.learn('old', 3); } return entry; },
     entries: () => [entry, later], $: id => id === 'main' ? main : {}, reveal: (e, options) => { transient = false; reveals.push(options); return e; }, opened: () => card,
@@ -41,7 +42,7 @@ function fixture({ renewed = false, fold = 'folded' } = {}) {
     readThrough: { seen: (topic, from, through) => { readReports.push([from, through]); return Promise.resolve(null); } },
     halfShown: new Set([1, 2]), atMiddle: new Set(), seenEntries: new Map([[1, entry], [2, later]]), readingStopped: false,
     readingFeedTop: () => 0, messageWindows: null, messageEntries: new Map([['old', entry], ['later', later]]), newAbove: new Set(), seenRanges, bootstrap: { actor: 'fixture-person' },
-    sightNewArrivals() {}, paintNewBelow() {},
+    sightNewArrivals() {}, forgetSeenReplyOffers, paintNewBelow() {},
     cardIn: entry => ({ querySelector: () => entry }), drawnRevision: () => 1, revisionOf: () => 1,
     revealSelection() {}, marks, registry: { generation: 0, get disposed() { return !current; } }, document: doc, still: () => current,
     onScreen: node => visible && (node === card || node === (transient ? later : entry)) };
@@ -87,7 +88,7 @@ test('B1 a background landing waits until shown and a departed landing clears no
 test('B2 Return on an unread topic row reaches the unread landing in both rails', t => {
   const had = globalThis.document, doc = miniDocument(); globalThis.document = doc; t.after(() => { globalThis.document = had; });
   const item = { id: 'beds', title: 'Spring beds', unread: 2 }, opened = [];
-  const rail = { links: new Map(), rowItems: new WeakMap(), activate: TopicRail.prototype.activate, pages: {}, reader: 'fixture', title: () => item.title, question: () => 'question', open: (...args) => opened.push(args) };
+  const rail = { links: new Map(), creating: new Map(), rowItems: new WeakMap(), activate: TopicRail.prototype.activate, pages: {}, reader: 'fixture', title: () => item.title, question: () => 'question', open: (...args) => opened.push(args) };
   const outline = TopicRail.prototype.row.call(rail, item);
   outline.onclick({ button: 0, detail: 0, target: outline, preventDefault() {} });
   assert.equal(opened[0]?.[3], 'unread', 'B2: Return on the topic row must reach what its unread count promises');

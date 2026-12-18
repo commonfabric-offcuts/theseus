@@ -74,6 +74,44 @@ class AsideCase(StackCase):
         self.assertFalse(self.position(new)['below'])
         self.assertTrue(self.position(first)['below'], 'reply left with the split source')
 
+    def test_split_menu_tracks_current_joins_across_pages_branches_and_splits(self):
+        root = self.post('Destination')
+        branch = self.post('Ordinary reply', reply_to=root)
+        source = self.post('Source')
+        nested = self.post('Nested')
+        other = self.post('Unrelated')
+        self.assertNotIn('joined_source_id', self.position(root))
+        self.committed(self.join(source, branch))
+        self.committed(self.join(nested, source))
+        self.assertNotIn('joined_source_id', self.position(other))
+        page = self.store.view('owner', 'topic_messages', {'topic_id': 't1', 'message_ids': [root]})
+        self.assertEqual([item['id'] for item in page['items']], [root])
+        self.assertEqual(page['items'][0]['stack_position'].get('joined_source_id'), source)
+        self.committed(self.join(source, None, revision=1))
+        self.assertNotIn('joined_source_id', self.position(branch))
+        self.assertEqual(self.position(source).get('joined_source_id'), nested)
+        self.committed(self.join(nested, None, revision=1))
+        self.assertNotIn('joined_source_id', self.position(source))
+
+    def test_split_menu_ignores_an_invisible_or_retracted_join(self):
+        root = self.post('Destination')
+        whisper = self.post('Private', actor='owner', addressees=['agent-a'], whisper=True)
+        self.committed(self.join(whisper, root))
+        self.assertEqual(self.position(root).get('joined_source_id'), whisper)
+        self.assertNotIn('joined_source_id', self.position(root, 'agent-b'))
+        self.committed(self.command('message.retract', target={'message_id': whisper}))
+        self.assertNotIn('joined_source_id', self.position(root))
+
+    def test_split_menu_does_not_resolve_a_different_dossiers_cycle(self):
+        first = self.post('First')
+        reply = self.post('Reply', reply_to=first)
+        other = self.post('Unrelated')
+        self.committed(self.join(reply, other))
+        self.committed(self.join(first, reply))
+        # Splitting restores the old reply edge into the joined first message.
+        self.committed(self.join(reply, None, revision=1))
+        self.assertNotIn('joined_source_id', self.position(other))
+
     def test_a_position_carries_its_first_messages_join_revision_so_a_page_of_replies_joins_the_dossier(self):
         # Item 550: a page holding only a dossier's replies joins the whole dossier by its first message, fenced on
         # the join revision Core holds for it, which the position carries; a dossier never joined says 0.

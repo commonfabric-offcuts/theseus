@@ -7,14 +7,14 @@ import { openMessageMenu } from '../web/message-menu.mjs';
 
 for(const docked of [true,false])test(`878 header layout button names their ${docked?'on':'off'} state`,async t=>{
   const f=notebookFixture(t);await f.sheet.open('p');f.sheet.setDocked(docked);
-  assert.equal(f.sheet.dockButton.title,'Side by side');
+  assert.equal(f.sheet.dockButton.getAttribute('aria-label'),'Side by side');
   assert.equal(f.sheet.dockButton.getAttribute('aria-label'),'Side by side');
   assert.equal(f.sheet.dockButton.getAttribute('aria-pressed'),String(docked));
   assert.ok(!f.page.menuExtras('afterImage').some(x=>x.key==='layout'),'1096 removes the duplicate menu toggle');
   f.sheet.dockButton.onclick();assert.equal(f.sheet.docked,!docked);assert.equal(f.sheet.dockButton.getAttribute('aria-pressed'),String(!docked));
   f.sheet.dockButton.onclick();assert.equal(f.sheet.docked,docked);
   assert.equal(f.sheet.dockButton.getAttribute('aria-pressed'),String(docked));
-  assert.equal(f.sheet.dockButton.title,'Side by side');assert.equal(f.sheet.dockButton.getAttribute('aria-label'),'Side by side');
+  assert.equal(f.sheet.dockButton.getAttribute('aria-label'),'Side by side');assert.equal(f.sheet.dockButton.getAttribute('aria-label'),'Side by side');
 });
 
 test('878 pressed decoration belongs only to the on state and uses theme colors',()=>{

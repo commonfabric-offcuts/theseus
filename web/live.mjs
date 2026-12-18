@@ -22,8 +22,8 @@ export function refreshesReading(event) {
 
 export class Live {
   constructor({ token, initialSeq = null, socket = (url, protocols) => new WebSocket(url, protocols), origin = globalThis.location?.origin,
-    timers: clock = timers, random = Math.random, now = () => Date.now() }) {
-    Object.assign(this, { token, initialSeq, socket, origin, timers: clock, random, now });
+    timers: clock = timers, random = Math.random, now = () => Date.now(), renewing }) {
+    Object.assign(this, { token, initialSeq, socket, origin, timers: clock, random, now, renewing });
     this.listeners = new Set();
     this.connected = false; this.seq = null; this.state = 'idle';
     this.browserVersions = null;
@@ -68,7 +68,8 @@ export class Live {
       // Leave nothing open behind a socket this page has stopped listening to.
       try { socket.close(); } catch { /* already closing */ }
       if (this.stopped) return;
-      this.retry(attempt.clean);
+      if (attempt.lines && this.now() - attempt.started >= LONGEST_WAIT) this.downAt = null;
+      this.retry(attempt.clean, attempt.serverStopped);
       // Ended before its first number: refused, or the server is not there.
       // A restarted server refuses the page's old session, so whoever holds
       // the session hears it and may renew it (then wake() tries at once).
@@ -81,7 +82,7 @@ export class Live {
         // A socket that went on to announce a commit has worked, so a later
         // ending backs off from one second again. One that ends after only its
         // first number keeps counting, so a broken feed is not asked in a loop.
-        if (++attempt.lines === 2) this.failures = 0;
+        if (++attempt.lines === 2) { this.failures = 0; this.downAt = null; }
         const said = message.health === undefined ? { seq: message.seq } : { seq: message.seq, health: message.health };
         if (typeof message.outcomes === 'string' && message.outcomes.length <= 64) {
           this.outcomes = message.outcomes; said.outcomes = message.outcomes;
@@ -105,7 +106,7 @@ export class Live {
         this.setState('live', said);
         if (message.seq !== this.seq) { this.seq = message.seq; this.emit({ kind: 'commit', ...said }); }
       } else {
-        attempt.clean = attempt.lines > 0 && message?.end === 'stopped';
+        attempt.clean = attempt.serverStopped = attempt.lines > 0 && message?.end === 'stopped';
         finish();
       }
     };
@@ -118,11 +119,20 @@ export class Live {
     };
     socket.onerror = () => finish();
   }
-  retry(clean) {
-    this.setState('down');
-    if (clean) this.failures = 0;
-    const delay = clean ? 1000 : Math.min(LONGEST_WAIT, 1000 * 2 ** Math.min(this.failures++, 5));
-    this.timer = this.timers.setTimeout(() => { this.timer = null; this.start(); }, delay + Math.floor(this.random() * 250));
+  retry(clean, stopped) {
+    this.setState('down', stopped ? { stopped: true } : {});
+    if (clean) { this.failures = 0; this.downAt = null; }
+    // A one-frame socket can still be broken. Give a warm page one quick
+    // retry window until a stable feed or a graceful stop resets it.
+    if (this.seq !== null) this.downAt ??= this.now();
+    const quick = this.renewing && this.seq !== null && this.now() - this.downAt < 20000;
+    const delay = quick ? 500 : (clean ? 1000 : Math.min(LONGEST_WAIT, 1000 * 2 ** Math.min(this.failures++, 5)))
+      + Math.floor(this.random() * 250);
+    this.timer = this.timers.setTimeout(() => {
+      this.timer = null;
+      if (this.renewing?.()) this.retry(false);
+      else this.start();
+    }, delay);
   }
   // Stop listening to the socket under way and close it.
   drop() {
@@ -137,7 +147,7 @@ export class Live {
     this.setState('down');
   }
   // A page that becomes visible or comes back online tries at once.
-  wake() { if (!this.stopped && this.state !== 'live' && !this.current) this.start(); }
+  wake() { if (!this.stopped && this.state !== 'live' && !this.current && !this.renewing?.()) this.start(); }
   // The page doubts the socket it holds, whatever it reads: an attempt got no
   // answer, or the session it was opened under was renewed. It lets that
   // socket go and opens another at once, under the session it holds now; until

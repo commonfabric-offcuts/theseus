@@ -214,10 +214,11 @@
 .broadsheet-prose :is(a, button, code, .md-marker, .md-cell), .broadsheet-link {
   color: var(--design-accent);
 }
-.broadsheet-prose :is(code, pre, .md-code, .md-pre, .md-fence, .md-table, .md-cell, button) {
+.broadsheet-prose :is(pre, .md-pre, .md-fence, .md-table, .md-cell) {
   background: var(--design-ground);
 }
 .broadsheet-link { font: 600 .8rem/1.35 ui-sans-serif, system-ui, sans-serif; }
+.designed-card .md-code { background: color-mix(in srgb, currentColor 14%, transparent); }
 @container designed-card (max-width: 429.99px) {
   .broadsheet { gap: .65rem; }
   .broadsheet-columns { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
@@ -368,16 +369,12 @@
 
 .design-clipping .design-family-photo .card-image-name { background-color: var(--design-ground); }
 
-.design-clipping .card-image:has(> .image-thumb:not([hidden])) {
+.design-clipping .design-family-photo .card-image:has(> .image-thumb:not([hidden])) {
   box-sizing: border-box;
   background: #f2e2bb;
   clip-path: polygon(1% 4%, 12% 1%, 22% 3%, 33% 0, 49% 2%, 62% 0, 80% 3%, 99% 1%,
     98% 23%, 100% 42%, 98% 63%, 100% 81%, 97% 99%, 82% 97%, 66% 100%, 49% 98%, 33% 100%, 18% 97%, 1% 99%,
     2% 78%, 0 63%, 2% 41%, 0 22%);
-}
-
-.designed-card[data-crop='whole'] .design-clipping .card-image:has(> .image-thumb:not([hidden])) {
-  padding: 5%;
 }
 
 .design-clipping .design-family-photo:has(.image-thumb:not([hidden]))::before,
@@ -508,14 +505,9 @@
 .design-editorial-text { min-inline-size: 0; }
 .design-editorial-link { margin-block-start: .55rem; }
 
-.design-family-copy :is(code, pre, .md-pre, .md-fence, .md-table, .md-cell, button) {
+.design-family-copy :is(pre, .md-pre, .md-fence, .md-table, .md-cell) {
   background: var(--paper);
   color: var(--ink);
-}
-
-.designed-card[data-crop='whole'] :is(.design-poster, .design-clipping) .design-family-photo img {
-  object-fit: contain;
-  object-position: center;
 }
 
 .designed-card[data-crop='headline'] :is(.design-poster, .design-clipping) .design-family-photo {
@@ -539,3 +531,96 @@
     margin: -.9rem .3rem 0 1.15rem;
   }
 }
+
+/* Whole pictures use the same row and size rules as an ordinary message. */
+.design-whole-picture, .design-other-pictures {
+  min-inline-size: 0;
+  margin: 0;
+  background: var(--design-ground);
+  color: var(--design-ink);
+  --muted: var(--design-ink);
+}
+
+.design-other-pictures {
+  grid-column: 1 / -1;
+  margin-block-start: .8rem;
+}
+
+:is(.design-whole-picture, .design-other-pictures) > .card-images {
+  margin: 0;
+}
+
+:is(.design-whole-picture, .design-other-pictures) > .card-images > .card-image {
+  border-radius: 0;
+  outline: 0;
+}
+
+:is(.design-whole-picture, .design-other-pictures) > .card-images > .card-image > img.image-thumb {
+  border-radius: 0;
+  image-orientation: from-image;
+}
+
+:is(.design-whole-picture, .design-other-pictures) > .card-images > .card-image:focus-within {
+  outline: 2px solid var(--design-accent);
+  outline-offset: -2px;
+}
+
+.broadsheet > .design-whole-picture {
+  margin-block-end: .9rem;
+}
+
+[data-design-whole] .design-editorial-feature,
+[data-design-whole] .design-clipping {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.design-editorial .design-whole-picture {
+  border: .28rem solid var(--design-ground);
+  outline: 1px solid var(--design-ink);
+}
+
+[data-design-whole] .design-clipping {
+  gap: 1.1rem;
+}
+
+.design-clipping .design-whole-picture {
+  position: relative;
+  padding: .5rem;
+  background: #f2e2bb;
+  --muted: #372614;
+}
+
+.design-clipping .design-whole-picture:has([data-picture-loaded])::before,
+.design-clipping .design-whole-picture:has([data-picture-loaded])::after {
+  content: '';
+  position: absolute;
+  inset-block-end: calc(100% - .25rem);
+  inline-size: 18%;
+  block-size: 1.5rem;
+  background: rgb(226 197 143 / .86);
+  pointer-events: none;
+}
+
+.design-clipping .design-whole-picture::before {
+  inset-inline-start: 2%;
+  clip-path: polygon(0 55%, 97% 0, 100% 55%, 3% 100%);
+}
+
+.design-clipping .design-whole-picture::after {
+  inset-inline-end: 2%;
+  clip-path: polygon(3% 0, 100% 55%, 97% 100%, 0 55%);
+}
+
+[data-design-whole] .design-clipping .design-family-copy {
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: end;
+  max-inline-size: min(30rem, 88%);
+  margin: 0;
+}
+
+/* A picture smaller than its place keeps its own size, centred on the look's
+   ground with room above and below. */
+:is(.design-whole-picture, .design-other-pictures) > .card-images[data-picture-small] { padding-block: 1rem; }
+:is(.design-whole-picture, .design-other-pictures) > .card-images[data-picture-small] > .card-image { margin-inline: auto !important; }
+:is(.broadsheet, .designed-swiss, .designed-poster) > .design-whole-picture > .card-images[data-picture-small] { padding-block: 0; }

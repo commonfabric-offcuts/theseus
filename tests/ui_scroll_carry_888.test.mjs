@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderer799 } from './fixtures/renderer799.mjs';
-import { arrangeStacks, entries, stackState } from '../web/reply-stacks.mjs';
+import { arrangeStacks, entries, stackState, holdVisibleReplyPlaces, forgetSeenReplyOffers, releaseReplyPlaces } from '../web/reply-stacks.mjs';
 import { foldCard, show as showFold } from '../web/fold.mjs';
 
 // Actual renderer and reconcile; only DOM scroll/event behavior is modelled.
@@ -215,4 +215,166 @@ test('896 a singleton gaining its first reply restores a box carried only by the
   assert.ok(trace.some(event => event.kind === 'move' && event.node === head && event.connected));
   assert.ok(!trace.some(event => event.kind === 'move' && event.node === section));
   assert.equal(writesOf(trace, table).length, 2); assert.deepEqual(f.offsets.get(table), { left: 64, top: 9 }); noReads896(trace);
+});
+
+
+test('1210 samples only the receiving dossier in a long feed and uses its pre-paint place until release', () => {
+  const f = fixture();
+  f.doc.defaultView = { innerHeight: 800 };
+  f.add(Array.from({ length: 160 }, (_, index) => message('d' + index, index + 1)));
+  const state = stackState(f.list), measured = [];
+  let top = 790;
+  for (const [id, section] of state.sections) {
+    section.getBoundingClientRect = () => {
+      measured.push(id);
+      return { top, bottom: top + 100, height: 100 };
+    };
+  }
+  const incoming = message('arrival', 161, 'd0');
+  holdVisibleReplyPlaces(f.list, new Set([incoming.id]), new Map([...f.messages, [incoming.id, incoming]]), f.card, 'reader');
+  assert.deepEqual(measured, ['d0'], 'only the arriving reply\'s dossier reads layout');
+  top = 850;
+  f.add([incoming]);
+  assert.equal(order(f).at(-1), 'd0', 'a box moved by the paint still uses its old place');
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), true);
+  f.draw();
+  assert.equal(order(f)[0], 'd0', 'leaving the viewport restores the saved order');
+});
+
+test('1210 an explicit jump releases even a visible New line held on its own', () => {
+  const f = reading(), state = stackState(f.list);
+  const line = f.doc.createElement('div');
+  line.dataset.line = 'new';
+  line.getBoundingClientRect = () => ({ top: 100, bottom: 124, height: 24 });
+  f.list.append(line);
+  state.newLine = line;
+  f.doc.defaultView = { innerHeight: 800 };
+  for (const section of state.sections.values())
+    section.getBoundingClientRect = () => ({ top: 810, bottom: 890, height: 80 });
+  const incoming = message('arrival', 5, 'a');
+  holdVisibleReplyPlaces(f.list, new Set([incoming.id]), new Map([...f.messages, [incoming.id, incoming]]), f.card, 'reader');
+  assert.equal(state.replyPlaces.size, 0);
+  assert.equal(state.replyLineHeld, line);
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), false);
+  assert.equal(releaseReplyPlaces(f.list), true);
+  assert.equal(state.replyLineHeld, null);
+});
+
+test('1210 a partially scrolled header keeps only unseen replies eligible for New above', () => {
+  const f = fixture();
+  f.doc.defaultView = { innerHeight: 800 };
+  f.add([message('low', 1), message('high', 2)]);
+  const state = stackState(f.list);
+  let lowTop = 790;
+  state.sections.get('low').getBoundingClientRect = () => ({ top: lowTop, bottom: lowTop + 100, height: 100 });
+  const first = message('first', 3, 'low'), second = message('second', 4, 'low');
+  for (const reply of [first, second]) {
+    holdVisibleReplyPlaces(f.list, new Set([reply.id]), new Map([...f.messages, [reply.id, reply]]), f.card, 'reader');
+    f.add([reply]);
+  }
+  lowTop = 900;
+  const offered = [];
+  const release = () => releaseReplyPlaces(f.list, { offscreen: true, offerAbove: id => offered.push(id) });
+  assert.equal(release(), false);
+  assert.deepEqual(offered.splice(0), ['first', 'second']);
+  forgetSeenReplyOffers(f.list, new Set(['first']));
+  assert.equal(release(), false);
+  assert.deepEqual(offered, ['second']);
+  assert.equal(order(f).at(-1), 'low');
+  assert.equal(releaseReplyPlaces(f.list, { offscreen: true }), true);
+  f.draw();
+  assert.equal(order(f)[0], 'low');
+});
+
+function positioned(id, seq, replyTo = null, below = false) {
+  return { ...message(id, seq, replyTo), stack_position: {
+    root_id: replyTo ?? id, order_key: seq, order_tie: seq, at: { acts: 1, messages: seq },
+    place_revision: 1, aside_revision: 1, below,
+  } };
+}
+
+function holdAtHeader(f, replies) {
+  const messages = new Map(f.messages);
+  for (const item of replies) messages.set(item.id, item);
+  holdVisibleReplyPlaces(f.list, new Set(replies.map(item => item.id)), messages, f.card, 'reader', { includeOffscreen: true });
+}
+
+for (const moreOpen of [false, true]) {
+  test('1310 a reply lifts an archived dossier past open dossiers held at the header, More open = ' + moreOpen, () => {
+    const f = fixture(), state = stackState(f.list);
+    f.doc.defaultView = { innerHeight: 800 };
+    state.moreOpen = moreOpen;
+    f.add([positioned('a', 20), positioned('b', 21, null, true), positioned('c', 22)]);
+    assert.ok(state.below.has('b'));
+    state.sections.get('a').getBoundingClientRect = () => ({ top: 30, bottom: 150, height: 120 });
+    state.sections.get('c').getBoundingClientRect = () => ({ top: 850, bottom: 970, height: 120 });
+    // Reawakening advances the saved order without a manual place or archive revision.
+    const returning = positioned('b3', 23, 'b');
+    holdAtHeader(f, [returning]);
+    assert.equal(state.replyPlaces.has('b'), false);
+    f.add([returning]);
+    assert.deepEqual(order(f), ['b', 'c', 'a']);
+    assert.ok(!state.below.has('b') && !state.replyPlaces.has('b'));
+    const replies = [positioned('a2', 24, 'a'), positioned('c2', 25, 'c')];
+    holdAtHeader(f, replies);
+    f.add(replies);
+    assert.deepEqual(order(f), ['b', 'c', 'a'], 'both visible and offscreen open dossiers stay put');
+    assert.deepEqual(new Set(state.replyPlaces.keys()), new Set(['a', 'c']));
+    releaseReplyPlaces(f.list);
+    f.draw();
+    assert.deepEqual(order(f), ['c', 'a', 'b'], 'release reads the saved positions');
+  });
+}
+
+test('1310 a previously captured place cannot pin a returning archived dossier', () => {
+  const f = fixture(), state = f.add([positioned('b', 21, null, true), positioned('c', 22)]);
+  state.replyPlaces.set('b', { orderKey: 21, orderTie: 21, placeRevision: 1, asideRevision: 1, arrivals: new Set() });
+  f.add([positioned('b3', 23, 'b')]);
+  assert.deepEqual(order(f), ['b', 'c']);
+  assert.equal(state.replyPlaces.size, 0);
+});
+
+test('1310 hidden coordination gains no header hold when a public reply brings it into view', () => {
+  const f = fixture(), state = f.add([message('b', 21), message('c', 22)]);
+  arrangeStacks(f.list, f.messages, { viewer: 'reader', quiet: item => item.id === 'b' });
+  assert.ok(state.coordination.has('b') && !state.showCoordination);
+  const reply = message('b3', 23, 'b');
+  holdAtHeader(f, [reply]);
+  assert.equal(state.replyPlaces.size, 0);
+  f.add([reply]);
+  assert.deepEqual(order(f), ['b', 'c']);
+});
+
+test('1310 hiding a fetched dossier head drops the old hold on its loaded branch', () => {
+  const f = fixture(), state = stackState(f.list);
+  state.showCoordination = true;
+  f.add([{ ...positioned('b', 20), dossierSource: true }, positioned('branch', 21, 'b'), positioned('c', 22)]);
+  const paint = () => arrangeStacks(f.list, f.messages, { viewer: 'reader', quiet: item => item.id !== 'c' && item.id !== 'public' });
+  paint();
+  const agent = positioned('agent', 23, 'b');
+  holdAtHeader(f, [agent]);
+  f.add([agent]);
+  paint();
+  assert.ok(state.replyPlaces.has('b'));
+  assert.deepEqual(order(f), ['c', 'b']);
+  state.showCoordination = false;
+  paint();
+  assert.ok(state.coordination.has('b'));
+  assert.equal(state.replyPlaces.has('b'), false);
+  const incoming = positioned('public', 24, 'b');
+  holdAtHeader(f, [incoming]);
+  f.add([incoming]);
+  assert.deepEqual(order(f), ['b', 'c']);
+});
+
+test('1310 a link reveal leaves the archive boundary intact until a reply reopens the dossier', () => {
+  const f = fixture(), state = f.add([positioned('b', 21, null, true), positioned('c', 22)]);
+  state.here.set('b', { place: 'b:1' });
+  f.draw();
+  assert.equal(state.below.has('b'), false, 'temporarily shown in the feed');
+  const incoming = positioned('b3', 23, 'b');
+  f.messages.get('b').stack_position = incoming.stack_position;
+  holdAtHeader(f, [incoming]);
+  f.add([incoming]);
+  assert.deepEqual(order(f), ['b', 'c']);
 });

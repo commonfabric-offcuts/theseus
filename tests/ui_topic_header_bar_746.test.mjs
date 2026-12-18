@@ -310,6 +310,21 @@ test('initial topic open mounts fitting pills without scheduling rAF or cloning 
   h.bar.dispose();
 });
 
+test('Knowledge puts its keeper and researcher first and Feed restores the existing order', () => {
+  const h = makeHeaderHarness();
+  const usual = ['builder', 'researcher', 'keeper', 'tony'];
+  h.bar.select('knowledge');
+  h.bar.setKnowledgePeople('keeper', 'researcher');
+  assert.deepEqual(h.bar.displayOrder(usual), ['keeper', 'researcher', 'builder', 'tony']);
+  h.bar.setKnowledgePeople('keeper', 'keeper');
+  assert.deepEqual(h.bar.displayOrder(usual), ['keeper', 'builder', 'researcher', 'tony']);
+  h.bar.setKnowledgePeople('unavailable-keeper', 'researcher');
+  assert.deepEqual(h.bar.displayOrder(usual), ['researcher', 'builder', 'keeper', 'tony']);
+  h.bar.select('feed');
+  assert.deepEqual(h.bar.displayOrder(usual), usual);
+  h.bar.dispose();
+});
+
 test('overflowing initial open folds from clean ResizeObserver layout and bounds More measurements', () => {
   const h = makeHeaderHarness({ trayWidth: 210, pillWidth: 60, moreWidth: 64 });
   const ids = [...Array.from({ length: 29 }, (_, i) => `agent-${i}`), 'tony'];

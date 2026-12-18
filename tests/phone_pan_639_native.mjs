@@ -214,7 +214,8 @@ try {
     }],
     ['New wiki sheet', today, '#topic-title', async page => {
       await page.getByRole('tab', { name: /^Knowledge/ }).tap();
-      await page.getByRole('button', { name: '＋ New wiki…', exact: true }).tap();
+      const newWiki = page.getByRole('button', { name: '＋ New wiki Keeps records, or learns a subject', exact: true });
+      await newWiki.tap();
       const sheet = page.getByRole('dialog', { name: 'New wiki' });
       await sheet.getByRole('radio', { name: /Learns a subject/ }).check();
       await sheet.getByLabel('Question 1', { exact: true }).fill('What do we already know about the subject?');

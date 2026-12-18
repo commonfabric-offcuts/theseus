@@ -19,25 +19,16 @@ class HideQuietCase(StackCase):
         self.assertNotIn("error", view, view)
         return {row["root_id"]: row for row in view["items"]}
 
-    def test_conversation_refusals_point_to_the_topic_dock(self):
+    def test_conversation_hide_quiet_keeps_the_dossier_in_its_dock(self):
         conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]
         topic_id = conversation["topic_id"]
         root = self.post("Conversation dossier", actor="owner", topic=topic_id)
-        through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
-        before = self.rows("aside")
-
-        for _ in range(2):
-            for receipt, words in (
-                (self.command("stack.hide", {"quiet": True}, {"topic_id": topic_id}),
-                 "Hide quiet belongs to the Dock in a topic"),
-                (self.command("stack.aside", {"through": through, "keep": True},
-                              {"message_id": root}, {"aside_revision": 0}),
-                 "A closed dossier belongs to the Dock in a topic"),
-            ):
-                with self.subTest(words=words):
-                    self.rejected(receipt, "INVALID_ARGUMENT")
-                    self.assertEqual(receipt["error"]["message"], words)
-            self.assertEqual(self.rows("aside"), before)
+        first = self.committed(self.command("stack.hide", {"quiet": True}, {"topic_id": topic_id}))
+        self.assertEqual(first["hidden"], 1)
+        dock = self.store.view("owner", "topic_open_dossiers", {"topic_id": topic_id})
+        self.assertEqual([row["root_id"] for row in dock["items"] if row.get("kept")], [root])
+        again = self.committed(self.command("stack.hide", {"quiet": True}, {"topic_id": topic_id}))
+        self.assertEqual(again["hidden"], 0)
 
     def test_named_root_hide_publishes_once_and_one_undo_restores_both(self):
         first, second = self.post("First"), self.post("Second")

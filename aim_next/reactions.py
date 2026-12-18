@@ -42,7 +42,7 @@ unknown key.
 import json
 
 from .whispers import visible
-from .contract import READABLE, Refusal, _identifier, _prefix, _revision
+from .contract import READABLE, Refusal, _identifier, _json, _prefix, _revision
 from .delivery import _now_ms
 from .emoji_reactions import normalize_emoji
 from .message_edit import current_words, edited, held_refusal, is_held, revision
@@ -91,7 +91,10 @@ def reaction_row(db, actor, message_id, kind):
 
 def answered_since(db, topic, actor, message, *, excluding=None):
     """Read exact reply evidence and preserve the answer effect of older writing."""
+    from .outside_agents import cannot_settle_decision
     from .questions import QUESTION_BACK, exact_reply_start
+    if cannot_settle_decision(db, actor, message):
+        return False
     start = exact_reply_start(db)
     decision = False
     if message["go_ahead"]:
@@ -386,7 +389,10 @@ class Reactions:
         ask (no go-ahead, no record's) to actor, a person, in a topic they read that still keeps its waits
         (not replaced by a conversation, its outcome not reached, archived or completed). A whisper never asks (whispers.py's
         whisper_shape), and message.thumb refuses a thumb on one's own message, so neither is asked here."""
+        from .stale_asks import silence_closed
+
         if (message["intent"] != "ask" or self._question_closed(db, message["id"]) is not None or self._withdrawal_value(db, message["id"]) is not None or removal_value(db, message["id"]) is not None or message["go_ahead"] or actor not in json.loads(message["addressees"])
+                or silence_closed(db, message["id"], actor)
                 or self._actor(db, actor)["kind"] != "human"):
             return None
         topic = db.execute("SELECT t.*,w.owner_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic AND t.replaced_by IS NULL "
@@ -440,13 +446,16 @@ class Reactions:
         Each ask is judged by the rule that decides it, never restated here: whether member's own 👍 answered it is
         their thumb row, read by the key message.thumb fences on (_reaction_row) and read as every reader reads it
         (answered_yes); whether a record answers it is outcome_asks.record_ask."""
+        from .stale_asks import CLOSED
+
         found = None
         for row in db.execute("SELECT m.id,m.seq,m.sent_ms,m.author_id,m.go_ahead FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
                               "WHERE a.topic_id=? AND a.actor_id=? AND a.seq>? AND m.intent='ask' AND m.private_to IS NULL "
                               "AND m.author_id<>a.actor_id AND NOT EXISTS (SELECT 1 FROM question_closures c WHERE c.message_id=m.id) "
                               "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
-                              "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id) ORDER BY a.seq",
-                              (topic["id"], member, after_seq)):
+                              "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id) "
+                              "AND NOT EXISTS (SELECT 1 FROM metadata k WHERE k.key=?||json_quote(m.id)||':'||?) ORDER BY a.seq",
+                              (topic["id"], member, after_seq, CLOSED, _json(member))):
             linked = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (row["id"], member)).fetchone()
             if linked is not None and not linked["active"]:
                 continue
@@ -474,11 +483,12 @@ class Reactions:
         if actor not in json.loads(message["addressees"]) or self._actor(db, actor)["kind"] != "human":
             raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
         from .ask_cover import is_closed_as_stale
+        from .stale_asks import silence_closed
         if is_closed_as_stale(db, message["id"], actor):
             raise Refusal("QUESTION_NOT_WAITING", "Reopen the stale Ask before answering")
         if self._withdrawal_value(db, message["id"]) is not None or removal_value(db, message["id"]) is not None:
             raise Refusal("QUESTION_WITHDRAWN", "This question was withdrawn; reply in words instead", recorded=False)
-        if self._question_closed(db, message["id"]) is not None:
+        if self._question_closed(db, message["id"]) is not None or silence_closed(db, message["id"], actor):
             raise Refusal("QUESTION_CLOSED", "This question is closed; reply in words instead", recorded=False)
         if fenced and expected["message_revision"] != message["message_revision"]:
             raise Refusal("QUESTION_CHANGED", "The question changed. Review it before answering again.",

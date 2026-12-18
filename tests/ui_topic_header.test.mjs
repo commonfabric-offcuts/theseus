@@ -64,7 +64,7 @@ test('the state word stands before the note, with a real space, only when the to
   const done = paint(topic({ state: 'done', state_note: 'Shipped: the server owns topic openings.' }));
   assert.equal(done.text, 'Done Shipped: the server owns topic openings.', 'a screen reader says "Done, Shipped…", not "DoneShipped"');
   const word = done.children[0];
-  assert.deepEqual([word.tag, word.className, word.dataset.state, word.title], ['strong', 'topic-state', 'done', 'Done']);
+  assert.deepEqual([word.tag, word.className, word.dataset.state, word.textContent], ['strong', 'topic-state', 'done', 'Done']);
   const mine = paint(topic({ state: 'waiting', waiting_on: ['tony', 'fable'], state_note: ONGOING }));
   assert.equal(mine.text, 'Waiting on you, fable ' + ONGOING);
   assert.deepEqual([mine.children[0].className, mine.children[0].dataset.state], ['topic-state mine', 'waiting']);
@@ -90,8 +90,8 @@ test('a topic Ready for review shows ✅ Done after its state to a reader who ma
   const review = paint(topic({ state: 'review', state_note: 'Live in release 43 since 9:05 AM Tue Nov 10' }));
   assert.equal(review.text, 'Ready for review ✅ Done Live in release 43 since 9:05 AM Tue Nov 10', 'state, ✅ Done, then the note, each a real space apart');
   const shown = button(review);
-  assert.deepEqual([shown.tag, shown.type, shown.attributes['aria-label'], shown.title, shown.children[0].attributes['aria-hidden']],
-    ['button', 'button', 'Mark done', 'Mark this topic done', 'true'], 'a real button named for what it does; the glyph is not read out');
+  assert.deepEqual([shown.tag, shown.type, shown.attributes['aria-label'], shown.getAttribute('title'), shown.children[0].attributes['aria-hidden']],
+    ['button', 'button', 'Mark done', null, 'true'], 'a real button named for what it does; the glyph is not read out');
   shown.onclick();
   assert.deepEqual(marked, ['done']);
   for (const state of ['active', 'waiting', 'done']) assert.equal(button(paint(topic({ state, state_note: 'A note' }))), undefined, `${state} shows no ✅`);
@@ -320,7 +320,7 @@ test('the top of a topic is the eyebrow, the title row with the gear, the subtit
   assert.ok(team > subtitle, 'the Team follows the subtitle, in the header');
   assert.match(header, /<section id="topic-people" class="topic-people" aria-labelledby="people-heading"><h2 id="people-heading" class="sr-only">Topic participants<\/h2><div id="participants"/);
   assert.ok(order(['participants', 'topic-team-link'])[0] < order(['participants', 'topic-team-link'])[1]);
-  assert.match(header, /<button type="button" id="topic-team-link"[^>]*aria-controls="team-page" aria-expanded="false">Agents<\/button>/);
+  assert.match(header, /<a id="topic-team-link" class="topic-team-link" aria-controls="team-page" aria-expanded="false">Agents<\/a>/);
   assert.equal(main.slice(main.indexOf('</header>')).includes('id="topic-people"'), false, 'no People after the messages');
   // The New message composer at rest is in the feed (reply-stacks.mjs places it just above More).
   const feed = main.slice(main.indexOf('<section id="messages"'), main.indexOf('</section>', main.indexOf('<section id="messages"')));

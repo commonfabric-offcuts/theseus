@@ -139,3 +139,122 @@ test('687 a local background deadline does not reopen the live feed for an unsen
     follow(null);
   }
 });
+
+test('1170 hung background transports are aborted at their admission deadline and release the lane', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const sent = new Map(), gate = held();
+  const api = new Api('fixture', (_path, options) => {
+    const { name, args } = JSON.parse(options.body);
+    sent.set(args.id ?? name, options.signal);
+    return name === 'changes' ? Promise.resolve(answer({ checkpoint: 3 })) : gate.promise;
+  });
+  const background = { readClass: 'background' };
+  const outcomes = [1, 2, 3].map(id => api.view('workspace', { id }, background).catch(error => error));
+  try {
+    await turn();
+    const next = api.view('changes', {}, background);
+    await turn();
+    assert.deepEqual([...sent.keys()], [1, 2, 3]);
+    t.mock.timers.tick(19_999);
+    await turn();
+    assert.deepEqual([...sent.keys()], [1, 2, 3]);
+    t.mock.timers.tick(1);
+    await turn();
+    assert.equal(sent.has('changes'), true, 'the queued freshness read dispatches after the deadline');
+    assert.deepEqual(await next, { checkpoint: 3 });
+    for (const id of [1, 2, 3]) assert.equal(sent.get(id).aborted, true);
+    for (const error of await Promise.all(outcomes)) assert.equal(error.name, 'AttemptError');
+  } finally {
+    gate.resolve(answer({}));
+    await Promise.all(outcomes);
+  }
+});
+
+test('1170 a shorter caller deadline still cancels the transport and releases capacity', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const gate = held(), sent = new Map();
+  const api = new Api('fixture', (_path, options) => {
+    const { args } = JSON.parse(options.body);
+    sent.set(args.id, options.signal);
+    return args.id === 4 ? Promise.resolve(answer({ ready: true })) : gate.promise;
+  });
+  const background = { readClass: 'background' };
+  const deadline = new Deadline(5_000, 'Shorter caller deadline.');
+  const first = api.view('workspace', { id: 1 }, { ...background, signal: deadline.signal }).catch(error => error);
+  const heldReads = [2, 3].map(id => api.view('workspace', { id }, background));
+  const next = api.view('workspace', { id: 4 }, background);
+  try {
+    await turn();
+    assert.deepEqual([...sent.keys()], [1, 2, 3]);
+    t.mock.timers.tick(5_000);
+    deadline.failure();
+    await turn();
+    assert.equal(sent.get(1).aborted, true);
+    assert.equal(sent.get(2).aborted, false);
+    assert.equal(sent.has(4), true);
+    const cancelled = await first;
+    assert.equal(cancelled.name, 'AttemptError');
+    assert.equal(cancelled.cause.name, 'AbortError');
+    assert.deepEqual(await next, { ready: true });
+  } finally {
+    gate.resolve(answer({}));
+    await Promise.all([first, ...heldReads, next]);
+  }
+});
+
+test('1170 cancelling the last reader retains the interrupted body result', async () => {
+  const reading = held();
+  const controller = new AbortController();
+  const api = new Api('fixture', async (_path, { signal }) => ({
+    ok: true, status: 200, json: () => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      reading.resolve();
+    }),
+  }));
+  const view = api.view('workspace', {}, { readClass: 'background', signal: controller.signal });
+  await reading.promise;
+  controller.abort();
+  await assert.rejects(view, {
+    name: 'AttemptError', status: 200, message: 'Couldn’t refresh this outcome.',
+  });
+});
+
+test('1169 cancelled reads give direct notices the same words in every browser', async () => {
+  const fetcher = async () => assert.fail('cancelled reads should not reach transport');
+  const api = new Api('fixture', fetcher);
+  const opening = api.holdOpeningReads();
+  const notice = promise => promise.catch(error => error.message);
+  const cancelled = 'The read was cancelled.';
+  try {
+    for (const reason of [
+      undefined,
+      new DOMException('signal is aborted without reason', 'AbortError'),
+      new DOMException('The operation was aborted.', 'AbortError'),
+      Object.assign(new Error('Legacy browser cancellation'), { code: 20 }),
+    ]) {
+      const controller = new AbortController();
+      controller.abort(reason);
+      assert.equal(await notice(api.view('source', {}, { signal: controller.signal })), cancelled);
+      assert.equal(await notice(api.view('changes', {}, { signal: controller.signal })), cancelled);
+    }
+    const failure = new AbortController();
+    failure.abort(new Error('The notebook cannot be read.'));
+    assert.equal(await notice(api.view('source', {}, { signal: failure.signal })), 'The notebook cannot be read.');
+  } finally {
+    opening.finish(false);
+  }
+
+  const read = held(), request = held();
+  const shared = new Api('fixture', () => { read.resolve(); return request.promise; });
+  const first = shared.view('source');
+  const controller = new AbortController();
+  const second = shared.view('source', {}, { signal: controller.signal });
+  await read.promise;
+  controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
+  try {
+    assert.equal(await notice(second), cancelled);
+  } finally {
+    request.resolve(answer({ id: 'source' }));
+    assert.deepEqual(await first, { id: 'source' });
+  }
+});

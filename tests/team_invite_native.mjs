@@ -129,7 +129,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     const p = await open('invite-pointer', workspace);
     const before = (await files()).length;
     assert.deepEqual(await p.evaluate(`(b=>[b.textContent,b.title,b.getAttribute('aria-expanded')])(document.querySelector('#invite-agent'))`),
-      ['+ Invite agent', 'Invite an agent to this outcome', 'false'], 'one short line, with its tooltip, closed');
+      ['+ Invite agent', '', 'false'], 'one short named line, closed');
     await openLine(p);
     assert.deepEqual(await pressed(p), ['Claude Code:true', 'Codex:false', 'Carbon:false'], 'three chips, Claude Code to start with');
     assert.equal(await p.evaluate(`document.querySelector('#invite-agent').getAttribute('aria-expanded')`), 'true');
@@ -166,7 +166,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     for (const secret of await control({ method: 'secrets' })) assert.equal(page.includes(secret), false, 'the page never shows what the sign-in file holds');
     assert.equal(await focused(p), 'invite-copy', 'the focus is on the copy glyph');
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#team-invite .invite-copy,#team-invite .invite-close')].map(b=>[b.getAttribute('aria-label'),b.title])`),
-      [['Copy the prompt', 'Copy the prompt'], ['Close the prompt', 'Close the prompt']], 'each glyph has its name and its tooltip');
+      [['Copy the prompt', ''], ['Close the prompt', '']], 'each glyph keeps its name');
     // The copy glyph puts the prompt on the page's own clipboard (the Mac's pasteboard is never touched).
     await p.evaluate(`(()=>{window.copied=[];Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{window.copied.push(text)}})})()`);
     await press(p, '#team-invite .invite-copy');

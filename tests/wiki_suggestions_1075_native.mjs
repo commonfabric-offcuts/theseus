@@ -39,7 +39,26 @@ try {
     if (request.url().endsWith('/api/view')) reads.push(request.postDataJSON().name);
     if (request.url().endsWith('/api/command')) commands.push(request.postDataJSON());
   });
-  await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
+  await page.addInitScript(webkit => {
+    localStorage.setItem('theseus-look', 'black');
+    if (!webkit) return;
+    let unloading = false;
+    window.addEventListener('pagehide', event => { if (event.isTrusted) unloading = true; }, { capture: true });
+    const fetchFromPage = window.fetch;
+    window.fetch = (input, options) => {
+      // These fixture reloads can cancel a best-effort measurement before the old document closes.
+      if (unloading && input === '/api/command' && options?.method === 'POST') {
+        let kind;
+        try { kind = JSON.parse(options.body)?.kind; } catch { /* Forward unfamiliar requests. */ }
+        if (kind === 'performance.record') {
+          return Promise.resolve(new Response('{}', {
+            headers: { 'Content-Type': 'application/json' },
+          }));
+        }
+      }
+      return fetchFromPage(input, options);
+    };
+  }, engine === 'webkit');
   const openKnowledge = async topic => {
     leaving = true;
     try {
@@ -53,6 +72,15 @@ try {
   const rail = page.getByRole('complementary', { name: 'Wiki Contents' });
   const openWiki = name => press(page.getByRole('button', { name, exact: true }));
   const proposed = count => rail.getByRole('button', { name: count ? '✦ Proposed · ' + count : '✦ Proposed', exact: true });
+  const revealContents = async () => {
+    if (!phone) return;
+    const toggle = rail.getByRole('button', { name: /^Contents/ });
+    if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
+  };
+  const openProposed = async count => {
+    await revealContents();
+    await press(proposed(count));
+  };
   const queue = page.locator('.wiki-proposal-queue');
   const suggestions = queue.getByRole('region', { name: 'Possible new wikis' });
   const banner = name => suggestions.getByRole('heading', { name, exact: true });
@@ -65,9 +93,10 @@ try {
 
   await openKnowledge(managed.topic_id);
   await openWiki('Household records');
+  await revealContents();
   await proposed().waitFor();
   assert.equal(initialSuggestionReads(), 0, 'Wiki Contents did not fetch the suggestions list');
-  await press(proposed());
+  await openProposed();
   await banner('Shorebirds').waitFor();
   assert.equal(initialSuggestionReads(), 1);
   assert.equal(await suggestions.getByRole('heading', { level: 3 }).count(), 1);
@@ -91,20 +120,39 @@ try {
   await banner('Shorebirds').waitFor();
 
   const holdAcrossRefresh = async (button, otherSuggestion, others) => {
+    const count = value => suggestions.getByRole('button', { name: value + ' more possible wikis · show', exact: true });
+    const previousCount = count(others + 1), nextCount = count(others);
+    await previousCount.waitFor();
     await button.scrollIntoViewIfNeeded();
     const original = await button.elementHandle();
     const box = await button.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     try {
-      await control({ method: 'wiki_suggestions_park', name: otherSuggestion, wiki: managed.wiki });
-      await suggestions.getByRole('button', { name: others + ' more possible wikis · show', exact: true }).waitFor();
+      const parked = control({ method: 'wiki_suggestions_park', name: otherSuggestion, wiki: managed.wiki });
+      if (phone) {
+        const changed = parked.then(() => read('knowledge_wiki_contents', managed.wiki));
+        const response = await page.waitForResponse(async response => {
+          if (!response.url().endsWith('/api/view') || !response.ok()) return false;
+          const { name, args } = response.request().postDataJSON();
+          if (name !== 'knowledge_wiki_contents' || args.wiki_id !== managed.wiki || 'unread_refs' in args) return false;
+          return (await response.json()).unread_commit_seq >= (await changed).unread_commit_seq;
+        });
+        await response.finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await previousCount.isVisible(), true, 'The old suggestion count stays visible through the phone press');
+        assert.equal(await nextCount.isVisible(), false, 'The new count waits for release on the phone');
+      } else {
+        await parked;
+        await nextCount.waitFor();
+      }
       assert(await button.evaluate((node, initial) => node === initial, original),
         'The current action stayed in place while a different suggestion was dismissed');
     } finally {
       await page.mouse.up();
       await original.dispose();
     }
+    if (phone) await nextCount.waitFor();
   };
   await holdAcrossRefresh(start, 'Garden', 4);
   await name.waitFor();
@@ -195,15 +243,27 @@ try {
   await dialog.waitFor({ state: 'detached' });
   assert.equal(createCommands().length, 0);
   await banner('Shorebirds').waitFor();
+  const discard = page.locator('.release-toast').filter({ hasText: 'Wiki draft discarded' });
+  assert.equal(await discard.count(), 0, 'Cancel left an untouched suggestion ready to start');
+  assert.equal(await start.evaluate(button => button === document.activeElement), true);
 
   await press(start);
   await name.fill('Coastal birds');
+  await dialog.getByLabel('Keeps', { exact: true }).fill('Keep the bird counts');
+  await press(dialog.getByRole('button', { name: 'Cancel', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  await press(discard.getByRole('button', { name: 'Undo', exact: true }));
+  await name.waitFor();
+  assert.equal(await name.inputValue(), 'Coastal birds');
+  assert.equal(await dialog.getByLabel('Keeps', { exact: true }).inputValue(), 'Keep the bird counts');
+  assert.equal(await dialog.getByRole('radio', { name: /Learns a subject/ }).isDisabled(), true);
+  assert.equal(createCommands().length, 0);
   await press(dialog.getByRole('button', { name: 'Create wiki', exact: true }));
   await banner('Watersheds').waitFor();
   assert.deepEqual(createCommands()[0].args.from_suggestion, { wiki_id: managed.wiki, suggestion_id: firstFact.suggestion_id });
   const created = page.locator('.kept-dossier-toast').filter({ hasText: 'Created “Coastal birds”' });
   await press(created.getByRole('button', { name: 'Open', exact: true }));
-  await press(proposed(2));
+  await openProposed(2);
   const transferred = queue.getByRole('checkbox', { name: /^Select The (first|next) survey/ });
   await transferred.nth(1).waitFor();
   assert.equal(await transferred.count(), 2);
@@ -211,7 +271,7 @@ try {
 
   await openKnowledge(managed.topic_id);
   await openWiki('Household records');
-  await press(proposed());
+  await openProposed();
   await banner('Watersheds').waitFor();
   const lost = Promise.withResolvers();
   const loseCreateReceipt = async route => {
@@ -244,13 +304,14 @@ try {
   await press(page.getByRole('button', { name: /New wiki…/ }));
   assert.equal(await name.inputValue(), 'Watersheds');
   await press(dialog.getByRole('button', { name: 'Try Create again', exact: true }));
+  await revealContents();
   await proposed(1).waitFor();
   assert.equal(createCommands().length, 3);
   assert.deepEqual(createCommands()[1], createCommands()[2], 'Reload recovered the exact original operation');
 
   await openKnowledge(shared.topic_id);
   await openWiki('Shared survey');
-  await press(proposed());
+  await openProposed();
   await banner('Travel archive').waitFor();
   const { wiki } = await read('knowledge_wiki_contents', shared.wiki);
   assert.ok(wiki.keeper_name);

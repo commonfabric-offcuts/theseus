@@ -45,25 +45,23 @@ the earlier setting keeps Roomy until a choice is saved under
 `theseus-rail-spacing`. A dragged width takes precedence in all three
 spacings. Phone and coarse-pointer layouts keep their existing dimensions.
 
-Each outcome has a row with a disclosure chevron, its light, its name and the
-line that says where it stands (item 902). The chevron opens or folds its
-topics in place, without navigation or reading the outcome page. Several
-outcomes can stay open. The name opens the outcome's home. On a phone (item 654), a
-tap on a collapsed outcome instead opens its topics in the drawer: the drawer,
-its scroll, the current page and every other outcome's fold stay as they were.
-A tap on an open outcome goes to its home, with its topics still open.
+Each outcome has a disclosure chevron, its light and name, and a speech balloon
+beside the name. Pressing the name opens the same page as the balloon and unfolds
+the topics. On that page, pressing the name folds or unfolds the topics in place.
+On a phone, navigation closes the rail and folding leaves it open. The chevron
+always toggles the topics in place. The balloon opens the Conversation, or the
+existing page for a legacy outcome. It carries the number of items waiting
+on you in that outcome when the number is positive. On a phone it has a 44 px
+target and stays beside the shortened name.
 
 Outcome and folder rows reveal New folder and New topic on hover or keyboard
-focus. Both controls are always visible on a phone. An open row's Right
-arrow still reaches its pencil. Right from the pencil reaches New folder.
+focus. Both controls are always visible on a phone. Right from an open
+outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
 The outcome and folder menus list New topic first and New folder second.
-A topic tap goes straight to the topic. On a laptop a click still goes to the
-outcome's home; Return does the same. The separate chevron only changes
-expansion, on a phone as on a laptop. Under an open outcome are its
-topics. They look as they do today:
-unread counts, the work ring, Waiting on you and Ready for review, bold titles
+A topic tap goes straight to the topic. Under an open outcome, topic rows
+show unread counts, the work ring, Waiting on you and Ready for review, bold titles
 while something in them is unread, and Done (N) and Archived (N) below. A
 press on a topic's unread count opens it at its oldest unread message, here
 and on the right rail's Build rows alike (item 613; docs/attention.md, "In the
@@ -113,9 +111,10 @@ vanishes under the hand.
   The pencil beside the Outcomes heading is New outcome: a press opens its
   title line under the heading. On a laptop a pencil shows while the pointer
   is on its row (or the heading) or the keys are on that row or on the pencil,
-  and while its title line is open; on a phone's width, or wherever nothing
-  hovers, every pencil shows. Each is 44px to press, named ("New topic in …",
-  "New outcome"), with its tooltip. There is no + New topic row: the page's
+  and while its title line is open. On a phone, creation controls show at the
+  heading and on open outcomes. A pencil stays visible while its title line
+  is open. The phone pencils are 44px to press, named ("New topic in …",
+  "New outcome"), with their tooltips. There is no + New topic row: the page's
   own New topic, pulled into the outline under the outcome being read, stays
   out of sight there, and stays on the outcome page and the pages with the
   side rail. Each title line has four states, at a phone's width as on a
@@ -128,8 +127,12 @@ vanishes under the hand.
   focus leaving the line, or another press on its pencil saves a typed name
   in place and closes the box. An empty line closes without creating anything.
   The active title field keeps focus when the Agents view finishes opening.
-  While a new topic saves in place, its title keeps the box's space until
-  the confirmed topic appears in the list.
+  The outcome pencil counts as a topic row while its title field is open.
+  In a full list it borrows the last quiet slot, leaving the current topic
+  and every topic needing the reader visible. Canceling returns the slot.
+  The busy label sits beside the title. On publication the confirmed link
+  takes that space and the topic opens while list and order reads finish.
+  An outside save keeps its title in place until the link can be shown.
   The outside control still does its usual job. Return and Escape with a title
   create and open the new topic or outcome. Empty Escape returns focus to its
   pencil. The folder name box also saves on outside press or focus change,
@@ -137,6 +140,13 @@ vanishes under the hand.
   name keeps its current name. If another folder change cannot be confirmed,
   the clicked link still opens. The tab keeps the queued name and its
   original write. When the earlier change is resolved, the name can be sent.
+
+The outline uses the highlight color for the current open topic or outcome
+and the matching ink for its text, icons and counts. When the topic's home
+is inside a closed folder, the outermost closed folder on that path carries
+the bar. Opening the last closed folder returns the bar to the topic.
+Closing a folder keeps the topic open. The first root read includes the
+selected topic's home so this works before any folder contents load.
 
 An outcome's Build topics show once, in the right rail (item 297). On an
 outcome whose pipeline is on, an agent-created topic some piece is built in
@@ -160,18 +170,30 @@ right rail's Now. Pages that keep the side rail they had (the
 outcome's own page, its pipeline) list every topic, since they have no right
 rail.
 
-- **Counts.** A folded outcome counts everything new inside it, and what was
+- **Unfollow.** In the outcome’s page or rail menu, choose Unfollow… and
+  pick an agent to take your questions, including any already waiting.
+  The picker starts with the last agent you chose if they’re on this team,
+  then tries the coordinator. The rail shows Unfollowed and the agent’s name
+  in place of activity badges. Change who gets questions… lets you switch
+  agents. If your chosen agent asks you a question, the coordinator takes
+  it if eligible. Questions nobody can take still reach you, even on a
+  team without agents. The outcome leaves New. Open it to see its topics’
+  unread messages and waits.
+  Follow restores the global counts. These choices sync across your devices
+  and leave Dim alone.
+- **Counts.** A folded, followed outcome counts everything new inside it, and what was
   sent to the reader by name. An expanded outcome has no outcome-level unread
   badge, visually or in its accessible name (1164). Each topic under it shows
   its own count; Build topics keep theirs in the right rail. Folding restores
   the latest total from `workspaces`, without marking anything read. Counts
-  change as the live feed announces each commit. The outcome's name opens its
-  home; on a phone and at middle widths "Pipeline & pages" still carries the
+  change as the live feed announces each commit. Pressing the unread count
+  opens the first unread topic. On a phone and at middle widths "Pipeline & pages" still carries the
   Build-topic count to the right rail (`workspaces.build`,
   docs/workspaces-query.md).
-- **Chips.** "N new" and "N waiting on you" at the top add up every outcome
-  listed. Pressing one shows only the outcomes, and in them only the topics,
-  that hold what it counts. An outcome with only Build-topic unread remains
+- **Chips.** “N new” totals followed outcomes. “N waiting on you” also
+  includes questions nobody can take in unfollowed outcomes.
+  New shows only followed outcomes with new messages. Waiting dims rows
+  without a wait. A followed outcome with only Build-topic unread remains
   included, with its Build counts in the right rail. Pressing it again shows
   everything.
 - **Waiting favicon.** The main page uses the outline's waiting count, including
@@ -183,10 +205,9 @@ rail.
 - **Open and folded.** Each outcome keeps its own open or folded state in
   localStorage on this device, scoped to the reader and instance. Each change
   merges with the latest stored choices, so another tab's navigation cannot
-  overwrite a fold. On desktop, a name click opens the outcome without changing
-  its disclosure, and navigation or reload preserves every manual choice (944).
-  Before an all command, outcomes without a saved choice start folded there.
-  A phone retains its open-current arrival and first-tap expansion behavior.
+  overwrite a fold. Navigation and reload preserve every manual choice (944).
+  Before an all command, desktop outcomes without a saved choice start folded.
+  A phone retains its open-current arrival behavior.
   The existing keys open
   or fold one outcome or all outcomes (⌘→ ⌘←, → ←, ⇧⌘→ ⇧⌘←;
   docs/interaction.md, "Keys across the panes"). Open-all and Fold-all keep a
@@ -205,14 +226,16 @@ rail.
   until the reader moves it. There is no "Not in an outcome" group.
 - **Keys.** The outline's rows keep one roving Tab stop, with a separate Tab
   stop for each disclosure: ↑ and ↓ move through
-  its rows, Return opens one, → and ← take the tree's steps and then move to
-  the messages: → on a folded outcome opens it and shows its topics, the next
-  lands on its pencil (ringed), and the next goes on into the messages; Return
-  on the pencil opens the New topic line. ↑ from the first outcome lands on
+  its rows, with the balloon just after the name. Return on an outcome name
+  opens its page and topics, or toggles its topics on that page.
+  Return on a balloon opens the outcome's Conversation or
+  its older page. Right on a folded outcome opens its topics, and Right from
+  the open outcome name reaches the balloon. Return on its pencil opens
+  the New topic line. Up from the first outcome lands on
   the Outcomes heading's pencil, where Return opens the New outcome line.
   ⌘Return starts a new message in the row's topic or the outcome's
-  Conversation. A click or a tap on a row leaves the keys on it, wearing their ring (item 462), including a phone tap that
-  only expands a collapsed outcome (item 654). A "Keys" line under the
+  Conversation. A click or a tap on a row leaves the keys on it, wearing their
+  ring (item 462). A "Keys" line under the
   outline lists them in plain words.
   The row the keys reach comes into view by the one rule for what the keys
   select (docs/interaction.md, "What the keys select comes into view"), in the
@@ -262,6 +285,21 @@ them draws through. In the phone's drawer they stack at its top the same way
 each other …", item 547). A reply whose send is not confirmed holds no move
 (`docs/replies-in-doubt.md`; "rail a reply whose send is not confirmed holds no
 move …").
+
+When a command loses its reply, the page names the action in its own notice
+and offers **Check again**. A notice belongs to the original operation, so
+checking or dismissing one leaves the others alone. A matching recorded
+success clears it. A rejection explains that the action could not be saved.
+The browser translates the server's internal explanation before any page or
+inline notice can display it.
+
+Feed actions and folder selections keep their own retry and Undo rules.
+Other actions first look up the receipt for the saved operation. A check
+never creates a fresh command. An explicit unknown result can retry a
+supported sidebar or card change with the same request and revision.
+Checking a send only reads its receipt. Unconfirmed writing stays with its
+existing editor and recovery controls (`web/command-checks.mjs`,
+`tests/command_checks_1338_native.mjs`).
 
 ### The rail's foot
 
@@ -400,6 +438,13 @@ the same menu on each surface.
   topic), each opening its page; one linked to a topic whose record is gone
   is named, with no page ([skills-and-tools.md](skills-and-tools.md)).
 
+The **Knowledge** tab combines pull requests, shared web links and previews
+with the other Links in newest-first order. Its Files shelf reads
+`topic_files` in windows of up to 1,000 visible messages. It stops at
+the first files, the start of the topic or four empty windows. If older
+messages remain after four empty windows, **Check older messages** resumes
+the search. **Show more files** also skips empty windows within that limit.
+
 Core's `topic_links` view takes a `topic_id`, an optional `cursor` from the
 previous response, and a bounded `limit`. It returns `items` in descending
 source sequence and in the order each message carries its links, with
@@ -469,6 +514,12 @@ Without the rail beside the feed, an archived dossier slides out. The green
 pull band fades on release and disappears within 120 ms. Reduced motion
 applies the change directly.
 
+In the Dock, ⌘↑ and ⌘↓ and the row menu's Move up and Move down use the
+reader's personal dossier order. A closed dossier can move or serve as a
+neighbor while it stays closed. An unavailable move stays in the menu with
+its reason. Its shortcut says the same reason and briefly nudges the row
+when motion is enabled.
+
 A swipe in the Dock keeps the first surviving whole row or section in
 place through the fold and refill, within the scroll range left by the change.
 On a narrow screen or touch pointer, the right sheet scrolls through the
@@ -485,8 +536,17 @@ below the edge, the cue scrolls to it. The heading gives the total.
 On desktop, drag a Dock row outside its rail section or title pop-up. A
 small window outline follows the pointer outside. Drop it to open the
 dossier's window at that point. The row keeps its feed or closed state.
-A release back inside uses the row's usual swipe, Escape cancels, and touch
-uses the existing swipe. The window opens the same dossier as its ⧉ control.
+Escape cancels the drag. The window opens the same dossier as its ⧉ control.
+
+Drop a row onto another dossier in the same Dock to join the first into
+the second. On a touch screen, drag from the folder icon. The rest of the
+row scrolls as usual, and a horizontal swipe still works. ⇧⌘↑ and ⇧⌘↓
+choose the dossier immediately above or below in the displayed Dock.
+The grouped Notices row cannot join. The confirmation names both dossiers
+and starts on Cancel. Join becomes available once the Dock has checked
+both titles and the first dossier’s join revision. If a title changes or
+someone joins and splits that dossier while you decide, open Join again.
+Only confirming joins them for everyone here. ⌘Z undoes the join.
 
 ## Moving in place
 
@@ -791,9 +851,6 @@ loads once and reads no build.
 - Other routes still read some old hidden sections that supply their page
   context. Outcome homes share the outline's outcomes and Conversation answers.
 - Waits in outcomes the reader cannot list are not in the outline's totals.
-- On a laptop, ⌘→ opens another outcome's topics only from the keys; there
-  is no pointer's way to look without going there. A phone's first tap can
-  look in the drawer (item 654).
 - A browser never unloads a module it has loaded, so each run's `app.mjs`,
   with what it held at the top level, stays in memory until the page loads
   again.

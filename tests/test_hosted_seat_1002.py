@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import concurrent.futures
+from contextlib import closing
 import json
 import sqlite3
 import unittest
 from unittest import mock
 
 import test_store as fixture
+from aim_next.store import _connect
 
 
 class HostedSeatCore(unittest.TestCase):
@@ -143,6 +145,8 @@ class HostedSeatCore(unittest.TestCase):
 
     def test_name_validation_and_role_byte_limit_are_recorded_without_partial_actor(self):
         for name, role, code in [('', 'Work', 'NAME_REQUIRED'), ('Seat', '', 'ROLE_REQUIRED'),
+                                 ('`cf-weaver-builder`', 'Work', 'NAME_MARKUP'),
+                                 ('**Editor**', 'Work', 'NAME_MARKUP'), ('[Seat]', 'Work', 'NAME_MARKUP'),
                                  ('Seat', 'Δ' * 8193, 'ROLE_TOO_LONG'), ('Seat', 'has\0null', 'ROLE_INVALID')]:
             with self.subTest(code=code):
                 denied = self.add(name=name, role=role)
@@ -150,6 +154,16 @@ class HostedSeatCore(unittest.TestCase):
                 self.assertTrue(denied.get('recorded'), denied)
         self.assertEqual(self.sql('SELECT count(*) FROM actors'), [(3,)])
         self.assertEqual(self.sql('SELECT count(*) FROM hosted_seats'), [(0,)])
+        self.assertEqual(self.added(name='cf-weaver-builder')['agent']['name'], 'cf-weaver-builder')
+
+    def test_legacy_hosted_name_can_still_recover_its_original_invitation(self):
+        made = self.added()
+        legacy = '`Release scribe`'
+        self.sql("UPDATE actors SET name=? WHERE id=?", (legacy, made['agent']['id']))
+        recovered = self.added(name=legacy)
+        self.assertEqual(recovered['seat_request_id'], made['seat_request_id'])
+        self.assertEqual(recovered['agent'], dict(made['agent'], name=legacy))
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_seats'), [(1,)])
 
     def test_workspace_scoped_read_cannot_reveal_another_outcomes_role(self):
         result = self.added(role='Private outcome role')
@@ -211,6 +225,38 @@ class HostedSeatCore(unittest.TestCase):
         original = self.add()
         self.assertEqual(original['result']['seat_request_id'], result['seat_request_id'])
         self.assertEqual(self.sql('SELECT count(*) FROM messages'), [(1,)])
+
+    def test_pending_first_delivery_reaches_ready_after_runner_restart(self):
+        added = self.added()
+        with self.store.runner_guard('host') as guard:
+            token = self.store.acquire_runner(guard)['runner_token']
+            pending = self.to_stage(guard, token, 'delivery')
+            self.assertIsNone(pending['first_message_id'])
+            self.store.stop_runner(guard, token)
+        with self.store.runner_guard('host') as guard:
+            successor = self.store.acquire_runner(guard)['runner_token']
+            resumed = self.claim(guard, successor)
+            self.assertEqual((resumed['id'], resumed['stage']), (added['seat_request_id'], 'delivery'))
+            ready = self.step(guard, successor, resumed, 'ready')
+            self.assertEqual(ready['state'], 'ready')
+            self.assertEqual(self.store.hosted_seat_route(guard, successor, 0)['seat']['id'], ready['id'])
+            self.assertEqual(self.store.renew_runner(guard, successor)['status'], 'renewed')
+        self.assertEqual(self.sql("SELECT message_id FROM deliveries WHERE recipient_id='release-scribe'"),
+                         [(ready['first_message_id'],)])
+
+    def test_only_internal_posts_can_omit_expected(self):
+        conversation = self.store.view('owner', 'conversation', {'workspace_id': 'w1'})['conversation']
+        post = {'operation_id': 'first-task', 'target': {'topic_id': conversation['topic_id']},
+                'args': {'body': 'Keep release evidence.', 'intent': 'tell', 'addressees': ['agent-b'],
+                         'divergence_reason': 'First task for the new seat.'}}
+        public = self.store.command('owner', dict(post, v=1, instance_id='test-instance', kind='message.post'))
+        self.assertEqual(public['error']['code'], 'INVALID_ARGUMENT', public)
+        self.assertFalse(public['recorded'])
+        with closing(_connect(self.path, write=True)[0]) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            result, _ = self.store._command_message_post(db, 'owner', post)
+        self.assertEqual(self.sql("SELECT message_id FROM deliveries WHERE recipient_id='agent-b'"),
+                         [(result['message_id'],)])
 
     def test_unadoptable_ready_route_is_refused_per_seat_and_retry_reuses_its_first_task(self):
         self.added()

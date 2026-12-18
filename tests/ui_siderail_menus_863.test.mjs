@@ -12,6 +12,7 @@ import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
 import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { OpenDossiers } from '../web/open-dossiers.mjs';
 import { DossierSelection } from '../web/dossier-selection.mjs';
 import { KeyTree } from '../web/key-tree.mjs';
 import { routeKey, routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
@@ -30,6 +31,7 @@ function headerFixture() {
   const menus = [], choices = [{ label: 'the existing menu', act() {} }];
   const env = { $: () => r.list, entryOf, cardIn, views: { messages: r.messages },
     window: { getSelection: () => ({ isCollapsed: true }) }, menu: null, retired: false,
+    openTopicDossierMenu: (item, anchor, first, at) => menus.push({ item, anchor, first, at }),
     messageMenuItems: item => { assert.equal(item.id, 'm-root'); return choices; },
     openMessageMenu: options => menus.push(options) };
   const make = overrides => new Function(...Object.keys({ ...env, ...overrides }), contextCode + ';return messageContextMenu;')(...Object.values({ ...env, ...overrides }));
@@ -44,7 +46,7 @@ for (const selector of ['.stack-head', '.stack-name', '.reply-stack']) {
     const e = f.event(target); f.make()(e);
     assert.equal(e.prevented, true);
     assert.equal(f.menus.length, 1);
-    assert.equal(f.menus[0].items, f.choices);
+    assert.equal(f.menus[0].item.id, 'm-root');
     assert.deepEqual(f.menus[0].at, { x: 73, y: 91 });
   });
 }
@@ -793,6 +795,7 @@ function dossierUndoFixture() {
   let folded = false;
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     undos: [], list: { ownerDocument: {} },
+    hold: paint => paint(),
     actsOf: () => ({ folded }), entryFor: () => null, arrange() {}, focusOn() {}, say() {},
     act: (kind, item, args) => { folded = args.folded; actions.push({ kind, target: item.id, ...args }); },
   });
@@ -1033,22 +1036,54 @@ test('246 splits an oversized file source read and confirms every source before 
 });
 
 test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
-  const rows = ['a', 'b', 'c'].map(openDossier => ({
-    el: { dataset: { openDossier }, hasAttribute: name => name === 'data-open-dossier' },
-  }));
-  const moves = [], notices = [];
-  const rail = {
-    tree: { list: () => rows },
-    dossierSelection: { has: () => false },
-    handles: { openDossiers: { cursor: [9, 9] }, moveRailDossier: (...args) => { moves.push(args); return true; } },
-    dossierSetMenu: { message: words => notices.push(words) },
+  const page = { items: new Map(['a', 'b', 'c'].map(root_id => [root_id, { root_id }])), cursor: [9, 9] };
+  const row = { isConnected: true, dataset: { openDossier: 'b' } };
+  const calls = [];
+  const dock = {
+    readCurrent: () => true, mayMove: () => true, doc: { getSelection: () => null },
+    popup: { contains: () => false },
+    pageFor: () => page, placements: new Map(), archiveFolds: new Map(), projectPlacement: item => item,
+    planMove: (rows, way) => { calls.push([rows.map(row => row.root_id), way]); return { changes: [] }; },
   };
-  ThingsRail.prototype.moveDossier.call(rail, rows[1].el, 'down');
-  assert.deepEqual(moves, []);
-  assert.deepEqual(notices, ['Open it in the feed to move it.']);
-  rail.handles.openDossiers.cursor = null;
-  ThingsRail.prototype.moveDossier.call(rail, rows[1].el, 'down');
-  assert.deepEqual(moves, [['b', 'down', ['c', null]]]);
+  const choose = (way, options) => OpenDossiers.prototype.moveChoice.call(dock, row, way, options);
+  assert.equal(choose('down').reason, 'Show more dossiers to move down');
+  assert.deepEqual(calls, []);
+  page.cursor = null;
+  dock.rail = { list: {
+    orderDeferred: true,
+    list: { querySelectorAll: () => ['a', 'c', 'b'].map(openDossier => ({ dataset: { openDossier } })) },
+  } };
+  assert.equal(choose('down').reason, 'The Dock order changed. Choose the move again.');
+  assert.deepEqual(calls, []);
+  dock.rail.list.orderDeferred = false;
+  const plan = choose('down');
+  assert.equal(plan.reason, undefined);
+  assert.deepEqual(calls, [[['b', 'c'], 'down']]);
+  assert.equal(plan.current(), true);
+  dock.archiveFolds.set('c', {});
+  assert.equal(plan.current(), false);
+  assert.equal(choose('down').reason, 'A dossier change is still saving');
+  dock.archiveFolds.clear();
+  page.items = new Map([...page.items].map(([id, item]) => [id, { ...item }]));
+  assert.equal(plan.current(), true, 'a refresh of the same positions keeps the move current');
+  const refreshed = page.items.get('c');
+  page.items.set('c', { ...refreshed, placement: { place_revision: 1 } });
+  assert.equal(plan.current(), false, 'a refreshed placement revision invalidates the move');
+  page.items.set('c', refreshed);
+  assert.equal(plan.current(), true);
+  page.items.set('d', { root_id: 'd' });
+  assert.equal(plan.current(), false, 'a different bounding row invalidates the move');
+  page.tag = { key: 'trail' };
+  page.items.set('c', { root_id: 'c', kept: true });
+  assert.equal(choose('down').reason, 'Clear the Dock tag to move past closed dossiers');
+  assert.equal(calls.length, 1);
+  assert.equal(choose('up', { selected: true }).reason, 'Move one dossier at a time');
+  assert.equal(choose('up', { selectedText: true }).reason, 'Clear the text selection');
+  dock.moving = true;
+  assert.equal(choose('up').reason, 'A move is still saving');
+  dock.moving = false;
+  dock.mayMove = () => false;
+  assert.equal(choose('up').reason, 'This topic is read-only');
 });
 
 test('406 a refused first swap write leaves the neighbor alone and discards Undo', async () => {
