@@ -51,7 +51,7 @@ export class KeyTree {
   // page's column the tree stands in (the side rail's logo block, its Keys;
   // arrow-reach.mjs), else the tree's own root, where nothing lies beyond.
   constructor({ root, rows, act = () => false, label = null, also = [], column = root, doc = root.ownerDocument, selectOnPress = false, fallback = null, syncRows = null }) {
-    Object.assign(this, { root, rows, act, column, doc, also, fallback, syncRows });
+    Object.assign(this, { root, rows, act, column, doc, also, fallback, syncRows, selectOnPress });
     this.current = null; this.currentKey = null; this.wanted = false; this.queued = false; this.chosen = false; this.placing = false; this.marked = new Set();
     // ringed: whether the focus in the pane wears a ring. standing: whether
     // the row chosen is still the person's last choice (away, show).
@@ -192,10 +192,7 @@ export class KeyTree {
     this.refresh();
     const rows = this.list(), row = (prefer && rows.find(prefer)) ?? rows.find(each => each.el === this.current) ?? rows.find(each => !each.aside) ?? rows[0];
     if (!row) return false;
-    this.visit(row);
-    if (ring) this.focusRow(row.el, true);
-    else row.el.focus({ preventScroll: true });
-    revealSelection(row.el);
+    this.go(row, { ring });
     return true;
   }
   // A press on a row: the main button, no modifier, made by the pointer or a
@@ -229,7 +226,14 @@ export class KeyTree {
     try { this.focusRow(row.el, !pointer); } finally { this.placing = false; }
     return true;
   }
-  go(row) { if (!row) return; this.visit(row); row.el.focus({ preventScroll: true }); revealSelection(row.el); }
+  // Touch WebKit can keep hiding focus after a tap even when the next
+  // move came from the keyboard. Ask for the ring on Outline key moves.
+  go(row, { ring = this.selectOnPress } = {}) {
+    if (!row) return;
+    this.visit(row);
+    if (ring) { this.focusRow(row.el, true); revealSelection(row.el); }
+    else { row.el.focus({ preventScroll: true }); revealSelection(row.el); }
+  }
   say(words) { this.status.textContent = ''; this.status.textContent = words; }
   key(event) {
     const action = keyAction(event);

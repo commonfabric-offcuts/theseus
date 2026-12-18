@@ -795,6 +795,13 @@ test('1380 the Outline keeps pointer focus quiet and rings the same row on keybo
     assert.equal(f.doc.activeElement, name);
     assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: !pointer });
   }
+  f.key(name, 'ArrowDown');
+  const next = f.doc.activeElement;
+  assert.notEqual(next, name);
+  assert.deepEqual(next.focusOptions, { preventScroll: true, focusVisible: true });
+  f.key(next, 'ArrowUp');
+  assert.equal(f.doc.activeElement, name);
+  assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: true });
 });
 
 test('372 phone drawer retains its visible cycle control and loses it on desktop resize',async t=>{

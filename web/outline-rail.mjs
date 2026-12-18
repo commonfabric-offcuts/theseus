@@ -1169,10 +1169,10 @@ export class OutlineRail {
     if (conversation && balloon.getAttribute('aria-current') !== 'page') balloon.setAttribute('aria-current', 'page');
     else if (!conversation && balloon.hasAttribute('aria-current')) balloon.removeAttribute('aria-current');
   }
-  pickFooter(footer, control) {
+  pickFooter(footer, control, ring = false) {
     footer.selected = control;
     const row = this.tree.list().find(each => each.el === control);
-    if (row) this.tree.go(row);
+    if (row) this.tree.go(row, { ring });
   }
   treeRows() {
     const rows = [{ el: this.newOutcome, level: 1, set: this.list, key: 'new-outcome', parent: null, outcome: null, aside: true }];
@@ -1243,7 +1243,7 @@ export class OutlineRail {
       const controls = row.footer.visible();
       const current = controls.indexOf(row.el);
       const next = controls[current + (action === 'left' ? -1 : 1)];
-      if (next) this.pickFooter(row.footer, next);
+      if (next) this.pickFooter(row.footer, next, true);
       return;
     }
     if (row.folder && (action === 'open' || action === 'fold' ||
