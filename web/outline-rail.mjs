@@ -2223,8 +2223,9 @@ export class OutlineRail {
       const fresh = count(this.pages?.items.find(item => item.id === this.here)?.build?.unread);
       let badge = things.querySelector('.unread-count');
       if (!badge) { badge = element(doc, 'span', { className: 'unread-count' }); badge.setAttribute('aria-hidden', 'true'); things.append(badge); }
-      if (badge.textContent !== String(fresh)) badge.textContent = String(fresh);
-      if (badge.hidden !== !fresh) badge.hidden = !fresh;
+      if (badge.textContent !== String(fresh) || badge.hidden !== !fresh) {
+        badge.textContent = String(fresh); badge.hidden = !fresh;
+      }
       things.setAttribute('aria-label', fresh ? `Pipeline & pages, ${fresh} new in Build topics` : 'Pipeline & pages');
     }
     const line = doc.getElementById('outline-elsewhere');
