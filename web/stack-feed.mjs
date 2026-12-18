@@ -200,7 +200,7 @@ export class StackFeed {
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
-    focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
+    focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     openCover = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
@@ -217,6 +217,7 @@ export class StackFeed {
     this.pendingEdit = pendingEdit;
     this.showPendingCard = showPendingCard;
     this.focusOpenHeading = focusOpenHeading;
+    this.foldArchive = foldArchive;
     this.keptDossierRow = keptDossierRow;
     this.keptSwipeArrival = keptSwipeArrival;
     this.currentDossier = currentDossier;
@@ -327,6 +328,12 @@ export class StackFeed {
         stack_position = { ...stack_position, trashed: known.acts.trashed, trash_revision: known.acts.trash_revision };
       }
       stack_position = this.railPosition(stack_position);
+      // A recorded return is already above the shelf, even if refreshing
+      // positions failed. Don't offer Bring back again on the reopened card.
+      if (known?.acts?.aside === null && known.acts.aside_revision > stack_position?.aside_revision) {
+        stack_position = { ...stack_position, below: false, through: null, aside_revision: known.acts.aside_revision,
+          aside_keep: false, aside_done: undefined, archived_by: undefined };
+      }
       for (const pending of this.pending.get(root) ?? []) {
         if ('level' in pending) stack_position = { ...stack_position, level: pending.level };
         if ('aside' in pending) stack_position = { ...stack_position, through: pending.aside, below: pending.aside !== null, aside_keep: pending.aside_keep,
@@ -2422,12 +2429,12 @@ export class StackFeed {
     return this.setAside(stack, true, { ...options, done: true, returnFocus: !position.below || focusNode ? returnFocus : null });
   }
 
-  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false, restoreCenter } = {}) {
+  setAside(stack, below, { done = false, returnFocus = null, observedSeq = 0, undoable = true, restoreThrough, restoreKey, keep = false, focus = true, at = null, committed = null, refused = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle, noticeWhenKept = false, restoreCenter, departure } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
-    // A swipe already owns its advance. Direct actions use the same queue
-    // once their own receipt arrives, without issuing another write.
+    // A workflow Archive already owns the advance. Direct actions use the
+    // same queue without issuing another write.
     const center = below && (done || !position.below) && !keep && undoable && !restoreCenter
       ? this.singleDossierWorkflow?.dismissal(root) : null;
     if (center) {
@@ -2461,7 +2468,11 @@ export class StackFeed {
     // Capture the dossier at release, before the optimistic redraw moves it.
     const section = this.state.sections?.get(stack.id);
     const dockFlight = dock ? this.archiveShelf()?.departing(section, { dock: true }) : null;
-    const flight = below && (!kept || railRow) ? this.archiveShelf()?.departing(section) ?? null : null;
+    const archiving = below && !position.below && !done && !keep && undoable;
+    const toShelf = archiving && !kept;
+    const flight = toShelf && !phoneSwipe ? departure ?? this.departSingleDossier(section)
+      : below && (!kept || railRow) ? this.archiveShelf()?.departing(section) ?? null : null;
+    const fold = toShelf ? this.foldArchive?.(root) : null;
     const swipeFlight = phoneSwipe?.release(dockFlight ?? flight);
     const finishSwipe = () => {
       this.swipeFlights?.get(root)?.();
@@ -2477,16 +2488,14 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || dossierPreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
-      if (!done && reopen) {
-        return this.setAside(stack, position.through !== null, {
-          undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
-          keep: position.aside_keep === true, focus: false, at, undoRevision: asideRevision,
-          committed: result => { if (result.through === position.through) reopen(); },
-        });
-      }
-      if (!done && !report && !landInRail) return this.setAside(stack, position.through !== null, {
+      if (!done && (reopen || !report && !landInRail)) return this.setAside(stack, position.through !== null, {
         undoable: false, restoreThrough: position.through, restoreKey: position.order_key,
-        keep: position.aside_keep === true, at, undoRevision: asideRevision,
+        keep: position.aside_keep === true, focus: !reopen, at, undoRevision: asideRevision,
+        committed: result => {
+          if (result.through !== position.through) return;
+          fold?.restore();
+          reopen?.();
+        },
       });
       const placement = { through: position.through,
         ...(position.through !== null && position.aside_keep === true && { keep: true }),
@@ -2498,6 +2507,7 @@ export class StackFeed {
         if (!this.gone && result.changed) {
           if (result.through === null) {
             if (landInRail) finishSwipe();
+            fold?.restore();
             this.shelf?.broughtBack(stack.id);
           } else if (!done) {
             this.shelf?.putAway(stack.id);
@@ -2532,13 +2542,20 @@ export class StackFeed {
     const args = { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
       ...(done && { done: true }),
       ...(below && keep ? { keep: true } : below && restoreThrough === undefined && !(done && position.below) ? { clear_new: true } : {}) };
-    const asideFence = undoRevision ?? (phoneSwipe || done ? position.aside_revision : undefined);
+    // A second Archive can be queued behind the first. Keep the revision
+    // chosen at the press even if a newer placement arrives in the meantime.
+    // rootOf also knows about a recorded Undo while its position read is in flight.
+    const asideFence = undoRevision ?? (archiving ? item.acts?.aside_revision ?? position.aside_revision
+      : phoneSwipe || done ? position.aside_revision : undefined);
     const envelope = asideFence === undefined ? null : stackActEnvelope({
       instanceId: this.instanceId, authority: this.authority(), kind: 'stack.aside',
       item: { id: root, acts: { aside_revision: asideFence } }, args,
     });
     const callbacks = { quiet: true };
-    if (committed) callbacks.committed = committed;
+    // A recorded Undo restores the view even if the subsequent positions
+    // read fails. The original Archive still reserves Undo at that boundary.
+    if (undoRevision !== undefined) callbacks.recorded = committed;
+    else if (committed) callbacks.committed = committed;
     if (envelope) callbacks.envelope = envelope;
     if (undo) {
       const undoEntry = this.undos.at(-1);
@@ -2549,6 +2566,7 @@ export class StackFeed {
         } else undo.discard();
       };
       callbacks.committed = result => {
+        fold?.confirmed();
         railArrival?.confirmed();
         // The existing position refresh can see a star changed after the
         // action. Keep is quiet while the archive leaves the dossier in view.
@@ -2572,6 +2590,11 @@ export class StackFeed {
       };
     }
     if (undo || moveFocus || landInRail || dock || refused) callbacks.refused = error => {
+      fold?.restore();
+      if (archiving) {
+        this.shelf?.land(stack.id);
+        center?.restored();
+      }
       refused?.(error);
       undo?.discard();
       const restoreFocus = !landInRail || railArrival?.refused();
@@ -2623,7 +2646,9 @@ export class StackFeed {
       if (landed) displaced = railArrival.land() ?? displaced;
       else railArrival.cancel();
     });
-    const landed = flight && this.shelf.fly(flight, stack.id, railRow, finishRailArrival);
+    const landed = flight && this.shelf.fly(flight, stack.id, railRow, finishRailArrival,
+      { allowCorner: toShelf && !phoneSwipe });
+    if (archiving) center?.preview(flight);
     if (!landed) finishRailArrival?.(true);
     if (swipeFlight) {
       this.swipeFlights ??= new Map();
@@ -2884,11 +2909,12 @@ export class StackFeed {
     };
   }
 
-  archiveSingleDossier(root, restoreCenter) {
+  archiveSingleDossier(root, restoreCenter, departure) {
     const stack = this.stackFor(root);
-    if (!stack) return Promise.resolve(false);
+    if (!stack) return false;
     return new Promise((resolve, reject) => {
-      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, restoreCenter, committed: resolve, refused: reject }))
+      if (!this.setAside(stack, true, { focus: false, noticeWhenKept: true, restoreCenter,
+        departure, committed: resolve, refused: reject }))
         resolve(false);
     });
   }
