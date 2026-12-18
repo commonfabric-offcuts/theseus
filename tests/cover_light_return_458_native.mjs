@@ -158,13 +158,10 @@ try {
         { heading: disclosureOf(feed, 'What') });
       await verifyQuote('strip', sectionOf(feed, 'how').locator('.cover-slot-detail').first(), strip, 'How',
         { heading: disclosureOf(feed, 'How'), shape: 'strip' });
-      await openField(feed, 'Log');
-      const barButton = sectionOf(feed, 'log').locator('.cover-bar-button').first();
+      const log = disclosureOf(feed, 'Log');
       const bars = sectionOf(feed, 'log').locator('.cover-bar-readout').first();
-      await barButton.hover();
-      assert.equal(await bars.isVisible(), false, 'hover keeps the bar readout closed');
-      await barButton.click();
-      await verifyQuote('bar', bars.getByText('Morning', { exact: true }), bar, 'Log', { shape: 'bars', heading: sectionOf(feed, 'log').locator('.cover-bar-button').first() });
+      assert.ok(await bars.isVisible(), 'bar labels and values are readable immediately');
+      await verifyQuote('bar', bars.getByText('Morning', { exact: true }), bar, 'Log', { shape: 'bars', heading: log });
       await openField(feed, 'Settled');
       await verifyQuote('settled', sectionOf(feed, 'settled').getByText('The station agreed.', { exact: true }), settled, 'Settled');
       await verifyQuote('wait', feed.locator('[data-cover-quote-part="wait.0"]'), wait, 'Waiting');

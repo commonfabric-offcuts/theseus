@@ -436,6 +436,31 @@ message is more than a page behind its newest reply, the Reader's sheet
 opening only where it is pressed (at 320, 375 and 390 and on a laptop), and the
 open Reader's line following a rewrite and the owner's 👍.
 
+## Visual tables on the cover
+
+In **When**, start a table with a `Time` or `When` column and put the
+events in chronological order. Use `Next` in that column for a future
+event. The timeline opens on the latest entries and the upcoming event.
+In **What**, a `State` column gives each state a pill. The existing
+`Step` and `State` track and `Slot` strip keep their own layouts.
+
+To draw horizontal bars, end a heading with `{bars}` and follow it with a
+two-column table of labels and values. Add a numeric goal to mark the
+threshold and highlight values above it. The value can include a unit.
+
+```markdown
+## Cycle time {bars goal=300}
+
+| Route | Time (ms) |
+| --- | --- |
+| Inbox | 217 ms |
+| Feed | 385 ms |
+```
+
+Each preview shows up to three entries. On phones it can shrink to one
+entry to keep the next action in view. Press **N more ›** to read all
+the entries in place, then **Show less** to return to the preview.
+
 ## Evidence beneath a cover row
 
 A fragment link in a cover table cell can name a heading in the same
@@ -637,7 +662,7 @@ width of a lit table row. An authored passage under a mouse or trackpad
 can be copied with Command+C or quoted with Return from the feed or Reader.
 The quote opens the dossier root's inline reply and appends to its draft.
 Native selection and focused controls keep their keyboard actions. An open
-heading or bar button yields Return when the pointer lights the passage it
+heading or **N more ›** button yields Return when the pointer lights the passage it
 reveals. Folded peeks offer Light for displayed words that map to a
 contiguous authored range.
 The same root and stored cover revision identify a quote from `done_when`
