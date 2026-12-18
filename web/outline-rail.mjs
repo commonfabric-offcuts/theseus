@@ -1516,7 +1516,7 @@ export class OutlineRail {
         // Coming from the feed chooses its Topic, even after folding this
         // outcome or filtering it away. Keep the other outcomes as they are.
         if (!this.isOpen(outcome.id) || outcome.li.hidden) this.setOpen(outcome, true, { load: false });
-        const current = outcome.folders.currentButton;
+        const current = outcome.folders?.currentButton;
         if (current && outcome.folders.selectedHome?.id === topic.id)
           return this.tree.focus(each => each.el === current, { ring: true });
         const matches = [...outcome.topics.querySelectorAll('a[data-topic-id]')].filter(el => el.dataset.topicId === topic.id);
