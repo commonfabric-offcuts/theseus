@@ -37,8 +37,8 @@ export class OutcomeKnowledgeSections {
     owner.resources.append(this.pages);
     if (openTag) this.tags = new OutcomeTags({
       host: owner.home, anchor: null, id: 'outcome-knowledge-tags', open: openTag, current: () => owner.active(),
-      read: async cursor => {
-        const answer = await owner.view('dossier_tag_names', { workspace_id: this.workspace, ...(cursor ? { cursor } : {}) });
+      read: async (cursor, current) => {
+        const answer = await owner.view('dossier_tag_names', { workspace_id: this.workspace, ...(cursor ? { cursor } : {}) }, current);
         if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items))
           throw Error('The outcome tags could not be read.');
         return answer;

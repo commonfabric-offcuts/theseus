@@ -745,6 +745,40 @@ question, when that viewer can read it. The link never grants additional topic
 or whisper access. A first failed dispatch reports its recorded reason without
 waiting for repeated-failure alarms.
 
+### Archive replaced hosted threads
+
+The hosted runner reads `archive_root` from the landing configuration for
+its own instance. It uses `THESEUS_LANDING_CONFIG` or the account's
+`~/.config/theseus/landing.json`. The root must be an existing directory
+on a mounted volume under `/Volumes`. If the instance selections disagree
+or the drive is missing, the originals stay in place.
+
+Only the old side of a committed recovery or owner refresh is eligible.
+The receipt and saved intent must agree, the current pin must still match
+the replacement history, and both the replacement and the last file write
+must be at least 24 hours old. The runner excludes every pinned thread,
+managed seat thread, assessment thread, open turn, pending recovery or
+observation, and loaded host context. Missing or incomplete state preserves
+the files. The runner reads at most 16 receipts per page and skips cleanup
+if an inventory of pins, seat rows, open turns or recovery states exceeds
+512 entries.
+
+Machine sampling schedules one background copy at a time and defers it
+during disk comparisons. A sweep starts again an hour after its last page.
+The worker verifies the session ID and streams the file to a private
+`codex-rollouts/<home hash>/` directory under the archive root. It checks
+the saved bytes against the source SHA-256, including on retries. After
+the disk checks, the guarded runner rechecks the lease and references and
+reserves the thread for retirement in one Core write. An earlier assessment
+attachment prevents the reservation. A later attachment must use a fresh
+thread. A restart may retry only the same replacement receipt and digest.
+No file operations occur in that transaction. Before unlinking, the runner
+checks both files again and observes the lease deadline. The
+`rollout_archived` event in the host log records both paths, the digest,
+the byte length and the allocated bytes released. On shutdown the runner
+signals the worker between chunks and waits up to two seconds for cleanup.
+No deployment or operator cleanup script moves rollouts.
+
 ### End a managed seat
 
 The runner's ending-seat page captures the seat version and its current

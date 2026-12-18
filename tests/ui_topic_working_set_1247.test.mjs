@@ -197,7 +197,7 @@ test('818 a dossier window keeps its cursor when the next page would crowd out a
   assert.equal(views.messagesPage(initial, { initial: true }), true);
   views.dossierPaging = { topicId: 't', replies: new Map([['m1', 8]]) };
   const load = appFunctions('async function loadDossierMembers(', 'async function dossierRootForMessage(', {
-    views, windowTargets, listAccessEpoch: 0, bootstrap: { instance_id: 'i' }, openDossierPage: () => true,
+    views, windowTargets, stackFeed: null, listAccessEpoch: 0, bootstrap: { instance_id: 'i' }, openDossierPage: () => true,
     api: { view: async () => structuredClone(earlier) }, pressHold: { over: async () => {} },
     checkedView: answer => answer, paintViews: () => {},
   }, 'loadDossierMembers');

@@ -342,7 +342,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         private = self.post("Privately delivered", addressees=["agent-a"], whisper=True)
         self.committed(self.write({"stands": "A private cover."}, root=private))
         self.committed(self.write({"stands": "The trail is open.", "sections": {"what": "First table"},
-                                   "waiting": [{"text": "Approve the trail", "default": "Wait", "message_id": self.root}],
+                                   "waiting": [{"text": "Approve the trail", "default": "Wait", "message_id": self.answer}],
                                    "payload": {"message_id": self.answer, "text": "Public result"}}))
         self.committed(self.write({"stands": "The trail is closed.", "sections": {"what": "Second table"},
                                    "waiting": [], "payload": None}, 1))

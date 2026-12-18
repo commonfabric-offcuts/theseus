@@ -9,7 +9,8 @@ import subprocess
 import sys
 import time
 
-from . import broker_routes, checks_poll, codex_host, hosted_notice, machine_health, owner_signal, wake_adapter, wake_diagnostics, work_context
+from . import broker_routes, checks_poll, codex_host, hosted_notice, machine_health, owner_signal, rollout_archive
+from . import wake_adapter, wake_diagnostics, work_context
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
@@ -174,6 +175,8 @@ class EffectsLoop:
                                         log=host_log, monotonic=self.clock.monotonic, protected_homes=homes)
         self.seats = (SeatHost(self, directory=seat_directory, operator_routes=operator_routes, template_actor=seat_template)
                       if seat_directory is not None else None)
+        self.rollout_archive = (rollout_archive.configured(profile.db_path.parent)
+                                if self.host and machine_sampler else None)
 
     def _event(self, kind, **fields):
         self.emit(dict(event=kind, **fields))
@@ -256,16 +259,17 @@ class EffectsLoop:
 
     def _core(self, name, *args):
         """One Core runner act for the host, under this process's guard and token."""
+        optional = name in ('record_hosted_quota', 'hosted_rollout_page', 'reserve_hosted_rollout')
         try:
             return self._response(self._storage(
                 lambda: getattr(self.store, name)(self.guard, self.token, *args),
-                retry_while_leased=self.running and name != 'record_hosted_quota'))
+                retry_while_leased=self.running and not optional))
         except LoopFault:
             raise
         except Exception as error:
-            if (name == 'record_hosted_quota' and self._cleanup_known(error)
+            if (optional and self._cleanup_known(error)
                     and getattr(error, 'code', None) == 'DATABASE_BUSY' and getattr(error, 'retryable', False) is True):
-                # Losing a sample to a confirmed rollback does not stop wakes.
+                # Skipping optional maintenance after a confirmed rollback does not stop wakes.
                 return {"status": "busy", "instance_id": self.profile.instance_id}
             raise LoopFault(self._pin_reason(error)) from error
 
@@ -804,6 +808,8 @@ class EffectsLoop:
         self.machine_due = now + machine_health.SAMPLE_SECONDS
         if result['alert']:
             self.read_needed = True
+        if self.rollout_archive and not sample.get('disk_deferred'):
+            self.rollout_archive.tick(now, self._core, self.host)
         return None
 
     def _checks_at(self, now, wall):
@@ -1028,6 +1034,8 @@ class EffectsLoop:
             # Host.close still calls Core after this loop exits. Those cleanup
             # receipts use the bounded retry and cannot keep a stopped host alive.
             self.running = False
+            if self.rollout_archive:
+                self.rollout_archive.close()
 
 
 def _fault_code(cause):
