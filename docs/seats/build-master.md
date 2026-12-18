@@ -24,6 +24,20 @@ first-steps outcome). Run `inbox` and recover what is in flight from the board
 (pipeline Now and Next, open pieces, the latest release). Posts are not rules;
 only that page is.
 
+## Assign storage
+
+Supply an external SSD checkout and evidence destination for every Build and
+Audit assignment, including take-next and direct Audit requests. On the build
+Mac, confirm that `/Volumes/secretsky` is mounted before creating directories.
+Give each seat its own `/Volumes/secretsky/theseus-overflow/seats/<seat>/<item>/`.
+Put your own admission checkouts, comparison worktrees and evidence under
+`/Volumes/secretsky/theseus-overflow/seat-evidence/build-master/`.
+
+Prefer linked worktrees sharing an SSD repository. Never run a standalone
+`git clone` on the internal volume. If storage is missing or unavailable, report
+the gap and pause that copy. Follow [Assignment inputs](../runtime-roots.md#assignment-inputs)
+and the [worktree relocation steps](work-copies/coder.md#moving-a-worktree).
+
 ## Keep the dossier cover current
 
 Put routine progress on the cover and add a short Log note when it needs
@@ -207,14 +221,18 @@ retry. Keep those estimates with the observed timestamps.
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,
   named risk. Don't repeat proofs of unchanged source.
-- After verification, remove your own worktrees for the released item and prune
-  their registrations in live. Keep the two most recent releases’ evidence,
-  backups, release records and work for unreleased items. The landing kit
-  handles declared copies and evidence after publication. Record the paths as
-  described in [Landing on Dev](../landing-on-dev.md#released-work-copies).
-  Do this after every release. After verifying publication, copy the landing
-  and publication phase receipts into the work directory before starting the
-  next landing. Follow the guide’s list and archive location. Keep ten
+- Immediately after every verified release, check the landing kit's cleanup
+  receipt. Run `git worktree remove` for each remaining clean, unneeded
+  worktree you own for that release, including `*-admission.*` and comparison
+  worktrees. With the SSD mounted, run `git worktree prune` in each owning
+  repository. Keep evidence for the two most recent releases. Preserve backups,
+  release records and copies needed by unshipped work or retries. Declare
+  eligible paths as described in
+  [Landing on Dev](../landing-on-dev.md#released-work-copies). Track and
+  clean up SSD copies outside the kit's managed roots yourself.
+- After verifying publication, copy the landing and publication phase
+  receipts into the work directory before starting the next landing.
+  Follow the guide’s list and archive location. Keep ten
   verified releases’ receipts and the current landing kit.
 - Don't write per-change contracts, proof reports or rule documents into
   `docs/`. Docs describe how Dev works now. Change history lives in git.

@@ -5,9 +5,11 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+const scope = source.indexOf('function inArrivalScope(');
+const prune = source.indexOf('function pruneOffCenterArrivals(', scope);
 const start = source.indexOf('const newBelow =');
 const end = source.indexOf('function watchListAnchor(', start);
-assert.ok(start >= 0 && end > start);
+assert.ok(scope >= 0 && prune > scope && start > prune && end > start);
 
 function nearBottom(withWindow = false) {
   const id = 'arrival';
@@ -34,7 +36,7 @@ function nearBottom(withWindow = false) {
   };
   const main = { append() {}, hasAttribute: () => false, querySelector: () => null, style: style() };
   const context = vm.createContext({
-    preparedDossierOf,
+    preparedDossierOf, singleDossier: null,
     window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledgeHost: null, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
@@ -52,7 +54,7 @@ function nearBottom(withWindow = false) {
       getBoundingClientRect: () => ({ height: 36 }),
     }),
   });
-  vm.runInContext(source.slice(start, end), context, { filename: 'actual-app:record-arrivals' });
+  vm.runInContext(source.slice(scope, prune) + source.slice(start, end), context, { filename: 'actual-app:record-arrivals' });
   const ids = [id];
   if (withWindow) {
     const moved = 'in-window';

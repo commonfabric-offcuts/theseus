@@ -43,12 +43,17 @@ a judged failure, record its ordinary Audit time for
 Each request names an exact commit, its tree and the live release it builds on.
 Read the piece's freeze and check that its head matches the requested commit
 before reviewing it. Read committed files and the diff directly from Git.
-If you need a disposable source copy, run
-`aim-next audit-copy OUTCOME ITEM --repo REPOSITORY` with your bound CLI.
-It prints the directory for that exact frozen head. Return to your own
-checkout before replying with the verdict so the CLI can remove the copy.
-The build Mac also reaps managed copies after their Review ends. Existing
-unmarked directories stay under the seat that created them.
+If you need a checkout, request a detached worktree at that frozen head on
+the external SSD. Use the [assigned Audit path](../runtime-roots.md#assignment-inputs)
+for all new clones, worktrees and heavy evidence. Report a missing or
+unavailable path. Never run a standalone `git clone` on the internal volume
+or put these copies in `hosted-runner/seats/.../work/`.
+
+`aim-next audit-copy OUTCOME ITEM --repo REPOSITORY` creates a temporary
+archive copy under `/private/tmp`. The repository argument selects the source
+only. For SSD work use Git directly or the assigned worktree. Leave the copy
+before replying so its owner can remove it. The CLI retires only its own
+managed copies on verdict or departure from Review.
 
 - Read the actual change against its base. Check that it does what the item
   asks, and look for concrete defects: wrong behaviour, data loss, security or

@@ -203,6 +203,48 @@
    with a little extra room so "44" and "48 ?" read as two marks. */
 :root body #outline :is(.ol-topics,.ol-adopted) .topic-rail-title~.topic-state.mine{order:3}
 :root body #outline :is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title):has(>.topic-state.mine)>.unread-count{order:2;margin-inline-end:.2rem}
+
+/* The current page follows its home. Folder multi-selection and the
+   separate Done, Archived and starred lists keep their existing signals. */
+#outline :is(.ol-topics,.ol-adopted) a.nav-item[aria-current=page]:has(>.topic-rail-title):not(.topic-group *,[aria-selected=true],[data-folder-alias]),
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]),
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]){
+  --row-current:var(--highlight);
+  background:var(--highlight);color:var(--highlight-ink)
+}
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page])
+  :is(.ol-name,.ol-name-line,.ol-title,.ol-disclosure,.ol-conversation-control,.ol-pencil,.standing,.ol-unfollowed),
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) :is(.glyph,.ol-folder-title),
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true])~.ol-folder-actions .ol-pencil,
+#outline a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias]) :is(.topic-rail-title,.together){
+  color:var(--highlight-ink)
+}
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true])~.ol-folder-actions{
+  --folder-create-fill:var(--highlight)
+}
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) .outcome-light{
+  background:var(--highlight-ink);border-color:var(--highlight-ink);box-shadow:none
+}
+#outline :is(.ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]),
+  .ol-folder-name[data-current-topic]:not([aria-selected=true]),
+  a.nav-item[aria-current=page]:has(>.topic-rail-title):not(.topic-group *,[aria-selected=true],[data-folder-alias])) .unread-count{
+  background:color-mix(in srgb,var(--highlight-ink) 16%,transparent);color:var(--highlight-ink)
+}
+#outline a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias])>.topic-rail-title~.topic-state.mine,
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .topic-state.mine{
+  background:none;color:var(--highlight-ink)
+}
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .topic-state.mine{
+  display:inline-flex;flex-direction:row-reverse;align-items:center;gap:4px;border:0;padding:0;
+}
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .topic-state.mine>span{
+  display:grid;place-items:center;width:15px;height:15px;border-radius:50%;font-size:10px;font-weight:900
+}
+#outline .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]) .ol-conversation-waiting,
+#outline .ol-folder-name[data-current-topic]:not([aria-selected=true]) .topic-state.mine>span,
+#outline a.nav-item[aria-current=page]:not(.topic-group *,[aria-selected=true],[data-folder-alias])>.topic-rail-title~.topic-state.mine::before{
+  background:var(--highlight-ink);color:var(--highlight)
+}
 @media(pointer:coarse),(max-width:760px){
   .topic-rail-title~.topic-state[data-state=waiting]:not(.mine){
     display:inline-grid;place-items:center;width:.95rem;height:.95rem;padding:0;border-radius:50%;

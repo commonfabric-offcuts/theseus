@@ -294,3 +294,18 @@ test('1210 an in-flight Dock move holds reply ranks and its Undo restores a shar
   view.pointerOver = false;
   assert.deepEqual(paint([reply, a, row('b', 10, 2)]), ['c', 'a', 'b']);
 });
+
+test('the Dock shortcut follows the live center before the swipe updates the row highlight', async () => {
+  const calls = [];
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    singleDossier: true, current: 'old', centeredDossier: () => 'new',
+    readCurrent: () => true, placements: new Map(), close() {},
+    rowProjection: row => ({ root_id: row.dataset.openDossier }),
+    quietDossier: row => calls.push(['quiet', row.root_id]),
+    jump: (id, still, options) => calls.push([options.action, id]),
+  });
+  for (const id of ['new', 'old']) {
+    await dock.dockShortcut({ isConnected: true, dataset: { openDossier: id }, getClientRects: () => [{}] });
+  }
+  assert.deepEqual(calls, [['close', 'new'], ['quiet', 'old']]);
+});
