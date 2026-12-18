@@ -6,6 +6,7 @@ import json
 import math
 import re
 
+from .contract import Refusal, _identifier, organises
 from .cover_echo import _BAR_NUMBER, _bar_table, _checks, _sections
 
 
@@ -99,3 +100,19 @@ def record_part_use(db, workspace, writer, used):
         counts[part] += 1
     db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                (_usage_key(workspace, writer), json.dumps(counts, separators=(",", ":"))))
+
+
+class VisualParts:
+    def _view_visual_parts(self, db, actor, args):
+        result = {"instance_id": self.instance_id, "parts": visual_parts()}
+        if "workspace_id" not in args:
+            if "actor_id" in args:
+                raise Refusal("INVALID_ARGUMENT", "A writer's visual part usage names an outcome")
+            return result
+        workspace = self._workspace(db, actor, args["workspace_id"])
+        writer = _identifier(args.get("actor_id", actor), "actor_id")
+        if writer != actor and not organises(workspace, actor):
+            raise Refusal("FORBIDDEN", "Only the outcome owner or coordinator can read another writer's counts")
+        result["usage"] = {"workspace_id": workspace["id"], "actor_id": writer,
+                           "counts": part_counts(db, workspace["id"], writer)}
+        return result
