@@ -110,13 +110,16 @@ the pane's gap under the header in each of its states, and the message keeps
 its own room after its end, under ↑ Previous · ↓ Next. A laptop's header, and
 a phone's of one row, keep their room as before.
 
-The Reader's ⋯ uses the dossier palette (1307). Reply, the message icons
-and Open in refer to the displayed message. Close (⌘→), Mark done (⇧⌘→),
-Archive (⌃⌘→), Move to Trash (⌘⌫), File to wiki (⌥K), Tags (⌥T) and Move
-dossier to belong to its dossier. These shortcuts leave text fields alone.
-Pin to top offers the whole dossier or cover card. A reply can also be pinned
-on its own with This message. Topic completion and archive stay in the topic
-header after the Reader closes. A Notebook page keeps its page menu.
+The Reader’s ⋯ acts on the displayed message. Reply, the message icons,
+Open in, Pin to top and Quote in use that message. Only replies can be
+pinned separately. As on a message card, ⌥K opens File to wiki… on an
+opening and File its dossier to wiki… on a reply. Both file the public
+dossier. The shortcut leaves writing alone. Wide and Stacked appear on
+desktop. A Notebook page keeps its own menu.
+
+Close the Reader with Esc to use the dossier’s ⋯ for Close, Mark done,
+Archive, Trash, Tags, moving and pinning the dossier or its cover.
+Dossier shortcuts stay outside the Reader.
 
 The footer follows the header arrows, close and reply. Fold on a starred
 message explains why it stays open and offers Unstar. Joined | Broken out

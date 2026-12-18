@@ -1,5 +1,6 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
 import { attemptOf, busyCode, isReadCancellation, unreached } from './api.mjs';
+import { LiveReads } from './read-notices.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = x => Number.isSafeInteger(x) && x >= 0;
@@ -147,13 +148,24 @@ export class Freshness {
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
     this.announcedContent = 0; this.classifyingContent = 0; this.classifiedContent = 0;
     this.dirty = new Map(); this.serial = 0; this.epoch = 0; this.visible = true;
+    this.reads = new Map();
     this.enabled = supportsAdmission(bootstrap) && Boolean(checkpoint);
     this.disposed = false; this.stopped = false; this.requested = false; this.running = null; this.timer = null; this.failures = 0;
     this.lagTimer = null; this.lagging = false;
   }
+  forget(key) {
+    const old = this.dirty.get(key);
+    this.reads.get(old)?.stop();
+    this.reads.delete(old);
+    this.dirty.delete(key);
+  }
   invalidate(key, version = 0, force = false) {
     const old = this.dirty.get(key);
-    if (!old || force || version > old.version) this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial });
+    if (!old || force || version > old.version) {
+      this.reads.get(old)?.stop();
+      this.reads.delete(old);
+      this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial });
+    }
   }
   // Live announces a commit before the scoped reads can say what changed.
   // A private move is announced to the actor, so both scopes must catch up.
@@ -201,7 +213,11 @@ export class Freshness {
     this.interrupt(); this.clearLag();
   }
   // A foreground read can supersede a pass without making the page current.
-  interrupt() { ++this.epoch; }
+  interrupt() {
+    ++this.epoch;
+    for (const reads of this.reads.values()) reads.stop();
+    this.reads.clear();
+  }
   dispose() { this.disposed = true; this.interrupt(); this.clearTimer(); this.clearLag(); }
   bindingMatches() { return sameBinding(bindingOf(this.bootstrap), bindingOf(this.binding())); }
   current(epoch) { return !this.disposed && !this.stopped && epoch === this.epoch && this.bindingMatches(); }
@@ -318,6 +334,22 @@ export class Freshness {
     // Initial attempt plus two automatic retries precede a visible delay.
     if (failure.kind === 'defer' || failure.kind === 'retry' && this.failures >= 3) this.status(failure);
   }
+  async refreshResource(key, captured, read, current) {
+    if (!this.api?.readNotices) return this.refresh(key, captured.version, read, current);
+    let reads = this.reads.get(captured);
+    if (!reads) {
+      reads = new LiveReads(this.api.readNotices, read, () => current() && this.dirty.get(key) === captured);
+      this.reads.set(captured, reads);
+    }
+    try {
+      return await reads.run(view => this.refresh(key, captured.version, view, () => reads.active()));
+    } finally {
+      if (!reads.waiting.size || this.dirty.get(key) !== captured || !current()) {
+        reads.stop();
+        this.reads.delete(captured);
+      }
+    }
+  }
   async drain() {
     const epoch = this.epoch;
     const read = (name, args) => this.readAt(epoch, name, args);
@@ -360,8 +392,9 @@ export class Freshness {
         if (entry) {
           const [key, captured] = entry;
           let complete;
-          try { complete = await this.refresh(key, captured.version, read, current); }
+          try { complete = await this.refreshResource(key, captured, read, current); }
           catch (error) {
+            if (current() && this.dirty.get(key) !== captured) continue;
             if (!current() || readFailure(error).kind !== 'retry') throw error;
             failed.set(key, error); continue;
           }
@@ -415,10 +448,10 @@ export class Freshness {
       } else if (failure.kind === 'forbidden') {
         await this.stopDenied(failure, read, current);
       } else if (['retry', 'defer', 'superseded'].includes(failure.kind)) {
-        this.retryLater(failure);
+        this.retryLater(this.reads.size ? { ...failure, message: '' } : failure);
       } else { this.stopped = true; this.clearTimer(); this.status(failure); }
     } finally {
-      if (this.stopped) this.clearLag();
+      if (this.stopped) { this.interrupt(); this.clearLag(); }
       // A command/recovery probe may have learned the new authority first.
       // Epoch cancellation stays quiet; an actual changed binding does not.
       if (!this.disposed && !this.stopped && !this.bindingMatches()) {
