@@ -85,7 +85,8 @@ def register(verb):
     hero.add_argument("--hero-from", metavar="MESSAGE", help="Choose the first picture on this dossier message")
     hero.add_argument("--no-hero", action="store_true", help="Clear the cover picture")
     # What the dossier produced, the message that delivered it, and its link and kind.
-    cover.add_argument("--payload")
+    # Keep the payload abbreviations that were available before --parts.
+    cover.add_argument("--payload", "--p", "--pa")
     cover.add_argument("--from", dest="payload_from")
     cover.add_argument("--link")
     cover.add_argument("--kind", choices=PAYLOAD_KINDS)
@@ -304,9 +305,9 @@ class CoverVerbs:
         if now is not None or next_step is not None:
             args["steps"] = {key: words for key, words in (("now", now), ("next", next_step)) if words is not None}
         if options.parts:
-            if (args or options.expected is not None or options.refresh or options.operation is not None or
-                    options.release_chart is not None or options.release_chart_since is not None or
-                    options.release_chart_on_change):
+            values = (options.expected, options.operation, options.release_chart, options.release_chart_since,
+                      options.payload_from, options.link, options.done_by)
+            if args or options.refresh or options.release_chart_on_change or any(value is not None for value in values):
                 self.refuse("INVALID_ARGUMENT", "--parts lists the registry on its own")
             for part in self.view("visual_parts", {})["parts"]:
                 self.out.plain(part["title"])

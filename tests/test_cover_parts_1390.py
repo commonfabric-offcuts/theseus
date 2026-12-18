@@ -34,9 +34,23 @@ class CoverPartsCase(AgentVerbCase):
     def test_parts_refuses_dossier_and_cover_options_without_writing(self):
         before = self.records()
         for other in ((self.opening["id"],), ("--expected", "0"), ("--stands", ""),
-                      ("--now", "Start"), ("--refresh",), ("--release-chart-on-change",), ("--no-hero",)):
+                      ("--now", "Start"), ("--refresh",), ("--release-chart-on-change",), ("--no-hero",),
+                      ("--from", ""), ("--link", ""), ("--done-by", "")):
             with self.subTest(other=other):
                 code, output, _ = self.run_cli("cover", "--parts", *other)
                 self.assertEqual((code, output), (2, ""))
         self.assertEqual(self.records(), before)
         self.assertEqual(self.saved(), [])
+
+    def test_existing_payload_abbreviations_remain_usable(self):
+        root = self.opening["id"]
+        post = self.command("message.post", {
+            "body": "A map for the cover.", "reply_to": root, "reply_without_quote": "Delivery fixture.",
+        }, {"topic_id": "t1"}, actor="agent-a")
+        source = self.committed(post)["message_id"]
+        for flag in ("--p", "--pa"):
+            with self.subTest(flag=flag):
+                code, output, error = self.run_cli("cover", root, "--nature", "Build", flag,
+                                                   "Completed map", "--from", source)
+                self.assertEqual(code, 0, error)
+                self.assertIn("Completed map", output)
