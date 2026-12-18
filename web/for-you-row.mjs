@@ -1,9 +1,9 @@
-import { linkNode } from './links.mjs';
+import { linkNode, writtenLink } from './links.mjs';
 import { inlineLinkNodes, inlineNodes } from './message-format.mjs';
 import { timeNode } from './times.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 
-export const waitExcerptCharacters = 280;
+const waitExcerptCharacters = 280;
 
 function element(doc, tag, className, text = '') {
   const node = doc.createElement(tag);
@@ -12,20 +12,25 @@ function element(doc, tag, className, text = '') {
   return node;
 }
 
+function shortAddress(url) {
+  const address = [...url.replace(/^https?:\/\//iu, '')];
+  return address.length > 29 ? address.slice(0, 29).join('') + '…' : address.join('');
+}
+
 function pillLink(doc, label, link, mark) {
   // A bare topic ID stays as words. Web addresses and authored route links open their own tab.
   if (link.bare) return mark(doc.createTextNode(label));
   if (!link.href) return linkNode(doc, label, link, mark);
-  if (!link.written) {
-    const address = [...label.replace(/^https?:\/\//iu, '')];
-    label = address.length > 29 ? address.slice(0, 29).join('') + '…' : address.join('');
-  }
+  return mark(linkPill(doc, link.written ? label : shortAddress(label), link.href));
+}
+
+function linkPill(doc, label, href) {
   const pill = element(doc, 'a', 'for-you-link', label);
-  pill.href = link.href;
+  pill.href = href;
   pill.target = '_blank';
   pill.rel = 'noopener noreferrer';
   pill.addEventListener('click', event => event.stopPropagation());
-  return mark(pill);
+  return pill;
 }
 
 function labelPill(link) {
@@ -41,7 +46,17 @@ export function forYouWords(doc, text, { partial = false } = {}) {
   return [...content.childNodes];
 }
 
-export function forYouQuestionLinks(doc, text) {
+export function forYouPayloadLink(doc, url) {
+  const link = url && writtenLink(url);
+  if (!link) return null;
+  const label = link.route?.message ? 'Open dossier' : link.route?.page || link.route?.wikiPage ? 'Open page'
+    : link.route?.kind === 'topic' ? 'Open topic' : shortAddress(url);
+  const pill = linkPill(doc, label, link.href);
+  labelPill(pill);
+  return pill;
+}
+
+export function forYouSourceLinks(doc, text) {
   if (!/https?:\/\/|\]\(<?\/?\?/iu.test(text)) return [];
   const links = inlineLinkNodes(text, { doc, limit: 3, renderLink: pillLink });
   for (const link of links) labelPill(link);
