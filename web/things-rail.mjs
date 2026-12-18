@@ -66,6 +66,13 @@ export const SECTIONS = [
 const DOCK_SECTION = ['dossiers', 'Dock'];
 const KNOWLEDGE_SECTIONS = [['notebook', 'Pages'], ['images', 'FILES'], ['previews', 'Links']];
 
+// Core scans up to 1,000 messages per window. Stop after four empty
+// windows per search so opening Knowledge never walks a whole long topic.
+const EMPTY_FILE_WINDOWS = 4;
+function knowledgeFileCount(count, exact) {
+  return { exact, count, label: exact ? String(count) : count ? `${count}+` : '' };
+}
+
 // A null cursor has reached the start. A null ID consumes the whole message.
 function olderFileCursor(cursor, previous) {
   return previous !== null && (cursor === null || cursor[0] < previous[0] ||
@@ -1164,7 +1171,7 @@ export class ThingsRail {
         cursor === null && (!Number.isSafeInteger(count) || count < answer.items.length))
       throw Error('Could not confirm the Files page.');
     return { place, messages: [], images: answer.items, imagesNext: next,
-      filesCount: cursor === null ? { exact, count, label: exact ? String(count) : `${count}+` } : null };
+      filesCount: cursor === null ? knowledgeFileCount(count, exact) : null };
   }
   async readKnowledgeFileShelf(view, place, topicAccess, otherSections) {
     const serial = this.serial, kept = this.keptKnowledgeFiles;
@@ -1195,7 +1202,11 @@ export class ThingsRail {
       const images = [...shelf.images];
       const ids = new Set(images.map(image => image.attachment.id));
       let { imagesNext, filesCount } = shelf;
-      while (needsMore(imagesNext)) {
+      // Replaying a saved boundary must not extend it. Only a new search
+      // or an explicit request for more can look past an empty window.
+      let emptyWindows = !progress && !images.length ? 1 : 0;
+      while (imagesNext !== null && (needsMore(imagesNext) || emptyWindows > 0 && emptyWindows < EMPTY_FILE_WINDOWS)) {
+        if (!current()) throw Error('The Files read was superseded.');
         const read = () => this.readKnowledgeFiles(view, place, imagesNext);
         const page = await read().catch(error => {
           if (!current() || readFailure(error).kind !== 'retry') throw error;
@@ -1208,6 +1219,8 @@ export class ThingsRail {
           images.push(image);
         }
         imagesNext = page.imagesNext;
+        emptyWindows = !page.images.length && (!progress || progress.advance) && !needsMore(imagesNext)
+          ? emptyWindows + 1 : 0;
       }
       if (!current()) throw Error('The Files read was superseded.');
       if (progress && !progress.advance && olderFileCursor(imagesNext, progress.through)) {
@@ -1226,7 +1239,7 @@ export class ThingsRail {
       if (!filesCount.exact) {
         const exact = imagesNext === null;
         const count = exact ? images.length : Math.max(filesCount.count, images.length);
-        filesCount = { exact, count, label: exact ? String(count) : `${count}+` };
+        filesCount = knowledgeFileCount(count, exact);
       }
       if (progress?.advance && this.knowledgeFilesProgress === progress)
         this.knowledgeFilesProgress = { through: imagesNext, advance: false };
@@ -1252,7 +1265,7 @@ export class ThingsRail {
         this.handles === handles && handles.readable?.() !== false) {
       const part = this.sections.get('images');
       const expanded = part.details.hasAttribute('data-resource-expanded');
-      const target = !expanded ? null : button.isConnected ? button :
+      const target = !expanded && imageCount ? null : button.isConnected ? button :
         part.body.querySelectorAll('[data-rail-image], [data-rail-file]')[imageCount] ??
         part.body.querySelector('.knowledge-files-next');
       (target ?? part.body.querySelector('.knowledge-resource-more') ?? part.summary)?.focus({ preventScroll: true });
@@ -1374,8 +1387,8 @@ export class ThingsRail {
       ...row, title: row.topic_title ?? row.title, message: row, shared: row,
     }));
     const { previews, prs } = fromTopic ? {
-      previews: fromTopic.filter(row => row.kind !== 'PR'),
-      prs: found.tag ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
+      previews: this.knowledgeResources ? fromTopic : fromTopic.filter(row => row.kind !== 'PR'),
+      prs: this.knowledgeResources || found.tag ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
     } : thingsIn(found.messages);
     this.files?.paint();
     // The pencil of the Notebook listed shows only to someone Core lets write it (reader_may_write).
@@ -1637,6 +1650,14 @@ export class ThingsRail {
   }
   imageSection(images, reader, next = null, filesCount = null) {
     const doc = this.doc, handles = this.handles, { api, bootstrap, inTurn } = handles;
+    if (!images.length && filesCount && next !== null) {
+      return { sum: '', key: JSON.stringify(['empty-window', next]), node: () => {
+        const more = element(doc, 'button', { type: 'button', className: 'things-more knowledge-resource-more',
+          textContent: 'Check older messages' });
+        more.onclick = () => this.moreKnowledgeFiles(more, next, 0);
+        return element(doc, 'div', {}, element(doc, 'p', { className: 'things-quiet', textContent: 'No files found so far.' }), more);
+      } };
+    }
     if (!images.length && (!filesCount || next === null)) return this.files?.available()
       ? { sum: '', key: filesCount ? 'files-none-knowledge' : 'files-none',
         node: () => element(doc, 'p', { className: 'things-quiet', textContent: filesCount ? 'No files yet' : 'No files yet.' }) }
@@ -1709,7 +1730,11 @@ export class ThingsRail {
       if (filesCount) {
         more.classList.add('knowledge-files-next');
         more.onclick = () => this.moreKnowledgeFiles(more, next, images.length);
-        return element(doc, 'div', {}, tiles, more);
+        const body = element(doc, 'div', {}, tiles);
+        if (!filesCount.exact) body.append(element(doc, 'p', { className: 'things-quiet',
+          textContent: 'Older messages may have more files.' }));
+        body.append(more);
+        return body;
       }
       more.onclick = () => {
         this.filesWant = images.length + 24;

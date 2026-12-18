@@ -431,6 +431,13 @@ the same menu on each surface.
   topic), each opening its page; one linked to a topic whose record is gone
   is named, with no page ([skills-and-tools.md](skills-and-tools.md)).
 
+The **Knowledge** tab combines pull requests, shared web links and previews
+with the other Links in newest-first order. Its Files shelf reads
+`topic_files` in windows of up to 1,000 visible messages. It stops at
+the first files, the start of the topic or four empty windows. If older
+messages remain after four empty windows, **Check older messages** resumes
+the search. **Show more files** also skips empty windows within that limit.
+
 Core's `topic_links` view takes a `topic_id`, an optional `cursor` from the
 previous response, and a bounded `limit`. It returns `items` in descending
 source sequence and in the order each message carries its links, with
