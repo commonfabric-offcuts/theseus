@@ -360,6 +360,34 @@ directory for inspection and use a fresh destination for the next attempt.
   run for the exact Dev control revision at the same time. Keep both runs
   with the candidate's evidence.
 
+### Waking Build Master after Checks
+
+When launching or taking over a pending release, record each in-flight GitHub
+Actions run with Build Master's bound CLI. Use the numeric run ID and the
+exact 40-character head SHA from GitHub. Register the candidate and its
+control separately, including before an advisory comparison with `--poll`.
+
+```sh
+aim-next watch-checks first-steps RUN --repo OWNER/NAME --head FULL_SHA --timeout 7200
+```
+
+For a guarded wait on an individual check run, use its ID and add
+`--check-run`. Confirm the watch receipt before leaving. A PR number, a
+cover update or an artifact comparison alone does not register a watch.
+For a new workflow attempt under the same ID, pass `--attempt N` with its
+GitHub attempt number after the previous wake. Each distinct conclusion
+for that run wakes the seat once. The runner needs read access to the
+repository through its GitHub CLI.
+It retries incomplete and failed reads after 30 seconds and keeps the
+original deadline across restarts. Repeating the same registration is safe.
+When the coordinator changes, the new coordinator must register the same
+run and head to take over the remaining wait. An outstanding native start
+for the former coordinator must settle first.
+
+On wake, verify the run, head, conclusion and required evidence on GitHub
+before proceeding. A timeout reports the end of the wait and leaves the
+GitHub job intact. The independent host idle watch remains in place.
+
 ## Schema changes
 
 Use the judged path. Rehearse the migration up and back down on a disposable

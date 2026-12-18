@@ -136,8 +136,8 @@ class HostedPrompts:
 
         return self._effect(guard, action)
 
-    def hosted_prompt_start_replied(self, guard, runner_token, actor, thread, client_id, child_id):
-        """Retain that the exact native start RPC came back with no hand."""
+    def hosted_prompt_start_replied(self, guard, runner_token, actor, thread, client_id, child_id, unsent=False):
+        """Distinguish a failed preflight from an RPC that may have reached the seat."""
         def action(db, now):
             if self._ownership(self._runner_state(db), guard, runner_token, now, allow_expired=True) != 'running':
                 return {'status': 'stale'}, False
@@ -147,7 +147,12 @@ class HostedPrompts:
             pending = state.get('pending')
             if pending is None or pending['client_id'] != client_id or pending['child'] != child_id or pending.get('replied'):
                 return {'status': 'unchanged'}, False
-            pending['replied'] = True
+            if unsent is True and pending.get('wake_kind') == 'checks':
+                # A coordinator change may have invalidated this reservation.
+                # No turn/start was sent, so a successor can take over now.
+                del state['pending']
+            else:
+                pending['replied'] = True
             _write(db, actor, thread, state)
             return {'status': 'recorded'}, True
         return self._effect(guard, action)

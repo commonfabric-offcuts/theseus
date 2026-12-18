@@ -158,6 +158,12 @@ cell for one revision, then keep just the new value.
   that the next push cancels. Start full GitHub Checks for a ready, unstacked
   judged PR as soon as its exact head is frozen. If an ordinary head needs a
   full run, start it immediately before freezing that ready, unstacked head.
+- Register each pending candidate and control with the hosted runner as
+  soon as GitHub returns its run ID. Use your bound
+  `aim-next watch-checks first-steps RUN --repo OWNER/NAME --head FULL_SHA`
+  before ending your turn or starting a guarded wait. Confirm the receipt
+  for each head. See [GitHub Checks](../landing-on-dev.md#github-checks)
+  for individual check runs, retries and timeouts.
 - Before a schema step's full run, run the local checks the landing guide
   lists, each on both trees: the schema fixtures, every Python migration
   test, the browser cases that differed last time, and the act-ledger
