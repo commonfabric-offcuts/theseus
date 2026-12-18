@@ -49,7 +49,8 @@ test('the shared cover puts payload first, folds ordered authored fields, and ke
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
   assert.equal(find(view, 'cover-section-peek')[0].text, 'For readers');
   assert.equal(find(view, 'cover-section-peek')[1].text, 'Item, State · 1 row');
-  assert.ok(find(view, 'cover-structured-section').every(node => node.open === false));
+  assert.deepEqual(find(view, 'cover-structured-section').map(node => node.open), [false, true, false]);
+  assert.equal(find(view, 'cover-state-pill')[0].text, 'Ready');
   assert.equal(find(view, 'md-table').length, 1);
   assert.match(copyOfCover(view)(), /^Payload: Cover preview.*\n\nHow do we ship\?/);
   assert.match(copyOfCover(view)(), /\n\nLog\nFirst update$/);
