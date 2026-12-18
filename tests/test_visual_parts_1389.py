@@ -178,6 +178,9 @@ class VisualPartCase(test_dossier_covers.CoverCase):
         timeline = "| Time | Owner | Event |\n| --- | --- | --- |\n| 09:00 | | Build finished |\n| Next | | Publish |"
         self.committed(self.cover(root, {"sections": {"when": timeline}}, actor="agent-b"))
         self.assertEqual(self.usage("agent-b"), dict.fromkeys(PARTS, 0) | {"timeline": 1})
+        untimed = "| When | Event |\n| --- | --- |\n| | Build finished |"
+        self.committed(self.cover(root, {"sections": {"when": untimed}}, revision=1, actor="agent-b"))
+        self.assertEqual(self.usage("agent-b")["timeline"], 2)
         self.assertEqual(self.usage("agent-a")["timeline"], 0)
 
     def test_complete_html_fences_mask_visual_usage_only_in_literal_stands(self):

@@ -80,7 +80,7 @@ def parts_written(sections, *, payload_image=None, hero_image=None, hero_written
                 elif "Step" in header and "State" in header:
                     continue
                 elif field == "when" and header[0].casefold() in ("time", "when") and len(header) >= 2:
-                    if any(row[0] and any(row[1:]) for _, row in rows):
+                    if any(any(row[1:]) for _, row in rows):
                         used.add("timeline")
                 elif field == "what" and "State" in header:
                     state = header.index("State")
