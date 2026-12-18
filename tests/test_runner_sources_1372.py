@@ -47,14 +47,20 @@ class SourceRetention(unittest.TestCase):
             launch = self.instance / ('run-runner-%d' % n)
             launch.mkdir()
             shutil.copyfile(folder / 'source.json', launch / 'source.json')
-        extra = self.copy(17)
+        extra = [self.copy(n) for n in range(17, 20)]
+        operator_alias = self.instance / 'operator-cli'
+        operator_alias.symlink_to(self.copies[7] / 'bin/aim-next-runner')
+        managed_alias = self.instance / 'managed-cli'
+        managed_alias.symlink_to(self.copies[8] / 'bin/aim-next-runner')
         managed = self.instance / 'hosted-runner'
         identity = 'seat-' + 'f' * 32
         seat = managed / 'seats' / identity
         seat.mkdir(parents=True, mode=0o700)
         (seat / 'route.json').write_text(json.dumps({'mcp_servers': {
-            'fixture': {'command': 'run', 'args': [str(self.copies[5] / 'bin/aim-next')]}}}))
-        config = SimpleNamespace(mcp_servers={'example': {'command': str(self.copies[6] / 'bin/tool'), 'args': []}},
+            'fixture': {'command': str(managed_alias), 'args': [str(self.copies[5] / 'bin/aim-next-runner')]}}}))
+        servers = {'example': {'command': str(self.copies[6] / 'bin/aim-next-runner'),
+                               'args': ['--cli', str(operator_alias)]}}
+        config = SimpleNamespace(mcp_servers=servers,
                                  cli=str(self.copies[1] / 'bin/aim-next'), codex_executable='/bin/agent',
                                  profile_path='/profile', config_path='/config', cwd='/work',
                                  writable_roots=(), destination={'codex_home': '/home'})
@@ -63,14 +69,31 @@ class SourceRetention(unittest.TestCase):
         with mock.patch.object(runner_sources, '__file__', str(self.runner / 'aim_next/runner_sources.py')), \
                 mock.patch.object(runner_sources.threading, 'Thread') as worker:
             self.assertTrue(runner_sources.pinned(self.instance))
-            runner_sources.start(loop, {'revisions': [self.copies[2].name], 'seats': [identity]})
+            with mock.patch.object(Path, 'resolve', side_effect=AssertionError('resolved on owner thread')):
+                runner_sources.start(loop, {'revisions': [self.copies[2].name], 'seats': [identity]})
             worker.return_value.start.assert_called_once_with()
             self.assertTrue(worker.call_args.kwargs['daemon'])
             args = worker.call_args.kwargs['args']
             for _ in range(2):
                 worker.call_args.kwargs['target'](*args)
                 self.assertEqual(set(self.parent.iterdir()),
-                                 {self.runner, self.live, *self.copies[1:3], *self.copies[4:], extra})
+                                 {self.runner, self.live, *self.copies[1:3], *self.copies[4:], *extra})
+                self.assertTrue(operator_alias.is_file() and managed_alias.is_file())
+
+    def test_uncertain_operator_or_managed_connector_alias_skips_the_entire_pass(self):
+        before = set(self.parent.iterdir())
+        alias = self.instance / 'missing-cli'
+        alias.symlink_to(self.instance / 'absent')
+        runner_sources.prune(self.runner, self.live.name, set(), connectors=['--cli=' + str(alias)])
+        self.assertEqual(set(self.parent.iterdir()), before)
+        managed = self.instance / 'hosted-runner'
+        identity = 'seat-' + 'f' * 32
+        seat = managed / 'seats' / identity
+        seat.mkdir(parents=True, mode=0o700)
+        (seat / 'route.json').write_text(json.dumps({'mcp_servers': {
+            'fixture': {'command': 'run', 'args': ['--cli', str(alias)]}}}))
+        runner_sources.prune(self.runner, self.live.name, set(), (managed, [identity]))
+        self.assertEqual(set(self.parent.iterdir()), before)
 
     def test_foreign_content_and_symlinks_are_never_removed_or_counted(self):
         outside = self.instance / 'outside'

@@ -52,15 +52,26 @@ def seat_pins(db, directory):
         return None
 
 
-def _connectors(servers):
-    return _references(value for server in (servers or {}).values() if 'command' in server
-                       for value in (server['command'], *server['args']))
+def _connector_paths(servers):
+    return {value for server in (servers or {}).values() if 'command' in server
+            for value in (server['command'], *server['args'])}
+
+
+def _connector_pins(values):
+    # Resolve on the worker, before any removals. Connector arguments can
+    # name a CLI via an alias outside the exports, including --cli=/path.
+    pins = _references(values)
+    for value in values:
+        path = Path(value.partition('=')[2] if value.startswith('-') and '=' in value else value)
+        if path.is_absolute():
+            pins.update(_references([path.resolve(strict=True)]))
+    return pins
 
 
 def _managed_connectors(directory, identities):
     # A ready route may have operator-installed connectors before SeatHost
     # adopts it. Read only its launch configuration, never the seat profile.
-    pins = set()
+    paths = set()
     for identity in identities:
         if not re.fullmatch('seat-[0-9a-f]{32}', identity):
             raise ValueError('invalid seat')
@@ -70,10 +81,10 @@ def _managed_connectors(directory, identities):
         try:
             with _directory(path) as seat:
                 route = json.loads(_file(seat, 'route.json')[0])
-                pins.update(_connectors(route.get('mcp_servers')))
+                paths.update(_connector_paths(route.get('mcp_servers')))
         except FileNotFoundError:
             continue  # New launches have a plan before their route exists.
-    return pins
+    return paths
 
 
 def start(loop, pins):
@@ -84,14 +95,15 @@ def start(loop, pins):
         root = Path(__file__).parents[1]
         paths = [loop.executable, *loop.routes.values()]
         protected = set(pins['revisions'])
+        connectors = set()
         for thread in loop.host.threads.values():
             config = thread.config
-            protected.update(_connectors(config.mcp_servers))
+            connectors.update(_connector_paths(config.mcp_servers))
             paths.extend((config.cli, config.codex_executable, config.profile_path, config.config_path,
                           config.cwd, config.destination['codex_home'], *config.writable_roots))
         protected.update(_references(paths))
         managed = (loop.seats.directory, pins['seats']) if pins['seats'] else None
-        threading.Thread(target=prune, args=(root, loop.live_revision, protected, managed),
+        threading.Thread(target=prune, args=(root, loop.live_revision, protected, managed, connectors),
                          name='runner-source-retention', daemon=True).start()
     except Exception:
         return
@@ -216,15 +228,19 @@ def _latest(parent):
             return revision
 
 
-def prune(root, live, protected, managed=None):
+def prune(root, live, protected, managed=None, connectors=()):
     try:
         parent = root.parent
         if (parent.name != 'runner-sources' or parent.resolve() != parent
                 or not SHA.fullmatch(root.name) or not SHA.fullmatch(live)):
             return
         protected = protected | {live, root.name, _latest(parent)}
+        # Keep resolution outside the missing-route exception for new seats.
+        # A missing connector target must veto the entire pass.
+        values = set(connectors)
         if managed:
-            protected.update(_managed_connectors(*managed))
+            values.update(_managed_connectors(*managed))
+        protected.update(_connector_pins(values))
         with _directory(parent) as fd:
             with _directory(root.name, fd) as running:
                 if not _snapshot(running, root):
