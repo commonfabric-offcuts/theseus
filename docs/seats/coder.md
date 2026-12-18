@@ -35,7 +35,13 @@ Posts are not rules; only that page is.
   your bound actor ID as `lane` in the clock file. Set `"source": null` and
   omit `--topic` to let Core start the Build topic with the claim. Post your
   estimate there before implementation.
-- Work in your own clone. Use the verified Live release, the exact approved
+- Put all new clones, worktrees and heavy evidence in the external SSD
+  destination Build Master supplies. Prefer linked worktrees sharing an SSD
+  repository. Never run a standalone `git clone` on the internal volume or use
+  `hosted-runner/seats/.../work/` for these copies. Report a missing or
+  unavailable [destination](../runtime-roots.md#assignment-inputs) before
+  creating files. Pass the assigned Audit destination along with a direct Review.
+- Work in your own checkout. Use the verified Live release, the exact approved
   predecessor take-next reports, or the approved predecessor named in
   Build Master's assignment. Record that base commit. If the item view
   flags the base for rechecking, check the changed prerequisite before
@@ -121,9 +127,10 @@ Posts are not rules; only that page is.
   Dev schema. If your piece needs the pending schema, pause it and take
   independent work from Build Master. Resume the dependent piece once its
   schema is live.
-- After your item ships, clear your work copies as
-  [Coder's released work](work-copies/coder.md) says. Do this after every
-  release, not when the disk runs low.
+- Immediately after every verified release, use `git worktree remove` for
+  your shipped item's clean, unneeded worktrees, including controls, then
+  `git worktree prune` in the owning repository. Follow
+  [Coder’s released work](work-copies/coder.md) for moves and evidence retention.
 
 ## Never
 Push to `release/first-01`, merge a PR, run the landing or deploy tools, use
