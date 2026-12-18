@@ -7,6 +7,7 @@ from __future__ import annotations
 revision read now, and prints the cover as Core recorded it. Done is never an option: the outcome's owner gives it, by
 a 👍 on the payload's message or by their own reply to it, which the writer names with --done-by; Core refuses a
 --done-by that is not the owner's reply to that message. Times are absolute local times.
+`cover --parts` reads the visual parts registry from Core.
 """
 
 import shlex
@@ -57,7 +58,9 @@ def register(verb):
     day_cover.add_argument("--operation")
 
     cover = verb("cover")
-    cover.add_argument("message")
+    choice = cover.add_mutually_exclusive_group(required=True)
+    choice.add_argument("message", nargs="?")
+    choice.add_argument("--parts", action="store_true", help="List the visual parts and examples from Core")
     cover.add_argument("--expected", type=int)
     cover.add_argument("--refresh", action="store_true")
     cover.add_argument("--operation")
@@ -295,11 +298,22 @@ class CoverVerbs:
         self.out.plain(f"{root} (revision {selection['revision']})")
 
     def do_cover(self):
+        options = self.options
         args = self.cover_args()
-        found = self.view("dossier_cover", {"message_id": self.options.message})
-        now, next_step = self.options.now, self.options.next_step
+        now, next_step = options.now, options.next_step
         if now is not None or next_step is not None:
             args["steps"] = {key: words for key, words in (("now", now), ("next", next_step)) if words is not None}
+        if options.parts:
+            if (args or options.expected is not None or options.refresh or options.operation is not None or
+                    options.release_chart is not None or options.release_chart_since is not None or
+                    options.release_chart_on_change):
+                self.refuse("INVALID_ARGUMENT", "--parts lists the registry on its own")
+            for part in self.view("visual_parts", {})["parts"]:
+                self.out.plain(part["title"])
+                self.out.plain("  " + part["when_to_use"])
+                self.out.plain("  " + part["example"])
+            return
+        found = self.view("dossier_cover", {"message_id": options.message})
         if self.options.release_chart_on_change and not self.options.release_chart:
             self.refuse("INVALID_ARGUMENT", "--release-chart-on-change accompanies --release-chart")
         if self.options.release_chart_since is not None and not self.options.release_chart:
