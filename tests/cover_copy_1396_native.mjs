@@ -84,18 +84,15 @@ try {
       window.writes = [];
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.writes.push(text); } } });
     }, look);
-    const page = await context.newPage();
-    page.setDefaultTimeout(8000);
-    page.on('pageerror', error => errors.push(error.message));
     const press = node => phone ? node.tap() : node.click();
     const copy = async (button, expected, keyboard = false) => {
+      const page = button.page();
       if (keyboard && !phone) {
         await page.mouse.move(1, 1);
         await button.focus();
         assert.equal(await button.evaluate(node => getComputedStyle(node).opacity), '1');
         await button.press('Enter');
-      }
-      else await press(button);
+      } else await press(button);
       assert.deepEqual(await page.evaluate(() => window.writes.splice(0)), [expected]);
       assert.equal(await button.getAttribute('data-label'), 'Copied');
     };
@@ -121,6 +118,10 @@ try {
     };
     for (const kind of ['ask', 'payload', 'mixed']) {
       const key = [width, look, kind].join('-');
+      // Keep each fixture's reads and draft saves in its own document.
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', error => errors.push({ key, message: error.message }));
       const topic = kind === 'payload' ? kind + '-' + look : kind;
       await page.goto(origin + '/?topic=cover-copy-' + topic);
       await page.locator('body[data-ready=true]').waitFor();
@@ -159,6 +160,7 @@ try {
           if (!phone) await quoteAcrossFence(page, details);
         }
       }
+      await page.close();
       console.log(key, 'ok');
     }
     await context.close();
