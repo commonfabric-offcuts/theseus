@@ -158,7 +158,7 @@ test('the last dossier can hand focus to the count button before counts arrive',
   assert.equal(view.focusHeading(), true);
   assert.equal(doc.activeElement, button);
   assert.equal(button.hidden, false);
-  assert.equal(button.getAttribute('aria-label'), 'Dock');
+  assert.equal(button.getAttribute('aria-label'), 'Dossiers');
   assert.equal(button.getAttribute('title'), null);
   assert.equal(view.current, null);
 });
@@ -166,7 +166,7 @@ test('the last dossier can hand focus to the count button before counts arrive',
 test('the count button names the Dock and its rows without changing its visible count', () => {
   const doc = miniDocument(), button = doc.createElement('button');
   const view = Object.assign(Object.create(OpenDossiers.prototype), { button, countAt: -1, paint() {} });
-  for (const [count, label] of [[0, 'Dock, 0 dossiers'], [1, 'Dock, 1 dossier'], [4, 'Dock, 4 dossiers']]) {
+  for (const [count, label] of [[0, 'Dossiers, 0 dossiers'], [1, 'Dossiers, 1 dossier'], [4, 'Dossiers, 4 dossiers']]) {
     view.setCount(count, count);
     assert.equal(button.textContent, `(${count})`);
     assert.equal(button.getAttribute('aria-label'), label);

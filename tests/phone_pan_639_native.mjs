@@ -245,8 +245,9 @@ try {
         return list?.scrollHeight > list?.clientHeight + 50;
       });
     }],
-    ['composer with attachment', today, '#new-message', async page => {
-      await page.locator('#new-message').tap();
+    ['composer with attachment', today, '#things-open', async page => {
+      await page.locator('#things-open').tap();
+      await page.locator('#things [data-key=dossiers] #new-message').tap();
       const composer = page.locator('#new-message-sheet[open]');
       await composer.getByRole('button', { name: 'Add to this message', exact: true }).tap();
       const selection = page.waitForEvent('filechooser');

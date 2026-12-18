@@ -64,7 +64,7 @@ export const SECTIONS = [
   ['notebook', 'Notebook'], ['prs', 'Pull requests'], ['images', 'Files'],
   ['waiting', 'Waiting for…'], ['previews', 'Links'], ['tools', 'Skills and tools'], ['pipeline', 'Pipeline'],
 ];
-const DOCK_SECTION = ['dossiers', 'Dock'];
+const DOCK_SECTION = ['dossiers', 'Dossiers'];
 const KNOWLEDGE_SECTIONS = [['notebook', 'Pages'], ['images', 'FILES'], ['previews', 'Links']];
 
 // Core scans up to 1,000 messages per window. Stop after four empty

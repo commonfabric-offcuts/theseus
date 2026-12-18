@@ -76,7 +76,7 @@ test('862 a starred Notebook row opens the existing list from one named read', a
   assert.equal(f.shown[0].items, choices); assert.deepEqual(f.sent, []);
 });
 
-// Keep the case name used by the release comparison.
+// Keep the release case names. Item 1394 moves New message out of the topic title row.
 test('893 title buttons use New message, settings, overflow order for Topic Tab and arrow reach; outcomes keep their order', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   assert.match(html, /id="topic-menu"[^>]*aria-label="This topic"[^>]*aria-haspopup="menu"/);
@@ -89,7 +89,7 @@ test('893 title buttons use New message, settings, overflow order for Topic Tab 
     assert.doesNotMatch(tag, /tabindex|style=/, 'ordinary buttons follow DOM Tab order');
   }
   for (const [route, expected] of [
-    ['topic', ['new-message', 'topic-menu']],
+    ['topic', ['topic-menu']],
     ['outcome', ['outcome-menu', 'new-message']],
   ]) {
     // Only the route's visibility is supplied here. Order comes from the real
@@ -98,7 +98,7 @@ test('893 title buttons use New message, settings, overflow order for Topic Tab 
     const buttons = tags.map(tag => {
       const id = tag.match(/id="([^"]+)"/)[1];
       return { id, ownerDocument: doc, isConnected: true, closest: () => null,
-        checkVisibility: () => route === 'topic' ? id !== 'outcome-menu' : id !== 'topic-menu',
+        checkVisibility: () => route === 'topic' ? id === 'topic-menu' : id !== 'topic-menu',
         focus() { doc.activeElement = this; } };
     });
     const header = { querySelectorAll: () => buttons };
@@ -124,7 +124,7 @@ test('893/805 a renaming reader reaches title, pencil, New message, settings, ov
   const controls = [...row.matchAll(/<(h1|button)\b[^>]*>/g)].map(([tag, kind]) => {
     const node = doc.createElement(kind); node.id = tag.match(/id="([^"]+)"/)[1];
     node.tabIndex = kind === 'button' ? 0 : -1;
-    node.hidden = node.id === 'outcome-menu'; node.checkVisibility = () => !node.hidden;
+    node.hidden = ['outcome-menu', 'new-message'].includes(node.id); node.checkVisibility = () => !node.hidden;
     header.append(node); return node;
   });
   const named = id => controls.find(node => node.id === id);
@@ -134,9 +134,9 @@ test('893/805 a renaming reader reaches title, pencil, New message, settings, ov
   header.querySelectorAll = () => controls.filter(node => node.tag === 'button');
   paintTopicHeader({ title: named('topic-title'), pencil: named('topic-title-rename'), subtitle: doc.createElement('p') },
     { title: 'Topic', owner_id: 'reader', creator_id: 'reader', state: 'active', waiting_on: [] }, 'reader', { doc });
-  const expected = ['topic-title', 'topic-title-rename', 'new-message', 'topic-menu'];
+  const expected = ['topic-title', 'topic-title-rename', 'topic-menu'];
   assert.deepEqual(controls.filter(node => !node.hidden && node.tabIndex >= 0).map(node => node.id), expected,
-    'the actual permission paint makes the title and its pencil available before893 actions');
+    'the permission paint makes the title and its pencil available before the topic menu');
   assert.deepEqual(headerRows(doc)[0].buttons.map(node => node.id), expected.slice(1));
   for (const [key, order] of [['ArrowRight', expected.slice(1)], ['ArrowLeft', expected.slice(1).reverse()]]) {
     named(order[0]).focus();

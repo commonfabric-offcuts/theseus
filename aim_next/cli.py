@@ -207,6 +207,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover-trial OUTCOME AGENT [on|off] [--operation ID] "
          "| dossier-wake OUTCOME [on|off] [--operation ID] "
+         "| cover --parts "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--settled TEXT] [--log TEXT] "
          "[--hero-from MESSAGE | --no-hero] [--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "

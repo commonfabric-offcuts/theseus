@@ -204,7 +204,7 @@ class DossierBatch:
                 if roots.root(root) != root:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
                 if notice_roots is not None and (root not in notice_roots or each["through"] != message["seq"]):
-                    raise Refusal("STACK_CHANGED", "A notice has changed. Open the Dock and try again.")
+                    raise Refusal("STACK_CHANGED", "A notice has changed. Open Dossiers and try again.")
                 changes = self._preflight_batch_act(db, actor, message, each, act, options, tag, latest)
                 if changes:
                     plans.append((root, changes))
@@ -351,7 +351,7 @@ class DossierBatch:
             from .dossier_feed import _archived
             trashed, _ = _snapshot(db, actor, root, "trash")
             if trashed["trashed"] or _archived(db, actor, message["topic_id"], root, prior["through"], {}):
-                raise Refusal("STACK_CHANGED", "This notice has already left the feed. Open the Dock again.")
+                raise Refusal("STACK_CHANGED", "This notice has already left the feed. Open Dossiers again.")
         if prior["through"] == through and not prior.get("keep"):
             return []
         if prior["through"] is not None and not prior.get("keep"):

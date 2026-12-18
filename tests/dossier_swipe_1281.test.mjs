@@ -53,7 +53,9 @@ test('1281 the exact swipe chord at commit chooses Dock, Archive or Trash only o
   for (const [meta, shift, action] of [[false, false, 'Dock'], [false, true, 'Dock'],
     [true, false, 'Archive'], [true, true, 'Trash']]) {
     const f = swipe();
-    f.wheel(-81, meta, shift);
+    f.wheel(-40, meta, shift);
+    assert.equal(f.label(), action === 'Dock' ? 'Close' : action);
+    f.wheel(-41, meta, shift);
     f.wheel(-90, !meta, !shift);
     assert.deepEqual(f.actions, [action]);
   }

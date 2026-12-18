@@ -1,5 +1,6 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
 import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, markSourceDecoration, replaceListMarker, sliceFormattedText, sourcePosition } from './message-format.mjs';
+import { barsMarker, drawBarTable, shapeCoverTable } from './cover-visuals.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverRowChoiceCount, prepareCoverRowChoices } from './cover-row-choices.mjs';
 
@@ -167,6 +168,7 @@ function drawSlotStrip(doc, node, block) {
   for (const [index, row] of Array.from(rows).entries()) {
     const box = inheritSourceSpan(doc.createElement('li'), row);
     box.className = 'cover-slot-box';
+    if (/^now$/i.test(block.rows[index].cells[0]?.text.trim())) box.dataset.coverNow = '';
     const slot = row.children[0]?.querySelector('.md-cell');
     if (slot) {
       slot.classList.add('cover-slot-label');
@@ -188,72 +190,19 @@ function drawSlotStrip(doc, node, block) {
   return strip;
 }
 
-function drawBarTable(doc, node, block) {
-  if (block.kind !== 'table' || block.head.cells.length !== 2 || !block.rows.length) return null;
-  const entries = block.rows.map(row => row.cells.map(cell => cell.text.trim()));
-  const numbers = [];
-  let low = 0, high = 0;
-  for (const cells of entries) {
-    const [label, raw] = cells;
-    if (cells.length !== 2 || !label || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
-    const value = Number(raw);
-    if (!Number.isFinite(value)) return null;
-    numbers.push(value);
-    low = Math.min(low, value);
-    high = Math.max(high, value);
-  }
-  const scale = Math.max(-low, high) || 1;
-  low /= scale;
-  high /= scale;
-  const span = high - low || 1;
-  const chart = doc.createElement('ol');
-  chart.className = 'md-block cover-bars-chart';
-  chart.dataset.coverShape = 'bars';
-  chart.setAttribute('role', 'list');
-  let expanded = null;
-  for (const [index, row] of Array.from(node.querySelector('tbody').children).entries()) {
-    const column = doc.createElement('li');
-    column.className = 'cover-bar-column';
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'cover-bar-button';
-    button.setAttribute('aria-label', entries[index].join(' · '));
-    button.setAttribute('aria-expanded', 'false');
-    button.addEventListener('click', () => {
-      const show = expanded !== button;
-      expanded?.setAttribute('aria-expanded', 'false');
-      expanded = show ? button : null;
-      expanded?.setAttribute('aria-expanded', 'true');
-    });
-    const bar = doc.createElement('span');
-    bar.className = 'cover-bar-mark';
-    bar.setAttribute('aria-hidden', 'true');
-    const value = numbers[index] / scale;
-    bar.style.setProperty('--bar-start', `${100 * (Math.min(0, value) - low) / span}%`);
-    bar.style.setProperty('--bar-size', `${100 * Math.abs(value) / span}%`);
-    const readout = inheritSourceSpan(doc.createElement('span'), row);
-    readout.className = 'cover-bar-readout';
-    readout.append(row.children[0].querySelector('.md-cell'), ' · ', row.children[1].querySelector('.md-cell'));
-    button.append(bar);
-    column.append(button, readout);
-    chart.append(column);
-  }
-  return chart;
-}
-
-function shapeSection(doc, nodes, blocks, start, end) {
+function shapeSection(doc, nodes, blocks, start, end, field) {
   let progress = end - start === 1 ? checklistProgress(doc, nodes[start], blocks[start]) : null;
   const heading = blocks[start - 1];
-  let bars = heading && /[ \t]+\{bars\}$/.exec(heading.words.text);
+  let bars = heading && barsMarker.exec(heading.words.text);
   for (let index = start; index < end; index++) {
-    const chart = bars && drawBarTable(doc, nodes[index], blocks[index]);
+    const chart = bars && drawBarTable(doc, nodes[index], blocks[index], bars[1]);
     if (chart) {
       const label = inheritSourceSpan(doc.createElement('span'), nodes[start - 1]);
       label.className = nodes[start - 1].className;
       label.append(...inlineNodes(heading.words.slice(0, bars.index), { doc }));
       nodes[start - 1] = label;
       nodes[index] = chart;
-      progress = shapeProgress(doc, String(chart.children.length), 'Bars', 'bars');
+      progress = shapeProgress(doc, String(blocks[index].rows.length), 'Bars', 'bars');
       bars = null;
       continue;
     }
@@ -264,6 +213,7 @@ function shapeSection(doc, nodes, blocks, start, end) {
     }
     const track = drawTrack(doc, nodes[index], blocks[index]);
     if (!track) {
+      shapeCoverTable(nodes[index], blocks[index], field);
       prepareCoverRowChoices(doc, nodes[index], blocks[index]);
       continue;
     }
@@ -274,12 +224,12 @@ function shapeSection(doc, nodes, blocks, start, end) {
 }
 
 // A heading starts a new shape section in both standing words and fields.
-export function coverShapeNodes(doc, nodes, blocks) {
+export function coverShapeNodes(doc, nodes, blocks, field) {
   const headings = new Map();
   let heading = -1;
   for (let index = 0; index <= blocks.length; index++) {
     if (index < blocks.length && blocks[index].kind !== 'heading') continue;
-    const progress = shapeSection(doc, nodes, blocks, heading + 1, index);
+    const progress = shapeSection(doc, nodes, blocks, heading + 1, index, field);
     if (progress) headings.set(heading, progress);
     heading = index;
   }

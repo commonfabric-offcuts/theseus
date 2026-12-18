@@ -57,10 +57,9 @@ try {
       });
       assert.ok(eyebrow, 'the outcome name sits between the controls and the title');
       assert.equal(await header.locator('#settings-open').count(), 0);
-      for (const selector of ['#new-message', '#topic-menu']) {
-        const box = await header.locator(selector).boundingBox();
-        assert.ok(box?.width >= 44 && box.height >= 44, selector);
-      }
+      assert.equal(await header.locator('#new-message').count(), 0);
+      const menuBox = await header.locator('#topic-menu').boundingBox();
+      assert.ok(menuBox?.width >= 44 && menuBox.height >= 44);
       assert.equal((await bar.boundingBox()).height, 48);
       for (const tab of await bar.getByRole('tab').all()) {
         const box = await tab.boundingBox();
