@@ -79,9 +79,9 @@ function dossierPage(tag = null) {
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
     mayMove, planMove, writeMove, prepareJoin,
-    focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, openNotices,
+    focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, openNotices,
     doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, prepareJoin, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, prepareJoin, focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
     this.openNotices = openNotices;
     this.openLink = openLink;
@@ -1164,6 +1164,9 @@ export class OpenDossiers {
       return { id, projection: target && this.rowProjection(target) };
     });
     if (targets.some(target => !target.projection || this.placements.get(target.id)?.pending)) return;
+    // A warm swipe changes the center at lift and paints the Dock highlight at landing.
+    if (this.singleDossier && targets.length === 1 && targets[0].id === this.centeredDossier?.())
+      return this.land(row, false, { action: 'close' });
     const open = targets.filter(target => !target.projection.kept);
     if (!open.length) {
       const closed = targets.filter(target => target.projection.placement?.aside_keep === true);
@@ -1511,13 +1514,13 @@ export class OpenDossiers {
     this.undoNotices.get(notice)?.dismiss();
   }
 
-  async land(row, unread = false, { focus = true } = {}) {
+  async land(row, unread = false, { focus = true, action = 'open' } = {}) {
     const id = row.dataset.openDossier, projection = this.rowProjection(row);
     if (!projection || !this.readCurrent() || this.placements.get(id)?.pending) return;
     if (!this.singleDossier && projection.kept === true) return this.restore(projection, row, unread);
     if (!this.singleDossier && !unread && this.headerVisible?.(id)) return this.quietDossier(projection, row);
     this.close(false);
-    await (unread ? this.jumpUnread(id) : this.singleDossier ? this.jump(id, undefined, { focus }) : this.jump(id));
+    await (unread ? this.jumpUnread(id) : this.singleDossier ? this.jump(id, undefined, { focus, action }) : this.jump(id));
   }
 
   closeRailArchiveGap(ids) {
@@ -1789,7 +1792,7 @@ export class OpenDossiers {
         const unread = Boolean(this.rowProjection(controls.button)?.unread);
         event.preventDefault();
         event.stopPropagation();
-        this.land(controls.button, unread).catch(this.failed);
+        this.land(controls.button, unread, { action: 'toggle' }).catch(this.failed);
       };
     }
     controls.button.onmousedown = event => {
@@ -1803,7 +1806,8 @@ export class OpenDossiers {
         return;
       }
       const unread = !controls.unreadAction && rail && landsOnUnread(event.target, event);
-      this.land(controls.button, unread, { focus: event.detail === 0 }).catch(this.failed);
+      const toggle = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+      this.land(controls.button, unread, { focus: event.detail === 0, action: toggle ? 'toggle' : 'open' }).catch(this.failed);
     };
     return { item, ...controls };
   }

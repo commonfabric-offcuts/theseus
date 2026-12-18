@@ -5151,6 +5151,8 @@ function registerOneDossierWorkflow(view) {
       return views.messages.has(root) && views.dossierPaging.replies.has(root) &&
         (!place?.id || views.messages.has(place.id));
     },
+    // Closing the current dossier supersedes a slower Dock jump, just like opening another.
+    cancelLanding: () => { landingSerial++; },
     sameInteraction: () => {
       const gesture = dossierIntent, serial = landingSerial;
       return () => target() && dossierIntent === gesture && landingSerial === serial;
@@ -9293,9 +9295,14 @@ async function openDockDossierWindow(root, point, opener, still) {
   windows.openDossierFromDock(root, point, opener);
 }
 
-async function jumpOpenDossier(root, still = () => true, { focus = true } = {}) {
+async function jumpOpenDossier(root, still = () => true, { focus = true, action = 'open' } = {}) {
   if (singleDossier?.enabled) {
     panes.things?.leave();
+    // While a cold destination loads, the old section still occupies space.
+    // Selecting its row brings it back. Only an explicit Close can dismiss it.
+    const toggle = action === 'toggle' && !stackFeed?.singleDossierWorkflow?.hiddenSource;
+    if ((toggle || action === 'close') && singleDossier.root === root && singleDossier.section())
+      return stackFeed.putDossierAway(root);
     return openSingleDossier(root, { focus, still });
   }
   const serial = ++landingSerial;
@@ -11165,7 +11172,7 @@ async function initialize() {
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
       rowsChanged: () => { syncDockNotices(); singleDossier?.notify(); },
-      headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
+      headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier, centeredDossier: () => singleDossier?.root,
       trash: trashOpenDossier,
       focusKept: root => {
         const focus = feedOf().focusAfterDossier(root, undefined, false);
