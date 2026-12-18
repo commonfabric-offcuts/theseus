@@ -1,5 +1,6 @@
 import { outsideMark } from './outside-agent.mjs';
 import { coverWithChoices, currentQuestionCover } from './question-state.mjs';
+import { prepareCoverVisuals } from './cover-visuals.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverExampleControl } from './cover-example.mjs';
 import { drawCoverAsk } from './cover-ask.mjs';
@@ -172,7 +173,14 @@ function presentation(cover, sections, doc) {
   const label = dossierKind(writtenNature);
   const nature = writtenNature?.toLowerCase() === 'research' ? 'research' : label?.toLowerCase() ?? 'other';
   const when = sections.find(section => section.key === 'when');
-  const next = nature === 'tracking' && when ? `next ${firstLine(when.text, doc)}` : null;
+  let next = null;
+  if (nature === 'tracking' && when) {
+    const [first] = parseBlocks(when.text);
+    if (first?.kind === 'table' && /^(Time|When)$/i.test(first.head.cells[0]?.text.trim())) {
+      const row = first.rows.find(row => /^next$/i.test(row.cells[0]?.text.trim()));
+      if (row?.cells[1]) next = 'next ' + plainWords(row.cells[1], doc);
+    } else next = 'next ' + firstLine(when.text, doc);
+  }
   const phase = nature === 'other' || nature === 'tracking' ? null
     : cover.payload?.done || cover.payload?.shipment ? 3 : cover.payload ? 2 : sections.length ? 1 : 0;
   return { label, nature, next, phase };
@@ -1180,10 +1188,11 @@ export function coverSheet(doc, cover, context, previous = null) {
     const title = element(doc, 'span', 'cover-section-label', label);
     const blocks = parseBlocks(text, { coverFragments: true });
     const nodes = formatNodes(text, { doc });
-    const positions = coverShapeNodes(doc, nodes, blocks);
+    const positions = coverShapeNodes(doc, nodes, blocks, key);
     const { section, summary, body } = coverDisclosure(title, {
       ...ctx, doc, sectionId: JSON.stringify(['structured', key]),
-      initiallyOpen: nodes.some(node => node.dataset?.coverShape === 'strip'),
+      initiallyOpen: nodes.some(node => ['strip', 'timeline', 'status'].includes(node.dataset?.coverShape) ||
+        node.classList?.contains('cover-bar-figure')),
     });
     section.classList.add('cover-structured-section');
     if (key === 'settled') settledBody = body;
@@ -1559,6 +1568,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       for (const id of arriving) waitState.decisionsToOpen.delete(id);
     }
     waitState.area = paintReaderWaits(doc, host, waitState.area, readerWaits, waitState.receipts);
+    prepareCoverVisuals(doc, host);
     waitState.sheet = host;
     waitState.refresh = () => {
       if (host.isConnected) coverSheet(doc, cover, context, host);
