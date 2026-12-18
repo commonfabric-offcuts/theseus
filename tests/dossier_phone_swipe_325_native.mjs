@@ -105,7 +105,7 @@ try {
     const folderAtRest = await plain.boundingBox();
     await pull.move(65);
     await band(plain).waitFor();
-    assert.equal(await band(plain).textContent(), 'Dock');
+    assert.equal(await band(plain).textContent(), 'Close');
     assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Dock is readable at 65 px');
     assert.equal(await band(plain).getAttribute('data-ready'), null);
     assert.deepEqual(await band(plain).boundingBox(), { ...tabAtRest, width: 65 }, 'the band fills the exposed width');
@@ -221,7 +221,7 @@ try {
     pull = await finger(title(starred));
     await pull.move(96);
     await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
-    assert.equal(await band(starred).textContent(), 'Dock');
+    assert.equal(await band(starred).textContent(), 'Close');
     assert.equal(archives().length, 2);
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-keep.png`) });
     const keep = outcome('stack.aside', kept.message_id);
@@ -255,7 +255,7 @@ try {
     pull = await finger(title(starred));
     await pull.move(96);
     await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
-    assert.equal(await band(starred).textContent(), 'Dock');
+    assert.equal(await band(starred).textContent(), 'Close');
     const racedDock = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
     assert.equal((await racedDock).result.keep, true);

@@ -189,7 +189,12 @@ export class InlineComposer {
       this.trackSheetHeight();
     });
     const headerPencil = !cardReply && !outcome ? document.querySelector('#new-message') : null;
-    headerPencil?.addEventListener('click', () => this.pop(undefined, { returnFocus: headerPencil }));
+    headerPencil?.addEventListener('click', () => {
+      // Closing a phone sheet returns focus to its visible opener.
+      const returnFocus = headerPencil.checkVisibility?.({ visibilityProperty: true }) === false
+        ? document.activeElement : headerPencil;
+      this.pop('message', { returnFocus });
+    });
     callbacks.headerNote?.addEventListener('click', () => {
       this.pop('note-card', { returnFocus: callbacks.headerNote });
     });

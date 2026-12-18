@@ -27,7 +27,7 @@ const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
-const dockLabel = count => count === undefined ? 'Dock' : `Dock, ${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
+const dockLabel = count => count === undefined ? 'Dossiers' : `Dossiers, ${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
 
 function element(doc, tag, className) {
   const node = doc.createElement(tag);
@@ -77,7 +77,7 @@ function dossierPage(tag = null) {
 // The popup and rail share the unfiltered page. A selected tag gives only the
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
-  constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
+  constructor({ title, newMessage, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
     mayMove, planMove, writeMove, prepareJoin,
     focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, openNotices,
     doc = title.ownerDocument, win = doc.defaultView }) {
@@ -116,15 +116,34 @@ export class OpenDossiers {
     this.button.setAttribute('aria-controls', 'open-dossiers-popup');
     this.popup = element(doc, 'dialog', 'open-dossiers-popup');
     this.popup.id = 'open-dossiers-popup';
-    this.popup.setAttribute('aria-label', 'Dock');
+    this.popup.setAttribute('aria-label', 'Dossiers');
     const heading = this.heading = element(doc, 'h2', 'dock-heading');
-    heading.append(glyph('dossier', doc, 13), 'Dock');
+    heading.append(glyph('dossier', doc, 13), 'Dossiers');
     heading.tabIndex = -1;
     this.popList = this.list();
     this.said = this.speech();
     this.popupSaid = this.speech();
     this.popupHead = element(doc, 'div', 'open-dossiers-head');
     this.popupHead.append(heading);
+    if (newMessage) {
+      // Keep the original composer trigger (and its two borrowed drawings)
+      // with this page while the rail itself survives navigation.
+      this.newMessage = newMessage;
+      newMessage.dataset.pagePart = '';
+      newMessage.className = 'floating-window-action new-dossier-action';
+      newMessage.setAttribute('aria-label', 'New dossier');
+      const create = element(doc, 'button', newMessage.className);
+      create.type = 'button';
+      create.setAttribute('aria-label', 'New dossier');
+      create.setAttribute('aria-haspopup', 'dialog');
+      create.setAttribute('aria-controls', 'new-message-sheet');
+      create.append(glyph('new-dossier', doc));
+      create.onclick = () => {
+        this.close(true);
+        newMessage.click();
+      };
+      this.popupHead.append(create);
+    }
     this.popup.append(this.popupHead, this.popList.box, this.popupSaid);
     title.after(this.button, this.popup, this.said);
     this.button.onclick = () => this.popup.open ? this.close(true) : this.open(heading);
@@ -318,10 +337,11 @@ export class OpenDossiers {
     const view = this.list(true);
     view.below = this.watchRowsBelow(view, part.disclosure, true);
     this.rail = { part, visible, list: view };
+    if (this.newMessage) part.sum.before(this.newMessage);
     if (this.hideDossiers) {
       if (!this.popupHide) {
         this.popupHide = this.hideQuietButton();
-        this.popupHead.append(this.popupHide);
+        this.heading.after(this.popupHide);
       }
       this.rail.hideQuiet = this.hideQuietButton();
       part.summary.append(this.rail.hideQuiet);
@@ -491,8 +511,8 @@ export class OpenDossiers {
     if (!heading || this.doc.activeElement !== heading) {
       // The last archive can settle before the header's first count arrives.
       if (this.button.hidden) {
-        this.button.textContent = 'Dock';
-        this.button.setAttribute('aria-label', 'Dock');
+        this.button.textContent = 'Dossiers';
+        this.button.setAttribute('aria-label', 'Dossiers');
         this.button.hidden = false;
       }
       this.button.focus(focus);
@@ -878,7 +898,7 @@ export class OpenDossiers {
           noticeUnread = answer.notice_unread;
         }
         if (full && answer.next_cursor && answer.next_cursor.every((value, i) => value === cursor?.[i]))
-          throw Error('The Dock cursor did not advance.');
+          throw Error('The Dossiers cursor did not advance.');
         cursor = answer.next_cursor;
       } while (cursor !== null && items.size < want && this.seen(page));
       if (cursor !== null && items.size < want) page.dirty = true;
@@ -887,7 +907,7 @@ export class OpenDossiers {
       // the full read before publishing a snapshot that is missing rows.
       if (full && cursor === null && items.size !== count) {
         page.fullRetries = (page.fullRetries ?? 0) + 1;
-        if (page.fullRetries > 2) throw Error('The Dock changed while it was being read.');
+        if (page.fullRetries > 2) throw Error('The Dossiers list changed while it was being read.');
         page.dirty = true;
       }
       if (!page.dirty) {
@@ -974,7 +994,7 @@ export class OpenDossiers {
       const visible = [...view.list.querySelectorAll(ROW)].map(node => node.dataset.openDossier);
       const at = visible.indexOf(root);
       if (at < 0 || neighborhood[1] !== visible[at + step] || neighborhood[2] !== visible[at + 2 * step])
-        return { reason: 'The Dock order changed. Choose the move again.' };
+        return { reason: 'The Dossiers order changed. Choose the move again.' };
     }
     const [, neighbor, beyond] = neighborhood;
     const needsMore = () => way === 'down' && beyond === undefined && page.cursor !== null;
@@ -986,7 +1006,7 @@ export class OpenDossiers {
     const pending = () => roots.some(id => this.placements.get(id)?.pending || this.archiveFolds.has(id));
     if (pending()) return { reason: 'A dossier change is still saving' };
     const rows = roots.map(id => this.projectPlacement(page.items.get(id)));
-    if (page.tag && rows.some(row => row.kept)) return { reason: 'Clear the Dock tag to move past closed dossiers' };
+    if (page.tag && rows.some(row => row.kept)) return { reason: 'Clear the Dossiers tag to move past closed dossiers' };
     const plan = this.planMove(rows, way);
     const current = () => {
       if (!this.readCurrent() || !this.mayMove() || !row.isConnected || this.pageFor(row) !== page ||
@@ -1085,7 +1105,7 @@ export class OpenDossiers {
     try {
       join = await this.prepareJoin(choice.rows, unchanged, rows => this.checkJoinTitles(page, rows, unchanged));
       if (!menu.root.isConnected) return;
-      if (!unchanged()) throw Error('The Dock changed. Open Join again.');
+      if (!unchanged()) throw Error('The Dossiers list changed. Open Join again.');
       menu.enableJoin();
     } catch (error) {
       if (!menu.root.isConnected) return;
@@ -1757,9 +1777,9 @@ export class OpenDossiers {
     const remaining = unloadedCount(page);
     const loadingMore = Boolean(page.moreRequest) && !error;
     const loadingFirst = !page.items.size && count !== 0 && (busy || count === undefined);
-    const empty = page.tag ? noTagMatches(page.tag) : 'No dossiers in the Dock.';
-    const words = error ? 'Could not load the Dock.' : loadingMore ? `Loading ${remaining} more…` :
-      loadingFirst ? 'Loading the Dock…' : !page.items.size && count === 0 ? empty : '';
+    const empty = page.tag ? noTagMatches(page.tag) : 'No dossiers yet.';
+    const words = error ? 'Could not load Dossiers.' : loadingMore ? `Loading ${remaining} more…` :
+      loadingFirst ? 'Loading Dossiers…' : !page.items.size && count === 0 ? empty : '';
     const hideMore = loadingMore || !error && (this.singleDossier || page.cursor === null);
     const moreWords = error ? 'Try again' : `Show ${remaining} more`;
     return { words, hideMore, moreWords };
@@ -1915,6 +1935,7 @@ export class OpenDossiers {
     this.observer?.disconnect();
     this.said.remove();
     this.pinnedButton?.remove();
+    this.newMessage?.remove();
     this.rail?.viewSwitch?.remove();
     this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();

@@ -7,7 +7,7 @@ import { messagePaletteParts } from '../web/message-palette.mjs';
 test('a dossier menu names the action and shows its glyph', () => {
   for (const [below, keepOnArchive, label, glyph, keys] of [
     [false, false, 'Archive', 'archive', '⌘→'],
-    [false, true, 'Close · it stays in the Dock', 'close', '⌘→'],
+    [false, true, 'Close · stays in Dossiers', 'close', '⌘→'],
     [true, true, 'Bring back', 'back', ''],
   ]) {
     const calls = [];

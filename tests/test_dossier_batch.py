@@ -42,7 +42,10 @@ class DossierBatchTest(StackCase):
         targets = [self.target(row["root_id"], through=row["notice"]["seq"]) for row in rows if row.get("notice")]
         self.assertEqual({target["message_id"] for target in targets}, {first, second})
         self.post("My reply", actor="owner", reply_to=first)
-        self.refusals(self.batch("stack.aside", targets, clear_new=True, notices_only=True), [(first, "STACK_CHANGED")])
+        result = self.batch("stack.aside", targets, clear_new=True, notices_only=True)
+        self.refusals(result, [(first, "STACK_CHANGED")])
+        self.assertEqual(result["error"]["details"]["refusals"][0]["message"],
+                         "A notice has changed. Open Dossiers and try again.")
         open_rows = {row["root_id"]: row for row in self.store.view("owner", "topic_open_dossiers", args)["items"]}
         self.assertNotIn("notice", open_rows[first])
         self.assertIsNone(open_rows[second]["placement"]["through"])

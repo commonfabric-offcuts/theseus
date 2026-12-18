@@ -118,7 +118,7 @@ try {
         const metaKey = action === 'Archive' || action === 'Trash', shiftKey = action === 'Trash';
         const band = page.locator('#messages :is(.one-dossier-swipe-band,.feed-dossier-swipe-band)');
         const checkBand = async () => {
-          assert.equal(await band.textContent(), action);
+          assert.equal(await band.textContent(), action === 'Dock' ? 'Close' : action);
           assert.equal(await band.locator('svg').count(), 1);
           if (preview) await shot(preview);
           if (await band.evaluate(node => node.classList.contains('feed-dossier-swipe-band'))) {
@@ -243,7 +243,7 @@ try {
         continue;
       }
       const undo = text => page.locator('.kept-dossier-toast').filter({ hasText: text }).getByRole('button', { name: 'Undo' });
-      // Feed closes into the Dock via an explicit keep. Only Archive clears
+      // Feed closes into Dossiers via an explicit keep. Only Archive clears
       // New via stack.aside. Undo must restore the same dossier each time.
       await page.evaluate(root => {
         window.departures = [];
