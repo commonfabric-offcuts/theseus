@@ -7,6 +7,21 @@ const row = (seq, root, url = 'https://claude.ai/artifact/sketch' + seq) => ({
   title: 'Fixture sketch ' + seq, position: 0, url, kind: 'ARTIFACT', topic_first: true,
 });
 
+test('1353 ordinary web links keep the whole ordered snapshot alongside pull requests and previews', async () => {
+  const rows = [
+    { ...row(3, 'a', 'https://github.com/example/thing/pull/5'), kind: 'PR' },
+    { ...row(2, 'a', 'https://example.org/docs'), kind: 'WEB' },
+    { ...row(1, 'b', 'https://example.org/preview/one'), kind: 'PREVIEW' },
+  ];
+  const shared = new TopicSharedLinks({ topicId: 't1', limit: 10, current: () => true,
+    read: async () => ({ topic_id: 't1', items: rows, next_cursor: null }), changed() {} });
+  assert.deepEqual(await shared.start(), rows);
+  assert.deepEqual(shared.dossiers.get('a'), rows.slice(0, 2));
+  assert.equal(shared.error, null);
+  shared.read = async () => ({ topic_id: 't1', items: [{ ...rows[1], kind: 'UNRECOGNIZED' }], next_cursor: null });
+  await assert.rejects(shared.readPages(() => true), /Could not confirm a shared link/);
+});
+
 test('656 the rail and all covers use one complete ordered snapshot through bounded pages', async () => {
   const reads = [], rendered = [], first = row(51, 'a'), older = row(25, 'b');
   const shared = new TopicSharedLinks({ topicId: 't1', limit: 1, current: () => true,

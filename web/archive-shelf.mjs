@@ -326,7 +326,8 @@ export class ArchiveShelf {
         this.tags?.learn(answer.tag_folds);
         if (tag && answer.tag_folds?.selected_count) this.learnTagCount?.(answer.tag_folds.selected_count);
         const total = answer.tag_folds?.total;
-        if (this.tagCount) this.tagCount.textContent = Number.isSafeInteger(total) && total >= 0 ? String(total) : '';
+        const count = Number.isSafeInteger(total) && total >= 0 ? String(total) : '';
+        if (this.tagCount && this.tagCount.textContent !== count) this.tagCount.textContent = count;
       }
       for (const item of answer.items) {
         if (!this.projected.has(item.message_id)) firstAdded ??= item.message_id;
@@ -356,14 +357,17 @@ export class ArchiveShelf {
     }
   }
   paintPaging() {
-    this.more.hidden = !(this.cursor || this.pageError);
+    const hideMore = !(this.cursor || this.pageError);
+    if (this.more.hidden !== hideMore) this.more.hidden = hideMore;
     this.more.disabled = this.pending === true;
     const count = this.list.every(({ stack }) => this.projected.has(dossierOf(stack))) ? this.remaining : null;
-    this.more.textContent = this.pageError ? 'Retry archives' : count == null ? 'Show more' : `Show ${count} more`;
+    const more = this.pageError ? 'Retry archives' : count == null ? 'Show more' : `Show ${count} more`;
+    if (this.more.textContent !== more) this.more.textContent = more;
     this.more.setAttribute('aria-label', this.pageError ? 'Retry loading archived dossiers'
       : count == null ? 'Show more archived dossiers' : `Show ${count} more archived dossiers`);
-    this.notice.textContent = this.pending ? 'Loading archives…' : this.pageError ? 'Could not load archived dossiers.'
+    const notice = this.pending ? 'Loading archives…' : this.pageError ? 'Could not load archived dossiers.'
       : this.pickedTag && this.archiveReady && !this.list.length && !this.cursor ? noTagMatches(this.pickedTag) : '';
+    if (this.notice.textContent !== notice) this.notice.textContent = notice;
   }
   paint(given, suppress = new Set(), notify = false) {
     if (this.gone) return;
@@ -418,7 +422,8 @@ export class ArchiveShelf {
     const fresh = looks.reduce((sum, look) => sum + look.fresh, 0);
     const total = (this.pickedTag ? null : this.dossierCount) ?? (!this.read ? list.length : this.remaining === null ? null :
       [...this.projected.keys()].filter(id => !suppress.has(id)).length + this.remaining);
-    this.count.textContent = [total || '', fresh ? `${fresh} new` : ''].filter(Boolean).join(' · ');
+    const words = [total || '', fresh ? `${fresh} new` : ''].filter(Boolean).join(' · ');
+    if (this.count.textContent !== words) this.count.textContent = words;
     this.showView();
   }
   // The shelf's two views (1055, Tony): Grid, the replicas as now, and List, one row each like the left rail's topics.
@@ -560,9 +565,10 @@ export class ArchiveShelf {
     const flying = this.flights.get(id);
     if (!flying) return;
     this.flights.delete(id);
-    flying.flight.cancel();
+    if (flying.frame != null) this.doc.defaultView.cancelAnimationFrame(flying.frame);
+    flying.flight?.cancel();
     flying.ghost.remove();
-    flying.replica.classList.remove('shelf-landing');
+    flying.replica?.classList.remove('shelf-landing');
     flying.arrived?.(false);
   }
   cancelFlights() {
@@ -602,6 +608,7 @@ export class ArchiveShelf {
   // air turns toward where its replica stands now (one bound for the window's corner keeps its course).
   retarget() {
     for (const [id, flying] of this.flights) {
+      if (flying.fixed) continue;
       const at = flying.dock ? flying.dock() && this.dockDestination(flying.replica, flying.viewport) : this.visibleReplica(flying.replica);
       if (flying.dock && !at) { this.land(id); continue; }
       if (Boolean(at) !== flying.shown) {
@@ -687,8 +694,8 @@ export class ArchiveShelf {
     let at;
     if (dock) {
       at = dock() && this.dockDestination(replica, viewport);
-      if (!at) return false;
-      if (reduced && typeof replica.animate === 'function') flashKeptRow(replica);
+      if (!at && !departure?.swipe) return false;
+      if (at && reduced && typeof replica.animate === 'function') flashKeptRow(replica);
     } else {
       if (reduced || !this.beside() || (!railRow && !this.drawn) || !box(replica)) return false;
       at = this.visibleReplica(replica);
@@ -703,10 +710,18 @@ export class ArchiveShelf {
       overflow: tabShift ? 'visible' : 'hidden' });
     ghost.classList.add('shelf-ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
     this.doc.body.append(ghost);
-    const flight = ghost.animate(path(rect, end, tabShift), { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
-    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at), arrived, dock, viewport };
+    // A One dossier swipe uses the Dock position at lift. Recomputing the
+    // curve on a scroll or resize both forces layout and jumps the copy.
+    const fixed = Boolean(departure.swipe);
+    const frames = path(rect, end, tabShift);
+    if (fixed) {
+      for (const frame of frames) delete frame.borderRadius;
+      ghost.style.contain = 'layout paint';
+      ghost.style.willChange = 'transform, opacity';
+    }
+    const flying = { rect, ghost, replica, tabShift, shown: Boolean(at), arrived, dock, viewport, fixed };
     this.flights.set(id, flying);
-    flight.finished.then(() => {
+    const finish = () => {
       if (this.flights.get(id) !== flying) return;
       this.flights.delete(id);
       ghost.remove();
@@ -717,7 +732,20 @@ export class ArchiveShelf {
             { duration: 220, easing: 'ease-out' });
       }
       arrived?.(true);
-    }, () => { if (this.flights.get(id) === flying) this.land(id); });
+    };
+    const start = () => {
+      if (this.flights.get(id) !== flying) return;
+      flying.flight = ghost.animate(frames, { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
+      flying.flight.finished.then(finish, () => { if (this.flights.get(id) === flying) this.land(id); });
+    };
+    if (fixed) {
+      // Let the browser paint the copy at its release position first. The
+      // lift and its layout must not steal the first frame of the curve.
+      flying.frame = view.requestAnimationFrame(() => {
+        flying.frame = null;
+        view.setTimeout(start, 0);
+      });
+    } else start();
     return true;
   }
 }

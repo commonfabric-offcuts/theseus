@@ -86,6 +86,7 @@ COMMANDS = {
     "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
     "pipeline.day_cover_refresh": "_command_pipeline_day_cover_refresh",
     "pipeline.audit_window_set": "_command_pipeline_audit_window_set",
+    "pipeline.checks_watch": "_command_pipeline_checks_watch",
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
     "agent_prompt.save": "_command_agent_prompt_save",
@@ -306,6 +307,7 @@ EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
 EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
+EXPECTED["pipeline.checks_watch"] = set()
 EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
@@ -452,7 +454,8 @@ VIEWS = {
     "workspace_counts": {"workspace_ids", "folder_counts"},
     "folder_topic_count": {"workspace_id", "folder_id"},
     "outcome_light": {"workspace_id", "oldest_wait"},
-    "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id", "order_scope"},
+    "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id",
+                         "order_scope", "selected_topic_id"},
     "topic": {"topic_id"},
     "topic_pins": {"topic_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},

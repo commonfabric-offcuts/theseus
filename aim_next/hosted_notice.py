@@ -77,7 +77,10 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
     else:
         why = ("A blocker cleared on your bound Build piece." if wake.get("reason") == "unblocked"
                else "Theseus woke this builder after its previous turn ended and the lane had work to continue.")
-    if not next_item:
+    if wake["kind"] == "checks":
+        why = f"GitHub Checks run {wake['run_id']} at {wake['head']} · {wake['conclusion']}."
+        task = "Verify the run and resume the pending release. This wake does not grant approval."
+    elif not next_item:
         task = "Continue the interrupted work using your bound inbox."
     if wake["item"] is not None:
         topic = wake["topic"]

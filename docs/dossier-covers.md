@@ -25,7 +25,11 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   A manually written wait may name its source `message_id`. Its pill opens
   that message when readable, otherwise the recorded `ask_id` of an ask-backed
   wait when readable, otherwise the dossier's root. Omitted or null adds no
-  source and existing records are never backfilled.
+  source and existing records are never backfilled. For you shows the cover
+  writer, the manual wait and its default, even after the owner accepts a
+  separate payload. The source still determines which message opens and
+  whether the reader can thumb it. A new manual wait cannot explicitly link
+  to the waiting reader’s own message. Send that reader an Ask instead.
 - **The payload**: a deliverable for the owner to accept, in at most 500
   characters, and the message of the dossier that delivered it. To close a
   dossier, use `--stands` or `--settled` with `--no-waits`. A payload may carry a link
@@ -324,7 +328,9 @@ tells everyone who reads the dossier, as any act about a message does.
 fields ([agent-cli.md](agent-cli.md)). When to write the cover is in
 [agent-guide.md](agent-guide.md), "Keeping a dossier's cover".
 When setting waits, MESSAGE is recorded as their source before the CLI resolves
-the dossier root for its cover write. Existing waits are never backfilled.
+the dossier root for its cover write. Use the reply that requests the decision.
+If MESSAGE is the owner’s own message, send the owner an Ask instead. Existing
+waits are never backfilled.
 
 ## The page
 

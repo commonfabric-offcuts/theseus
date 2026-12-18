@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, parseRoute, topicTarget, topicWikiTarget } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, routeKey, parseRoute, topicTarget, topicAgentsTarget, topicWikiTarget, followPlainLink } from '../web/topic-navigation.mjs';
+import { topicLinkNeedsLookup } from '../web/topic-link-route.mjs';
 import { readWikiLink } from '../web/wiki-links.mjs';
 
 test('the question badge opens its cover wait even beside an unread count', () => {
@@ -17,6 +18,34 @@ test('the question badge opens its cover wait even beside an unread count', () =
   const target = topicTarget(item.id, null, 'waiting');
   assert.deepEqual(parseRoute(new URL(routeHref(target), 'https://example.test/')), target);
   assert.equal(target.at, 'waiting');
+});
+
+test('topic Agents is a distinct, reloadable tab address with one exact topic id', () => {
+  const id = 't & +/Δ', route = topicAgentsTarget(id);
+  const href = '?topic=t+%26+%2B%2F%CE%94&view=agents';
+  assert.deepEqual(route, { kind: 'topic', id, view: 'agents' });
+  assert.equal(routeHref(route), href);
+  assert.deepEqual(parseRoute(new URL(href, 'https://example.test/')), route);
+  assert.equal(topicLinkNeedsLookup(route), false);
+  assert.equal(new Set([route, topicTarget(id), topicWikiTarget(id)].map(routeKey)).size, 3);
+  for (const query of ['?topic=&view=agents', '?topic=t&view=agent', '?view=agents',
+    href + '&view=agents', href + '&message=m', href + '&page=p', href + '&wiki=wiki-x',
+    href + '&at=latest', href + '#act=topic-write']) {
+    assert.throws(() => parseRoute(new URL(query, 'https://example.test/')), /incomplete|ambiguous/, query);
+  }
+  for (const extra of [{ view: 'unknown' }, { knowledge: '1' }, { page: 'p' }, { message: 'm' }, { act: 'topic-write' }])
+    assert.throws(() => routeHref({ ...route, ...extra }), /incomplete|ambiguous/);
+});
+
+test('a topic tab link handles plain activation and leaves modified gestures to the browser', () => {
+  const calls = [];
+  const press = overrides => followPlainLink({ button: 0, preventDefault: () => calls.push('prevented'), ...overrides },
+    () => calls.push('opened'));
+  for (const gesture of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true },
+    { button: 1 }, { button: 2 }, { defaultPrevented: true }]) press(gesture);
+  assert.deepEqual(calls, []);
+  press({});
+  assert.deepEqual(calls, ['prevented', 'opened']);
 });
 
 test('Wiki Home and page routes round-trip separately from Notebook and message links', () => {

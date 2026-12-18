@@ -200,6 +200,14 @@ class RefreshCore(unittest.TestCase):
 class RefreshHost(HostCase):
     turns = [{'reply': 'Fresh-seat effect', 'reply_to_delivery': True}]
 
+    def provision(self, *args, **kwargs):
+        # The refresh checks below expect the role in the configured CLI
+        # repository. The synthetic launcher has no seat files by default.
+        role = self.root / 'docs' / 'seats' / (AGENT + '.md')
+        role.parent.mkdir(parents=True, exist_ok=True)
+        role.write_text('Synthetic seat for hosted refresh checks.')
+        return super().provision(*args, **kwargs)
+
     def setUp(self):
         super().setUp()
         retain_case(self, self.root)

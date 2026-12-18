@@ -1,5 +1,6 @@
 import { checkedView, scopedChangesPage, supportsAdmission } from './freshness.mjs';
 import { topicLinkNeedsLookup } from './topic-link-route.mjs';
+import { displayView } from './read-notices.mjs';
 
 const OPENING_DOSSIERS = 8;
 // Core includes a root, up to two recent replies, and one moved reply per dossier.
@@ -25,7 +26,7 @@ export async function readTopicOpening(api, bootstrap, topicId, options, dismiss
   if (!topicId || !supportsAdmission(bootstrap)) return null;
   let answer;
   try {
-    answer = checkedView(await api.view('topic_opening', { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) }, options), bootstrap.instance_id);
+    answer = checkedView(await displayView(api, 'topic_opening', { topic_id: topicId, ...answerDismissalArgs(bootstrap, dismissals) }, options), bootstrap.instance_id);
   } catch (error) {
     // An earlier server or full page can still open
     // through the ordinary reads. An access refusal follows the page's guard.

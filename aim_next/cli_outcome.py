@@ -81,6 +81,15 @@ def register(verb):
     stages = verb("stages")
     stages.add_argument("outcome")
     stages.add_argument("--set", dest="stages_file")
+    watch = verb("watch-checks")
+    watch.add_argument("outcome")
+    watch.add_argument("run_id", type=int)
+    watch.add_argument("--repo", required=True)
+    watch.add_argument("--head", required=True)
+    watch.add_argument("--timeout", type=int, default=7200)
+    watch.add_argument("--check-run", action="store_true")
+    watch.add_argument("--attempt", type=int, default=1)
+    watch.add_argument("--operation")
     audit_window = verb("audit-window")
     audit_window.add_argument("outcome")
     audit_window.add_argument("state", nargs="?", choices=("open", "closed"))
@@ -439,6 +448,15 @@ class PipelineVerbs:
                 "`stages %s` lists them" % options.outcome)
         for position, stage in enumerate((answer.get("pipeline") or {}).get("stages", []), 1):
             self.out.plain("%d %s (%s, %s): %s" % (position, stage["name"], stage["stage_id"], stage["rounds"], stage["done_when"]))
+
+    def do_watch_checks(self):
+        options = self.options
+        receipt = self.command("pipeline.checks_watch", {"workspace_id": options.outcome}, {
+            "repo": options.repo, "run_id": options.run_id, "head": options.head,
+            "run_attempt": options.attempt, "timeout": options.timeout, "kind": "check" if options.check_run else "workflow",
+        }, {}, operation=self.operation_of())
+        status = receipt.get("conclusion") or "watching until " + _at(receipt["deadline_ms"])
+        self.out.plain(f"Checks run {receipt['run_id']} at {receipt['head']} · {status}")
 
     def do_audit_window(self):
         options = self.options
