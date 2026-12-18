@@ -79,10 +79,12 @@ try {
         assert.equal(state.focus, 'reply');
         assert.ok(state.bounds.left >= -1 && state.bounds.right <= width + 1 && state.overflow <= 1);
         assert.ok(!state.labels.some(label => ['Mark topic done', 'Archive topic'].includes(label)));
-        assert.equal(await choice('pin-message').isDisabled(), name === 'opening');
+        assert.equal(await menu.getByRole('group', { name: 'Pin to top' }).count(), Number(name !== 'opening'));
+        if (name !== 'opening') assert.ok(await choice('pin-message').isEnabled());
         const expected = ['reply', ...(name === 'other' ? [] : ['retract-message']), 'star',
           ...(name === 'other' ? ['Mark unread', 'Ask for update'] : ['Edit']), 'Copy Link', 'Copy text',
-          ...(phone ? [] : ['floating-window']), 'open-tab', 'open-window', 'pin-message',
+          ...(phone ? [] : ['floating-window']), 'open-tab', 'open-window',
+          ...(name === 'opening' ? [] : ['pin-message']),
           'Start a new dossier', 'Start a topic from this', 'File to wiki…', ...(phone ? [] : ['layout-wide', 'layout-stacked']),
           'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold'];
         assert.deepEqual(state.keys, expected);

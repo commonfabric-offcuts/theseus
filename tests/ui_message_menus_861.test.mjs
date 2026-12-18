@@ -353,6 +353,23 @@ test('1307 Reader shortcuts are exact and leave writing, composition and already
     for (const menu of [false, true]) assert.equal(readerMessageKey(event, { menu }), null);
 });
 
+test('1347 Reader omits the opening pin row and keeps the exact reply pin action', () => {
+  const f = fixture(), reply = f.messages.get('m-reply');
+  f.feed.pinItems = item => item.id === f.item.id
+    ? [{ key: 'pin-dossier' }, { key: 'pin-cover' }]
+    : [{ key: 'pin-message', glyph: 'pin', act: () => f.calls.push(['pin', item.id]) }];
+  const pins = items => items.filter(item => item.key?.startsWith('pin-'));
+  f.methods.openReaderMenu();
+  assert.deepEqual(pins(f.menu().items), []);
+  assert.deepEqual(pins(f.methods.messageMenuItems(f.item, f.anchor)).map(i => i.key), ['pin-dossier', 'pin-cover']);
+  f.p.source = { ...f.p.source, ...reply, source_ref: { kind: 'message', id: reply.id } };
+  f.make({ readerFeedItem: () => reply }).openReaderMenu();
+  const [pin] = pins(f.menu().items);
+  assert.equal(pin.label, 'This message');
+  pin.act();
+  assert.deepEqual(f.calls, [['pin', reply.id]]);
+});
+
 test('1307 a Conversation reply still opens the Reader palette without a topic pin provider', () => {
   const f = fixture();
   const reply = f.messages.get('m-reply');

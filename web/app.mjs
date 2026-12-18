@@ -7372,11 +7372,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   if (!remote && available && stackFeed?.pinItems) {
     const pins = stackFeed.pinItems(item);
-    if (!messageOnly) items.push(...pins);
-    else if (inReader && pins.some(pin => pin.key === 'pin-dossier')) {
-      items.push({ key: 'pin-message', label: 'This message', glyph: 'pin', disabled: true,
-        tooltip: 'Only replies can be pinned separately.' });
-    } else items.push(...pins.filter(pin => pin.key === 'pin-message'));
+    items.push(...(messageOnly ? pins.filter(pin => pin.key === 'pin-message') : pins));
   }
   if (!inReader && !remote) {
     const card = cardIn(messageEntries.get(item.id));
