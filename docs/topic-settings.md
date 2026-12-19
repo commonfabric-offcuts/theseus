@@ -292,3 +292,23 @@ In One dossier at a time, the Wheelhouse card shows Course between
 Waiting on you and Log. A dot marks a wait and the text names who can
 answer it. Open a step to bring its dossier to the center. Press the
 count of dossiers without a next step to open the Dock.
+
+### Outcome Wheelhouse
+
+Read `outcome_pulse {workspace_id}` as the owner or a member of the outcome.
+The view returns `instance_id`, `workspace_id`, `pulse`, `activity`, `asks`,
+`refresh`, `heartbeat` and `relevant_versions.outcome_pulse`. The revision
+starts at zero. Each move includes its current `topic_id` on read. The
+24-hour chart counts the newest 3,000 eligible messages across the outcome,
+with the same recipient-only whisper rule and cutoff as a topic. Each open
+For you question includes its `topic_id`, `root_id`, `message_id`, `actor_id`,
+`by`, `since_ms`, `excerpt` and `withheld`. A question can outlive the chart.
+
+Use `outcome.pulse`, `outcome.pulse_refresh` and `outcome.pulse_cadence` with
+target `{workspace_id}`. Arguments, revision checks and receipts follow the
+topic commands with `workspace_id` in place of `topic_id`. An agent writes as
+itself and supplies public dossier openings from this outcome. Only the
+owner or a coordinator with read access can change the schedule. Update now
+and the heartbeat share one private notice per outcome revision, delivered
+in Conversation to a writer or coordinator who can still read the outcome.
+Conversation's own Wheelhouse has a separate revision, schedule and request.

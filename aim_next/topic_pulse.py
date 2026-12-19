@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """The latest shared topic summary, separate from messages, waits and activity."""
 
+import heapq
 import json
 from itertools import islice
 from shlex import quote
@@ -48,23 +49,32 @@ HOUR_MS = 3_600_000
 # activity or change the cap flag. Return the first old row even if private
 # so a reader with no recent public traffic can still stop at the cutoff.
 ACTIVITY = (
-    "SELECT m.sent_ms, p.id IS NULL AS birth FROM messages m INDEXED BY topic_messages "
+    "SELECT m.seq,m.sent_ms, p.id IS NULL AS birth FROM messages m INDEXED BY topic_messages "
     "LEFT JOIN messages p ON " + VISIBLE_STACK_PARENT +
     " WHERE m.topic_id=:topic AND (m.sent_ms IS NULL OR m.sent_ms<:start OR "
     "(m.sent_ms<=:now AND " + VISIBLE + " AND (m.private_to IS NULL OR m.private_to=:actor))) "
     "ORDER BY m.seq DESC LIMIT :probe")
 
 
-def _activity(db, actor, topic_id, now):
+def _recent(db, actor, topic_id, start, now, limit):
+    rows = db.execute(ACTIVITY, {"actor": actor, "topic": topic_id, "start": start,
+                                 "now": now, "probe": limit + 1})
+    for row in rows:
+        if row["sent_ms"] is None or row["sent_ms"] < start:
+            break
+        yield row
+
+
+def _activity(db, actor, topic_ids, now):
     start = now - 24 * HOUR_MS
     limit = LIMITS["pulse_activity_messages"]
     buckets, births, capped = [0] * 24, [], False
-    rows = db.execute(ACTIVITY, {"actor": actor, "topic": topic_id, "start": start,
-                                 "now": now, "probe": limit + 1})
+    # One lookahead per active topic. Stop the whole merge at the first
+    # visible overflow, even if several topics could each fill the chart.
+    streams = (_recent(db, actor, topic_id, start, now, limit) for topic_id in topic_ids)
+    rows = heapq.merge(*streams, key=lambda row: row["seq"], reverse=True)
     for index, row in enumerate(rows):
         sent = row["sent_ms"]
-        if sent is None or sent < start:
-            break
         if index == limit:
             capped = True
             break
@@ -156,15 +166,37 @@ def _tile_roots(db, actor, topic, ordered, waits):
     return list(islice((root for root in ordered if root not in notices), TILE_LIMIT))
 
 
-def _latest(db, topic_id):
-    return db.execute(LATEST, (topic_id,)).fetchone()
+def _latest(db, identity, *, outcome=False):
+    sql = ("SELECT revision,headline,moves,writer_id,written_ms FROM outcome_pulses "
+           "WHERE workspace_id=? ORDER BY revision DESC LIMIT 1") if outcome else LATEST
+    return db.execute(sql, (identity,)).fetchone()
 
 
-def _refresh(db, topic_id, revision):
-    row = db.execute("SELECT value FROM metadata WHERE key=?", ("pulse_request:" + topic_id,)).fetchone()
-    mark = json.loads(row[0]) if row else None
-    pending = mark is not None and mark["observed_revision"] == revision
-    return {"pending": pending, "requested_ms": mark["requested_ms"] if pending else None}
+def _request_mark(db, key):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _request_state(db, identity, revision, outcome):
+    scope = "outcome:" + identity if outcome else identity
+    key, operation = "pulse_request:" + scope, f"pulse-refresh:{scope}:{revision}"
+    mark = _request_mark(db, key)
+    # Before outcomes, a custom topic such as "outcome:w1" could already
+    # own this slot. Leave it with that topic, including on later revisions.
+    legacy_topic = mark is not None and "workspace_id" not in mark
+    if outcome and legacy_topic:
+        key, operation = "pulse_outcome_request:" + identity, f"pulse-outcome-refresh:{identity}:{revision}"
+        mark = _request_mark(db, key)
+    elif not outcome and identity.startswith("outcome:") and not legacy_topic:
+        key, operation = "pulse_topic_request:" + identity, f"pulse-topic-refresh:{identity}:{revision}"
+        mark = _request_mark(db, key)
+    pending = (mark is not None and mark["observed_revision"] == revision
+               and (not outcome or mark.get("workspace_id") == identity))
+    return key, operation, {"pending": pending, "requested_ms": mark["requested_ms"] if pending else None}
+
+
+def _refresh(db, identity, revision, *, outcome=False):
+    return _request_state(db, identity, revision, outcome)[2]
 
 
 def _line(value, name, limit):
@@ -191,13 +223,15 @@ def _words(args):
 
 
 class TopicPulse:
-    def _pulse_recipient(self, db, topic, current):
+    def _pulse_recipient(self, db, topic, current, *, outcome=False):
         for recipient in (current["writer_id"] if current else None, topic["coordinator_id"]):
             if not recipient or outside_record(db, recipient):
                 continue
             try:
                 if self._actor(db, recipient)["kind"] != "agent":
                     continue
+                if outcome:
+                    self._workspace(db, recipient, topic["workspace_id"])
                 self._topic(db, recipient, topic["id"])
             except Refusal as error:
                 if error.code not in ("INVALID_ACTOR", "FORBIDDEN"):
@@ -229,42 +263,50 @@ class TopicPulse:
         topic = self._topic(db, actor, envelope["target"]["topic_id"])
         return self._request_pulse_refresh(db, actor, topic, envelope["expected"])
 
-    def _request_pulse_refresh(self, db, requester, topic, expected=None):
+    def _request_pulse_refresh(self, db, requester, topic, expected=None, *, outcome=False):
         """The reader and the Theseus heartbeat share one request per stored revision."""
         self._refuse_if_closed(db, requester, topic["workspace_id"])
         if topic["archived"] or topic["replaced_by"] is not None:
             raise Refusal("PULSE_TOPIC_UNAVAILABLE", "Choose an open topic for the Wheelhouse update")
         topic_id = topic["id"]
-        current = _latest(db, topic_id)
+        identity = topic["workspace_id"] if outcome else topic_id
+        current = _latest(db, identity, outcome=outcome)
         revision = current["revision"] if current else 0
         if expected and "pulse_revision" in expected:
             _revision(expected, "pulse_revision", revision)
-        refresh = _refresh(db, topic_id, revision)
-        result = {"topic_id": topic_id, "revision": revision, "refresh": refresh, "requested": False}
+        key, operation, refresh = _request_state(db, identity, revision, outcome)
+        result = {"workspace_id" if outcome else "topic_id": identity, "revision": revision, "refresh": refresh, "requested": False}
         if refresh["pending"]:
             return result, []
 
-        recipient = self._pulse_recipient(db, topic, current)
+        recipient = self._pulse_recipient(db, topic, current, outcome=outcome)
         if not self._health_author(db):
             raise Refusal("PULSE_NOTICE_UNAVAILABLE", "Theseus couldn’t send the Wheelhouse update request.")
         name = "Theseus" if requester == HEALTH_ACTOR else self._actor(db, requester)["name"]
-        body = (f"{name} asked for a Wheelhouse update. Read the topic and write the new summary with "
-                f"`aim-next pulse {quote(topic_id)} --expected {revision} --headline \"Your summary\"`. "
+        scope, verb = ("outcome", "outcome-pulse") if outcome else ("topic", "pulse")
+        body = (f"{name} asked for a Wheelhouse update. Read the {scope} and write the new summary with "
+                f"`aim-next {verb} {quote(identity)} --expected {revision} --headline \"Your summary\"`. "
                 "Include the current moves. Only changed words or moves clear the waiting dots.")
-        notice, _ = self._publish(db, HEALTH_ACTOR, f"pulse-refresh:{topic_id}:{revision}", topic_id,
+        # A historical topic notice can outlive its request mark.
+        if outcome and db.execute("SELECT 1 FROM messages WHERE author_id=? AND operation_id=?",
+                                  (HEALTH_ACTOR, operation)).fetchone():
+            operation = f"pulse-outcome-refresh:{identity}:{revision}"
+        notice, _ = self._publish(db, HEALTH_ACTOR, operation, topic_id,
                                   {"body": body, "attachments": [], "quotes": [],
                                    "addressees": [recipient], "whisper": True},
                                   topic=topic, record_only=True, private_agent_notice=True)
         now = delivery._now_ms()
         mark = {"observed_revision": revision, "message_id": notice["message_id"],
                 "requester_id": requester, "requested_ms": now}
+        if outcome:
+            mark["workspace_id"] = identity
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   ("pulse_request:" + topic_id, _json(mark)))
-        # The topic learns only that the dots changed. The private message and
-        # its delivery remain in the recipient's scope.
-        self._change(db, "topic", topic_id, "topic_pulse_refresh", topic_id, revision + 1)
+                   (key, _json(mark)))
+        # Only the dots change in shared scope. Message and delivery stay private.
+        kind = "outcome_pulse_refresh" if outcome else "topic_pulse_refresh"
+        self._change(db, "workspace" if outcome else "topic", identity, kind, identity, revision + 1)
         return dict(result, requested=True, refresh={"pending": True, "requested_ms": now}), [
-            {"kind": "topic_pulse_refresh", "id": topic_id, "version": revision + 1}]
+            {"kind": kind, "id": identity, "version": revision + 1}]
 
     def _pulse_tiles(self, db, actor, topic):
         # Reuse the reader's open order, without the closed stars retained
@@ -281,12 +323,14 @@ class TopicPulse:
                  "now": cover_step_words(acts.get(root, {}).get("cover") or {}).get("now")}
                 for root in ids]
 
-    def _pulse_root(self, db, actor, topic, roots, root):
-        message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
-        if message["private_to"] is not None:
+    def _pulse_root(self, db, actor, topic, workspace_id, roots, root):
+        message, source = self._acted_message(db, actor, {"message_id": root}, topic=topic)
+        if message["private_to"] is not None or source["workspace_id"] != workspace_id:
             raise Refusal("FORBIDDEN", "No permission for this message")
         if roots.root(root) != root:
-            raise Refusal("INVALID_ARGUMENT", "Each move must point to a dossier opening in this topic")
+            scope = "topic" if topic else "outcome"
+            raise Refusal("INVALID_ARGUMENT", f"Each move must point to a dossier opening in this {scope}")
+        return source["id"]
 
     def _command_topic_pulse(self, db, actor, envelope):
         if self._actor_kind(db, actor) != "agent" or "for_actor" in envelope:
@@ -298,8 +342,13 @@ class TopicPulse:
         self._refuse_if_closed(db, actor, topic["workspace_id"])
         if topic["archived"] or topic["replaced_by"] is not None:
             raise Refusal("PULSE_TOPIC_UNAVAILABLE", "Choose an open topic for the Pulse")
-        topic_id = topic["id"]
-        current = _latest(db, topic_id)
+        return self._write_pulse(db, actor, envelope, topic["workspace_id"], topic=topic)
+
+    def _write_pulse(self, db, actor, envelope, workspace_id, *, topic=None):
+        outcome = topic is None
+        identity = workspace_id if outcome else topic["id"]
+        target = {"workspace_id" if outcome else "topic_id": identity}
+        current = _latest(db, identity, outcome=outcome)
         revision = current["revision"] if current else 0
         _revision(envelope["expected"], "pulse_revision", revision)
         headline, moves = _words(envelope["args"])
@@ -307,38 +356,43 @@ class TopicPulse:
         now = delivery._now_ms()
         for move in moves:
             root = move["root_id"]
-            self._pulse_root(db, actor, topic, roots, root)
+            self._pulse_root(db, actor, topic, workspace_id, roots, root)
             if is_held(db, root, now):
                 raise held_refusal(root)
         encoded = _json(moves)
         if current and (headline, encoded) == (current["headline"], current["moves"]):
-            return {"topic_id": topic_id, "revision": revision, "changed": False,
-                    "writer_id": current["writer_id"], "written_ms": current["written_ms"]}, []
+            return dict(target, revision=revision, changed=False, writer_id=current["writer_id"],
+                        written_ms=current["written_ms"]), []
         revision += 1
-        db.execute("INSERT INTO topic_pulses(topic_id,revision,headline,moves,writer_id,written_ms,operation_id) "
-                   "VALUES (?,?,?,?,?,?,?)", (topic_id, revision, headline, encoded, actor, now, envelope["operation_id"]))
-        pulse_cadence.written(db, topic_id, now)
-        self._change(db, "topic", topic_id, "topic_pulse", topic_id, revision)
-        return {"topic_id": topic_id, "revision": revision, "changed": True, "writer_id": actor, "written_ms": now}, [
-            {"kind": "topic_pulse", "id": topic_id, "version": revision}]
+        insert = ("INSERT INTO outcome_pulses(workspace_id," if outcome else "INSERT INTO topic_pulses(topic_id,")
+        db.execute(insert + "revision,headline,moves,writer_id,written_ms,operation_id) VALUES (?,?,?,?,?,?,?)",
+                   (identity, revision, headline, encoded, actor, now, envelope["operation_id"]))
+        pulse_cadence.written(db, identity, now, outcome=outcome)
+        kind = "outcome_pulse" if outcome else "topic_pulse"
+        self._change(db, "workspace" if outcome else "topic", identity, kind, identity, revision)
+        return dict(target, revision=revision, changed=True, writer_id=actor, written_ms=now), [
+            {"kind": kind, "id": identity, "version": revision}]
+
+    def _pulse_summary(self, db, actor, row, workspace_id, roots, *, topic=None):
+        if not row:
+            return None
+        pulse = dict(row, moves=[])
+        for move in json.loads(row["moves"]):
+            # A join, unsend or transfer can invalidate an old reference.
+            try:
+                source = self._pulse_root(db, actor, topic, workspace_id, roots, move["root_id"])
+            except Refusal as error:
+                if error.code not in ("FORBIDDEN", "INVALID_ARGUMENT", "STACK_CHANGED"):
+                    raise
+                continue
+            pulse["moves"].append(move if topic else dict(move, topic_id=source))
+        return pulse
 
     def _view_topic_pulse(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
         row = _latest(db, topic["id"])
-        pulse = None
         roots = StackRoots(db, actor)
-        if row:
-            pulse = dict(row)
-            pulse["moves"] = []
-            for move in json.loads(row["moves"]):
-                # A join, unsend or transfer can invalidate an old reference.
-                try:
-                    self._pulse_root(db, actor, topic, roots, move["root_id"])
-                except Refusal as error:
-                    if error.code not in ("FORBIDDEN", "INVALID_ARGUMENT", "STACK_CHANGED"):
-                        raise
-                    continue
-                pulse["moves"].append(move)
+        pulse = self._pulse_summary(db, actor, row, topic["workspace_id"], roots, topic=topic)
         _, asks = self._waits_by_topic(db, [topic["id"]], reader=actor)[topic["id"]]
         course, missing = _course(db, actor, topic, roots)
         revision = row["revision"] if row else 0
@@ -347,6 +401,6 @@ class TopicPulse:
                 "heartbeat": pulse_cadence.project(self, db, topic, actor, row),
                 "course": course, "course_missing": missing,
                 "tiles": self._pulse_tiles(db, actor, topic),
-                "activity": _activity(db, actor, topic["id"], delivery._now_ms()),
+                "activity": _activity(db, actor, [topic["id"]], delivery._now_ms()),
                 "asks": [ask for ask in asks if ask["actor_id"] == actor],
                 "relevant_versions": {"topic_pulse": revision}}

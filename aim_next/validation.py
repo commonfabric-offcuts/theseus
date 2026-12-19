@@ -136,6 +136,9 @@ COMMANDS = {
     "topic.pulse": "_command_topic_pulse",
     "topic.pulse_refresh": "_command_topic_pulse_refresh",
     "topic.pulse_cadence": "_command_topic_pulse_cadence",
+    "outcome.pulse": "_command_outcome_pulse",
+    "outcome.pulse_refresh": "_command_outcome_pulse_refresh",
+    "outcome.pulse_cadence": "_command_outcome_pulse_cadence",
     "image.star": "_command_image_star",
     "topic_pin.set": "_command_topic_pin_set",
     "delivery.ack": "_command_delivery_ack",
@@ -323,6 +326,11 @@ EXPECTED["topic.pulse_refresh"] = {"pulse_revision"}
 EXPECTED["topic.pulse_cadence"] = {"cadence_revision"}
 REQUIRED_EXPECTED["topic.pulse_cadence"] = "cadence_revision"
 REQUIRED_EXPECTED["topic.pulse"] = "pulse_revision"
+EXPECTED["outcome.pulse"] = {"pulse_revision"}
+EXPECTED["outcome.pulse_refresh"] = {"pulse_revision"}
+EXPECTED["outcome.pulse_cadence"] = {"cadence_revision"}
+REQUIRED_EXPECTED["outcome.pulse_cadence"] = "cadence_revision"
+REQUIRED_EXPECTED["outcome.pulse"] = "pulse_revision"
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
 EXPECTED["message.keep_ask"] = set()
@@ -471,6 +479,7 @@ VIEWS = {
     "topic": {"topic_id"},
     "topic_pins": {"topic_id"},
     "topic_pulse": {"topic_id"},
+    "outcome_pulse": {"workspace_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
