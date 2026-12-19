@@ -142,14 +142,14 @@ test('unacknowledged writing stays on this device and is restored on reload only
   assert.deepEqual(h.store.rows.get('o1').writing.body,'Newer words on this device');assert.equal(h.store.rows.get('o1').base,1);
   delete h.api.hooks['opening.save'];
   const reloaded=h.draft();await reloaded.load();
-  assert.equal(reloaded.writing.body,'Newer words on this device');assert.equal(reloaded.conflict,null);
+  assert.equal(reloaded.writing.body,'Newer words on this device');assert.equal(reloaded.editable,true);
   assert.equal(reloaded.status,'Not saved yet');assert.equal(reloaded.device,'Kept on this device only');
   await h.timers.fire();await settled(reloaded);
   assert.equal(h.core.openings.get('o1').body,'Newer words on this device');assert.equal(reloaded.status,'Saved');assert.equal(h.store.rows.has('o1'),false);
   // A device copy equal to Core's revision is nothing unacknowledged.
   h.store.rows.set('o1',{format:1,instanceId:'fixture',actor:'person',opening:'o1',workspace:'w1',topic:'t1',base:1,writing:copy(reloaded.writing),publish:null});
   const again=h.draft();await again.load();
-  assert.equal(again.dirty,false);assert.equal(again.status,'Saved');assert.equal(again.conflict,null);assert.equal(h.store.rows.has('o1'),false);
+  assert.equal(again.dirty,false);assert.equal(again.status,'Saved');assert.equal(again.notice,null);assert.equal(h.store.rows.has('o1'),false);
 });
 
 test('a lost save answer is re-sent exactly before newer writing',async()=>{
@@ -163,27 +163,158 @@ test('a lost save answer is re-sent exactly before newer writing',async()=>{
   await d.save();assert.equal(h.commands('opening.save')[2].expected.opening_revision,1);assert.equal(h.core.openings.get('o1').body,'B');
 });
 
-test('a revision conflict shows both versions and overwrites neither until the person chooses',async()=>{
+test('two devices save whole openings in turn and the later save wins without a prompt',async()=>{
   const h=harness(),here=h.draft();await here.load();here.edit({title:'Shared',body:'Original'});await here.save();
   const other=harness({core:h.core}).draft();await other.load();other.edit({body:'Written on the phone'});await other.save();
   assert.equal(h.core.openings.get('o1').revision,2);
   here.edit({body:'Written on the laptop'});await here.save();await settled(here);
-  assert.equal(here.conflict.remote.revision,2);assert.equal(here.conflict.remote.body,'Written on the phone');
-  assert.equal(here.writing.body,'Written on the laptop');assert.equal(h.core.openings.get('o1').body,'Written on the phone');
-  assert.equal(here.status,'Not saved yet');assert.equal(here.store.rows.get('o1').base,1,'the device copy keeps the revision it was based on');
-  await here.save();assert.equal(h.core.openings.get('o1').body,'Written on the phone','no save is sent while the choice is open');
-  await assert.rejects(here.send(),/Choose/);
-  // The same conflict is found after a reload from the device copy.
-  const reloaded=h.draft();await reloaded.load();
-  assert.equal(reloaded.conflict.remote.body,'Written on the phone');assert.equal(reloaded.writing.body,'Written on the laptop');
-  await reloaded.resolve('mine');
-  const last=h.commands('opening.save').at(-1);assert.equal(last.expected.opening_revision,2);assert.equal(last.args.body,'Written on the laptop');
-  assert.equal(h.core.openings.get('o1').body,'Written on the laptop');assert.equal(reloaded.conflict,null);assert.equal(reloaded.status,'Saved');
-  // Choosing the saved version takes Core's writing without sending a save.
-  other.edit({body:'Phone again'});await other.save();await settled(other);
-  assert.equal(other.conflict.remote.body,'Written on the laptop');const count=h.calls.length;
-  await other.resolve('server');assert.equal(other.writing.body,'Written on the laptop');assert.equal(other.dirty,false);
-  assert.equal(h.calls.slice(count).filter(x=>x.kind).length,0);
+  const [,stale,retry]=h.commands('opening.save');
+  assert.deepEqual([stale.expected.opening_revision,retry.expected.opening_revision],[1,2]);
+  assert.notEqual(stale.operation_id,retry.operation_id);
+  assert.deepEqual(stale.args,retry.args);
+  assert.deepEqual([here.status,here.notice,here.base,h.store.rows.size],['Saved',null,3,0]);
+  assert.equal(h.core.openings.get('o1').body,'Written on the laptop');
+  await other.follow();assert.deepEqual(other.writing,here.writing);
+  other.edit({title:'Next title',participants:['agent']});await other.save();
+  here.edit({title:'Last title',body:'Last words'});await here.save();
+  await other.follow();
+  assert.deepEqual(other.writing,{title:'Last title',body:'Last words',participants:[],attachments:[]});
+  assert.equal(other.base,5);assert.deepEqual(here.writing,other.writing);
+  const reopened=h.draft();await reopened.load();assert.deepEqual(reopened.writing,other.writing);
+});
+
+test('a stale save retries the newest typing, yields under contention, and never retries a stale Send or Discard',async()=>{
+  const h=harness(),d=h.draft(),other=harness({core:h.core}).draft();
+  await d.load();await other.load();
+  let races=0;
+  h.api.hooks['opening.save']=async(e,save)=>{
+    if(++races<=3){
+      other.edit({title:'Phone '+races});await other.save();
+      if(races===1)d.edit({body:'Typed during the request'});
+    }
+    return save();
+  };
+  d.edit({title:'Laptop'});await d.save();
+  assert.equal(races,3);assert.equal(d.status,'Not saved yet');assert.equal(d.notice,null);
+  assert.equal(h.commands('opening.save')[1].args.body,'Typed during the request');
+  await h.timers.fire();await settled(d);
+  assert.equal(d.status,'Saved');assert.equal(h.core.openings.get('o1').body,'Typed during the request');
+  await other.follow();other.edit({title:'Phone again'});await other.save();
+  await assert.rejects(d.discard(),/kept/);assert.equal(h.commands('opening.discard').length,1);
+  assert.equal(await d.send(),'refused');assert.equal(h.commands('opening.publish').length,1);
+  assert.equal(h.core.topics.size,0);assert.equal(d.writing.title,'Phone again');
+  other.edit({title:'Another save'});await other.save();
+  d.edit({body:'Sending from laptop'});assert.equal(await d.send(),'published');
+  assert.equal(h.core.topics.get('t1').body,'Sending from laptop');assert.equal(h.core.topics.size,1);
+});
+
+test('a refused retry cannot advance Discard to writing this device never saved',async()=>{
+  const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
+  const other=harness({core:h.core}).draft();await other.load();other.edit({body:'Keep this'});await other.save();
+  d.edit({attachments:[{id:'unavailable'}]});await d.save();
+  assert.match(d.notice,/No accessible attachment/);assert.equal(d.base,1);
+  await assert.rejects(d.discard(),/kept/);
+  assert.equal(h.commands('opening.discard')[0].expected.opening_revision,1);
+  assert.equal(h.core.openings.get('o1').state,'open');
+});
+
+test('reload settles an interrupted retry before saving again or allowing Discard',async()=>{
+  for(const accepted of [true,false]){
+    const h=harness(),d=h.draft();await d.load();d.edit({title:'Start'});await d.save();
+    const phone=harness({core:h.core}).draft();await phone.load();phone.edit({body:'Phone'});await phone.save();
+    const dispatched=defer();
+    h.api.hooks['opening.save']=async(e,save)=>{
+      if(e.expected.opening_revision===1)return save();
+      save();dispatched.resolve(e);return new Promise(()=>{}); // The first tab closes.
+    };
+    d.edit(accepted?{body:'Laptop'}:{attachments:[{id:'missing'}]});d.save();
+    const retry=await dispatched.promise;
+    const row=h.store.rows.get('o1');
+    assert.equal(row.base,1);assert.deepEqual(row.save.envelope,retry);
+    if(accepted){await phone.follow();phone.edit({body:'Last phone save'});await phone.save();}
+    delete h.api.hooks['opening.save'];
+    const next=h.draft();await next.load();await next.save();
+    assert.deepEqual(h.commands('opening.save').at(-1),retry);
+    if(accepted){
+      assert.deepEqual([next.base,next.writing.body],[4,'Last phone save']);
+      assert.equal(h.core.openings.get('o1').revision,4);
+    }else{
+      assert.equal(next.base,1);await assert.rejects(next.discard(),/kept/);
+      assert.equal(h.core.openings.get('o1').state,'open');
+    }
+  }
+});
+
+test('typing back to the saved words while an edit is in flight survives reload',async()=>{
+  const h=harness(),d=h.draft();await d.load();d.edit({title:'T',body:'A'});await d.save();
+  const started=defer();
+  h.api.hooks['opening.save']=async(e,save)=>{started.resolve(save);return new Promise(()=>{});};
+  d.edit({body:'B'});d.save();const finish=await started.promise;
+  d.edit({body:'A'});d.cancelSave();await d.persisting;
+  delete h.api.hooks['opening.save'];
+  const next=h.draft();await next.load();finish();await next.save();await next.save();
+  assert.deepEqual([next.status,next.writing.body,h.core.openings.get('o1').body],['Saved','A','A']);
+  assert.equal(h.core.openings.get('o1').revision,3);
+});
+
+test('a background follow never schedules another tab’s device writing or reopens a closed editor',async()=>{
+  const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
+  const second=harness({core:h.core,store:h.store}),tab=second.draft();await tab.load();
+  d.edit({body:'Half typed'});await d.persisting;
+  const phone=harness({core:h.core}).draft();await phone.load();phone.edit({body:'Phone'});await phone.save();
+  await tab.follow();
+  assert.equal(tab.writing.body,'Phone');assert.equal(h.store.rows.get('o1').writing.body,'Half typed');
+  d.edit({body:'Complete'});await d.save();await second.timers.fire();
+  assert.equal(h.core.openings.get('o1').body,'Complete');assert.equal(second.commands('opening.save').length,0);
+  const gate=defer();
+  h.api.hooks['view:opening']=async(_,read)=>{const old=read();await gate.promise;return old;};
+  const reading=d.follow();await d.discard();gate.resolve();await reading;
+  assert.equal(d.phase,'discarded');assert.equal(d.editable,false);
+});
+
+test('after a restore an older or missing opening accepts the pending device writing under the current authority',async()=>{
+  for(const missing of [true,false]){
+    const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
+    const earlier=copy(h.core.openings.get('o1'));d.edit({body:'Old'});await d.save();
+    h.api.hooks['opening.save']=async()=>{throw Error('offline');};
+    d.edit({body:'Latest'});await d.save();
+    if(missing)h.core.openings.delete('o1');else h.core.openings.set('o1',earlier);
+    delete h.api.hooks['opening.save'];
+    const next=h.draft({bootstrap:{...bootstrap,authority:{...authority,authority_epoch:'new'}}});
+    await next.load();await next.save();
+    assert.equal(h.commands('opening.save').at(-1).expected.authority.authority_epoch,'new');
+    assert.equal(h.core.openings.get('o1').body,'Latest');assert.equal(next.status,'Saved');
+  }
+});
+
+test('a delayed follow cannot roll back a later save, and a lost receipt cannot replace newer writing',async()=>{
+  const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
+  const phone=harness({core:h.core}).draft();await phone.load();
+  phone.edit({body:'First phone edit'});await phone.save();
+  const gate=defer();
+  h.api.hooks['view:opening']=async(_,read)=>{const old=read();await gate.promise;return old;};
+  const reading=d.follow();await tick();
+  d.edit({body:'Laptop'});await d.save();gate.resolve();await reading;
+  assert.deepEqual([d.base,d.writing.body],[3,'Laptop']);
+  delete h.api.hooks['view:opening'];
+  h.api.hooks['opening.save']=lostAnswer;
+  d.edit({body:'Saved but unconfirmed'});await d.save();await settled(d);
+  const lost=h.commands('opening.save').at(-1);
+  await phone.follow();phone.edit({body:'Last phone edit'});await phone.save();
+  delete h.api.hooks['opening.save'];
+  const reopened=h.draft();await reopened.load();await h.timers.fire();await settled(reopened);
+  assert.deepEqual(h.commands('opening.save').at(-1),lost);
+  assert.deepEqual([reopened.status,reopened.base,reopened.writing.body],['Saved',5,'Last phone edit']);
+  assert.equal(h.store.rows.size,0);
+});
+
+test('offline typing without a pending request saves on reload over a newer open revision',async()=>{
+  const h=harness(),d=h.draft();await d.load();d.edit({title:'T'});await d.save();
+  d.edit({body:'Not sent yet'});d.cancelSave();await settled(d);
+  const other=harness({core:h.core}).draft();await other.load();other.edit({body:'Phone'});await other.save();
+  const reopened=h.draft();await reopened.load();assert.equal(reopened.writing.body,'Not sent yet');
+  await h.timers.fire();await settled(reopened);await other.follow();
+  assert.deepEqual([other.base,other.writing.body,reopened.status],[3,'Not sent yet','Saved']);
 });
 
 test('Send flushes the save and makes the exact publish envelope durable on this device before dispatching it',async()=>{
@@ -331,14 +462,7 @@ test('the unfinished list pages Core openings for one outcome and refuses mismat
   assert.throws(()=>pages.accept({instance_id:'other',items:[],next_cursor:null}),/could not be confirmed/);
 });
 
-test('the opening page shows both versions in a conflict and Check and Send again for an unknown send',async t=>{
-  const previous=globalThis.document;globalThis.document=dom();t.after(()=>{globalThis.document=previous;});
-  const h=harness(),d=h.draft(),host=document.createElement('main'),opened=[];
-  const view=new OpeningView({host,draft:d,workspace:{id:'w1',title:'Outcome'},open:(route,title)=>opened.push([route,title])});
-  await d.load();d.edit({title:'Shared',body:'Original'});await d.save();
-  const other=harness({core:h.core}).draft();await other.load();other.edit({body:'Phone words'});await other.save();
-  d.edit({body:'Laptop words'});await d.save();await settled(d);
-  test('the opening page offers you and the outcome\'s members as one row of names tapped once, with no checkboxes',async t=>{
+test('the opening page offers you and the outcome\'s members as one row of names tapped once, with no checkboxes',async t=>{
   const previous=globalThis.document;globalThis.document=dom();t.after(()=>{globalThis.document=previous;});
   const h=harness(),d=h.draft(),host=document.createElement('main');
   const view=new OpeningView({host,draft:d,workspace:{id:'w1',title:'Outcome'},open:()=>{}});
@@ -356,15 +480,18 @@ test('the opening page shows both versions in a conflict and Check and Send agai
   assert.equal(view.chips.children[0].onclick,undefined,'you are not a button to take yourself out');
 });
 
-const texts=node=>[node.textContent,...node.children.flatMap(texts)];
-  const shown=texts(view.conflict);
-  assert.equal(view.conflict.hidden,false);assert.equal(view.sendButton.disabled,true);
-  assert.ok(shown.some(x=>x.includes('Laptop words')),'your writing is shown');
-  assert.ok(shown.some(x=>x.includes('Phone words')),'the saved version is shown');
-  assert.ok(shown.includes('Saved version · revision 2'));
-  const keep=view.conflict.children.find(x=>x.textContent==='Keep my writing');
-  await keep.onclick();await settled(d);
-  assert.equal(view.conflict.hidden,true);assert.equal(h.core.openings.get('o1').body,'Laptop words');assert.equal(view.state.textContent,'Saved');
+test('the opening page saves across devices without a chooser and keeps Check and Send again for an unknown send',async t=>{
+  const previous=globalThis.document;globalThis.document=dom();t.after(()=>{globalThis.document=previous;});
+  const h=harness(),d=h.draft(),host=document.createElement('main'),opened=[];
+  const view=new OpeningView({host,draft:d,workspace:{id:'w1',title:'Outcome'},open:(route,title)=>opened.push([route,title])});
+  await d.load();d.edit({title:'Shared',body:'Original'});await d.save();
+  const other=harness({core:h.core}).draft();await other.load();other.edit({body:'Phone words'});await other.save();
+  d.edit({body:'Laptop words'});await d.save();await settled(d);
+  assert.equal(view.body.value,'Laptop words');assert.equal(view.state.textContent,'Saved');
+  assert.equal(view.notice.hidden,true);
+  assert.doesNotMatch(texts(host).join(' '),/changed on another device|Keep my writing|Use the saved version|Phone words/i);
+  assert.deepEqual([view.sendButton.disabled,view.discard.disabled,view.addImage.disabled],[false,false,false]);
+  assert.equal(h.core.openings.get('o1').body,'Laptop words');
   h.api.hooks['opening.publish']=async()=>{throw Error('offline');};
   await view.sendButton.onclick();
   assert.equal(view.outcome.hidden,false);assert.equal(view.sendButton.hidden,true);assert.equal(view.discard.hidden,true);
@@ -387,7 +514,7 @@ test('a save whose answer was lost is kept on this device and re-sent first afte
     const lost=h.commands('opening.save')[1];assert.deepEqual(h.store.rows.get('o1').save.envelope,lost,way);
     assert.equal(await d.follow(),false,'a commit never takes Core\'s revision over a save still owed');assert.equal(d.writing.body,'C');
     const again=h.draft();assert.equal(await again.load(),'editing');
-    assert.equal(again.conflict,null,`${way}: Core's revision 2 is this device's own save, not another device's`);
+    assert.equal(again.notice,null,`${way}: Core's revision 2 is this device's own save, not another device's`);
     assert.equal(again.writing.body,'C');assert.equal(again.status,'Not saved yet');
     await h.timers.fire();await settled(again);
     const saves=h.commands('opening.save');
@@ -395,13 +522,16 @@ test('a save whose answer was lost is kept on this device and re-sent first afte
     assert.equal(saves[3].expected.opening_revision,2);assert.equal(saves[3].args.body,'C');
     assert.equal(h.core.openings.get('o1').body,'C');assert.equal(again.status,'Saved');assert.equal(h.store.rows.has('o1'),false);
   }
-  // A lost save Core never recorded still meets a real change from another device as a conflict.
+  // A save Core never recorded retries on the phone’s newer revision only after exact replay.
   const h=harness(),d=h.draft();await d.load();d.edit({title:'T',body:'A'});await d.save();
   h.api.hooks['opening.save']=async()=>{throw Error('offline');};d.edit({body:'Laptop'});await d.save();await settled(d);
   const phone=harness({core:h.core}).draft();await phone.load();phone.edit({body:'Phone'});await phone.save();
   delete h.api.hooks['opening.save'];
   const reloaded=h.draft();await reloaded.load();await h.timers.fire();await settled(reloaded);
-  assert.equal(reloaded.conflict.remote.body,'Phone');assert.equal(reloaded.writing.body,'Laptop');assert.equal(h.core.openings.get('o1').body,'Phone');
+  const [,original,exact,retry]=h.commands('opening.save');
+  assert.deepEqual(original,exact);assert.notEqual(retry.operation_id,original.operation_id);
+  assert.deepEqual([retry.expected.opening_revision,reloaded.status,reloaded.writing.body],[2,'Saved','Laptop']);
+  assert.equal(h.core.openings.get('o1').body,'Laptop');assert.equal(h.store.rows.size,0);
 });
 
 test('Send after a lost save answer settles that save and then saves the newer writing',async()=>{
@@ -492,7 +622,7 @@ test('a link whose topic already exists says so and moves its writing to a new o
   const h=harness();h.core.topics.set('t1',{title:'Started the old way'});
   const d=h.draft(),opened=[],view=new OpeningView({host:document.createElement('main'),draft:d,workspace:{id:'w1',title:'Outcome'},open:(route,title)=>opened.push([route,title])});
   await d.load();d.edit({title:'Plan',body:'Words'});await h.timers.fire();await settled(d);
-  assert.equal(d.phase,'taken');assert.equal(d.conflict,null);assert.equal(view.conflict.hidden,true,'this is not another device’s change');
+  assert.equal(d.phase,'taken');assert.equal(d.editable,false);
   await d.save();assert.equal(h.commands('opening.save').length,1,'nothing re-sends into the same refusal');
   assert.throws(()=>d.edit({body:'x'}),/cannot be changed/);await assert.rejects(d.send(),/cannot be sent/);
   assert.ok(texts(view.outcome).includes('This link can no longer start a topic'));assert.equal(view.sendButton.hidden,true);
@@ -572,7 +702,7 @@ test('a settled draft follows another device\'s save, send and discard; an uncha
   }
 });
 
-test('follow leaves writing that is not yet saved alone, and the next save meets the change as a conflict with the writing kept', async () => {
+test('follow protects unsaved writing until its next save supersedes the change from another device', async () => {
   const cases = {
     'unsaved writing': async d => { d.edit({ body: 'Mine' }); },
     'a save under way': async (d, h) => { d.edit({ body: 'Mine' }); h.api.hooks['opening.save'] = async () => new Promise(() => {}); d.save(); await tick(); },
@@ -597,15 +727,14 @@ test('follow leaves writing that is not yet saved alone, and the next save meets
     assert.deepEqual([d.base, d.writing.body], [base, body], `${why}: the writing and its base are untouched`);
     assert.equal(h.calls.filter(x => x.kind).length, sends, `${why}: follow sends nothing`);
   }
-  // The person's unsaved writing meets the phone's save as the conflict panel, with nothing lost.
+  // The next autosave keeps the writing and reaches the other device.
   const h = harness(), d = h.draft(); await d.load(); d.edit({ title: 'T', body: 'A' }); await d.save(); await settled(d);
   const phone = harness({ core: h.core }).draft(); await phone.load();
   d.edit({ body: 'Mine' }); phone.edit({ body: 'From the phone' }); await phone.save();
   assert.equal(await d.follow(), false);
   await h.timers.fire(); await settled(d);
-  assert.ok(d.conflict, 'Keep my writing / Use the saved version');
-  assert.equal(d.writing.body, 'Mine'); assert.equal(d.conflict.remote.body, 'From the phone');
-  assert.equal(await d.follow(), false, 'a draft in conflict is not settled either');
+  assert.deepEqual([d.status,d.writing.body,d.notice],['Saved','Mine',null]);
+  assert.equal(await phone.follow(),true);assert.equal(phone.writing.body,'Mine');
   // A read that fails changes nothing; the next commit reads again.
   const g = harness(), e = g.draft(); await e.load(); e.edit({ title: 'T', body: 'A' }); await e.save(); await settled(e);
   g.api.hooks['view:opening'] = async () => { throw Error('offline'); };
