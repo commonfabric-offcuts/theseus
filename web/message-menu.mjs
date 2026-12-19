@@ -33,6 +33,7 @@ import { archiveDossierKey, fileDossierKey, readerMessageKey, pageItself, writin
 import { copyKey, onMac } from './writing-input.mjs';
 import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, ungivenThumb, answerOf, ANSWER_WORDS } from './reactions.mjs';
+import { replyPill, paintReplyPill } from './reply-pill.mjs';
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow, preparedDossierOf } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
@@ -210,6 +211,14 @@ export class MessageMenu {
         event.preventDefault(); event.stopPropagation();
         this.light(entry);
         if (control.getAttribute('aria-disabled') !== 'true') this.act(control.dataset.cardTool ?? control.dataset.react ?? 'reply');
+        return;
+      }
+      const card = cardIn(entry), pill = replyPill(card);
+      if (pill && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
+          event.target.matches?.('.message-reactions') &&
+          event.target.closest('.message-card') === card) {
+        event.preventDefault(); event.stopPropagation();
+        this.light(entry); this.act('reply', entry);
         return;
       }
       // An earlier message's row shows whole at the first tap (reply-stacks.mjs, item 476); its tab, and the card
@@ -729,7 +738,8 @@ export class MessageMenu {
   }
   paintCardReactions(card, item) {
     paintReactions(card, item, this.viewer, this.kind, this.doc, this.pending?.(item.id) ?? null, { nameOf: this.nameOf });
-    const byline = card.closest('.reply-stack[data-unframed=true]')?.querySelector(':scope > .stack-tools');
+    const unframed = card.closest('.reply-stack[data-unframed=true]');
+    const byline = unframed?.querySelector(':scope > .stack-tools');
     if (byline) {
       let thumb = byline.querySelector('[data-tool=thumb]');
       if (mayThumb(item, this.viewer)) {
@@ -745,15 +755,44 @@ export class MessageMenu {
       } else thumb?.remove();
     }
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
-    const line = card.querySelector(':scope > .message-reactions');
+    const feedPill = this.host.contains(card) && !unframed && !item.withheld && !item.removal && !item.withdrawal;
+    let line = card.querySelector(':scope > .message-reactions');
+    if (!line && feedPill) {
+      line = this.doc.createElement('span');
+      line.className = 'message-reactions';
+      card.insertBefore(line, card.querySelector(':scope > .note-corner'));
+    }
     if (!line) return;
-    let reply = line.querySelector(':scope > .message-card-reply');
-    if (!mayReact(item, this.viewer)) { reply?.remove(); return; }
+    let slot = line.querySelector(':scope > .message-reply-slot');
+    let reply = slot?.firstElementChild ?? line.querySelector(':scope > .message-card-reply');
+    if (!feedPill) {
+      if (slot) { slot.remove(); reply = null; }
+      if (!mayReact(item, this.viewer)) { reply?.remove(); return; }
+    }
     if (!reply) {
       reply = this.doc.createElement('button');
       reply.type = 'button';
       reply.className = 'message-card-reply';
       reply.append(glyph('reply', this.doc, 18));
+    }
+    if (feedPill) {
+      const tools = line.querySelector(':scope > .message-card-tools');
+      if (!slot) {
+        const label = this.doc.createElement('span'), key = this.doc.createElement('kbd');
+        label.className = 'message-reply-label';
+        key.textContent = 'R';
+        key.setAttribute('aria-hidden', 'true');
+        reply.replaceChildren(glyph('reply', this.doc, 14), label, key);
+        reply.setAttribute('data-reply-pill', '');
+        reply.setAttribute('aria-keyshortcuts', 'R');
+        slot = this.doc.createElement('span');
+        slot.className = 'message-reply-slot';
+        slot.append(reply);
+      }
+      reply.dataset.author = this.nameOf?.(item.author_id) ?? item.author_id;
+      if (slot.parentElement !== line || tools && slot.nextElementSibling !== tools) line.insertBefore(slot, tools);
+      paintReplyPill(card);
+      return;
     }
     const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
     if (reply.getAttribute('aria-label') !== label) reply.setAttribute('aria-label', label);
@@ -814,7 +853,8 @@ export class MessageMenu {
       tools = this.doc.createElement('span');
       tools.className = 'message-card-tools';
       tools.append(show, open);
-      line.insertBefore(tools, line.querySelector(':scope > .message-card-reply'));
+      const reply = line.querySelector(':scope > .message-card-reply');
+      line.insertBefore(tools, reply);
     }
     const [show, open] = tools.children;
     if (show.hidden === full) show.hidden = !full;
@@ -921,6 +961,14 @@ export class MessageMenu {
         event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
     // Nor under a drawer or sheet open over the page, which makes the page inert.
     if (this.doc.querySelector('dialog[open]:not([data-card-reply])') || this.host.closest('[inert]')) return;
+    if (event.key?.toLowerCase() === 'r' && !event.shiftKey && !event.repeat && this.host.contains(at)) {
+      const entry = this.entryOf(at), card = entry && cardIn(entry);
+      if (card?.contains(at) && !this.barless(entry) && replyPill(card)) {
+        event.preventDefault(); event.stopPropagation();
+        this.light(entry); this.act('reply', entry);
+        return;
+      }
+    }
     // These keys scroll the feed through the browser's own default action.
     // A control's Space/Home/End belongs to that control, not to navigation.
     if (['PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {

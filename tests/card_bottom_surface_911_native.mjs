@@ -23,8 +23,9 @@ async function inspectRow(card) {
     const style = getComputedStyle(row);
     const controls = [...row.querySelectorAll(
       ':scope > :is(.reaction-first,.reaction-count,.reaction-choice,.reaction-pending,.message-card-tools,.message-card-reply), ' +
-      ':scope > .message-emoji > :is(.emoji-add,.emoji-chip)',
-    )].filter(control => control.getClientRects().length);
+      ':scope > .message-emoji > :is(.emoji-add,.emoji-chip), ' +
+      ':scope > .message-reply-slot > [data-reply-pill]',
+    )].filter(control => control.getClientRects().length && getComputedStyle(control).visibility === 'visible');
     const cardPaint = getComputedStyle(element);
     const bottom = element.getBoundingClientRect().bottom - parseFloat(cardPaint.paddingBottom) - parseFloat(cardPaint.borderBottomWidth);
     const box = row.getBoundingClientRect();
@@ -218,7 +219,8 @@ try {
       for (const selector of ['reaction-first', 'emoji-add', 'message-card-tools', 'message-card-reply'])
         assert.ok(next.controls.some(control => control.name.includes(selector)), JSON.stringify(next));
       for (const control of next.controls) {
-        assert.equal(control.fill, transparent, variant + ' ' + control.name);
+        const fill = control.name.includes('message-card-reply') ? 'rgb(21, 27, 28)' : transparent;
+        assert.equal(control.fill, fill, variant + ' ' + control.name);
         assert.equal(control.opacity, '1', variant + ' ' + control.name);
       }
       const row = scroller.locator(':scope > .message-reactions');

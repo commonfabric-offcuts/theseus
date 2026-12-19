@@ -13,6 +13,7 @@ import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 for (const [name, get] of Object.entries({ ownerDocument() { return this.document; }, parentElement() { return this.parent; },
   parentNode() { return this.parent; }, firstElementChild() { return this.children[0] ?? null; } }))
   Object.defineProperty(Element.prototype, name, { configurable: true, get });
+Element.prototype.hasAttribute = function (name) { return this.getAttribute(name) !== null; };
 
 const value = on => ({ version: on ? 1 : 0, thumbs: on ? [{ actor_id: 'reader' }] : [], answers: [], thumb_revision: on ? 1 : 0, answer_revision: 0 });
 const item = (id = 'm', on = false) => ({ id, seq: 1, author_id: 'writer', body: 'Exact words', unread: true, reactions: value(on) });
@@ -106,10 +107,13 @@ for (const retirement of ['retire', 'changeAuthority']) test(`1238 ${retirement}
 test('1238 actual menu paints only the selected card and preserves another card and its reactions', () => {
   const doc = miniDocument(), cards = [doc.createElement('button'), doc.createElement('button')], items = [item(), item('other', true)];
   cards.forEach((card, i) => { card.dataset.id = items[i].id; reactions.paintReactions(card, items[i], 'reader', 'human', doc); });
+  const host = doc.createElement('section');
+  host.append(...cards);
+  host.querySelectorAll = () => { throw Error('Full feed visited'); };
   const untouched = cards[1].querySelector('.message-reactions'), count = untouched.children[0], painted = [];
   const menu = Object.assign(Object.create(MessageMenu.prototype), {
     doc, item: id => items.find(item => item.id === id), viewer: 'reader', kind: 'human', pending: () => true, clipped: () => false,
-    lit: cards[0], paintBar: () => painted.push('bar'), host: { querySelectorAll() { throw Error('Full feed visited'); } },
+    lit: cards[0], paintBar: () => painted.push('bar'), host,
   });
   menu.paintMessage('m', cards[0]);
   assert.equal(cards[0].querySelector('.reaction-pending')?.textContent, '👍 Saving…');

@@ -69,6 +69,12 @@ try {
     const root = page.locator(`[id="reply-${id}-composer"]`);
     const field = page.locator(`[id="reply-${id}-writing-body"]`);
     const close = root.locator('.card-reply-close');
+    const clearKept = async () => {
+      if (await root.getAttribute('data-reply-pill-composer') !== null) {
+        await press(root.locator(`[id="reply-${id}-plus-button"]`));
+        await press(root.getByRole('button', { name: 'Clear reply', exact: true }));
+      } else await press(close);
+    };
     const named = root.locator(`[id="reply-${id}-recipient-chips"] [data-name="${facts.agent}"]:is(.chip, [aria-pressed="true"])`);
     const undo = page.getByRole('button', { name: 'Undo', exact: true });
     await page.goto(facts.origin + '/?topic=' + topic);
@@ -79,7 +85,7 @@ try {
     await field.waitFor();
     assert.equal(await field.inputValue(), '');
     assert.equal(await named.count(), 1);
-    await press(close);
+    await clearKept();
     await undo.waitFor();
     assert.equal(await field.isVisible(), false);
     const toast = page.locator('.card-reply-undo-tray');
@@ -88,7 +94,6 @@ try {
     else assert.ok(toastBox.y + toastBox.height <= 900 - 44, 'Undo leaves the bottom touch targets clear');
     await page.screenshot({ path: path.join(evidence, `reply-cleared-${width}.png`) });
     const cleared = await read();
-    assert.equal(await close.getAttribute('aria-label'), 'Close and clear the reply');
     for (const list of ['quotes', 'attachments', 'addressees']) assert.deepEqual(cleared[list], []);
     assert.equal(cleared.intent ?? null, null);
     assert.equal(cleared.reply_to ?? null, null);
@@ -120,7 +125,7 @@ try {
     assert.deepEqual(original.quotes, [quote]);
     assert.deepEqual(original.addressees, [facts.agent]);
     assert.equal(original.intent, 'ask');
-    await press(close);
+    await clearKept();
     await undo.waitFor();
     assert.equal(await field.isVisible(), false);
     assert.deepEqual((await read()).attachments, []);
@@ -150,9 +155,9 @@ try {
     const pendingImage = root.locator('.image-choice').filter({ hasText: pendingName });
     await pendingImage.waitFor();
     try {
-      await press(close);
+      await clearKept();
       await undo.waitFor();
-      assert.equal(await field.isVisible(), false, '× closes during an active attachment upload');
+      assert.equal(await field.isVisible(), false, 'Clear reply closes during an active attachment upload');
       assert.deepEqual((await read()).attachments, []);
     } finally { await uploadRoute.abort().catch(() => {}); }
     await press(undo);
@@ -173,7 +178,7 @@ try {
     for (let n = 0; n < 100 && (await read()).attachments.length !== 2; n++)
       await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal((await read()).attachments.length, 2, 'the resumed selection reaches the restored draft');
-    await press(close);
+    await clearKept();
     await undo.waitFor();
     assert.deepEqual((await read()).attachments, []);
     await page.close();
