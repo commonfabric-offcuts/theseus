@@ -75,6 +75,16 @@ try {
             el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1);
           await shot('failed');
           assert.ok(result.retryFits, 'the whole retry instruction fits');
+          if (phone) {
+            const row = await page.locator('#inline-save-state').evaluate(el => {
+              const rect = el.getBoundingClientRect(), line = parseFloat(getComputedStyle(el).lineHeight);
+              const audience = document.getElementById('inline-writing-to').getBoundingClientRect();
+              return { below: rect.top >= audience.bottom, oneLine: rect.height <= line + 1,
+                fullRow: el.parentElement.clientWidth >= document.getElementById('inline-composer').clientWidth - 46,
+                dot: parseFloat(getComputedStyle(el, '::before').width) > 0 };
+            });
+            assert.deepEqual(row, { below: true, oneLine: true, fullRow: true, dot: true });
+          }
           assert.equal((await messages(words)).length, 0);
           assert.equal(await page.getByRole('button', { name: /^(Check confirmation|Review .*repl|Set aside \d)/ }).count(), 0);
           assert.equal(await page.locator('#inline-send').isEnabled(), true);
