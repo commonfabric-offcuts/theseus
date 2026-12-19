@@ -69,6 +69,8 @@ export async function compositionChecks({page, engine, reset, output}) {
       field.textContent = data;
       getSelection().collapse(field.firstChild, data.length);
       field.dispatchEvent(new InputEvent('input', init));
+      const undo = new InputEvent('beforeinput', {inputType:'historyUndo', bubbles:true, cancelable:true});
+      if (field.dispatchEvent(undo)) throw Error('Allowed menu Undo during composition');
       if (field.textContent !== data) throw Error('Redrew a live composition');
     }
   });

@@ -6,6 +6,7 @@ import {
 } from './message-format.mjs';
 import { onMac, selectAllKey } from './writing-input.mjs';
 
+const insertions = new Set(['insertText', 'insertReplacementText', 'insertFromDictation', 'insertFromPaste']);
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const words = new Intl.Segmenter(undefined, { granularity: 'word' });
 
@@ -270,25 +271,29 @@ export function renderedInput(field, {body = '', caret} = {}) {
   const plainText = event => event.dataTransfer?.getData('text/plain') || event.data;
 
   field.addEventListener('beforeinput', event => {
-    const type = event.inputType ?? '';
-    const target = event.getTargetRanges?.()[0];
     if (composing) {
+      // A menu Undo must not touch the browser's provisional text either.
+      if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+        event.preventDefault();
+        return;
+      }
+      const target = event.getTargetRanges?.()[0];
       // A keyboard can reconvert a word behind the caret. Only the first
       // target still refers to our drawing. Later ones select provisional text.
       if (composing.first && composing.range.start === composing.range.end && target && !target.collapsed) {
         composing.range = read(target) ?? composing.range;
       }
       composing.first = false;
-      if (type === 'insertFromComposition') composing.final = plainText(event);
+      if (event.inputType === 'insertFromComposition') composing.final = plainText(event);
       return;
     }
-    event.preventDefault();
     pending = null;
+    event.preventDefault();
+    if (!event.cancelable && !insertions.has(event.inputType)) return;
+    const type = event.inputType ?? '';
+    const target = event.getTargetRanges?.()[0];
     // The final insertion can also arrive after compositionend.
     if (type === 'insertFromComposition' || type === 'deleteCompositionText') return;
-    const insertion = type === 'insertText' || type === 'insertReplacementText' ||
-      type === 'insertFromDictation' || type === 'insertFromPaste';
-    if (!event.cancelable && !insertion) return;
     // Browsers can canonicalize a caret after **bold** to the end of
     // its text node, inside the marks. Only take an expanded target when
     // the operation itself selects words (e.g. word deletion or correction).
@@ -302,7 +307,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
       (collapsed || type === 'insertReplacementText' || type === 'insertFromDictation')
       ? read(target) : current;
     if (!range) return;
-    if (insertion) {
+    if (insertions.has(type)) {
       const text = plainText(event);
       if (!event.cancelable) {
         saved = current;
@@ -376,7 +381,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
   field.addEventListener('mousedown', placeLink, {capture: true, signal});
   field.addEventListener('click', placeLink, {capture: true, signal});
   field.addEventListener('keydown', event => {
-    if (composing || event.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing) return;
     if (selectAllKey(event, onMac(view.navigator))) {
       event.preventDefault();
       setSelectionRange(0, field.value.length);
