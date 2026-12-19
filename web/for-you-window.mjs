@@ -1,4 +1,5 @@
 import { isPictureAttachment } from './api.mjs';
+import { swipeLanding } from './after-paint.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
@@ -1440,6 +1441,13 @@ export class ForYouWindow {
   place() {
     const frame = this.frame;
     if (!frame?.panel.isConnected || frame.panel.hidden) return;
+    // Both a live repaint and a resize can measure the composer. Wait
+    // for the moving center once, then use the current window and bounds.
+    const landing = this.docked && swipeLanding(this.win);
+    if (landing) {
+      this.afterFlight ??= landing.then(() => { this.afterFlight = null; this.schedulePlace(); });
+      return;
+    }
     if (this.docked) this.dock = this.dockBounds();
     const height = frame.resizing ? frame.state.height : this.windowHeight;
     frame.place({ width: this.docked ? this.dock.width : frame.state.width, height });

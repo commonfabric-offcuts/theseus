@@ -2279,6 +2279,8 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray > .release-toast[data-tone=trouble]::before { background:#e6b655; }
 .toast-tray > .release-toast > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .toast-tray > .release-toast > .dossier-notice-with-title { white-space:pre; }
+.toast-tray:has(> .draft-move-notice) { max-width:min(40rem,var(--toast-width,calc(100vw - 2rem))); }
+.toast-tray > .draft-move-notice > span,
 .toast-tray > .release-toast[data-tone=trouble] > span,
 .toast-tray > .connection-toast > span { display:block; white-space:normal; overflow-wrap:anywhere; }
 .toast-tray button {
@@ -2302,9 +2304,38 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray > .connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
 .connection-toast small { color:var(--muted); font-size:inherit; }
 .connection-toast button:last-child[aria-label="Dismiss update notice"] { border-color:transparent; }
-.connection-phone-copy { display:none; }
+.connection-phone-copy, .connection-link-prefix { display:none; }
+.toast-tray:has(> [data-reload]) { height:max-content; align-content:start; max-width:min(30rem,calc(100vw - 2rem)); }
+.toast-tray > [data-reload] { flex-wrap:nowrap; white-space:nowrap; }
+.toast-tray > [data-reload] > .connection-copy { flex:none; white-space:nowrap; }
+.toast-tray > [data-reload] > :is(button,a) { min-height:44px; min-width:44px; }
+.toast-tray > [data-reload] > a { display:inline-flex; align-items:center; }
 @media (max-width:760px) {
+  #messages > #new-message-sheet:not([open]):has(> #inline-composer:not([hidden])) {
+    margin-top:calc(max(2rem,var(--phone-notice-room,0px)) + var(--arrival-room,0px));
+  }
+  /* Keep the footer scrollable between the pinned header and the notice,
+     even when the keyboard leaves very little space. */
+  #new-message-sheet[open]:has(> .toast-tray > [data-reload]) > #inline-composer {
+    --pencil-height-limit:max(9rem,calc(var(--vv-height,100dvh) - var(--phone-notice-room,0px) - var(--topic-bar-clearance,3rem) - 3rem));
+    max-height:var(--pencil-height-limit);
+  }
+  #messages:has(> #new-message-sheet[open]) {
+    margin-block-end:max(0px,calc(var(--phone-sheet-tail,0px) + var(--phone-notice-room,0px)
+      + 100dvh - var(--vv-height,100dvh) - var(--vv-top,0px)));
+  }
+  /* Keep the reload row measurable so the same offer can return on resize. */
+  .toast-tray[data-defer-reload] > [data-reload] { visibility:hidden; }
+  .toast-tray[data-defer-reload] > [data-reload]:not(:only-child) { position:absolute; bottom:0; }
+  .toast-tray[data-defer-reload]:has(> [data-reload]:only-child) { pointer-events:none; }
   .toast-tray { justify-items:stretch; }
+  .toast-tray:not([data-local]):has(> [data-reload]) {
+    bottom:var(--toast-bottom,calc(4rem + env(safe-area-inset-bottom)));
+  }
+  /* The phone drawer covers the resting sheet. Leave its actions reachable. */
+  [data-things-open] .toast-tray:not([data-local]):has(> [data-reload]) {
+    top:max(.5rem,env(safe-area-inset-top)); bottom:auto;
+  }
   .toast-tray:not([data-local]) {
     left:1rem; right:1rem; bottom:max(calc(4rem + env(safe-area-inset-bottom)), var(--toast-bottom, 0px)); width:auto; max-width:none;
   }
@@ -2314,6 +2345,13 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .toast-tray kbd { display:none; }
   .connection-desktop-copy { display:none; }
   .connection-phone-copy { display:inline; }
+  .toast-tray > [data-reload] { gap:.4rem; padding-inline:.55rem; }
+  .toast-tray > [data-reload] > button { padding-inline:.4rem; }
+}
+@media (width < 420px) {
+  .toast-tray > [data-reload] > .connection-copy { display:none; }
+  .connection-link-prefix { display:inline; white-space:pre; }
+  .toast-tray > [data-reload] { gap:.25rem; padding-inline:.375rem; font-size:clamp(.8125rem,4vw,.9375rem); }
 }
 @media (prefers-reduced-motion:reduce) {
   .connection-toast[data-connecting]::after { animation:none; }
