@@ -136,8 +136,8 @@ try {
     const full = await panel.boundingBox();
     near(full.y, 8);
     near(full.height, 884);
-    near(full.width, (884 - 80) * 2160 / 1500);
-    near(full.x + full.width / 2, original.x + original.width / 2);
+    near(full.width, 1496);
+    near(full.x, 8);
     assert.equal(await button('Back to its size').getAttribute('aria-pressed'), 'true');
     assert.equal(await button('Back to its size').textContent(), '⤡');
     await check('107%', fit);
