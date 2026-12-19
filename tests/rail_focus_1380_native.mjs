@@ -57,12 +57,13 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(6500);
     page.on('pageerror', err => failures.push(err.message));
-    await page.addInitScript(({ instance, actor, look }) => {
+    await page.addInitScript(({ instance, actor, look, phone }) => {
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('theseus-highlight', '2');
-      localStorage.setItem('theseus-rail-spacing', look === 'black' ? 'compact' : 'regular');
+      // Only Roomy shows the phone's question cycle button.
+      localStorage.setItem('theseus-rail-spacing', phone ? 'roomy' : look === 'black' ? 'compact' : 'regular');
       localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
-    }, { instance, actor, look });
+    }, { instance, actor, look, phone });
     const outcome = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
     const name = outcome.locator('.ol-name'), folder = outcome.locator('.ol-folder-name').first();
     const topic = outcome.locator('a[data-topic-id="t1"]').first();
