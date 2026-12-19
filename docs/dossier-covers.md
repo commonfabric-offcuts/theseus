@@ -655,6 +655,18 @@ send time, and sequence from the existing cover read. Source-free waits use
 the cover’s writer and time. The Now and Next strip contains only those
 authored rows. Waits for other readers keep their existing lines.
 
+Fenced code wraps inside the cover. **Copy** takes the full block, including
+lines hidden by the twelve-line preview. If the source read cuts a block
+short, open the whole message to copy it.
+
+An Ask or proposed payload shows a draft in full when its message has one
+top-level fence and the text inside is longer than the surrounding prose.
+**Copy message** below the draft copies just the text inside the fence.
+This shortcut requires the complete source and no other fenced blocks.
+The preview keeps a fenced draft even when its opening line doubles as
+the question or its text matches the payload title. Beside an HTML
+preview, code blocks keep **Copy** and the surrounding prose stays literal.
+
 After a choice, go-ahead answer, or acceptance commits from the block, a
 three-second receipt holds its place. A recorded choice then appears in
 Decided on that open cover. The existing rules govern when a decision passage

@@ -284,7 +284,7 @@ export function refreshCoverItemStages(sheet, items) {
 // Group the existing painter's nodes, keeping their source maps/links/marks.
 // A heading owns through the next heading of the same or higher level (14897).
 export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
-  const nodes = formatNodes(text, { doc });
+  const nodes = formatNodes(text, { doc, copyFences: true });
   const blocks = parseBlocks(text, { coverFragments: true });
   const progress = coverShapeNodes(doc, nodes, blocks);
   const evidence = foldCoverEvidence(doc, nodes, blocks);

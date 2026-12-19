@@ -12,8 +12,9 @@ the new words.
 
 import json
 import unittest
+from unittest import mock
 
-from aim_next import hosted_notice, message_edit
+from aim_next import Store, hosted_notice, message_edit
 import test_agent_verbs
 import test_message_edit
 
@@ -425,9 +426,66 @@ class EditVerbCase(test_agent_verbs.AgentVerbCase):
     """`edit MESSAGE --expected N TEXT|-` (docs/agent-cli.md)."""
 
     def posted(self):
-        code, out, err = self.run_cli("post", "t1", FIRST)
+        code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Separate release report.", FIRST)
         self.assertEqual((code, err), (0, ""))
         return out.split()[1]
+
+    def ask(self):
+        code, out, err = self.run_cli("post", "t1", "--asks", "owner", "--divergence-reason", "New schedule.",
+                                      "--option", "Monday", "--option", "Friday", "--default", "Monday", "Which day?")
+        self.assertEqual((code, err), (0, ""), out)
+        return self.latest()[0]
+
+    def test_edit_reminds_only_while_the_ask_is_open(self):
+        ask = self.ask()
+        for revision, text in enumerate(("Which weekday?", "Which day next week?"), start=1):
+            code, out, err = self.run_cli("edit", ask, "--expected", str(revision), text)
+            self.assertEqual((code, err), (0, ""), out)
+            self.assertEqual(out.splitlines()[1:], [
+                "Only the body changes. The question heading, choices and default stay the same. "
+                f"To change them, run aim-next withdraw {ask} and send a new Ask."])
+        self.committed(self.command("message.choose", {"ordinal": 0}, target={"message_id": ask},
+                                    expected={"message_revision": 3}))
+        code, out, err = self.run_cli("edit", ask, "--expected", "3", "Which day next week works?")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(len(out.splitlines()), 1)
+
+    def test_edit_keeps_structured_output_and_skips_withdrawn_asks(self):
+        ask = self.ask()
+        code, out, err = self.run_cli("--json", "edit", ask, "--expected", "1", "Which weekday?")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.committed(json.loads(out))["revision"], 2)
+        self.assertEqual(self.run_cli("withdraw", ask)[0], 0)
+        code, out, err = self.run_cli("edit", ask, "--expected", "2", "Which day next week?")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(len(out.splitlines()), 1)
+
+    def test_reminder_read_failure_does_not_undo_a_saved_edit(self):
+        ask = self.ask()
+        original = Store.view
+
+        def offline(store, actor, name, args):
+            if name == "post_edit_hint":
+                raise OSError("Unavailable")
+            return original(store, actor, name, args)
+
+        with mock.patch.object(Store, "view", offline):
+            code, out, err = self.run_cli("edit", ask, "--expected", "1", "Which weekday?")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines(), [f"edited {ask} to revision 2 (corrections: 0; unread again: 0)"])
+        self.assertIn("Which weekday?", self.run_cli("read", "t1")[1])
+
+    def test_editing_a_reply_does_not_record_reading_the_parent(self):
+        root = self.committed(self.command("message.post", {"body": "The plan."},
+                                          target={"topic_id": "t1"}))["message_id"]
+        args = {"body": FIRST, "reply_to": root, "reply_without_quote": "Reporting on the whole plan."}
+        reply = self.committed(self.command("message.post", args, actor="agent-a",
+                                            target={"topic_id": "t1"}))["message_id"]
+        exposures = "SELECT revision FROM message_exposures WHERE message_id=? AND actor_id='agent-a'"
+        self.assertEqual(self.sql(exposures, (root,)), [])
+        code, out, err = self.run_cli("edit", reply, "--expected", "1", self.latest()[3].replace(FIRST, FIXED))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.sql(exposures, (root,)), [])
 
     def test_edit_saves_new_words_in_place_as_one_message(self):
         message = self.posted()

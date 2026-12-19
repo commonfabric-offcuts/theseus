@@ -2565,8 +2565,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if error and error.get("code") in ("AUTHORITY_CHANGED", "BINDING_MISMATCH"):
             if before:
                 self.fail(error)
-            self.out.problem("The post was recorded. Its edit fence could not be read (%s): %s" %
-                             (error["code"], error.get("message", "")))
+            saved = "edit" if args.get("include_open_ask") else "post"
+            self.out.problem("The %s was recorded. Its edit fence could not be read (%s): %s" %
+                             (saved, error["code"], error.get("message", "")))
+        if args.get("include_open_ask"):
+            if found.get("open_ask"):
+                self.out.plain("Only the body changes. The question heading, choices and default stay the same. "
+                               f"To change them, run aim-next withdraw {args['message_id']} and send a new Ask.")
+            return
         hint = found.get("edit")
         if hint:
             command = "aim-next edit %s --expected %s -" % (hint["message_id"], hint["revision"])
@@ -2769,6 +2775,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             result = self.command("message.edit", target, {"body": self.text()}, {"message_revision": options.expected})
         self.out.plain("edited %s to revision %s (corrections: %s; unread again: %s)" % (
             result["message_id"], result["revision"], result["corrections"], result.get("unread_again", 0)))
+        self.post_edit_hint({"message_id": result["message_id"], "include_open_ask": True})
 
     def do_whisper(self):
         """A person's whisper to one other actor, or an agent's reply to a person's whisper (--reply-to)."""

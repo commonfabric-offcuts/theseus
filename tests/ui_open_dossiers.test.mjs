@@ -309,3 +309,34 @@ test('the Dock shortcut follows the live center before the swipe updates the row
   }
   assert.deepEqual(calls, [['close', 'new'], ['quiet', 'old']]);
 });
+
+test('an Archive follows a newly selected tag through refill and recovers both copies on refusal', async () => {
+  const doc = miniDocument(), page = { items: new Map([['a', { root_id: 'a' }]]) };
+  const list = () => {
+    const item = doc.createElement('li'), button = doc.createElement('button');
+    Object.defineProperty(button, 'parentElement', { value: item });
+    button.ownerDocument = doc;
+    item.append(button);
+    return { rows: new Map([['a', { button }]]), item };
+  };
+  const popList = list(), railList = list();
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, unfiltered: page, popList, popup: { open: false }, archiveFolds: new Map(),
+    rail: { list: railList, part: { details: {}, paintDisclosure() {} } },
+    readCurrent: () => true, holdScroll: () => ({ unchanged: () => true, restore() {} }),
+    shown() {}, paint() {}, holdLoading() {}, read: async () => ({ items: [], counts: { open: 0 }, next_cursor: null }),
+  });
+  const first = dock.foldArchive('a');
+  assert.deepEqual(dock.fullRows(), []);
+  for (const view of [popList, railList]) assert.equal(view.item.hidden, true);
+  first.restore();
+  assert.deepEqual(dock.fullRows(), [{ root_id: 'a' }]);
+  for (const view of [popList, railList]) assert.equal(view.item.hidden, false);
+  const second = dock.foldArchive('a');
+  dock.setTag({ key: 'trail' });
+  first.restore();
+  assert.equal(railList.item.hidden, true, 'the earlier refusal cannot undo a later Archive');
+  second.confirmed();
+  await dock.readRows(dock.railPage);
+  assert.equal(dock.archiveFolds.size, 0, 'a tagged refill releases the row for Undo');
+});

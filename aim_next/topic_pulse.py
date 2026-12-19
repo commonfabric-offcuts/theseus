@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 
+from . import delivery
 from .agent_tldr import headline_has_sentence_break
 from .contract import LIMITS, Refusal, _identifier, _json, _revision
-from .delivery import _now_ms
 from .message_edit import held_refusal, is_held
-from .stacks import StackRoots
+from .stacks import StackRoots, VISIBLE_STACK_PARENT
+from .whispers import VISIBLE
 
 
 PULSE_UP = [
@@ -32,6 +33,39 @@ PULSE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM topic_pulses)"
 
 LATEST = ("SELECT revision,headline,moves,writer_id,written_ms FROM topic_pulses "
           "WHERE topic_id=? ORDER BY revision DESC LIMIT 1")
+
+
+HOUR_MS = 3_600_000
+# Apply visibility before LIMIT so another pair's whispers cannot displace
+# activity or change the cap flag. Return the first old row even if private
+# so a reader with no recent public traffic can still stop at the cutoff.
+ACTIVITY = (
+    "SELECT m.sent_ms, p.id IS NULL AS birth FROM messages m INDEXED BY topic_messages "
+    "LEFT JOIN messages p ON " + VISIBLE_STACK_PARENT +
+    " WHERE m.topic_id=:topic AND (m.sent_ms IS NULL OR m.sent_ms<:start OR "
+    "(m.sent_ms<=:now AND " + VISIBLE + " AND (m.private_to IS NULL OR m.private_to=:actor))) "
+    "ORDER BY m.seq DESC LIMIT :probe")
+
+
+def _activity(db, actor, topic_id, now):
+    start = now - 24 * HOUR_MS
+    limit = LIMITS["pulse_activity_messages"]
+    buckets, births, capped = [0] * 24, [], False
+    rows = db.execute(ACTIVITY, {"actor": actor, "topic": topic_id, "start": start,
+                                 "now": now, "probe": limit + 1})
+    for index, row in enumerate(rows):
+        sent = row["sent_ms"]
+        if sent is None or sent < start:
+            break
+        if index == limit:
+            capped = True
+            break
+        # Equal elapsed hours across civil-time changes, including now in the last one.
+        buckets[min((sent - start) // HOUR_MS, 23)] += 1
+        if row["birth"]:
+            births.append(sent)
+    return {"start_ms": start, "end_ms": now, "buckets": buckets,
+            "dossier_births_ms": sorted(births), "capped": capped}
 
 
 def _latest(db, topic_id):
@@ -85,7 +119,7 @@ class TopicPulse:
         _revision(envelope["expected"], "pulse_revision", revision)
         headline, moves = _words(envelope["args"])
         roots = StackRoots(db, actor)
-        now = _now_ms()
+        now = delivery._now_ms()
         for move in moves:
             root = move["root_id"]
             self._pulse_root(db, actor, topic, roots, root)
@@ -119,5 +153,8 @@ class TopicPulse:
                         raise
                     continue
                 pulse["moves"].append(move)
+        _, asks = self._waits_by_topic(db, [topic["id"]], reader=actor)[topic["id"]]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "pulse": pulse,
+                "activity": _activity(db, actor, topic["id"], delivery._now_ms()),
+                "asks": [ask for ask in asks if ask["actor_id"] == actor],
                 "relevant_versions": {"topic_pulse": row["revision"] if row else 0}}
