@@ -8,7 +8,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
-const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-activity.mjs', 'wheelhouse.css', 'open-dossiers.mjs']);
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-heartbeat.mjs', 'wheelhouse-activity.mjs', 'wheelhouse.css', 'open-dossiers.mjs']);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
 const { control, exit } = fixtureControl(fixture);
@@ -139,6 +139,8 @@ try {
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
       const checkLayout = async () => {
         assert.ok(await pins.isVisible());
+        assert.ok(await card.evaluate(el => el.querySelector('.wh-heartbeat').getBoundingClientRect().top ===
+          el.querySelector('.wh-update').getBoundingClientRect().top), 'schedule and update share a row');
         assert.ok(await card.evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('#topic-pins').getBoundingClientRect().top &&
           el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth));
       };
@@ -155,6 +157,27 @@ try {
           assert.equal(await page.locator('#topic-target').isVisible(), false);
         }
       }
+      // The pending request belongs to the topic across both presentations.
+      await press(strip.locator('.wh-heartbeat'));
+      await strip.getByRole('menuitemradio', { name: /By hand/ }).waitFor();
+      await press(strip.locator('.wh-mark'));
+      await strip.locator('.wh-heartbeat-menu').waitFor({ state: 'detached' });
+      await press(strip.getByRole('button', { name: 'Update now' }));
+      await strip.locator('.wh-update .item-waiting').waitFor();
+      assert.equal((await api.view('topic_pulse', { topic_id: topic })).refresh.pending, true);
+      if (!phone && look === 'black') {
+        const failMap = route => {
+          const { name, args } = route.request().postDataJSON();
+          if (name === 'topic_open_dossiers' && args.one_dossier && args.topic_id === topic)
+            return route.fulfill({ status: 500, json: { error: { code: 'UNAVAILABLE', message: 'Map unavailable.' } } });
+          return route.continue();
+        };
+        await page.route('**/api/view', failMap);
+        await press(toggle);
+        await strip.getByRole('button', { name: /Try the whole Wheelhouse again/ }).waitFor();
+        await strip.locator('.wh-update .item-waiting').waitFor();
+        await page.unroute('**/api/view', failMap);
+      }
       await toggle.focus();
       if (phone) await press(toggle);
       else await page.keyboard.press('Enter');
@@ -167,6 +190,11 @@ try {
       assert.ok(await card.locator('.wh-tile').count() > 0);
       assert.equal(await page.locator('#topic-target').isVisible(), false);
       await checkLayout();
+      await card.locator('.wh-update .item-waiting').waitFor();
+      await card.locator('.wh-heartbeat').waitFor();
+      const gap = await card.evaluate(el => el.querySelector('.wh-heartbeat').getBoundingClientRect().left -
+        el.querySelector('.wh-toggle').getBoundingClientRect().right);
+      assert.equal(gap, 8, 'Show less sits 8 px before the schedule');
       await shot('whole');
       await update(changed);
       await card.getByText(changed, { exact: true }).waitFor();
@@ -174,6 +202,7 @@ try {
       await press(toggle);
       await strip.waitFor();
       assert.equal(await strip.locator('.wh-headline').textContent(), changed);
+      await strip.getByRole('button', { name: 'Update now' }).waitFor();
       await checkLayout();
       await press(toggle);
       await card.locator('.wh-heading').waitFor();

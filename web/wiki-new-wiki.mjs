@@ -1,6 +1,7 @@
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { authorityPair } from './creation.mjs';
 import { notebookStore } from './notebook-writing.mjs';
+import { offerMove } from './draft-move.mjs';
 import { offerWikiDraftUndo } from './wiki-draft-undo.mjs';
 
 const styles = new WeakMap();
@@ -89,7 +90,24 @@ export class NewWikiSheet {
     this.doc.addEventListener('visibilitychange', () => { if (this.doc.hidden) flush(); }, { signal: this.lifetime.signal });
     if (saved) this.restore(saved);
     this.restoreEdits();
-    if (!this.row.wiki) this.showDialog();
+    if (!this.row.wiki) {
+      const previous = this.row.fromSuggestion;
+      const moving = !this.row.create && this.requestedSuggestion && !sameSource(this.requestedSuggestion, previous);
+      if (moving) {
+        // Only the suggestion changes. Core accepts either purpose, including
+        // a saved Learns draft with questions, instructions and a researcher.
+        this.row.fromSuggestion = this.requestedSuggestion;
+        this.row.error = null;
+        this.edited();
+      }
+      this.showDialog();
+      if (moving && previous) offerMove(this, ['Previous Wiki suggestion'], () => {
+        if (!this.active() || this.busy || this.row.create) return;
+        this.row.fromSuggestion = previous;
+        this.edited();
+        return true;
+      });
+    }
     else if (this.row.tell) this.showDialog();
     else if (this.row.wiki.purpose === 'learns' && (this.row.questions || this.row.error)) await this.showQuestionRetry();
     else await this.run(() => this.saveQuestions());
@@ -101,7 +119,7 @@ export class NewWikiSheet {
       request.instance_id === this.binding.instance_id && request.target?.[target] === id &&
       typeof request.operation_id === 'string' && request.operation_id.length > 0;
     if (saved.v !== 1 || !validForm(form) ||
-        (fromSuggestion != null && (!validSource(fromSuggestion) || form.purpose !== 'keeps')) ||
+        (fromSuggestion != null && !validSource(fromSuggestion)) ||
         (create && (!requestFor(create, 'wiki.create', 'topic_id', this.topic.id) ||
           !sameSource(create.args?.from_suggestion, fromSuggestion))) ||
         (wiki && (!create || typeof wiki.id !== 'string' || wiki.topic_id !== this.topic.id ||
@@ -144,9 +162,7 @@ export class NewWikiSheet {
     this.modeFields = this.node('div', 'new-wiki-mode-fields');
     this.dialogStatus = this.node('p', 'new-wiki-status');
     this.dialogStatus.setAttribute('role', 'status');
-    const savedDraft = this.requestedSuggestion && !sameSource(this.requestedSuggestion, this.row.fromSuggestion);
-    this.dialogStatus.textContent = this.row.error ?? (this.row.create ? 'The original Create is saved. Try again to check it.' :
-      savedDraft ? 'You have a saved New wiki draft. Finish it or cancel to start a different Wiki.' : '');
+    this.dialogStatus.textContent = this.row.error ?? (this.row.create ? 'The original Create is saved. Try again to check it.' : '');
     content.append(this.node('h2', 'new-wiki-title', 'New wiki'), name.host, modes, this.modeFields);
     const footer = this.node('footer', 'new-wiki-actions');
     this.closeButton = this.button(this.row.create ? 'Close' : 'Cancel', () => this.closeDialog());
@@ -279,6 +295,7 @@ export class NewWikiSheet {
 
   run(action) {
     if (this.busy || !this.active()) return;
+    this.dismissMove?.();
     this.busy = true;
     this.paintBusy();
     this.running = Promise.resolve().then(action).catch(error => {
@@ -311,8 +328,8 @@ export class NewWikiSheet {
       const sameBase = (editRevision?.id ?? null) === edit.base;
       if ((!sameWriter && !sameBase) || edit.wikiId !== (wiki?.id ?? null) ||
           questions || tell || (create && !wiki) || !validForm(edit.form) ||
-          (edit.fromSuggestion != null && (!validSource(edit.fromSuggestion) || edit.form.purpose !== 'keeps')) ||
-          (editRevision && !sameSource(edit.fromSuggestion, fromSuggestion))) {
+          (edit.fromSuggestion != null && !validSource(edit.fromSuggestion)) ||
+          (wiki && !sameSource(edit.fromSuggestion, fromSuggestion))) {
         this.clearEdit();
         return;
       }
@@ -574,6 +591,7 @@ export class NewWikiSheet {
   dispose() {
     if (this.disposed) return;
     if (this.editTimer != null) void this.save().catch(() => {});
+    this.dismissMove?.();
     this.disposed = true;
     this.lifetime.abort();
     this.dialog?.close();

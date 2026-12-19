@@ -104,6 +104,10 @@ export class ReleaseToasts {
     this.timers.clearTimeout(this.timer);
     this.target = { written: true, route: this.route() };
     const link = this.changed = linkNode(this.doc, 'What changed', this.target);
+    const prefix = this.doc.createElement('span');
+    prefix.className = 'connection-link-prefix';
+    prefix.textContent = 'Updated. ';
+    link.prepend(prefix);
     this.show('Theseus is updated.', '', link, this.button('Reload', () => this.reload()), this.button('×', () => {
       this.reload = null; this.dismiss();
     }, 'Dismiss update notice'));
@@ -160,6 +164,7 @@ export class ReleaseToasts {
     this.place();
     this.host.classList.remove('connection-toast-fade');
     this.host.toggleAttribute('data-connecting', Boolean(this.gap));
+    this.host.toggleAttribute('data-reload', Boolean(this.changed));
     this.host.dataset.tone = this.gap ? (words === 'Can’t reach Theseus.' ? 'trouble' : 'note') : 'done';
     const title = this.doc.createElement('strong'); title.textContent = words;
     this.words.replaceChildren(title);
