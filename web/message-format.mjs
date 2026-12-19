@@ -916,12 +916,15 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
     if (block.box) edgeFades(code);
     if (!copyFences || !block.fenced) return code;
     const wrap = el(doc, 'span', 'md-block md-fence', [code], span);
-    if (!block.complete) {
+    // A folded preview can supply the original fence at this source offset.
+    // Only the displayed words participate in selection and quote mapping.
+    const source = typeof copyFences === 'function' ? copyFences(block) : block;
+    if (!source?.complete) {
       const cue = el(doc, 'span', 'fence-copy-unavailable');
       cue.setAttribute('role', 'note');
       cue.setAttribute('aria-label', 'Open message to copy');
       wrap.append(placed(cue, { start: span.end, end: span.end }));
-    } else if (copyFences !== 'designed') addFenceCopy(doc, wrap, code, copyFences === 'feed');
+    } else if (copyFences !== 'designed') addFenceCopy(doc, wrap, source.words.text, copyFences === 'feed');
     return wrap;
   }
   if (block.kind === 'quote') {
@@ -1232,8 +1235,8 @@ export function formatDesignedWords(text, { doc, partial = false, concealed = []
   return { prose, links };
 }
 
-function addFenceCopy(doc, wrap, code, external) {
-  const control = fenceCopyButton(doc, code.textContent);
+function addFenceCopy(doc, wrap, text, external) {
+  const control = fenceCopyButton(doc, text);
   if (external && wrap.style?.setProperty) pairFeedFence(wrap, control);
   else {
     const end = SOURCE.get(wrap).end;
@@ -1269,7 +1272,7 @@ export function wireCodeWords(host, { doc = host.ownerDocument, editable = false
         // A designed fence can copy the visible text after mentions are filtered.
         if (designed && span && child.classList.contains('md-fence') && child.childNodes.length === 1 &&
             child.childNodes[0].classList?.contains('md-pre')) {
-          addFenceCopy(doc, child, child.childNodes[0], external);
+          addFenceCopy(doc, child, child.childNodes[0].textContent, external);
         }
         visit(child, linked);
       }

@@ -7,6 +7,13 @@ and the reader's order key. They stay outside the feed's message runs.
 Archived follows Links and scrolls with the rail, retaining its Grid and
 List views. On a phone the same shelf appears in Pipeline & pages.
 
+The Archive button, ⌃⌘→ and the dossier menu remove an unstarred row
+from Dossiers before the dossier flies to Archived. On a phone or with a replica
+out of view, the flight ends at the lower right corner. Reduced motion skips the
+flight. Single Dossier shows the next question, then unread work, or Caught
+up while the save runs. A refused save or Undo restores the row and the
+previous dossier unless the reader has since selected another dossier.
+
 Read Archive candidates through the existing reader-act index. In topics and Conversations,
 dossiers with one of the reader's stars are kept in the Dock, leaving
 the Archived page and its remaining count. The dossier menu’s Mark done

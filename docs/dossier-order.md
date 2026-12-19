@@ -96,6 +96,13 @@ indicator for this topic. Those extra fields let the Dock show a pencil
 before the dossier is loaded and let the queue ignore New marks already
 cleared by putting it away.
 
+When you return to a topic, reload it, or follow a link, the center checks
+the open list before restoring a saved dossier. If you archived or trashed
+it on another device, you see the next open question, the next New dossier,
+or Caught up. The same rule applies when a live update removes the dossier
+you are reading. You can still choose a kept archive in Dossiers. Undo can
+return you to that choice.
+
 Before a swipe to the Dock, the next dossier is laid out off screen. On
 release, a copy leaves from the drag position and follows a fixed path for
 440 ms. The prepared dossier fades in beneath it. If the next dossier is
