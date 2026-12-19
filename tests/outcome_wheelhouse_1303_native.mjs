@@ -221,6 +221,56 @@ try {
     await row.locator('.wh-open').waitFor();
     console.log('PASS', engine, 'live edit retires old permission with For you closed');
   } finally { await reader.close(); }
+  // Change just the actor-side source of each line. The page stays open and
+  // the original summary stays published throughout.
+  await pipeline('pipeline.configure', { enabled: false });
+  const before = await read();
+  assert.equal(before.course_kind, 'topics');
+  const plain = await commit({ method: 'agent_message', sender: 'person', whole_topic: true,
+    topic_id: topics[5].id, body: 'First aid is near the gate.' });
+  const livePage = await browser.newPage();
+  try {
+    livePage.setDefaultTimeout(10000);
+    await livePage.goto(origin + '/?workspace=w1');
+    const card = livePage.locator('#outcome-wheelhouse .wheelhouse');
+    const step = id => card.locator('[data-wh-focus="course:' + id + '"]');
+    const tile = card.locator('[data-wh-focus="tile-' + topics[5].id + '"]');
+    await tile.filter({ hasText: 'First aid is near the gate.' }).waitFor();
+    await step(moves[0].root_id).filter({ hasText: 'Print the new map.' }).waitFor();
+    assert.equal(await step(plain.message_id).count(), 0);
+    const change = async (kind, id, request) => {
+      const seen = livePage.waitForResponse(async response => {
+        if (!response.url().endsWith('/api/view')) return false;
+        const query = response.request().postDataJSON();
+        if (query.name !== 'changes' || query.args.scope.kind !== 'actor') return false;
+        return (await response.json()).items?.some(row => row.resource_kind === kind && row.resource_id === id);
+      });
+      await Promise.all([seen, commit(request)]);
+    };
+    const cover = (sender, topic, message_id, next) => change('acts', topic.id, {
+      method: 'stack_act', sender, message_id, kind: 'stack.cover',
+      args: { nature: 'Build', sections: { how: '| Slot | Work |\n| --- | --- |\n| Next | ' + next + ' |' } },
+    });
+    for (const revision of [1, 2]) {
+      const body = 'First aid is at post ' + revision + '.';
+      await change('edit', plain.message_id, { method: 'agent_edit', sender: actor,
+        message_id: plain.message_id, revision, body });
+      await tile.locator('.wh-tile-stage').filter({ hasText: body }).waitFor();
+      for (const name of ['title', 'aria-label']) assert.ok((await tile.getAttribute(name)).includes(body));
+    }
+    console.log('PASS', engine, 'plain edits replace tile text, tooltip and accessible name');
+    for (const next of ['Print the north map.', 'Print the south map.']) {
+      await cover(agent, topics[0], moves[0].root_id, next);
+      await step(moves[0].root_id).filter({ hasText: next }).waitFor();
+    }
+    console.log('PASS', engine, 'cover-only edits replace Course twice');
+    const added = 'Restock the first aid tent.';
+    await cover(actor, topics[5], plain.message_id, added);
+    await step(plain.message_id).filter({ hasText: added }).waitFor();
+    assert.equal((await read()).pulse.revision, before.pulse.revision);
+    console.log('PASS', engine, 'a topic gains its first Course step without a new summary');
+  } finally { await livePage.close(); }
+
   await commit({ method: 'item_738_end', state: 'archived' });
   const archived = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {

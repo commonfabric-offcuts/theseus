@@ -66,6 +66,8 @@ async function deploymentTimes(read, current, activity) {
   return null;
 }
 
+const COURSE_TOPIC_LIMIT = 50;
+
 async function outcomeMessages(asks, read, current) {
   const grouped = new Map(), messages = new Map();
   for (const ask of asks) {
@@ -94,7 +96,7 @@ export async function readWheelhouse({ topicId, workspaceId, viewer, read, curre
   // Match the Course read's fifty-topic window without walking folders
   // or fetching a message history per tile.
   const [messages, topics] = workspaceId ? await Promise.all([outcomeMessages(asks, read, current),
-    read('workspace_topics', { workspace_id: workspaceId, limit: 50 })]) : [await askMessages(asks, topicId, read, current)];
+    read('workspace_topics', { workspace_id: workspaceId, limit: COURSE_TOPIC_LIMIT })]) : [await askMessages(asks, topicId, read, current)];
   if (!current()) return null;
   const deployments = await deploymentTimes(read, current, answer.activity).catch(() => null);
   if (!current()) return null;
@@ -432,6 +434,20 @@ export class TopicWheelhouse {
     if (visit?.pending || visit?.askIds?.has(id)) this.refresh();
   }
 
+  outcomeActorChanges(items) {
+    const visit = this.visit;
+    if (!visit) return;
+    // A cover act names its topic, even when it supplies the first step.
+    // The byte budget can truncate the topic page before the Course limit.
+    const { pending, courseTopics, previewIds, askIds } = visit;
+    if (items.some(({ resource_kind: kind, resource_id: id }) => {
+      if (kind === 'acts') return pending || courseTopics?.titles.has(id) ||
+        (courseTopics?.more && courseTopics.total < COURSE_TOPIC_LIMIT);
+      return ['edit', 'question', 'removal', 'withdrawal'].includes(kind) &&
+        (pending || askIds?.has(id) || previewIds?.has(id));
+    })) this.refresh();
+  }
+
   async setCadence(value, heartbeat, current, pin) {
     const { authority, bootstrap, command, status } = this.options;
     if (this.savingCadence || !current() || !heartbeat.can_change || this.options.context().readOnly ||
@@ -553,6 +569,12 @@ export class TopicWheelhouse {
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
+      if (this.options.workspaceId) {
+        visit.courseTopics = data.pipeline ? null : data.topicMap;
+        visit.previewIds = new Set(data.topicMap?.tiles.map(tile => tile.messageId));
+        // A Course title can also come from its dossier's opening message.
+        if (visit.courseTopics) for (const step of data.course) visit.previewIds.add(step.root_id);
+      }
       if (data.refresh?.pending) this.request = null;
       const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
       const context = { ...this.options, ...details, looked, current, compact,

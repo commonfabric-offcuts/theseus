@@ -83,6 +83,37 @@ test('Outcome summary events invalidate just Wheelhouse', () => {
     assert.deepEqual([...outcomeInvalidation([{ resource_kind }], [])], ['wheelhouse']);
 });
 
+test('A settled outcome rereads once for related cover and tile changes, even outside the nine tiles', () => {
+  const widget = new TopicWheelhouse({ workspaceId, bootstrap: { instance_id: 'i', actor: viewer, authority: { authority_epoch: 1 } } });
+  let reads = 0;
+  widget.refresh = () => ++reads;
+  const event = (resource_kind, resource_id) => ({ resource_kind, resource_id });
+  const items = Array.from({ length: 50 }, (_, i) => topic('t' + i, {
+    latest_message: { id: 'm' + i, opening: 'First aid' }, activity_ms: now - i,
+  }));
+  const map = topicTiles({ items, next_cursor: 'more' }, workspaceId, viewer, now);
+  const previewIds = new Set(map.tiles.map(tile => tile.messageId));
+  widget.visit = { courseTopics: map, previewIds, askIds: new Set(['ask']) };
+  widget.outcomeActorChanges([event('acts', 'elsewhere'), event('edit', 'm49'), event('draft', 'm0')]);
+  assert.equal(reads, 0);
+  widget.outcomeActorChanges([event('acts', 't49')]);
+  assert.equal(reads, 1, 'a topic without a displayed step can gain one');
+  widget.outcomeActorChanges([event('edit', 'm0'), event('edit', 'm1')]);
+  assert.equal(reads, 2, 'two visible edits in one batch need only one read');
+  widget.visit.courseTopics = null;
+  widget.outcomeActorChanges([event('acts', 't0')]);
+  assert.equal(reads, 2, 'pipeline Course is independent of topic covers');
+  widget.outcomeActorChanges([event('edit', 'm0')]);
+  widget.outcomeActorChanges([event('question', 'ask')]);
+  assert.equal(reads, 4);
+  widget.visit.courseTopics = topicTiles({ items: items.slice(0, 2), next_cursor: 'more' }, workspaceId, viewer, now);
+  widget.outcomeActorChanges([event('acts', 't49')]);
+  assert.equal(reads, 5, 'a short page cannot rule out a Course source');
+  widget.visit = { pending: true };
+  widget.outcomeActorChanges([event('acts', 'arriving')]);
+  assert.equal(reads, 6);
+});
+
 test('Outcome update and cadence use the workspace and confirm the matching revision', async () => {
   const authority = { authority_id: 'a', authority_epoch: 1 }, sent = [], errors = [];
   const widget = new TopicWheelhouse({ workspaceId, bootstrap: { instance_id: 'i', actor: viewer, authority },

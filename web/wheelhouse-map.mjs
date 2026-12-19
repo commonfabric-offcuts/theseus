@@ -52,7 +52,7 @@ export function topicTiles(page, workspaceId, viewer, end) {
     const last = row.latest_message;
     const waiting = waitTotal(row.wait_counts) || Number(waitsOn(row).includes(viewer));
     const working = recentWork(row.work, end);
-    return { id: row.id, title: row.title, size: sizeFor(rank), waiting, working, unread: row.unread,
+    return { id: row.id, title: row.title, messageId: last?.id, size: sizeFor(rank), waiting, working, unread: row.unread,
       stage: waiting ? 'Waiting on you' : working ? 'Working' : 'Open',
       detail: { replies: row.message_count, last_ms: row.activity_ms,
         now: last && !last.removed && !last.withheld ? last.opening : '' } };
