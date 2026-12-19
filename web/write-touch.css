@@ -101,6 +101,20 @@
   @container composer-audience (inline-size < 6ch) {
     .to-note-words {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   }
+  /* An interrupted reply uses the full row below the audience. Keep
+     the field and the Design controls in their usual grid rows. */
+  #new-message-sheet[open] #inline-composer .compose-head:has(> .save-status > [data-retry-send=yes][data-save=attention]) {
+    > .save-status {
+      grid-area:review;
+      align-self:start;
+      justify-self:stretch;
+      justify-content:flex-start;
+      max-width:none;
+      padding-block:.2rem;
+    }
+    > .save-status > [data-retry-send=yes] {display:inline-flex;gap:.35rem}
+    > .review-chips {margin-block-start:1.5rem}
+  }
   /* A short sheet can put a resize handle on the header's row. Keep its buttons reachable. */
   dialog.composer-home[open]:not(.notebook-mode) #inline-composer .compose-actions>button{
     position:relative;z-index:7

@@ -77,7 +77,7 @@ test('1249 repaint and unknown confirmation keep exact A, nodes and Check confir
   f.editor.draft.body='Changed B';f.item.status='prepared';
   f.paint({underway:()=>false,check:()=>checks++});
   assert.equal(f.card(),card);assert.equal(card.querySelector('.message-preview'),words);assert.equal(card.querySelector('a'),link);assert.equal(f.doc.activeElement,link);
-  assert.match(card.querySelector('.pending-send-state').text,/unknown/);assert.equal(card.querySelector('button').hidden,false);card.querySelector('button').onclick();assert.equal(checks,1);
+  assert.match(card.querySelector('.pending-send-state').text,/unknown/);assert.equal(card.querySelector('button').hidden,true);assert.equal(card.querySelector('button').onclick,null);assert.equal(checks,0);
   assert.equal(card.querySelector('strong').text,'Exact A');assert.equal(f.editor.draft.body,'Changed B');
 });
 
@@ -237,7 +237,8 @@ test('1254 two registered editors keep first-handed submission order when the ol
 test('1041 repeated refusals fold only within the same composer and writing', async t => {
   const f = fixture(t);
   const failed = (id, { body = 'Same words', code = 'FORBIDDEN', minute = 41 } = {}) => ({
-    ...structuredClone(f.item), id, status: 'refused', restoredWriting: true,
+    // The box holds later writing, so each failure still owns its words.
+    ...structuredClone(f.item), id, status: 'refused',
     attemptedMs: new Date(2026, 10, 5, 23, minute).getTime(),
     snapshot: { body, attachments: [] }, receipt: { error: { code, message: code } },
   });
@@ -246,11 +247,8 @@ test('1041 repeated refusals fold only within the same composer and writing', as
   const otherReason = failed('different-reason', { body: 'Other words', code: 'OFFLINE' });
   f.editor.submissions = [first, latest, otherWords, otherReason];
   const secondEditor = { ...f.editor, key: 'another-composer', submissions: [failed('another-composer')] };
-  const opens = [], retargeted = [];
   const paint = () => pending.paintPendingSends(f.host, [f.editor, secondEditor], {
     topicId: 't', failureReason: (_item, error) => error?.code,
-    review: editor => opens.push(editor.key),
-    retargetReview: (old, replacement) => retargeted.push([old, replacement]),
   });
   const receipt = latest.receipt;
   latest.status = 'prepared'; latest.receipt = null;
@@ -263,9 +261,43 @@ test('1041 repeated refusals fold only within the same composer and writing', as
   assert.match(cards[0].querySelector('.pending-send-state').textContent, /Not sent ×2.*11:42\u00a0PM/);
   assert.equal(cards[0].querySelector('.pending-send-reason').textContent, 'FORBIDDEN');
   const action = cards[0].querySelector('.pending-send-check');
-  assert.equal(action.textContent, 'Review replies ›');
-  assert.deepEqual(retargeted, [[originalAction, action]]);
-  action.onclick();
-  assert.deepEqual(opens, [f.editor.key]);
+  assert.equal(action.hidden, true);
+  assert.equal(action.onclick, null);
+  assert.equal(originalAction.hidden, true);
   assert.deepEqual(f.editor.submissions.map(item => item.id), ['first', 'latest', 'different-words', 'different-reason']);
+});
+
+for (const change of ['edit', 'send']) {
+  test(`1402 a restored refusal explains the failure only until the next ${change}`, t => {
+    const f = fixture(t);
+    f.editor.localVersion = 4;
+    f.editor.draft = structuredClone(f.item.snapshot);
+    Object.assign(f.item, {
+      status: 'refused', restoredWriting: true, restoredVersion: 4,
+      receipt: { error: { code: 'FORBIDDEN' } },
+    });
+    f.paint();
+    assert.equal(f.card().dataset.pendingSend, f.item.id);
+    if (change === 'edit') {
+      f.editor.draft.body += ' more';
+      f.editor.localVersion++;
+    } else {
+      f.editor.submissions.push({ ...f.item, id: 'retry', status: 'preparing', restoredWriting: false, receipt: null });
+    }
+    f.paint();
+    const ids = f.host.querySelectorAll('[data-pending-send]').map(card => card.dataset.pendingSend);
+    assert.deepEqual(ids, change === 'edit' ? [] : ['retry']);
+  });
+}
+
+test('1402 a connection failure leaves the pending list only once its words are back in the box', t => {
+  const f = fixture(t);
+  Object.assign(f.item, { status: 'refused', receipt: { error: { code: 'SEND_NOT_RECEIVED' } } });
+  f.paint();
+  assert.equal(f.card().dataset.pendingSend, f.item.id);
+  f.editor.draft = structuredClone(f.item.snapshot);
+  f.editor.localVersion = 4;
+  Object.assign(f.item, { restoredWriting: true, restoredVersion: 4 });
+  f.paint();
+  assert.equal(f.card(), null);
 });

@@ -146,7 +146,12 @@ try {
             await heading.waitFor();
             assert.equal(await heading.textContent(), headline);
             if (held && mode !== 'control') {
-              assert.match(await page.locator('.one-dossier-caught-up').innerText(), /655 dossiers/);
+              const caught = page.locator('.one-dossier-caught-up h2');
+              assert.equal(await caught.textContent(), 'You’re all caught up');
+              assert.equal(await page.locator('.one-dossier-caught-up p').count(), 0);
+              await caught.evaluate(node => node.focus({ preventScroll: true }));
+              assert.equal(await caught.evaluate(node => document.activeElement === node), true);
+              assert.equal(await page.locator('.wh-dossiers .wh-label').textContent(), 'Dossiers · 655');
               assert.match(await page.locator('.wh-open-count').textContent(), /655 open dossiers/);
               assert.equal(await page.locator('.wh-map[aria-hidden=true] .wh-tile').count(), 10);
               assert.equal(await page.locator('.wh-map :is(a,button)').count(), 0);
@@ -159,6 +164,7 @@ try {
           if (!question) await page.locator('.wh-map button.wh-more').waitFor();
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           if (before) {
+            assert.equal(await page.locator('.one-dossier-caught-up h2:focus').count(), 1);
             await page.screenshot({ path: join(out, preview + '-complete.png') });
             assert.equal(await page.locator('.wh-map a.wh-tile').count(), 9);
             assert.deepEqual(await positions(), before);

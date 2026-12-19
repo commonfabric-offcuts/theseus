@@ -10,7 +10,7 @@ let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
-import { notSentLabel, sendAttemptTime, sendFailureDetail, sendFailureReason } from './send-failure.mjs';
+import { sendFailureReason } from './send-failure.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { clearDesignedCard, paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
 import { openCardRedesign } from './card-redesign.mjs';
@@ -288,7 +288,7 @@ let laidOut = false;
 const listLoads = new Map();
 const candidates = new Map(), mediaURLs = new Set(), readerFileDownloads = new Set();
 const review = $('version-review');
-let comparison = null, reviewSerial = 0, reviewOpener = null, redrawPendingReview = null;
+let comparison = null, reviewSerial = 0, reviewOpener = null;
 // Whether each agent's wakes are getting through, said on its name where it is not.
 const wakeLights = new WakeLights({ read: async () => checkedView(await api.view('wakes', {}, { readClass: 'background' }), bootstrap.instance_id),
   painted: () => {
@@ -330,7 +330,7 @@ const paintVersionButton = (button, editor) => {
   const state = reviewState(editor); button.hidden = state.hidden; button.textContent = state.text;
 };
 function closeReview() {
-  ++reviewSerial; comparison = null; redrawPendingReview = null; review.close();
+  ++reviewSerial; comparison = null; review.close();
   if (reviewOpener?.isConnected) reviewOpener.focus({ preventScroll: true });
 }
 $('review-close').onclick = closeReview; $('review-keep').onclick = closeReview;
@@ -339,7 +339,7 @@ closeOnOutsideClick(review, closeReview, window);
 // The version review covers the page while open; what it hides is read once it closes.
 review.addEventListener('close', () => noteRead());
 function beginReview(title, opener) {
-  comparison = null; redrawPendingReview = null; const serial = ++reviewSerial;
+  comparison = null; const serial = ++reviewSerial;
   reviewOpener = opener ?? document.activeElement;
   $('review-title').textContent = title; $('review-content').replaceChildren(); reviewStatus('');
   $('review-save').hidden = true; $('review-save').disabled = true;
@@ -622,16 +622,6 @@ async function showCorrection(editor, item, opener, presentation = presentationF
   $('review-content').append(prepare);
 }
 
-// The Review buttons, drawn from the registry alone (docs/replies-in-doubt.md):
-// one for each registered writing with a reply in doubt, in the order the
-// writings registered, in doubt()'s words. A message's goes under the topic's
-// title; the topic's own goes in the composer while the composer shows, and
-// under the title until then; the Reader shows its writing's as well. Whatever
-// told the page of a change, all are drawn again from what the registry holds
-// now, so no editor an event hands in draws or erases one.
-// A writing with no reply in doubt but one set aside whose words are kept only
-// on its line has a Set aside chip in the same place, which opens the same list
-// (docs/replies-in-doubt.md).
 const restoredSendViews = new WeakSet();
 const sendWindows = new WeakMap();
 const settledPageSends = new WeakSet();
@@ -889,7 +879,7 @@ async function handoffReaderSend(p, editor, item, current, owns) {
 }
 function refusalWords(item, error) {
   return sendFailureReason(error, {
-    body: item.snapshot?.body ?? registry.pendingDetails?.get(item.id)?.body,
+    body: item.snapshot?.body,
     topicName: knownTopicName,
     actorName: id => {
       const name = displayActor(id);
@@ -920,18 +910,14 @@ function paintSubmittedWriting() {
     readImage: (editor, item, attachment) => registry.sessionFor(editor).uploads.previewSubmission(item, attachment),
     pictureLayout: (paint, act, options) => keepListAnchor(paint, act, options),
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
-    hidden: (editor, item) => editor.isSetAside?.(item.id),
     errorOf: (editor, item) => item.status === 'refused' || item.blocked?.code === 'REVISION_CONFLICT'
       ? registry.pendingError(editor, item) : null,
     failureReason: refusalWords,
-    review: (editor, control) => run(() => showPending(editor.key, control, registry)),
-    retargetReview: (old, replacement) => { if (review.open && reviewOpener === old) reviewOpener = replacement; },
     checking: (editor, item) => registry.placingSubmissions?.has(item) || registry.checkingConfirmation?.(editor, item),
     target: pendingSendTarget,
     windowTarget: item => sendWindows.get(item),
     placed: drawnSubmitted,
     check: (editor, item) => run(async () => {
-      if (item.status !== 'confirmed') await registry.checkConfirmation(editor, item);
       if (item.status === 'confirmed') { await landOnMessage(item.receipt.result.message_id); paintSubmittedWriting(); }
     }),
     restored: (editor, item, card) => {
@@ -1080,169 +1066,10 @@ function placeSubmittedWriting(editor, item) {
   });
   return task;
 }
-function paintReview() {
-  paintSubmittedWriting();
-  const entries = registry?.inDoubt ?? [], composer = !$('inline-composer').hidden;
-  const drawn = [...entries, ...(registry?.keptAside ?? []).filter(kept => !entries.some(entry => entry.editor.key === kept.editor.key))];
-  const inComposer = entry => composer && entry.editor.context.sourceRef.kind === 'topic';
-  const title = $('topic-pending'), hosts = new Map([...title.children].map(host => [host.dataset.key, host]));
-  const rows = drawn.filter(entry => !inComposer(entry)).map(entry => {
-    const host = hosts.get(entry.editor.key) ?? node('div'); host.dataset.key = entry.editor.key; reviewControl(host, entry); return host;
-  });
-  if (rows.length !== title.children.length || rows.some((host, n) => title.children[n] !== host)) title.replaceChildren(...rows);
-  reviewControl($('inline-pending'), drawn.find(inComposer));
-  const reading = registry?.current?.editors.reply?.key;
-  reviewControl($('pending-submissions'), drawn.find(entry => entry.editor.key === reading));
-}
-function reviewControl(host, entry, owner = null) {
-  if (!entry) { host.replaceChildren(); return; }
-  let control = host.firstElementChild;
-  if (!control) { control = node('button'); control.type = 'button'; host.append(control); }
-  // A small chip on the reply's line; what it is about is in its name.
-  if (control.textContent !== entry.label) control.textContent = entry.label;
-  control.onclick = () => run(() => showPending(entry.editor.key, control, owner?.registry ?? registry, owner));
-  const replies = `${entry.count} ${entry.count === 1 ? 'reply' : 'replies'}`;
-  control.setAttribute('aria-label', entry.kept ? `${replies} set aside, words kept. Open` : `${replies} may not have sent. Review`);
-  control.classList.toggle('kept', Boolean(entry.kept));
-}
-// The replies in doubt of the writing registered under this key, read again
-// from the registry at each draw and each act.
-async function showPending(key, opener, registry, owner = null) {
-  const serial = beginReview('Review replies', opener), current = () => serial === reviewSerial && review.open;
-  const writing = () => registry.sessions.get(key)?.editor;
-  const host = $('review-content');
-  const names = { preparing: 'Preparing — writing kept', prepared: 'Confirmation unknown', confirmed: 'Sent to Theseus', unknown: 'Confirmation unknown', committed: 'Sent to Theseus' };
-  const toTopic = id => `To ${knownTopicName(id) ?? 'a topic'}`;
-  const requested = new Set();
-  // The replies in doubt, and those that were while the list is open, so a
-  // reply checked as sent says so in place.
-  const shown = new Set();
-  // The writing as it is now, wherever it shows, after its words came back or went.
-  const redrawWriting = editor => {
-    if (owner?.surface.editor === editor) { owner.surface.drawEditor(); owner.surface.paintStatus(); }
-    if (inline?.editor === editor) { inline.drawEditor(); inline.paintStatus(); inline.paintImages(); }
-    if (reader?.editor === editor) { reader.drawEditor(); reader.paintStatus(); reader.paintImages(); }
-  };
-  // An act that changes whether a reply is set aside, then the writing and the list drawn again, whatever it answered.
-  const settle = async (id, aside) => { try { await registry.setAside(writing(), id, aside); } finally { redrawWriting(writing()); draw(); } };
-  const asideButton = (label, name, action) => {
-    const control = button(label, action); control.setAttribute('aria-label', name); control.classList.add('aside-act'); return control;
-  };
-  // A reply set aside, as Core lists it (registry.asidesOf), says its words went
-  // back into the writing, or shows them, its images opened in place and its
-  // words with Copy; either way it offers Undo. So the words are always in the
-  // writing or on this line, after a reload too.
-  const asideCard = (aside, editor) => {
-    const card = node('section', undefined, 'pending-card'); card.dataset.id = aside.id; card.dataset.state = 'aside';
-    card.append(node('h3', 'Set aside'), node('p', toTopic(aside.topic_id), 'muted'));
-    if (aside.restored) card.append(node('p', 'Its words are back in your writing.', 'muted'));
-    else {
-      if (aside.body) card.append(node('pre', aside.body));
-      if (aside.attachments.length) {
-        card.append(node('p', 'Included in this reply · ' + imageSummary(editor, aside.attachments), 'muted'));
-        for (const attachment of aside.attachments) card.append(attachmentControl(attachment, undefined, current, failure => reviewStatus(failure ? failure.message ?? String(failure) : '')));
-      }
-      if (aside.body) card.append(asideButton('Copy', 'Copy this reply\'s words', async () => { await navigator.clipboard.writeText(aside.body); reviewStatus('Copied.'); }));
-    }
-    card.append(asideButton('Undo', 'Undo set aside: this reply may not have sent', () => settle(aside.id, false)));
-    return card;
-  };
-  const makeCard = (item, editor, local, statusKey) => {
-    const card = node('section', undefined, 'pending-card'); card.dataset.id = item.id;
-    const reason = node('p', '', 'pending-send-reason');
-    reason.dataset.refusal = ''; reason.hidden = true;
-    const detail = node('p', '', 'pending-send-reason');
-    detail.dataset.refusalDetail = ''; detail.hidden = true;
-    card.append(node('h3'), node('p', toTopic(item.topicId ?? item.topic_id), 'muted'), reason, detail);
-    card.dataset.state = 'doubt';
-    if (local.has(item.id)) { card.append(node('pre', item.snapshot.body));
-      if (item.snapshot.attachments.length) card.append(node('p', 'Included in this reply · ' + imageSummary(editor, item.snapshot.attachments), 'muted')); }
-    else card.append(button('Read submitted writing', async () => {
-      const detail = registry.pendingDetails?.get(item.id) ?? await registry.inspectPending(writing(), item.id);
-      if (current() && !card.querySelector('pre')) card.append(node('pre', detail.body));
-      draw();
-    }));
-    const check = button('Check confirmation', async () => { await registry.checkPending(writing(), item.id); draw(); });
-    check.dataset.checkConfirmation = ''; card.append(check);
-    if (local.has(item.id) && statusKey !== 'confirmed' && (item.detached || item.receipt?.kind === 'submission.prepare')) {
-      card.append(button('Prepare this reply again', () => {
-        const now = writing(), kept = now?.submissions.find(entry => entry.id === item.id);
-        if (!kept) throw Error('This writing changed. Review it again.');
-        return showCorrection(now, kept, opener, owner?.surface.presentation ?? presentationFor(now), owner);
-      }));
-    }
-    // Item 548: a reply that may never go is set aside, so it is in doubt no more; its words are kept.
-    if (!['confirmed', 'committed'].includes(statusKey)) {
-      card.append(asideButton('Set aside', 'Set this reply aside', 'Set aside: stop counting it as maybe not sent. Its words are kept, and Undo puts it back.', () => settle(item.id, true)));
-    }
-    return card;
-  };
-  const draw = () => {
-    const editor = writing();
-    if (!current() || !editor) return;
-    for (const id of registry.doubt(editor).ids) shown.add(id);
-    const local = new Map(editor.submissions.map(item => [item.id, item]));
-    for (const item of local.values()) if (item.presentPending && item.status === 'refused') shown.add(item.id);
-    const asides = new Map(registry.asidesOf(editor).map(item => [item.id, item]));
-    const listed = [...local.values(), ...registry.pending(editor).items.filter(item => !local.has(item.id))].filter(item => shown.has(item.id) && !asides.has(item.id));
-    for (const item of [...listed, ...asides.values()]) {
-      const statusKey = item.status ?? item.send_status, aside = asides.get(item.id);
-      let card = [...host.children].find(child => child.dataset.id === item.id);
-      // A line is drawn again when its state changes, or when a reply set aside has its words back in the writing or not.
-      if (!card || card.dataset.state !== (aside ? 'aside' : 'doubt') || aside && card.dataset.restored !== String(aside.restored)) {
-        const made = aside ? asideCard(aside, editor) : makeCard(item, editor, local, statusKey);
-        if (aside) made.dataset.restored = String(aside.restored);
-        if (card) card.replaceWith(made); else host.append(made);
-        card = made;
-      }
-      if (aside) continue;
-      const error = registry.pendingError(editor, item), refused = Boolean(error) || ['refused', 'rejected'].includes(statusKey);
-      const time = refused && sendAttemptTime(item);
-      const label = (item.detached ? 'Earlier runtime · ' : '') + (refused ? notSentLabel(item) : names[statusKey] ?? 'Confirmation unknown');
-      const title = card.querySelector('h3');
-      title.textContent = label;
-      if (time) title.append(node('span', ` · ${time}`, 'muted pending-send-time'));
-      card.querySelector('[data-check-confirmation]').hidden =
-        refused || ['confirmed', 'committed'].includes(statusKey) || Boolean(registry.checkingConfirmation?.(editor, item));
-      const explanation = card.querySelector('[data-refusal]');
-      explanation.textContent = refused ? refusalWords(item, error) : '';
-      explanation.hidden = !refused;
-      const detail = card.querySelector('[data-refusal-detail]');
-      detail.textContent = sendFailureDetail(error, explanation.textContent);
-      detail.hidden = !detail.textContent;
-      // Rejected rows from another device carry only their status in the list.
-      // Read their saved refusal once, while Review is open.
-      if (statusKey === 'rejected' && !error && !requested.has(item.id)) {
-        requested.add(item.id);
-        void registry.inspectPending(editor, item.id).then(draw, () => {});
-      }
-    }
-    let more = host.querySelector('[data-more]');
-    if (registry.pending(editor).next_cursor === null) more?.remove();
-    else {
-      if (!more) {
-        more = button('More pending replies', async () => {
-          more.disabled = true;
-          try { await registry.morePending(writing()); }
-          finally { more.disabled = false; draw(); }
-        });
-        more.dataset.more = '';
-        host.append(more);
-      } else if (more !== host.lastElementChild) host.append(more);
-    }
-  };
-  redrawPendingReview = editorKey => { if (editorKey === key) draw(); };
-  draw();
-}
-
-// The registry tells the page of every change. The Review buttons are drawn
-// again from the registry; the rest is painted only for writing it holds, so a
-// notice about writing it no longer holds changes nothing else.
 const checkedReplacedReplies = new WeakSet();
 function changed(editor) {
-  paintReview();
+  paintSubmittedWriting();
   if (registry.sessions.get(editor.key)?.editor !== editor) return;
-  redrawPendingReview?.(editor.key);
   if (reader?.sessions && Object.values(reader.sessions).includes(editor)) {
     reader.paintStatus();
     paintVersionButton($('review-versions'), reader.editor);
@@ -1664,7 +1491,7 @@ async function recoverInlineVersions(presentation) {
   const current = () => !owner.disposed && owner.inline === presentation && owner.sessions.get(editor.key)?.editor === editor;
   if (editor.openingRecovery === 'checking') {
     // The composer has painted this state. Move pending submissions to it.
-    paintReview();
+    paintSubmittedWriting();
   } else {
     editor.openingRecovery = 'checking';
     changed(editor);
@@ -4173,12 +4000,7 @@ function wikiDiscussionControls(current) {
       retiringWikiWriters.set(writer, { uploads, attempt: null, notice: null });
       void keepRetiringWikiWriter(writer);
     },
-    writingChanged: editor => { redrawPendingReview?.(editor.key); invalidateComparison(editor); },
-    pending: (host, editor, owner) => {
-      const entry = owner.registry.doubt(editor);
-      reviewControl(host, entry.label ? { ...entry, editor } :
-        owner.registry.keptAside.find(item => item.editor === editor), owner);
-    },
+    writingChanged: editor => invalidateComparison(editor),
     writing: async (opened = null, still = current) => {
       if (!current() || !registry?.journal || !cardReplies || api.signedOut || authorityReviewPending()) return null;
       if (opened) {
@@ -5129,7 +4951,7 @@ function registerOneDossierWorkflow(view) {
         return;
       }
       caughtKey = key;
-      const page = caughtUpDossierPage(document, { title, count, choices, open });
+      const page = caughtUpDossierPage(document, { choices, open });
       if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
         return view.wheelhouse.show(caught, page, { opening: !rows });
       if (caught?.isConnected) caught.replaceWith(page);
@@ -10242,7 +10064,7 @@ async function initializeInlineComposer(openingState = null, timing = null, retr
   try { await registry.initializeInline(topic, openingState, timing, { deferDiscovery: true }); }
   // The failed composer shows: writing registered before the failure has its button there.
   // A composer that met no Theseus is retried once the page reaches it, as Retry composer would.
-  catch (error) { inline.fail(error); paintReview(); owe(error, 'composer', retry); return; }
+  catch (error) { inline.fail(error); paintSubmittedWriting(); owe(error, 'composer', retry); return; }
 }
 async function retryInline() {
   const p = registry.inline;
@@ -11353,6 +11175,7 @@ async function initialize() {
       const reached = keptToRead(light);
       if (outcomeReached !== reached) {
         outcomeReached = reached;
+        singleDossier?.wheelhouse?.refresh();
         paintPhoneForYou();
         for (const [id, entry] of messageEntries) {
           const item = feedMessages().get(id);
@@ -11546,15 +11369,14 @@ async function initialize() {
     pendingFocus: focusPendingSend,
     sent: (_p, result, current) => focusPendingSend(result, current),
     review: (editor, p, opener) => run(() => showVersions(editor, opener, p)),
-    renderPending: () => paintReview(),
+    renderPending: () => paintSubmittedWriting(),
     retry: () => run(() => holdCardReplyRestores ? recoverTopicWriting() : retryInline()),
     people: whisperPeople, dossierWakeScope,
     composerClosed: () => {
       topicAgents?.day?.paintComposer();
       topicAgents?.page?.topicRoster?.paintFirst();
     },
-    starBehindComposerBackdrop: event => panes.outline?.dossiers.starBehindBackdrop(event),
-    composerBackdropClicked: (event, star) => panes.outline?.dossiers.openWindowFromBackdrop(event, star),
+    ...composerStarCallbacks(),
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
@@ -11636,7 +11458,7 @@ async function initialize() {
     audiencePainted: topicId => paintReaderAudience(topicId),
     recipientsPainted: (names, topicId) => paintReaderAudience(topicId, names),
     reconcile: (editor, item) => run(() => registry.checkConfirmation(editor, item)),
-    renderPending: () => paintReview(),
+    renderPending: () => paintSubmittedWriting(),
     recover: (editor, item) => run(() => showCorrection(editor, item, document.activeElement, reader.presentation)),
     error: error => reader.notice(error),
     paneClass: source => paneClass(source, bootstrap.actor, colorShown),
@@ -12679,7 +12501,12 @@ function readyRails(workspaceId, handles = {}, options = {}) {
       if (!retired && !topicUnavailable && topic?.id === result.topic_id && result.version >= topic.version) topicState?.advance(result);
     },
     undoTopicClose: id => topicClosing.undo(id),
-    floatStarredPage, floatStarredDossier,
+    floatStarredPage, floatStarredDossier, captureImageStar,
+    floatStarredImage: (ref, opener) => {
+      const windows = imageWindowsForPage();
+      if (!windows.desktop.matches) return panes.outline?.menus.notice('Widen this page to open picture windows.', opener);
+      windows.open(ref, opener, null, { bottomRight: true });
+    },
     notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
     markMenu: markFromRail, captureArchiveReading: (root, through, topicId) => topic?.id === topicId ? captureArchiveReading(root, through) : null,
@@ -13507,7 +13334,7 @@ async function initializeOutcomePage(route) {
       open: (name, opener) => outcomePencil.openTag(name, opener),
     }) : null;
     outcomePencil = new OutcomePencil({ api, bootstrap, live: () => live, actorName: displayActor, displayRules, workspace: () => permitted && !retired ? onboarding.workspace : null,
-      button: $('new-message'), sheet: $('new-message-sheet'),
+      button: $('new-message'), sheet: $('new-message-sheet'), starCallbacks: composerStarCallbacks(),
       recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
       search: pencilSearchOptions(route.id) });
     outcomePencil.available();
@@ -15457,13 +15284,17 @@ async function openForYouWindow({ teamWorkspace = null } = {}) {
   return forYouWindow;
 }
 
+function captureImageStar(topicId) {
+  return panes.outline?.imageStars.captureChange(topicId);
+}
+
 function imageWindowsForPage() {
   if (imageWindows) return imageWindows;
   const route = shell.route();
   const current = imageWindows = new ImageWindows({
     layer: $('message-windows'), scope: topic ? 'topic:' + topic.id : JSON.stringify([route.kind, route.id, route.member]),
     current: imageWindowsCurrent, nameOf: displayActor, notice: status, changed: () => messageWindows?.scheduleReading(),
-    handles: { api, bootstrap, view: pipelineView, inTurn: job => readInTurn(job, { first: true }) },
+    handles: { api, bootstrap, captureImageStar, current: imageWindowsCurrent, view: pipelineView, inTurn: job => readInTurn(job, { first: true }) },
     openMessage: (destination, opener) => run(() => openDestination(destination, 'the image’s message', opener)),
   });
   const refresh = reloader(() => current.refresh());
@@ -15516,7 +15347,7 @@ async function initializeImagePage(route) {
   const host = $('image-page'); host.hidden = false;
   const ref = takePictureRun(window, bootstrap, route);
   const page = new ImagePage({ host, route, ref, title: $('topic-title'), byline: $('topic-description'),
-    nameOf: displayActor, current: () => !retired, handles: { api, bootstrap,
+    nameOf: displayActor, current: () => !retired, handles: { api, bootstrap, captureImageStar, current: imageWindowsCurrent,
     view: (name, args) => pipelineView(name, args), inTurn: job => job() } });
   window.addEventListener('pagehide', () => page.dispose());
   await followCommits(() => page.load())();
@@ -15960,9 +15791,20 @@ async function dockNotebook(entry) {
   return page && sheet.open(page.item, { beside: true, opener: entry.opener, adopted: page });
 }
 
+function composerStarCallbacks() {
+  return {
+    starBehindComposerBackdrop: event => panes.outline?.dossiers.starBehindBackdrop(event),
+    composerBackdropClicked: (event, star) => panes.outline?.dossiers.openWindowFromBackdrop(event, star),
+  };
+}
+
 function floatStarredPage(id, opener) {
   const windows = notebookWindowsOf();
-  if (!windows.current() || !windows.desktop.matches) return false;
+  if (!windows.desktop.matches) {
+    panes.outline?.menus.notice('Widen this page to open note windows.', opener);
+    return true;
+  }
+  if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
   void run(() => floatNotebook(id, { opener, bottomRight: true, acrossTopics: true }));
   return true;
 }

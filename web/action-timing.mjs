@@ -347,7 +347,7 @@ class ActionTrace {
 }
 
 const openingReadLimit = 96;
-const openingStarViews = new Set(['stars', 'memory_stars', 'outline_star_pages']);
+const openingStarViews = new Set(['stars', 'memory_stars', 'image_stars', 'outline_star_pages']);
 const openingStarQuietMs = 350;
 const openingStarLimitMs = 1500;
 const openingNow = () => performance.now();

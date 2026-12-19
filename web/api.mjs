@@ -498,7 +498,9 @@ export class Api {
       let answer;
       try { answer = await (read && !foreground ? backgroundRead(attempt, signal, options?.batch) : attempt()); }
       catch (error) {
-        const back = replay && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
+        // The reply journal reconciles its own operations. Reconnecting
+        // must not redeliver an interrupted publication behind its back.
+        const back = replay && !options?.journaledSend && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
         if (!back) throw error;
         // A reconnect can replay the saved command inside request(), before
         // its owner sees the interrupted attempt. Show that wait as well.
@@ -606,7 +608,7 @@ export class Api {
     if (changesContent) this.invalidateViews();
     const send = () => this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
       { current: options?.whileBusy });
-    const result = changesContent && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
+    const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
     return result.finally(() => { if (changesContent) this.invalidateViews(); });
   }
   // Readers already waiting may finish. A new reader must not join a view

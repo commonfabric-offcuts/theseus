@@ -120,6 +120,13 @@ function stripFor(doc, node, card, data, context, active, toggle) {
   card.append(summary, counts);
 }
 
+function firstSummaryWords({ refresh, heartbeat }) {
+  if (refresh?.pending) return 'Writing the first summary…';
+  if (heartbeat?.cadence === 'hand') return 'Press ↻ for a first summary.';
+  if (heartbeat?.cadence === 'morning') return 'The first summary comes at 7 AM.';
+  return 'The first summary comes after new activity.';
+}
+
 function cardFor(doc, data, context) {
   const { title, topicId, viewer, nameOf, open, current, readOnly, target, rows, topic, participants, looked } = context;
   const { pulse, asks, activity, deployments, messages, course, missing } = data;
@@ -158,7 +165,7 @@ function cardFor(doc, data, context) {
   if (toggle && controls.childElementCount) top.append(controls);
   card.append(top);
   if (!pulse) {
-    card.append(node('div', 'wh-empty', 'No summary yet.'), nextUpdate(node, doc, data.heartbeat));
+    card.append(node('div', 'wh-empty', firstSummaryWords(data)));
     return { card };
   }
   const active = workers(topic, participants, activity.end_ms);
@@ -344,14 +351,16 @@ export class TopicWheelhouse {
 
   show(host, page = host, { feed = false, opening = false } = {}) {
     if (this.visit?.host === host) {
-      this.visit.fallback = [...page.childNodes];
+      // An unchanged caught-up heading can own focus while the list finishes.
+      const sameHeading = page.childNodes.length === 1 && page.firstChild?.matches?.('h2') && page.isEqualNode(host);
+      this.visit.fallback = [...(sameHeading ? host : page).childNodes];
       if (this.visit.opening && !opening) {
         this.visit.opening = false;
-        host.replaceChildren(...this.visit.fallback);
+        if (host.firstChild !== this.visit.fallback[0]) host.replaceChildren(...this.visit.fallback);
         this.updateMap?.(this.options.context().rows);
         // A failed or superseded opening read must get the same chance
         // the ordinary completed landing would have had.
-        if (!this.visit.pending && (!this.card || this.visit.again)) {
+        if (!this.visit.pending && (this.visit.again || !this.card && !this.visit.emptyReadOnly)) {
           this.visit.again = false;
           this.refresh();
         }
@@ -461,18 +470,29 @@ export class TopicWheelhouse {
     const current = () => this.visit === visit && host.isConnected && this.options.current(feed);
     if (!current()) return;
     visit.pending = true;
+    visit.emptyReadOnly = false;
     const pin = pair(this.options.authority());
     readWheelhouse({ ...this.options, current, compact }).then(async data => {
       if (!current() || visit.again) return;
       if (!data) throw Error('The Wheelhouse could not be confirmed.');
-      // A topic without a summary keeps its ordinary Feed. The empty
-      // Wheelhouse belongs only on the caught-up page.
-      if (feed && !data.pulse) {
+      const details = this.options.context(feed);
+      // An empty card belongs only on a writable caught-up page.
+      if (!data.pulse && (feed || details.readOnly)) {
+        // Closing the schedule menu can remove the focused option.
+        const focused = !feed && this.card?.contains(host.ownerDocument.activeElement);
         visit.expanded = false;
         this.menu?.close();
         this.menu = null;
         this.observer?.disconnect();
-        if (this.card) this.options.hold(() => this.card.remove());
+        if (feed) {
+          if (this.card) this.options.hold(() => this.card.remove());
+        } else {
+          visit.emptyReadOnly = true;
+          this.card?.remove();
+          const { fallback } = visit;
+          if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
+          if (focused) host.querySelector('h2')?.focus({ preventScroll: true });
+        }
         this.card = null;
         this.updateMap = null;
         return;
@@ -483,7 +503,7 @@ export class TopicWheelhouse {
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
       if (data.refresh?.pending) this.request = null;
       const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
-      const context = { ...this.options, ...this.options.context(feed), looked, current, compact,
+      const context = { ...this.options, ...details, looked, current, compact,
         mapOpener: this.card?.querySelector('button.wh-more'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
@@ -514,11 +534,6 @@ export class TopicWheelhouse {
       this.observer?.disconnect();
       if (feed) {
         this.options.hold(() => host.replaceChildren(card));
-      } else if (data.pulse && fallback.length > 2) {
-        const heading = doc.createElement('h2');
-        heading.tabIndex = -1;
-        heading.textContent = 'You’re all caught up';
-        host.replaceChildren(heading, fallback[1]);
       } else if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
       if (!feed) {
         this.card?.remove();
@@ -586,12 +601,13 @@ export class TopicWheelhouse {
       this.card?.remove();
       this.card = null;
       this.updateMap = null;
-      host.replaceChildren(...visit.fallback);
+      const { fallback } = visit;
+      if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
     }).finally(() => {
       visit.pending = false;
       // If the list won the race, give a failed early read its one
       // ordinary attempt now. A second failure keeps the fallback.
-      if ((visit.again || opening && !visit.opening && !this.card) && current()) {
+      if ((visit.again || opening && !visit.opening && !this.card && !visit.emptyReadOnly) && current()) {
         visit.again = false;
         this.refresh();
       }

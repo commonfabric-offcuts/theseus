@@ -106,6 +106,26 @@ test('a dropped early summary retries after the list, an active read keeps its u
   }
 });
 
+test('a confirmed empty read-only opening needs no retry when the list arrives', async () => {
+  for (const listFirst of [false, true]) {
+    let reads = 0;
+    const heading = {};
+    const host = { isConnected: true, firstChild: heading, childNodes: [heading],
+      replaceChildren(...children) { this.childNodes = children; this.firstChild = children[0]; } };
+    const wheelhouse = new TopicWheelhouse({ bootstrap: { authority: {} }, topicId: 'trail',
+      current: () => true, authority: () => ({ authority_id: 'test', authority_epoch: 1 }),
+      context: () => ({ readOnly: true }),
+      read: async () => { reads++; return { topic_id: 'trail', pulse: null }; },
+    });
+    wheelhouse.show(host, host, { opening: true });
+    if (!listFirst) await new Promise(resolve => setImmediate(resolve));
+    wheelhouse.show(host);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads, 1);
+    assert.equal(wheelhouse.visit.pending, false);
+  }
+});
+
 test('a failed early read that outlives the list retries once, never after its host retires', async () => {
   for (const retire of [false, true]) {
     let release, reads = 0;

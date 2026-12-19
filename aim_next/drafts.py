@@ -4,6 +4,7 @@ import json
 import uuid
 from .reply_intent import DEFAULT_REPLY
 from . import delegation
+from .operation_records import operation_fingerprint, record_operation
 from .authority import AuthorityError
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
@@ -37,12 +38,8 @@ MOVED_REPLY_DRAFTS = (
 # TELL_FIRST, so a draft saved before keeps the Whisper it showed: _as_shown reads it, and prepares it, as one.
 TELL_FIRST = "tell_first"
 
-# A reply set aside (item 548, docs/replies-in-doubt.md): the submissions table
-# is immutable, so the person's own committed submission.set_aside operations
-# record it, the latest of them saying whether it is aside now and whether its
-# words went back into the writing. Their ids begin with ASIDE_PREFIX, the
-# submission id and ":", so a read finds them through the operations key alone,
-# however long the person's history.
+# Respect holds recorded by older clients so an interrupted upgrade can
+# never publish a reply that its author had withdrawn.
 ASIDE_PREFIX = "aside:"
 ASIDE_LATEST = ("(SELECT a.outcome FROM operations a WHERE a.actor_id=s.actor_id"
                 " AND a.id>='" + ASIDE_PREFIX + "'||s.id||':' AND a.id<'" + ASIDE_PREFIX + "'||s.id||';'"
@@ -604,36 +601,31 @@ class Drafts:
         result = json.loads(outcome)["result"] if outcome else {}
         return bool(result.get("aside")), bool(result.get("restored"))
 
-    # The person sets one of their own replies aside, or puts it back (aside
-    # false, the Undo), so a reply prepared and never sent stops being in doubt
-    # (docs/replies-in-doubt.md). Its record and its words stay as they were.
-    # A reply whose send is recorded committed went, so it is refused; a send
-    # under way is the page's to wait for. Setting aside twice changes nothing.
-    # restored true says its words went back into the writing; without it they
-    # are kept on its line in the Review list, which the unsent page lists
-    # under aside, so they are never on no part of the page.
-    def _command_submission_set_aside(self, db, actor, envelope):
-        args = envelope.get("args", {})
-        if not {"submission_id", "aside"} <= set(args) <= {"submission_id", "aside", "restored"} or envelope.get("target"):
-            raise Refusal("INVALID_ARGUMENT", "A reply is set aside by its submission_id, aside and restored alone")
-        if not isinstance(args["aside"], bool) or not isinstance(args.get("restored", False), bool):
-            raise Refusal("INVALID_ARGUMENT", "aside and restored are true or false")
-        if args.get("restored") and not args["aside"]:
-            raise Refusal("INVALID_ARGUMENT", "Only a reply set aside has its words back in the writing")
+    def _command_submission_resolve(self, db, actor, envelope):
+        # A read of "unknown" alone cannot rule out a POST still in flight.
+        # Serialize with that POST under the command write lock. Whichever
+        # arrives first settles the original reserved send for both clients.
+        from .delivery import _now_ms
+        args = envelope["args"]
+        if "for_actor" in envelope or set(args) != {"submission_id", "send_operation_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Identify your own prepared reply and its send.")
         row, _ = self._submission(db, actor, args["submission_id"])
-        prefix = ASIDE_PREFIX + row["id"] + ":"
-        if not envelope["operation_id"].startswith(prefix) or envelope["operation_id"] == prefix:
-            raise Refusal("INVALID_ARGUMENT", "Setting a reply aside takes an operation id beginning " + prefix)
-        sent = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=?", (delegation.submission_author(row), row["send_operation_id"])).fetchone()
-        if sent and json.loads(sent[0])["status"] == "committed":
-            raise Refusal("ALREADY_SENT", "This reply was sent, so there is nothing to set aside")
-        state = (args["aside"], args.get("restored", False))
-        changed = self._aside(db, actor, row["id"]) != state
-        version = 1 + db.execute("SELECT count(*) FROM operations WHERE actor_id=? AND id>=? AND id<? AND kind='submission.set_aside'",
-                                 (actor, prefix, prefix[:-1] + ";")).fetchone()[0]
-        self._change(db, "actor", actor, "submission", row["id"], version + 1)
-        return {"submission_id": row["id"], "aside": args["aside"], "restored": state[1], "changed": changed}, [
-            {"kind": "submission", "id": row["id"], "version": version + 1}]
+        operation = row["send_operation_id"]
+        if args["send_operation_id"] != operation or row["send_kind"] != "message.send":
+            raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This send does not match the prepared reply.")
+        send = dict(envelope, operation_id=operation, kind="message.send", args={"submission_id": row["id"]})
+        self._check_send_reservation(db, actor, send)
+        fingerprint = operation_fingerprint(send)
+        previous = db.execute("SELECT fingerprint FROM operations WHERE actor_id=? AND id=?", (actor, operation)).fetchone()
+        if previous is None:
+            refusal = Refusal("SEND_NOT_RECEIVED", "Didn't send. Send again.")
+            receipt = self._refusal(send, refusal, recorded=True)
+            record_operation(db, actor, operation, fingerprint, send["kind"], receipt, _now_ms())
+        elif previous["fingerprint"] != fingerprint:
+            raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This send already names different content.")
+        # Do not copy the original receipt into a second operation. The page
+        # reads that same send id again, including when publication won.
+        return args, []
 
     # The person's own replies, oldest first. With unsent, only those whose send
     # is not recorded as committed: the replies that may be in doubt, a short
@@ -663,7 +655,6 @@ class Drafts:
             if latest and latest["visible"] and latest["status"] != "committed":
                 # Preparing, refusing or setting aside a send leaves the draft in its original cycle.
                 reply_through = json.loads(latest["metadata"]).get("dossier_cycle", reply_through)
-        writing, writing_values = where, list(values)
         # A reply set aside is not in doubt (item 548), so the unsent list leaves it out.
         where += " AND s.seq>?" + (" AND " + NOT_SENT + " AND NOT " + ASIDE if unsent else "")
         rows = db.execute("SELECT s.seq,s.metadata,o.outcome FROM submissions s LEFT JOIN operations o ON o.actor_id=" + delegation.SUBMISSION_AUTHOR + " AND o.id=s.send_operation_id WHERE " + where + " ORDER BY s.seq LIMIT ?", values + [args.get("cursor", 0), limit + 1]).fetchall()
@@ -681,32 +672,13 @@ class Drafts:
                 "through": through}
         if reply_through is not None:
             page["reply_through"] = reply_through
-        if unsent and "source_ref" in args:
-            # The writing's replies set aside and not sent, oldest first, each
-            # with its words and whether they went back into the writing: a
-            # page keeps them in reach on their lines (item 548), after a
-            # reload and on another device too.
-            human = self._actor_kind(db, actor) == "human"
-            page["aside"] = []
-            used = len(_json(page).encode("utf-8")) if byte_budget is not None else 0
-            for row in db.execute(
-                "SELECT s.snapshot,json_extract(" + ASIDE_LATEST + ",'$.result.restored') AS restored FROM submissions s"
-                " LEFT JOIN operations o ON o.actor_id=" + delegation.SUBMISSION_AUTHOR + " AND o.id=s.send_operation_id WHERE " + writing +
-                    " AND " + NOT_SENT + " AND " + ASIDE + " ORDER BY s.seq", writing_values):
-                item = dict(json.loads(row["snapshot"]), restored=bool(row["restored"]))
-                if not human:
-                    item.pop("design", None)
-                if byte_budget is not None:
-                    used += len(_json(item).encode("utf-8")) + bool(page["aside"])
-                    if used > byte_budget:
-                        raise Refusal("VIEW_TOO_LARGE", "The editor's submissions do not fit in this projection")
-                page["aside"].append(item)
         return page
 
     # Recognize old clients without looking up the displaced writing or history marks.
     def _view_reply_draft_history(self, db, actor, args):
         raise Refusal("DRAFT_HISTORY_RETIRED", "Draft history is no longer available.")
 
+    _command_submission_set_aside = _view_reply_draft_history
     _command_submission_keep_discarded_reply = _view_reply_draft_history
     _command_reply_draft_history_clear = _view_reply_draft_history
     _command_reply_draft_history_restore = _view_reply_draft_history

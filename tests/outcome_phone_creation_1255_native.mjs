@@ -46,7 +46,11 @@ async function check(browser, width, look) {
     hasTouch: phone, isMobile: phone, reducedMotion: 'reduce',
   });
   try {
-    await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    // Roomy retains the two-line layout. Compact and Regular are covered in phone_rail_1419_native.
+    await context.addInitScript(({ look, phone }) => {
+      localStorage.setItem('theseus-look', look);
+      if (phone) localStorage.setItem('theseus-rail-spacing', 'roomy');
+    }, { look, phone });
     const { origin, empty_conversation: conversation, conversation: wideConversation } = await control({ method: 'ready' });
     await control({ method: 'asks', wideUnreadCount: phone ? 12 : 0 });
     const watchPage = page => {

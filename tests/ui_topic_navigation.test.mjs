@@ -470,16 +470,16 @@ test('new registered session during preservation invalidates departure', async (
 // the first choice, keeps the writing on this device first, and sends nothing.
 test('a settled unconfirmed send holds no move: the first choice leaves, its writing kept here first, nothing replayed', async () => {
   const f=fixture(),item=pendingItem();f.editors[0].submissions.push(item);
-  assert.equal(f.registry.doubt(f.editors[0]).label,'Review 1 reply');
+  assert.equal(f.registry.doubt(f.editors[0]).count,1);
   assert.equal(await f.navigation.open('b','Design'),true);assert.deepEqual(f.visits,['b']);
   assert.ok(f.keptEditors.includes(f.editors[0]),'kept on this device before the page went');
   assert.deepEqual([f.editors[0].submissions.length,item.status],[1,'preparing'],'nothing sent again, nothing discarded');
 });
-// Item 118's Review buttons still answer as before; none of them holds a move.
+// Retained submissions never hold a move.
 test('confirmed, refused and detached replies all leave at the first choice', async () => {
-  for(const [item,label] of [[{...pendingItem(),status:'confirmed'},null],[{...pendingItem(),status:'refused'},'Review 1 reply'],[{...pendingItem(),detached:true},'Review 1 reply']]) {
+  for(const [item,count] of [[{...pendingItem(),status:'confirmed'},0],[{...pendingItem(),status:'refused'},1],[{...pendingItem(),detached:true},1]]) {
     const f=fixture();f.editors[0].submissions.push(item);
-    assert.equal(f.registry.doubt(f.editors[0]).label,label);
+    assert.equal(f.registry.doubt(f.editors[0]).count,count);
     assert.equal(await f.navigation.open('b'),true);assert.deepEqual(f.visits,['b']);
   }
 });
