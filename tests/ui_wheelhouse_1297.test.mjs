@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { activityPlot } from '../web/wheelhouse-activity.mjs';
+import { goAheadFor, readWheelhouse, TopicWheelhouse, workers } from '../web/wheelhouse.mjs';
+
+const hour = 3_600_000, start = 10 * hour, end = start + 24 * hour;
+const day = { start_ms: start, end_ms: end, dossier_births_ms: [start, end],
+  buckets: [2, 4, ...Array(22).fill(0)], capped: true };
+
+test('Wheelhouse plots elapsed hours, actual event instants and lower bounds on capped days', () => {
+  const plot = activityPlot(day, [start - 1, start, start + hour, end, end + 1].map(since_ms => ({ since_ms })),
+    [start - 1, start + 2 * hour, end + 1], end - hour);
+  assert.equal(plot.messages, '6+');
+  assert.equal(plot.births, '2+');
+  assert.deepEqual(plot.ticks, [0, 480]);
+  assert.deepEqual(plot.questions, [[0, 47], [20, 30.5], [480, 80]]);
+  assert.deepEqual(plot.releases, [40]);
+  assert.equal(plot.shade, 460);
+  assert.deepEqual(plot.hours, [start, start + 6 * hour, start + 12 * hour, start + 18 * hour]);
+});
+
+test('a quiet day has a flat baseline, an unknown visit has no shade and an old visit shades the full day', () => {
+  const flat = { ...day, buckets: Array(24).fill(0), dossier_births_ms: [], capped: false };
+  const plot = activityPlot(flat, [], [], 0);
+  assert.equal(plot.messages, '0');
+  assert.equal(plot.last, 80);
+  assert.doesNotMatch(plot.line, /NaN|Infinity/);
+  assert.equal(plot.shade, 480);
+  assert.equal(activityPlot(flat, [], [], start - 1).shade, 0);
+  assert.throws(() => activityPlot({ ...flat, buckets: [] }, [], []));
+});
+
+test('At work requires recent observed work by an active participant, not a pending wait alone', () => {
+  const agent = { actor_id: 'a', active: 1, enabled: true };
+  const work = { by: 'a', observed: true, seen_ms: end - hour, waits: true };
+  const members = [agent, { ...agent, actor_id: 'b' }];
+  assert.deepEqual(workers({ work }, members, end), [agent]);
+  assert.deepEqual(workers({ work }, members, end + 1), []);
+  assert.deepEqual(workers({ work }, [{ ...agent, enabled: false }], end), []);
+  assert.deepEqual(workers({ work: { ...work, observed: false } }, members, end), []);
+});
+
+const options = { topicId: 'trail', viewer: 'reader', current: () => true };
+const answer = { topic_id: 'trail', activity: day, pulse: { revision: 1 }, asks: [
+  { actor_id: 'reader', message_id: 'mine' }, { actor_id: 'other', message_id: 'theirs' },
+  { actor_id: 'reader', message_id: 'hidden', withheld: true }] };
+
+test('no summary, wrong topic and superseded reads do not fan out into message or release reads', async () => {
+  for (const [data, current, expected] of [[{ ...answer, pulse: null }, true, { pulse: null }],
+    [{ ...answer, topic_id: 'elsewhere' }, true, null], [answer, false, null]]) {
+    const result = await readWheelhouse({ ...options, current: () => current, read: async (name, args) => {
+      assert.deepEqual([name, args], ['topic_pulse', { topic_id: 'trail' }]);
+      return data;
+    } });
+    assert.deepEqual(result, expected);
+  }
+});
+
+test('Course preserves Core order, titles and missing count without requesting dossier records', async () => {
+  const course = Array.from({ length: 6 }, (_, i) => ({
+    root_id: 'd-' + i, title: 'Trail ' + i, next: 'Print map ' + i,
+    source: i < 2 ? 'wait' : 'next', waits_on: ['reader', 'other'][i] ?? null,
+  }));
+  for (const extra of [{ course, course_missing: 7 }, { course: [], course_missing: 1 }, {}]) {
+    const calls = [];
+    const result = await readWheelhouse({ ...options, read: async name => {
+      calls.push(name);
+      return name === 'topic_pulse' ? { ...answer, asks: [], ...extra } : { items: [] };
+    } });
+    assert.deepEqual(calls, ['topic_pulse', 'releases']);
+    assert.deepEqual(result.course, extra.course?.slice(0, 5) ?? []);
+    assert.equal(result.missing, extra.course_missing ?? 0);
+  }
+});
+
+test('only the reader’s visible asks get named reads, and foreign or removed messages grant no controls', async () => {
+  for (const change of [{}, { topic_id: 'elsewhere' }, { removal: {} }, { withdrawal: {} }, { withheld: true }, { id: 'theirs' }]) {
+    const result = await readWheelhouse({ ...options, read: async (name, args) => {
+      if (name === 'topic_pulse') return answer;
+      if (name === 'releases') return { items: [{ deployed_ms: end }] };
+      assert.deepEqual([name, args], ['topic_messages', { topic_id: 'trail', message_ids: ['mine'] }]);
+      return { items: [{ id: 'mine', topic_id: 'trail', intent: 'ask', ...change }] };
+    } });
+    assert.deepEqual(result.asks.map(ask => ask.message_id), Object.keys(change).length ? ['hidden'] : ['mine', 'hidden']);
+    assert.deepEqual([...result.messages.keys()], Object.keys(change).length ? [] : ['mine']);
+    assert.deepEqual(result.deployments, [end]);
+  }
+});
+
+test('leaving during a named read stops further work, including the deployment read', async () => {
+  let current = true;
+  const result = await readWheelhouse({ ...options, current: () => current, read: async name => {
+    if (name === 'topic_pulse') return answer;
+    assert.equal(name, 'topic_messages');
+    current = false;
+    return { items: [] };
+  } });
+  assert.equal(result, null);
+});
+
+test('an edit between the summary and message read cannot authorize an answer to changed words', () => {
+  const item = { id: 'request', revision: 1, go_ahead: true, addressees: ['reader'],
+    question: { state: 'waiting', waiting_on: ['reader'] } };
+  const linked = { ask_id: item.id, actor_id: 'reader', revision: 1, go_ahead: true,
+    text: 'Send the draft?', answer_revision: 2 };
+  assert.equal(goAheadFor(item, linked, 'reader'), linked);
+  assert.equal(goAheadFor(item, { ...linked, answer_revision: undefined }, 'reader'), null);
+  assert.equal(goAheadFor(item, { ...linked, go_ahead_changed: true }, 'reader'), null);
+  const revised = { ...item, revision: 2, body: 'Send the final report?' };
+  assert.equal(goAheadFor(revised, { ...linked, go_ahead_changed: true }, 'reader'), null);
+  assert.equal(goAheadFor(revised, undefined, 'reader', 'Send the draft?'), null);
+  assert.equal(goAheadFor(item, undefined, 'someone-else', linked.text), null);
+});
+
+test('deployment reads page by deployment time and stop when the chart day ends', async () => {
+  const cursors = [];
+  const result = await readWheelhouse({ ...options, read: async (name, args) => {
+    if (name === 'topic_pulse') return { ...answer, asks: [] };
+    assert.equal(name, 'releases');
+    cursors.push(args.cursor);
+    return args.cursor ? { items: [{ deployed_ms: start }, { deployed_ms: start - 1 }], next_cursor: 9 }
+      : { items: [{ deployed_ms: end }], next_cursor: 11 };
+  } });
+  assert.deepEqual(cursors, [undefined, 11]);
+  assert.deepEqual(result.deployments, [end, start]);
+  assert.equal(activityPlot(day, [], null).releasesKnown, false);
+});
+
+test('live changes reach an off-page Wheelhouse Ask and invalidate an in-flight read', () => {
+  const card = new TopicWheelhouse({ topicId: 'trail', bootstrap: { instance_id: 'demo', actor: 'reader',
+    authority: { authority_epoch: 1 } } });
+  let refreshed = 0;
+  card.refresh = () => ++refreshed;
+  card.messageChanged('mine');
+  card.visit = { askIds: new Set(['mine']) };
+  card.messageChanged('elsewhere');
+  assert.equal(refreshed, 0);
+  card.messageChanged('mine');
+  assert.equal(refreshed, 1);
+  card.visit = { pending: true };
+  card.messageChanged('just arriving');
+  assert.equal(refreshed, 2);
+});

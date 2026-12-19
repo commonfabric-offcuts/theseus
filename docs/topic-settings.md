@@ -170,12 +170,12 @@ The page fences each line on its own field, Your part on its
 state tap on `state` and `waiting_on`, and the note as well when the topic
 was reopened by a message, since Core then clears it.
 
-## Topic Pulse
+## Wheelhouse
 
-An enabled agent that can post in the topic can write its Pulse while
+An enabled agent that can post in the topic can write its Wheelhouse summary while
 the outcome is open and the topic is neither archived nor replaced.
-Readers can still see the last Pulse after writing closes. Write only
-what the whole topic can see. A Pulse is separate from a topic's state,
+Readers can still see the last summary after writing closes. Write only
+what the whole topic can see. The summary is separate from a topic's state,
 waits and messages. It sends no deliveries and leaves activity alone.
 
 Send `topic.pulse` with target `{topic_id}`, `expected.pulse_revision`
@@ -204,7 +204,7 @@ dossier. Core keeps the original revisions in the append-only
 
 The same read returns live `activity`, `asks`, `course` and `course_missing`, even before
 the first written summary. These fields belong to the current reader and
-can change without a new Pulse revision.
+can change without a new summary revision.
 
 - `activity.start_ms` and `activity.end_ms` span the last 24 elapsed hours
   through the instant of the read. `activity.buckets` holds 24 message
@@ -232,3 +232,8 @@ can change without a new Pulse revision.
   its participants. The activity chart's 24-hour window does not apply.
 - `course_missing` counts dossiers in the same 50 that have no cover or no
   actionable step. Steps beyond the five shown still count as present.
+
+In One dossier at a time, the Wheelhouse card shows Course between
+Waiting on you and Log. A dot marks a wait and the text names who can
+answer it. Open a step to bring its dossier to the center. Press the
+count of dossiers without a next step to open the Dock.
