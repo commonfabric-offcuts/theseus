@@ -1064,7 +1064,7 @@ class Runner:
         return self._effect(guard, action)
 
     def runner_schedule(self, recipients, *, signal_sender_revision=None, signal_sender_revisions=None,
-                        queue_hint=False):
+                        queue_hint=False, source_directory=None):
         """Bounded scheduling facts for the routed recipients, not evidence of runner ownership."""
         from .store import _connect
         routed = _routed(recipients)
@@ -1085,6 +1085,9 @@ class Runner:
                                                            restart_skips=restart_skips),
                               "hosted_seats": self._seat_schedule(db),
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
+                    if source_directory is not None:
+                        from .runner_sources import seat_pins
+                        result["source_pins"] = seat_pins(db, source_directory)
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
                     if queue_hint:
