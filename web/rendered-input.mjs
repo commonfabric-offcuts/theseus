@@ -39,6 +39,54 @@ export function deletionRange(value, at, type) {
   return {start: part.index, end: part.index + part.segment.length};
 }
 
+// With no target range, segment the painted words. At a boundary there
+// are two source offsets: the previous character may end before closing
+// marks, while the next starts after opening marks. Keep both so that
+// deleting one character never takes a neighbouring delimiter.
+function visibleDeletion(field, at, type) {
+  const value = field.value, text = [], starts = [], ends = [];
+  let cursor = 0, from = 0;
+  function append(words, position) {
+    text.push(words);
+    let left = position(0);
+    for (let i = 1; i <= words.length; i++) {
+      starts.push(left);
+      left = position(i);
+      ends.push(left);
+      if (left <= at) cursor = ends.length;
+    }
+    from = left;
+  }
+  // Breaks between blocks have no text node of their own.
+  function breaks(until) {
+    const gap = value.slice(from, until), base = from;
+    for (const match of gap.matchAll(/\r?\n/g)) {
+      const start = base + match.index;
+      append('\n', i => start + i * match[0].length);
+    }
+  }
+  function visit(node) {
+    const span = sourceSpan(node);
+    if (span?.decoration || span?.speech) return;
+    if (span?.link) {
+      breaks(span.start);
+      if (atomicLinkSpan(node)) append('\uFFFC', i => i ? span.end : span.start);
+      else append(value.slice(span.start, span.end), i => span.start + i);
+    } else if (node.nodeType === 3) {
+      if (!span || !node.data.length) return;
+      breaks(caretPosition(node, 0));
+      append(node.data, i => caretPosition(node, i));
+    } else {
+      for (const child of node.childNodes) visit(child);
+    }
+  }
+  visit(field);
+  breaks(value.length);
+  const range = deletionRange(text.join(''), cursor, type);
+  if (!range || range.start === range.end) return null;
+  return {start: starts[range.start], end: ends[range.end - 1]};
+}
+
 // formatWords omits blank lines between blocks and at either edge. Give
 // each such line its own caret position, including Return after a heading.
 function draw(field, value) {
@@ -184,6 +232,11 @@ export function renderedInput(field, {body = '', caret} = {}) {
     restore();
   }
 
+  function editRange(text, {start, end}) {
+    const edit = inlineEdit(field, bounds(field.value, units, start, end), text);
+    replace(edit.text, edit.start, edit.end, edit.caret);
+  }
+
   Object.defineProperties(field, {
     value: {
       get: () => drawnText(field),
@@ -194,14 +247,18 @@ export function renderedInput(field, {body = '', caret} = {}) {
     selectionStart: {get: () => (read() ?? saved).start},
     selectionEnd: {get: () => (read() ?? saved).end},
     setSelectionRange: {value: setSelectionRange},
-    setRangeText: {value: (text, start, end) => replace(text, start, end)},
+    // WritingInput deletes a selected range by inserting an empty string.
+    // Line moves and indentation already supply complete Markdown.
+    setRangeText: {value: (text, start, end) => {
+      if (text) return replace(text, start, end);
+      editRange('', {start, end});
+    }},
     dispose: {value: () => controller.abort()},
   });
 
   function apply(type, text, range) {
     if (!range || field.readOnly || field.disabled) return;
-    const edit = inlineEdit(field, bounds(field.value, units, range.start, range.end), text);
-    replace(edit.text, edit.start, edit.end, edit.caret);
+    editRange(text, range);
     field.dispatchEvent(new view.InputEvent('input', {bubbles: true, inputType: type, data: text || null}));
   }
 
@@ -237,7 +294,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
           apply(type, '', {start: first.index, end: last.index + last.segment.length});
         } else apply(type, '', range);
       } else if (/^(delete(Content|Word|SoftLine|HardLine)(Backward|Forward)|deleteEntireSoftLine)$/.test(type)) {
-        apply(type, '', deletionRange(field.value, range.start, type));
+        apply(type, '', visibleDeletion(field, range.start, type));
       }
     }
   }, {signal});

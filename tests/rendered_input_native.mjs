@@ -183,6 +183,70 @@ try {
     await type('new');
     await check('a new b', 5);
 
+    const crlf = 'one\r\ntwo\r\nthree';
+    await reset(crlf, 1);
+    await press('Control+e');
+    await check(crlf, 3);
+    await reset(crlf, 1);
+    await press('Control+k');
+    await check('o\r\ntwo\r\nthree', 1);
+    await reset(crlf, 1);
+    await press('Tab');
+    await check('  one\r\ntwo\r\nthree', 3);
+    await press('Shift+Tab');
+    await check(crlf, 1);
+    await reset(crlf, 1, 10);
+    await press('Tab');
+    await check('  one\r\n  two\r\nthree', 3, 14);
+    await press('Shift+Tab');
+    await check(crlf, 1, 10);
+    for (const [at, moved, there] of [
+      [1, 'two\r\none\r\nthree', 6], [6, 'one\r\nthree\r\ntwo', 13],
+    ]) {
+      await reset(crlf, at);
+      await press('Alt+ArrowDown');
+      await check(moved, there);
+      await press('Alt+ArrowUp');
+      await check(crlf, at);
+    }
+    await reset('**bold** rest', 4);
+    await press('Control+k');
+    await check('**bo**', 4);
+    await reset('**bold** rest', 4);
+    await press('Control+u');
+    await check('**ld** rest', 0);
+    await reset('**bold** rest', 4);
+    await press('Control+w');
+    await check('**ld** rest', 0);
+
+    // Some browsers send no target range. The command still applies to
+    // the visible character or word, never to a hidden Markdown marker.
+    for (const [source, at, kind, result, caret] of [
+      ['**x**', 5, 'ContentBackward', '', 0],
+      ['**x**', 0, 'ContentForward', '', 0],
+      ['one **two**', 11, 'WordBackward', 'one ', 4],
+      ['one **two**', 4, 'WordForward', 'one ', 4],
+      ['one **two**', 3, 'WordForward', 'one', 3],
+      ['**abc** def', 2, 'ContentBackward', '**abc** def', 2],
+      ['**abc** def', 7, 'ContentBackward', '**ab** def', 4],
+      ['**abc** def', 0, 'ContentForward', '**bc** def', 2],
+      ['***both***', 10, 'WordBackward', '', 0],
+      ['**bold** rest', 4, 'HardLineForward', '**bo**', 4],
+      ['**bold** rest', 4, 'HardLineBackward', '**ld** rest', 2],
+      ['**😀**', 6, 'ContentBackward', '', 0],
+      ['a\\*b', 1, 'ContentForward', 'ab', 1],
+      ['a' + link, 1, 'ContentForward', 'a', 1],
+      ['a\r\n\r\nb', 3, 'ContentForward', 'a\r\nb', 3],
+      ['a\r\n\r\nb', 3, 'ContentBackward', 'a\r\nb', 1],
+    ]) {
+      await reset(source, at);
+      await page.evaluate(inputType => {
+        const event = new InputEvent('beforeinput', {inputType, bubbles:true, cancelable:true});
+        if (event.getTargetRanges().length || fixture.field.dispatchEvent(event)) throw Error(inputType);
+      }, 'delete' + kind);
+      await check(result, caret);
+    }
+
     await reset('one\ntwo\nthree', 5);
     await press('Alt+ArrowUp');
     await check('two\none\nthree', 1);

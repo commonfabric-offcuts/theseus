@@ -20,6 +20,13 @@ export const copyKey = (event, mac) => commandLetter(event, 'c', mac);
 const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
 export const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
 
+// A textarea normalizes CRLF to LF. A Markdown-backed field keeps both
+// characters, so an edit of the line itself stops before the pair.
+function lineEndAt(value, at) {
+  const lf = value.indexOf('\n', at);
+  return lf < 0 ? value.length : lf - Number(value[lf - 1] === '\r');
+}
+
 // Text field interaction only. Editor and EditorSession own writing and its acts;
 // the surface keeps context-level send, quote, note and focus routing. A
 // surface without an Editor, as the cards page's box is, gives none, and its
@@ -115,8 +122,8 @@ export class WritingInput {
     // Off a Mac, Ctrl-A is Select All, which the field does natively: its own text, nothing else.
     if(event.key==='a'&&!this.mac)return false;
     const value=this.field.value,start=this.field.selectionStart,end=this.field.selectionEnd;
-    const lineStart=value.lastIndexOf('\n',start-1)+1;
-    const at=value.indexOf('\n',end),lineEnd=at<0?value.length:at;
+    const lineStart=value.slice(0,start).lastIndexOf('\n')+1;
+    const lineEnd=lineEndAt(value,end);
     event.preventDefault();
     if(event.key==='a'||event.key==='e') {
       const point=event.key==='a'?lineStart:lineEnd;this.field.setSelectionRange(point,point);return true;
@@ -146,7 +153,7 @@ export class WritingInput {
     if(event.key!=='Tab'||event.metaKey||event.ctrlKey||event.altKey||event.isComposing||event.keyCode===229||event.defaultPrevented||this.readOnly())return false;
     event.preventDefault();
     const field=this.field,value=field.value,start=field.selectionStart,end=field.selectionEnd;
-    const from=value.slice(0,start).lastIndexOf('\n')+1, last=end>start?end-1:end, newline=value.indexOf('\n',last), to=newline<0?value.length:newline;
+    const from=value.slice(0,start).lastIndexOf('\n')+1, last=end>start?end-1:end, to=lineEndAt(value,last);
     let offset=from, movedStart=start, movedEnd=end;
     const text=value.slice(from,to).split('\n').map(line=>{
       const remove=event.shiftKey?(line.match(/^(?:\t| {1,2})/)?.[0].length??0):0, add=event.shiftKey?0:2;
