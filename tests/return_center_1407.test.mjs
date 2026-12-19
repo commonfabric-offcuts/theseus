@@ -113,7 +113,8 @@ test('1407 a fresh opening can restore an unscrolled center before the list, a s
   const record = { id: 'read', author_kind: 'human', stack_position: { root_id: 'read' } };
   for (const commit of [5, 4]) {
     const calls = [];
-    const dock = { loadFullRows: async () => { calls.push('list'); return []; } };
+    const dock = { openBeforeRail: open => open(),
+      loadForCenter: async () => { calls.push('list'); return []; } };
     const view = new SingleDossierView({ dock, preference: { enabled: true, revision: 1 },
       dossierRecord: () => record, open(root, options) {
         assert.equal(options.savedPlace, place);
@@ -146,7 +147,7 @@ test('1407 a failed or deferred read keeps the pending place until Feed can chec
   const scope = { singleDossier, landingSerial: 1, listAccessEpoch: 1, canReadOpenDossiers: () => true,
     topicAgents: null, topicKnowledgeHost: null, run: action => { resumed = action(); },
     document: { visibilityState: 'hidden', addEventListener: (_, action) => { visible = action; } },
-    openDossiers: { loadFullRows: async () => { throw Error('offline'); } } };
+    openDossiers: { loadForCenter: async () => { throw Error('offline'); } } };
   const resume = app.slice(app.indexOf('function resumeDossierReturn('), app.indexOf('function openFeedTab('));
   const retry = runInNewContext(start + resume + '\nresumeDossierReturn', scope);
   retry();
@@ -156,7 +157,7 @@ test('1407 a failed or deferred read keeps the pending place until Feed can chec
   visible();
   await assert.rejects(resumed, /offline/);
   assert.equal(singleDossier.returning.place, saved);
-  scope.openDossiers.loadFullRows = async () => [];
+  scope.openDossiers.loadForCenter = async () => [];
   const refill = singleDossier.returning.retry;
   assert.equal(typeof refill, 'function');
   for (const pane of ['topicAgents', 'topicKnowledgeHost']) {
@@ -227,7 +228,7 @@ test('1407 a failed member read retries on refill only while it still owns the v
       } };
     const scope = { singleDossier: view, landingSerial: 7, listAccessEpoch: 1, canReadOpenDossiers: () => true,
       topicAgents: null, topicKnowledgeHost: null, run: action => { resumed = action(); },
-      document: { visibilityState: 'visible' }, openDossiers: { loadFullRows: async () => [{ root_id: saved.root }] } };
+      document: { visibilityState: 'visible' }, openDossiers: { loadForCenter: async () => [{ root_id: saved.root }] } };
     const open = runInNewContext(start + '\nstartSingleDossier', scope);
     await assert.rejects(open({ saved }), /member unavailable/);
     const retry = view.returning.retry;
@@ -242,5 +243,25 @@ test('1407 a failed member read retries on refill only while it still owns the v
     assert.equal(restores, superseded ? 1 : 2);
     assert.equal(view.root, superseded ? 'newer' : saved.root);
     assert.equal(view.returning, null);
+  }
+});
+
+test('a saved first-page answer waits while a different topic pane owns the screen', async () => {
+  for (const pane of ['topicAgents', 'topicKnowledgeHost']) {
+    const saved = { root: 'late', single: true };
+    const view = { enabled: true, returning: { place: saved }, notify() {}, openingRoot: () => null,
+      firstPageRoot: () => saved.root,
+      openRestored() { assert.fail('a covered saved dossier must wait for Feed'); },
+      restore() { assert.fail('a full read must wait for Feed too'); } };
+    const scope = { singleDossier: view, landingSerial: 1, listAccessEpoch: 1, canReadOpenDossiers: () => true,
+      topicAgents: null, topicKnowledgeHost: null, document: { visibilityState: 'visible' },
+      openDossiers: { async loadForCenter(choose) {
+        scope[pane] = {};
+        await choose({}, () => true);
+        return [{ root_id: saved.root }];
+      } } };
+    const open = runInNewContext(start + '\nstartSingleDossier', scope);
+    await open({ saved });
+    assert.equal(view.returning.place, saved);
   }
 });
