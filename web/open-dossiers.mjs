@@ -636,24 +636,53 @@ export class OpenDossiers {
 
   finishAddress() { this.unfiltered.address?.release(); }
 
+  // A saved message can wait indefinitely on Try again. Keep the
+  // selection alive but let the reader choose another row meanwhile.
+  releaseForMemberRetry() {
+    this.finishAddress();
+    this.unfiltered.openFirst?.release?.();
+  }
+
   // Only the opening selection can consume a prefix. The visible Dock,
   // swipes, Notices and subsequent queue choices still share one complete
   // snapshot, including the existing cursor replay and retry checks.
   async loadForCenter(openFirst) {
     if (this.hasFullRows) return this.loadFullRows();
     const page = this.unfiltered;
-    let select;
+    let select, opening;
     // This promise reports the center choice. The list read keeps its
     // own lifetime and error display even when the choice is ready early.
     const selection = new Promise((resolve, reject) => {
-      select = page.openFirst = async (answer, current) => {
+      const choose = async (answer, current) => {
         try {
           if (!await openFirst(answer, current)) return;
           resolve(null);
           await new Promise(painted => afterPaint(this.win, painted));
-        } catch (error) { reject(error); }
+        } catch (error) {
+          // A live refill can cancel the suspended read before Try again.
+          // Let the full list recheck the saved root in that case.
+          if (error?.name !== 'AbortError' || current()) reject(error);
+        }
       };
-      this.loadFullRows().then(resolve, reject);
+      select = page.openFirst = (answer, current) => {
+        if (opening) return;
+        // Only the rail waits on this latch. The read keeps its own
+        // deadline and can continue through retry after the rail resumes.
+        return new Promise(release => {
+          select.release = release;
+          opening = choose(answer, current).finally(() => {
+            opening = null;
+            release();
+          });
+        });
+      };
+      // Finishing the list during a retry must not start a second restore.
+      this.loadFullRows().then(async rows => {
+        if (!opening) return rows;
+        await opening;
+        if (page.openFirst !== select || page !== this.unfiltered) return null;
+        return this.loadFullRows();
+      }).then(resolve, reject);
     });
     try { return await selection; }
     finally { if (page.openFirst === select) page.openFirst = null; }

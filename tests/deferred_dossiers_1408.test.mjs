@@ -264,3 +264,51 @@ test('an addressed notice lets a short or paged Dock finish before marks arrive'
     assert.deepEqual(events, ['paint rail', 'publish']);
   }
 });
+
+test('a saved member retry releases the whole Dock without giving up the pending choice', async () => {
+  for (const held of [false, true]) {
+    const { dock, page, events } = fixture();
+    const retry = Promise.withResolvers();
+    dock.read = async args => args.cursor ?
+      { items: [unread], counts: { open: 2 }, next_cursor: null, commit_seq: 12 } : prefix([question('saved')]);
+    const open = () => retry.promise;
+    const center = held ? dock.openBeforeRail(open) : dock.loadForCenter(open);
+    let settled = false;
+    center.then(() => { settled = true; });
+    const fill = dock.load(page);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, []);
+    dock.releaseForMemberRetry();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, ['paint rail', 'publish']);
+    assert.equal(dock.fullRows().length, 2);
+    assert.equal(settled, false);
+    retry.resolve(true);
+    assert.equal(await center, held ? true : null);
+    await fill;
+  }
+});
+
+test('a live refill during member retry falls back to the latest rows when the prefix expires', async () => {
+  const { dock, page } = fixture();
+  const retry = Promise.withResolvers();
+  let version = 12;
+  dock.read = async args => args.cursor ?
+    { items: [unread], counts: { open: 2 }, next_cursor: null, commit_seq: version } :
+    { ...prefix([question(version === 12 ? 'saved' : 'replacement')]), commit_seq: version };
+  const center = dock.loadForCenter(async (answer, current) => {
+    assert.equal(answer.items[0].root_id, 'saved');
+    await retry.promise;
+    assert.equal(current(), false);
+    throw new DOMException('The read was cancelled.', 'AbortError');
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  dock.releaseForMemberRetry();
+  await page.loading;
+  assert.equal(dock.fullRows()[0].root_id, 'saved');
+  version++;
+  dock.invalidate();
+  await dock.load(page);
+  retry.resolve();
+  assert.deepEqual(await center, [question('replacement'), unread]);
+});

@@ -14,6 +14,7 @@ import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { dossierMap } from './wheelhouse-map.mjs';
 import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
+import { heartbeatControl, nextUpdate } from './wheelhouse-heartbeat.mjs';
 
 export function workers(topic, participants, end) {
   // Membership alone is not evidence of work. Core may set observed just
@@ -62,8 +63,8 @@ async function deploymentTimes(read, current, activity) {
 export async function readWheelhouse({ topicId, viewer, read, current }) {
   const answer = await read('topic_pulse', { topic_id: topicId });
   if (!current() || answer?.topic_id !== topicId) return null;
-  const { pulse, refresh } = answer;
-  if (pulse === null) return { pulse, refresh };
+  const { pulse, refresh, heartbeat } = answer;
+  if (pulse === null) return { pulse, refresh, heartbeat };
   const asks = answer.asks.filter(ask => ask.actor_id === viewer);
   // The summary contains neither answer fences nor deployment dates. Match
   // the reader's asks to the current messages, never to a similar excerpt.
@@ -73,8 +74,9 @@ export async function readWheelhouse({ topicId, viewer, read, current }) {
   if (!current()) return null;
   // Never resurrect an older excerpt after the named read withdrew it.
   const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
-  return { pulse, refresh, activity: answer.activity, asks: visible, messages, deployments,
-    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0 };
+  return { pulse, refresh, heartbeat, activity: answer.activity, asks: visible, messages, deployments,
+    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0,
+    tiles: answer.tiles ?? [] };
 }
 
 // A linked go-ahead retains its original wording after an edit. Core then
@@ -102,6 +104,7 @@ function cardFor(doc, data, context) {
   const top = node('div', 'wh-top');
   top.append(node('span', 'wh-mark', 'Wheelhouse'), node('span', 'wh-title', '· ' + title));
   if (!readOnly) {
+    if (data.heartbeat) context.menu = heartbeatControl(node, doc, top, data.heartbeat, context);
     const button = node('button', 'wh-update');
     button.type = 'button';
     button.dataset.whFocus = 'update';
@@ -118,7 +121,7 @@ function cardFor(doc, data, context) {
   }
   card.append(top);
   if (!pulse) {
-    card.append(node('div', 'wh-empty', 'No summary yet.'), node('div', 'wh-next', 'Next update after new activity…'));
+    card.append(node('div', 'wh-empty', 'No summary yet.'), nextUpdate(node, doc, data.heartbeat));
     return { card };
   }
   const active = workers(topic, participants, activity.end_ms);
@@ -243,7 +246,7 @@ function cardFor(doc, data, context) {
   }
   const section = node('section', 'wh-dossiers');
   const updateMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
-    more: context.mapOpener });
+    more: context.mapOpener, details: data.tiles, asOf: activity.end_ms });
   updateMap(rows);
   card.append(section);
   const people = node('div', 'wh-people');
@@ -253,7 +256,7 @@ function cardFor(doc, data, context) {
     member.append(face(person.actor_id), nameOf(person.actor_id));
     people.append(member);
   }
-  people.append(node('span', 'wh-next', 'Next update after new activity…'));
+  people.append(nextUpdate(node, doc, data.heartbeat));
   card.append(people);
   return { card, updateMap };
 }
@@ -268,6 +271,8 @@ export class TopicWheelhouse {
   }
 
   clear() {
+    this.menu?.close();
+    this.menu = null;
     this.visit = null;
     this.observer?.disconnect();
     this.card?.remove();
@@ -290,6 +295,45 @@ export class TopicWheelhouse {
   messageChanged(id) {
     const visit = this.visit;
     if (visit?.pending || visit?.askIds?.has(id)) this.refresh();
+  }
+
+  async setCadence(value, heartbeat, current, pin) {
+    const { authority, bootstrap, topicId, command, status } = this.options;
+    if (this.savingCadence || !current() || !heartbeat.can_change || this.options.context().readOnly ||
+        value === heartbeat.cadence) return;
+    if (!samePin(pin, authority())) return this.refresh();
+    const prior = this.cadenceRequest;
+    if (!prior || prior.args.cadence !== value || prior.expected.cadence_revision !== heartbeat.revision ||
+        !samePin(pin, prior.expected.authority)) {
+      this.cadenceRequest = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+        kind: 'topic.pulse_cadence', target: { topic_id: topicId }, args: { cadence: value },
+        expected: { cadence_revision: heartbeat.revision, authority: pair(pin) } };
+    }
+    const request = this.cadenceRequest;
+    const settle = receipt => {
+      if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
+          receipt.kind !== request.kind || receipt.recorded !== true) return false;
+      const saved = receipt.status === 'committed' && receipt.result?.topic_id === topicId &&
+        receipt.result.cadence === value && receipt.result.revision === heartbeat.revision + 1;
+      if (!saved && receipt.status !== 'rejected') return false;
+      if (this.cadenceRequest === request) this.cadenceRequest = null;
+      return saved;
+    };
+    this.savingCadence = true;
+    this.menu?.setSaving(true);
+    try {
+      const receipt = await command(request, { onChecked: answer => {
+        settle(answer);
+        if (current()) this.refresh();
+      } });
+      if (!settle(receipt)) throw Error(receipt?.error?.message || 'The Wheelhouse schedule was not confirmed.');
+    } catch (error) {
+      if (!settle(error.details) && current()) status(error);
+    } finally {
+      this.savingCadence = false;
+      this.menu?.setSaving(false);
+      this.refresh();
+    }
   }
 
   async update(button, revision, current, pin) {
@@ -351,11 +395,14 @@ export class TopicWheelhouse {
       const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
       const context = { ...this.options, ...this.options.context(), looked, current,
         mapOpener: this.card?.querySelector('.wh-more'),
-        sending: this.sending, update,
+        sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
+        setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
       const key = doc.activeElement?.dataset.whFocus;
+      this.menu?.close();
       const { card, updateMap } = cardFor(doc, data, context);
+      this.menu = context.menu;
       if (data.pulse && fallback.length > 2) {
         const heading = doc.createElement('h2');
         heading.tabIndex = -1;
@@ -367,6 +414,7 @@ export class TopicWheelhouse {
       host.after(card);
       this.card = card;
       this.updateMap = updateMap;
+      this.menu?.restore(key);
       if (key) [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key)?.focus({ preventScroll: true });
       // A local answer can update counts and the Dock before the command
       // receipt reaches its button. Let the shared saved mark finish first.
@@ -395,6 +443,8 @@ export class TopicWheelhouse {
       if (!current()) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       // On a failed read retain the ordinary caught-up controls, never old answers.
+      this.menu?.close();
+      this.menu = null;
       this.card?.remove();
       this.card = null;
       this.updateMap = null;

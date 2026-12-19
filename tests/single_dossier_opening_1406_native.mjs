@@ -70,7 +70,8 @@ try {
     }).observe(document, { childList: true, subtree: true });
   });
   const releaseList = () => page.evaluate(() => { window.listReleased = true; window.held.topic_open_dossiers(); });
-  for (const address of ['trails', 'trails&message=' + ask.result.message_id + '&land=waiting', 'quiet&at=latest', 'quiet']) {
+  // Test the empty landing before at=latest leaves a saved center in this tab.
+  for (const address of ['trails', 'trails&message=' + ask.result.message_id + '&land=waiting', 'quiet', 'quiet&at=latest']) {
     await page.goto(origin + '/?topic=' + address);
     await page.waitForFunction(() => window.held?.topic_open_dossiers !== undefined);
     await verifyPencilBuild(page, build);

@@ -100,8 +100,12 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-folder-name[hidden]~.ol-folder-actions{display:none}
 .ol-folder>.rail-line{margin:.1rem .3rem .3rem 1.15rem}
 .ol-folder-name:hover{background:var(--rail-hover,var(--row-hover))}
-.ol-folder-name>.glyph{flex:none;color:var(--muted)}
-.ol-folder-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ol-folder-name>.glyph{flex:none;width:.85rem;height:.85rem;color:var(--muted)}
+.ol-folder-name>.ol-folder-title{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:.72em;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)
+}
+.ol-folder-name[aria-selected=true]>:is(.ol-folder-title,.glyph){color:inherit}
 .ol-folder-marks{display:inline-flex;align-items:center;gap:.25rem;flex:none;margin-inline-start:auto;opacity:var(--folder-badge-opacity)}
 .ol-folder-marks>.unread-count{margin:0}
 .ol-folder-marks>.unread-count:has(~.topic-state.mine){margin-inline-end:.2rem}

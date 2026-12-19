@@ -107,12 +107,15 @@ list loads. Dossiers publishes the complete list together, keeping the
 remaining pages out of the first frame. Wheelhouse waits for a confirmed
 caught-up page to paint.
 
-When you return to a topic, reload it, or follow a link, the center checks
-the open list before restoring a saved dossier. If you archived or trashed
-it on another device, you see the next open question, the next New dossier,
-or Caught up. The same rule applies when a live update removes the dossier
-you are reading. You can still choose a kept archive in Dossiers. Undo can
-return you to that choice.
+In Single Dossier, this tab remembers the dossier you left open for each
+topic, reader and instance. Returning to the topic restores it even after
+you have read it or posted it yourself. A direct link takes priority.
+Putting a dossier away clears that choice. The center checks the open list
+before restoring a saved dossier. If you archived or trashed it on another
+device, you see the next open question, the next New dossier, or Caught up.
+The same rule applies when a live update removes the dossier you are
+reading. You can still choose a kept archive in Dossiers. Undo can return
+you to that choice.
 
 Before a swipe to the Dock, the next dossier is laid out off screen. On
 release, a copy leaves from the drag position and follows a fixed path for
