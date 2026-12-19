@@ -270,6 +270,17 @@ export function renderedInput(field, {body = '', caret} = {}) {
 
   const plainText = event => event.dataTransfer?.getData('text/plain') || event.data;
 
+  // Chromium cannot finish a composition replacing a non-editable label.
+  // Let it paint over selected labels. The source range still takes whole
+  // links, and the final draw makes any surviving labels indivisible again.
+  function allowLabelPreview({start, end}) {
+    if (start === end) return;
+    for (const link of field.querySelectorAll('.words-link[contenteditable=false]')) {
+      const span = atomicLinkSpan(link);
+      if (span && start < span.end && end > span.start) link.removeAttribute('contenteditable');
+    }
+  }
+
   field.addEventListener('beforeinput', event => {
     if (composing) {
       // A menu Undo must not touch the browser's provisional text either.
@@ -282,6 +293,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
       // target still refers to our drawing. Later ones select provisional text.
       if (composing.first && composing.range.start === composing.range.end && target && !target.collapsed) {
         composing.range = read(target) ?? composing.range;
+        allowLabelPreview(composing.range);
       }
       composing.first = false;
       if (event.inputType === 'insertFromComposition') composing.final = plainText(event);
@@ -345,6 +357,7 @@ export function renderedInput(field, {body = '', caret} = {}) {
     // Chromium can select a word for reconversion before compositionstart.
     // Keep the draft's saved caret separate for cancellation and Undo.
     composing = {type:'insertFromComposition', range:read() ?? saved, first:true};
+    allowLabelPreview(composing.range);
   }, {signal});
   field.addEventListener('compositionend', event => {
     if (composing) finishNative(composing, event.data || composing.final);

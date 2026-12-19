@@ -52,6 +52,22 @@ export async function compositionChecks({page, engine, reset, output}) {
         await expect('**teh** word', 8, 0);
       }
     }
+    const link = '[the **new** plan](https://example.test)';
+    for (const confirm of [false, true]) {
+      await reset('L' + link + 'R', 1, 1 + link.length);
+      await compose('ka');
+      await expect('L' + link + 'R', 1, 0, 1 + link.length);
+      if (confirm) {
+        await cdp.send('Input.insertText', {text:'香'});
+        await expect('L香R', 2);
+        await page.keyboard.type('!');
+        await expect('L香!R', 3, 2);
+      } else {
+        await compose('');
+        await expect('L' + link + 'R', 1, 0, 1 + link.length);
+        assert.equal(await page.locator('#field .words-link').getAttribute('contenteditable'), 'false');
+      }
+    }
     await cdp.detach();
     console.log(engine, 'native composition insert, replace, after marks and cancel passed');
   }
