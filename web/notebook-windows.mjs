@@ -506,6 +506,9 @@ export class NotebookWindows {
       if (options.point) {
         Object.assign(existing.frame.state, { x: options.point.x - 8, y: options.point.y - 8, folded: false });
         existing.frame.place();
+      } else if (options.bottomRight && existing.frame.state.folded) {
+        existing.frame.state.folded = false;
+        existing.frame.place();
       }
       if (!options.saved) existing.focus();
       await existing.loading;

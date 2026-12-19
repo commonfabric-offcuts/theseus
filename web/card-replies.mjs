@@ -21,6 +21,7 @@ export function cloneInlineReply(template, prefix) {
   return root;
 }
 
+const settled = item => !item.detached && (item.status === 'confirmed' || item.restoredWriting);
 const keepsReply = editor => holdsWriting(editor.draft) || uploadWork(editor) || editor.submissions?.length;
 
 // Keep the writing's bottom where it was when its image strip changes. Ignore
@@ -286,8 +287,8 @@ export class CardReplies {
     const safe = () => this.rows.get(id) === row && !row.keepOpen && row.card === card && this.shown(id) &&
       this.registry.isCurrent(p, editor) && !row.composing && ui.field.value === '' &&
       !holdsWriting(editor.draft) && !uploadWork(editor) &&
-      !editor.submissions.some(item => item.status !== 'confirmed' || item.detached) &&
-      this.registry.saveSign(editor).state === 'saved' && !this.registry.doubt(editor).label;
+      editor.submissions.every(settled) &&
+      this.registry.saveSign(editor).state === 'saved' && !this.registry.doubt(editor, { localOnly: true }).count;
     if (!safe()) return null;
     const { opening } = ui, { localVersion, clientCycleId } = editor;
     return () => {
@@ -359,7 +360,7 @@ export class CardReplies {
     // Draw even a focused old field before hiding; later input was fenced out.
     row.ui.drawEditor();
     const imageWork = editor.visibleReply ? imageBarrier(editor) : uploadWork(editor);
-    if (!row.keepOpen && !holdsWriting(editor.draft) && !imageWork && !this.registry.doubt(editor).label)
+    if (!row.keepOpen && !holdsWriting(editor.draft) && !imageWork && !this.registry.doubt(editor, { localOnly: true }).count)
       this.hide(id, row, { focus: false });
   }
   from(id) {
@@ -375,9 +376,9 @@ export class CardReplies {
       // Reader closes, retire only that empty passive successor; explicit
       // openings, uncertain sends and later writing keep their own surface.
       if (!row.p.hidden && !row.clickOpened && !this.registry.current && !this.registry.pendingOpen && !this.registry.disposed &&
-          reply.submissions?.length && reply.submissions.every(item => item.status === 'confirmed' && !item.detached) &&
+          reply.submissions?.length && reply.submissions.every(settled) &&
           !reply.dirty && !reply.journalError && !reply.authorityRecovery && !reply.conflict && !reply.unavailable &&
-          !holdsWriting(reply.draft) && !uploadWork(reply) && !this.registry.doubt?.(reply)?.label) {
+          !holdsWriting(reply.draft) && !uploadWork(reply) && !this.registry.doubt?.(reply, { localOnly: true })?.count) {
         this.hide(id, row, { focus: false }); continue;
       }
       const hidden = row.p.hidden || row.coverOnly || Boolean(this.registry.current);

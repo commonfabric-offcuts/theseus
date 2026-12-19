@@ -92,19 +92,26 @@ class VisibleDossierCase(ReaderCase):
         operation["operation_id"] = "missing-source-id"
         self.rejected(self.store.command("owner", operation), "INVALID_ARGUMENT")
 
-    def test_undo_set_aside_does_not_reopen_a_superseded_send(self):
-        first = self.committed(self.store.command("owner", self.visible("first", "Already sent by the other device")))
-        submission = first["submission_id"]
-        self.committed(self.command("submission.set_aside", {"submission_id": submission, "aside": True},
-                                    op="aside:" + submission + ":put"))
-        second = self.committed(self.store.command(
-            "owner", self.visible("second", "Already sent by the other device", first["seq"])))
+    def test_resolution_allows_retry_but_never_a_delayed_second_post(self):
+        first = self.committed(self.store.command("owner", self.visible("first", "Send this once")))
+        operation = self.send(first)
+        self.assertEqual(self.store.view("owner", "operation", {"operation_id": "send-first"})["status"], "unknown")
+        resolve = self.envelope("submission.resolve", {"topic_id": "t1"}, {
+            "submission_id": first["submission_id"], "send_operation_id": "send-first"})
+        decision = self.store.command("owner", resolve)
+        self.committed(decision)
+        self.assertEqual(self.store.command("owner", resolve), decision)
+        refused = self.store.view("owner", "operation", {"operation_id": "send-first"})
+        self.rejected(refused, "SEND_NOT_RECEIVED")
+        self.assertTrue(refused["recorded"])
+        self.assertEqual(refused["kind"], "message.send")
+        self.assertEqual(self.store.view("owner", "editor_state", self.scope)["submissions"]["reply_through"], 0)
+        second = self.committed(self.store.command("owner", self.visible("second", "Send this once")))
         self.committed(self.store.command("owner", self.send(second)))
-        self.committed(self.command("submission.set_aside", {"submission_id": submission, "aside": False},
-                                    op="aside:" + submission + ":undo"))
-        self.rejected(self.store.command("owner", self.send(first)), "REPLY_ALREADY_PREPARED")
-        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id='t1' AND operation_id IN ('send-first','send-second')"),
-                         [(1,)])
+        self.assertEqual(self.store.command("owner", operation), refused)
+        self.committed(self.store.command("owner", self.send(second)))
+        self.assertEqual(self.sql("SELECT operation_id FROM messages WHERE operation_id IN ('send-first','send-second')"),
+                         [("send-second",)])
 
     def test_first_peer_save_can_arrive_during_preparation(self):
         prepared = self.committed(self.store.command("owner", self.visible("phone", "The phone publishes this")))

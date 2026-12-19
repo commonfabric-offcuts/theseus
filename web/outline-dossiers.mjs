@@ -28,7 +28,7 @@ export function dossierRows(stars) {
 }
 const plain = e => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 const option = e => !e.defaultPrevented && e.button === 0 && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
-const starredDossier = 'a.ol-dossier[data-dossier-id], a.ol-image[data-image-key]';
+const starredRow = 'a.ol-dossier[data-dossier-id], a.ol-page[data-page-id], a.ol-image[data-image-key]';
 const starTopicId = ({ dataset }) => dataset.topicId ?? dataset.starTopicId;
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   left <= clientX && clientX < right && top <= clientY && clientY < bottom;
@@ -462,12 +462,17 @@ export class OutlineDossiers {
   }
   openWindow(link) {
     link.focus({ preventScroll: true });
+    // The composer forwards the pressed rail link, regardless of which star list owns it.
+    const { handles, menus } = this.outline;
     if (link.starredPicture) {
-      if (!link.starredPicture.removal) this.outline.handles?.floatStarredImage?.(link.starredPicture, link);
+      if (!link.starredPicture.removal) handles?.floatStarredImage?.(link.starredPicture, link);
       return;
     }
-    if (!this.outline.handles?.floatStarredDossier?.(link.pageTarget, link)) {
-      this.outline.menus?.notice('The dossier window could not be opened here.', link);
+    const { page } = link.pageTarget;
+    if (page) {
+      if (!handles?.floatStarredPage?.(page, link)) menus?.notice('The note window could not be opened here.', link);
+    } else if (!handles?.floatStarredDossier?.(link.pageTarget, link)) {
+      menus?.notice('The dossier window could not be opened here.', link);
     }
   }
 
@@ -478,13 +483,15 @@ export class OutlineDossiers {
     if (!rail || !containsPoint(rail.getBoundingClientRect(), event)) return null;
     // The modal makes the rail inert. Remember the drawn row before a
     // scroll or refresh can move a different star under this press.
-    return [...host.querySelectorAll(starredDossier)].find(link => containsPoint(link.getBoundingClientRect(), event)) ?? null;
+    return [...host.querySelectorAll(starredRow)].find(link => containsPoint(link.getBoundingClientRect(), event)) ?? null;
   }
 
   openWindowFromBackdrop(event, pressed) {
-    if (!option(event) || !pressed) return;
-    const link = this.outline.doc.elementFromPoint(event.clientX, event.clientY)?.closest(starredDossier);
-    if (link === pressed) this.openWindow(link);
+    if (!option(event) || !pressed) return false;
+    const link = this.outline.doc.elementFromPoint(event.clientX, event.clientY)?.closest(starredRow);
+    if (link !== pressed) return false;
+    this.openWindow(link);
+    return true;
   }
 
   captureChange(topicId) {
@@ -563,13 +570,8 @@ export class OutlineDossiers {
         link = doc.createElement('a'); link.className = 'ol-dossier'; if(this.pageStars){link.classList.add('ol-page');link.dataset.pageId=id;}else link.dataset.dossierId = id; link.tabIndex = -1;
         link.onclick = event => {
           if (option(event)) {
-            if (this.pageStars) {
-              if (this.outline.handles?.floatStarredPage?.(link.pageTarget.page, link)) event.preventDefault();
-            } else {
-              event.preventDefault();
-              this.openWindow(link);
-            }
-            return;
+            event.preventDefault();
+            return this.openWindow(link);
           } else if (!plain(event)) return;
           event.preventDefault();
           const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;
@@ -588,12 +590,13 @@ export class OutlineDossiers {
       link.pageTarget=target;
       link.starTitle = title;
       if(this.pageStars)link.notebookScope=star.owner_scope??{kind:'topic',id:state.id};
-      let words = link.querySelector('.ol-dossier-words');
-      if (!words) {
-        words = doc.createElement('span'); words.className = 'ol-dossier-words';
-      }
-      words.replaceChildren(title);
-      link.replaceChildren('★ ', words);
+      const prior = link.querySelector('.ol-dossier-words');
+      const words = prior ?? doc.createElement('span');
+      if (!prior) words.className = 'ol-dossier-words';
+      if (words.textContent !== title) words.replaceChildren(title);
+      // Detaching a pressed title can cancel the browser's click. Only
+      // dossier rows need to clear and rebuild their unread badge here.
+      if (!this.pageStars || !prior) link.replaceChildren('★ ', words);
       link.unreadTarget = null;
       let counted = '';
       if (!this.pageStars) {
