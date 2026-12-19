@@ -354,18 +354,20 @@ def write_cover_steps(text, now, next_step):
     return "\n".join(lines)
 
 
-def cover_next_words(cover):
+def cover_next_step(cover):
+    """The same choice for Course and the CLI, retaining the source of the words."""
     wait = next((wait["text"] for wait in cover["waiting"] if not wait.get("met")), None)
     if wait:
-        return wait
-    sections = {section["key"]: section["text"] for section in cover.get("sections", ())}
-    fields = (sections.pop("how", ""), cover.get("stands") or "", *sections.values())
-    strips = [rows for field in fields for _, _, rows in _step_rows(field)]
-    for slot in ("Next", "Now"):
-        for rows in strips:
-            if rows.get(slot) and rows[slot][1]:
-                return rows[slot][1]
-    return None
+        return "wait", wait
+    steps = cover_step_words(cover)
+    for slot in ("next", "now"):
+        if steps.get(slot):
+            return slot, steps[slot]
+    return None, None
+
+
+def cover_next_words(cover):
+    return cover_next_step(cover)[1]
 
 
 def cover_heading_warning(cover, *, stands_written=False):

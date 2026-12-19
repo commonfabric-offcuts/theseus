@@ -7,8 +7,11 @@ import json
 from . import delivery
 from .agent_tldr import headline_has_sentence_break
 from .contract import LIMITS, Refusal, _identifier, _json, _revision
-from .message_edit import held_refusal, is_held
-from .stacks import StackRoots, VISIBLE_STACK_PARENT
+from .cover_echo import cover_next_step
+from .dossier_feed import VisibleWaitDossiers, dossier_openings
+from .message_edit import held_refusal, is_held, withheld
+from .source_item_covers import project, sources_by_root, wait_reference
+from .stacks import StackRoots, VISIBLE_STACK_PARENT, current_acts
 from .whispers import VISIBLE
 
 
@@ -66,6 +69,69 @@ def _activity(db, actor, topic_id, now):
             births.append(sent)
     return {"start_ms": start, "end_ms": now, "buckets": buckets,
             "dossier_births_ms": sorted(births), "capped": capped}
+
+
+# Follow visible activity independently of manual feed placement.
+# Looking up the effective parent here lets repeated replies share one
+# ancestry walk. The first appearance of each root is its latest activity.
+COURSE_ACTIVITY = (
+    "SELECT m.id,p.id AS parent FROM messages m INDEXED BY topic_messages "
+    "LEFT JOIN messages p ON " + VISIBLE_STACK_PARENT +
+    " WHERE m.topic_id=:topic AND " + VISIBLE + " ORDER BY m.seq DESC")
+
+
+def _course_roots(db, actor, topic_id, roots):
+    placement = VisibleWaitDossiers(db, actor, roots)
+    selected, seen = [], set()
+    for row in db.execute(COURSE_ACTIVITY, {"topic": topic_id, "actor": actor}):
+        parent = row["parent"]
+        if parent in seen:
+            continue
+        root = roots.root(parent) if parent else row["id"]
+        if root in seen:
+            continue
+        seen.add(root)
+        if withheld(root) or not placement.includes_root(topic_id, root):
+            continue
+        selected.append(root)
+        if len(selected) == LIMITS["pulse_course_roots"]:
+            break
+    return selected
+
+
+def _course(db, actor, topic, roots):
+    ids = _course_roots(db, actor, topic["id"], roots)
+    acts = current_acts(db, actor, ids, source_items=False, section_times=False, context={"roots": roots})
+    covers = {root: act["cover"] for root, act in acts.items() if act.get("cover")}
+    # Only a referenced item can meet a wait without a cover revision.
+    # Skip unrelated source histories, tags and per-dossier read clocks.
+    linked = {root for root, cover in covers.items()
+              if any(wait_reference(wait["text"]) for wait in cover["waiting"])}
+    if linked:
+        for root, relations in sources_by_root(db, actor, topic["id"], linked, roots).items():
+            covers[root] = project(db, actor, root, covers[root], relations=relations)
+
+    mine, others, steps = [], [], []
+    missing = 0
+    for root in ids:
+        cover = covers.get(root)
+        source, words = cover_next_step(cover) if cover else (None, None)
+        if not words:
+            missing += 1
+            continue
+        owner = cover["owner"] if source == "wait" else None
+        line = {"root_id": root, "next": words, "source": source, "waits_on": owner}
+        if source != "wait":
+            steps.append(line)
+        elif owner == actor:
+            mine.append(line)
+        else:
+            others.append(line)
+    lines = (mine + others + steps)[:LIMITS["pulse_course_lines"]]
+    _, titles = dossier_openings(db, actor, topic, [line["root_id"] for line in lines], acts)
+    for line in lines:
+        line["title"] = titles[line["root_id"]]["title"]
+    return lines, missing
 
 
 def _latest(db, topic_id):
@@ -140,9 +206,9 @@ class TopicPulse:
         topic = self._topic(db, actor, args.get("topic_id"))
         row = _latest(db, topic["id"])
         pulse = None
+        roots = StackRoots(db, actor)
         if row:
             pulse = dict(row)
-            roots = StackRoots(db, actor)
             pulse["moves"] = []
             for move in json.loads(row["moves"]):
                 # A join, unsend or transfer can invalidate an old reference.
@@ -154,7 +220,9 @@ class TopicPulse:
                     continue
                 pulse["moves"].append(move)
         _, asks = self._waits_by_topic(db, [topic["id"]], reader=actor)[topic["id"]]
+        course, missing = _course(db, actor, topic, roots)
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "pulse": pulse,
+                "course": course, "course_missing": missing,
                 "activity": _activity(db, actor, topic["id"], delivery._now_ms()),
                 "asks": [ask for ask in asks if ask["actor_id"] == actor],
                 "relevant_versions": {"topic_pulse": row["revision"] if row else 0}}

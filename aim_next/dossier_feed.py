@@ -480,6 +480,25 @@ def _dock_openings(db, actor, workspace, ids, acts, *, include_notices):
          "candidates": json.dumps(candidates), "name_bytes": NAME_BYTES + 1, "include_notices": include_notices})}
 
 
+def dossier_openings(db, actor, topic, ids, acts, *, include_notices=False):
+    """Read compact titles for admitted roots without loading any replies."""
+    if not ids:
+        return {}, {}
+    first = _dock_openings(db, actor, topic["workspace_id"], ids, acts, include_notices=include_notices)
+    roster = next((row["roster"] for row in first.values() if row["roster"] is not None), "{}")
+    members = {member: sender_name(bytes.fromhex(label)) for member, label in json.loads(roster).items()}
+    titles = {}
+    for root, source in first.items():
+        name = (acts.get(root, {}).get("name") or {}).get("text")
+        title = None if withheld(root) else dossier_title(root, source["revision"], name, source["first_line"])
+        attachments = json.loads(source["title_attachments"]) if source["title_attachments"] else []
+        author = source["author_id"]
+        fallback = title_fields(author, source["sent_ms"], attachments,
+                                lambda: sender_label(author, sender_name(bytes.fromhex(source["sender"])), members))
+        titles[root] = {"title": title or fallback.pop("attachment_name", None) or "Untitled dossier", **fallback}
+    return first, titles
+
+
 def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False,
                     include_notices=False, newest_unread=False, stars=None):
     ids = [row["id"] for row in rows]
@@ -488,12 +507,10 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
     groups = json.dumps(unread_groups(db, actor, topic["id"]))
     acts = current_acts(db, actor, ids, source_items=False, section_times=False)
     human = include_archive_state and human_reader(db, actor, {})
-    first = _dock_openings(db, actor, topic["workspace_id"], ids, acts, include_notices=include_notices)
+    first, titles = dossier_openings(db, actor, topic, ids, acts, include_notices=include_notices)
     outside_authors = outside_records(db, (source["author_id"] for source in first.values()))
     outside_names = dict(db.execute("SELECT id,name FROM actors WHERE id IN (SELECT value FROM json_each(?))",
                                     (json.dumps(list(outside_authors)),))) if outside_authors else {}
-    roster = next((row["roster"] for row in first.values() if row["roster"] is not None), "{}")
-    members = {member: sender_name(bytes.fromhex(label)) for member, label in json.loads(roster).items()}
     items = []
     for row in rows:
         root = row["id"]
@@ -501,8 +518,6 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         source = first[root]
         cover = current.get("cover")
         hidden = withheld(root)
-        name = (current.get("name") or {}).get("text")
-        title = None if hidden else dossier_title(root, source["revision"], name, source["first_line"])
         through = current.get("aside")
         return_after = through if human and not current.get("trashed") else None
         unread = newest_other = 0
@@ -544,12 +559,9 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
                 stage = "Accepted" if done else "Delivered"
             else:
                 stage = "Working" if cover.get("sections") else "Open"
-        attachments = json.loads(source["title_attachments"]) if source["title_attachments"] else []
         author = source["author_id"]
-        fallback = title_fields(author, source["sent_ms"], attachments,
-                                lambda: sender_label(author, sender_name(bytes.fromhex(source["sender"])), members))
-        item = {"root_id": root, "title": title or fallback.pop("attachment_name", None) or "Untitled dossier",
-                "unread": unread, "waits": waits, "starred": starred, "kind": kind, "stage": stage, **fallback}
+        item = {"root_id": root, **titles[root], "unread": unread, "waits": waits,
+                "starred": starred, "kind": kind, "stage": stage}
         outside = outside_authors.get(author)
         if outside is not None and not hidden:
             item.update(outside=True, outside_owner=outside["owner_label"],

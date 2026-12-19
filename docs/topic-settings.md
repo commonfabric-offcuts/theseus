@@ -192,7 +192,7 @@ Repeat the same operation to recover the original receipt. A stale revision
 returns `REVISION_CONFLICT` with the current `pulse_revision`. Unchanged
 words and moves at the current revision keep the original writer and time.
 
-Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, relevant_versions}`.
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, relevant_versions}`.
 `relevant_versions.topic_pulse` tracks the stored revision, starting at zero.
 A dossier move, join or unsend can change which links are visible without
 changing that revision. Before the first write, `pulse` is null.
@@ -202,7 +202,7 @@ whose roots have left the topic, become unavailable or joined another
 dossier. Core keeps the original revisions in the append-only
 `topic_pulses` table. The schema can roll back while the table is empty.
 
-The same read returns live `activity` and `asks` alongside `pulse`, even before
+The same read returns live `activity`, `asks`, `course` and `course_missing`, even before
 the first written summary. These fields belong to the current reader and
 can change without a new Pulse revision.
 
@@ -219,3 +219,15 @@ can change without a new Pulse revision.
   another eligible message falls in that window.
 - `asks` contains the reader's own open entries from `topic.asks`, including
   each `since_ms`. Older asks remain until answered, even outside the chart.
+- `course` lists up to five next steps from the 50 most recently active
+  open dossiers this reader can read. Each line has `root_id`, `title`,
+  `next`, `source` and `waits_on`. A dossier contributes its first unmet
+  cover wait, then falls back to its Next row or its Now row. For a
+  `wait`, `waits_on` names the outcome owner's actor ID. For `next` or
+  `now` it is null.
+- Waits on the reader come first, then other waits, then Next and Now
+  together. Within each group the newest visible message in each dossier
+  determines the order. A private reply can change that order only for
+  its participants. The activity chart's 24-hour window does not apply.
+- `course_missing` counts dossiers in the same 50 that have no cover or no
+  actionable step. Steps beyond the five shown still count as present.
