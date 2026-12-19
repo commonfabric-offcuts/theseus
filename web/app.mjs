@@ -5119,7 +5119,10 @@ function registerOneDossierWorkflow(view) {
       else $('messages').insertBefore(page, $('new-message-sheet'));
       caught = page;
       if (choices.next) view.wheelhouse.clear();
-      else view.wheelhouse.show(page);
+      else afterPaint(window, () => {
+        if (target() && caught === page && page.isConnected && !view.root && !view.loading)
+          view.wheelhouse.show(page);
+      });
     },
     failed: status,
   });
@@ -8891,7 +8894,11 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
       // Give each retry a fresh deadline and release the slot between attempts.
       if (returning) return checkedView(await displayRead(api, 'topic_messages', args, async () => {
         const attempt = registry.cleanup.foreground();
-        try { return await attempt.read(read); } finally { attempt.release(); }
+        try { return await attempt.read(read); }
+        catch (error) {
+          if (readCurrent()) openDossiers.releaseForMemberRetry();
+          throw error;
+        } finally { attempt.release(); }
       }, { whileBusy: readCurrent }), bootstrap.instance_id);
       return checkedView(await (frontier ? frontier.read(read) :
         read({ readClass: 'background', whileBusy: readCurrent, batch })), bootstrap.instance_id);
@@ -9148,10 +9155,17 @@ async function startSingleDossier({ serial = ++landingSerial, saved = null, expl
     // resident selection need not wait for every page of the right rail.
     if (saved && (topicAgents || topicKnowledgeHost)) return;
     const held = view.openingRoot(openingPage, { explicit, saved });
-    if (held && still() && await view.openRestored(held, { still, serial, explicit, saved })) return;
+    if (held && still() && await openDossiers.openBeforeRail(() =>
+      view.openRestored(held, { still, serial, explicit, saved }))) return;
     if (!still()) return;
-    const loaded = await openDossiers.loadFullRows();
-    if (!still()) return;
+    const loaded = await openDossiers.loadForCenter((answer, valid) => {
+      const current = () => still() && view.starting === visit && valid() &&
+        document.visibilityState === 'visible' && !(saved && (topicAgents || topicKnowledgeHost));
+      if (!current()) return false;
+      const root = view.firstPageRoot(answer, { explicit, saved, openingPage });
+      return root && view.openRestored(root, { still: current, serial, explicit, saved });
+    });
+    if (!loaded || !still()) return;
     if (document.visibilityState !== 'visible') { whenVisible(); return; }
     if (saved && (topicAgents || topicKnowledgeHost)) return;
     await view.restore(loaded, { still, serial, explicit, saved });
@@ -11256,6 +11270,9 @@ async function initialize() {
       finishWritingArrival?.();
     })().finally(() => {
       writingRecovery = null;
+      // A failed journal or composer leaves the addressed landing for
+      // Retry. It must not keep the independent Dossiers list waiting.
+      if (holdCardReplyRestores) openDossiers?.finishAddress();
       if (!retired) {
         $('messages').removeAttribute('aria-busy');
         $('inline-composer').inert = false;
@@ -12236,7 +12253,9 @@ async function initialize() {
         if (root && still() && fresh() && document.visibilityState === 'visible' &&
             !(atWaiting && topic.asks?.some(ask => ask.message_id === message && ask.checking)) &&
             singleDossier.openingRoot(messageAnswer, { explicit: root }))
-          await singleDossier.open(root, { restore: false, focus: false, still, serial });
+          await openDossiers.openBeforeRail(() =>
+            singleDossier.open(root, { restore: false, focus: false, still, serial }));
+        if (singleDossier.arriving?.() && !singleDossier.root) openDossiers.holdForAddress(root);
         return;
       }
       // An unscrolled Single Dossier visit remembers only the root.
@@ -12443,6 +12462,7 @@ async function initialize() {
   // The older pages begin only after that baseline, as on a card already shown.
   const finishDossierArrival = () => {
     if (!singleDossier?.arriving) return;
+    openDossiers.finishAddress();
     singleDossier.arriving = null;
     singleDossier.notify();
   };
