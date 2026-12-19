@@ -5226,12 +5226,21 @@ function registerOneDossierWorkflow(view) {
       if (view.enabled && feed.list.hidden) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
-      // A live read may learn Trash before its command response. Let the
-      // pending dismissal choose the next dossier once the receipt arrives.
-      if (choices && view.enabled && view.root && !root && !feed.noticePage && !workflow.pendingDeparture &&
-          !feed.trashPending(view.root, 'stack.trash', 'trashed')) {
-        view.clear();
-        return;
+      // A live read may retire the center before a local dismissal or
+      // answer finishes. Leave the next selection and Undo to its owner.
+      const selected = view.root;
+      if (choices && selected && !feed.noticePage && !workflow.pendingDeparture &&
+          (!root || !view.canCenter(selected, view.inspectingKept))) {
+        const same = workflow.sameSelection();
+        feed.chain.then(() => {
+          if (!same() || !workflow.centered(selected) || workflow.pendingDeparture || feed.noticePage ||
+              feed.trashPending(selected, 'stack.aside', 'aside') || feed.trashPending(selected, 'stack.trash', 'trashed') ||
+              view.section() && view.canCenter(selected, view.inspectingKept)) return;
+          const stack = feed.stackFor(selected);
+          if (feed.holdingDoneChoice(selected) || stack && positionOf(stack)?.showingDoneAnswer) return;
+          view.clear();
+          if (choices.next && !view.pendingJump) run(() => startSingleDossier());
+        });
       }
       if (!choices || view.root || feed.noticePage) {
         caught?.remove();
@@ -5734,9 +5743,18 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (stackFeed?.noticePage) leaveDockNotices();
   if (singleDossier?.enabled) {
     const root = feedMessages().get(id)?.stack_position?.root_id;
-    const prepared = root && prepareSingleDossier(root, mine);
-    if (!(prepared === true || await prepared) || !mine()) return false;
-    if (!await ensureSingleDossier(root, mine, prepared === true)) return Boolean(await openExact());
+    // An address such as "latest" can own the initial landing instead of
+    // the saved place. Its resident message may also be from a prefetch.
+    if (!singleDossier.root && !starRoot && !cardOnly) {
+      await startSingleDossier({ serial, explicit: root, current: mine });
+      if (!mine()) return false;
+      if (!root || singleDossier.root !== root) return !dossier && exact && Boolean(await openExact());
+    } else {
+      const prepared = root && prepareSingleDossier(root, mine);
+      if (!(prepared === true || await prepared) || !mine()) return false;
+      if (!await ensureSingleDossier(root, mine, prepared === true))
+        return !dossier && Boolean(await openExact());
+    }
     if (!mine()) return false;
   }
   if (waiting && stackFeed.landingEntry(id)?.dataset.id !== id) return Boolean(await openExact());
@@ -9074,7 +9092,11 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (!current()) return false;
   if (stackFeed?.noticePage) leaveDockNotices();
   let section;
-  if (singleDossier?.enabled) section = await ensureSingleDossier(root, current, !needsRead);
+  if (singleDossier?.enabled && !singleDossier.root) {
+    await startSingleDossier({ serial: landingSerial, explicit: root, current });
+    if (!current() || singleDossier.root !== root) return false;
+    section = singleDossier.section();
+  } else if (singleDossier?.enabled) section = await ensureSingleDossier(root, current, !needsRead);
   else {
     if (revealHeader && !dossierSection(root)) {
       const position = views.messages.get(root)?.stack_position;
@@ -9118,28 +9140,30 @@ function prepareSingleDossier(root, current, background = false) {
     loadDossierMembers(root, null, null, current, { background, keepPage: true });
 }
 
-function selectSingleDossier(root) {
+function selectSingleDossier(root, allowKept) {
+  if (!singleDossier.canCenter(root, allowKept)) return null;
   const view = singleDossier, place = singleDossierPlace();
   const previous = place ? view.root : null;
-  if (root !== view.root) view.select(root, place);
+  const inspectingKept = view.inspectingKept;
+  if (root !== view.root) view.select(root, place, allowKept && !view.canCenter(root));
   else if (!place) paintSingleDossier();
   const section = view.section();
-  if (!section) view.select(previous === root ? null : previous);
+  if (!section) view.select(previous === root ? null : previous, undefined, inspectingKept);
   return section;
 }
 
-function ensureSingleDossier(root, current, cached) {
+function ensureSingleDossier(root, current, cached, allowKept = false) {
   if (!current()) return null;
-  const section = selectSingleDossier(root);
+  const section = selectSingleDossier(root, allowKept);
   // A resident page can outlive its rendered cards. Refill it once for the
   // current landing, while keeping the previously visible center in place.
   if (section || !cached) return section;
   return loadDossierMembers(root, null, null, current, { keepPage: true })
-    .then(loaded => loaded && current() ? selectSingleDossier(root) : null);
+    .then(loaded => loaded && current() ? selectSingleDossier(root, allowKept) : null);
 }
 
 async function openSingleDossier(root, { restore = true, focus = true, still = () => true, fromPins = false,
-  fromPost = false, savedPlace = null, serial = ++landingSerial } = {}) {
+  fromPost = false, savedPlace = null, allowKept = false, serial = ++landingSerial } = {}) {
   const view = singleDossier, access = listAccessEpoch;
   const current = () => view?.enabled && view === singleDossier && canReadOpenDossiers() &&
     serial === landingSerial && access === listAccessEpoch && still();
@@ -9158,7 +9182,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     if (!current()) return false;
   }
   if (stackFeed?.noticePage) leaveDockNotices();
-  const selected = ensureSingleDossier(root, current, prepared === true);
+  const selected = ensureSingleDossier(root, current, prepared === true, allowKept);
   const section = selected instanceof Promise ? await selected : selected;
   if (!section || !current()) return false;
   const title = section.querySelector('.stack-head') ?? section;
@@ -9224,24 +9248,17 @@ function paintSingleDossier({ modeChanged = false } = {}) {
   }
 }
 
-async function startSingleDossier({ serial = ++landingSerial, saved = null, explicit = null } = {}) {
+async function startSingleDossier({ serial = ++landingSerial, saved = null, explicit = null, current = () => true } = {}) {
   const access = listAccessEpoch;
-  const still = () => singleDossier.enabled && canReadOpenDossiers() && serial === landingSerial && access === listAccessEpoch;
-  if (explicit && await openSingleDossier(explicit, { still, serial, restore: false })) return;
-  if (!still()) return;
-  if (saved && await openSingleDossier(saved.root, { still, serial, savedPlace: saved })) return;
-  if (!still()) return;
+  const still = () => singleDossier.enabled && canReadOpenDossiers() && serial === landingSerial && access === listAccessEpoch && current();
   const whenVisible = () => document.addEventListener('visibilitychange', () => {
-    if (still()) run(() => startSingleDossier({ serial }));
+    if (still()) run(() => startSingleDossier({ serial, saved, explicit, current }));
   }, { once: true });
   if (document.visibilityState !== 'visible') { whenVisible(); return; }
-  const rows = await openDossiers.loadFullRows();
+  const loaded = await openDossiers.loadFullRows();
   if (!still()) return;
   if (document.visibilityState !== 'visible') { whenVisible(); return; }
-  const workflow = singleDossier.workflow;
-  const next = workflow.next ? workflow.next(rows)
-    : (rows.find(row => row.waits) ?? rows.find(row => row.unread))?.root_id;
-  if (next) await openSingleDossier(next, { focus: false, still, serial });
+  await singleDossier.restore(loaded, { still, serial, explicit, saved });
 }
 
 async function refreshDossierViewPreference() {
@@ -9307,6 +9324,16 @@ async function openDockDossierWindow(root, point, opener, still) {
   windows.openDossierFromDock(root, point, opener);
 }
 
+// While a row or unread dot loads, a live dismissal may clear the old
+// center. Keep the user's jump in charge of selecting the replacement.
+async function followDossierJump(open) {
+  const view = singleDossier;
+  if (!view?.enabled) return open();
+  const jump = view.pendingJump = {};
+  try { return await open(); }
+  finally { if (view.pendingJump === jump) view.pendingJump = null; }
+}
+
 async function jumpOpenDossier(root, still = () => true, { focus = true, action = 'open' } = {}) {
   if (singleDossier?.enabled) {
     panes.things?.leave();
@@ -9315,7 +9342,7 @@ async function jumpOpenDossier(root, still = () => true, { focus = true, action 
     const toggle = action === 'toggle' && !stackFeed?.singleDossierWorkflow?.hiddenSource;
     if ((toggle || action === 'close') && singleDossier.root === root && singleDossier.section())
       return stackFeed.putDossierAway(root);
-    return openSingleDossier(root, { focus, still });
+    return followDossierJump(() => openSingleDossier(root, { focus, still, allowKept: true }));
   }
   const serial = ++landingSerial;
   const current = () => canReadOpenDossiers() && landingSerial === serial && still();
@@ -11167,7 +11194,7 @@ async function initialize() {
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), newMessage: $('new-message'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
-      jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
+      jump: jumpOpenDossier, jumpUnread: root => followDossierJump(() => jumpOpenDossierUnread(root)), restore: landKeptDossier, menu: menuOpenDossier,
       mayMove: () => canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
       prepareJoin: async (rows, current, titlesMatch) => {
@@ -11211,7 +11238,13 @@ async function initialize() {
           const section = dossierSection(singleDossier.root);
           return section?.hasAttribute('data-center-dossier') ? section : null;
         },
-        dossierRecord: root => views.messages.get(root),
+        dossierRecord: root => {
+          const record = views.messages.get(root);
+          // Undo of a saved choice can reopen the dossier on the rail
+          // before the positions read reaches the member page.
+          const position = stackFeed?.railPosition(record?.stack_position);
+          return position && position !== record.stack_position ? { ...record, stack_position: position } : record;
+        },
         preload: (root, still = () => true) => {
           const view = singleDossier, access = listAccessEpoch;
           const current = () => canReadOpenDossiers() && view.enabled && access === listAccessEpoch && still();
@@ -12453,6 +12486,8 @@ async function initialize() {
       if (!still()) return;
       // Pressing the unread count in the phone drawer closes it like any move.
       if (shell.drawer?.isOpen()) shell.drawer.close();
+      if (!views.oldestUnread && singleDossier?.enabled)
+        return startSingleDossier({ serial: arrivalNavigation, current: still });
       return landUnreadMessage(views.oldestUnread, { still });
     };
     if (atUnread) run(() => firstReading.then(landOnUnread));
