@@ -37,7 +37,8 @@ keeps the newer position.
 
 The signed-in person's `capabilities` view and HTTP bootstrap include
 `steady_dossier_order`, with `enabled` (boolean) and `revision` (integer).
-The default is disabled at revision zero. A client sends
+Registration saves One dossier at revision one for a new person. A person
+without a saved preference still gets Feed at revision zero. A client sends
 `dossier_order.set` with an empty target, `args.enabled`, and
 `expected.order_revision` from that read. Core sends a private actor change
 of kind `steady_dossier_order`, with the actor's ID and the new revision,
@@ -96,6 +97,13 @@ indicator for this topic. Those extra fields let the Dock show a pencil
 before the dossier is loaded and let the queue ignore New marks already
 cleared by putting it away.
 
+When you return to a topic, reload it, or follow a link, the center checks
+the open list before restoring a saved dossier. If you archived or trashed
+it on another device, you see the next open question, the next New dossier,
+or Caught up. The same rule applies when a live update removes the dossier
+you are reading. You can still choose a kept archive in Dossiers. Undo can
+return you to that choice.
+
 Before a swipe to the Dock, the next dossier is laid out off screen. On
 release, a copy leaves from the drag position and follows a fixed path for
 440 ms. The prepared dossier fades in beneath it. If the next dossier is
@@ -109,3 +117,19 @@ confirmed post in the center, including when the pencil’s `#` picker names
 that topic. Scrolling or pressing a key while the send completes does not
 cancel the opening. Choosing another dossier or leaving the topic takes
 precedence. A post to a different destination keeps its Open dossier link.
+
+### Wheelhouse
+
+When the center is empty and there is no new arrival, Wheelhouse shows the
+latest summary for this topic below the caught-up heading. The outcome's
+target appears once, inside the card. The graph spans the last 24 hours.
+Dots mark open questions for this reader, ticks mark new dossiers and
+diamonds mark deployments. Shading starts at this reader's previous look
+at the card on this device. A plus after a count means the activity read
+reached its limit.
+
+The card uses the current questions and their answer controls. Each Log
+link opens its dossier in the center. At work names the active participant
+Core most recently saw working in this topic within the hour. Before the
+first summary, the ordinary caught-up choices remain available. A new
+arrival takes precedence over the card.

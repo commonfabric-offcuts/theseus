@@ -82,6 +82,28 @@ test('963 complete HTML fences keep their existing sandbox and surrounding liter
   assert.match(words.text,/Before \*\*literal\*\*/);
   assert.equal(words.classList.contains('formatted'),false);
 });
+test('1396 text fences beside sandboxed HTML have Copy and keep literal prose and quote offsets', () => {
+  const doc = fixture();
+  // Source mapping walks every descendant, including the Copy icon.
+  for (const method of ['createElement', 'createElementNS', 'createTextNode']) {
+    const create = doc[method];
+    doc[method] = (...args) => {
+      const node = create(...args);
+      return Object.defineProperty(node, 'childNodes', { get: () => node.children });
+    };
+  }
+  doc.getSelection = () => null;
+  const stands = 'Before **literal**\r\n~~~One~~~\r\n~~~html\r\n<button>Run</button>\r\n~~~\r\n~~~text\r\nTwo\r\n~~~\r\nAfter *literal*';
+  const words = coverSheet(doc, { ...cover, stands }, context).querySelector('.cover-stands');
+  assert.equal(words.querySelectorAll('iframe').length, 1);
+  assert.equal(words.querySelector('iframe').getAttribute('sandbox'), 'allow-scripts');
+  assert.match(words.text, /Before \*\*literal\*\*/);
+  assert.match(words.text, /After \*literal\*/);
+  assert.equal(words.querySelectorAll('.fence-copy').length, 2);
+  const blocks = words.querySelectorAll('.md-pre');
+  assert.deepEqual(blocks.map(block => block.text), ['One', 'Two']);
+  for (const block of blocks) assert.equal(sourcePosition(block.children[0], 0), stands.indexOf(block.text));
+});
 test('963 32000 characters, exact source and current revision footer survive formatting',()=>{
   const doc=fixture(),stands='**Ready**\n'+'x'.repeat(31990),input={...cover,stands};
   assert.equal(stands.length,32000);

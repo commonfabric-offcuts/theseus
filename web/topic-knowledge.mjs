@@ -432,7 +432,7 @@ export class TopicKnowledge {
       (this.unplaced ? ' · ' + count(this.unplaced) + ' not in a wiki yet' : '');
   }
 
-  async newWiki(from = null) {
+  async newWiki(from = null, { restoring = false } = {}) {
     if (!this.active() || this.openingNewWiki || this.newWikiSheet || !this.wikiWriting?.bootstrap ||
         (from ? !from.current() : this.newWikiButton.hidden)) return;
     const opener = from?.opener ?? this.newWikiButton;
@@ -445,7 +445,9 @@ export class TopicKnowledge {
       if (!this.active() || (from && !from.current())) return;
       const sheet = new NewWikiSheet({
         host: this.host, opener, topic: from ? { id: from.topicId } : this.topic, bootstrap: this.wikiWriting.bootstrap,
-        suggestion: from && { wikiId: from.wikiId, id: from.suggestion.id, name: from.suggestion.name },
+        // Undo of a discard reopens the restored draft exactly as it was,
+        // even when the previous destination change was itself undone.
+        suggestion: from && !restoring ? { wikiId: from.wikiId, id: from.suggestion.id, name: from.suggestion.name } : null,
         read: this.view.bind(this), envelope: this.envelope, send: this.send, restoreFocus: from?.restoreFocus,
         current: () => this.active() && this.newWikiSheet === sheet && (!from || from.current()),
         openWiki: (wiki, pageId, source) => {
@@ -458,7 +460,7 @@ export class TopicKnowledge {
         reopen: async () => {
           const activeSource = from?.current();
           if (from && !activeSource && from.topicId !== this.topic.id) return false;
-          const reopened = await this.newWiki(activeSource ? from : null);
+          const reopened = await this.newWiki(activeSource ? from : null, { restoring: true });
           return Boolean(reopened?.dialog?.open);
         },
         closed: () => { if (this.newWikiSheet === sheet) this.newWikiSheet = null; },

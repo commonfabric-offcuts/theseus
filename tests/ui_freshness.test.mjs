@@ -149,6 +149,13 @@ test('topic change pages accept Knowledge signals for this topic only', () => {
     /outside this topic/);
 });
 
+test('topic change pages accept topic_pulse signals for this topic only', () => {
+  const key = { seq: 1, resource_kind: 'topic_pulse', resource_id: 't1', version: 1 };
+  assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);
+  assert.throws(() => fresh.changesPage(page(1, [{ ...key, resource_id: 't2' }]), bootstrap, 't1', cursor(0)),
+    /outside this topic/);
+});
+
 test('actor catch-up advances over a partial page of hidden keys', async () => {
   const partial = actorPage(6);
   partial.has_more = true;
@@ -207,6 +214,22 @@ test('411 actor catch-up applies off-topic file and workspace changes before adv
     ['other-message', 8], ['other-topic', 7], ['t1', 5], ['third-topic', 9], ['fourth-topic', 10],
     ['other-workspace', 6], 10,
   ]);
+});
+
+test('Wheelhouse request changes are accepted only for the current topic', async () => {
+  for (const id of ['t1', 'elsewhere']) {
+    const { f, paints, states } = fixture({ api: { view: async () =>
+      page(1, [{ resource_kind: 'topic_pulse_refresh', resource_id: id, version: 1, seq: 1 }]) } });
+    await f.request();
+    if (id === 't1') {
+      assert.deepEqual(paints, [{ key: 'topic_pulse_refresh:t1', version: 1 }]);
+      assert.deepEqual(states, [{ kind: 'current', message: '' }]);
+    } else {
+      assert.deepEqual(paints, []);
+      assert.equal(states.at(-1).kind, 'diagnostic');
+    }
+    f.dispose();
+  }
 });
 
 test('411 a backwards actor window does not authorize retained reads', async () => {

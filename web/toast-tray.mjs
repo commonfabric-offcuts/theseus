@@ -17,7 +17,10 @@ function positionTray(tray, doc, host) {
   const children = new win.MutationObserver(schedule);
   sizes.observe(tray);
   if (windows) children.observe(windows, { childList: true });
-  if (local) sizes.observe(host);
+  if (local) {
+    sizes.observe(host);
+    children.observe(tray, { childList: true });
+  }
   if (sendButton) sizes.observe(sendButton);
   win.addEventListener('scroll', schedule, true);
   win.addEventListener('resize', schedule);
@@ -71,6 +74,15 @@ function positionTray(tray, doc, host) {
       const edge = Math.max(inset, win.innerWidth - right + inset);
       const base = Math.max(inset, win.innerHeight - bottom + inset);
       set('--toast-width', Math.max(0, width - inset * 2));
+      if (tray.querySelector('.draft-move-notice')) {
+        // Keep the writing and actions visible during the Undo window.
+        // A full-height Wiki may only have space above its sticky footer.
+        const above = host.getBoundingClientRect().top - gap;
+        const room = above - (win.visualViewport?.offsetTop ?? 0) - inset;
+        if (room >= height()) return placeAt(edge, win.innerHeight - above, room);
+        const footer = host.querySelector('.new-wiki-actions');
+        if (footer) return placeAt(edge, win.innerHeight - footer.getBoundingClientRect().top + gap);
+      }
       placeClearOfSend(edge, base);
       return;
     }

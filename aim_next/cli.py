@@ -215,7 +215,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID] "
          "| state TOPIC active|waiting|review|done [--note TEXT] [--waiting-on A,B] | responsible TOPIC TEXT|- | rename TOPIC TITLE "
          "| archive TOPIC | unarchive TOPIC "
-         "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health | opens [--reader ACTOR] "
+         "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health | attention TEXT | attention --clear | opens [--reader ACTOR] "
          "| attachment ATTACHMENT (--message MESSAGE | --page PAGE) --out FILE "
          "| notes SCOPE [--topic] | note new SCOPE [--topic] --title TITLE [--attach FILE]... FILE|- "
          "| note revise ITEM --expected N [--title TITLE] [--attach FILE]... FILE|- "
@@ -533,6 +533,9 @@ def _parser(verbs_out=None):
     verb("reconcile").add_argument("operation")
     verb("releases").add_argument("--limit", type=int)
     verb("health")
+    attention = verb("attention").add_mutually_exclusive_group(required=True)
+    attention.add_argument("text", nargs="?")
+    attention.add_argument("--clear", action="store_true")
     verb("opens").add_argument("--reader", metavar="ACTOR")
     attachment = verb("attachment")
     attachment.add_argument("attachment")
@@ -1614,6 +1617,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 "  (%s)" % ", ".join(shown) if shown else "", "  [recorded retroactively]" if item["source"] == "backfill" else ""))
         if not items:
             self.out.plain("no releases recorded")
+
+    def do_attention(self):
+        result = self.command("health.attention", {}, {"text": None if self.options.clear else self.options.text})
+        self.out.plain("Host alert set." if result["active"] else "Host alert cleared.")
 
     def do_health(self):
         """What is healthy and what is not, from Core's facts, in the Health page's words (docs/health.md)."""

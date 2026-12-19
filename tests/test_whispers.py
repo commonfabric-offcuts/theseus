@@ -1069,7 +1069,7 @@ VIEW_PATHS = {
     "deliveries": "the reader's own deliveries; a whisper is delivered to its one other person",
     "delivery": "the reader's own delivery",
     "attention": "the reader's own deliveries; a whisper never waits",
-    "topic_pulse": "public shared moves, reader-only open asks and recipient-only whispers in live activity",
+    "topic_pulse": "public shared moves, reader-only open asks, reader-visible Course and recipient-only whispers in live activity",
     "topic_unread": "the reader's own deliveries",
     "dossier_oldest_unread": "the topic and canonical root pass _topic and _message_access; the existing starred_unread query uses only the reader's visible deliveries and marks",
     "marks": "visible() before a mark; the reader's own marks",
@@ -1131,7 +1131,7 @@ VIEW_PATHS = {
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
     "aim_next/topic_pulse.py": ("VISIBLE and recipient check before the activity cap, visible effective parents "
-                                "for births, no projection of the old cutoff row", 2),
+                                "for births, no projection of the old cutoff row, visible messages and parents before the Course limit", 4),
     "aim_next/team.py": ("card topic reads recheck topic access and choose public, visible posts before the page limit; excerpts use only selected sequence IDs; last-writing and delivery holds use readable public messages; captured delivery range fences private or unreadable hosted turns", 7),
     "aim_next/file_tags.py": ("carrier bookkeeping uses already recorded attachment sources; tag writes apply topic access and visible carriers; availability notifications reach only current public readers or the exact authorized whisper pair", 8),
     "aim_next/dossier_tags.py": ("tag views admit the person and topic and use only the reader's visible dossier roots; "

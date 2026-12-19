@@ -13,7 +13,6 @@ import tarfile
 import threading
 import time
 from types import SimpleNamespace
-import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,6 +23,7 @@ from aim_next.host_work import owned_scratch_directory
 from aim_next import server as server_module
 from aim_next.server import create_server, RequestError
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
+from fixtures.ui_attachments import publish_attachments
 from fixtures.source_item_757 import native_control as item_757_control
 
 
@@ -710,40 +710,14 @@ def main():
                     {"workspace_id": "w1"}, {"workspace_revision": version})
             return agent
 
-        def drawn_png(width, height):
-            # A gradient, row by row, each row with PNG's filter byte 0, so its size is the one asked for.
-            def chunk(kind, data):
-                return len(data).to_bytes(4, "big") + kind + data + (zlib.crc32(kind + data) & 0xFFFFFFFF).to_bytes(4, "big")
-            rows = b"".join(b"\0" + bytes(value for x in range(width) for value in (x * 255 // width, y * 255 // height, 160)) for y in range(height))
-            head = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes((8, 2, 0, 0, 0))
-            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+        def fixture_image(item):
+            data = (Path(__file__).parent / "media" / item["image"]).read_bytes()
+            kind = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[Path(item["image"]).suffix]
+            return data, kind
 
         def published(operation, items, sender):
-            # Attachments, each published by sender as an agent's CLI publishes one: {"name", "text"}, {"name", "pdf"},
-            # {"name", "image"}, an image from tests/fixtures/media by its file name, or {"name", "png": [width,
-            # height]}, a PNG of that size drawn here. Each is OPERATION-media-N.
-            attached = []
-            for number, item in enumerate(items):
-                media_id = "%s-media-%d" % (operation, number)
-                if "png" in item:
-                    data, kind = drawn_png(*item["png"]), "image/png"
-                elif "image" in item:
-                    data = (Path(__file__).parent / "media" / item["image"]).read_bytes()
-                    kind = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[Path(item["image"]).suffix]
-                elif "pdf" in item:
-                    data, kind = item["pdf"].encode("ascii"), "application/pdf"
-                else:
-                    data, kind = item["text"].encode(), "text/plain"
-                command("media.begin", "%s-media-begin-%d" % (operation, number), {
-                    "name": item["name"], "content_type": kind, "size_bytes": len(data),
-                    "sha256": hashlib.sha256(data).hexdigest(), "publish_operation_id": "%s-publish-%d" % (operation, number),
-                }, {"media_id": media_id}, {"media_revision": 0}, sender=sender)
-                envelope = {"v": 1, "instance_id": instance, "kind": "media.publish", "operation_id": "%s-publish-%d" % (operation, number),
-                            "target": {"media_id": media_id}, "args": {}, "expected": {"media_revision": 1,
-                            "authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}}}
-                assert store().publish_media(sender, envelope, io.BytesIO(data))["status"] == "committed"
-                attached.append({"id": media_id})
-            return attached
+            return publish_attachments(operation, items, sender, command=command, store=store,
+                                       instance=instance, binding=binding, fixture_image=fixture_image)
 
         def wiki_document_fact(key, page, title, sources):
             fact = command("knowledge.add", key + "-fact", {
@@ -2447,8 +2421,17 @@ def main():
                                              {"topic_id": topic_id}, sender=agent)
                     elif freshness and request["method"] == "tools_seed":
                         answer = tools_seed(request)
+                    elif freshness and request["method"] == "agent_pulse":
+                        answer = command("topic.pulse", request["operation_id"], request["args"],
+                                         {"topic_id": request["topic_id"]}, {"pulse_revision": request.get("revision", 0)},
+                                         sender=request["sender"])
                     elif freshness and request["method"] == "agent_message":
-                        answer = agent_message(request)
+                        if "at_ms" in request:
+                            from unittest.mock import patch
+                            with patch("aim_next.conversation._now_ms", return_value=request["at_ms"]):
+                                answer = agent_message(request)
+                        else:
+                            answer = agent_message(request)
                     elif freshness and request["method"] == "facts_citing_files":
                         sent = agent_message({"operation_id": "cited-files", "source": "topic", "sender": "person", "body": "Harbor papers.",
                                               "attachments": request["attachments"]})
