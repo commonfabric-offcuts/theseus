@@ -268,6 +268,7 @@ try {
         async write([item]) {
           const blob = await item.getType('image/png');
           window.copies.push([blob.type, blob.size]);
+          document.body.dataset.pngCopies = window.copies.length;
         },
         async writeText(text) { window.copiedLink = text; },
       } });
@@ -289,11 +290,12 @@ try {
     await more();
     const icons = await menu.getByRole('menuitem').evaluateAll(rows =>
       rows.map(row => row.querySelector('[data-glyph]').dataset.glyph));
-    assert.equal(icons.length, 13);
-    assert.equal(new Set(icons).size, icons.length, 'each action has its own glyph');
+    // Both “Open message” and “Next picture” use the forward chevron.
+    assert.deepEqual(icons, ['refresh', 'copy', 'link', 'down', 'star', 'openpage', 'chevron',
+      'back', 'chevron', 'full', 'layout', 'image', 'unfold', 'fold', 'up', 'close']);
     const rights = await menu.locator('.menu-keys').evaluateAll(nodes =>
       nodes.map(el => Math.round(el.getBoundingClientRect().right)));
-    assert.equal(rights.length, 6);
+    assert.equal(rights.length, 8);
     assert.equal(new Set(rights).size, 1);
     await capture(look + '-menu');
     await menu.getByRole('menuitem', { name: 'Screen size' }).click();
@@ -316,9 +318,9 @@ try {
     await check('50%', null);
     await fit.click();
     await button('Copy image').click();
-    await page.waitForFunction(() => window.copies.length === 1);
+    await page.locator('body[data-png-copies="1"]').waitFor();
     await choose('Copy image');
-    await page.waitForFunction(() => window.copies.length === 2);
+    await page.locator('body[data-png-copies="2"]').waitFor();
     const copies = await page.evaluate(() => window.copies);
     assert.equal(copies[0][0], 'image/png');
     assert.ok(copies[0][1] > 100);

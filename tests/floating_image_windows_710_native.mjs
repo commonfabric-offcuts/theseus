@@ -142,7 +142,7 @@ try {
       const menu = page.getByRole('menu', { name: 'Image', exact: true });
       assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
         ['Ask for update', 'Copy image', 'Copy link', 'Download', 'Star picture', 'Open in new tab⌘-click', 'Open message ›',
-          'Full height', 'Fit0', 'Screen size1', 'Zoom in+', 'Zoom out−', 'Bring all windows to front', 'CloseEsc']);
+          'Previous picture←', 'Next picture→', 'Full height', 'Fit0', 'Screen size1', 'Zoom in+', 'Zoom out−', 'Bring all windows to front', 'CloseEsc']);
       await page.keyboard.press('Escape');
       const sourceLink = window.getByRole('link', { name: 'Open message ›' });
       await sourceLink.click();
