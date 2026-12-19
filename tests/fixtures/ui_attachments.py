@@ -2,7 +2,6 @@
 
 import hashlib
 import io
-from pathlib import Path
 import zlib
 
 
@@ -15,7 +14,7 @@ def drawn_png(width, height):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def publish_attachments(operation, items, sender, *, command, store, instance, binding):
+def publish_attachments(operation, items, sender, *, command, store, instance, binding, fixture_image):
     # Attachments, each published by sender as an agent's CLI publishes one: {"name", "text"}, {"name", "pdf"},
     # {"name", "image"}, an image from tests/fixtures/media by its file name, or {"name", "png": [width,
     # height]}, a PNG of that size drawn here. Each is OPERATION-media-N.
@@ -25,8 +24,7 @@ def publish_attachments(operation, items, sender, *, command, store, instance, b
         if "png" in item:
             data, kind = drawn_png(*item["png"]), "image/png"
         elif "image" in item:
-            data = (Path(__file__).parent / "media" / item["image"]).read_bytes()
-            kind = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[Path(item["image"]).suffix]
+            data, kind = fixture_image(item)
         elif "pdf" in item:
             data, kind = item["pdf"].encode("ascii"), "application/pdf"
         else:

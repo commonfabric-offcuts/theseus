@@ -710,9 +710,14 @@ def main():
                     {"workspace_id": "w1"}, {"workspace_revision": version})
             return agent
 
+        def fixture_image(item):
+            data = (Path(__file__).parent / "media" / item["image"]).read_bytes()
+            kind = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[Path(item["image"]).suffix]
+            return data, kind
+
         def published(operation, items, sender):
             return publish_attachments(operation, items, sender, command=command, store=store,
-                                       instance=instance, binding=binding)
+                                       instance=instance, binding=binding, fixture_image=fixture_image)
 
         def wiki_document_fact(key, page, title, sources):
             fact = command("knowledge.add", key + "-fact", {
