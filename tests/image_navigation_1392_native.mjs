@@ -82,7 +82,7 @@ try {
       if (count) await position.filter({ hasText: count }).waitFor();
     };
     await waitImage(first, '1 of 2');
-    assert.equal(await previous.isDisabled(), true);
+    assert.equal(await previous.isHidden(), true);
     assert.equal(await next.isEnabled(), true);
     const before = phone ? null : await view.boundingBox();
     if (!phone) {
@@ -91,7 +91,7 @@ try {
     }
     await open(next);
     await waitImage(second, '2 of 2');
-    assert.equal(await next.isDisabled(), true);
+    assert.equal(await next.isHidden(), true);
     assert.equal(await previous.isEnabled(), true);
     if (!phone) {
       assert.deepEqual(await view.boundingBox(), before);
@@ -119,7 +119,7 @@ try {
       await page.keyboard.press('ArrowLeft');
     }
     await waitImage(first, '1 of 2');
-    assert.equal(await previous.isDisabled(), true);
+    assert.equal(await previous.isHidden(), true);
     if (phone) await page.goto(href);
     else {
       await view.getByRole('button', { name: 'Close window' }).click();
@@ -141,12 +141,58 @@ try {
     const names = await thumbs.locator('.file-name').allTextContents();
     assert.deepEqual(names.slice().sort(), [first, second, 'Sketch.png'].sort());
     await open(thumbs.first());
-    await waitImage(names[0], '1 of 3 · Files');
+    const frame = view.locator(phone ? '.image-page-frame' : '.floating-window-body');
+    // A transparent arrow still has a box. Check what the viewer actually paints.
+    const painted = async expected => {
+      const labels = await frame.locator('.picture-arrow').evaluateAll(buttons => buttons
+        .filter(button => button.getClientRects().length && Number(getComputedStyle(button).opacity))
+        .map(button => button.getAttribute('aria-label')));
+      assert.deepEqual(labels, expected);
+    };
+    const checkPosition = async (index, available) => {
+      await waitImage(names[index], `${index + 1} of 3 · Files`);
+      assert.equal(await previous.isHidden(), index === 0);
+      assert.equal(await next.isHidden(), index === 2);
+      if (!phone) {
+        await page.mouse.move(1, 1);
+        await frame.focus();
+        await painted([]);
+        await frame.hover();
+      }
+      await painted(available);
+    };
+    await checkPosition(0, ['Next picture']);
+    if (!phone) {
+      await view.getByRole('button', { name: 'More image actions' }).click();
+      assert.equal(await page.getByRole('menuitem', { name: /Previous picture/ }).isDisabled(), true);
+      assert.equal(await page.getByRole('menuitem', { name: /Next picture/ }).isEnabled(), true);
+      await page.keyboard.press('Escape');
+    }
     await open(next);
-    await waitImage(names[1], '2 of 3 · Files');
+    await checkPosition(1, ['Previous picture', 'Next picture']);
     await open(next);
-    await waitImage(names[2], '3 of 3 · Files');
-    assert.equal(await next.isDisabled(), true);
+    await checkPosition(2, ['Previous picture']);
+    if (!phone) {
+      await page.mouse.move(1, 1);
+      for (const [key, end, label] of [['ArrowLeft', 0, 'Previous picture'], ['ArrowRight', 2, 'Next picture']]) {
+        await page.keyboard.press(key);
+        await waitImage(names[1], '2 of 3 · Files');
+        const arrow = end === 0 ? previous : next;
+        // macOS WebKit can skip buttons during Tab navigation.
+        if (engine === 'webkit') await arrow.focus();
+        else {
+          await page.keyboard.press('Tab');
+          if (end === 2) await page.keyboard.press('Tab');
+        }
+        assert.equal(await arrow.evaluate(button => button.matches(':focus-visible')), true);
+        await painted([label]);
+        await page.keyboard.press(key);
+        await waitImage(names[end], `${end + 1} of 3 · Files`);
+        assert.equal(await frame.evaluate(node => node === document.activeElement), true);
+        await painted([]);
+      }
+      await frame.hover();
+    }
     const filesMessage = names[2] === 'Sketch.png' ? single : root;
     assert.ok((await view.getByRole('link', { name: /^Open (its )?message/ }).getAttribute('href')).includes(filesMessage));
     await page.screenshot({ path: `${out}/files-${look}-${width}.png` });
@@ -242,7 +288,7 @@ try {
           await count.filter({ hasText: `${position} of 5` }).waitFor();
           if (position < 5) await press(next);
         }
-        assert.equal(await next.isDisabled(), true);
+        assert.equal(await next.isHidden(), true);
         if (!attempt) await tab.screenshot({ path: `${out}/for-you-${look}-${width}.png` });
         if (phone) {
           assert.equal(await tab.evaluate(() => window.opener), null);
