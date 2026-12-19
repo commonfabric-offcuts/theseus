@@ -175,3 +175,59 @@
   .wheelhouse { padding: 16px 16px 14px; }
   .wh-next { margin-inline-start: 0; }
 }
+
+.wh-dossiers:empty { display: none; }
+.wh-map {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-rows: minmax(3.875rem, auto);
+  grid-auto-flow: row dense;
+  gap: 6px;
+}
+.wheelhouse .wh-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--wh-edge);
+  border-radius: 8px;
+  background: var(--wh-box);
+  color: var(--ink);
+  text-align: start;
+  text-decoration: none;
+  font: inherit;
+  font-size: .75rem;
+  line-height: 1.25;
+}
+.wh-tile[data-size="large"] { grid-row: span 2; }
+.wh-tile:not([data-size="small"]) { grid-column: span 2; }
+.wh-tile-top { display: flex; gap: 5px; align-items: flex-start; }
+.wh-tile-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wh-tile[data-size="large"] .wh-tile-name { font-size: .875rem; -webkit-line-clamp: 3; }
+.wh-tile-stage, .wh-tile-meta { color: var(--muted); font-size: .6875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wh-tile[data-size="large"] .wh-tile-stage { font-size: .75rem; white-space: normal; }
+.wh-tile-meta { margin-top: auto; font-variant-numeric: tabular-nums; }
+.wh-tile[data-working] { box-shadow: inset 0 -3px var(--outcome-green, var(--accent)); }
+.wh-tile[data-waiting] {
+  background: var(--highlight-soft);
+  border-color: color-mix(in srgb, var(--highlight) 60%, var(--wh-edge));
+}
+.wh-tile-waits { color: var(--highlight-text); font-size: .6875rem; font-weight: 700; white-space: nowrap; }
+.wh-tile-dot { flex: none; width: 7px; height: 7px; margin-top: 3px; border-radius: 50%; background: var(--accent); }
+.wheelhouse .wh-more { align-items: center; justify-content: center; color: var(--muted); border-style: dashed; }
+.wheelhouse .wh-tile:is(:hover, :focus-visible) { border-color: var(--accent); }
+.wh-tile:hover .wh-tile-name { text-decoration: underline; }
+@container (max-width: 36rem) {
+  .wh-map { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(3.5rem, auto); }
+  .wh-tile[data-size="small"] { grid-column: span 2; }
+  .wh-tile.wh-more { grid-column: 1 / -1; }
+}
