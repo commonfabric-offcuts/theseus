@@ -100,6 +100,16 @@ test('revealSelection scrolls the window at once by revealBy when no box between
   assert.equal(scrolls.length, 2, 'one well inside scrolls nothing');
 });
 
+test('a long rendered edit reveals just its caret inside the nearest scroller', () => {
+  const { doc, box, scrolls } = page();
+  const panel = box(doc.body, { rect: at(80, 300), style: { overflowY: 'auto' }, overflows: true });
+  const field = box(panel, { rect: at(-100, 1200) });
+  revealSelection(field, { selectionRect: at(150, 20), margin: 0 });
+  assert.equal(scrolls.length, 0);
+  revealSelection(field, { selectionRect: at(500, 20), margin: 0, bottomGap: 8 });
+  assert.deepEqual(scrolls, [['box', { top: 148, behavior: 'instant' }]]);
+});
+
 test('revealSelection leaves out the scroll-padding a page declares on its scrolling area, top and bottom', () => {
   const { doc, box, scrolls } = page({ rootStyle: { scrollPaddingTop: '60px', scrollPaddingBottom: '40px' } });
   // The area is 60 to 960, 900 tall: a tenth is 90.

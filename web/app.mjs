@@ -8187,10 +8187,10 @@ async function editMessageInCard(id, point = null, surface = null) {
       const words = card.querySelector(':scope > .message-preview');
       const scroller = card.closest('.message-window-body');
       const scrollTop = scroller?.scrollTop;
-      view = new MessageEdit({ host, writing, words, doc: document, nameOf: displayActor,
+      view = session.view = new MessageEdit({ host, writing, words, doc: document, nameOf: displayActor,
+        cardMembers: () => whisperPeople().members(source.topic_id ?? shownTopicId),
         beforeSave: field => { session.savePlace = captureWritingPlace(field); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
-      view.field.removeAttribute('id');
       const marker = words.querySelector('.reply-echo-marker');
       if (marker?.getClientRects().length) {
         const line = words.getBoundingClientRect(), button = marker.getBoundingClientRect();
@@ -8199,7 +8199,7 @@ async function editMessageInCard(id, point = null, surface = null) {
         view.field.style.textIndent = `${end + parseFloat(style.marginInlineEnd)}px`;
         host.style.setProperty('--edit-marker-x', `${button.left - line.left}px`);
         host.style.setProperty('--edit-marker-y', `${button.top - line.top}px`);
-        host.append(marker);
+        view.body.append(marker);
         session.replyMarker = marker;
       }
       words.before(host);
@@ -8216,7 +8216,7 @@ async function editMessageInCard(id, point = null, surface = null) {
     });
     host.addEventListener('keydown', event => {
       session.focusGesture = readingGesture;
-      if (event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || view.field.composing) return;
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
         if (!writing.sending) leaveEdit(session);
@@ -8301,6 +8301,7 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
     const focused = document.activeElement;
     const restoreFocus = session.host?.contains(focused) ||
       (focused === document.body && session.focusGesture === readingGesture);
+    session.view?.dispose();
     if (session.host) {
       session.writing.cancelDraft();
       // Finish keeping the last input before releasing the device's store.

@@ -479,11 +479,15 @@ Edit is in the ⋯ menu of a message the person wrote themselves, on a feed card
 a row of a reply stack (dossier) and in the Reader. Only people see it, and not
 when the topic can no longer be read or its outcome is reached (the outcome's
 light says reached). In the feed, Edit opens a folded or just-sent row to its
-card and replaces the card's words with a field in place. The Reader's ⋯ opens
-the same field in the Reader. The field uses the words' typography and
-width. Plain text keeps its position. A formatted message shows its
-Markdown source during an edit, so its layout can change. The field has a
-soft tint and 5 px corners. The status, ⌘↵ Save and Esc Cancel show when it opens.
+card. The words stay formatted in their own type and width inside a 2 px
+accent outline. The slim toolbar above them has Undo and Redo. Below them,
+“Editing in place · saved as you type”, Cancel and Done (⌘↵ or Ctrl+Enter)
+share the draft, failure and conflict handling described below. Escape closes
+a mention list first, then leaves the edit just like Cancel. Option+↑/↓
+moves lines. Mention picks, line moves and history change the same Markdown
+draft as typing. On a long draft, opening or typing reveals the caret in
+the feed or floating window. Only Done publishes. The Reader retains its Markdown
+textarea, soft tint, ⌘↵ Save and Esc Cancel.
 A reply being written beside it is kept. When the edit ends, focus returns to
 the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do nothing
 while its edit is open. If starting Edit is delayed and a newer action
@@ -568,7 +572,8 @@ unconfirmed and become the draft.
 What the edit mode shows (`web/message-edit.mjs`):
 
 - **editing**: the draft, and once it differs "Kept on this device" until
-  Core confirms the words, then "Kept".
+  Core confirms the words. The card then restores its normal saved-as-you-type
+  label and the Reader says "Kept".
 - **empty**: Save is off while a message with no images is blank; if Core still
   answers `EMPTY_MESSAGE`, the words stay.
 - **saving**: from the moment Save is pressed, whatever a draft save said
