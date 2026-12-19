@@ -50,7 +50,11 @@ export class WikiCommentDeadline {
     const reading = this.reading = new AbortController();
     const current = () => this.current() && !reading.signal.aborted;
     try {
-      const fact = await readCommentFact(scope, first, args =>
+      // A table can append rows before its sentences arrive. Only a new
+      // deadline load or leaving the section should supersede that result.
+      const initial = await first;
+      if (!current()) return;
+      const fact = await readCommentFact(scope, initial, args =>
         this.frame.view('knowledge_page', args, reading.signal, current, 'background'), current);
       if (!await this.frame.canPaintWikiList(this.pressHost(), current)) return;
       this.fact = fact;
