@@ -207,7 +207,7 @@ when idle). The dots remain through a repeated write with identical content.
 A changed summary clears them. The request leaves the reader's feed and
 attention counts alone.
 
-Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, refresh, relevant_versions}`.
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, refresh, tiles, relevant_versions}`.
 `relevant_versions.topic_pulse` tracks the stored revision, starting at zero.
 A dossier move, join or unsend can change which links are visible without
 changing that revision. Before the first write, `pulse` is null.
@@ -247,6 +247,13 @@ can change without a new summary revision.
   its participants. The activity chart's 24-hour window does not apply.
 - `course_missing` counts dossiers in the same 50 that have no cover or no
   actionable step. Steps beyond the five shown still count as present.
+- `tiles` gives details for the first nine open dossiers in the reader’s
+  Dossiers order. Closed stars and the Notices group are skipped. A lone
+  notice stays in place. Each entry gives `root_id`, visible `replies`,
+  the latest visible message time `last_ms` (null if untimed), and the
+  cover’s `now` text (null if absent). A held root has no detail entry.
+  The map matches by ID and keeps stage and unread for unmatched rows,
+  so neither the rail nor a separate request needs to count replies.
 
 In One dossier at a time, the Wheelhouse card shows Course between
 Waiting on you and Log. A dot marks a wait and the text names who can

@@ -4917,7 +4917,7 @@ function registerOneDossierWorkflow(view) {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, open, read: readRecordCover, nameOf: displayActor,
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
-    current: () => target() && view.enabled && !view.root && !feed.noticePage && !view.loading,
+    current: () => target() && view.enabled && !view.root && !feed.noticePage && !view.loading && !view.returning,
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     context: () => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
       participants: views.participants, rows: workflow.rows(),
@@ -5063,7 +5063,8 @@ function registerOneDossierWorkflow(view) {
         openDossiers?.paint();
         openDossiers?.invalidate();
       }
-      if (view.enabled && feed.list.hidden) return;
+      // Hidden tabs have no layout boxes. That is not a dismissal.
+      if (view.enabled && (feed.list.hidden || topicAgents || topicKnowledgeHost)) return;
       const root = view.enabled && view.root && view.section() ? view.root : null;
       syncReply(root, root && openDossiers?.titleOf(root) || 'this dossier');
       // A live read may retire the center before a local dismissal or
@@ -5076,7 +5077,7 @@ function registerOneDossierWorkflow(view) {
         // while a pending fold holds this callback.
         const needsSelection = choices.next || !view.dock.hasFullRows;
         feed.chain.then(() => {
-          if (!same() || !workflow.centered(selected) || workflow.pendingDeparture || feed.noticePage ||
+          if (!same() || !workflow.centered(selected) || workflow.pendingDeparture || feed.noticePage || topicAgents || topicKnowledgeHost ||
               feed.trashPending(selected, 'stack.aside', 'aside') || feed.trashPending(selected, 'stack.trash', 'trashed') ||
               view.section() && view.canCenter(selected, view.inspectingKept)) return;
           const stack = feed.stackFor(selected);
@@ -5085,7 +5086,7 @@ function registerOneDossierWorkflow(view) {
           if (needsSelection && !view.pendingJump) run(() => startSingleDossier());
         });
       }
-      const waiting = choices && !view.root && !feed.noticePage && view.loading;
+      const waiting = choices && !view.root && !feed.noticePage && (view.loading || view.returning);
       if (!waiting) {
         loading?.remove();
         loading = null;
@@ -8880,11 +8881,18 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
   { background = false, pin = null, stopAt = null, keepPage = false, batch = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
-  const epoch = views.windowEpoch, frontier = background ? null : registry.cleanup.foreground();
+  const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
+  const epoch = views.windowEpoch, frontier = background || returning ? null : registry.cleanup.foreground();
   const readCurrent = () => current() && openDossierPage(paging, access);
   try {
     const readPage = async args => {
       const read = options => api.view('topic_messages', args, options);
+      // The Dock can succeed before the saved dossier's own page fails.
+      // Give each retry a fresh deadline and release the slot between attempts.
+      if (returning) return checkedView(await displayRead(api, 'topic_messages', args, async () => {
+        const attempt = registry.cleanup.foreground();
+        try { return await attempt.read(read); } finally { attempt.release(); }
+      }, { whileBusy: readCurrent }), bootstrap.instance_id);
       return checkedView(await (frontier ? frontier.read(read) :
         read({ readClass: 'background', whileBusy: readCurrent, batch })), bootstrap.instance_id);
     };
@@ -9010,6 +9018,10 @@ function selectSingleDossier(root, allowKept) {
   else if (!place) paintSingleDossier();
   const section = view.section();
   if (!section) view.select(previous === root ? null : previous, undefined, inspectingKept);
+  else {
+    view.returning = null;
+    view.putAwayRoot = null;
+  }
   return section;
 }
 
@@ -9034,7 +9046,8 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   // A resident selection reaches its paint in the click's own turn.
   const prepared = prepareSingleDossier(root, current);
   if (!(prepared === true || await prepared) || !current()) return false;
-  const place = restore && root !== view.root ? savedPlace ?? view.positions.get(root) : null;
+  const place = restore && root !== view.root ?
+    (Number.isFinite(savedPlace?.offset) ? savedPlace : view.positions.get(root)) : null;
   if (place?.id && !views.messages.has(place.id)) {
     try { await loadDossierMembers(root, null, place.id, current, { keepPage: true }); }
     catch (error) {
@@ -9064,7 +9077,9 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     anchor === strip ? Math.min(landingTop, bounds.top + window.scrollY) : landingTop;
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   if (roomy) roomy.scrollY = window.scrollY;
-  if (focus && !(fromPost && inline?.writingDossier)) {
+  // Like an automatic queue choice, a topic return must not focus
+  // a card and open its tools over the first line of the message.
+  if (focus && !savedPlace?.single && !(fromPost && inline?.writingDossier)) {
     title.tabIndex = -1;
     (atCard ? cardIn(oldEntry) ?? title : title).focus({ preventScroll: true });
   }
@@ -9074,7 +9089,10 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
 
 function paintSingleDossier({ modeChanged = false } = {}) {
   if (!singleDossier || retired) return;
-  if (modeChanged) leaveDockNotices();
+  if (modeChanged) {
+    leaveDockNotices();
+    if (!singleDossier.enabled) singleDossier.returning = null;
+  }
   if (singleDossier.available) openDossiers.mountPinnedButton(desktopTopicBar?.bar);
   if (modeChanged && singleDossier.enabled && singleDossierStarted) {
     const field = document.activeElement?.closest('textarea, input, [contenteditable]');
@@ -9121,18 +9139,33 @@ async function startSingleDossier({ serial = ++landingSerial, saved = null, expl
   }, { once: true });
   if (document.visibilityState !== 'visible') { whenVisible(); return; }
   const view = singleDossier;
+  const pending = view.returning;
+  if (pending) pending.retry = null;
   const visit = view.starting = Symbol();
   view.notify();
   try {
     // setSingleDossierMode already queued a full read after paint. A
     // resident selection need not wait for every page of the right rail.
+    if (saved && (topicAgents || topicKnowledgeHost)) return;
     const held = view.openingRoot(openingPage, { explicit, saved });
     if (held && still() && await view.openRestored(held, { still, serial, explicit, saved })) return;
     if (!still()) return;
     const loaded = await openDossiers.loadFullRows();
     if (!still()) return;
     if (document.visibilityState !== 'visible') { whenVisible(); return; }
+    if (saved && (topicAgents || topicKnowledgeHost)) return;
     await view.restore(loaded, { still, serial, explicit, saved });
+    // A hidden document, failed read or superseded landing has not ruled
+    // the saved dossier out. Only a completed search can settle on empty.
+    if (pending && still() && view.returning === pending && !topicAgents && !topicKnowledgeHost)
+      view.returning = null;
+  } catch (error) {
+    // A refill can follow either a failed Dock read or a failed member
+    // read. Only the visit that still owns this saved place may resume.
+    if (pending && view.starting === visit && view.returning === pending && still()) pending.retry = () => {
+      if (view.returning === pending && still()) run(() => startSingleDossier({ serial, saved, explicit, current }));
+    };
+    throw error;
   } finally {
     if (view.starting === visit) {
       view.starting = null;
@@ -9490,6 +9523,7 @@ async function openDockNotices({ restorePrevious = true, serial = ++landingSeria
       paintViews('messages');
       throw Error('The notices could not all be loaded. Open Dossiers and try again.');
     }
+    if (singleDossier) singleDossier.returning = null;
     title.focus({ preventScroll: true });
     header.scrollIntoView({ block: 'start', behavior: 'instant' });
     return true;
@@ -9792,29 +9826,45 @@ function dossierPlace() {
   const topicId = topic.id, key = JSON.stringify(['theseus.topicPlace', bootstrap.instance_id, bootstrap.actor, topicId]);
   const navigation = performance.getEntriesByType('navigation')[0]?.type;
   let saved = null;
-  if (navigation === 'reload' || navigation === 'back_forward') {
-    try { saved = JSON.parse(sessionStorage.getItem(key)); } catch { /* this window has no saved place */ }
-  }
+  try {
+    const place = JSON.parse(sessionStorage.getItem(key));
+    // A Feed scroll offset only applies to reload and history. A chosen
+    // center also belongs to an ordinary visit through the outline.
+    if (place?.single === true || navigation === 'reload' || navigation === 'back_forward') saved = place;
+  } catch { /* this window has no saved place */ }
   history.scrollRestoration = 'manual';
+  let last = saved;
+  const write = place => {
+    last = place;
+    try {
+      if (place) sessionStorage.setItem(key, JSON.stringify(place));
+      else sessionStorage.removeItem(key);
+    } catch { /* private storage can be unavailable */ }
+  };
+  const rememberCenter = () => {
+    const { root, inspectingKept, returning } = singleDossier;
+    if (!root && (returning || !singleDossierStarted)) return;
+    // Close or a swipe can leave the old center in the layout while
+    // the receipt is in flight. A different Dock choice is still valid.
+    const leaving = root === singleDossier.putAwayRoot;
+    // In-place moves retire the app before pagehide. The outgoing root
+    // still belongs to this run, but its layout is no longer authoritative.
+    if (!root || inspectingKept || leaving) return write(null);
+    const measured = !retired && singleDossierPlace();
+    if (!measured && last?.single && last.root === root) return;
+    write({ single: true, root, ...measured });
+  };
   const remember = () => {
     if (retired || topicUnavailable || topic?.id !== topicId) return;
-    const workflow = stackFeed?.singleDossierWorkflow;
-    if (workflow?.defer('place', remember)) return;
-    const center = workflow?.view;
-    if (center?.enabled && center.root === null) {
-      try { sessionStorage.removeItem(key); } catch { /* private storage can be unavailable */ }
-      return;
-    }
+    if (stackFeed?.singleDossierWorkflow?.defer('place', remember)) return;
+    if (singleDossier?.enabled) return rememberCenter();
     const section = [...$('messages').querySelectorAll(':scope > .reply-stack')].find(inView);
-    if (!section) return;
-    const saved = singleDossier?.enabled ? { root: section.dataset.dossier, ...singleDossierPlace() }
-      : { root: section.dataset.stack, offset: section.getBoundingClientRect().top };
-    try { sessionStorage.setItem(key, JSON.stringify(saved)); }
-    catch { /* private storage can be unavailable */ }
+    if (section) write({ root: section.dataset.stack, offset: section.getBoundingClientRect().top });
   };
   window.addEventListener('scroll', remember, { passive: true });
   window.addEventListener('pagehide', () => {
-    remember();
+    if (singleDossier?.enabled && !topicUnavailable && topic?.id === topicId) rememberCenter();
+    else remember();
     window.removeEventListener('scroll', remember);
   }, { once: true });
   return saved;
@@ -11113,7 +11163,11 @@ async function initialize() {
       inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: syncForYouDossier, chooseView: bootstrap.actor_kind === 'human' ? chooseDossierView : null,
       openNotices: openDockNotices,
-      rowsChanged: () => { syncDockNotices(); singleDossier?.notify(); },
+      rowsChanged: () => {
+        syncDockNotices();
+        singleDossier?.returning?.retry?.();
+        singleDossier?.notify();
+      },
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier, centeredDossier: () => singleDossier?.root,
       trash: trashOpenDossier,
       focusKept: root => {
@@ -11357,7 +11411,11 @@ async function initialize() {
         event.preventDefault();
         if (panes.things?.isOpen()) panes.things.close(true);
       }
-      if (closeTopicKnowledge() !== false && closeTopicAgents(false)) return;
+      const fromKnowledge = Boolean(topicKnowledgeHost);
+      if (closeTopicKnowledge() !== false && closeTopicAgents(false)) {
+        if (fromKnowledge) resumeDossierReturn();
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { capture: true });
@@ -12181,8 +12239,11 @@ async function initialize() {
           await singleDossier.open(root, { restore: false, focus: false, still, serial });
         return;
       }
+      // An unscrolled Single Dossier visit remembers only the root.
+      const saved = place?.single === true && typeof place.root === 'string' ? place : null;
+      if (saved) singleDossier.returning = { place: saved };
       const explicit = anchored ? anchoredSource?.dossier?.root_id ?? await dossierRootForMessage(anchored) : null;
-      if (still()) await startSingleDossier({ serial, saved: hasSavedPlace ? place : null, explicit,
+      if (still()) await startSingleDossier({ serial, saved: saved ?? (hasSavedPlace ? place : null), explicit,
         openingPage: fresh() ? messageAnswer : null });
       return;
     }
@@ -12190,7 +12251,7 @@ async function initialize() {
     const gesture = readingGesture, landing = landingSerial;
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     const beforeRead = openingBackground?.waiting;
-    if (hasSavedPlace && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true, beforeRead })) return;
+    if (hasSavedPlace && !place.single && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true, beforeRead })) return;
     if (hasSavedPlace && !current()) return;
     if (messageAnswer.oldest_unread)
       await landAtDossierHeader(messageAnswer.unread_dossier_id, null, messageAnswer.oldest_unread.id,
@@ -13092,7 +13153,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
       if (closeTopicKnowledge() === false) return false;
-      if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false)) return false;
+      if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false, { landing: true })) return false;
       if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
         question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
@@ -13158,10 +13219,17 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   const serial = topicNavigation.serial;
   // A press on a rail row whose move went nowhere (the place being read, or a
   // move the guard refused) lands as a move does (in-place-navigation.mjs).
-  try { const moved = await pending; if (!moved) shell.stayed(); return moved; }
+  const stayed = () => {
+    shell.stayed();
+    // Re-selecting the same row superseded the pending landing, but
+    // no new page will arrive to resume its saved center.
+    if (landing === landingSerial && singleDossier?.returning && !topicAgents && !topicKnowledgeHost)
+      resumeDossierReturn();
+  };
+  try { const moved = await pending; if (!moved) stayed(); return moved; }
   catch(error) {
     if(serial!==topicNavigation.serial)return;
-    shell.stayed();
+    stayed();
     stayedWhy(error);
   }
 }
@@ -13781,6 +13849,13 @@ function beginWikiChoice() {
   return () => landing === landingSerial && !retired && !topicUnavailable;
 }
 
+function resumeDossierReturn() {
+  const view = singleDossier;
+  if (!view?.enabled) return;
+  if (view.returning && !view.root) run(() => startSingleDossier({ serial: landingSerial, saved: view.returning.place }));
+  else view.notify();
+}
+
 function openFeedTab(explicit) {
   const fromKnowledge = Boolean(topicKnowledgeHost);
   if (closeTopicKnowledge() === false) return false;
@@ -13789,6 +13864,7 @@ function openFeedTab(explicit) {
   const restore = opener?.isConnected && opener !== $('topic-team-link');
   if (!closeTopicAgents(Boolean(restore), { switchingTabs: true })) return false;
   rememberTopicView(topicTarget(topic.id), explicit);
+  resumeDossierReturn();
   if (!restore) window.scrollTo({
     top: fromKnowledge && topicTabScroll?.topic === topic.id ? topicTabScroll.feed : 0,
     behavior: 'instant',
@@ -14114,7 +14190,7 @@ function showTopicKnowledge(restoreScroll = false) {
   return opening;
 }
 
-function closeTopicAgents(restore = true, { force = false, switchingTabs = false } = {}) {
+function closeTopicAgents(restore = true, { force = false, switchingTabs = false, landing = false } = {}) {
   if (force) for (const toast of document.querySelectorAll('[data-agent-undo-pin]')) toast.remove();
   const showing = topicAgents;
   if (!showing) return true;
@@ -14143,6 +14219,7 @@ function closeTopicAgents(restore = true, { force = false, switchingTabs = false
     paintNewAbove();
     paintNewBelow();
   }
+  if (!force && !switchingTabs && !landing) resumeDossierReturn();
   if (!restore) return true;
   window.scrollTo({ top: showing.scroll, behavior: 'instant' });
   const focus = showing.opener?.isConnected ? showing.opener : toggle;
