@@ -29,7 +29,7 @@ try {
   const source = 'trail-1404', destination = 'stations-1404', quiet = 'quiet-1404';
   for (const item of await control({ method: 'navigation_topics', topics: [
     { id: source, title: 'Trail plans', participants: [agent] }, { id: quiet, title: 'Field notes' },
-    { id: destination, title: 'Stations' },
+    { id: destination, title: 'Stations' }, { id: 'camp-1404', title: 'Camp', participants: [agent] },
   ] })) assert.equal(item.status, 'committed', JSON.stringify(item.error));
   const binding = id => ({ topic_id: id, source_ref: { kind: 'topic', id } });
   const file = media[0];
@@ -106,6 +106,40 @@ try {
   assert.equal(restored.attachments[0].id, file.id);
   assert.equal(restored.pencil_destination, undefined);
   await shot('restored');
+  // Keep the recipient on the first move. The next destination needs
+  // another people read, during which Undo must still restore privacy.
+  await field.fill('Carry my note #Camp');
+  await sheet.getByRole('option', { name: /Camp in/ }).click();
+  await undo.waitFor();
+  const camp = await saved(source);
+  assert.equal(camp.pencil_destination.topicId, 'camp-1404');
+  assert.deepEqual(camp.addressees, [agent]);
+  const pending = Promise.withResolvers(), release = Promise.withResolvers(), finished = Promise.withResolvers();
+  const delayPeople = async route => {
+    const { name, args } = route.request().postDataJSON();
+    if (name !== 'topic' || args.topic_id !== destination) return route.continue();
+    pending.resolve();
+    await release.promise;
+    await route.abort('failed');
+    finished.resolve();
+  };
+  await page.route('**/api/view', delayPeople);
+  try {
+    await field.fill('Carry my note #Stat');
+    await sheet.getByRole('option', { name: /Stations in/ }).click();
+    await Promise.race([pending.promise, undo.waitFor({ state: 'hidden' }).then(() => assert.fail('Undo disappeared'))]);
+    await undoButton.click();
+    await chip.waitFor({ state: 'hidden' });
+    await shot('cancelled-lookup');
+  } finally { release.resolve(); }
+  await finished.promise;
+  await page.unroute('**/api/view', delayPeople);
+  const privateAgain = await saved(source);
+  assert.equal(privateAgain.whisper, true);
+  assert.equal(privateAgain.pencil_destination, undefined);
+  assert.equal(privateAgain.attachments[0].id, file.id);
+  assert.deepEqual(privateAgain.addressees, [agent]);
+  console.log(engine, 'Undo cancelled a delayed second lookup and restored the saved Whisper');
   // Repeat through the in-field picker, then replace the notice with a quiet move.
   await field.fill('Carry my note #Stat');
   await sheet.getByRole('option', { name: /Stations in/ }).click();

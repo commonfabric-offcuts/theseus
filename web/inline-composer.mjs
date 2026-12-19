@@ -454,13 +454,18 @@ export class InlineComposer {
       const verified = new Map(currentImages(sender).map(e => [e.association.media_id, e.ready_descriptor]));
       owner.callbacks.uploads(receiver).useVerifiedRetained(verified);
     };
-    const clear = async (owner, e, stillCurrent) => {
-      const ids = currentImages(e).map(image => image.selection_id);
-      const empty = () => e.edit({ ...noWriting(), pencil_destination: null });
-      if (ids.length) {
-        if (!await owner.callbacks.uploads(e).consume(ids, stillCurrent, empty)) return false;
-      } else if (stillCurrent()) empty();
-      else return false;
+    const clear = async (owner, e, stillCurrent, undo) => {
+      if (!undo?.emptied) {
+        const ids = currentImages(e).map(image => image.selection_id);
+        const empty = () => {
+          e.edit({ ...noWriting(), pencil_destination: null });
+          if (undo) { undo.emptied = true; undo.dossier = e.localVersion; }
+        };
+        if (ids.length) {
+          if (!await owner.callbacks.uploads(e).consume(ids, stillCurrent, empty)) return false;
+        } else if (stillCurrent()) empty();
+        else return false;
+      }
       paint(owner);
       await registry.edited(e);
       await registry.flush(e);
@@ -470,12 +475,15 @@ export class InlineComposer {
       intent: draft.intent ?? null, whisper: draft.whisper ?? null,
       mention_exclusions: draft.mention_exclusions ?? null, ...patch });
     const moved = { ...editor.draft };
-    const restoreReply = async () => {
-      const words = restore(editor.draft.body);
-      from.receive({ ...undoMove(editor.draft, original, moved), body: words, attachments: editor.draft.attachments,
-        caret: { start: words.length, end: words.length } });
-      copyImages(editor, from, reply);
-      paint(reply);
+    const restoreReply = async undo => {
+      if (undo?.reply === undefined) {
+        const words = restore(editor.draft.body);
+        from.receive({ ...undoMove(editor.draft, original, moved), body: words, attachments: editor.draft.attachments,
+          caret: { start: words.length, end: words.length } });
+        if (undo) undo.reply = from.localVersion;
+        copyImages(editor, from, reply);
+        paint(reply);
+      }
       await registry.edited(from);
     };
     // Neither side can send, change tabs or accept another pick while the
@@ -513,26 +521,33 @@ export class InlineComposer {
       reply.notice('Your reply hasn’t moved. Review the saved drafts.', source, from);
       return;
     }
+    // A journal write may fail after the in-memory copy or clear. Retry
+    // only our own two versions, without reapplying the move over new edits.
     const cleared = from.localVersion;
-    const canReturn = () => current() && from.localVersion === cleared && !dossierImage(from) &&
-      !this.postingSelected && !this.conversation.sending && editor.draft.pencil_destination?.topicId === target.topicId;
+    let undo;
+    const canReturn = () => current() && !this.postingSelected && !this.conversation.sending &&
+      (undo ? from.localVersion === undo.reply && editor.localVersion === undo.dossier :
+        from.localVersion === cleared && !dossierImage(from) && editor.draft.pencil_destination?.topicId === target.topicId);
     if (!canReturn()) return;
     offerMove(this, losses, async () => {
       if (!canReturn()) return;
+      this.cancelDestinationLookup?.();
       hold(true);
       try {
         const uploading = this.callbacks.uploads?.(editor)?.selectionWork?.();
         if (uploading) await Promise.allSettled(uploading.tasks);
-        if (!canReturn() || imageBarrier(editor)) return;
-        const copyVersion = editor.localVersion;
-        if (!holdsWriting(from.draft)) {
-          await restoreReply();
-        } else if (from.localVersion !== version || editor.draft.body !== body) return;
-        if (imageBarrier(from) || !await clear(this, editor,
-          () => current() && editor.localVersion === copyVersion)) return;
+        if (!canReturn()) return;
+        const barrier = imageBarrier(editor) || imageBarrier(from);
+        if (barrier) { this.notice(barrier, p, editor); return; }
+        if (!undo) {
+          if (holdsWriting(from.draft) && (from.localVersion !== version || editor.draft.body !== body)) return;
+          undo = { dossier: editor.localVersion, reply: holdsWriting(from.draft) ? version : undefined };
+        }
+        if (!undo.emptied) await restoreReply(undo);
+        if (!canReturn() || imageBarrier(from) || !await clear(this, editor, canReturn, undo)) return;
       } catch (error) { this.notice(error, p, editor); return; }
       finally { hold(false); }
-      if (current()) this.chooseKind('dossier-reply');
+      if (canReturn()) return this.chooseKind('dossier-reply');
     });
   }
   destinationMode() {
@@ -1222,19 +1237,27 @@ export class InlineComposer {
     let people;
     if (names.length) {
       const opening = this.opening, cycle = editor.clientCycleId, body = editor.draft.body;
+      // Undo still belongs to the previous move while this lookup is
+      // pending. Cancelling must also fence a late answer or rejection.
+      let cancelled = false;
+      const release = () => {
+        this.cancelDestinationLookup = null;
+        this.destinationClearing = null;
+        if (this.admits(p, editor)) this.paintStatus();
+      };
+      this.cancelDestinationLookup = () => { cancelled = true; release(); };
       this.destinationClearing = editor;
       this.paintStatus();
       try {
         people = await destinationPeople(this.callbacks.conversation, target, names);
       } catch (error) {
-        if (this.opening === opening)
+        if (!cancelled && this.opening === opening)
           this.notice(Error('Couldn’t check who is there. Your draft hasn’t moved.', { cause: error }), p, editor);
         return;
       } finally {
-        this.destinationClearing = null;
-        if (this.admits(p, editor)) this.paintStatus();
+        if (!cancelled) release();
       }
-      if (opening !== this.opening || !this.sheet.open || cycle !== editor.clientCycleId ||
+      if (cancelled || opening !== this.opening || !this.sheet.open || cycle !== editor.clientCycleId ||
           body !== editor.draft.body || !this.canMoveDraft(p, editor)) return;
     }
     if (this.conversation.result) this.clearPostedDestination();
@@ -1263,10 +1286,12 @@ export class InlineComposer {
       this.input.deleteSelection();
     } else if (!wikiTarget) this.focusWritingEnd(this.field);
     offerMove(this, losses, () => {
-      if (opening !== this.opening || !this.sheet.open || cycle !== editor.clientCycleId ||
-          !this.canMoveDraft(p, editor)) return;
+      if (opening !== this.opening || !this.sheet.open || cycle !== editor.clientCycleId) return;
+      this.cancelDestinationLookup?.();
+      if (!this.canMoveDraft(p, editor)) return;
       apply(undoMove(editor.draft, previous, patch), oldTarget, oldMode);
       this.field.focus({ preventScroll: true });
+      return true;
     });
   }
   popWikiMessage(wiki, page, { prefill = '', opener } = {}) {

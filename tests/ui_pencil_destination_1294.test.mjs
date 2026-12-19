@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 import { replyBody } from '../web/draft-move.mjs';
 import { Editor, noWriting } from '../web/editor.mjs';
 import { InlineComposer } from '../web/inline-composer.mjs';
@@ -207,4 +208,93 @@ test('1404 an autosave conflict before clearing Reply leaves only the original p
   assert.equal(f.to.draft.body, '');
   assert.ok(!f.to.draft.pencil_destination);
   assert.match(f.notices.at(-1), /Review/);
+});
+
+test('1404 a final quote keeps its ending on immediate Undo and stays separate from later writing', () => {
+  for (const ending of ['', '\n', '\n\n']) {
+    const draft = { body: 'Daily #r log\n\n> First' + ending, quotes: [{ excerpt: 'First' }] };
+    const moved = replyBody(draft, { start: 6, end: 8 });
+    assert.equal(moved.restore(moved.body), 'Daily  log\n\n> First' + ending);
+    assert.equal(moved.restore(moved.body + 'new words'), 'Daily  log\n\n> First\n\nnew words');
+  }
+});
+
+test('1404 Undo keeps the private Reply available for retry after an image storage error', async () => {
+  const f = transfer();
+  const doc = f.pencil.doc = miniDocument();
+  doc.body = doc.byId('body');
+  f.from.edit({ whisper: true, addressees: ['writer'] });
+  await f.pick();
+  const undo = () => doc.body.querySelector('.draft-move-notice')?.querySelector('button') ?? null;
+  f.to.imageStorageError = 'disk full';
+  await undo().onclick();
+  assert.ok(undo());
+  assert.match(f.notices.at(-1), /image/);
+  assert.equal(f.to.draft.body, 'Daily  log');
+  f.to.imageStorageError = null;
+  f.to.edit({ body: 'Later words' });
+  await Promise.all([undo().onclick(), undo().onclick()]);
+  assert.equal(f.from.draft.body, 'Later words');
+  assert.equal(f.from.draft.whisper, true);
+  assert.equal(f.to.draft.body, '');
+  assert.equal(f.pencil.mode, 'dossier-reply');
+  assert.equal(undo(), null);
+  assert.equal(f.saves.filter(([kind, text]) => kind === 'Reply' && text === 'Later words').length, 1);
+});
+
+test('1404 retry a failed Undo save without overwriting edits in either box', async () => {
+  for (const edit of ['neither', 'Reply', 'Dossier']) {
+    const f = transfer();
+    const doc = f.pencil.doc = miniDocument();
+    doc.body = doc.byId('body');
+    f.from.edit({ whisper: true, addressees: ['writer'] });
+    await f.pick();
+    const undo = doc.body.querySelector('.draft-move-notice').querySelector('button');
+    const save = f.registry.edited;
+    f.registry.edited = async editor => {
+      if (editor === f.from) throw Error('Storage full');
+      return save(editor);
+    };
+    await undo.onclick();
+    assert.equal(f.from.draft.whisper, true);
+    assert.ok(doc.body.querySelector('.draft-move-notice'));
+    f.registry.edited = save;
+    if (edit === 'Reply') f.from.edit({ body: 'Different reply' });
+    if (edit === 'Dossier') f.to.edit({ body: 'Different dossier' });
+    await undo.onclick();
+    assert.equal(f.from.draft.body, edit === 'Reply' ? 'Different reply' : 'Daily  log');
+    assert.equal(f.to.draft.body, edit === 'Dossier' ? 'Different dossier' : edit === 'Reply' ? 'Daily  log' : '');
+    if (edit === 'neither') {
+      assert.equal(f.pencil.mode, 'dossier-reply');
+      assert.equal(doc.body.querySelector('.draft-move-notice'), null);
+      assert.deepEqual(f.saves.slice(-2), [['Reply', 'Daily  log'], ['Dossier', '']]);
+    }
+    f.pencil.dismissMove?.();
+  }
+});
+
+test('1404 retry after the Dossier emptied but its save or flush failed', async () => {
+  for (const method of ['edited', 'flush']) {
+    const f = transfer();
+    const doc = f.pencil.doc = miniDocument();
+    doc.body = doc.byId('body');
+    f.from.edit({ whisper: true, addressees: ['writer'] });
+    await f.pick();
+    const undo = doc.body.querySelector('.draft-move-notice').querySelector('button');
+    const save = f.registry[method];
+    f.registry[method] = async editor => {
+      if (editor === f.to) throw Error('Dossier not saved');
+      return save(editor);
+    };
+    await undo.onclick();
+    assert.equal(f.from.draft.whisper, true);
+    assert.equal(f.to.draft.body, '');
+    assert.ok(doc.body.querySelector('.draft-move-notice'));
+    f.registry[method] = save;
+    await undo.onclick();
+    assert.equal(f.pencil.mode, 'dossier-reply');
+    assert.equal(doc.body.querySelector('.draft-move-notice'), null);
+    assert.equal(f.to.ackVersion, f.to.localVersion);
+    assert.equal(f.from.draft.body, 'Daily  log');
+  }
 });

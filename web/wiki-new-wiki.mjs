@@ -105,6 +105,7 @@ export class NewWikiSheet {
         if (!this.active() || this.busy || this.row.create) return;
         this.row.fromSuggestion = previous;
         this.edited();
+        return true;
       });
     }
     else if (this.row.tell) this.showDialog();

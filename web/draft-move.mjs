@@ -90,10 +90,15 @@ export function offerMove(owner, losses, restore) {
   const words = losses.length === 1 && !losses[0].startsWith('To:') ? losses[0] + ' removed.' :
     'Removed ' + losses.join(' · ') + '.';
   // Keep the snapshot only for the lifetime of this one line.
+  let restoring;
+  const undo = async () => {
+    try {
+      if (await restore()) dismiss();
+    } finally { restoring = null; }
+  };
   const dismiss = showDossierUndo(owner.doc ?? owner.root?.ownerDocument, words, () => {
     if (owner.dismissMove !== dismiss) return;
-    dismiss();
-    return restore();
+    return restoring ??= undo();
   }, undefined, 'Undo', { preserveFocus: true, tone: 'note', dismissOnUndo: false,
     onNotice: notice => notice.classList.add('draft-move-notice'),
     removed: () => { owner.dismissMove = null; } });
@@ -140,7 +145,11 @@ export function replyBody(draft, { start, end }) {
       }
       // If both sides were rewritten, put the quote before a whole line.
       if (pos && current[pos - 1] !== '\n') pos = current.lastIndexOf('\n', pos - 1) + 1;
-      current = current.slice(0, pos) + block + current.slice(pos);
+      const tail = current.slice(pos);
+      // A quote originally at the end may have no paragraph break. Add
+      // only the missing newlines if new writing now follows it.
+      const gap = !right && tail ? Math.max(0, 2 - block.match(/\n{0,2}$/u)[0].length - tail.match(/^\n{0,2}/u)[0].length) : 0;
+      current = current.slice(0, pos) + block + '\n'.repeat(gap) + tail;
     }
     return current;
   } };

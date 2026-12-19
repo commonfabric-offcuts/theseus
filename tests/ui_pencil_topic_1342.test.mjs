@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 import { planMove, undoMove } from '../web/draft-move.mjs';
 import { Editor, noWriting } from '../web/editor.mjs';
 import { InlineComposer } from '../web/inline-composer.mjs';
@@ -215,4 +216,37 @@ test('1404 selecting the current topic from the Conversation picker still addres
   const here = { ...target, topicId: 'source' };
   await f.pencil.applyDestination(here, { start: 0, end: 2 });
   assert.deepEqual(f.editor.draft.pencil_destination, here);
+});
+
+test('1404 Undo cancels a second people lookup even if the answer arrives after another pick', async () => {
+  for (const fail of [false, true]) {
+    const { pencil, editor, api, choose, events } = writing();
+    pencil.doc = miniDocument();
+    pencil.doc.body = pencil.doc.byId('body');
+    pencil.field = { focus() {} };
+    editor.edit({ whisper: true, intent: null });
+    await choose(target);
+    assert.equal(editor.draft.whisper, false);
+    const lookup = api.view;
+    const delayed = Promise.withResolvers();
+    api.view = async (...args) => {
+      if (args[1].topic_id === 'second') await delayed.promise;
+      return lookup(...args);
+    };
+    const pending = choose({ ...target, topicId: 'second' });
+    assert.equal(pencil.destinationClearing, editor);
+    await pencil.doc.body.querySelector('.draft-move-notice').querySelector('button').onclick();
+    assert.equal(editor.draft.whisper, true);
+    assert.equal(editor.draft.pencil_destination, undefined);
+    assert.equal(pencil.destinationClearing, null);
+    assert.equal(pencil.doc.body.querySelector('.draft-move-notice'), null);
+    await choose({ ...target, topicId: 'third' });
+    if (fail) delayed.reject(Error('offline'));
+    else delayed.resolve();
+    await pending;
+    assert.equal(editor.draft.pencil_destination.topicId, 'third');
+    assert.equal(events.some(event => event instanceof Error), false);
+    await pencil.doc.body.querySelector('.draft-move-notice').querySelector('button').onclick();
+    assert.equal(editor.draft.whisper, true);
+  }
 });
