@@ -468,6 +468,7 @@ export class OneDossierWorkflow {
   dispose() {
     this.restoreSource();
     this.disposed = true;
+    this.view.wheelhouse?.clear();
     this.preloading = null;
     this.prepareLayout(null);
   }

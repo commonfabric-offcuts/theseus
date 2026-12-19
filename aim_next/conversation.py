@@ -437,7 +437,7 @@ class Conversation:
             # feed shows. A device can use it to fence the next writing.
             result["reply_commit_seq"] = self._commit_seq(db) + 1
             if visible_dossier:
-                self._finish_visible_dossier(db, draft_owner, submission, snapshot, metadata, result, affected)
+                self._finish_visible_dossier(db, draft_owner, submission, snapshot, result, affected)
         return dict(result, submission_id=snapshot["id"]), affected
 
     def _resolve_reply(self, db, snapshot, topic_id):
