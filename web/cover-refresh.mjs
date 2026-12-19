@@ -30,10 +30,16 @@ export function refreshRequest(doc, target) {
   let local = requests.get(key);
   if (!local) {
     local = { busy: false, request: null, confirmed: null, seen: -1, value: null, targetRevision: 0, error: '' };
+    // Browsers can deny the storage getter itself. Warn on activation
+    // unless we actually found a saved request that needs recovery.
+    let saved;
     try {
       const storage = doc.defaultView?.localStorage;
       if (!storage) local.storageFailed = true;
-      const kept = JSON.parse(storage?.getItem(key) ?? 'null');
+      else saved = storage.getItem(key);
+    } catch { local.storageFailed = true; }
+    try {
+      const kept = JSON.parse(saved ?? 'null');
       if (kept) {
         if (kept.instance_id !== bootstrap.instance_id || kept.kind !== commandKind(target) ||
             kept.target?.message_id !== target.id || typeof kept.operation_id !== 'string' ||
@@ -42,7 +48,7 @@ export function refreshRequest(doc, target) {
         local.request = kept;
         local.error = 'The update request is not confirmed. Ask again to retry the same request.';
       }
-    } catch (error) { local.error = error.message; local.storageFailed = true; }
+    } catch { local.error = 'The saved update request could not be read safely.'; local.storageFailed = true; }
     requests.set(key, local);
   }
   local.targetRevision = Math.max(local.targetRevision, target.revision);

@@ -819,7 +819,9 @@
    states every dossier has; the compact treatment never means a saved message fold. */
 .reply-stack[data-compact=true]:not(.only-new *){margin:.65rem 0;padding:0;border-radius:.55rem;box-shadow:none;min-height:2.75rem;background:transparent}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head-card>.stack-head{position:relative;top:0;width:100%;max-width:100%;height:2.75rem;flex-direction:row;align-items:center;padding-block:.25rem;border-radius:.55rem;background:transparent}
-.reply-stack[data-compact=true]:not(.only-new *) .stack-head-card{height:2.75rem;scroll-margin-top:4px}
+/* Match the closed head's specificity. Its compact title still takes up
+   one row, including when an update request or warning follows it. */
+.reply-stack[data-compact=true]:not(.only-new *) .message-card.stack-head-card{height:2.75rem;scroll-margin-top:4px}
 .reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details){display:contents}
 .reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details)>:not(.stack-name,.stack-meta,.stack-tags,.stack-star){display:none}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head::before,

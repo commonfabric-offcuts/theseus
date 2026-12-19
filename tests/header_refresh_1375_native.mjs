@@ -14,7 +14,7 @@ const checks = [], order = ['reply', 'update', 'archive', 'menu', 'keep'];
 const title = 'Workshop plans and notes for Friday '.repeat(10).slice(0, 300).trimEnd().padEnd(300, '.');
 const savedName = title.slice(0, 200).trimEnd();
 
-async function seed(topic, agent, actor, bare) {
+async function seed(topic, agent, actor, bare, compact) {
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop plans' }] });
   let serial = 0;
   const commit = async request => {
@@ -23,6 +23,16 @@ async function seed(topic, agent, actor, bare) {
     return receipt.result;
   };
   const post = { method: 'agent_message', topic_id: topic, read: true, whole_topic: true };
+  if (compact) {
+    const peer = 'fixture-reviewing-agent';
+    await commit({ ...post, sender: peer, join: true, body: 'Ready to review.',
+      post_args: { divergence_reason: 'Workshop review.', intent: 'tell', addressees: [actor] } });
+    const { message_id } = await commit({ ...post, join: true, body: 'Check the signs.',
+      post_args: { divergence_reason: 'Separate check.', intent: 'tell', addressees: [peer] } });
+    await commit({ ...post, sender: peer, body: 'Checked.',
+      post_args: { reply_to: message_id, reply_without_quote: 'Sign check.', intent: 'tell', addressees: [agent] } });
+    return { id: message_id };
+  }
   // An agent's separate opening already has a cover from its reason.
   const { message_id } = await commit({ ...post, sender: actor, body: 'Meet at the workshop.' });
   await commit({ ...post, join: true, body: 'I will bring the signs.',
@@ -44,17 +54,19 @@ function measure(section) {
   return { length: name.textContent.length, nameWidth: box.width, titleRight: box.right, tabRight: tab.right, tools };
 }
 
-async function check(browser, { origin, agent, actor }, width, look, from) {
-  const key = [width, look, from].join('-'), phone = width === 390, bare = from === 'bare';
+async function check(browser, { origin, agent, actor, instance_id }, width, look, from) {
+  const compact = from === 'compact';
+  const key = [width, look, from].join('-'), phone = width === 390, bare = from === 'bare' || compact;
   const result = { key, errors: [] };
   checks.push(result);
-  const { id, cover, revision } = await seed('refresh-' + key, agent, actor, bare);
+  const { id, cover, revision } = await seed('refresh-' + key, agent, actor, bare, compact);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     hasTouch: phone, isMobile: phone, colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
   try {
     page.setDefaultTimeout(8000);
     page.on('pageerror', e => result.errors.push(e.message));
-    await page.addInitScript(({ look, savedName, title }) => {
+    await page.addInitScript(({ look, savedName, title, coordination }) => {
+      if (coordination) sessionStorage.setItem(coordination, 'true');
       localStorage.setItem('theseus-look', look);
       const set = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
@@ -74,11 +86,20 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
         const response = await send.call(this, input, init);
         // Core accepts at most 200 characters. Also stress the real renderer
         // with a 300-character name in the fixture's read responses only.
-        if (!title || !String(input).endsWith('/api/view')) return response;
+        if (!String(input).endsWith('/api/view')) return response;
+        // Reproduce an older exchange from before agent openings supplied
+        // covers. Only this read fixture changes, and its send is blocked.
+        if (coordination && response.ok) {
+          const body = JSON.parse(await response.text(), (key, value) =>
+            key === 'cover' ? null : key === 'cover_revision' ? 0 : value);
+          return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
+        }
+        if (!title) return response;
         const body = (await response.text()).replaceAll(JSON.stringify(savedName), JSON.stringify(title));
         return new Response(body, { status: response.status, headers: response.headers });
       };
-    }, { look, savedName, title: from === 'header' ? title : null });
+    }, { look, savedName, title: from === 'header' ? title : null,
+      coordination: compact && JSON.stringify(['theseus-coordination', instance_id, actor]) });
     await page.goto(origin + '/?topic=refresh-' + key);
     await page.locator('body[data-ready=true]').waitFor();
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
@@ -90,18 +111,21 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
       await tools.evaluate(el => el.scrollIntoView({ block: 'center' }));
       if (!phone) await tools.locator('[data-tool=menu]').hover();
       else if (await update.evaluate(b => getComputedStyle(b).opacity !== '1')) {
-        if (bare) await section.locator(':scope > .stack-toggle').tap();
+        if (compact) await section.locator(':scope > .stack-toggle').focus();
+        else if (bare) await section.locator(':scope > .stack-toggle').tap();
         else await section.locator(':scope > .dossier-cover').tap({ position: { x: 8, y: 12 } });
       }
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     };
     await section.waitFor();
+    if (compact) assert.equal(await section.getAttribute('data-compact'), 'true');
     await show();
     const layout = result.layout = await section.evaluate(measure);
     await page.screenshot({ path: join(out, key + '.png') });
-    assert.equal(layout.length, from === 'header' ? title.length : savedName.length);
+    if (!compact) assert.equal(layout.length, from === 'header' ? title.length : savedName.length);
     assert.deepEqual(layout.tools.map(b => b.tool), order);
-    assert.ok(layout.nameWidth > 10 && layout.titleRight <= layout.tabRight && layout.tabRight <= layout.tools[0].left);
+    assert.ok(layout.nameWidth > 10 && layout.titleRight <= layout.tabRight &&
+      (compact ? layout.titleRight : layout.tabRight) <= layout.tools[0].left);
     for (const [i, b] of layout.tools.entries()) {
       assert.ok(b.hit && b.opacity === '1' && b.left >= 0 && b.right <= width, JSON.stringify(b));
       if (i) assert.ok(layout.tools[i - 1].right <= b.left);
@@ -141,6 +165,18 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
     assert.equal(await error.count(), 1);
     assert.match(await error.textContent(), /Nothing was sent/);
     assert.equal(await page.evaluate(() => window.sends.length), 0);
+    if (compact) {
+      assert.equal(await section.getAttribute('data-compact'), 'true');
+      const title = await section.locator('.stack-head-card > .stack-head').boundingBox();
+      const bar = await tools.boundingBox(), warning = await error.boundingBox();
+      result.boxes = { title, bar, warning };
+      assert.ok(warning.y >= Math.max(title.y + title.height, bar.y + bar.height), JSON.stringify(result.boxes));
+      assert.ok((await section.evaluate(measure)).tools.every(b => b.opacity === '1' && b.hit));
+      await page.screenshot({ path: join(out, key + '-error.png') });
+      result.passed = true;
+      console.log(key, 'passed');
+      return;
+    }
     await page.evaluate(() => { window.blockRefresh = false; });
     await activate();
     await page.waitForFunction(() => Boolean(window.releaseRefresh));
@@ -191,6 +227,7 @@ let browser;
 try {
   const facts = await control({ method: 'ready' });
   browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const look of ['black', 'paper']) await check(browser, facts, 390, look, 'compact');
   for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
     for (const from of ['header', 'corner', 'bare']) await check(browser, facts, width, look, from);
   }

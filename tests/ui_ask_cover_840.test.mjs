@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { configureCoverRefresh } from '../web/cover-refresh.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { arrangeStacks } from '../web/reply-stacks.mjs';
 import { openLinksWith } from '../web/links.mjs';
 
 // Actual dossier renderer, menu and request owner. No native layout/input claim.
-function fixture(t, { partial = false, cover = null, noStorage = false } = {}) {
+function fixture(t, { partial = false, cover = null, noStorage = false, denied = false, corrupt = false } = {}) {
   const r = renderer799('owner'), doc = r.list.ownerDocument, storage = new Map(), sent = [];
   const opened = [], make = doc.createElement;
   doc.createElement = tag => {
@@ -21,6 +22,8 @@ function fixture(t, { partial = false, cover = null, noStorage = false } = {}) {
   doc.defaultView = { localStorage: { getItem: key => storage.get(key) ?? null,
     setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } };
   if (noStorage) delete doc.defaultView.localStorage;
+  if (denied) Object.defineProperty(doc.defaultView, 'localStorage', { get() { throw Error('Access denied'); } });
+  if (corrupt) doc.defaultView.localStorage.getItem = () => '{';
   const bootstrap = { instance_id: 'ask-cover840-' + crypto.randomUUID(), actor: 'owner',
     authority: { authority_id: 'authority', authority_epoch: 1 } };
   const response = { run: async () => { throw Error('interrupted'); } };
@@ -141,13 +144,37 @@ test('840 a recorded first-cover request has one status line and does not offer 
   assert.equal(f.sent.length, 0);
 });
 
-test('1375 missing storage reports a first-cover error only on use and sends nothing', async t => {
-  const f = fixture(t, { noStorage: true });
+for (const problem of ['noStorage', 'denied']) test(`1375 ${problem} reports a first-cover error only on use and sends nothing`, async t => {
+  const f = fixture(t, { [problem]: true });
   assert.equal(f.section().querySelector('.cover-refresh-status'), null);
   const update = f.tools().querySelector('[data-tool=update]');
   await update.onclick({ stopPropagation() {} });
   assert.equal(f.sent.length, 0);
   assert.match(f.section().querySelector('.cover-refresh-status').text, /storage is unavailable/);
+});
+
+test('1375 unreadable saved data still warns on first paint and blocks sending', async t => {
+  const f = fixture(t, { corrupt: true });
+  assert.match(f.section().querySelector('.cover-refresh-status').text, /could not be read safely/);
+  await f.tools().querySelector('[data-tool=update]').onclick({ stopPropagation() {} });
+  assert.equal(f.sent.length, 0);
+});
+
+test('1375 a compact exchange keeps its title first while an error appears and after repaint', async t => {
+  const f = fixture(t);
+  f.add([{ id: 'reply', seq: 2, author_id: 'writer', topic_id: 'topic', reply_to: 'root', acts: {},
+    stack_position: { ...f.messages.get('root').stack_position, at: { acts: 1, messages: 2 } } }]);
+  f.state.showCoordination = true;
+  arrangeStacks(f.list, f.messages, { viewer: 'owner', quiet: () => true });
+  f.doc.defaultView.localStorage.setItem = () => { throw Error('Write failed'); };
+  await f.tools().querySelector('[data-tool=update]').onclick({ stopPropagation() {} });
+  for (let i = 0; i < 2; ++i) {
+    assert.equal(f.section().dataset.compact, 'true');
+    const [head, error] = f.section().children;
+    assert.equal(head.dataset.id, 'root');
+    assert.match(error.text, /Nothing was sent/);
+    f.state.again();
+  }
 });
 
 test('1375 a first-cover error stays after the separate title bar, including before repaint', async t => {

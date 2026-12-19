@@ -895,7 +895,7 @@ function nameTool(button, words) {
   if (button.getAttribute('aria-label') !== words) button.setAttribute('aria-label', words);
 }
 
-function paintHeaderRefresh(doc, section, p, cover, first, context, offered, bodyStart) {
+function paintHeaderRefresh(doc, section, p, cover, first, context, offered, bodyStart, compactHead) {
   // With a sheet the corner already announces errors. Without one, show
   // the same status under the tab, outside the row of tool hit areas.
   const showError = error => {
@@ -907,7 +907,8 @@ function paintHeaderRefresh(doc, section, p, cover, first, context, offered, bod
     if (!p.requestError) {
       p.requestError = coverRequestError(doc);
       const before = p.requestLine ?? bodyStart;
-      if (before.parentElement === section) section.insertBefore(p.requestError, before);
+      if (compactHead?.parentElement === section) compactHead.after(p.requestError);
+      else if (before.parentElement === section) section.insertBefore(p.requestError, before);
     }
     if (p.requestError.textContent !== error) p.requestError.textContent = error;
   };
@@ -2777,14 +2778,17 @@ function paintStack(section, stack, byId, context) {
   paintTools(p.tools, stack, shown, context, p.cover);
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
+  // In a compact exchange the opening card itself is the entire title bar.
+  const compact = section.dataset.compact === 'true';
   paintHeaderRefresh(doc, section, p, cover, firstTarget, coverContext,
-    !unframed && stack.id === stack.dossier, headEcho ?? head);
+    !unframed && stack.id === stack.dossier, headEcho ?? head, compact ? head : null);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
+  const requestRows = [p.requestError, p.requestLine].filter(Boolean);
   paintFolderColor(section, stack, colorOf);
   reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
-    ...(recordEdits ? [recordEdits.rows] : []), ...(p.requestError ? [p.requestError] : []),
-    ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
+    ...(recordEdits ? [recordEdits.rows] : []), ...(compact ? [] : requestRows),
+    ...(headEcho ? [headEcho] : []), head, ...(compact ? requestRows : []),
     ...(headRevision ? [headRevision] : []),
     ...(pendingPeek === head ? [pendingPair] : []),
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []), ...(answerRevision ? [answerRevision] : []),
