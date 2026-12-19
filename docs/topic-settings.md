@@ -223,8 +223,9 @@ can change without a new Pulse revision.
   open dossiers this reader can read. Each line has `root_id`, `title`,
   `next`, `source` and `waits_on`. A dossier contributes its first unmet
   cover wait, then falls back to its Next row or its Now row. For a
-  `wait`, `waits_on` names the outcome owner's actor ID. For `next` or
-  `now` it is null.
+  linked Ask, `waits_on` gives the actor ID of the person asked that
+  question. For a manual wait it gives the outcome owner's actor ID.
+  For `next` or `now` it is null.
 - Waits on the reader come first, then other waits, then Next and Now
   together. Within each group the newest visible message in each dossier
   determines the order. A private reply can change that order only for

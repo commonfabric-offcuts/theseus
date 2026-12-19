@@ -355,15 +355,17 @@ def write_cover_steps(text, now, next_step):
 
 
 def cover_next_step(cover):
-    """The same choice for Course and the CLI, retaining the source of the words."""
-    wait = next((wait["text"] for wait in cover["waiting"] if not wait.get("met")), None)
-    if wait:
-        return "wait", wait
+    """Return the source, words and wait recipient for Course and the CLI."""
+    if not cover:
+        return None, None, None
+    wait = next((wait for wait in cover["waiting"] if not wait.get("met")), None)
+    if wait and wait["text"]:
+        return "wait", wait["text"], wait.get("actor_id") or cover.get("owner")
     steps = cover_step_words(cover)
     for slot in ("next", "now"):
         if steps.get(slot):
-            return slot, steps[slot]
-    return None, None
+            return slot, steps[slot], None
+    return None, None, None
 
 
 def cover_next_words(cover):

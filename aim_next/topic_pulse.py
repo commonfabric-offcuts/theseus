@@ -114,16 +114,14 @@ def _course(db, actor, topic, roots):
     mine, others, steps = [], [], []
     missing = 0
     for root in ids:
-        cover = covers.get(root)
-        source, words = cover_next_step(cover) if cover else (None, None)
+        source, words, waits_on = cover_next_step(covers.get(root))
         if not words:
             missing += 1
             continue
-        owner = cover["owner"] if source == "wait" else None
-        line = {"root_id": root, "next": words, "source": source, "waits_on": owner}
+        line = {"root_id": root, "next": words, "source": source, "waits_on": waits_on}
         if source != "wait":
             steps.append(line)
-        elif owner == actor:
+        elif waits_on == actor:
             mine.append(line)
         else:
             others.append(line)

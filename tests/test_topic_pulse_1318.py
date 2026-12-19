@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import test_ask_choice
+from aim_next.cover_echo import cover_next_words
 from test_source_item_covers import Fixture
 
 
@@ -41,6 +43,45 @@ class PulseCourseCase(Fixture):
         ]
         for actor in ("owner", "agent-a", "agent-b"):
             self.assertEqual(self.read_course(actor), (expected, 2))
+
+    def add_reader(self):
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        self.participation("other-reader", True)
+
+    def test_linked_question_keeps_its_recipient_and_priority_at_five_lines(self):
+        self.add_reader()
+        asked = test_ask_choice.AskChoiceCase.ask(self, people=("other-reader",))
+        for reader in ("owner", "other-reader"):
+            with self.subTest(reader=reader):
+                line = self.read_course(reader)[0][0]
+                self.assertEqual((line["source"], line["next"], line["waits_on"]),
+                                 ("wait", "Which option?", "other-reader"))
+
+        manual = [self.post(f"Report {i}") for i in range(5)]
+        for root in manual:
+            self.cover(root, waiting=waiting("Publish?"))
+        for reader, expected in (("owner", manual[::-1]), ("other-reader", [asked, *reversed(manual[1:])])):
+            with self.subTest(reader=reader, limit=5):
+                lines, missing = self.read_course(reader)
+                self.assertEqual([line["root_id"] for line in lines], expected)
+                self.assertEqual([line["waits_on"] for line in lines], [reader] + ["owner"] * 4)
+                self.assertEqual(missing, 1)
+
+    def test_met_manual_wait_yields_the_linked_recipient_and_the_same_cli_words(self):
+        self.add_reader()
+        root = self.post("Choose the route")
+        number = self.file("Prepare the routes", root)
+        piece = self.start(number)
+        self.cover(root, waiting=waiting(f"Wait for item:{number}."), sections=steps("Review", "Publish"))
+        test_ask_choice.AskChoiceCase.ask(self, parent=root, people=("other-reader",))
+        for recipient, words in (("owner", f"Wait for item:{number}."), ("other-reader", "Which option?")):
+            if recipient == "other-reader":
+                self.committed(self.command("pipeline.piece_finish", {}, {"piece_id": piece}))
+            self.assertEqual(cover_next_words(self.shown(root)["cover"]), words)
+            line = self.read_course()[0][0]
+            self.assertEqual((line["next"], line["waits_on"]), (words, recipient))
 
     def test_met_item_wait_falls_through_to_next_without_a_cover_rewrite(self):
         root = self.post("The pilot")
