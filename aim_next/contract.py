@@ -10,6 +10,7 @@ LIMITS = {
     "root_post_candidates": 10,
     "body_utf8_bytes": 1048576, "recipients": 32, "topic_participants": 32, "workspace_members": 128,
     "topic_list_title_chars": 1000,
+    "host_attention_chars": 160,
     "pulse_headline_chars": 140, "pulse_moves": 3, "pulse_move_chars": 100, "pulse_activity_messages": 3000,
     "pulse_course_roots": 50, "pulse_course_lines": 5,
     "team_card_message_agents": 32,

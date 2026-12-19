@@ -69,7 +69,8 @@ export async function readWheelhouse({ topicId, viewer, read, current }) {
   if (!current()) return null;
   // Never resurrect an older excerpt after the named read withdrew it.
   const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
-  return { pulse: answer.pulse, activity: answer.activity, asks: visible, messages, deployments };
+  return { pulse: answer.pulse, activity: answer.activity, asks: visible, messages, deployments,
+    course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0 };
 }
 
 // A linked go-ahead retains its original wording after an edit. Core then
@@ -85,7 +86,7 @@ export function goAheadFor(item, wait, viewer, text) {
 
 function cardFor(doc, data, context) {
   const { title, topicId, viewer, nameOf, open, current, readOnly, target, rows, topic, participants, looked } = context;
-  const { pulse, asks, activity, deployments, messages } = data;
+  const { pulse, asks, activity, deployments, messages, course, missing } = data;
   const node = (tag, className, words = '') => {
     const el = doc.createElement(tag);
     el.className = className;
@@ -180,6 +181,33 @@ function cardFor(doc, data, context) {
     waits.append(entry);
   }
   if (waits.childElementCount) card.append(node('h4', 'wh-label', 'Waiting on you · ' + waits.childElementCount), waits);
+  if (course.length || missing) {
+    card.append(node('h4', 'wh-label', 'Course · next steps'));
+    for (const step of course) {
+      const row = link(step.root_id, '', 'wh-step');
+      // The same dossier can also appear in Log. Restore the exact link.
+      row.dataset.whFocus = 'course:' + step.root_id;
+      const text = node('span', 'wh-step-words');
+      text.append(node('strong', '', step.title), ' · ');
+      if (step.source === 'wait') {
+        row.classList.add('wh-step-wait');
+        const who = step.waits_on === viewer ? 'you' : nameOf(step.waits_on);
+        text.append(node('span', '', `waits on ${who}: ${step.next}`));
+      } else text.append(step.next);
+      row.append(text);
+      card.append(row);
+    }
+    if (missing) {
+      const button = node('button', 'wh-missing',
+        missing === 1 ? '1 dossier has no next step' : `${missing} dossiers have no next step`);
+      button.type = 'button';
+      button.dataset.whFocus = 'course:missing';
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-controls', 'open-dossiers-popup');
+      button.onclick = () => { if (current()) context.openDock(button); };
+      card.append(button);
+    }
+  }
   if (pulse.moves.length) {
     card.append(node('h4', 'wh-label', 'Log · latest moves'));
     for (const move of pulse.moves.slice(0, 3)) {
