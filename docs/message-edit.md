@@ -745,6 +745,24 @@ restores the selection and emits one input so the usual Editor path owns
 the draft. Named links are indivisible. Display rules and change marks stay
 out of the drawing. Call `field.dispose()` when the host goes away.
 
+Each rendered field keeps the last 50 edits in memory. A word takes its
+trailing space with it. Punctuation, moving the caret, paste and line edits
+start separate steps. Undo (Cmd-Z or Ctrl-Z) and redo (Shift-Cmd-Z, Ctrl-Y
+or Shift-Ctrl-Z) restore both Markdown and the selection. The browser's
+`historyUndo` and `historyRedo` requests use the same steps. A new edit
+after undo replaces the redo branch. Loading different source through
+`field.value` clears both stacks. A temporary lock from `WritingInput`
+leaves the draft and both stacks intact.
+
+For a formatting, line or table command, call
+`field.applySourceEdit({body, caret}, inputType)` once with the complete
+Markdown and final `{start, end}` selection. The field paints the result
+and emits one input event. The optional type defaults to
+`insertReplacementText`. The command always takes a separate step.
+Mention completion and terminal deletion use `field.applyRangeEdit(text,
+start, end)` so undo can restore the original caret even when a command
+replaces more than the selected text.
+
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
-field without a live card or a server. Undo history and composition have
-separate slices and are outside this fixture's contract.
+field without a live card or a server. Composition commits have a separate
+slice. Undo and redo leave an active composition alone.
