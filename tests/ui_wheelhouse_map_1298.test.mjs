@@ -61,6 +61,8 @@ test('1298 live map changes reuse only the supplied rows and preserve focus with
   assert.equal(grid().children.length, 10);
   const tile = grid().children[1], openerButton = grid().children.at(-1);
   assert.equal(openCount.textContent, ' · 12 open dossiers');
+  assert.equal(tile.children.at(-1).textContent, '');
+  assert.doesNotMatch(tile['aria-label'], /unread/);
   tile.focus();
   update(rows.map(row => ({ ...row, reply_draft: true })));
   assert.equal(grid().children[1], tile);
@@ -71,7 +73,9 @@ test('1298 live map changes reuse only the supplied rows and preserve focus with
   assert.equal(more, openerButton);
   more.onclick();
   assert.equal(opener, more);
-  update([rows[1], { ...rows[0], kept: true }]);
+  update([{ ...rows[1], unread: 1 }, { ...rows[0], kept: true }]);
+  assert.equal(grid().children[0].children.at(-1).textContent, '1 unread');
+  assert.match(grid().children[0]['aria-label'], /1 unread/);
   assert.equal(openCount.textContent, ' · 1 open dossier');
   update([]);
   assert.equal(openCount.textContent, ' · 0 open dossiers');

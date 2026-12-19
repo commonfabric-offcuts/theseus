@@ -48,7 +48,7 @@ export function dossierMap(section, { node, link, current, openDock, openCount, 
       entry.dataset.whFocus = 'tile-' + id;
       entry.dataset.size = size;
       if (working) entry.dataset.working = '';
-      const meta = unread + ' unread';
+      const meta = unread > 0 ? unread + ' unread' : '';
       entry.title = [title, stage, waiting && waiting + ' waiting on you', meta].filter(Boolean).join(' · ');
       entry.setAttribute('aria-label', entry.title);
       const top = node('span', 'wh-tile-top');

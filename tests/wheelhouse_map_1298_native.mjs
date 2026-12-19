@@ -135,7 +135,8 @@ try {
       await shot('map');
       await mark(false);
       await tile(working).locator('.wh-tile-dot').waitFor({ state: 'detached' });
-      await tile(working).getByText('0 unread', { exact: true }).waitFor();
+      assert.equal(await tile(working).locator('.wh-tile-meta').textContent(), '');
+      assert.doesNotMatch(await grid.innerText(), /\b0 unread\b/);
       await press(more);
       await page.locator('#open-dossiers-popup[open]').waitFor();
       await commit({ method: 'stack_act', kind: 'stack.name', sender: actor, message_id: working, args: { name: 'East footbridge' } });
