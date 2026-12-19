@@ -53,6 +53,24 @@
   gap: 7px;
 }
 .wh-top { gap: 10px; font-weight: 500; }
+.wh-title { min-width: 0; }
+.wh-update {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  margin-inline-start: auto;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--wh-edge);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--wh-box);
+}
+.wh-update[aria-disabled="true"] { cursor: default; opacity: 1; }
+.wh-update[aria-disabled="false"]:hover { border-color: var(--accent); }
+.wh-update .item-waiting { padding: 0; }
 .wh-mark, .wh-label { font-size: .6875rem; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .wh-mark { font-weight: 750; letter-spacing: .12em; color: var(--accent); }
 .wh-mark::before, .wh-word::before {
@@ -152,11 +170,27 @@
   color: var(--paper);
 }
 .wheelhouse .wh-actions :is(a, button):hover { border-color: var(--accent); }
-.wh-move { display: flex; align-items: baseline; gap: 10px; padding: 7px 6px; border-radius: 8px; color: var(--ink); font-size: .875rem; text-decoration: none; }
-.wh-move::before { content: "↗"; text-align: center; width: 22px; flex: none; color: var(--muted); }
-.wh-move-words { min-width: 0; overflow-wrap: anywhere; }
-.wh-move strong { font-weight: 600; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
-.wh-move:hover { background: var(--panel); text-decoration: underline; }
+.wh-move, .wh-step { display: flex; align-items: baseline; gap: 10px; padding: 7px 6px; border-radius: 8px; color: var(--ink); font-size: .875rem; text-decoration: none; }
+.wh-move::before, .wh-step::before { content: "↗"; text-align: center; width: 22px; flex: none; color: var(--muted); }
+.wh-step::before { content: "→"; color: var(--ink); }
+.wh-step-wait::before { content: ""; width: 8px; height: 8px; margin-inline: 7px; border-radius: 50%; background: var(--highlight); }
+.wh-step-wait .wh-step-words span { color: var(--highlight-text); }
+.wh-move-words, .wh-step-words { min-width: 0; overflow-wrap: anywhere; }
+:is(.wh-move, .wh-step) strong { font-weight: 600; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.wheelhouse .wh-missing {
+  display: block;
+  max-width: 100%;
+  padding: 7px 6px 7px 38px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: .75rem;
+  text-align: start;
+  cursor: pointer;
+}
+.wheelhouse :is(.wh-move, .wh-step, .wh-missing):hover { background: var(--panel); text-decoration: underline; }
 .wh-people { gap: 14px; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .wh-person .wh-face { position: relative; width: 22px; height: 22px; font-size: .625rem; flex: none; }
 .wh-person .wh-face::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; }

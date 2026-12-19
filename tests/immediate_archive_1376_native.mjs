@@ -97,8 +97,9 @@ try {
       const rows = page.locator(`button[data-open-dossier="${root}"]`);
       const restored = async () => {
         await stack.waitFor();
-        await page.waitForFunction(id => [...document.querySelectorAll('button[data-open-dossier]')]
-          .some(button => button.dataset.openDossier === id && !button.parentElement.hidden), root);
+        // The closed phone rail stays off screen. Wait for the row's own
+        // hidden flag without evaluating a polling expression under CSP.
+        await page.locator(`:not([hidden]) > button[data-open-dossier="${root}"]`).first().waitFor({ state: 'attached' });
         if (!phone) await rows.filter({ visible: true }).first().waitFor();
       };
       await restored();

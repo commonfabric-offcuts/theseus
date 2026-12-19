@@ -170,12 +170,12 @@ The page fences each line on its own field, Your part on its
 state tap on `state` and `waiting_on`, and the note as well when the topic
 was reopened by a message, since Core then clears it.
 
-## Topic Pulse
+## Wheelhouse
 
-An enabled agent that can post in the topic can write its Pulse while
+An enabled agent that can post in the topic can write its Wheelhouse summary while
 the outcome is open and the topic is neither archived nor replaced.
-Readers can still see the last Pulse after writing closes. Write only
-what the whole topic can see. A Pulse is separate from a topic's state,
+Readers can still see the last summary after writing closes. Write only
+what the whole topic can see. The summary is separate from a topic's state,
 waits and messages. It sends no deliveries and leaves activity alone.
 
 Send `topic.pulse` with target `{topic_id}`, `expected.pulse_revision`
@@ -192,7 +192,22 @@ Repeat the same operation to recover the original receipt. A stale revision
 returns `REVISION_CONFLICT` with the current `pulse_revision`. Unchanged
 words and moves at the current revision keep the original writer and time.
 
-Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, tiles, relevant_versions}`.
+**Update now** on an empty or populated Wheelhouse sends `topic.pulse_refresh`
+with target `{topic_id}` and empty arguments. The card supplies the displayed
+`expected.pulse_revision` (zero when empty) to avoid requesting an update
+after newer words have arrived. Without that field Core uses the current revision.
+Theseus privately asks the last writer, falling back to the outcome coordinator.
+The recipient must be an enabled agent who can read this topic and receive
+a private notice. If neither qualifies, the command returns `PULSE_NO_RECIPIENT`.
+
+The receipt contains `{topic_id, revision, requested, refresh}`. Only the first
+request for that revision sets `requested` to true and wakes the agent. Every
+reader sees the same `refresh` object with `pending` and `requested_ms` (null
+when idle). The dots remain through a repeated write with identical content.
+A changed summary clears them. The request leaves the reader's feed and
+attention counts alone.
+
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, refresh, tiles, relevant_versions}`.
 `relevant_versions.topic_pulse` tracks the stored revision, starting at zero.
 A dossier move, join or unsend can change which links are visible without
 changing that revision. Before the first write, `pulse` is null.
@@ -204,7 +219,7 @@ dossier. Core keeps the original revisions in the append-only
 
 The same read returns live `activity`, `asks`, `course` and `course_missing`, even before
 the first written summary. These fields belong to the current reader and
-can change without a new Pulse revision.
+can change without a new summary revision.
 
 - `activity.start_ms` and `activity.end_ms` span the last 24 elapsed hours
   through the instant of the read. `activity.buckets` holds 24 message
@@ -239,3 +254,8 @@ can change without a new Pulse revision.
   cover’s `now` text (null if absent). A held root has no detail entry.
   The map matches by ID and keeps stage and unread for unmatched rows,
   so neither the rail nor a separate request needs to count replies.
+
+In One dossier at a time, the Wheelhouse card shows Course between
+Waiting on you and Log. A dot marks a wait and the text names who can
+answer it. Open a step to bring its dossier to the center. Press the
+count of dossiers without a next step to open the Dock.
