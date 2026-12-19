@@ -120,6 +120,13 @@ function stripFor(doc, node, card, data, context, active, toggle) {
   card.append(summary, counts);
 }
 
+function firstSummaryWords({ refresh, heartbeat }) {
+  if (refresh?.pending) return 'Writing the first summary…';
+  if (heartbeat?.cadence === 'hand') return 'Press ↻ for a first summary.';
+  if (heartbeat?.cadence === 'morning') return 'The first summary comes at 7 AM.';
+  return 'The first summary comes after new activity.';
+}
+
 function cardFor(doc, data, context) {
   const { title, topicId, viewer, nameOf, open, current, readOnly, target, rows, topic, participants, looked } = context;
   const { pulse, asks, activity, deployments, messages, course, missing } = data;
@@ -158,7 +165,7 @@ function cardFor(doc, data, context) {
   if (toggle && controls.childElementCount) top.append(controls);
   card.append(top);
   if (!pulse) {
-    card.append(node('div', 'wh-empty', 'No summary yet.'), nextUpdate(node, doc, data.heartbeat));
+    card.append(node('div', 'wh-empty', firstSummaryWords(data)));
     return { card };
   }
   const active = workers(topic, participants, activity.end_ms);
@@ -486,11 +493,6 @@ export class TopicWheelhouse {
       this.observer?.disconnect();
       if (feed) {
         this.options.hold(() => host.replaceChildren(card));
-      } else if (data.pulse && fallback.length > 2) {
-        const heading = doc.createElement('h2');
-        heading.tabIndex = -1;
-        heading.textContent = 'You’re all caught up';
-        host.replaceChildren(heading, fallback[1]);
       } else if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
       if (!feed) {
         this.card?.remove();
@@ -558,7 +560,7 @@ export class TopicWheelhouse {
       this.card?.remove();
       this.card = null;
       this.updateMap = null;
-      host.replaceChildren(...fallback);
+      if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
     }).finally(() => {
       visit.pending = false;
       if (visit.again && current()) { visit.again = false; this.refresh(); }

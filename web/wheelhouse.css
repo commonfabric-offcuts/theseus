@@ -3,6 +3,17 @@
   min-block-size: 0;
   padding-block: 2.75rem .875rem;
 }
+#messages > .one-dossier-caught-up[data-all-caught-up]:has(+ .wheelhouse) {
+  padding-block: 0;
+  > h2 {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 #messages[data-notices-page] > .wheelhouse,
 #topic-target:has(~ #messages:not([hidden], [data-notices-page]) > .wheelhouse .wh-heading) { display: none; }
 

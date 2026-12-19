@@ -5126,7 +5126,7 @@ function registerOneDossierWorkflow(view) {
         return;
       }
       caughtKey = key;
-      const page = caughtUpDossierPage(document, { title, count, choices, open });
+      const page = caughtUpDossierPage(document, { choices, open });
       if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
         return view.wheelhouse.show(caught, page);
       if (caught?.isConnected) caught.replaceWith(page);

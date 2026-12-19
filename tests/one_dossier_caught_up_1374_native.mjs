@@ -53,7 +53,7 @@ try {
       await caught.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
       await verifyPencilBuild(page, build);
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
-      assert.match(await caught.locator('p').innerText(), /^Nothing new in Trail plans\./);
+      assert.deepEqual(await caught.locator(':scope > *').allTextContents(), ['You’re all caught up']);
       await shot('quiet');
       const first = await ask('Which trail opens first?');
       await press(caught.locator('[data-dossier-arrival]'));

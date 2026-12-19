@@ -510,20 +510,17 @@ export class OneDossierWorkflow {
   }
 }
 
-export function caughtUpDossierPage(doc, { title, count, choices, open, openDock }) {
+export function caughtUpDossierPage(doc, { choices, open, openDock }) {
   const section = doc.createElement('section');
   section.className = 'one-dossier-caught-up';
   const heading = doc.createElement('h2');
   heading.tabIndex = -1;
-  const description = doc.createElement('p');
   const { passed, next } = choices;
   // A new reply can bring a passed question back as the arrival.
   const remaining = next ? passed.filter(row => row !== next) : passed;
   const waits = remaining.reduce((total, row) => total + row.wait_counts.questions, 0);
   heading.textContent = next ? 'Something new' : waits ? 'Nothing else is new' : 'You’re all caught up';
-  description.textContent = waits === 1 ? 'One question still waits for you.' : waits
-    ? `${waits} questions still wait for you.`
-    : `Nothing new in ${title}.${count ? ` Its ${count} ${count === 1 ? 'dossier is' : 'dossiers are'} in Dossiers.` : ''}`;
+  if (!next && !waits) section.dataset.allCaughtUp = '';
 
   function appendButton(label, act, arrival = false) {
     const button = doc.createElement('button');
@@ -536,7 +533,11 @@ export function caughtUpDossierPage(doc, { title, count, choices, open, openDock
 
   section.append(heading);
   if (next) appendButton(next.title, () => open(next.root_id), true);
-  if (!next || waits) section.append(description);
+  if (waits) {
+    const description = doc.createElement('p');
+    description.textContent = waits === 1 ? 'One question still waits for you.' : `${waits} questions still wait for you.`;
+    section.append(description);
+  }
   for (const row of remaining.slice(0, 3)) {
     appendButton(row.title, () => open(row.root_id));
   }
