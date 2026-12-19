@@ -423,7 +423,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
      before it and starts its words that far in, so at no width it adds no second gap, and "Pipeline & pages" stays on
      the line whenever the two pills fit with one gap between them. */
   [data-rails] .workspace-layout:not(:has(>.rail[hidden])) #rail-open+.eyebrow{margin-left:-.6rem;text-indent:.6rem}
-  [data-rails] #outline-elsewhere:not([hidden]){display:flex;align-items:center;gap:.4rem;width:100%;min-height:2.5rem;margin:-.4rem 0 .8rem;padding:.3rem .7rem;border-color:var(--line);border-radius:.6rem;background:var(--panel);color:var(--ink);font-size:.85rem;text-align:left;white-space:normal}
+  [data-rails] #outline-elsewhere:not([hidden]){display:flex;align-items:center;gap:.4rem;width:100%;min-height:2.75rem;margin:-.4rem 0 .8rem;padding:.3rem .7rem;border-color:var(--line);border-radius:.6rem;background:var(--panel);color:var(--ink);font-size:.85rem;text-align:left;white-space:normal}
   [data-rails] #outline-elsewhere .outcome-light[hidden]{display:none}
   [data-rails] #outline-elsewhere .ol-go{margin-left:auto;color:var(--muted)}
 }

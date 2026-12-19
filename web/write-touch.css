@@ -46,27 +46,28 @@
       "design-options design-options design-options design-options design-options design-options";
     column-gap:.25rem;
 
-    & .who-chip {
+    /* Only the main chip needs an absolute caret. Hosted replies reserve it in flex. */
+    & > .compose-head > .who-chip {
       display:block;
       padding-inline-end:1.25rem;
     }
-    & .who-chip::before {
+    & > .compose-head > .who-chip::before {
       position:absolute;
       inset-inline-end:.5rem;
       inset-block-start:50%;
     }
-    & #inline-writing-to {
+    & .compose-head > .to-note {
       container:composer-audience / inline-size;
       min-width:0;
     }
-    & .save-status {inline-size:calc(.45rem + 2px)}
+    & .compose-head > .save-status {min-width:0;inline-size:calc(.45rem + 2px)}
     & .save-status > :is([data-save=saved],[data-save=saving]) {
       max-width:calc(.45rem + 2px);
       animation:none;
     }
     & .save-status > .save-time {display:none}
     /* A local-only copy or a problem still shows its words on a line of its own. */
-    & .save-status:has(>#inline-save-state:is([data-save=device],[data-save=attention],[data-save=""],:not([data-save])):not(:empty)) {
+    & .save-status:has(>[id$="-save-state"]:is([data-save=device],[data-save=attention],[data-save=""],:not([data-save])):not(:empty)) {
       display:contents;
       &::before {
         content:"";
@@ -77,17 +78,17 @@
         background:var(--muted);
       }
       &:has(>[data-save=attention])::before {background:var(--warn)}
-      & > #inline-save-state {
+      & > [id$="-save-state"] {
         grid-area:save-detail;
         white-space:normal;
       }
-      & > #inline-save-state::before {content:none}
+      & > [id$="-save-state"]::before {content:none}
     }
     & #inline-design-mobile {grid-area:design-preview}
     & #inline-design-options {grid-area:design-options}
     & .compose-actions {display:contents}
     & #inline-design {grid-area:design;margin-inline-end:.25rem}
-    & #inline-send {grid-area:send}
+    & .compose-actions > .compose-send {grid-area:send}
     & #inline-taller-field {
       grid-area:field;
       grid-column:send;
@@ -120,7 +121,10 @@
     position:relative;z-index:7
   }
   dialog.composer-home:not(.notebook-mode) #inline-composer:has(#inline-kind-conversation:not([hidden])){
-    &>.pencil-destination{max-width:100%;flex-wrap:wrap;justify-content:flex-start}
+    /* Let the tabs wrap inside their own border before their labels collide. */
+    &>.pencil-destination{min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-start}
+    &>.pencil-destination>.pencil-kinds{min-width:0;flex-wrap:wrap}
+    &>.pencil-destination>.pencil-kinds button{flex:none;padding-inline:.45rem}
     &>.compose-head>.save-status{max-width:100%}
   }
 }
