@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {compositionChecks} from './rendered_composition_native.mjs';
 
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const engine = process.env.AIM_BROWSER ?? 'chromium';
@@ -471,6 +472,7 @@ try {
       }
     }
   }
+  await compositionChecks({page, engine, reset, output:process.argv[2]});
   await page.evaluate(() => { fixture.input.mentions.dispose(); fixture.field.dispose(); });
   assert.deepEqual(errors, []);
 } finally {

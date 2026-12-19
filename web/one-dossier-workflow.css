@@ -76,6 +76,11 @@
 #inline-composer[data-kind=dossier-reply] #inline-center-dossier-reply:not([hidden]) > div > .card-reply-composer {
   display: contents;
 }
+#new-message-sheet:not([open]) > #inline-composer[data-kind=dossier-reply]:has(#inline-center-dossier-reply textarea:focus) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  scroll-margin-block: .5rem;
+}
 /* The words in the field already say where it goes. Screen readers keep the line. */
 #inline-composer[data-kind=dossier-reply] .card-reply-composer > .reply-target {
   position: absolute;
