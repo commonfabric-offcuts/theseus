@@ -1,5 +1,6 @@
 import { isPictureAttachment } from './api.mjs';
-import { menuDoor } from './outline-menus.mjs';
+import { menuDoor } from './menu-door.mjs';
+import { pictureStar, pictureStarItem } from './image-stars.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
 import { openMessageMenu, copyText } from './message-menu.mjs';
 import { placeLink } from './links.mjs';
@@ -145,6 +146,23 @@ export class ImageArchive {
 
 export const fileArchive = new ImageArchive();
 
+// The outline already has the star and its exact source. Read the bytes
+// only for operations which need them, rechecking access at that time.
+export function starredPictureMenu(doc, handles, image, current, notice) {
+  const star = pictureStarItem(doc, handles, image, current, notice);
+  if (image.removal) return [star];
+  const address = () => imageAddress(image);
+  const read = () => verifiedImage(handles, image, current);
+  return [
+    ...attachmentMenuItems({ doc, inline: true, label: 'Image', read, address, current, notice }),
+    star,
+    { label: 'Open in new tab', glyph: 'openpage', keys: '⌘-click',
+      act: () => current() && doc.defaultView.open(address(), '_blank', 'noopener') },
+    { label: 'Open message ›', glyph: 'chevron', act: () => current() &&
+      handles.open({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, 'the picture’s message') },
+  ];
+}
+
 export class ImageRailMenu {
   constructor(rail) {
     this.rail = rail; this.serial = 0; this.archive = fileArchive;
@@ -200,8 +218,15 @@ export class ImageRailMenu {
     try {
       still(current);
       let archiveError;
-      const plan = await this.archive.prepare(handles, image, () => current() && serial === this.serial)
-        .catch(error => { archiveError = error; return null; });
+      const [plan, star] = await Promise.all([
+        this.archive.prepare(handles, image, () => current() && serial === this.serial)
+          .catch(error => { archiveError = error; return null; }),
+        inline && handles.bootstrap.read_formats?.image_stars
+          ? handles.view('source', { source_ref: image.source_ref }, 'foreground').then(source =>
+            source.instance_id === handles.bootstrap.instance_id && source.topic_id === image.topic_id &&
+            source.source_ref?.id === image.source_ref.id && pictureStar(source, image.attachment))
+            .catch(error => { archiveError = error; return null; }) : null,
+      ]);
       if (!current() || serial !== this.serial) return;
       const perform = action => {
         if (!current() || serial !== this.serial) return;
@@ -220,6 +245,7 @@ export class ImageRailMenu {
         ...attachmentMenuItems({ doc: rail.doc, inline, label, read, open: () => row.click(), current: active,
           address: () => inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
           notice: words => this.notice(words) }),
+        ...(star ? [pictureStarItem(rail.doc, handles, star, active, words => this.notice(words))] : []),
         ...railTileTagChoice(row, () => perform(() => handles.tagRailResource?.(row, anchor))),
         ...(plan ? [this.archive.item(handles, plan, active, (words, undo) => this.notice(words, undo))] : []),
       ];

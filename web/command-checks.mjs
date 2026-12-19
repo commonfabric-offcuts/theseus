@@ -40,7 +40,7 @@ const changes = {
   'media.begin': 'starting the upload', 'media.publish': 'uploading your file', 'memory.read': 'marking the page read',
   'memory.create': 'creating a Notebook page', 'memory.revise': 'editing the Notebook page',
   'memory.delete': 'deleting the Notebook page', 'memory.move': 'moving the Notebook page',
-  'memory.star': 'changing the page star', 'memory.copy': 'copying the Notebook page',
+  'image.star': 'changing the picture star', 'memory.star': 'changing the page star', 'memory.copy': 'copying the Notebook page',
   'memory.batch': 'changing the selected pages', 'memory.batch_undo': 'undoing the page changes',
   'file.archive': 'archiving the file', 'color.set': 'changing the color',
   'wiki.create': 'creating a Wiki page', 'wiki.update': 'editing the Wiki page',

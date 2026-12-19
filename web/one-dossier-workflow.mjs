@@ -39,8 +39,8 @@ export class OneDossierQueue {
     const saved = this.putAwayByTopic.get(topic);
     let question = null, unread = null;
     const passed = [];
-    // The rows are the full Dock, in server order. A starred archived row
-    // may stay in the Dock without becoming an open dossier again.
+    // The rows are in Dock order, including when choosing from a prefix.
+    // A starred archived row can remain here without reopening.
     for (const row of rows) {
       if (row.kept || row.root_id === current) continue;
       const through = saved?.get(row.root_id);
@@ -91,8 +91,9 @@ export class OneDossierWorkflow {
   rows(rows = this.view.rows()) {
     const trashed = this.trashedRoots?.();
     if (trashed?.size) rows = rows.filter(row => !trashed.has(row.root_id));
-    // Until the first list arrives, missing rows cannot confirm a dismissal.
-    if (!this.dismissed.size || this.view.dock?.hasFullRows === false) return rows;
+    if (!this.dismissed.size) return rows;
+    // A prefix can contain a stale row. Absence from it cannot confirm
+    // a dismissal, so keep the receipts until the full list arrives.
     const stale = new Map();
     const visible = rows.filter(({ root_id, placement, kept }) => {
       const result = this.dismissed.get(root_id);
@@ -103,7 +104,7 @@ export class OneDossierWorkflow {
       stale.set(root_id, result);
       return false;
     });
-    this.dismissed = stale;
+    if (this.view.dock?.hasFullRows !== false) this.dismissed = stale;
     return visible;
   }
 

@@ -211,13 +211,14 @@ for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-
 test('1406 a new destination clears the old dossier arrival during writing recovery', async () => {
   const f = app();
   const arrivals = [];
+  f.scope.openDossiers = { finishAddress: () => arrivals.push('release') };
   await f.initial({ kind: 'topic', id: 't', message: 'root' }, {
     beforeRecovery: chooseNewDestination => {
       f.scope.singleDossier = { arriving: () => true, notify() { arrivals.push(this.arriving); } };
       chooseNewDestination();
     },
   });
-  assert.deepEqual(arrivals, [null]);
+  assert.deepEqual(arrivals, ['release', null]);
   assert.equal(f.calls.some(call => call[0] === 'openSource'), false);
 });
 

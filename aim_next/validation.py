@@ -136,6 +136,7 @@ COMMANDS = {
     "topic.pulse": "_command_topic_pulse",
     "topic.pulse_refresh": "_command_topic_pulse_refresh",
     "topic.pulse_cadence": "_command_topic_pulse_cadence",
+    "image.star": "_command_image_star",
     "topic_pin.set": "_command_topic_pin_set",
     "delivery.ack": "_command_delivery_ack",
     "memory.create": "_command_memory_create", "memory.revise": "_command_memory_revise",
@@ -206,7 +207,7 @@ COMMANDS = {
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
 }
 EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
-            "note.save": {"note_revision"}, "topic_pin.set": set(), "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
+            "note.save": {"note_revision"}, "topic_pin.set": set(), "image.star": {"star_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.resolve": set(), "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
@@ -281,7 +282,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "tool.use": set(), "tool.link": set(), "tool.record": set()}
 REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.update": "rule_revision","workspace.link_set": "link_revision","agent.execution": "execution_revision", "draft.save": "draft_revision", "note.save": "note_revision",
                      "submission.prepare": "draft_revision", "submission.keep_discarded_reply": "reply_through", "participation.set": "topic_revision",
-                     "memory.create": "item_revision", "memory.revise": "item_revision", "memory.star": "star_revision", "memory.delete": "item_revision",
+                     "memory.create": "item_revision", "memory.revise": "item_revision", "image.star": "star_revision", "memory.star": "star_revision", "memory.delete": "item_revision",
                      "memory.move": "item_revision", "memory.copy": "item_revision", "memory.transfer.undo": "item_revision",
                      "media.begin": "media_revision", "media.publish": "media_revision",
                      "workspace.member_set": "workspace_revision", "workspace.owner_set": "workspace_revision",
@@ -482,6 +483,7 @@ VIEWS = {
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
     "memory_stars": {"topic_id", "cursor", "limit"},
+    "image_stars": {"topic_id", "cursor", "limit"},
     "outline_star_pages": {"topic_ids"},
     "memory_items": {"owner_scope", "cursor", "limit"}, "memory_current": {"item_id"}, "memory_status": {"item_id"},
     "memory_selection": {"topic_id", "item_ids"},

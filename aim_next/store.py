@@ -64,6 +64,7 @@ from .rail_dimming import RailDimming, DIM_SCHEMA
 from .unfollow import Routes, Unfollow
 from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .topic_pins import TopicPins
+from .image_stars import ImageStars
 from .topic_pulse import PULSE_UP, TopicPulse
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
@@ -284,7 +285,7 @@ from .team import Team
 
 
 class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, TopicPins, TopicPulse, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, TopicPins, ImageStars, TopicPulse, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -761,7 +762,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
                 return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
-                                         "outline_star_pages": ["outline-star-pages-v1"], "dossier_reading": ["dossier-reading-v1"]},
+                                         "image_stars": ["image-stars-v1"], "outline_star_pages": ["outline-star-pages-v1"],
+                                         "dossier_reading": ["dossier-reading-v1"]},
                         "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "outline_version": outline_version[0] if outline_version else '0',
@@ -1317,7 +1319,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             {"kind": "workspace", "id": workspace["id"], "version": version}]
 
     def _view_outline_star_pages(self, db, actor, args):
-        """First starred-dossier and Notebook pages for one slice of the visible outline."""
+        """First dossier, Notebook and picture star pages for one slice of the visible outline."""
         topics = args.get("topic_ids")
         if not isinstance(topics, list) or not 1 <= len(topics) <= 20:
             raise Refusal("INVALID_ARGUMENT", "Name one to twenty outline topics")
@@ -1332,7 +1334,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 pages = self._view_memory_stars(db, actor, scope)
             except Refusal as refusal:
                 return {"topic_id": topic, "error": {"code": refusal.code, "message": refusal.message}}
-            return {"topic_id": topic, "stars": dossiers, "memory_stars": pages}
+            try:
+                pictures = self._view_image_stars(db, actor, scope)
+            except Refusal as refusal:
+                pictures = {"instance_id": self.instance_id, "error": {"code": refusal.code, "message": refusal.message}}
+            return {"topic_id": topic, "stars": dossiers, "memory_stars": pages, "image_stars": pictures}
 
         # Each parent keeps its own cursor for More. The outside page also
         # respects the usual byte bound when previews are unusually large.

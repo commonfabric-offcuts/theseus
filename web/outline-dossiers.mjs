@@ -1,13 +1,22 @@
 import { swipeLanding } from './after-paint.mjs';
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
-import { dossierPreview } from './message-preview.mjs';
+import { glyph } from './glyphs.mjs';
+import { observePictureStar } from './image-stars.mjs';
+import { attachmentTitle, dossierPreview } from './message-preview.mjs';
 import { routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
 
 const PAGE = 50, TOPICS_PER_PAGE = 20;
+const pictureKey = star => JSON.stringify([star.source_ref.id, star.attachment_id]);
+function updatePicture(stars, update) {
+  const key = pictureKey(update);
+  const next = stars.filter(item => pictureKey(item) !== key);
+  if (update.starred) next.unshift(update);
+  return next;
+}
 export const dossierTitle = item => item.name || dossierPreview({ ...item, preview: true }) || 'Untitled dossier';
 export function dossierRows(stars) {
   const seen = new Set();
@@ -19,12 +28,12 @@ export function dossierRows(stars) {
 }
 const plain = e => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 const option = e => !e.defaultPrevented && e.button === 0 && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
-const starredDossier = 'a.ol-dossier[data-dossier-id]';
+const starredDossier = 'a.ol-dossier[data-dossier-id], a.ol-image[data-image-key]';
 const starTopicId = ({ dataset }) => dataset.topicId ?? dataset.starTopicId;
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   left <= clientX && clientX < right && top <= clientY && clientY < bottom;
 
-// The two projections of a newly visible topic share one request. Batch
+// The star projections of a newly visible topic share one request. Batch
 // before reaching the document's foreground queue, and send one slice at a
 // time even when a large group has just opened.
 export class OutlineStarPages {
@@ -101,7 +110,8 @@ export class OutlineStarPages {
 }
 
 export class OutlineDossiers {
-  constructor(outline, {pages = false} = {}) {
+  constructor(outline, {pages = false, pictures = false} = {}) {
+    this.pictureStars = pictures;
     this.pageStars = pages;
     this.outline = outline; this.states = new Map(); this.epoch = 0;
     this.observer = new outline.doc.defaultView.MutationObserver(records => {
@@ -221,6 +231,7 @@ export class OutlineDossiers {
   }
   sync() {
     if (!this.outline.handles || this.outline.starsPaused && !this.saved?.size) return;
+    if (this.pictureStars && !this.outline.handles.bootstrap.read_formats?.image_stars?.includes('image-stars-v1')) return;
     const landing = swipeLanding(this.outline.doc?.defaultView);
     if (landing) {
       // Several mutations can request the same layout read.
@@ -242,7 +253,7 @@ export class OutlineDossiers {
       const saved = this.saved?.get(id);
       if (!state) {
         const box = this.outline.doc.createElement('div');
-        box.className = 'ol-dossiers' + (this.pageStars?' ol-pages':''); box.dataset.parentTopicId = id;
+        box.className = 'ol-dossiers' + (this.pictureStars ? ' ol-pictures' : this.pageStars ? ' ol-pages' : ''); box.dataset.parentTopicId = id;
         state = {id, box, stars:[], next:null, extent:null, links:new Map(), loaded:false, busy:null, error:null};
         this.states.set(id, state);
         if (saved) {
@@ -270,9 +281,10 @@ export class OutlineDossiers {
   place({ parent, box }) {
     // TopicRail can redraw the rows. Keep each known child immediately after
     // its parent, with Notebook pages after the dossier rows.
-    const anchor = parent;
-    const after = this.pageStars && anchor.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')
-      ? anchor.nextElementSibling : anchor;
+    let after = parent;
+    if ((this.pageStars || this.pictureStars) && after.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages):not(.ol-pictures)'))
+      after = after.nextElementSibling;
+    if (this.pictureStars && after.nextElementSibling?.matches('.ol-pages')) after = after.nextElementSibling;
     if (after.nextElementSibling !== box) {
       after.after(box);
       this.viewport?.observe(box);
@@ -357,7 +369,7 @@ export class OutlineDossiers {
     const reading = state.busy = Promise.resolve().then(async () => {
       let accepted = false;
       try {
-        const name = this.pageStars ? 'memory_stars' : 'stars';
+        const name = this.pictureStars ? 'image_stars' : this.pageStars ? 'memory_stars' : 'stars';
         const readPage = async cursor => {
           if (!current()) return null;
           const batch = !more && cursor === null && !scoped && !state.error &&
@@ -373,7 +385,8 @@ export class OutlineDossiers {
           }
           const answer = checkedView(raw, handles.bootstrap.instance_id);
           if (!Array.isArray(answer.items) || answer.items.some(s => s.topic_id !== state.id || !Number.isSafeInteger(s.star) ||
-              (this.pageStars ? !s.item_id : !s.dossier?.id)) ||
+              (this.pictureStars ? !s.attachment_id || s.source_ref?.kind !== 'message' || !s.source_ref.id ||
+                (!s.removal && s.attachment?.id !== s.attachment_id) : this.pageStars ? !s.item_id : !s.dossier?.id)) ||
               !(answer.next_cursor === null || Number.isSafeInteger(answer.next_cursor) && (cursor === null || answer.next_cursor < cursor)))
             throw Error('The outline stars could not be confirmed.');
           return answer;
@@ -449,6 +462,10 @@ export class OutlineDossiers {
   }
   openWindow(link) {
     link.focus({ preventScroll: true });
+    if (link.starredPicture) {
+      if (!link.starredPicture.removal) this.outline.handles?.floatStarredImage?.(link.starredPicture, link);
+      return;
+    }
     if (!this.outline.handles?.floatStarredDossier?.(link.pageTarget, link)) {
       this.outline.menus?.notice('The dossier window could not be opened here.', link);
     }
@@ -470,10 +487,75 @@ export class OutlineDossiers {
     if (link === pressed) this.openWindow(link);
   }
 
+  captureChange(topicId) {
+    const state = this.states.get(topicId), epoch = this.epoch, before = state?.stars;
+    if (!state?.visible || !state.loaded || state.error) return;
+    return star => {
+      if (epoch !== this.epoch || state !== this.states.get(topicId) || !state.visible || state.error) return;
+      // A concurrent read may have learned of a removal, lost access or
+      // another tab's later choice. Never overlay its result with old media.
+      if (state.busy || state.stars !== before) {
+        void this.load(state, false, null, true);
+        return;
+      }
+      state.stars = updatePicture(state.stars, star);
+      this.paint(state);
+    };
+  }
+
+  pictureRow(state, star) {
+    observePictureStar(this.outline.handles?.bootstrap, star);
+    const doc = this.outline.doc, id = pictureKey(star);
+    let link = state.links.get(id);
+    if (!link) {
+      link = doc.createElement('a');
+      link.className = 'ol-dossier ol-image';
+      link.dataset.imageKey = id;
+      link.tabIndex = -1;
+      link.onclick = event => {
+        if (option(event)) {
+          event.preventDefault();
+          event.stopPropagation?.(); // Keep the drawer open for a narrow-screen notice.
+          this.openWindow(link);
+        } else if (plain(event)) {
+          event.preventDefault();
+          if (!link.starredPicture.removal) this.outline.open(link.pageTarget, link.starTitle);
+        }
+      };
+      state.links.set(id, link);
+    }
+    link.starredPicture = star;
+    const target = { kind: 'image', id: star.attachment_id, message: star.source_ref.id };
+    if (!link.pageTarget || link.starRevision !== star.star_revision || link.removalKind !== star.removal?.kind) {
+      link.pageTarget = target;
+      link.starRevision = star.star_revision;
+      link.removalKind = star.removal?.kind;
+    }
+    const title = star.removal ? star.removal.kind === 'unsent' ? 'Unsent message' : 'Retracted message'
+      : attachmentTitle(star) || star.attachment.name || 'Picture';
+    link.starTitle = title;
+    link.title = 'Starred picture: ' + title;
+    link.setAttribute('aria-label', link.title);
+    const words = doc.createElement('span');
+    words.className = 'ol-dossier-words';
+    words.textContent = title;
+    words.classList.toggle('retracted-words', Boolean(star.removal));
+    link.replaceChildren('★ ', glyph('image', doc, '0.9em'), ' ', words);
+    paintRemoval(link, star, doc);
+    if (star.removal) link.removeAttribute('href');
+    else link.href = routeHref(target);
+    return link;
+  }
+
   paint(state) {
     const doc = this.outline.doc, nodes = [], alive = new Set();
     const focusedRetry = state.box.querySelector?.('[data-retry]') === doc.activeElement;
-    for (const star of this.pageStars?state.stars:dossierRows(state.stars)) {
+    if (this.pictureStars) {
+      for (const star of state.stars) {
+        alive.add(pictureKey(star));
+        nodes.push(this.pictureRow(state, star));
+      }
+    } else for (const star of this.pageStars?state.stars:dossierRows(state.stars)) {
       const item = star.dossier, id = this.pageStars?star.item_id:item.id, title = this.pageStars?(star.title||'Notebook page'):dossierTitle(item);
       const target=this.pageStars?{kind:star.owner_scope?.kind??'topic',id:star.owner_scope?.id??state.id,page:id}:{kind:'topic',id:state.id,message:id,land:'dossier'};
       let link = state.links.get(id);
@@ -535,7 +617,7 @@ export class OutlineDossiers {
       if (link === doc.activeElement) state.parent.focus();
       state.links.delete(id);
     }
-    const noun=this.pageStars?'pages':'dossiers';
+    const noun = this.pictureStars ? 'pictures' : this.pageStars ? 'pages' : 'dossiers';
     if (state.error) {
       const notice = doc.createElement('span'); notice.className='muted'; notice.setAttribute('role','status');
       notice.textContent = state.error.kind === 'forbidden' ? `Starred ${noun} are unavailable.` : `Starred ${noun} could not be read.`;

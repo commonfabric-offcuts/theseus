@@ -219,6 +219,7 @@ test('actual load reads changed topics/counts without reloading empty stars or N
   const handles={bootstrap,route:{kind:'topic'},workspaceId:'w',view:async()=>{throw Error('unexpected projection');}};
   Object.assign(subject,{handles,run:1,outcomes:new Map(),outcomesKey:'first',pages:{loaded:new Map(),order:null,next:null},
     dossiers:{states:new Map(),refresh:async()=>{calls.push('stars');return[true];}},notebookStars:{states:new Map(),refresh:async()=>{calls.push('pages');return[true];}},
+    imageStars:{states:new Map(),refresh:async()=>{calls.push('pictures');return[true];}},
     paint(){},shownItems:()=>[{id:'w'},{id:'w2'}],isOpen:()=>true,outcome:item=>item,
     loadTopics:async item=>{calls.push('topics:'+item.id);return true;},loadCounts:async()=>calls.push('counts')});
   ctx.starredTopics.clear();const dirty=owner?owner.sidebarInvalidation([{scope:{kind:'workspace',id:'w'},items:[key('topic')]}],ctx):new Set(['topics','counts']);
@@ -228,7 +229,7 @@ test('actual load reads changed topics/counts without reloading empty stars or N
 test('closed authorized outcomes keep their count scope; direct private topics keep topic scope',()=>{
   const subject=Object.create(OutlineRail.prototype);
   Object.assign(subject,{handles:{route:{kind:'topic'},topic:{id:'direct',workspace_id:'unlisted'}},pages:{loaded:new Map([['w',{}]])},
-    outcomes:new Map([['w',{rail:{pages:{items:[{id:'t'}]}}}]]),isOpen:()=>false,dossiers:{states:new Map()},notebookStars:{states:new Map()}});
+    outcomes:new Map([['w',{rail:{pages:{items:[{id:'t'}]}}}]]),isOpen:()=>false,dossiers:{states:new Map()},notebookStars:{states:new Map()},imageStars:{states:new Map()}});
   assert.equal(typeof subject.changeContext,'function');
   assert.deepEqual(subject.changeContext().scopes,[{kind:'workspace',id:'w'},{kind:'topic',id:'direct'}]);
 });

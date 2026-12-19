@@ -165,6 +165,27 @@ try {
         await press(notice.getByRole('button', { name: 'Try again' }));
         await check(first, body);
         await notice.waitFor({ state: 'hidden' });
+
+        // Also fail just the member read. A successful first Dock page
+        // must still publish while the saved selection waits on Try again.
+        phase = 'choose another dossier during member retry';
+        await visit(away);
+        await caught.waitFor();
+        await page.route(viewRead, failMembers);
+        await visit(topic);
+        await notice.waitFor();
+        const rows = page.locator('#things button[data-open-dossier]');
+        await rows.nth(8).waitFor({ state: 'attached' });
+        const otherRoot = await rows.first().getAttribute('data-open-dossier');
+        assert.notEqual(otherRoot, first);
+        await press(rows.first());
+        await center(otherRoot).waitFor();
+        await page.unroute(viewRead, failMembers);
+        await press(notice.getByRole('button', { name: 'Try again' }));
+        await notice.waitFor({ state: 'hidden' });
+        assert.ok(await center(otherRoot).isVisible());
+        await press(page.locator('#things button[data-open-dossier="' + first + '"]'));
+        await check(first, body);
       }
       const reselect = !phone && look === 'paper';
       phase = reselect ? 'reselect current topic during return' : 'switch tabs during return';
