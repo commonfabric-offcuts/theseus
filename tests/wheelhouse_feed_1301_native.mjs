@@ -208,7 +208,15 @@ try {
         await strip.getByText(changed, { exact: true }).waitFor();
         await pins.waitFor();
         if (phone) await press(targetChip);
-        else await targetChip.press('Enter');
+        else {
+          // Returning to a topic can restore a reading position below
+          // Wheelhouse. Only a visible control owns plain Return.
+          await targetChip.evaluate(el => el.scrollIntoView({ block: 'center' }));
+          await targetChip.focus();
+          assert.ok(await targetChip.evaluate(el => el === document.activeElement &&
+            el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight));
+          await page.keyboard.press('Enter');
+        }
         await page.waitForURL(url => url.searchParams.get('workspace') === 'w1');
         await page.locator('body[data-ready="true"] #topic-title').filter({ hasText: 'Isolated wiring' }).waitFor();
         await card.waitFor({ state: 'detached' });
