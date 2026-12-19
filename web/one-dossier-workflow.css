@@ -203,3 +203,23 @@
 @media (pointer: coarse) {
   [data-center-put-away] { min-inline-size: 44px; min-block-size: 44px; }
 }
+
+.one-dossier-loading {
+  position: relative;
+  margin-block: calc(var(--stack-gap) + var(--stack-tab-h)) var(--stack-gap);
+  border-radius: 0 var(--stack-r) var(--stack-r) var(--stack-r);
+  background: var(--stack-folder);
+  box-shadow: var(--stack-lift);
+  color: var(--stack-folder-ink);
+  padding: 1.25rem;
+  min-block-size: 9rem;
+}
+.one-dossier-loading::before {
+  content: "";
+  position: absolute;
+  inset: auto auto 100% 0;
+  width: min(12rem, 60%);
+  height: var(--stack-tab-h);
+  border-radius: var(--stack-r-tab) var(--stack-r-tab) 0 0;
+  background: inherit;
+}

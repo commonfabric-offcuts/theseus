@@ -133,6 +133,7 @@ COMMANDS = {
     "participation.set": "_command_participation_set",
     "topic.update": "_command_topic_update",
     "topic.pulse": "_command_topic_pulse",
+    "topic.pulse_refresh": "_command_topic_pulse_refresh",
     "topic_pin.set": "_command_topic_pin_set",
     "delivery.ack": "_command_delivery_ack",
     "memory.create": "_command_memory_create", "memory.revise": "_command_memory_revise",
@@ -150,6 +151,7 @@ COMMANDS = {
     "message.close_stale": "_command_message_close_stale",
     "message.reopen_stale": "_command_message_reopen_stale",
     "message.answered_in": "_command_message_answered_in",
+    "health.attention": "_command_health_attention",
     "color.set": "_command_color_set", "outcome.color_set": "_command_outcome_color_set",
     "responsibility.set": "_command_responsibility_set",
     "workspace.coordinator_set": "_command_workspace_coordinator_set",
@@ -229,6 +231,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "message.thumb": {"thumb_revision", "message_revision"}, "message.answer": {"answer_revision", "message_revision"},
             "message.choose": {"message_revision"}, "message.close_stale": {"message_revision"}, "message.reopen_stale": set(),
             "message.answered_in": set(),
+            "health.attention": set(),
             "responsibility.set": {"responsibility_revision"}, "workspace.coordinator_set": {"workspace_revision"},
             "pipeline.configure": {"pipeline_revision"},
             "pipeline.stages_set": {"pipeline_revision"},
@@ -313,6 +316,7 @@ EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
 EXPECTED["topic.pulse"] = {"pulse_revision"}
+EXPECTED["topic.pulse_refresh"] = {"pulse_revision"}
 REQUIRED_EXPECTED["topic.pulse"] = "pulse_revision"
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
