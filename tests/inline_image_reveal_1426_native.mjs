@@ -19,9 +19,9 @@ const { control, exit, errors } = fixtureControl(fixture);
 const results = [];
 let browser;
 
-// Page-owned image payloads exercise the editor's paste path without touching the system clipboard.
-async function paste(field, count) {
-  assert.ok(await field.evaluate(async (node, count) => {
+// Page-owned image payloads exercise the editor's paste and drop paths without touching the system clipboard.
+async function transfer(field, count, type) {
+  assert.ok(await field.evaluate(async (node, { count, type }) => {
     const canvas = document.createElement('canvas');
     canvas.width = 48; canvas.height = 32;
     const data = new DataTransfer();
@@ -32,11 +32,11 @@ async function paste(field, count) {
       const png = await new Promise(resolve => canvas.toBlob(resolve));
       data.items.add(new File([png], 'trail-' + i + '.png', { type: 'image/png' }));
     }
-    const event = new Event('paste', { bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'clipboardData', { value: data });
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: data });
     node.dispatchEvent(event);
     return event.defaultPrevented;
-  }, count));
+  }, { count, type }));
 }
 
 // An open journal in another tab gives Dossier a real Check recovery row.
@@ -79,7 +79,7 @@ try {
     target: {}, args: { enabled: true }, expected: { order_revision: 0, authority: { authority_id, authority_epoch } } });
   assert.equal(order.status, 'committed');
   browser = await drivers[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [1440, 390]) for (const kind of ['recovery', 'message', 'dossier-reply', 'note-card']) {
+  for (const width of [1440, 390]) for (const kind of ['recovery', 'message', 'dossier-reply', 'note-card', 'drop', 'drop-reply']) {
     const phone = width === 390, topic = 'trail-' + kind + '-' + width;
     const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail reports', participants: [agent] }] });
     const reply = await control({ method: 'agent_message', operation_id: randomUUID(), topic_id: topic,
@@ -137,10 +137,29 @@ try {
         assert.deepEqual(faults, []);
         continue;
       }
-      const tab = page.locator('#inline-kind-' + kind);
+      const drop = kind.startsWith('drop');
+      const mode = drop ? (kind === 'drop' ? 'message' : 'dossier-reply') : kind;
+      const tab = page.locator('#inline-kind-' + mode);
       if (await tab.getAttribute('aria-selected') !== 'true') await press(tab);
-      const host = page.locator(kind === 'dossier-reply' ? '#inline-center-dossier-reply' : '#inline-composer');
+      const host = page.locator(mode === 'dossier-reply' ? '#inline-center-dossier-reply' : '#inline-composer');
       const field = host.locator('textarea[id$="-writing-body"]:visible');
+      if (drop) {
+        await field.evaluate(node => node.ownerDocument.activeElement.blur());
+        await position();
+        const before = await measure(field);
+        assert.equal(before.focused, false);
+        await transfer(field, 1, 'drop');
+        await host.locator('.image-choice:visible').filter({ hasText: /Ready/ }).first().waitFor();
+        await settle(page);
+        const view = await measure(field);
+        console.log(topic, 'drop', JSON.stringify({ before, view }));
+        assert.ok(view.height > before.height);
+        assert.equal(view.focused, false);
+        results.push({ topic, drop: true, ...view });
+        await page.screenshot({ path: join(out, topic + '.png') });
+        assert.deepEqual(faults, []);
+        continue;
+      }
       const draft = 'Here are the latest pictures.';
       await press(field);
       await field.fill(draft);
@@ -150,7 +169,7 @@ try {
       console.log(topic, 'before', JSON.stringify(before));
       let attached = 0;
       for (const count of [1, 3]) {
-        await paste(field, count);
+        await transfer(field, count, 'paste');
         attached += count;
         await host.locator('.image-strip .image-choice:visible').nth(attached - 1).waitFor();
         await host.locator('.image-strip .image-choice:visible').filter({ hasText: /Ready/ }).nth(attached - 1).waitFor();

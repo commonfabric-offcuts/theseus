@@ -77,23 +77,23 @@ function watchDockedGrowth(root) {
   const doc = root.ownerDocument, win = doc.defaultView;
   const docked = () => root.matches('#messages > #new-message-sheet:not([open]) > #inline-composer');
   let height = 0, frame, pressed;
-  // WebKit can leave focus on the page after a button or file picker.
+  // File drops can leave focus elsewhere, as can WebKit buttons and file pickers.
+  const gestures = ['click', 'change', 'drop'];
   const activate = event => {
-    if (!docked()) return;
+    if (!docked() || event.type === 'drop' && !event.dataTransfer?.files.length) return;
     // A fast file selection can replace the taller + panel in one layout.
     // Compare with the folded composer just before the new files arrive.
     if (event.type === 'change' && event.target.type === 'file') height = root.getBoundingClientRect().height;
     pressed?.();
     pressed = afterPaint(win, () => { pressed = null; });
   };
-  root.addEventListener('click', activate, true);
-  root.addEventListener('change', activate, true);
+  for (const type of gestures) root.addEventListener(type, activate, true);
   const observer = new win.ResizeObserver(([entry]) => {
     const previous = height;
     height = docked() ? entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height : 0;
     if (!previous || height <= previous || !(root.contains(doc.activeElement) || pressed)) return;
     // Measure after the hosted Reply has anchored its own image strip.
-    win.cancelAnimationFrame(frame);
+    if (frame != null) win.cancelAnimationFrame(frame);
     frame = win.requestAnimationFrame(() => {
       if (!docked() || root.inert || !root.getClientRects().length || doc.querySelector('dialog:modal')) return;
       const box = root.getBoundingClientRect(), viewport = win.visualViewport;
@@ -109,10 +109,9 @@ function watchDockedGrowth(root) {
   observer.observe(root);
   return () => {
     observer.disconnect();
-    root.removeEventListener('click', activate, true);
-    root.removeEventListener('change', activate, true);
+    for (const type of gestures) root.removeEventListener(type, activate, true);
     pressed?.();
-    win.cancelAnimationFrame(frame);
+    if (frame != null) win.cancelAnimationFrame(frame);
   };
 }
 
