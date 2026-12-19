@@ -73,11 +73,13 @@ try {
         ['West Pier', 'West Pier New', 'Place observation 1']]) {
         if (phone) await contents.getByRole('button', { name: /^Contents · 6/ }).tap();
         const link = contents.getByRole('link', { name: label, exact: true });
-        await link.scrollIntoViewIfNeeded();
         const url = new URL(await link.getAttribute('href'), origin);
         assert.equal(url.searchParams.get('wiki'), wiki);
         assert.match(url.searchParams.get('page'), /^kp-/);
         const hit = await link.evaluate(node => {
+          // Contents can sit below a still-loading overview. Scroll and sample
+          // in the same frame, then let the browser perform the real click.
+          node.scrollIntoView({ block: 'center', behavior: 'instant' });
           const r = node.getBoundingClientRect();
           const target = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
           return { received: node.contains(target), target: target?.className };
@@ -123,7 +125,7 @@ try {
         }
         const sentence = frame.getByRole('button', { name: fact + '.', exact: true });
         await sentence.waitFor();
-        if (!phone) await frame.evaluate(node => node.closest('main').scrollTo({ top: 0, behavior: 'instant' }));
+        if (!phone) await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
         await page.screenshot({ path: join(output, name + '-' + record.clicks.length + '.png') });
         if (!phone && title === project) {
           await frame.getByRole('button', { name: 'Page actions', exact: true }).click();
@@ -134,9 +136,24 @@ try {
           await sentence.click();
           const card = frame.locator('.wiki-fact-card-host[open]');
           await card.waitFor();
-          const box = await card.boundingBox();
-          assert.ok(box.x >= click.article.x - 1 && box.x + box.width <= click.article.x + click.article.width + 1,
-            JSON.stringify({ box, article: click.article }));
+          // The desktop dialog uses viewport coordinates. It must stay
+          // inside the reading column and adjacent to its fact after scroll.
+          const placement = async () => {
+            const box = await card.boundingBox(), anchor = await sentence.boundingBox();
+            const gap = Math.max(box.y - anchor.y - anchor.height, anchor.y - box.y - box.height);
+            assert.ok(box.x >= click.article.x - 1 && box.x + box.width <= click.article.x + click.article.width + 1 &&
+              Math.abs(gap - 6) <= 1, JSON.stringify({ box, anchor, article: click.article }));
+            return { box, anchor, gap };
+          };
+          click.card = await placement();
+          if (width !== 1600) {
+            await page.evaluate(async () => {
+              window.scrollBy({ top: 80, behavior: 'instant' });
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            });
+            click.scrolledCard = await placement();
+            assert.ok(click.scrolledCard.anchor.y < click.card.anchor.y - 40, JSON.stringify(click));
+          }
           await page.keyboard.press('Escape');
           await card.waitFor({ state: 'hidden' });
         }
