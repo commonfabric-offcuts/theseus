@@ -353,6 +353,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         if db.execute("SELECT 1 FROM actors WHERE id=?", (actor_id,)).fetchone():
             raise Refusal("ACTOR_EXISTS", "This actor ID is already registered")
         db.execute("INSERT INTO actors(id,kind,name) VALUES (?,?,?)", (actor_id, kind, name))
+        if kind == "human":
+            set_steady_order(db, actor_id, True, 1)
         self._actor_directory_change(db)
         return {"id": actor_id, "kind": kind, "name": name, "enabled": True}
 
