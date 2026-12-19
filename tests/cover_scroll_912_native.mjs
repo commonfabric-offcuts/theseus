@@ -5,13 +5,15 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output] = process.argv.slice(2);
-assert.ok(output && process.env.AIM_CHROME && process.env.AIM_PLAYWRIGHT_CORE);
+const [output, engine = 'chromium'] = process.argv.slice(2);
+assert.ok(['chromium', 'webkit'].includes(engine));
+assert.ok(output && process.env.AIM_PLAYWRIGHT_CORE);
+if (engine === 'chromium') assert.ok(process.env.AIM_CHROME);
 await mkdir(output, { recursive: true });
-const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), crossings: [], errors: [] };
+const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), crossings: [], errors: [] };
 let browser;
 
 try {
@@ -39,7 +41,7 @@ try {
     sender: agent, message_id: root, args: { reply_id: reply, nature: 'Fix', done_when: 'Check the register.', stands } });
   const { cover_revision: coverRevision } = await committed({ method: 'stack_act', kind: 'stack.cover', operation_id: '912-cover',
     sender: agent, message_id: root, args: { stands } });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const view = async (width = 1280, touch = false) => {
     const height = width === 1024 ? 768 : touch ? 780 : 860;
     const context = await browser.newContext({ viewport: { width, height },
@@ -74,17 +76,22 @@ try {
   const desktop = await view();
   const { context, page, cover, sample, position, idle, x } = desktop;
   await page.mouse.move(x, 320);
-  const wheelSession = await context.newCDPSession(page);
+  const wheelSession = engine === 'chromium' ? await context.newCDPSession(page) : null;
   const timestamp = (await page.evaluate(() => performance.timeOrigin + performance.now())) / 1000;
   const y = 320;
   for (let step = 0; step < 32; step++) {
     const hitCover = await cover.evaluate((box, point) =>
       box.contains(document.elementFromPoint(point.x, point.y)), { x, y });
     const before = await sample();
-    await wheelSession.send('Input.dispatchMouseEvent', {
-      type: 'mouseWheel', x, y, deltaX: 0, deltaY: 36, timestamp: timestamp + step * .016,
-    });
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    if (wheelSession) {
+      await wheelSession.send('Input.dispatchMouseEvent', {
+        type: 'mouseWheel', x, y, deltaX: 0, deltaY: 36, timestamp: timestamp + step * .016,
+      });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    } else {
+      await page.mouse.wheel(0, 36);
+      await page.waitForFunction(y => window.scrollY > y, before.page);
+    }
     const after = await sample();
     report.crossings.push({ hitCover, page: after.page - before.page, inner: after.inner - before.inner });
   }
@@ -103,7 +110,8 @@ try {
   await page.mouse.wheel(0, 60);
   await page.waitForFunction(y => window.scrollY > y, unlit.page);
   assert.equal((await sample()).inner, 0);
-  await idle();
+  // WebKit can send a final pointerover after the outer scroll settles.
+  await page.waitForFunction(box => getComputedStyle(box).overflowY === 'auto', await cover.elementHandle(), { timeout: 2000 });
   const wheelInside = async delta => {
     const before = await sample();
     await page.mouse.wheel(0, delta);
@@ -119,23 +127,47 @@ try {
   report.read = read.after;
   await page.screenshot({ path: join(output, 'cover-reading.png'), animations: 'disabled' });
 
+  // Leave the card partway through and wheel as soon as the pointer returns.
+  // A pause here would hide the lock by letting the ordinary rest timer fire.
+  const reenter = async (offset, delta) => {
+    await cover.evaluate((box, top) => { box.scrollTop = top; }, offset);
+    await page.mouse.move(5, 280);
+    const outside = await sample();
+    assert.equal(outside.overflow, 'hidden');
+    assert.equal(outside.inner, offset);
+    await page.mouse.move(x, 295);
+    const turn = await wheelInside(delta);
+    assert.equal(turn.before.inner, offset);
+    return turn;
+  };
+  // A partially read cover passing under a stationary pointer must still
+  // let the page move. Bring it under the pointer without moving the mouse.
   await page.mouse.move(5, 280);
-  assert.equal((await sample()).overflow, 'hidden');
-  assert.equal((await sample()).inner, read.after.inner);
-  await page.mouse.move(x, 295);
-  await idle();
-  assert.equal((await sample()).inner, read.after.inner);
-  const limit = await sample();
-  await cover.evaluate(box => { box.scrollTop = box.scrollHeight; });
-  await idle();
-  const lower = await wheelInside(120);
-  assert.equal(lower.after.inner, limit.max);
-  assert.ok(lower.after.page > lower.before.page);
-  await cover.evaluate(box => { box.scrollTop = 0; });
-  await idle();
+  await position(360);
+  await page.mouse.move(x, 320);
+  await wheelInside(100);
+  assert.equal(await cover.evaluate((box, x) => box.contains(document.elementFromPoint(x, 320)), x), true);
+  const crossing = await wheelInside(100);
+  assert.equal(crossing.before.overflow, 'hidden');
+  assert.equal(crossing.after.inner, read.after.inner);
+  assert.ok(crossing.after.page > crossing.before.page);
+  report.partialCrossing = crossing;
+
+  const down = await reenter(300, 120);
+  const up = await reenter(300, -300);
+  report.resume = { down, up };
+  assert.ok(down.after.inner > 300, 'first downward wheel resumes the cover');
+  assert.equal(down.after.page, down.before.page);
+  assert.equal(up.after.inner, 0, 'first upward wheel reaches the top of the cover');
+  assert.equal(up.after.page, up.before.page);
   const upper = await wheelInside(-100);
   assert.equal(upper.after.inner, 0);
   assert.ok(upper.after.page < upper.before.page);
+  const lower = await reenter(read.after.max, 120);
+  assert.equal(lower.before.overflow, 'auto');
+  assert.equal(lower.after.inner, read.after.max);
+  assert.ok(lower.after.page > lower.before.page);
+  await cover.evaluate(box => { box.scrollTop = 0; });
   report.edges = { down: lower.after.page - lower.before.page, up: upper.after.page - upper.before.page };
 
   await position(155);
@@ -174,7 +206,8 @@ try {
       },
     } });
   report.touchViews = [];
-  for (const width of [390, 375, 320, 1024]) {
+  // The touch fixture sends native swipes through Chromium's CDP session.
+  for (const width of engine === 'chromium' ? [390, 375, 320, 1024] : []) {
     const phone = await view(width, true);
     await phone.position(130);
     const field = phone.cover.locator('.cover-ask-field:enabled');
@@ -227,7 +260,7 @@ try {
     await phone.context.close();
   }
   assert.deepEqual(report.errors, []);
-  console.log('PASS cover crossing, pointer rest, both scroll edges, focus, and native touch');
+  console.log('PASS', engine, 'cover crossing, pointer rest, immediate re-entry, both edges and focus,', report.touchViews.length, 'touch views');
 } finally {
   await browser?.close();
   fixture.stdin.end();
