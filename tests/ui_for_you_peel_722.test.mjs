@@ -114,6 +114,52 @@ const sampleItems = () => [
   },
 ];
 
+test('only the folded For you preview puts OUTSIDE before the name that can truncate', async () => {
+  const items = sampleItems();
+  Object.assign(items[0].wait, { outside: true, outside_owner: 'Gideon', text: '**Ship** tonight?' });
+  const { fy } = makeEnv(items);
+  try {
+    await fy.load();
+    const { byline, state } = fy.frame;
+    assert.equal(state.folded, true);
+    const warning = 'OUTSIDEGideon’s agent';
+    for (let cycle = 0; cycle < 2; cycle++) {
+      assert.equal(byline.text, `${warning} agent-a: Ship tonight?`);
+      state.folded = false;
+      fy.paint();
+      assert.equal(byline.text, ` — agent-a${warning}: Ship tonight?`);
+      state.folded = true;
+      fy.paint();
+    }
+  } finally {
+    fy.dispose();
+  }
+});
+
+test('moving an open topic sheet to desktop immediately shows the expanded byline', async () => {
+  const items = sampleItems();
+  Object.assign(items[0].wait, { outside: true, outside_owner: 'Gideon' });
+  const { fy, doc } = makeEnv(items);
+  try {
+    fy.chip = doc.createElement('button');
+    fy.phone.matches = true;
+    fy.desktop.matches = false;
+    fy.setTopic('t1', 'Here', 1);
+    await fy.load();
+    fy.sheet = fy.makeSheet();
+    fy.sheet.showModal = () => { fy.sheet.open = true; };
+    fy.sheet.close = () => { fy.sheet.open = false; };
+    assert.equal(fy.openTopic(fy.chip), true);
+    fy.phone.matches = false;
+    fy.desktop.matches = true;
+    fy.switchSurface();
+    assert.equal(fy.frame.state.folded, false);
+    assert.equal(fy.frame.byline.text, ' — agent-aOUTSIDEGideon’s agent: Ship tonight?');
+  } finally {
+    fy.dispose();
+  }
+});
+
 test('For you can open a reply even when its dossier is already open', async () => {
   const env = makeEnv(sampleItems());
   const opened = [];

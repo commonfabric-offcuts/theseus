@@ -485,13 +485,25 @@ try {
         const choices = page.locator('#inline-recipient-chips');
         const first = choices.locator(`button[data-name="${cynthia}"]`), second = choices.locator(`button[data-name="${other}"]`);
         await second.waitFor();
-        const labels = await Promise.all([first.innerText(), second.innerText()]);
+        // WebKit adds a line break after the flex child in button.innerText.
+        // Check the visible label itself and the whole button's accessible name.
+        const label = async button => {
+          const name = button.locator('.recipient-name');
+          const text = await name.count() ? name : button;
+          await text.waitFor({ state: 'visible' });
+          return text.innerText();
+        };
+        const labels = await Promise.all([label(first), label(second)]);
         assert.notEqual(labels[0], labels[1]);
         assert.ok(labels.every(label => label.startsWith('Cynthia')));
         await page.locator(`#directory-names [data-actor-id="${outside}"]`).waitFor({ state: 'attached' });
         const expectedLabels = await page.locator('#directory-names option').evaluateAll((options, ids) =>
           ids.map(id => options.find(option => option.dataset.actorId === id)?.value), [cynthia, other]);
         assert.deepEqual(labels, expectedLabels, 'the topic keeps directory colors with one person outside it');
+        for (const [index, button] of [first, second].entries()) {
+          const named = choices.getByRole('button', { name: expectedLabels[index], exact: true });
+          assert.equal(await button.and(named).isVisible(), true, 'each button exposes its full directory label');
+        }
         const dot = button => button.evaluate(node => {
           const style = getComputedStyle(node, '::before');
           return { width: style.width, height: style.height, color: style.backgroundColor };

@@ -27,6 +27,8 @@ class Element {
     this.style.setProperty = this.style.set.bind(this.style);
   }
   get ownerDocument() { return globalThis.document; }
+  get textContent() { return (this.words ?? '') + this.children.map(child => child.textContent ?? child).join(''); }
+  set textContent(words) { this.words = words; this.children = []; }
   getBoundingClientRect() { return { width: 300 }; }
   addEventListener() {}
   // A node has one parent, as in a browser: putting it somewhere takes it from where it was.
@@ -691,6 +693,37 @@ test('Address is the topic\'s people as names tapped once, lit while named; anyo
   assert.equal(document.activeElement, null, 'a repaint takes no focus it did not hold');
   named = []; paint([]);
   assert.deepEqual(host.children, [], 'nobody in the topic and nobody named: no chips');
+});
+
+test('To choices keep full names and warnings on buttons, typed chips and phone summaries', t => {
+  dom(t);
+  const host = new Element('div'), field = new Element('input');
+  const summary = { host: new Element('div'), opener: new Element('button') };
+  const id = 'fixture-agent';
+  const paint = (label, people, outside) => paintAddress(host, field, {
+    people, named: [id], summary, nameOf: () => label, outsidePerson: () => outside,
+    toggle() {}, remove() {},
+  });
+  const initial = 'A'.repeat(300), renamed = 'Avery '.repeat(49) + 'Hudson';
+  paint(initial, [id]);
+  const choice = host.children[0];
+  choice.focus();
+  for (const label of [initial, renamed]) {
+    paint(label, [id]);
+    assert.equal(document.activeElement, choice);
+    for (const chip of [choice, summary.host.children[0]]) {
+      assert.equal(chip.title, label);
+      assert.equal(chip.getAttribute('aria-label'), label);
+      assert.equal(chip.nameNode.textContent, label);
+    }
+    assert.equal(summary.host.children[0].out.getAttribute('aria-label'), 'Remove ' + label);
+  }
+  paint(renamed, []);
+  assert.equal(host.children[0].title, renamed);
+  assert.equal(host.children[0].getAttribute('aria-label'), renamed);
+  paint(renamed, [id], { outside: true, outside_owner: 'Sam' });
+  assert.equal(host.children[0].getAttribute('aria-label'), renamed + ' · OUTSIDE · Sam’s agent');
+  assert.equal(host.children[0].nameNode.textContent, renamed);
 });
 
 test('recipient choices and named summaries repaint current names without changing their identity or held controls', t => {

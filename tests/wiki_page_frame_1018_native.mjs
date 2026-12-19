@@ -141,8 +141,12 @@ try {
   assert.equal(await frame.getByRole('button', { name: /Tell keeper/ }).isDisabled(), true);
   const tabs = frame.getByRole('tablist', { name: 'Page sections' });
   assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Health', 'About', 'Notes']);
-  await frame.getByRole('button', { name: 'Harbor health facts' }).waitFor();
+  // Wait for Documents to finish its own file-count read before opening the fact card.
+  const documents = frame.getByRole('region', { name: 'Documents', exact: true });
+  await documents.getByRole('button', { name: 'Discuss Survey.txt', exact: true }).waitFor();
   const factValue = frame.getByRole('button', { name: 'Harbor health facts' });
+  await factValue.waitFor();
+  const beforeFactCard = fileCountReads.length;
   await factValue.click();
   const factCard = frame.locator('.wiki-fact-card-host[open]');
   await factCard.getByText('Who reads', { exact: true }).waitFor();
@@ -153,10 +157,11 @@ try {
   await quietFile.waitFor();
   assert.equal(await quietFile.textContent(), '💬');
   assert.equal(await factCard.getByRole('button', { name: 'Discuss Unfiled.txt', exact: true }).count(), 0);
-  const factFiles = fileRefs.slice().sort();
-  const factFileReads = fileCountReads.filter(read => read.topic_id === 'wiki-origin-topic' &&
-    read.kind === 'file' && JSON.stringify(read.refs.slice().sort()) === JSON.stringify(factFiles));
+  const factFileReads = fileCountReads.slice(beforeFactCard);
   assert.equal(factFileReads.length, 1, 'the fact card sends one discussion read for its own files');
+  assert.equal(factFileReads[0].topic_id, 'wiki-origin-topic');
+  assert.equal(factFileReads[0].kind, 'file');
+  assert.deepEqual(factFileReads[0].refs.slice().sort(), fileRefs.slice().sort());
   await insideColumn(frame, factValue, factCard);
   await page.keyboard.press('Escape');
   assert.equal(await factCard.count(), 0);
@@ -172,9 +177,12 @@ try {
   await fieldValue.hover();
   assert.equal(await opacity(discussion), 1, 'hovering the fact reveals its discussion');
   await page.mouse.move(0, 0);
-  await healthTab.press('Tab');
+  // The Fields toolbar and column headings come before the first value.
+  const fields = frame.getByRole('table', { name: 'Health fields' });
+  await fields.getByRole('button', { name: 'Updated', exact: true }).press('Tab');
   // The macOS WebKit fixture may tab past buttons under the system keyboard setting.
   if (engine === 'webkit') await fieldValue.focus();
+  assert.equal(await fieldValue.evaluate(node => node === document.activeElement), true);
   assert.equal(await opacity(discussion), 1, 'keyboard focus in the row reveals its discussion');
   await discussion.click();
   const replyBox = frame.getByRole('textbox', { name: 'Reply about Vet…' });
@@ -187,42 +195,53 @@ try {
   });
   await replyBox.press('Meta+Enter');
   await frame.getByText('This is a reply about the harbor fact.', { exact: true }).waitFor();
-  // Lose the response of a real committed scoped send. Review checks the
-  // original operation and displays its words without submitting it again.
-  let sendId, hideConfirmation = true;
+  // Lose the committed send response and the first lookup. Automatic
+  // recovery must confirm that same operation without submitting it again.
+  let sendId, lostLookup = false;
   const loseSend = async route => {
     const command = route.request().postDataJSON();
-    if (!hideConfirmation || command.kind !== 'message.send') return route.continue();
-    if (!sendId) {
-      sendId = command.operation_id;
-      assert.equal((await (await route.fetch()).json()).status, 'committed');
-    } else assert.equal(command.operation_id, sendId);
+    if (command.kind !== 'message.send') return route.continue();
+    assert.equal(sendId, undefined, 'recovery must not resend the reply');
+    sendId = command.operation_id;
+    assert.equal((await (await route.fetch()).json()).status, 'committed');
     await route.abort();
   };
+  const checksSend = request => {
+    if (!sendId || new URL(request.url()).pathname !== '/api/view') return false;
+    const read = request.postDataJSON();
+    return read.name === 'operation' && read.args.operation_id === sendId;
+  };
   const loseLookup = route => {
-    const read = route.request().postDataJSON();
-    return hideConfirmation && read.name === 'operation' && read.args.operation_id === sendId ? route.abort() : route.continue();
+    if (lostLookup || !checksSend(route.request())) return route.continue();
+    lostLookup = true;
+    return route.abort();
   };
   await page.route('**/api/command', loseSend);
   await page.route('**/api/view', loseLookup);
-  await replyBox.fill('A second Wiki reply with a lost confirmation.');
+  const secondReply = 'A second Wiki reply with a lost confirmation.';
+  await replyBox.fill(secondReply);
+  const confirmation = page.waitForResponse(response => checksSend(response.request()));
   await replyBox.press('Meta+Enter');
-  await frame.getByRole('button', { name: '1 reply may not have sent. Review', exact: true }).click();
-  const review = page.locator('#version-review[open]');
-  await review.getByText('A second Wiki reply with a lost confirmation.', { exact: true }).waitFor();
-  hideConfirmation = false;
-  const checkConfirmation = review.getByRole('button', { name: 'Check confirmation', exact: true });
-  const confirmed = review.getByText('Sent to Theseus', { exact: true });
-  if (await Promise.race([checkConfirmation.waitFor().then(() => true), confirmed.waitFor().then(() => false)])) {
-    await checkConfirmation.click({ timeout: 1000 }).catch(async error => {
-      if (!await confirmed.isVisible()) throw error;
-    });
-  }
-  await confirmed.waitFor();
-  await review.getByRole('button', { name: 'Close comparison', exact: true }).click();
-  const recovered = frame.getByText('A second Wiki reply with a lost confirmation.', { exact: true });
+  const receipt = await (await confirmation).json();
+  assert.equal(lostLookup, true);
+  assert.equal(receipt.operation_id, sendId);
+  assert.equal(receipt.status, 'committed');
+  // A live refresh can show the message before the editor accepts the receipt.
+  await page.waitForFunction(id => new Promise((resolve, reject) => {
+    const open = indexedDB.open('aim-next-pending');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const rows = open.result.transaction('editors', 'readonly').objectStore('editors').getAll();
+      open.result.close();
+      rows.onerror = () => reject(rows.error);
+      rows.onsuccess = () => resolve(rows.result.some(row => !row.superseded_by &&
+        row.snapshot?.submissions?.some(item => item.sendOperationId === id &&
+          item.status === 'confirmed' && item.receipt?.operation_id === id)));
+    };
+  }), sendId, { polling: 100 });
+  const recovered = frame.getByRole('region', { name: 'Discussion about Vet' }).getByText(secondReply, { exact: true });
   await recovered.waitFor();
-  assert.equal(await recovered.count(), 1);
+  assert.equal(await frame.getByText(secondReply, { exact: true }).count(), 1);
   await page.unroute('**/api/command', loseSend);
   await page.unroute('**/api/view', loseLookup);
   await replyBox.press('Escape');
@@ -308,12 +327,13 @@ try {
   await touchDiscussion.waitFor();
   const touchTarget = await touchDiscussion.boundingBox();
   assert.ok(touchTarget.width >= 44 && touchTarget.height >= 44, JSON.stringify(touchTarget));
-  assert.equal(await opacity(touchDiscussion), .4, 'an empty touch discussion stays faint and tappable');
+  assert.equal(await touchDiscussion.textContent(), '💬');
+  assert.equal(await opacity(touchDiscussion), 1, 'an empty Fields discussion stays visible on touch');
   await touchDiscussion.tap();
   await phone.getByRole('textbox', { name: 'Reply about Work…' }).waitFor();
   await touchDiscussion.tap();
   await phone.getByRole('textbox', { name: 'Reply about Work…' }).waitFor({ state: 'detached' });
-  assert.equal(await opacity(touchDiscussion), .4, 'the empty bubble is faint after a touch fold');
+  assert.equal(await opacity(touchDiscussion), 1, 'the empty bubble stays visible after a touch fold');
   const pageNames = [
     ['Milo New', 'Pet'], ['West Pier New', 'Place'], [projectName + ' New ✓ done', 'Project'],
   ];
@@ -476,13 +496,13 @@ try {
   await rail.getByRole('searchbox', { name: 'Search all wikis', exact: true }).fill('West Pier');
   await rail.getByRole('link', { name: /^West Pier Cottage/ }).waitFor();
   await searchButton.click();
+  await rail.getByRole('button', { name: 'New page', exact: true }).click();
+  const newPage = page.getByRole('dialog', { name: 'New page' });
   const duplicates = page.waitForResponse(response => {
     const request = response.request();
     if (new URL(request.url()).pathname !== '/api/view') return false;
     return request.postDataJSON()?.name === 'knowledge_page_duplicates';
   });
-  await frame.getByRole('button', { name: '＋ New page', exact: true }).click();
-  const newPage = page.getByRole('dialog', { name: 'New page' });
   await newPage.getByLabel('Name', { exact: true }).fill('West Pier Survey');
   const lookup = await duplicates;
   assert.equal(lookup.request().postDataJSON().args.workspace_id, 'wiki-frame-origin');
@@ -527,7 +547,7 @@ try {
     return new URL(request.url()).pathname === '/api/view' &&
       request.postDataJSON()?.name === 'knowledge_page_duplicates';
   });
-  await frame.getByRole('button', { name: '＋ New page', exact: true }).click();
+  await rail.getByRole('button', { name: 'New page', exact: true }).click();
   await newPage.getByLabel('Name', { exact: true }).fill('Estuary');
   const createdLookup = await createdDuplicates;
   assert.equal(createdLookup.request().postDataJSON().args.workspace_id, 'wiki-frame-origin');
@@ -565,7 +585,9 @@ try {
     const body = frame.querySelector('.wiki-page');
     const title = body.querySelector('.wiki-page-title');
     return {
+      frame: frame.getBoundingClientRect().width,
       contents: contents.getBoundingClientRect().width,
+      below: contents.getBoundingClientRect().top >= body.getBoundingClientRect().bottom - 1,
       body: body.getBoundingClientRect().width,
       titleFits: title.scrollWidth <= title.clientWidth + 1,
       overlap: frame.getBoundingClientRect().right -
@@ -573,15 +595,15 @@ try {
       rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
     };
   });
+  const stacked = sizes => sizes.below && Math.abs(sizes.body - sizes.frame) <= 1 &&
+    Math.abs(sizes.contents - sizes.frame) <= 1;
   const narrowDocked = await measureContents();
   assert.ok(narrowDocked.overlap <= 1, JSON.stringify(narrowDocked));
-  assert.ok(narrowDocked.contents >= narrowDocked.rem * 13 - 1 &&
-    narrowDocked.contents <= narrowDocked.rem * 14 &&
-    narrowDocked.titleFits, JSON.stringify(narrowDocked));
+  assert.ok(stacked(narrowDocked) && narrowDocked.titleFits, JSON.stringify(narrowDocked));
   await beside.screenshot({ path: join(output, 'wiki-docked-1280.png') });
   await beside.setViewportSize({ width: 1440, height: 900 });
   const wideDocked = await measureContents();
-  assert.ok(Math.abs(wideDocked.contents - wideDocked.rem * 18) <= 1 &&
+  assert.ok(stacked(wideDocked) &&
     wideDocked.body >= narrowDocked.body - 1 && wideDocked.overlap <= 1 &&
     wideDocked.titleFits, JSON.stringify(wideDocked));
   await beside.screenshot({ path: join(output, 'wiki-docked-1440.png') });

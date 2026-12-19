@@ -275,12 +275,12 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
   let request, cursor, signature;
   let facts = [];
   let pages = 0, wanted = 1;
-  let active = false;
-  const scope = { wiki_id: wiki.id, page_id: page.id, section, page_subject: true };
+  let records, disposed = false;
+  const scope = { wiki_id: wiki.id, page_id: page.id, section };
 
   async function load(append, read = readPage) {
     const ticket = request = {};
-    const allowed = () => active && host.isConnected && request === ticket;
+    const allowed = () => !disposed && host.isConnected && request === ticket;
     if (!allowed()) return;
     if (append) {
       wanted = pages + 1;
@@ -292,7 +292,9 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
       let next = append ? cursor : null;
       let loaded = 0;
       do {
-        const answer = await read({ ...scope, ...(next && { cursor: next }) }, allowed);
+        // A record table already displays facts for its row subjects. A
+        // page table links to other pages, so include every direct section fact.
+        const answer = await read({ ...scope, ...(records && { page_subject: true }), ...(next && { cursor: next }) }, allowed);
         if (!allowed()) return;
         if (answer.page.id !== page.id) throw Error('The sentences belong to a different page.');
         items.push(...answer.items);
@@ -322,12 +324,16 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
       more.textContent = 'More sentences';
       more.hidden = !cursor;
       more.onclick = () => load(true);
+      host.hidden = !items.length && !next;
+      // Research pages can check the deadline from this same unfiltered prefix.
+      if (!records) return { page, items, next_cursor: next };
     } catch (error) {
       if (!allowed()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
         unavailable();
         return;
       }
+      host.hidden = false;
       status.textContent = 'Couldn’t load the page sentences.';
       more.textContent = 'Retry';
       more.hidden = false;
@@ -339,9 +345,9 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
 
   return {
     update(answer, append, backgroundRead) {
-      active = answer.view.rows === 'records';
-      host.hidden = !active;
-      if (!active) {
+      const nextRecords = answer.view.rows === 'records';
+      if (records !== undefined && records !== nextRecords) {
+        host.hidden = true;
         request = cursor = signature = null;
         facts = [];
         pages = 0;
@@ -350,14 +356,16 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
         prose.replaceChildren();
         status.textContent = '';
         more.hidden = true;
-      } else if (!append) {
+      }
+      records = nextRecords;
+      if (!append) {
         more.hidden = !cursor;
         const read = backgroundRead && (args => backgroundRead('knowledge_page', args));
         return load(false, read ?? readPage);
       }
     },
     dispose() {
-      active = false;
+      disposed = true;
       closeNames();
     },
   };
