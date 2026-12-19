@@ -4917,9 +4917,10 @@ function registerOneDossierWorkflow(view) {
     bootstrap, topicId, viewer: bootstrap.actor, open, read: readRecordCover, nameOf: displayActor,
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
     current: () => target() && view.enabled && !view.root && !feed.noticePage,
+    openDock: opener => openDossiers.open(openDossiers.heading, opener),
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     context: () => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
-      participants: views.participants, rows: workflow.rows(), count: openDossiers?.count,
+      participants: views.participants, rows: workflow.rows(),
       readOnly: topic.archived || topic.replaced_by || outcomeReached }),
   });
   function syncReply(root, title) {
@@ -5086,11 +5087,14 @@ function registerOneDossierWorkflow(view) {
         caught = null;
         return;
       }
-      const count = workflow.rows().length;
+      const rows = workflow.rows(), count = rows.length;
       const summary = row => [row.root_id, row.title, row.wait_counts?.questions];
       const title = topicDisplayTitle(topic);
       const key = JSON.stringify([title, count, choices.next && summary(choices.next), choices.passed.map(summary)]);
-      if (key === caughtKey && caught?.isConnected) return;
+      if (key === caughtKey && caught?.isConnected) {
+        view.wheelhouse.updateMap?.(rows);
+        return;
+      }
       caughtKey = key;
       const page = caughtUpDossierPage(document, { title, count, choices, open });
       if (!choices.next && caught?.isConnected && view.wheelhouse.visit)
