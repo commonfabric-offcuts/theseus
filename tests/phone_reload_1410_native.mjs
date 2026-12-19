@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(out, { recursive: true });
+const build = pencilBuild(['release-toasts.mjs', 'toast-tray.mjs', 'aim.css', 'app.mjs']);
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+let browser;
+try {
+  const { origin, token, instance_id, actor, agent } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const order = await api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
+    kind: 'dossier_order.set', target: {}, args: { enabled: true },
+    expected: { order_revision: 0, authority: { authority_id, authority_epoch } } });
+  assert.equal(order.status, 'committed');
+  const topic = 'trail-plans';
+  const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Trail plans', participants: [agent] }] });
+  assert.equal(seed.status, 'committed');
+  const wheelhouse = process.argv.includes('--wheelhouse');
+  if (wheelhouse) {
+    const pulse = await control({ method: 'agent_pulse', operation_id: crypto.randomUUID(), topic_id: topic,
+      sender: agent, revision: 0, args: { headline: 'The footbridge has reopened for the weekend.', moves: [] } });
+    assert.equal(pulse.status, 'committed');
+  }
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const [look, phone] of [['black', true], ['paper', true], ['black', false]]) {
+    const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: 844 }, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(9000);
+    const errors = [];
+    let phase = 'opening';
+    page.on('pageerror', error => {
+      console.log(engine, look, phase, error.message);
+      errors.push(error.message);
+    });
+    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    if (!phone) {
+      const text = 'Which trail should we mark first?';
+      const ask = await control({ method: 'agent_message', operation_id: crypto.randomUUID(),
+        topic_id: topic, sender: agent, body: text, whole_topic: true, read: false, at_ms: Date.now(),
+        post_args: { intent: 'ask', addressees: [actor], divergence_reason: 'Separate trail decision.',
+          ask_wait: { root_id: null, cover_revision: 0, questions: [
+            { actor_id: actor, text, options: ['North', 'South'], default: 'North', reason: null },
+          ] } } });
+      assert.equal(ask.status, 'committed');
+    }
+    await page.goto(origin + '/?topic=' + topic);
+    const last = page.locator(!phone ? '.for-you-window' : wheelhouse ? '#messages .wh-next' : '#messages .one-dossier-caught-up');
+    await last.waitFor();
+    await verifyPencilBuild(page, build);
+    const notice = page.locator('.connection-toast');
+    const sheet = page.locator('#new-message-sheet');
+    const settle = () => page.evaluate(async () => {
+      for (let i = 0; i < 5; ++i) await new Promise(requestAnimationFrame);
+    });
+    const offer = () => page.evaluate(async ({ instance_id, actor }) => {
+      const entry = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
+      const { releaseToastsFor } = await import(new URL('release-toasts.mjs', entry).href);
+      releaseToastsFor(document, instance_id, actor, () => {}).offerReload(() => { window.reloaded = true; }, 'new-build');
+    }, { instance_id, actor });
+    const shot = phase => page.screenshot({ path: join(out, [engine, look, phase].join('-') + '.png'), animations: 'disabled' });
+    const measure = async (name, reload, width = 390) => {
+      phase = name;
+      await settle();
+      const writing = await sheet.boundingBox(), card = await last.boundingBox(), row = await notice.count() ? await notice.boundingBox() : null;
+      console.log(look, phase, width, JSON.stringify({ writing, card, row }));
+      assert.equal(!!row, reload);
+      if (reload) {
+        const link = notice.getByRole('link', { name: width < 420 ? 'Updated. What changed' : 'What changed', exact: true });
+        assert.ok(await link.isVisible());
+        assert.ok(await link.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'link text fits its target');
+        assert.ok(row.height < 70, 'compact single row');
+        assert.equal(await notice.locator('.connection-copy').isVisible(), width >= 420);
+        const controls = await notice.locator('a,button').evaluateAll(elements => elements.map(el => {
+          const { left, right, width, height, top } = el.getBoundingClientRect();
+          return { left, right, width, height, mid: top + height / 2 };
+        }));
+        assert.equal(controls.length, 3);
+        let previous = row.x;
+        for (const box of controls) {
+          assert.ok(box.width >= 44 && box.height >= 44 && Math.abs(box.mid - row.y - row.height / 2) < 1, JSON.stringify(box));
+          assert.ok(box.left >= previous && box.right <= row.x + row.width + 1, JSON.stringify(box));
+          previous = box.right;
+        }
+        assert.ok(row.x >= 0 && row.x + row.width <= width + 1 && row.y >= 0);
+        if (width <= 760) assert.ok(Math.abs(writing.y - row.y - row.height - 8) < 1, '8 px clear of the whole sheet');
+      }
+      if (width <= 760) {
+        assert.ok(card.y + card.height <= (row ?? writing).y, 'last card clears writing and notice');
+        assert.ok(card.y + card.height > 0 && (!wheelhouse || card.y >= 0), 'footer remains on screen');
+      }
+      if (width === 390) await shot(phase);
+    };
+    const bottom = async () => {
+      await settle();
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await settle();
+    };
+    if (!phone) {
+      await page.locator('.for-you-window .floating-window-title').waitFor();
+      await offer();
+      await measure('desktop', true, 1440);
+      await shot('desktop');
+      assert.deepEqual(errors, []);
+      await page.close();
+      continue;
+    }
+    await bottom();
+    await measure('rest', false);
+    await offer();
+    await bottom();
+    await measure('updated', true);
+    if (look === 'black') {
+      for (const width of [320, 375, 419, 420, 760, 1024, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await bottom();
+        await measure('resize', true, width);
+      }
+    }
+    await page.locator('#things-open').tap();
+    await page.locator('html[data-things-open] #things #new-message').tap();
+    await page.locator('#new-message-sheet[open] .connection-toast').waitFor();
+    await bottom();
+    await measure('open', true);
+    await sheet.locator('#inline-writing-body').fill('The footbridge is open.\nBring the map.\nMeet by the gate.');
+    await bottom();
+    await measure('taller', true);
+    for (const [height, offsetTop, event] of [[512, 0, 'resize'], [512, 34, 'scroll'], [844, 0, 'resize']]) {
+      await page.evaluate(({ height, offsetTop, event }) => {
+        Object.defineProperties(visualViewport, {
+          height: { configurable: true, value: height }, offsetTop: { configurable: true, value: offsetTop },
+        });
+        visualViewport.dispatchEvent(new Event(event));
+      }, { height, offsetTop, event });
+      await settle();
+      const box = await sheet.boundingBox(), toast = await notice.boundingBox();
+      assert.ok(Math.abs(box.y - toast.y - toast.height - 8) < 1, 'notice follows keyboard before any page scroll');
+      await bottom();
+      await measure('keyboard-' + height + '-' + offsetTop, true);
+    }
+    await notice.getByRole('button', { name: 'Dismiss update notice' }).tap();
+    await bottom();
+    await measure('dismissed', false);
+    await offer();
+    await bottom();
+    await measure('offered-again', true);
+    await notice.getByRole('button', { name: 'Reload' }).tap();
+    assert.ok(await page.evaluate(() => window.reloaded));
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+}

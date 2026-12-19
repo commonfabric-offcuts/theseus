@@ -10,7 +10,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { RELEASES_TOPIC } from '../web/release-toasts.mjs';
 
 const [output, engine, widthText = '1280', look = 'black', only] = process.argv.slice(2);
-const width = Number(widthText), phone = width < 760;
+const width = Number(widthText), phone = width <= 760;
 const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const temp = await mkdtemp(join(tmpdir(), 'theseus-update-toast-'));
 const alternate = join(temp, 'web');
@@ -225,9 +225,11 @@ try {
         assert.equal(await sent(words).count(), 1);
       } else assert.equal(await writing.inputValue(), words);
       if (seconds === 70) {
-        assert.equal((await notice.locator('.connection-copy').innerText()).trim(), phone ? 'Updated.' : 'Theseus is updated.');
+        const copy = notice.locator('.connection-copy');
+        assert.equal(await copy.isVisible(), width >= 420);
+        if (width >= 420) assert.equal((await copy.innerText()).trim(), phone ? 'Updated.' : 'Theseus is updated.');
         assert.equal(await page.locator('#updates-status').isVisible(), false, 'the update message is the only one');
-        const changedLink = notice.getByRole('link', { name: 'What changed' });
+        const changedLink = notice.getByRole('link', { name: width < 420 ? 'Updated. What changed' : 'What changed', exact: true });
         assert.ok(await changedLink.isVisible());
         const changed = new URL(await changedLink.getAttribute('href'), origin);
         assert.equal(changed.searchParams.get('topic'), RELEASES_TOPIC);
