@@ -545,11 +545,16 @@ export class OpenDossiers {
   // An empty Map is also the initial state while the first list is in flight.
   get hasFullRows() { return this.unfiltered.listCount !== undefined; }
 
-  fullRows() {
+  queueRows(items) {
     const rows = [];
-    for (const row of this.unfiltered.items.values()) {
+    for (const row of items) {
       if (!this.archiveFolds.has(row.root_id)) rows.push(this.projectWait?.(row) ?? row);
     }
+    return rows;
+  }
+
+  fullRows() {
+    const rows = this.queueRows(this.unfiltered.items.values());
     const notices = this.openNotices ? this.noticeRows() : [];
     if (notices.length < 2) return rows;
     const grouped = new Set(notices.map(row => row.root_id));
@@ -569,6 +574,7 @@ export class OpenDossiers {
   }
 
   async loadNoticeRows() {
+    this.finishAddress();
     const page = this.unfiltered;
     if (!this.singleDossier) this.noticesExtent ??= Math.max(page.items.size, PAGE);
     this.noticesLoading = true;
@@ -595,7 +601,61 @@ export class OpenDossiers {
     this.paint();
   }
 
+  // A sidebar link can name a question whose root is not held. Its
+  // member read and writing recovery run independently of the Dock. Keep
+  // the first page available until the address can make its selection.
+  holdForAddress(root = null) {
+    const page = this.unfiltered;
+    if (this.hasFullRows || page.address) return page.address?.release;
+    let resolve;
+    const ready = new Promise(done => { resolve = done; });
+    const address = page.address = { root, ready, release: () => {
+      if (page.address === address) page.address = null;
+      resolve();
+    } };
+    return address.release;
+  }
+
+  // Restoring a held folder can still need an older, named reply.
+  async openBeforeRail(open) {
+    const release = this.holdForAddress();
+    let opened = false;
+    try {
+      opened = await open();
+      return opened;
+    } finally {
+      if (release && opened) afterPaint(this.win, release);
+      else release?.();
+    }
+  }
+
+  finishAddress() { this.unfiltered.address?.release(); }
+
+  // Only the opening selection can consume a prefix. The visible Dock,
+  // swipes, Notices and subsequent queue choices still share one complete
+  // snapshot, including the existing cursor replay and retry checks.
+  async loadForCenter(openFirst) {
+    if (this.hasFullRows) return this.loadFullRows();
+    const page = this.unfiltered;
+    let select;
+    const opened = new Promise((resolve, reject) => {
+      select = async (answer, current) => {
+        try {
+          if (!await openFirst(answer, current)) return;
+          // Release the opening (including writing recovery) immediately.
+          // Start page two or paint a one-page rail after the center frame.
+          resolve(null);
+          await new Promise(painted => afterPaint(this.win, painted));
+        } catch (error) { reject(error); }
+      };
+    });
+    page.openFirst = select;
+    try { return await Promise.race([opened, this.loadFullRows()]); }
+    finally { if (page.openFirst === select) page.openFirst = null; }
+  }
+
   async loadFullRows() {
+    this.finishAddress();
     while (this.singleDossier && this.seen(this.unfiltered) &&
            (this.unfiltered.dirty || this.unfiltered.loading)) {
       await this.load(this.unfiltered);
@@ -611,6 +671,7 @@ export class OpenDossiers {
     // to toggleAttribute would invert the Dock marker on each repaint.
     this.singleDossier = enabled;
     if (changed) {
+      this.finishAddress();
       this.unfiltered = dossierPage();
       if (this.narrowed) this.narrowed = dossierPage(this.narrowed.tag);
       for (const fold of this.archiveFolds.values()) fold.page = fold.rail ? this.railPage : this.unfiltered;
@@ -900,6 +961,23 @@ export class OpenDossiers {
         }
         if (full && answer.next_cursor && answer.next_cursor.every((value, i) => value === cursor?.[i]))
           throw Error('The Dossiers cursor did not advance.');
+        // A short list can beat a slower addressed lookup too. But
+        // a known target outside this page, kept or grouped as a Notice
+        // needs the normal full-list landing. Don't delay it for marks.
+        const address = page.address;
+        if (full && !cursor && address && ((!address.root && answer.next_cursor) ||
+            answer.items.some(row => (!address.root || row.root_id === address.root) && !row.kept && !row.notice))) {
+          await address.ready;
+          if (!current() || page.dirty) return;
+          if (answer.commit_seq < this.countAt) { page.dirty = true; return; }
+        }
+        if (full && !cursor && page.openFirst &&
+            (answer.next_cursor || items.size === (answer.counts.open_dossiers ?? answer.counts.open))) {
+          const valid = () => current() && !page.dirty && answer.commit_seq >= this.countAt;
+          await page.openFirst(answer, valid);
+          if (!current()) return;
+          if (!valid()) { page.dirty = true; return; }
+        }
         cursor = answer.next_cursor;
       } while (cursor !== null && items.size < want && this.seen(page));
       if (cursor !== null && items.size < want) page.dirty = true;
@@ -1919,6 +1997,7 @@ export class OpenDossiers {
   }
 
   clear() {
+    this.finishAddress();
     this.close(false);
     this.activeMenu?.close(false);
     this.finishWheel(false);
