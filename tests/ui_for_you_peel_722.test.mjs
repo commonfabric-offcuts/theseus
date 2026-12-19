@@ -114,6 +114,28 @@ const sampleItems = () => [
   },
 ];
 
+test('only the folded For you preview puts OUTSIDE before the name that can truncate', async () => {
+  const items = sampleItems();
+  Object.assign(items[0].wait, { outside: true, outside_owner: 'Gideon', text: '**Ship** tonight?' });
+  const { fy } = makeEnv(items);
+  try {
+    await fy.load();
+    const { byline, state } = fy.frame;
+    assert.equal(state.folded, true);
+    const warning = 'OUTSIDEGideon’s agent';
+    for (let cycle = 0; cycle < 2; cycle++) {
+      assert.equal(byline.text, `${warning} agent-a: Ship tonight?`);
+      state.folded = false;
+      fy.paint();
+      assert.equal(byline.text, ` — agent-a${warning}: Ship tonight?`);
+      state.folded = true;
+      fy.paint();
+    }
+  } finally {
+    fy.dispose();
+  }
+});
+
 test('For you can open a reply even when its dossier is already open', async () => {
   const env = makeEnv(sampleItems());
   const opened = [];

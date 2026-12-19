@@ -1532,7 +1532,10 @@ export class ForYouWindow {
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
       if (first?.wait?.outside === true) {
-        frame.byline.replaceChildren(' — ', this.nameOf(first.wait.author_id), outsideMark(this.doc, first.wait),
+        const mark = outsideMark(this.doc, first.wait);
+        // In the folded preview a long name can push a trailing warning past the ellipsis.
+        if (folded) frame.byline.replaceChildren(mark, node(this.doc, 'span', 'for-you-preview', ' ' + peek));
+        else frame.byline.replaceChildren(' — ', this.nameOf(first.wait.author_id), mark,
           ': ' + withoutInlineEmphasis(first.wait.text));
       } else if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {

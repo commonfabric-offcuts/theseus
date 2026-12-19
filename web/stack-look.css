@@ -2563,6 +2563,13 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 .for-you-sheet-body .for-you-dossier { align-items: center; }
 .for-you-window .floating-window-byline{color:var(--muted)}
 .for-you-window .floating-window-name{flex:none}
+/* Keep the whole warning even when the new-arrivals count shares a narrow dock. */
+.for-you-window .floating-window-title:has(.for-you-preview) .floating-window-name{flex-shrink:1}
+.for-you-window .floating-window-byline:has(>.for-you-preview){
+  display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;
+  flex-basis:0;min-width:min-content
+}
+.for-you-preview{overflow:hidden;text-overflow:ellipsis}
 .for-you-window[data-folded="true"] .for-you-new-badge:not(:empty){display:inline-flex}
 .for-you-arrival-count{display:inline-block;white-space:pre}
 :is(.for-you-arrival-count,.for-you-new-badge,.for-you-chip-count)[data-arrival-count] {
