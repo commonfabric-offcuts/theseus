@@ -8338,19 +8338,24 @@ function finishEdit(session, state) {
   // it with the edited opening before advancing this Reader's revision.
   const saved = state === 'saved' ? w.result : w.base;
   const refreshTitle = root === session.id && (previousAttachmentCount || saved?.attachments?.length);
+  const useSaved = state === 'discarded' && (!source || revisionOf(source) < saved.revision);
   if (state === 'saved') {
     if (session.savePlace?.current()) takeWritingPlace(session.savePlace, { id: session.id });
     if (!refreshTitle && currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
       Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
         attachments: w.result.attachments ?? source.attachments, added_edit_asks: w.result.added_edit_asks });
     shell.messageEdited(session.id);
-    freshness?.invalidate('edit:' + session.id, w.result.revision); freshness?.request();
-  } else if (state === 'discarded' && (!source || revisionOf(source) < w.base.revision)) {
-    if (!refreshTitle && currentSource()) Object.assign(source, { body: w.base.body, revision: w.base.revision,
-      attachments: w.base.attachments ?? source.attachments });
-    freshness?.invalidate('edit:' + session.id, w.base.revision); freshness?.request();
+  } else if (useSaved && !refreshTitle && currentSource()) {
+    Object.assign(source, { body: saved.body, revision: saved.revision, attachments: saved.attachments ?? source.attachments });
   }
   leaveEdit(session);
+  if (state === 'saved' || useSaved) {
+    // A live refresh can skip the Reader while it is editing and still be
+    // in flight. Supersede it only if the open Reader needs the saved revision.
+    const behind = currentSource() && revisionOf(source) < saved.revision;
+    freshness?.invalidate('edit:' + session.id, saved.revision, behind);
+    freshness?.request();
+  }
   if (currentSource()) {
     reader.redrawSource();
     if ((source.attachments?.length ?? 0) > previousAttachmentCount) sourceAttachments(p);
@@ -10408,7 +10413,13 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         }
         if (key === 'dossier_move' && done !== false && current() && registry.current?.source?.source_ref?.kind === 'message') {
           const p = registry.current, source = checkedView(await read('source', p.source.source_ref), bootstrap.instance_id);
-          if (current() && registry.current === p) { Object.assign(p.source, source); paintReaderTitle(); }
+          if (current() && registry.current === p && !p.sourceUnavailable && !p.availabilityUnconfirmed) {
+            // A move owns the location. Advancing the revision here would
+            // make the edit refresh skip its still-undrawn words and images.
+            const { topic_id, owner_scope, dossier } = source;
+            Object.assign(p.source, { topic_id, owner_scope, dossier });
+            paintReaderTitle();
+          }
         }
         if (key === 'acts' && done !== false && current()) {
           await readReaderDossier(registry.current, read, current);
