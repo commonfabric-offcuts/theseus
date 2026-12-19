@@ -9,7 +9,8 @@ export function outcomeInvalidation(workspace, actor) {
     const kind = item.resource_kind;
     if (kind === 'workspace_link') continue; // Links repaint through their rail's Live listener.
     if (kind === 'workspace') return outcomeReads();
-    if (kind === 'topic') add('topics', 'standing', 'targets', 'pipeline', 'counts');
+    if (['outcome_pulse', 'outcome_pulse_cadence', 'outcome_pulse_refresh'].includes(kind)) add('wheelhouse');
+    else if (kind === 'topic') add('topics', 'standing', 'targets', 'pipeline', 'counts');
     else if (kind === 'folder') add('topics', 'counts');
     else if (kind === 'memory') add('references');
     else if (kind === 'knowledge' || kind.startsWith('knowledge_')) add('knowledge');

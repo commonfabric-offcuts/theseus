@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(out, { recursive: true });
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-heartbeat.mjs', 'wheelhouse-activity.mjs', 'wheelhouse.css', 'wheelhouse-map.mjs', 'outcome-page.css', 'outcome-refresh.mjs']);
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
+const { control, exit } = fixtureControl(fixture);
+let browser;
+try {
+  const { origin, token, instance_id, actor, agent } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  await api.bootstrap();
+  const target = 'The trail map reaches every ranger before the morning briefing.';
+  for (const [kind, args] of [['target.propose', { text: target + '\nCheck again on Friday.' }],
+    ['check.define', { check: { check_id: 'map', name: 'Map delivery', kind: 'pass', source: 'reported', position: 1, group_name: 'Checks' } }]]) {
+    const receipt = await control({ method: 'targets', kind, args, operation_id: crypto.randomUUID() });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  }
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : { executablePath: process.env.AIM_WEBKIT });
+  const commit = async args => {
+    const receipt = await control({ operation_id: crypto.randomUUID(), ...args });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt.result;
+  };
+  await control({ method: 'coordinator', coordinator: agent, operation_id: 'trail-team' });
+  const topics = ['Trail plans', 'Weather', 'West ridge', 'Forest patrols', 'Ranger station',
+    'First aid', 'Visitor center', 'Campsites', 'Equipment', 'River crossings'].map((title, i) =>
+    ({ id: 'trail-' + i, title, participants: [agent] }));
+  for (const seed of await control({ method: 'navigation_topics', topics })) assert.equal(seed.status, 'committed');
+  const post = (i, body, hours, post_args = { divergence_reason: 'New trail report.' }) => commit({ method: 'agent_message', topic_id: topics[i].id,
+    sender: agent, body, whole_topic: true, read: true, at_ms: Math.floor(Date.now() - hours * 3600000), post_args });
+  for (const hours of [22, 19, 18, 18, 15, 12, 11, 11, 11, 10, 9, 6, 6, 6])
+    await post(2, 'Rangers checked the new path at the ridge.', hours);
+  const moves = [];
+  for (const [i, title, next, words] of [[0, 'North footbridge', 'Print the new map.', 'Rangers reopened the bridge.'],
+    [1, 'Storm warning', 'Call the ranger station at noon.', 'The storm has passed.']]) {
+    const { message_id } = await post(i, words, 0.5, { divergence_reason: 'Separate trail report.' });
+    const act = (kind, args) => commit({ method: 'stack_act', sender: agent, message_id, kind, args });
+    await act('stack.name', { name: title });
+    await act('stack.cover', { nature: 'Build', sections: {
+      how: '| Slot | Work |\n| --- | --- |\n| Now | Check opening hours. |\n| Next | ' + next + ' |',
+    } });
+    moves.push({ root_id: message_id, words });
+  }
+  const question = 'Which trail should we mark first?';
+  const choice = await post(3, question, 0.25, { intent: 'ask', addressees: [actor], divergence_reason: 'Separate trail decision.',
+    ask_wait: { root_id: null, cover_revision: 0, questions: [
+      { actor_id: actor, text: question, options: ['North', 'South'], default: 'North', reason: null },
+    ] } });
+  await commit({ method: 'stack_act', sender: agent, message_id: choice.message_id, kind: 'stack.name',
+    args: { name: 'Trail signs' } });
+  const permission = 'Can I post the new hours?';
+  const confirm = await post(4, permission, 0.1, { intent: 'ask', addressees: [actor], go_ahead: true,
+    divergence_reason: 'Separate approval.', ask_wait: { root_id: null, cover_revision: 0, questions: [
+      { actor_id: actor, text: permission, options: [], default: null, reason: 'The station needs approval.' },
+    ] } });
+  await commit({ method: 'stack_act', sender: agent, message_id: confirm.message_id, kind: 'stack.name',
+    args: { name: 'Opening hours' } });
+  const headline = 'The footbridge is open again and one trail decision is ready for you.';
+  await commit({ method: 'agent_outcome_pulse', sender: agent, args: { headline, moves } });
+  const workspace = { workspace_id: 'w1' };
+  const read = () => api.view('outcome_pulse', workspace);
+  const pipeline = (kind, args) => commit({ method: 'pipeline', kind, target: workspace, args });
+  for (const mode of ['topics', 'pipeline']) {
+    if (mode === 'pipeline') {
+      await pipeline('pipeline.configure', { enabled: true });
+      for (const [section, title] of [['now', 'Post signs at the bridge'], ['next', 'Print trail maps']])
+        await pipeline('pipeline.item_add', { title, section, size: 'small', sources: [{ note: 'Trail plan' }] });
+    }
+    const data = await read();
+    assert.equal(data.course_kind, mode);
+    assert.ok(data.course.length >= 2, JSON.stringify(data.course));
+    for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
+      const phone = width === 390;
+      const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1000 },
+        isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.setDefaultTimeout(10000);
+      await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+      const press = button => phone ? button.tap() : button.click();
+      const prefix = [engine, mode, width, look].join('-');
+      const card = page.locator('#outcome-wheelhouse .wheelhouse');
+      try {
+        await page.goto(origin + '/?workspace=w1');
+        await card.locator('.wh-heading').waitFor();
+        await verifyPencilBuild(page, build);
+        assert.equal(await page.locator('html').getAttribute('data-look'), look);
+        assert.equal(await card.locator('.wh-headline').textContent(), headline);
+        assert.equal(await card.locator('.wh-mark').textContent(), 'Wheelhouse');
+        assert.ok((await card.locator('.wh-goal').textContent()).startsWith(target));
+        assert.doesNotMatch(await card.locator('.wh-goal').textContent(), /Friday/);
+        assert.equal(await page.locator('#target-panel').isVisible(), true);
+        assert.equal(await card.locator('.wh-step').count(), data.course.length);
+        for (const [i, step] of data.course.entries()) {
+          const row = card.locator('.wh-step').nth(i);
+          const href = new URL(await row.getAttribute('href'), origin);
+          if (mode === 'pipeline') {
+            assert.equal(href.searchParams.get('pipeline'), 'w1');
+            assert.equal(href.searchParams.get('item'), String(step.number));
+            assert.ok((await row.textContent()).startsWith(step.section === 'now' ? 'Now' : 'Next'));
+          } else {
+            assert.equal(href.searchParams.get('topic'), step.topic_id);
+            assert.equal(href.searchParams.get('message'), step.root_id);
+            assert.ok((await row.textContent()).includes(step.next));
+          }
+        }
+        assert.equal(await card.locator('.wh-step-wait').count(), data.course.filter(step => step.source === 'wait').length);
+        assert.equal(await card.locator('.wh-missing').count(), Number(data.course_missing > 0));
+        assert.equal(await card.locator('.wh-move').count(), 2);
+        for (const [i, move] of moves.entries()) {
+          const href = new URL(await card.locator('.wh-move').nth(i).getAttribute('href'), origin);
+          assert.equal(href.searchParams.get('topic'), topics[i].id);
+          assert.equal(href.searchParams.get('message'), move.root_id);
+        }
+        assert.equal(await card.locator('a.wh-tile').count(), 9);
+        assert.equal(await card.locator('a.wh-tile[data-waiting]').count(), 2);
+        assert.ok(await card.locator('a.wh-tile[data-working]').count());
+        assert.ok(await card.locator('.wh-person').count());
+        assert.equal(await card.locator('.wh-question').count(), 2);
+        assert.ok((await card.locator('.wh-waits').textContent()).includes(question));
+        assert.equal(await card.locator('button[data-answer]').count(), 2);
+        assert.equal(await card.locator('button[data-option]').count(), 2);
+        assert.doesNotMatch(await card.textContent(), /pulse/i);
+        assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
+          node.getBoundingClientRect().right <= innerWidth + 1 && node.getBoundingClientRect().left >= -1));
+        await page.screenshot({ path: join(out, prefix + '-page.png'), animations: 'disabled' });
+        const close = page.getByRole('button', { name: 'Close For you', exact: true });
+        if (!phone && await close.isVisible()) await press(close);
+        await card.screenshot({ path: join(out, prefix + '.png'), animations: 'disabled' });
+        if (mode === 'topics' && look === 'black') {
+          await press(card.getByRole('button', { name: 'All topics' }));
+          await page.locator('a.outcome-topic-card:focus').waitFor();
+        }
+        if (mode === 'topics' && look === 'paper') {
+          const panel = page.locator('#target-panel');
+          await press(panel.locator('[data-key="write-open"]'));
+          const writer = panel.locator('textarea.tg-write-text');
+          assert.equal(await writer.inputValue(), target + '\nCheck again on Friday.');
+          await press(panel.getByRole('button', { name: 'Cancel', exact: true }));
+          await writer.waitFor({ state: 'detached' });
+        }
+        if (mode === 'pipeline' && phone && look === 'paper') {
+          await press(card.locator('.wh-heartbeat'));
+          await press(card.getByRole('menuitemradio', { name: /After activity/ }));
+          await card.getByRole('button', { name: /Wheelhouse updates · After activity/ }).waitFor();
+          assert.equal((await read()).heartbeat.cadence, 'after_activity');
+          await press(card.getByRole('button', { name: 'Update now' }));
+          await card.locator('.wh-update .item-waiting').waitFor();
+          assert.equal((await read()).refresh.pending, true);
+          await press(card.locator('button[data-option="North"]'));
+          await card.locator('button[data-option]').first().waitFor({ state: 'detached' });
+          assert.deepEqual((await read()).asks.map(ask => ask.message_id), [confirm.message_id]);
+          await press(card.locator('button[data-answer="yes"]'));
+          await card.locator('.wh-waits').waitFor({ state: 'detached' });
+          assert.equal((await read()).asks.length, 0);
+          for (const revision of [1, 2]) {
+            const news = 'The rangers have the revised map, edition ' + revision + '.';
+            await commit({ method: 'agent_outcome_pulse', sender: agent, revision, args: { headline: news, moves } });
+            await card.locator('.wh-headline').filter({ hasText: news }).waitFor();
+            await card.getByRole('button', { name: 'Update now' }).waitFor();
+          }
+        }
+        if (mode === 'pipeline' && !phone && look === 'paper') {
+          await press(card.locator('.ask-choice-other'));
+          await page.waitForURL(url => url.searchParams.get('topic') === topics[3].id);
+          assert.deepEqual(errors, []);
+          console.log('PASS', prefix, 'Other opens the question in its topic');
+          continue;
+        }
+        const tile = card.locator('a.wh-tile').first();
+        const id = new URL(await tile.getAttribute('href'), origin).searchParams.get('topic');
+        await press(tile);
+        await page.waitForURL(url => url.searchParams.get('topic') === id);
+        assert.deepEqual(errors, []);
+        console.log('PASS', prefix, 'Course', data.course.length, 'Target, questions, Log, topic navigation');
+      } catch (error) {
+        await page.screenshot({ path: join(out, prefix + '-failed.png') });
+        console.error(prefix, await page.locator('#outcome-wheelhouse').allTextContents(), errors);
+        throw error;
+      } finally { await page.close(); }
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+}

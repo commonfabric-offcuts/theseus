@@ -1,4 +1,4 @@
-// The card is a projection of a reader's topic. It has no
+// The card projects a reader's topic or outcome. It has no
 // authority to answer, move or mark anything beyond the normal page actions.
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
@@ -11,7 +11,7 @@ import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
-import { dossierMap } from './wheelhouse-map.mjs';
+import { dossierMap, recentWork, topicTiles } from './wheelhouse-map.mjs';
 import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
 import { heartbeatControl, nextUpdate } from './wheelhouse-heartbeat.mjs';
@@ -20,8 +20,14 @@ export function workers(topic, participants, end) {
   // Membership alone is not evidence of work. Core may set observed just
   // because a question is waiting, even if the last post was long ago.
   const work = topic.work;
-  if (!work?.observed || !Number.isSafeInteger(work.seen_ms) || end - work.seen_ms > 3_600_000) return [];
+  if (!recentWork(work, end)) return [];
   return participants.filter(person => person.actor_id === work.by && person.active && person.enabled && !person.seat_ended);
+}
+
+// Use the same outcome_checks snapshot as the editable Target panel.
+export function outcomeHeading(view) {
+  if (!view || (view.kind.kind === 'keep' && view.target?.text == null && !view.counts.total)) return null;
+  return { text: view.target?.text, word: view.word, counts: view.counts };
 }
 
 async function askMessages(asks, topicId, read, current) {
@@ -60,9 +66,24 @@ async function deploymentTimes(read, current, activity) {
   return null;
 }
 
-export async function readWheelhouse({ topicId, viewer, read, current, compact = false }) {
-  const answer = await read('topic_pulse', { topic_id: topicId });
-  if (!current() || answer?.topic_id !== topicId) return null;
+async function outcomeMessages(asks, read, current) {
+  const grouped = new Map(), messages = new Map();
+  for (const ask of asks) {
+    if (ask.withheld) continue;
+    if (!grouped.has(ask.topic_id)) grouped.set(ask.topic_id, []);
+    grouped.get(ask.topic_id).push(ask);
+  }
+  for (const [id, group] of grouped) {
+    if (!current()) break;
+    for (const [key, item] of await askMessages(group, id, read, current)) messages.set(key, item);
+  }
+  return messages;
+}
+
+export async function readWheelhouse({ topicId, workspaceId, viewer, read, current, compact = false }) {
+  const answer = workspaceId ? await read('outcome_pulse', { workspace_id: workspaceId })
+    : await read('topic_pulse', { topic_id: topicId });
+  if (!current() || (workspaceId ? answer?.workspace_id !== workspaceId : answer?.topic_id !== topicId)) return null;
   const { pulse, refresh, heartbeat } = answer;
   if (pulse === null) return { pulse, refresh, heartbeat };
   const asks = answer.asks.filter(ask => ask.actor_id === viewer);
@@ -70,14 +91,20 @@ export async function readWheelhouse({ topicId, viewer, read, current, compact =
   if (compact) return { pulse, refresh, heartbeat, activity: answer.activity, asks: asks.filter(ask => !ask.checking) };
   // The summary contains neither answer fences nor deployment dates. Match
   // the reader's asks to the current messages, never to a similar excerpt.
-  const messages = await askMessages(asks, topicId, read, current);
+  // Match the Course read's fifty-topic window without walking folders
+  // or fetching a message history per tile.
+  const [messages, topics] = workspaceId ? await Promise.all([outcomeMessages(asks, read, current),
+    read('workspace_topics', { workspace_id: workspaceId, limit: 50 })]) : [await askMessages(asks, topicId, read, current)];
   if (!current()) return null;
   const deployments = await deploymentTimes(read, current, answer.activity).catch(() => null);
   if (!current()) return null;
   // Never resurrect an older excerpt after the named read withdrew it.
-  const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
+  const visible = asks.filter(ask => ask.withheld ||
+    messages.get(ask.message_id)?.topic_id === (workspaceId ? ask.topic_id : topicId));
   return { pulse, refresh, heartbeat, activity: answer.activity, asks: visible, messages, deployments,
     course: (answer.course ?? []).slice(0, 5), missing: answer.course_missing ?? 0,
+    ...(workspaceId ? { topicMap: topicTiles(topics, workspaceId, viewer, answer.activity.end_ms),
+      pipeline: answer.course_kind === 'pipeline' } : {}),
     tiles: answer.tiles ?? [] };
 }
 
@@ -128,7 +155,7 @@ function firstSummaryWords({ refresh, heartbeat }) {
 }
 
 function cardFor(doc, data, context) {
-  const { title, topicId, viewer, nameOf, open, current, readOnly, target, rows, topic, participants, looked } = context;
+  const { title, topicId, workspaceId, viewer, nameOf, open, current, readOnly, target, rows, topic, participants, looked } = context;
   const { pulse, asks, activity, deployments, messages, course, missing } = data;
   const node = (tag, className, words = '') => {
     const el = doc.createElement(tag);
@@ -168,7 +195,8 @@ function cardFor(doc, data, context) {
     card.append(node('div', 'wh-empty', firstSummaryWords(data)));
     return { card };
   }
-  const active = workers(topic, participants, activity.end_ms);
+  const active = workspaceId ? participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
+    person.active !== false && person.enabled !== false && !person.seat_ended) : workers(topic, participants, activity.end_ms);
   const byline = node('div', 'wh-byline');
   byline.append(compact ? '· written by ' : 'Written by ', node('strong', '', nameOf(pulse.writer_id)), ' at ', timeNode(pulse.written_ms, doc));
   if (compact) {
@@ -177,7 +205,7 @@ function cardFor(doc, data, context) {
     stripFor(doc, node, card, data, context, active, toggle);
     return { card };
   }
-  // The record does not say how many dossiers the writer consulted.
+  // Count open rows for this reader, independently of what the writer saw.
   const openCount = node('span', 'wh-open-count');
   byline.append(openCount);
   card.append(node('h3', 'wh-headline', pulse.headline), byline);
@@ -202,22 +230,26 @@ function cardFor(doc, data, context) {
   // A caught-up opening can paint before the complete list. Supply
   // titles and counts together when that list arrives.
   const labels = [];
-  const link = (id, label, style) => {
+  const link = (id, label, style, destination) => {
     const a = node('a', style, label);
-    a.href = routeHref(topicTarget(topicId, id));
+    const route = destination ?? (workspaceId ? topicTarget(id) : topicTarget(topicId, id));
+    a.href = routeHref(route);
     a.onclick = event => {
       if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
-      if (current()) open(id);
+      if (!current()) return;
+      if (workspaceId) context.openDestination(route, a.textContent);
+      else open(id);
     };
     return a;
   };
   const waits = node('div', 'wh-waits');
   for (const ask of asks) {
-    const item = messages.get(ask.message_id);
+    const item = ask.withheld ? null : messages.get(ask.message_id);
     const question = item && questionOf(item);
     if (item && (!question?.waiting_on?.includes(viewer) || question.state !== 'waiting')) continue;
-    const root = item?.stack_position?.root_id;
+    const root = item?.stack_position?.root_id ?? ask.root_id;
+    const destination = workspaceId ? topicTarget(ask.topic_id, ask.message_id) : null;
     const own = row => row.ask_id === item.id && row.actor_id === viewer;
     const choice = question?.choice_rows?.find(row => own(row) && row.revision === item.revision);
     const wait = item?.stack_position?.cover?.waiting?.find(own);
@@ -228,20 +260,23 @@ function cardFor(doc, data, context) {
     const description = node('div', 'wh-question', words);
     const detail = node('div', 'wh-detail');
     labels.push(titles => {
-      const from = titles.get(root);
+      const from = titles.get(workspaceId ? ask.topic_id : root);
       if (from && from !== words) detail.prepend(from, ' · ');
     });
-    detail.append('asked by ', nameOf(ask.by), ' · ', timeNode(ask.since_ms, doc));
+    detail.append('asked by ', nameOf(ask.by));
+    if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
     description.append(detail);
     const actions = node('div', 'wh-actions');
-    const controls = { viewer, topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
+    const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
     let answers;
     if (!readOnly && item && !question.archived && !ask.checking) {
       if (choice?.can_choose) {
         // The answered row leaves this list. Complete any Wiki navigation
         // from the confirmed receipt even if the Record is off page.
         answers = choiceControls(doc, { ...choice, can_close_stale: false },
-          { ...controls, committing: () => context.refresh });
+          { ...controls, committing: () => context.refresh, otherLabel: 'Other…',
+            otherReply: workspaceId ? (_, opener) =>
+              context.openDestination({ ...destination, land: 'question' }, words, opener) : undefined });
         for (const button of answers?.querySelectorAll('button[data-option]') ?? [])
           button.toggleAttribute('data-default', button.dataset.option === choice.default);
       } else {
@@ -250,9 +285,9 @@ function cardFor(doc, data, context) {
           answering: () => receipt => { if (receipt?.status === 'committed') context.refresh(); } });
       }
     }
-    if (root) actions.append(answers ?? link(root, 'Open', 'wh-open'));
+    if (root) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
     for (const button of actions.querySelectorAll('button, a'))
-      button.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, button.dataset.option, button.dataset.answer, button.className]);
+      button.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, button.dataset.option, button.dataset.answer, button.className]);
     entry.append(face(ask.by), description, actions);
     waits.append(entry);
   }
@@ -260,7 +295,16 @@ function cardFor(doc, data, context) {
   if (course.length || missing) {
     card.append(node('h4', 'wh-label', 'Course · next steps'));
     for (const step of course) {
-      const row = link(step.root_id, '', 'wh-step');
+      if (data.pipeline) {
+        const row = link(null, '', 'wh-step', { kind: 'item', id: workspaceId, item: String(step.number) });
+        row.dataset.whFocus = 'course:item:' + step.number;
+        const text = node('span', 'wh-step-words');
+        text.append(node('strong', '', step.section === 'now' ? 'Now' : 'Next'), ' · ' + step.number + ' ' + step.title);
+        row.append(text);
+        card.append(row);
+        continue;
+      }
+      const row = link(step.root_id, '', 'wh-step', workspaceId ? topicTarget(step.topic_id, step.root_id) : null);
       // The same dossier can also appear in Log. Restore the exact link.
       row.dataset.whFocus = 'course:' + step.root_id;
       const text = node('span', 'wh-step-words');
@@ -273,9 +317,10 @@ function cardFor(doc, data, context) {
       row.append(text);
       card.append(row);
     }
-    if (missing) {
-      const button = node('button', 'wh-missing',
-        missing === 1 ? '1 dossier has no next step' : `${missing} dossiers have no next step`);
+    const missingText = missing === 1 ? '1 dossier has no next step' : `${missing} dossiers have no next step`;
+    if (missing && workspaceId) card.append(node('p', 'wh-missing', missingText));
+    else if (missing) {
+      const button = node('button', 'wh-missing', missingText);
       button.type = 'button';
       button.dataset.whFocus = 'course:missing';
       button.setAttribute('aria-haspopup', 'dialog');
@@ -287,13 +332,13 @@ function cardFor(doc, data, context) {
   if (pulse.moves.length) {
     card.append(node('h4', 'wh-label', 'Log · latest moves'));
     for (const move of pulse.moves.slice(0, 3)) {
-      const row = link(move.root_id, '', 'wh-move');
+      const row = link(move.root_id, '', 'wh-move', workspaceId ? topicTarget(move.topic_id, move.root_id) : null);
       row.dataset.whFocus = move.root_id;
       const text = node('span', 'wh-move-words');
       text.append(move.words);
       row.title = move.words;
       labels.push(titles => {
-        const name = titles.get(move.root_id);
+        const name = titles.get(workspaceId ? move.topic_id : move.root_id);
         if (name && !move.words.startsWith(name)) text.prepend(node('strong', '', name), ' · ');
         row.title = text.textContent;
       });
@@ -303,15 +348,16 @@ function cardFor(doc, data, context) {
   }
   const section = node('section', 'wh-dossiers');
   const paintMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
-    more: context.mapOpener, details: data.tiles, asOf: activity.end_ms });
+    more: context.mapOpener, topics: Boolean(workspaceId), details: data.tiles, asOf: activity.end_ms });
   const updateMap = list => {
     if (labels.length) {
-      const titles = new Map(list.map(row => [row.root_id, row.title]));
+      const titles = workspaceId ? list.titles : new Map(list.map(row => [row.root_id, row.title]));
       for (const label of labels.splice(0)) label(titles);
     }
     paintMap(list);
   };
-  if (rows) updateMap(rows);
+  if (workspaceId) updateMap(data.topicMap);
+  else if (rows) updateMap(rows);
   else paintMap(null, context.openingCount);
   card.append(section);
   const people = node('div', 'wh-people');
@@ -321,7 +367,7 @@ function cardFor(doc, data, context) {
     member.append(face(person.actor_id), nameOf(person.actor_id));
     people.append(member);
   }
-  people.append(nextUpdate(node, doc, data.heartbeat));
+  if (!workspaceId || !readOnly) people.append(nextUpdate(node, doc, data.heartbeat));
   card.append(people);
   return { card, updateMap };
 }
@@ -332,7 +378,12 @@ export class TopicWheelhouse {
   constructor(options) {
     this.options = options;
     const { instance_id, actor, authority } = options.bootstrap;
-    this.key = 'theseus-wheelhouse-' + JSON.stringify([instance_id, actor, authority.authority_epoch, options.topicId]);
+    const { workspaceId, topicId } = options;
+    this.kind = workspaceId ? 'outcome' : 'topic';
+    this.field = workspaceId ? 'workspace_id' : 'topic_id';
+    this.target = { [this.field]: workspaceId ?? topicId };
+    const scope = workspaceId ? this.target : topicId;
+    this.key = 'theseus-wheelhouse-' + JSON.stringify([instance_id, actor, authority.authority_epoch, scope]);
   }
 
   clear() {
@@ -351,6 +402,7 @@ export class TopicWheelhouse {
 
   show(host, page = host, { feed = false, opening = false } = {}) {
     if (this.visit?.host === host) {
+      if (this.options.workspaceId) return this.refresh();
       // An unchanged caught-up heading can own focus while the list finishes.
       const sameHeading = page.childNodes.length === 1 && page.firstChild?.matches?.('h2') && page.isEqualNode(host);
       this.visit.fallback = [...(sameHeading ? host : page).childNodes];
@@ -381,7 +433,7 @@ export class TopicWheelhouse {
   }
 
   async setCadence(value, heartbeat, current, pin) {
-    const { authority, bootstrap, topicId, command, status } = this.options;
+    const { authority, bootstrap, command, status } = this.options;
     if (this.savingCadence || !current() || !heartbeat.can_change || this.options.context().readOnly ||
         value === heartbeat.cadence) return;
     if (!samePin(pin, authority())) return this.refresh();
@@ -389,14 +441,14 @@ export class TopicWheelhouse {
     if (!prior || prior.args.cadence !== value || prior.expected.cadence_revision !== heartbeat.revision ||
         !samePin(pin, prior.expected.authority)) {
       this.cadenceRequest = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
-        kind: 'topic.pulse_cadence', target: { topic_id: topicId }, args: { cadence: value },
+        kind: this.kind + '.pulse_cadence', target: this.target, args: { cadence: value },
         expected: { cadence_revision: heartbeat.revision, authority: pair(pin) } };
     }
     const request = this.cadenceRequest;
     const settle = receipt => {
       if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
           receipt.kind !== request.kind || receipt.recorded !== true) return false;
-      const saved = receipt.status === 'committed' && receipt.result?.topic_id === topicId &&
+      const saved = receipt.status === 'committed' && receipt.result?.[this.field] === this.target[this.field] &&
         receipt.result.cadence === value && receipt.result.revision === heartbeat.revision + 1;
       if (!saved && receipt.status !== 'rejected') return false;
       if (this.cadenceRequest === request) this.cadenceRequest = null;
@@ -420,14 +472,14 @@ export class TopicWheelhouse {
   }
 
   async update(button, revision, current, pin) {
-    const { authority, bootstrap, topicId, command, status } = this.options;
+    const { authority, bootstrap, command, status } = this.options;
     if (this.sending || !current() || this.options.context().readOnly) return;
     // Never send from a card read on an earlier connection. A fresh card
     // can start a new request, but must never rebind an unconfirmed one.
     if (!samePin(pin, authority())) return this.refresh();
     if (this.request?.expected.pulse_revision !== revision || !samePin(pin, this.request.expected.authority)) {
       this.request = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
-        kind: 'topic.pulse_refresh', target: { topic_id: topicId }, args: {},
+        kind: this.kind + '.pulse_refresh', target: this.target, args: {},
         expected: { pulse_revision: revision, authority: pair(pin) } };
     }
     const request = this.request;
@@ -436,7 +488,7 @@ export class TopicWheelhouse {
     const settle = receipt => {
       if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
           receipt.kind !== request.kind || receipt.recorded !== true) return false;
-      const committed = receipt.status === 'committed' && receipt.result?.topic_id === topicId &&
+      const committed = receipt.status === 'committed' && receipt.result?.[this.field] === this.target[this.field] &&
         receipt.result.revision === revision;
       if (!committed && receipt.status !== 'rejected') return false;
       if (this.request === request) this.request = null;
@@ -534,8 +586,10 @@ export class TopicWheelhouse {
       this.observer?.disconnect();
       if (feed) {
         this.options.hold(() => host.replaceChildren(card));
-      } else if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
-      if (!feed) {
+      } else if (this.options.workspaceId) {
+        host.replaceChildren(card);
+      } else {
+        if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
         this.card?.remove();
         host.after(card);
       }
@@ -569,7 +623,7 @@ export class TopicWheelhouse {
     }).catch(() => {
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
-      if (feed) {
+      if (feed || this.options.workspaceId) {
         // A failed expansion can keep its strip. An old full card has
         // answer buttons, so replace it with a fresh read affordance.
         if (expanded && this.card?.classList.contains('wh-compact')) {
@@ -589,7 +643,8 @@ export class TopicWheelhouse {
         retry.dataset.whFocus = 'toggle';
         retry.onclick = () => { if (current() && retry.isConnected) this.refresh(); };
         const focused = host.contains(host.ownerDocument.activeElement);
-        this.options.hold(() => host.replaceChildren(retry));
+        if (feed) this.options.hold(() => host.replaceChildren(retry));
+        else host.replaceChildren(retry);
         this.card = retry;
         this.updateMap = null;
         if (focused) retry.focus({ preventScroll: true });

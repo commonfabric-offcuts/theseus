@@ -1,3 +1,5 @@
+import { waitTotal } from './dossier-waits.mjs';
+import { waitsOn } from './topic-state.mjs';
 import { attachmentTitle, messagePreview } from './message-preview.mjs';
 import { NOTICE_DOCK_ROOT } from './open-dossiers.mjs';
 
@@ -30,6 +32,34 @@ export function dossierTiles(rows) {
   return { tiles, total };
 }
 
+export function recentWork(work, end) {
+  return work?.observed && Number.isSafeInteger(work.seen_ms) && end - work.seen_ms <= 3_600_000;
+}
+
+// The flat list includes topics in collapsed folders. Never imply an exact
+// total if Core stopped at the page or byte limit.
+export function topicTiles(page, workspaceId, viewer, end) {
+  const titles = new Map(), workers = new Set();
+  const rows = page.items.filter(row => {
+    if (row.workspace_id !== workspaceId || row.kind !== 'topic' || row.archived || row.replaced_by ||
+        row.state === 'done' || titles.has(row.id)) return false;
+    titles.set(row.id, row.title);
+    if (recentWork(row.work, end)) workers.add(row.work.by);
+    return true;
+  });
+  rows.sort((a, b) => b.activity_ms - a.activity_ms || b.message_count - a.message_count);
+  const tiles = rows.slice(0, 9).map((row, rank) => {
+    const last = row.latest_message;
+    const waiting = waitTotal(row.wait_counts) || Number(waitsOn(row).includes(viewer));
+    const working = recentWork(row.work, end);
+    return { id: row.id, title: row.title, size: sizeFor(rank), waiting, working, unread: row.unread,
+      stage: waiting ? 'Waiting on you' : working ? 'Working' : 'Open',
+      detail: { replies: row.message_count, last_ms: row.activity_ms,
+        now: last && !last.removed && !last.withheld ? last.opening : '' } };
+  });
+  return { tiles, total: rows.length, more: page.next_cursor != null, titles, workers };
+}
+
 function activityAge(last, asOf) {
   if (!Number.isFinite(last) || !Number.isFinite(asOf)) return '';
   const minutes = Math.floor((asOf - last) / 60000);
@@ -41,20 +71,22 @@ function activityAge(last, asOf) {
 
 // Dossiers may refill or move independently of this summary snapshot.
 // Join by root so a new row never inherits another dossier's activity.
-export function dossierMap(section, { node, link, current, openDock, openCount, more, details = [], asOf }) {
+export function dossierMap(section, { node, link, current, openDock, openCount, more, details = [], asOf, topics = false }) {
   const byRoot = new Map(details.map(item => [item.root_id, item]));
   let signature;
   return (rows, openingCount) => {
-    const data = rows ? dossierTiles(rows) : { total: openingCount, tiles: null };
+    const data = topics ? rows : rows ? dossierTiles(rows) : { total: openingCount, tiles: null };
     const next = JSON.stringify(data);
     if (next === signature) return;
     signature = next;
     const { total, tiles } = data;
-    openCount.textContent = ' · ' + total + (total === 1 ? ' open dossier' : ' open dossiers');
+    const count = String(total) + (data.more ? '+' : '');
+    const unit = topics ? 'topic' : 'dossier';
+    openCount.textContent = ' · ' + count + ' open ' + unit + (count === '1' ? '' : 's');
     if (!total) return section.replaceChildren();
     const focus = section.ownerDocument.activeElement?.dataset?.whFocus;
     const grid = node('div', 'wh-map');
-    const heading = node('h4', 'wh-label', 'Dossiers · ' + total);
+    const heading = node('h4', 'wh-label', (topics ? 'Topics · ' : 'Dossiers · ') + count);
     if (!tiles) {
       // The opening knows how many dossiers there are. Reserve the same
       // grid without making any partial rows focusable or actionable.
@@ -73,13 +105,14 @@ export function dossierMap(section, { node, link, current, openDock, openCount, 
       entry.dataset.whFocus = 'tile-' + id;
       entry.dataset.size = size;
       if (working) entry.dataset.working = '';
-      const detail = byRoot.get(id);
+      const detail = tile.detail ?? byRoot.get(id);
       const now = detail?.now && messagePreview({ body: detail.now });
       const age = detail && activityAge(detail.last_ms, asOf);
       const unreadText = unread > 0 ? unread + ' unread' : '';
       const meta = detail ? String(detail.replies) + (age ? ' · ' + age : '') : unreadText;
       entry.title = [title, stage, now, waiting && waiting + ' waiting on you', unreadText,
-        detail && detail.replies + (detail.replies === 1 ? ' reply' : ' replies'),
+        detail && detail.replies + (topics ? (detail.replies === 1 ? ' message' : ' messages') :
+          (detail.replies === 1 ? ' reply' : ' replies')),
         age && 'Last activity ' + (age === 'now' ? 'just now' : age + ' ago')].filter(Boolean).join(' · ');
       entry.setAttribute('aria-label', entry.title);
       const top = node('span', 'wh-tile-top');
@@ -92,15 +125,15 @@ export function dossierMap(section, { node, link, current, openDock, openCount, 
       entry.append(top, node('span', 'wh-tile-stage', now || stage), node('span', 'wh-tile-meta', meta));
       grid.append(entry);
     }
-    if (total > tiles.length) {
+    if (total > tiles.length || data.more) {
       // The popup keeps its opener for positioning and restoring focus.
       // Keep the same button across both list refills and card refreshes.
       more ??= node('button', 'wh-tile wh-more');
-      more.textContent = '+' + (total - tiles.length) + ' in Dossiers';
-      more.setAttribute('aria-haspopup', 'dialog');
-      more.setAttribute('aria-controls', 'open-dossiers-popup');
+      more.textContent = topics ? 'All topics' : '+' + (total - tiles.length) + ' in Dossiers';
+      if (!topics) more.setAttribute('aria-haspopup', 'dialog');
+      more.setAttribute('aria-controls', topics ? 'topic-navigation' : 'open-dossiers-popup');
       more.type = 'button';
-      more.dataset.whFocus = 'more-dossiers';
+      more.dataset.whFocus = topics ? 'more-topics' : 'more-dossiers';
       more.onclick = () => { if (current()) openDock(more); };
       grid.append(more);
     }

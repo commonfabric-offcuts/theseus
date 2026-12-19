@@ -302,7 +302,8 @@
 }
 /* Two title lines plus stage and activity, including padding and edges.
    Reserve the same tracks while the full list is still arriving. */
-#messages > .wheelhouse .wh-map:has(> :nth-child(9)) {
+#messages > .wheelhouse .wh-map:has(> :nth-child(9)),
+#outcome-wheelhouse .wh-map:has(> :nth-child(9)) {
   grid-auto-rows: minmax(calc(3.625rem + 16px), auto);
 }
 /* A manually reordered, tall tile at the end would otherwise spill
