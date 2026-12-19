@@ -1157,11 +1157,15 @@ export class Reader {
     for (const chip of this.$('reply-destination').querySelectorAll('button[data-destination]')) chip.setAttribute('aria-pressed', String(chip.dataset.destination === at));
   }
 
+  paintReplyTarget() {
+    this.callbacks.paintReplyTarget?.(this.$('reply-target'), this.mode === 'note' ? null : this.sessions?.reply, this.presentation);
+  }
+
   drawEditor() {
     this.input?.mentions?.close();
     const note = this.mode === 'note';
     this.images?.close();
-    this.callbacks.paintReplyTarget?.(this.$('reply-target'), note ? null : this.sessions?.reply, this.presentation);
+    this.paintReplyTarget();
     this.$('writing-label').textContent = note ? 'Private note' : 'Reply';
     this.paintNoteToggle();
     this.$('destination-label').hidden = note || (this.source.source_ref.kind === 'message' && !this.offered);
@@ -1640,6 +1644,7 @@ export class Reader {
     this.drawSource(this.source.body ?? '');
     if (!this.card) void this.callbacks.readDesign?.(this.sourceBody, this.source, this.presentation);
     this.paintOrigin(this.source);
+    this.paintReplyTarget();
     this.restoreVisiblePlace(place);
     this.callbacks.sourceRedrawn?.();
   }
