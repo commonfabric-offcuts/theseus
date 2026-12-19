@@ -110,6 +110,14 @@ try {
       const north = card.locator('button[data-option="North"]');
       await north.waitFor();
       assert.equal((await north.boundingBox()).height, 30);
+      const log = await card.locator('.wh-move-words').evaluateAll(rows => rows.map(row => ({
+        text: row.textContent, fits: row.scrollWidth <= row.clientWidth + 1,
+        wrapped: row.offsetHeight > parseFloat(getComputedStyle(row).fontSize) * 2,
+      })));
+      for (const [index, move] of moves.entries()) {
+        assert.ok(log[index].text.endsWith(move.words));
+        assert.ok(log[index].fits && (!phone || log[index].wrapped), 'The full Log move must be readable on the card');
+      }
       await shot('card');
       await card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' });
       const longer = 'The team repaired the bridge and marked the eastern approach, but the rangers need your approval to send the map before tomorrow’s briefing.';
