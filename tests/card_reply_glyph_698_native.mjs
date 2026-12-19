@@ -47,6 +47,12 @@ async function checkRow(card, phone) {
   return geometry;
 }
 
+const footerHeight = card => card.locator(':scope > .message-reactions').evaluate(foot => foot.getBoundingClientRect().height);
+const hoverCue = pill => pill.evaluate(node => ({
+  caret: getComputedStyle(node.querySelector('.message-reply-label'), '::after').content,
+  shadow: getComputedStyle(node).boxShadow,
+}));
+
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
@@ -104,6 +110,7 @@ try {
         return Boolean(foot && getComputedStyle(foot).display === 'grid');
       }), false, 'the bare dossier keeps its existing footer layout');
       assert.equal(await card.locator('.emoji-chip, .reaction-number').count(), 0);
+      let idleEmptyHeight;
       if (phone) {
         await card.scrollIntoViewIfNeeded();
         assert.equal(await reply.isVisible(), false, 'the pill is hidden on the unlit phone card');
@@ -119,12 +126,15 @@ try {
       }
       if (!phone) {
         assert.equal(await reply.isVisible(), false, 'an idle card has no empty reply control showing');
+        idleEmptyHeight = await footerHeight(card);
+        assert.equal(idleEmptyHeight, 32, 'the empty desktop footer fits one 2rem row');
         await card.focus();
         await reply.waitFor();
         await page.locator('body').evaluate(node => node.ownerDocument.activeElement.blur());
         await card.locator('.message-preview').hover();
       }
       await reply.waitFor();
+      if (!phone) assert.equal(await footerHeight(card), idleEmptyHeight, 'hover does not resize the empty desktop footer');
       const author = await card.locator(':scope > .message-author .author-name').innerText();
       assert.equal(await reply.getAttribute('aria-label'), 'Reply to ' + author);
       const empty = await checkRow(card, phone);
@@ -175,7 +185,10 @@ try {
         await page.locator('body').evaluate(node => node.ownerDocument.activeElement.blur());
       }
       await reply.waitFor({ state: 'hidden' });
-      assert.equal(await reply.evaluate(node => getComputedStyle(node).display), 'none', 'the idle pill occupies no footer width');
+      assert.deepEqual(await reply.evaluate(node => {
+        const { display, visibility } = getComputedStyle(node);
+        return { display, visibility };
+      }), { display: phone ? 'none' : 'flex', visibility: 'hidden' });
       const chipWidths = () => card.locator('.emoji-chip').evaluateAll(chips => chips.map(chip => chip.getBoundingClientRect().width));
       const idleChipWidths = await chipWidths();
       assert.equal(idleChipWidths.length, 4);
@@ -193,15 +206,11 @@ try {
       const addReaction = card.getByRole('button', { name: 'Add emoji reaction' });
       if (!phone) {
         await reply.scrollIntoViewIfNeeded();
-        const hoverCue = () => reply.evaluate(node => ({
-          caret: getComputedStyle(node.querySelector('.message-reply-label'), '::after').content,
-          shadow: getComputedStyle(node).boxShadow,
-        }));
         await reply.hover();
-        const onPill = await hoverCue();
+        const onPill = await hoverCue(reply);
         assert.notEqual(onPill.caret, 'none');
         await addReaction.hover();
-        const onReaction = await hoverCue();
+        const onReaction = await hoverCue(reply);
         assert.equal(onReaction.caret, 'none', 'the reaction button does not show the Reply caret');
         assert.notEqual(onReaction.shadow, onPill.shadow, 'the reaction button does not show the Reply hover ring');
       }
@@ -209,9 +218,14 @@ try {
       const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
       await picker.waitFor();
       if (phone) {
-        const sheet = await picker.boundingBox();
-        assert.ok(sheet && sheet.y > 0);
-        await page.touchscreen.tap(16, sheet.y / 2);
+        await page.waitForFunction(node => node.getAttribute('aria-busy') === 'false', await picker.elementHandle());
+        const point = await picker.evaluate(sheet => {
+          const { left, width, top } = sheet.getBoundingClientRect();
+          const x = left + width / 2, y = top / 2;
+          return sheet.ownerDocument.elementFromPoint(x, y)?.classList.contains('emoji-picker-backdrop') ? { x, y } : null;
+        });
+        assert.ok(point, 'the phone picker leaves an exposed backdrop above its sheet');
+        await page.touchscreen.tap(point.x, point.y);
       } else {
         const point = await reply.evaluate(button => {
           const strip = button.closest('.message-reactions');
@@ -239,8 +253,31 @@ try {
       }
       await assertReplyFocus(card);
 
-      let coverFooter;
+      let coverFooter, dense;
       if (!phone) {
+        for (const emoji of ['🔥', '🙌']) await commit({
+          method: 'agent_react', sender: agent, message_id: feedMessage, operation_id: topic + '-' + emoji, emoji,
+        });
+        await card.locator('[data-emoji="🙌"]').waitFor();
+        await page.mouse.move(4, 4);
+        await page.locator('body').evaluate(node => node.ownerDocument.activeElement.blur());
+        await reply.waitFor({ state: 'hidden' });
+        const idleHeight = await footerHeight(card);
+        const wraps = await reply.evaluate(pill => {
+          const emoji = pill.parentElement.querySelector('.message-emoji');
+          return pill.getBoundingClientRect().top >= emoji.getBoundingClientRect().bottom;
+        });
+        assert.equal(wraps, true, 'the packed desktop footer already reserves a separate Reply line while idle');
+        const denseChipWidths = await chipWidths();
+        await card.screenshot({ path: join(output, variant + '-dense-rest.png') });
+        await card.locator('.message-preview').hover();
+        await reply.waitFor();
+        const hoverHeight = await footerHeight(card);
+        assert.equal(hoverHeight, idleHeight, 'hover does not resize the packed desktop footer');
+        assert.deepEqual(await chipWidths(), denseChipWidths, 'hover does not resize chips in the packed desktop footer');
+        await card.screenshot({ path: join(output, variant + '-dense-hover.png') });
+        dense = { idleHeight, hoverHeight, chipWidths: denseChipWidths };
+
         const cover = page.locator(`#messages [data-cover-window-source="${root}"]`);
         await cover.getByRole('button', { name: 'Pop out cover' }).press('Enter');
         const panel = page.locator(`[data-window-cover="${root}"]`);
@@ -270,8 +307,43 @@ try {
       await assertReplyFocus(dossierCard);
 
       assert.equal(await page.locator('#reader').evaluate(node => node.open), false);
+      if (!phone) {
+        const askTopic = topic + '-permission';
+        await control({ method: 'navigation_topics', topics: [{ id: askTopic, title: 'Room setup' }] });
+        const question = 'May I set out the chairs?';
+        const { message_id: askId } = await commit({
+          method: 'agent_message', operation_id: askTopic + '-ask', whole_topic: true, topic_id: askTopic, sender: agent,
+          join: true, read: true, body: question,
+          post_args: {
+            addressees: [actor], intent: 'ask', go_ahead: true, divergence_reason: 'Separate permission request.',
+            ask_wait: {
+              root_id: null, cover_revision: 0,
+              questions: [{ actor_id: actor, text: question, options: [], default: null, reason: 'The organizer approves the room setup.' }],
+            },
+          },
+        });
+        const askPage = await context.newPage();
+        askPage.setDefaultTimeout(5000);
+        askPage.on('pageerror', error => errors.push(error.message));
+        await askPage.goto(origin + '/?topic=' + askTopic);
+        await askPage.locator('body[data-ready=true]').waitFor();
+        const askCard = askPage.locator(`#messages .message-card[data-id="${askId}"]:visible`);
+        const askReply = rowReply(askCard);
+        const yes = askCard.locator('span.reaction-choice[data-react="yes"]');
+        if (!await yes.isVisible()) await askCard.locator('.stack-head .stack-who').click();
+        await yes.hover();
+        await askReply.hover();
+        const onPill = await hoverCue(askReply);
+        assert.notEqual(onPill.caret, 'none');
+        for (const choice of ['yes', 'no']) {
+          await askCard.locator(`span.reaction-choice[data-react="${choice}"]`).hover();
+          const onChoice = await hoverCue(askReply);
+          assert.equal(onChoice.caret, 'none', 'the go-ahead choice does not show the Reply caret');
+          assert.notEqual(onChoice.shadow, onPill.shadow, 'the go-ahead choice does not show the Reply hover ring');
+        }
+      }
       assert.deepEqual(errors, []);
-      results.push({ variant, empty, rest, reacted, dossierRow, coverFooter });
+      results.push({ variant, empty, idleEmptyHeight, rest, reacted, dense, dossierRow, coverFooter });
       console.log(variant);
     } finally {
       await context.close();

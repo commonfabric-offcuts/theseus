@@ -2208,13 +2208,13 @@ a.cover-wait-source:hover{text-decoration:underline}
   .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>.message-card-reply)>.reaction-first{display:inline-flex}
 }
 .reply-stack[data-unframed=true] .message-card > .message-reactions > .message-card-reply { display:none; }
-/* Use the existing wrapping reaction row. An idle pill takes no space from the chips. */
+/* Chips wrap at full width. On desktop, keeping the pill in flow makes hover paint-only. */
 #messages .message-card-reply[data-reply-pill]{
   display:none;align-items:center;justify-content:center;gap:.38rem;
   box-sizing:border-box;width:10.5rem;height:2.1rem;min-height:0;margin-inline:auto;padding:0 .5rem;
   background:#151b1c;color:#9aa6a4;border:1px solid #3d4748;border-radius:.5rem;
   box-shadow:0 6px 18px -10px rgb(0 0 0/.8);font-size:.8rem;line-height:1;
-  opacity:0
+  visibility:hidden;opacity:0
 }
 #messages .message-reply-label{position:relative}
 #messages .message-card-reply[data-reply-pill] kbd{
@@ -2223,23 +2223,24 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 #messages .message-card:not([data-card-reply]):is(:focus-visible,:has(:focus-visible),[data-reply-draft]) [data-reply-pill],
 #messages .message-card:not([data-card-reply]) [data-reply-pill]:is(:focus,[data-reply-focus-return]){
-  display:inline-flex;opacity:1;animation:reply-pill-enter .18s ease-out
+  display:inline-flex;visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
 }
 #messages [data-reply-pill]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-@media(hover:hover){
+@media(hover:hover) and (pointer:fine){
+  #messages .message-card-reply[data-reply-pill]{display:inline-flex;height:2rem}
   #messages .message-card:not([data-card-reply]):hover [data-reply-pill]{
-    display:inline-flex;opacity:1;animation:reply-pill-enter .18s ease-out
+    visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
   }
-  #messages .message-reactions:hover:not(:has(:is(button:not([data-reply-pill]),a,.reaction-count,.reaction-pending):hover))>[data-reply-pill]{
+  #messages .message-reactions:hover:not(:has(>:not([data-reply-pill]):hover))>[data-reply-pill]{
     color:#e5edeb;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 6px 18px -10px rgb(0 0 0/.8)
   }
-  #messages .message-reactions:hover:not(:has(:is(button:not([data-reply-pill]),a,.reaction-count,.reaction-pending):hover)) [data-reply-pill] .message-reply-label::after{
+  #messages .message-reactions:hover:not(:has(>:not([data-reply-pill]):hover))>[data-reply-pill] .message-reply-label::after{
     content:"";position:absolute;inset-inline-start:calc(100% + 2px);width:1.5px;height:1em;
     background:currentColor;animation:reply-pill-caret 1s step-end infinite
   }
 }
 @media(hover:none),(pointer:coarse){
-  #messages .message-card:not([data-card-reply]).lit [data-reply-pill]{display:inline-flex;opacity:1}
+  #messages .message-card:not([data-card-reply]).lit [data-reply-pill]{display:inline-flex;visibility:visible;opacity:1}
   #messages .message-card-reply[data-reply-pill]{width:7.25rem;height:44px}
   #messages .message-card-reply[data-reply-pill] kbd,
   #messages .message-card-reply[data-reply-pill] .message-reply-label::after{display:none}
