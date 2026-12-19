@@ -133,6 +133,7 @@ COMMANDS = {
     "participation.set": "_command_participation_set",
     "topic.update": "_command_topic_update",
     "topic.pulse": "_command_topic_pulse",
+    "topic.pulse_refresh": "_command_topic_pulse_refresh",
     "topic_pin.set": "_command_topic_pin_set",
     "delivery.ack": "_command_delivery_ack",
     "memory.create": "_command_memory_create", "memory.revise": "_command_memory_revise",
@@ -315,6 +316,7 @@ EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
 EXPECTED["topic.pulse"] = {"pulse_revision"}
+EXPECTED["topic.pulse_refresh"] = {"pulse_revision"}
 REQUIRED_EXPECTED["topic.pulse"] = "pulse_revision"
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}

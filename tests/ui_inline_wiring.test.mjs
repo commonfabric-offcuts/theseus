@@ -7156,6 +7156,19 @@ test('1007 supplies a new prefill to an empty Tell and preserves writing already
   assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
 });
 
+test('1404 changing the Wiki subject keeps writing and uses the new keeper instead of a prefill', () => {
+  const f = pencil894(null, { popped: false });
+  f.write('');
+  const wiki = { id: 'wiki-records', name: 'Records', topic_id: 't1', keeper: { id: 'keeper' } };
+  f.inline.popWikiMessage(wiki, null);
+  f.write('Keep my note about the harbor.');
+  const other = { ...wiki, id: 'wiki-maps', keeper: { id: 'maps' } };
+  f.inline.popWikiMessage(other, null, { prefill: 'A default question.' });
+  assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: other.id });
+  assert.deepEqual(f.editor.draft.addressees, ['maps']);
+  assert.equal(f.editor.draft.body, 'Keep my note about the harbor.');
+});
+
 test('1237 Tell from a Wiki front page keeps the Wiki subject and existing writing', () => {
   const f = pencil894(null, { popped: false });
   f.write('');
