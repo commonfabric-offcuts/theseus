@@ -55,9 +55,11 @@ function choiceMessageNodes(doc, text, fences) {
   return nodes;
 }
 
-export function drawChoiceMessage(doc, row, { body, truncated }, topicId, messageId, { cover = false } = {}) {
-  const words = element(doc, 'div', 'cover-words cover-choice-message');
+export function drawChoiceMessage(doc, row, { body, truncated }, topicId, messageId, { cover = false, payloadTitle } = {}) {
   const { fences, draft } = cover ? choiceFences(body, truncated) : {};
+  // A matching title can stand in for prose, but has no block Copy control.
+  if (payloadTitle && !truncated && !fences?.size && body.trim() === payloadTitle) return;
+  const words = element(doc, 'div', 'cover-words cover-choice-message');
   if (draft) {
     words.append(...choiceMessageNodes(doc, body, fences));
     const copy = fenceCopyButton(doc, draft);

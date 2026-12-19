@@ -172,6 +172,32 @@ test('1396 a single dominant draft stays whole on both Ask and proposed payload 
   }
 });
 
+test('1396 an Ask whose heading is the opening fence keeps the entire draft', () => {
+  const wait = { actor_id: 'owner', ask_id: 'm-draft', revision: 1, text: '~~~text', options: ['Send', 'Revise'],
+    ask_context: { body: fencedDraft, revision: 1, truncated: false } };
+  const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+  assert.equal(of(sheet, 'md-pre')[0]?.text, draftLines);
+  assert.equal(of(sheet, 'cover-choice-more').length, 0);
+  assert.equal(of(sheet, 'cover-copy-message')[0]?.text, 'Copy message');
+});
+
+test('1396 matching payload titles suppress duplicate prose but retain fenced text', () => {
+  configureCoverActions({ accept() {} });
+  try {
+    const show = text => coverSheet(miniDocument(), { ...COVER, waiting: [],
+      payload: { ...COVER.payload, text, choice_context: { body: text, revision: 1, truncated: false } } }, context());
+    assert.equal(of(show('Meet at noon.'), 'cover-choice-message').length, 0);
+    const sheet = show('~~~Meet at noon.~~~');
+    assert.equal(of(sheet, 'md-pre')[0]?.text, 'Meet at noon.');
+    assert.equal(of(sheet, 'cover-copy-message')[0]?.text, 'Copy message');
+    const quoted = show('> ~~~Meet at noon.~~~');
+    assert.equal(of(quoted, 'fence-copy').length, 1);
+    assert.equal(of(quoted, 'cover-copy-message').length, 0);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('1396 mixed previews keep the fold, with a Copy control for each available fence', () => {
   for (const body of [fencedDraft + '\n\n~~~other~~~', 'Background. '.repeat(30) + '\n' + fencedDraft]) {
     const sheet = draftAsk(body);

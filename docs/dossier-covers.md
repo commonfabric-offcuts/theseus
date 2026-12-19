@@ -663,6 +663,9 @@ An Ask or proposed payload shows a draft in full when its message has one
 top-level fence and the text inside is longer than the surrounding prose.
 **Copy message** below the draft copies just the text inside the fence.
 This shortcut requires the complete source and no other fenced blocks.
+The preview keeps a fenced draft even when its opening line doubles as
+the question or its text matches the payload title. Beside an HTML
+preview, code blocks keep **Copy** and the surrounding prose stays literal.
 
 After a choice, go-ahead answer, or acceptance commits from the block, a
 three-second receipt holds its place. A recorded choice then appears in

@@ -15,6 +15,9 @@ const draft = ['Hello team,', '', '  Here is the reference for Friday’s worksh
   '• Markers', '• Tape', '• Scissors', '', 'Meet in the courtyard.', 'See you there!', '  Sam  ', ''].join('\n');
 const fenced = '```text\n' + draft + '\n```';
 const question = 'Send the workshop reminder?';
+const bareDraft = Array.from({ length: 18 }, (_, i) => 'Workshop reminder line ' + (i + 1)).join('\n');
+const sameTitle = '~~~Meet at noon.~~~';
+const literalStands = 'Before **literal**\n~~~html\n<button>Run</button>\n~~~\n~~~text\nCopy beside HTML\n~~~\nAfter *literal*';
 const section = 'agenda'.repeat(34);
 const notes = 'Opening notes\n\n~~~\n' + section + '\n~~~\n\nClosing notes';
 async function quoteAcrossFence(page, details) {
@@ -46,7 +49,7 @@ async function quoteAcrossFence(page, details) {
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
-  for (const kind of ['ask', 'payload-black', 'payload-paper', 'mixed']) {
+  for (const kind of ['ask', 'payload-black', 'payload-paper', 'mixed', 'bare-ask', 'payload-same']) {
     const topic = 'cover-copy-' + kind;
     const [created] = await control({ method: 'navigation_topics', topics: [{ id: topic,
       title: 'Workshop reminder', participants: [agent] }] });
@@ -58,18 +61,21 @@ try {
     const post = { method: 'agent_message', topic_id: topic, join: true };
     if (kind.startsWith('payload-')) {
       const root = created.result.message_id;
-      const reply = await commit('draft', { ...post, body: 'Draft for Friday\n\n' + fenced,
+      const same = kind === 'payload-same';
+      const reply = await commit('draft', { ...post, body: same ? sameTitle : 'Draft for Friday\n\n' + fenced,
         source: 'topic', reply_to: root, reply_without_quote: 'Please check the draft.' });
       await commit('name', { method: 'stack_act', kind: 'stack.name', message_id: root, args: { name: 'Workshop reminder' } });
       await commit('cover', { method: 'stack_act', kind: 'stack.cover', message_id: root,
-        args: { nature: 'Design', stands: 'The reminder is ready to review.', sections: { what: notes },
-          payload: { kind: 'preview', text: 'Check the workshop reminder', message_id: reply.message_id } } });
+        args: { nature: 'Design', stands: same ? literalStands : 'The reminder is ready to review.', sections: { what: notes },
+          payload: { kind: 'preview', text: same ? sameTitle : 'Check the workshop reminder', message_id: reply.message_id } } });
     } else {
+      const bare = kind === 'bare-ask';
       await commit('ask', { ...post, whole_topic: true, read: true,
-        body: question + '\n\n' + fenced + (kind === 'mixed' ? '\n\nAnother version\n\n~~~Later~~~' : ''),
+        body: bare ? '~~~text\n' + bareDraft + '\n~~~'
+          : question + '\n\n' + fenced + (kind === 'mixed' ? '\n\nAnother version\n\n~~~Later~~~' : ''),
         post_args: { addressees: [actor], intent: 'ask', divergence_reason: 'Keep the reminder in its own dossier.',
           ask_wait: { root_id: null, cover_revision: 0, questions: [
-            { actor_id: actor, text: question, options: ['Send', 'Revise'], default: 'Send', reason: null },
+            { actor_id: actor, text: bare ? '~~~text' : question, options: ['Send', 'Revise'], default: 'Send', reason: null },
           ] } } });
     }
   }
@@ -119,7 +125,7 @@ try {
       assert.ok(layout.inside && layout.clear && layout.overflow <= 1 && (!phone || layout.button >= 44), JSON.stringify(layout));
       return button;
     };
-    for (const kind of ['ask', 'payload', 'mixed']) {
+    for (const kind of ['ask', 'payload', 'mixed', 'bare-ask', 'payload-same']) {
       const key = [width, look, kind].join('-');
       // Keep each fixture's reads and draft saves in its own document.
       const page = await context.newPage();
@@ -129,7 +135,7 @@ try {
       await page.goto(origin + '/?topic=cover-copy-' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
-      const row = page.locator('#messages .dossier-cover ' + (kind === 'payload' ? '.cover-payload' : '.cover-wait'));
+      const row = page.locator('#messages .dossier-cover ' + (kind.startsWith('payload') ? '.cover-payload' : '.cover-wait'));
       const fence = row.locator('.cover-choice-message .md-fence').first();
       const more = row.locator('.cover-choice-more'), message = row.getByRole('button', { name: 'Copy message', exact: true });
       await row.locator('.cover-choice-message').waitFor();
@@ -147,15 +153,23 @@ try {
           await press(more);
         }
       } else {
+        const expected = kind === 'bare-ask' ? bareDraft : kind === 'payload-same' ? 'Meet at noon.' : draft;
         assert.equal(await more.count(), 0);
-        assert.equal(await fence.textContent(), draft);
+        assert.equal(await fence.textContent(), expected);
         assert.ok(await message.isVisible());
-        await copy(button, draft);
-        await copy(button, draft, true);
+        await copy(button, expected);
+        await copy(button, expected, true);
         await message.scrollIntoViewIfNeeded();
         await page.screenshot({ path: join(out, key + '-action.png'), animations: 'disabled' });
-        await copy(message, draft);
-        await copy(message, draft, true);
+        await copy(message, expected);
+        await copy(message, expected, true);
+        if (kind === 'payload-same') {
+          const stands = page.locator('#messages .cover-stands');
+          assert.equal(await stands.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
+          assert.match(await stands.textContent(), /Before \*\*literal\*\*/);
+          assert.match(await stands.textContent(), /After \*literal\*/);
+          await copy(await check(stands.locator('.md-fence'), key + '-stands'), 'Copy beside HTML');
+        }
         if (!phone && kind === 'ask') {
           await page.emulateMedia({ colorScheme: 'dark' });
           await page.evaluate(() => { window.denyCopy = true; });

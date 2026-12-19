@@ -26,6 +26,7 @@ import { linkNode, writtenLink } from './links.mjs';
 import { clock, timeNode } from './times.mjs';
 import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
+import { fenceOpen } from './fences.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
@@ -371,7 +372,8 @@ function askCardContext(context, question) {
   const source = context.body.slice(prefix.length);
   const firstBreak = source.indexOf('\n');
   const opening = firstBreak < 0 ? source : source.slice(0, firstBreak);
-  if (opening.trim() !== question.trim()) return context;
+  // A question derived from the first line can itself be the fence opener.
+  if (opening.trim() !== question.trim() || fenceOpen(opening.trimEnd())) return context;
   // Keep any leading quote, including its original Markdown and the break
   // before later context, while the question is shown in the heading.
   const rest = firstBreak < 0 ? '' : source.slice(firstBreak);
@@ -757,15 +759,25 @@ function coverStands(doc, text, cover, context, quote, readerWait) {
       continue;
     }
     if ((plain && !(hasChart && nodes[0] === node && blocks[0]?.kind === 'paragraph')) || (hasFence && !hasChart)) {
+      // Keep prose around sandboxed HTML literal. Only ordinary fences in
+      // that prose use the code renderer, mapped back to the full Stands.
       const first = nodes[0] === node && blocks[0]?.kind === 'paragraph' ? blocks[0] : null;
+      let at = first?.end ?? 0;
       if (first) {
         const opening = literal(doc, fragment.text.slice(0, first.end), fragment.offset);
         words.append(opening);
         coverWaitPositions.set(words, { parent: words, after: opening });
-        if (first.end < fragment.text.length) {
-          words.append(literal(doc, fragment.text.slice(first.end), fragment.offset + first.end));
-        }
-      } else words.append(node);
+      }
+      for (const block of blocks) {
+        if (!block.fenced) continue;
+        if (at < block.start) words.append(literal(doc, fragment.text.slice(at, block.start), fragment.offset + at));
+        const [fence] = formatNodes(fragment.text.slice(block.start, block.end), { doc, copyFences: true });
+        words.append(fence);
+        parts.push({ node: fence, offset: fragment.offset + block.start, end: fragment.offset + block.end });
+        at = block.end;
+      }
+      if (!at) words.append(node);
+      else if (at < fragment.text.length) words.append(literal(doc, fragment.text.slice(at), fragment.offset + at));
       continue;
     }
     words.classList.add('formatted');
@@ -1061,8 +1073,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (credit) row.append(credit);
     }
     const context = payload.choice_context;
-    if (canAccept && context && (context.truncated || context.body.trim() !== payload.text)) {
-      drawChoiceMessage(doc, row, context, ctx.topicId, payload.message_id, { cover: true });
+    if (canAccept && context) {
+      drawChoiceMessage(doc, row, context, ctx.topicId, payload.message_id, { cover: true, payloadTitle: payload.text });
     }
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
