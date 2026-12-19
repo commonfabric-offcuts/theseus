@@ -104,3 +104,22 @@ prefix, the exact continuation confirms which outcome Notebook rows may be
 restored. Current titles follow
 revisions, and deletion removes the projection without erasing any reader's
 star. See [Notebook page actions](notebook-pages.md).
+
+## Pictures (1416)
+
+A picture star belongs to one reader, topic, message and attachment. The
+`image.star` command takes those last three IDs in the target, a boolean
+`starred` and the expected `star_revision` for that picture. A message
+`source` with pictures includes the reader's `image_stars` states. Undo is a
+second fenced change. Only the reader gets the `image_star` change for the
+topic. The ordered index and revision fences use private keyed metadata. Each reader
+can keep up to 1,024 active stars per topic. Inaccessible entries yield their
+space when the index is full.
+
+The first five pictures share the existing `outline_star_pages` request.
+`image_stars` takes a topic ID, optional exclusive cursor and page limit.
+It verifies the current topic, whisper audience and attachment before showing
+a name. A removed message leaves only a removal placeholder. The list follows
+dossiers and Notebook pages. A click opens the picture page. Option-click
+opens or raises the picture window without changing pages on a wide screen.
+On phones, hold the row for its menu.

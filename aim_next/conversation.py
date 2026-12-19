@@ -1236,6 +1236,8 @@ class Conversation:
         from .ask_choice_views import reply_choice
         ref = args.get("source_ref", args)
         source = self._source(db, actor, ref, include_edit_echo=True)
+        if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal")):
+            self._source_image_stars(db, actor, source)
         if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal") or source.get("withdrawal")):
             current = source["revision"]
             if "edit_history_before" in ref:

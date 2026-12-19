@@ -1,5 +1,6 @@
 import { imageDensity } from './image-view.mjs';
 import { attachmentMenuItems, verifiedImage } from './image-rail-menu.mjs';
+import { paintPictureStar } from './image-stars.mjs';
 import { imageUpdate } from './image-update.mjs';
 import { messageLink } from './links.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -65,7 +66,10 @@ export class ImagePage {
     try {
       const media = await verifiedImage(this.handles, this.ref, current, this.cached);
       if (!current()) return;
-      if (this.cached && this.url && this.cached.attachment.sha256 === media.attachment.sha256) {
+      if (this.cached && this.url && this.cached.source.topic_id === media.source.topic_id &&
+          this.cached.attachment.sha256 === media.attachment.sha256) {
+        this.cached = media;
+        this.refreshStar?.(media);
         void this.refreshAsk?.();
         return true;
       }
@@ -110,7 +114,7 @@ export class ImagePage {
       const download = doc.createElement('a'); download.href = this.url; download.download = media.attachment.name;
       download.textContent = 'Download';
       download.setAttribute('aria-label', 'Download ' + media.attachment.name);
-      const source = doc.createElement('a'); source.href = messageLink(media.source.topic_id, this.ref.source_ref.id); source.textContent = 'Open its message';
+      const source = doc.createElement('a'); source.href = messageLink(media.source.topic_id, this.ref.source_ref.id); source.textContent = 'Open message ›';
       const actions = doc.createElement('p'); actions.append(source, ' · ', download, zoom);
       const notice = doc.createElement('span');
       notice.className = 'image-page-notice';
@@ -159,6 +163,10 @@ export class ImagePage {
       return element;
     };
     button('Copy image').onclick = () => copy.act();
+    const star = button('☆ Star');
+    star.className = 'picture-star';
+    this.refreshStar = latest => paintPictureStar(star, this.handles, latest, active, report, true);
+    this.refreshStar(media);
     const origin = {}, update = imageUpdate(this.handles, media, win, origin);
     this.refreshAsk = null;
     if (!update) return;

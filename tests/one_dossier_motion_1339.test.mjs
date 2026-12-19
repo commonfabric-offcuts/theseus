@@ -177,7 +177,7 @@ test('the Outline waits before learning an order that could repaint, and recheck
   const win = {}, landing = Promise.withResolvers(), calls = [];
   const rail = Object.assign(Object.create(OutlineRail.prototype), {
     doc: { defaultView: win }, run: 1, handles: {},
-    dossiers: { states: new Map() }, notebookStars: { states: new Map() },
+    dossiers: { states: new Map() }, notebookStars: { states: new Map() }, imageStars: { states: new Map() },
     pages: { get order() { calls.push('order'); return null; } },
     paint: () => calls.push('paint'),
   });
