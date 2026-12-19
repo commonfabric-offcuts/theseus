@@ -785,18 +785,35 @@ export class OpenDossiers {
     this.shown();
   }
 
-  // The reader's changes stream echoes the Archive as an act and, for
-  // questions, a waiting change. Only this exact pair is already applied.
+  // A live act can beat the HTTP receipt. Hold just one candidate echo
+  // for a single center Archive. Other changes still refresh immediately.
   archivedChange(topic, version) {
     const saved = this.localArchive;
-    return Boolean(saved && topic === saved.topic_id && version === saved.acts_version);
+    if (saved && topic === saved.topic_id && version === saved.acts_version) return true;
+    if (!topic || !Number.isSafeInteger(version) || version <= 0 || this.narrowed ||
+        this.archiveFolds.size !== 1) return false;
+    const [[id, fold]] = this.archiveFolds;
+    if (!fold.center || fold.settled) return false;
+    if (fold.echo) return fold.echo.topic === topic && fold.echo.version === version;
+    fold.echo = { topic, version };
+    // A slow or lost reply must not suppress another device's edit.
+    this.win.setTimeout(() => {
+      if (this.archiveFolds.get(id) === fold && !fold.settled && this.readCurrent()) this.invalidate();
+    }, 1000);
+    return true;
   }
 
   archiveReadingCurrent(answer, trigger, windows) {
+    if (windows) {
+      let echo;
+      for (const { scope, items } of windows) for (const item of items) {
+        if (scope.kind !== 'actor' || !['acts', 'waiting'].includes(item.resource_kind) ||
+            echo && (echo.resource_id !== item.resource_id || echo.version !== item.version)) return false;
+        echo = item;
+      }
+      return Boolean(echo && this.archivedChange(echo.resource_id, echo.version));
+    }
     if (!this.localArchive) return false;
-    if (windows) return windows.some(({ items }) => items.length) && windows.every(({ scope, items }) =>
-      !items.length || scope.kind === 'actor' && items.every(item =>
-        ['acts', 'waiting'].includes(item.resource_kind) && this.archivedChange(item.resource_id, item.version)));
     // A reading-only notification can follow the Archive even when the
     // changes cursor was just opened. An all-read topic has no unread dots
     // to reconcile. Live content, membership and forced reads stay separate.
@@ -1267,7 +1284,8 @@ export class OpenDossiers {
     const restores = rows.map(button => foldDossierRow(button, focus));
     hold.restore();
     const rail = row ? Boolean(this.rail?.list.list.contains(row)) : Boolean(this.rail && !this.popup.open);
-    const fold = { hold, page: rail ? this.railPage : this.unfiltered, rail };
+    const fold = { hold, page: rail ? this.railPage : this.unfiltered, rail, center: !row };
+    if (this.archiveFolds.get(id)?.echo) this.invalidate();
     this.archiveFolds.set(id, fold);
     const current = () => this.epoch === epoch && this.readCurrent() && this.archiveFolds.get(id) === fold;
     return {
@@ -1279,6 +1297,7 @@ export class OpenDossiers {
             !page.busy && !page.dirty && page.items === items && items.get(id) === saved &&
             Number.isSafeInteger(page.listCount) && page.listCount >= items.size &&
             result?.changed && result.message_id === id && Number.isSafeInteger(result.acts_version) &&
+            (!fold.echo || fold.echo.topic === result.topic_id && fold.echo.version === result.acts_version) &&
             Number.isSafeInteger(result.through) && latest?.through === result.through &&
             saved.placement.observed_through <= result.through && saved.placement.aside_revision < result.aside_revision &&
             latest?.root_id === id && latest.aside_revision === result.aside_revision && latest.below && !latest.trashed &&
@@ -1322,6 +1341,7 @@ export class OpenDossiers {
         for (const restore of restores) restore();
         this.paint();
         anchor.restore();
+        if (fold.echo) this.invalidate();
       },
     };
   }

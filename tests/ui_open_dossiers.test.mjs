@@ -425,3 +425,33 @@ test('late Archive and Undo keep a newer count and a replacement row', async () 
   other.fold.restore({ ...receipt, through: null, aside_revision: 4 });
   assert.equal(other.page.items.get(id).unread, 4);
 });
+
+test('an early Archive echo waits for its receipt, but a different change still refreshes the Dock', () => {
+  const pending = () => {
+    const state = archiving();
+    state.dock.win = { setTimeout(callback) { state.expire = callback; } };
+    const event = { resource_id: 't', resource_kind: 'acts', version: 12 };
+    const changes = [{ scope: { kind: 'actor' }, items: [event, { ...event, resource_kind: 'waiting' }] }];
+    assert.ok(state.dock.archiveReadingCurrent({}, 'commit', changes));
+    assert.ok(state.dock.archivedChange('t', 12));
+    assert.ok(!state.dock.archivedChange('t', 13));
+    assert.ok(!state.dock.archivedChange('t', undefined));
+    assert.ok(!state.dock.archivedChange('other', 12));
+    assert.equal(state.page.dirty, false);
+    return state;
+  };
+  const ok = pending();
+  ok.fold.confirmed(ok.receipt, ok.latest);
+  ok.expire();
+  assert.equal(ok.page.dirty, false);
+  assert.equal(ok.page.items.has(ok.id), false);
+  const newer = pending();
+  newer.fold.confirmed({ ...newer.receipt, acts_version: 13 }, newer.latest);
+  assert.equal(newer.page.dirty, true);
+  const refused = pending();
+  refused.fold.restore();
+  assert.equal(refused.page.dirty, true);
+  const late = pending();
+  late.expire();
+  assert.equal(late.page.dirty, true);
+});

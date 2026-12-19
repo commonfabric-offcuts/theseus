@@ -77,6 +77,8 @@ try {
         init = { ...init, body: JSON.stringify(req) };
       }
       const response = await fetch.call(this, input, init);
+      // Give the live act a chance to reach the page before fetch resolves.
+      if (run.scenario === 'delayed') await new Promise(resolve => setTimeout(resolve, 350));
       run.receipt = elapsed();
       return response;
     };
@@ -169,7 +171,15 @@ try {
     console.log(summary, 'Dock reads', reads.length, 'through landing', reads.filter(t => t < result.end).length);
     assert.ok([result.start, result.gone, result.next, result.shelf, result.clear, result.end, result.receipt].every(Number.isFinite));
     if (scenario !== 'refused') {
-      const [undo] = await Promise.all([page.waitForResponse(aside), notice.getByRole('button', { name: /Undo/ }).click()]);
+      // Undo restores its row optimistically. Let its authoritative pass
+      // finish before measuring a new Archive on the same list.
+      const undoPage = async response => {
+        if (!response.url().endsWith('/api/view') || response.request().postDataJSON()?.name !== 'topic_open_dossiers') return false;
+        const answer = await response.json();
+        return answer.next_cursor === null && (answer.counts?.open_dossiers ?? answer.counts?.open) === 657;
+      };
+      const [undo] = await Promise.all([page.waitForResponse(aside), page.waitForResponse(undoPage),
+        notice.getByRole('button', { name: /Undo/ }).click()]);
       assert.equal((await undo.json()).status, 'committed');
       await restored();
     }

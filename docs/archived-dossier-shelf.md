@@ -18,7 +18,9 @@ Single Dossier reuses the prepared next dossier and puts a copy of the
 outgoing one on the shelf. Layout and live refreshes can wait for landing.
 If the saved position still matches the Dock row, the Dock removes that row
 and adjusts its count locally. A new reply, changed star, filtered list or
-newer position still goes through the normal refresh. Undo restores the
+newer position still goes through the normal refresh. If a live act arrives
+first, the Dock waits up to one second for a matching receipt. A different
+version or a refusal triggers a fresh read. Undo restores the
 old rank until the next read, keeping any newer count and leaving New cleared.
 
 Read Archive candidates through the existing reader-act index. In topics and Conversations,
