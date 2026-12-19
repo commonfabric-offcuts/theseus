@@ -12564,15 +12564,19 @@ async function initialize() {
       return;
     }
     writeTopicOnArrival({ route, topic, registry, shell, field: pickTopicAgents ? null : inline.field, current: still });
-    const landOnUnread = () => {
-      if (!still()) return;
-      // Pressing the unread count in the phone drawer closes it like any move.
-      if (shell.drawer?.isOpen()) shell.drawer.close();
-      if (!views.oldestUnread && singleDossier?.enabled)
-        return startSingleDossier({ serial: arrivalNavigation, current: still });
-      return landUnreadMessage(views.oldestUnread, { still });
+    const landOnUnread = async () => {
+      try {
+        if (!still()) return;
+        // Pressing the unread count in the phone drawer closes it like any move.
+        if (shell.drawer?.isOpen()) shell.drawer.close();
+        if (!views.oldestUnread && singleDossier?.enabled)
+          return await startSingleDossier({ serial: arrivalNavigation, current: still });
+        return await landUnreadMessage(views.oldestUnread, { still });
+      } finally {
+        finishDossierArrival();
+      }
     };
-    if (atUnread) run(() => firstReading.then(landOnUnread).finally(finishDossierArrival));
+    if (atUnread) run(() => firstReading.then(landOnUnread));
     if (atLatest && result.summary.latest_message_id) {
       const gesture = readingGesture;
       const current = () => still() && gesture === readingGesture;

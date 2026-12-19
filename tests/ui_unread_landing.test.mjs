@@ -15,7 +15,7 @@ const source = app.slice(app.indexOf('async function loadToUnread()'), app.index
 const landing = app.slice(app.indexOf('function landOn(id,'), app.indexOf('// A rail landing'));
 const reading = app.slice(app.indexOf('function readingAllowed()'), app.indexOf('// A card counts as on screen'));
 const arrivalStart = app.indexOf('    const landOnUnread = ');
-const arrivalEnd = app.indexOf('    if (atUnread) run(() => firstReading.then(landOnUnread).finally(finishDossierArrival));', arrivalStart);
+const arrivalEnd = app.indexOf('    if (atUnread) run(() => firstReading.then(landOnUnread));', arrivalStart);
 assert.ok(arrivalStart >= 0 && arrivalEnd > arrivalStart);
 const arrival = app.slice(arrivalStart, arrivalEnd);
 function fixture({ renewed = false, fold = 'folded' } = {}) {
@@ -34,7 +34,8 @@ function fixture({ renewed = false, fold = 'folded' } = {}) {
   const entry = { dataset: { id: 'old', seq: '1' }, isConnected: true,
     closest: selector => selector === '.reply-stack' ? { dataset: { fold } } : null };
   const later = { dataset: { id: 'later', seq: '2' }, isConnected: true };
-  const bindings = { stackFeed: null, shell: { drawer: { isOpen: () => false } }, views: { line: { id: 'old' }, oldestUnread: { id: 'old' },
+  let arrivals = 0;
+  const bindings = { finishDossierArrival() { arrivals++; }, stackFeed: null, shell: { drawer: { isOpen: () => false } }, views: { line: { id: 'old' }, oldestUnread: { id: 'old' },
     messages: new Map([['old', { id: 'old', seq: 1, topic_id: 'beds', author_id: 'outside', stack_position: { root_id: 'root' } }], ['later', { id: 'later', seq: 2, topic_id: 'beds', author_id: 'outside' }]]), runOf: () => 'run', sighted() {} },
     loadUntil: async wanted => { transient = true; actions.noteRead(); if (wanted()?.id === 'root' && renewed) { revision = 3; marks.learn('old', 3); } return entry; },
     entries: () => [entry, later], $: id => id === 'main' ? main : {}, reveal: (e, options) => { transient = false; reveals.push(options); return e; }, opened: () => card,
@@ -48,11 +49,12 @@ function fixture({ renewed = false, fold = 'folded' } = {}) {
     onScreen: node => visible && (node === card || node === (transient ? later : entry)) };
   const actions = new Function(...Object.keys(bindings), reading + source + arrival + landing +
     '\nreturn { landOnUnread, loadToUnread, noteRead };')(...Object.values(bindings));
-  return { ...actions, marks, sent, focus, reveals, readReports, doc, main, revision: () => revision, leave: () => { current = false; }, hide: () => { doc.visibilityState = 'hidden'; }, show: () => { doc.visibilityState = 'visible'; marks.resume(); }, offscreen: () => { visible = false; } };
+  return { ...actions, arrivals: () => arrivals, marks, sent, focus, reveals, readReports, doc, main, revision: () => revision, leave: () => { current = false; }, hide: () => { doc.visibilityState = 'hidden'; }, show: () => { doc.visibilityState = 'visible'; marks.resume(); }, offscreen: () => { visible = false; } };
 }
 
 for (const action of ['landOnUnread', 'loadToUnread']) test(`B1/B2 ${action} reveals the whole message and clears its captured mark`, async () => {
   const f = fixture(); await f[action]();
+  assert.equal(f.arrivals(), action === 'landOnUnread' ? 1 : 0);
   assert.equal(f.revision(), 2, 'B1: the displayed explicit unread mark must stop counting');
   assert.deepEqual(f.sent.map(e => [e.target.message_id, e.args.marked, e.expected.mark_revision]), [['old', false, 1]]);
   assert.deepEqual(f.reveals, [{ full: true, open: true, landing: true }], 'B2: reveal the message with the navigation policy for closed dossiers');
