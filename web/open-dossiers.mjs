@@ -25,6 +25,7 @@ const ROW = 'button[data-open-dossier]';
 const DOCK_STOP = `${ROW}, button[data-open-notices]`;
 const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
+const refillReleases = (fold, page) => fold.settled && fold.page === page;
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
 const dockLabel = count => count === undefined ? 'Dossiers' : `Dossiers, ${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
@@ -545,10 +546,14 @@ export class OpenDossiers {
   // An empty Map is also the initial state while the first list is in flight.
   get hasFullRows() { return this.unfiltered.listCount !== undefined; }
 
-  queueRows(items) {
+  queueRows(items, { firstPage = false } = {}) {
     const rows = [];
     for (const row of items) {
-      if (!this.archiveFolds.has(row.root_id)) rows.push(this.projectWait?.(row) ?? row);
+      // A new question can reopen a confirmed Archive during the refill.
+      // Predict the fold removal for selection only. The rail still waits.
+      const fold = this.archiveFolds.get(row.root_id);
+      if (fold && !(firstPage && refillReleases(fold, this.unfiltered))) continue;
+      rows.push(this.projectWait?.(row) ?? row);
     }
     return rows;
   }
@@ -1036,7 +1041,7 @@ export class OpenDossiers {
         page.noticeUnread = notices ? notices.reduce((count, row) => count + row.unread, 0) : noticeUnread;
         let foldHold;
         for (const [root, fold] of this.archiveFolds) {
-          if (fold.settled && fold.page === page) {
+          if (refillReleases(fold, page)) {
             // paintList removes the departed row or shows it again if it
             // returned, without exposing it between the fold and the refill.
             foldHold = fold.hold;

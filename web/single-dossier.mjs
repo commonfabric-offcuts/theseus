@@ -125,7 +125,7 @@ export class SingleDossierView {
   // per-row question and unread indicators. A question here wins over
   // every later row. New alone needs proof no later question can win.
   firstPageRoot(answer, { explicit, saved, openingPage }) {
-    const rows = this.rows(this.dock.queueRows(answer.items));
+    const rows = this.rows(this.dock.queueRows(answer.items, { firstPage: true }));
     const preferred = explicit ?? saved?.root;
     // Put-away may pass over a question but allow a newer reply to
     // reappear as New. Ask the queue for questions alone on a prefix.

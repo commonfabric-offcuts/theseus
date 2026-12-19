@@ -154,6 +154,46 @@ test('a newer reply reopens an archived first question without losing an off-pag
   assert.ok(workflow.dismissed.has('other'));
 });
 
+test('only a confirmed Archive can reveal a reopened question before page two arrives', async () => {
+  for (const confirmed of [true, false]) {
+    const { dock, page, view, workflow, frames } = fixture();
+    dock.holdScroll = () => ({ restore() {}, unchanged: () => false });
+    const stale = Promise.withResolvers(), later = Promise.withResolvers();
+    const reopened = { ...question('first'), placement: { observed_through: 42, aside_revision: 3 } };
+    let reads = 0;
+    dock.read = async args => {
+      if (args.cursor) return reads === 1 ? stale.promise : later.promise;
+      return ++reads === 1 ? prefix([question('first')]) : prefix([reopened, question('second')]);
+    };
+    dock.load(page);
+    await new Promise(resolve => setImmediate(resolve));
+    const fold = dock.foldArchive('first');
+    let center;
+    const selection = dock.loadForCenter(answer => {
+      center = view.firstPageRoot(answer, {});
+      return Boolean(center);
+    });
+    if (confirmed) {
+      const receipt = { through: 41, aside_revision: 2 };
+      workflow.dismissed.set('first', receipt);
+      fold.confirmed(receipt);
+    } else dock.invalidate();
+    stale.resolve({ items: [question('second')], counts: { open: 2 }, next_cursor: null, commit_seq: 11 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads, 2);
+    assert.equal(center, confirmed ? 'first' : 'second');
+    assert.equal(await selection, null);
+    assert.equal(dock.hasFullRows, false);
+    assert.ok(dock.archiveFolds.has('first'));
+    assert.deepEqual(dock.queueRows([reopened]), []);
+    const full = dock.loadFullRows();
+    frames.shift()();
+    later.resolve({ items: [unread], counts: { open: 3 }, next_cursor: null, commit_seq: 12 });
+    assert.equal(view.workflow.next(await full), center);
+    assert.equal(dock.archiveFolds.has('first'), !confirmed);
+  }
+});
+
 test('a late question lookup consumes page one before the rail can request page two', async () => {
   const { view, dock, page, frames, events } = fixture();
   dock.holdForAddress();
