@@ -1359,6 +1359,14 @@ dialog.reply-target-confirm{box-sizing:border-box;width:min(26rem,calc(100vw - 2
 .audience .recipient-name+.outside-provenance>.outside-tag{flex:none}
 .audience .recipient-name+.outside-provenance>.outside-owner{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .audience .chip.unreachable:has(.reach){flex-wrap:wrap}
+/* In a light system appearance Paper and Bookends keep a cream warning
+   chip inside the dark composer. The name, owner and × inherit its ink. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-look=black]) .audience .chip.unreachable:has(.outside-provenance) {
+    color-scheme: light;
+    color: var(--outside-ink);
+  }
+}
 .audience .chip>.recipient-actor+button{flex:none}
 .who-panel .audience input.name-filter{flex:0 1 9rem;width:9rem;border:1px dashed var(--line);border-radius:1.2rem;padding:.3rem .75rem;background:var(--paper)}
 /* Naming someone (docs/reader.md). On a laptop the To row is the topic's people and the name field: the naming sheet's own contents sit in it, and its head, the named chips and + Someone are not shown. On a phone (below) it is two steps. */
