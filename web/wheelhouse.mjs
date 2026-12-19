@@ -3,7 +3,9 @@
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
+import { waitingDots } from './outcome-conversation.mjs';
 import { questionOf } from './question-state.mjs';
 import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
@@ -58,7 +60,8 @@ async function deploymentTimes(read, current, activity) {
 export async function readWheelhouse({ topicId, viewer, read, current }) {
   const answer = await read('topic_pulse', { topic_id: topicId });
   if (!current() || answer?.topic_id !== topicId) return null;
-  if (answer.pulse === null) return { pulse: null };
+  const { pulse, refresh } = answer;
+  if (pulse === null) return { pulse, refresh };
   const asks = answer.asks.filter(ask => ask.actor_id === viewer);
   // The summary contains neither answer fences nor deployment dates. Match
   // the reader's asks to the current messages, never to a similar excerpt.
@@ -68,7 +71,7 @@ export async function readWheelhouse({ topicId, viewer, read, current }) {
   if (!current()) return null;
   // Never resurrect an older excerpt after the named read withdrew it.
   const visible = asks.filter(ask => ask.withheld || messages.has(ask.message_id));
-  return { pulse: answer.pulse, activity: answer.activity, asks: visible, messages, deployments };
+  return { pulse, refresh, activity: answer.activity, asks: visible, messages, deployments };
 }
 
 // A linked go-ahead retains its original wording after an edit. Core then
@@ -95,6 +98,21 @@ function cardFor(doc, data, context) {
   card.setAttribute('aria-label', 'Wheelhouse');
   const top = node('div', 'wh-top');
   top.append(node('span', 'wh-mark', 'Wheelhouse'), node('span', 'wh-title', '· ' + title));
+  if (!readOnly) {
+    const button = node('button', 'wh-update');
+    button.type = 'button';
+    button.dataset.whFocus = 'update';
+    const pending = data.refresh?.pending;
+    const label = pending ? 'Waiting for a Wheelhouse update' : 'Update now';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-disabled', String(Boolean(pending || context.sending)));
+    button.append(pending ? waitingDots(doc, label) : glyph('refresh', doc, 15));
+    button.onclick = () => {
+      if (button.getAttribute('aria-disabled') === 'false' && button.isConnected && current()) context.update(button);
+    };
+    top.append(button);
+  }
   card.append(top);
   if (!pulse) {
     card.append(node('div', 'wh-empty', 'No summary yet.'), node('div', 'wh-next', 'Next update after new activity…'));
@@ -238,6 +256,50 @@ export class TopicWheelhouse {
     if (visit?.pending || visit?.askIds?.has(id)) this.refresh();
   }
 
+  async update(button, revision, current) {
+    const { authority, bootstrap, topicId, command, status } = this.options;
+    if (this.sending || !current() || this.options.context().readOnly) return;
+    const { authority_id, authority_epoch } = authority();
+    // A retry keeps the captured request. A new summary is a new destination.
+    if (this.request?.expected.pulse_revision !== revision) {
+      this.request = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+        kind: 'topic.pulse_refresh', target: { topic_id: topicId }, args: {},
+        expected: { pulse_revision: revision, authority: { authority_id, authority_epoch } } };
+    }
+    const request = this.request;
+    if (request.expected.authority.authority_id !== authority_id ||
+        request.expected.authority.authority_epoch !== authority_epoch) {
+      status(Error('The unconfirmed Wheelhouse request belongs to an earlier connection.'));
+      return;
+    }
+    this.sending = true;
+    button.setAttribute('aria-disabled', 'true');
+    const settle = receipt => {
+      if (receipt?.operation_id !== request.operation_id || receipt.instance_id !== request.instance_id ||
+          receipt.kind !== request.kind || receipt.recorded !== true) return false;
+      const committed = receipt.status === 'committed' && receipt.result?.topic_id === topicId &&
+        receipt.result.revision === revision;
+      if (!committed && receipt.status !== 'rejected') return false;
+      if (this.request === request) this.request = null;
+      return committed;
+    };
+    try {
+      const receipt = await command(request, { onChecked: answer => {
+        settle(answer);
+        if (current()) this.refresh();
+      } });
+      if (!settle(receipt)) throw Error(receipt?.error?.message || 'The Wheelhouse update request was not confirmed.');
+    } catch (error) {
+      settle(error.details);
+      if (current()) status(error);
+    } finally {
+      this.sending = false;
+      // Only a fresh read can turn the glyph into dots. A changed summary
+      // might already have overtaken the command receipt.
+      this.refresh();
+    }
+  }
+
   refresh() {
     const visit = this.visit;
     if (!visit) return;
@@ -251,7 +313,9 @@ export class TopicWheelhouse {
       if (!current() || !data || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
+      const update = button => this.update(button, data.pulse?.revision ?? 0, current);
       const context = { ...this.options, ...this.options.context(), looked, current,
+        sending: this.sending, update,
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
       const doc = host.ownerDocument;
       const key = doc.activeElement?.dataset.whFocus;
