@@ -273,8 +273,8 @@ const link = () => ({ classList: new ClassList(), textContent: 'Health', attribu
 
 test('the host alert comes before other Health problems and clears independently', () => {
   const report = answer({ red: ['runner', 'host_attention'], runner: runner('stopped'),
-    host_attention: 'The Mac needs space.' });
-  assert.equal(healthProblems(report)[0], report.host_attention);
+    host_attention: { actor_id: 'tony-hands', set_ms: NOW - MIN, text: 'The Mac needs space.' } });
+  assert.equal(healthProblems(report, { now: NOW })[0], 'tony-hands · 8:59 AM — The Mac needs space.');
   assert.match(healthProblems(report)[1], /runner/);
   delete report.host_attention;
   assert.match(healthProblems(report)[0], /runner/);

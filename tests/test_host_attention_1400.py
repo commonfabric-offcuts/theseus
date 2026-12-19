@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+from unittest.mock import patch
 
 from aim_next import cli
 from aim_next.health import committed_health_light
@@ -25,23 +26,30 @@ class HostAttentionCase(ReaderCase):
         light = self.store.view("owner", "health_light", {})
         kept, = self.sql("SELECT value FROM metadata WHERE key='health_light'")[0]
         feed, _ = committed_health_light(kept, light["commit_seq"])
-        self.assertEqual(health.get("host_attention"), text)
         self.assertEqual("host_attention" in health, text is not None)
+        if text is not None:
+            alert = health["host_attention"]
+            self.assertEqual(alert["text"], text)
+            self.assertEqual(alert["actor_id"], HOST)
+            self.assertIsInstance(alert["set_ms"], int)
         self.assertEqual(health["red"], light["red"])
         self.assertEqual("host_attention" in light["red"], text is not None)
         self.assertEqual(feed, {"seq": light["commit_seq"], "red": light["red"]})
         self.assertNotIn("host_attention", light)
+        return health.get("host_attention")
 
     def test_replace_and_clear_survive_other_commits_and_replaying_an_old_set(self):
         self.check_alert(None)
         first = self.attention("First report", op="first")
         self.assertEqual(self.committed(first), {"active": True})
-        self.check_alert("First report")
+        saved = self.check_alert("First report")
         message = "🚤" * 160
-        self.committed(self.attention(message))
+        replaced_ms = saved["set_ms"] + 60000
+        with patch("aim_next.delivery._now_ms", return_value=replaced_ms):
+            self.committed(self.attention(message))
         self.store.register_actor("new-reader", "human", "Reader")
         self.assertEqual(self.attention("First report", op="first"), first)
-        self.check_alert(message)
+        self.assertEqual(self.check_alert(message)["set_ms"], replaced_ms)
         for _ in range(2):
             self.assertEqual(self.committed(self.attention(None)), {"active": False})
             self.check_alert(None)

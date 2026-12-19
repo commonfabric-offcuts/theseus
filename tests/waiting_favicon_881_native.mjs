@@ -128,15 +128,20 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     await bothIcons(red);
     const twoTabsMs = Date.now() - started;
     assert.ok(twoTabsMs < 5000, `Alert took ${twoTabsMs} ms to reach both tabs`);
-    await health.waitForFunction(text => document.querySelector('#health-page .health-top p')?.textContent === text, firstAlert);
+    const checkReport = async text => {
+      await health.waitForFunction(text =>
+        document.querySelector('#health-page .health-top p')?.textContent.endsWith(' — ' + text), text);
+      assert.match(await firstProblem.textContent(), /^tony-hands · (Yesterday )?\d{1,2}:\d{2}\s[AP]M — /);
+    };
+    await checkReport(firstAlert);
     await alert(replacement);
-    await health.waitForFunction(text => document.querySelector('#health-page .health-top p')?.textContent === text, replacement);
+    await checkReport(replacement);
     await health.screenshot({ path: join(output, name + '-alert.png') });
     await bothIcons(red);
     await alert(null);
     await page.waitForFunction(({ icon, blue }) => document.querySelector(icon).getAttribute('href') === blue,
       { icon, blue }, { polling: 75, timeout: 5000 });
-    await health.waitForFunction(text => document.querySelector('#health-page .health-top p')?.textContent !== text, replacement);
+    await health.waitForFunction(() => !document.querySelector('#health-page .health-top p')?.textContent.startsWith('tony-hands · '));
     await health.close();
     await page.bringToFront();
 

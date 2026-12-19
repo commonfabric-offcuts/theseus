@@ -72,8 +72,10 @@ the host agent can write this alert directly. Delegation is unavailable.
 The Core command `health.attention` takes an empty target and one argument,
 `text`, a string to set or null to clear. It returns `active`, a boolean.
 The current line lives in the instance's metadata. While set, the `health`
-view includes `host_attention` as text, shown first on the page and in
-`aim-next health`. The committed light and `health_light` carry only the
+view includes `host_attention` with the writer’s `actor_id`, the time of
+the latest write in `set_ms` and the line in `text`. Health shows the writer,
+local time and line first. `aim-next health` leads with the line alone.
+The committed light and `health_light` carry only the
 `host_attention` key in `red` alongside any other active keys. That key
 turns the board's paper boat tab icon red through the existing live feed.
 Clearing it restores the current waiting highlight or the plain green tile.

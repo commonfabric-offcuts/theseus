@@ -692,7 +692,7 @@ class Health:
         alert = db.execute("SELECT value FROM metadata WHERE key=?", (HOST_ATTENTION,)).fetchone()
         if alert is not None:
             # Only the key travels on the live feed. The full Health view supplies the line.
-            reds[HOST_ATTENTION] = {"kind": HOST_ATTENTION, "posted": False, "text": alert[0]}
+            reds[HOST_ATTENTION] = {"kind": HOST_ATTENTION, "posted": False, "record": alert[0]}
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
         if signal_recipients and owner_signal.has_retry(db, signal_recipients):
             reds["owner_signal"] = {"kind": "owner_signal", "posted": False}
@@ -1038,6 +1038,8 @@ class Health:
         return tuple(row) == ("agent", "Theseus", 0)
 
     def _command_health_attention(self, db, actor, envelope):
+        from .delivery import _now_ms
+
         if actor != "tony-hands" or self._actor_kind(db, actor) != "agent" or "for_actor" in envelope:
             raise Refusal("FORBIDDEN", "Only tony-hands can change the host alert")
         args = envelope["args"]
@@ -1051,8 +1053,9 @@ class Health:
             if (not isinstance(text, str) or len(text) > limit or not text.strip()
                     or text.splitlines() != [text] or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in text)):
                 raise Refusal("INVALID_ARGUMENT", f"Use one nonempty line of up to {limit} characters for the host alert")
+            record = {"actor_id": actor, "set_ms": _now_ms(), "text": text}
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                       (HOST_ATTENTION, text))
+                       (HOST_ATTENTION, json.dumps(record)))
         return {"active": text is not None}, []
 
     def _view_health_light(self, db, actor, args):
@@ -1283,7 +1286,7 @@ class Health:
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db)}
         if HOST_ATTENTION in reds:
-            answer[HOST_ATTENTION] = reds[HOST_ATTENTION]["text"]
+            answer[HOST_ATTENTION] = json.loads(reds[HOST_ATTENTION]["record"])
         if "connector_sign_in" in reds:
             answer["connector_sign_in"] = hosted_connector_health.visible(db, actor)
         seats_by_home = collections.defaultdict(list)
@@ -1344,7 +1347,7 @@ def report_lines(answer, at):
         runner_words = "stopped answering%s" % when(runner.get("since_ms"), "at")
     else:
         runner_words = "never run here"
-    problems = [answer[HOST_ATTENTION]] if HOST_ATTENTION in answer else []
+    problems = [answer[HOST_ATTENTION]["text"]] if HOST_ATTENTION in answer else []
     if "runner" in red:
         problems.append("The agent runner is %s, so no wakes are going out." % runner_words)
     signal = answer.get("owner_signal") or {}
