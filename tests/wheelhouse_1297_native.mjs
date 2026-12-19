@@ -74,6 +74,16 @@ try {
     const request = card.getByRole('button', { name: 'Update now', exact: true });
     const dots = card.locator('.wh-update .item-waiting');
     const revisions = [];
+    let saveGate;
+    // Register once for this page. Removing a route while its request is
+    // resuming can let the browser handle the same request twice.
+    await page.route('**/api/command', async route => {
+      if (saveGate && route.request().postDataJSON()?.kind === 'topic.pulse_cadence') {
+        saveGate.arrived = true;
+        await saveGate.promise;
+      }
+      await route.continue();
+    });
     page.on('request', entry => {
       if (new URL(entry.url()).pathname !== '/api/command') return;
       const command = entry.postDataJSON();
@@ -232,13 +242,7 @@ try {
         // Keep the real command pending while trying the chip again.
         const sizeOfChip = () => chip.evaluate(el => [el.offsetWidth, el.offsetHeight]);
         const beforeSave = await sizeOfChip();
-        let release;
-        const saving = new Promise(resolve => { release = resolve; });
-        const pause = async route => {
-          if (route.request().postDataJSON()?.kind === 'topic.pulse_cadence') await saving;
-          await route.continue();
-        };
-        await page.route('**/api/command', pause);
+        saveGate = Promise.withResolvers();
         try {
           await press(choice('Every morning'));
           await card.getByRole('button', { name: 'Saving Wheelhouse schedule…' }).waitFor();
@@ -253,9 +257,10 @@ try {
           assert.equal(await menu.count(), 0);
           assert.equal(await chip.getAttribute('aria-expanded'), 'false');
           if (!round) await shot('saving');
+          assert.ok(saveGate.arrived, 'the schedule request reached the paused route');
         } finally {
-          release();
-          await page.unroute('**/api/command', pause);
+          saveGate.resolve();
+          saveGate = null;
         }
         await card.getByText('Next update at 7 AM Pacific if anything moved').waitFor();
         await press(chip);
