@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { HealthPage, healthLines, healthProblems } from '../web/health.mjs';
 import { CHECKING_WORDS, HealthLight, LIT_WORDS, UNREAD_WORDS, standing } from '../web/health-light.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { waitingFavicon } from '../web/waiting-favicon.mjs';
 
 const NOW = new Date(2026, 10, 7, 9, 0).getTime();
 const MIN = 60 * 1000;
@@ -269,6 +270,55 @@ class ClassList {
 }
 const link = () => ({ classList: new ClassList(), textContent: 'Health', attributes: {},
   getAttribute(key) { return this.attributes[key] ?? null; }, setAttribute(key, value) { this.attributes[key] = value; }, removeAttribute(key) { delete this.attributes[key]; } });
+
+test('the host alert comes before other Health problems and clears independently', () => {
+  const report = answer({ red: ['runner', 'host_attention'], runner: runner('stopped'),
+    host_attention: 'The Mac needs space.' });
+  assert.equal(healthProblems(report)[0], report.host_attention);
+  assert.match(healthProblems(report)[1], /runner/);
+  delete report.host_attention;
+  assert.match(healthProblems(report)[0], /runner/);
+});
+
+test('only host attention overrides the waiting icon, including during a late Health read', async () => {
+  let href = '/favicon.svg', changed, resolve;
+  const icon = { getAttribute: () => href, setAttribute: (_, value) => { href = value; } };
+  const doc = {
+    head: { querySelector: () => icon }, documentElement: {},
+    defaultView: { getComputedStyle: () => ({ getPropertyValue: () => '#e2b45f' }),
+      MutationObserver: class { constructor(fn) { changed = fn; } observe() {} } },
+    createElement: () => ({ getContext: () => null }),
+  };
+  const waiting = waitingFavicon(doc);
+  const light = new HealthLight({ link: { ...link(), ownerDocument: doc }, feed: () => 'live',
+    read: () => new Promise(done => { resolve = done; }) });
+  const commit = (seq, ...red) => light.heard({ kind: 'commit', seq, health: { seq, red } });
+  commit(1, 'owner_posts');
+  assert.equal(href, '/favicon.svg');
+  waiting(true);
+  const gold = href;
+  const pending = light.load();
+  commit(2, 'owner_posts', 'host_attention');
+  const alert = href;
+  assert.match(decodeURIComponent(alert), /fill="#e5484d"/);
+  waiting(false);
+  waiting(true);
+  changed();
+  resolve({ commit_seq: 1, red: [] });
+  await pending;
+  assert.equal(href, alert);
+  commit(3, 'owner_posts');
+  assert.equal(href, gold);
+  commit(4, 'host_attention');
+  waiting(false);
+  assert.equal(href, alert);
+  commit(5);
+  assert.equal(href, '/favicon.svg');
+  const previous = new HealthLight({ link: { ...link(), ownerDocument: doc },
+    read: async () => ({ commit_seq: 4, red: ['host_attention'] }) });
+  await previous.load();
+  assert.equal(href, '/favicon.svg');
+});
 
 test('the Health link lights while anything is red and goes quiet when nothing is', async () => {
   let reply = { red: ['failing:codex-a'] };

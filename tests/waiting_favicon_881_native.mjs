@@ -17,15 +17,16 @@ const cases = [
 ];
 
 for (const { name, engine, width, scheme } of cases.filter(item => item.name.includes(filter))) {
-  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--host-attention']);
   const fixture = fixtureControl(child);
   let browser;
   try {
     const { origin } = await fixture.control({ method: 'ready' });
     const phone = width === 390;
     browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
-    const page = await browser.newPage({ viewport: { width, height: 844 },
+    const context = await browser.newContext({ viewport: { width, height: 844 },
       hasTouch: phone, isMobile: phone, colorScheme: scheme, reducedMotion: 'reduce' });
+    const page = await context.newPage();
     const errors = [];
     let leaving = false;
     page.on('pageerror', error => {
@@ -63,7 +64,7 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
         const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
         return svg.includes(`rx="7" fill="${color}"`) && svg.includes(`stroke="${color}"`)
           && svg.includes(`M16 4l7 15h-7Z" fill="${facet}"`);
-      }, { icon, color, facet });
+      }, { icon, color, facet }, { polling: 75 });
       return href();
     };
     const checkStatic = async () => {
@@ -83,6 +84,7 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     const titleBeforeColors = await page.title();
     const highlight = page.locator('.look-switch[data-switch="highlight"]');
     if (phone) await press(page.locator('#rail-open'));
+    if (!await highlight.isVisible()) await press(page.locator('#rail .rail-prefs > summary'));
     await press(highlight.getByRole('button', { name: 'White', exact: true }));
     const white = await checkTint('#ededed', '#45c08a');
     await press(highlight.getByRole('button', { name: 'Green', exact: true }));
@@ -90,6 +92,8 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     await press(highlight.getByRole('button', { name: 'Blue', exact: true }));
     const blue = await checkTint('#4c9aff');
     assert.equal(await writes(), 4);
+    await press(highlight.getByRole('button', { name: 'Red', exact: true }));
+    const redWaiting = await checkTint('#e5484d');
     await page.addStyleTag({ content: `
       html[data-highlight="invalid-sample"] { --highlight: invalid color }
       html[data-highlight="light-sample"] { --highlight: rgb(248, 249, 250) }
@@ -104,6 +108,38 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     await checkStatic();
     assert.equal(await page.title(), titleBeforeColors);
 
+    // Keep a second tab open on Health. Both icons follow the same live feed.
+    const health = await context.newPage();
+    health.setDefaultTimeout(12000);
+    health.on('pageerror', error => errors.push(error.message));
+    await health.goto(origin + '/?health');
+    const firstProblem = health.locator('#health-page .health-top p').first();
+    await firstProblem.waitFor();
+    const alert = text => fixture.control({ method: 'host-attention', text });
+    const bothIcons = async expected => Promise.all([page, health].map(tab =>
+      tab.waitForFunction(({ icon, expected }) => document.querySelector(icon).getAttribute('href') === expected,
+        { icon, expected }, { polling: 75, timeout: 5000 })));
+    const firstAlert = 'The runner stopped before it could deliver messages.';
+    const replacement = 'The Mac has less than 50 GB free.';
+    const started = Date.now();
+    await alert(firstAlert);
+    const red = await checkTint('#e5484d', '#111416');
+    assert.notEqual(red, redWaiting);
+    await bothIcons(red);
+    const twoTabsMs = Date.now() - started;
+    assert.ok(twoTabsMs < 5000, `Alert took ${twoTabsMs} ms to reach both tabs`);
+    await health.waitForFunction(text => document.querySelector('#health-page .health-top p')?.textContent === text, firstAlert);
+    await alert(replacement);
+    await health.waitForFunction(text => document.querySelector('#health-page .health-top p')?.textContent === text, replacement);
+    await health.screenshot({ path: join(output, name + '-alert.png') });
+    await bothIcons(red);
+    await alert(null);
+    await page.waitForFunction(({ icon, blue }) => document.querySelector(icon).getAttribute('href') === blue,
+      { icon, blue }, { polling: 75, timeout: 5000 });
+    await health.waitForFunction(text => document.querySelector('#health-page .health-top p')?.textContent !== text, replacement);
+    await health.close();
+    await page.bringToFront();
+
     await open(external.other_topic + '&message=' + external.note + '&land=dossier', 'for-you-build');
     await checkTint('#4c9aff');
     const chip = page.locator(phone ? '#phone-for-you[aria-haspopup="dialog"]' : '.topic-header-wait');
@@ -114,6 +150,10 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     await waitCount(0);
     await page.waitForFunction(selector => document.querySelector(selector).getAttribute('href') === '/favicon.svg', icon);
     await checkStatic();
+    await alert(firstAlert);
+    assert.equal(await checkTint('#e5484d', '#111416'), red);
+    await alert(null);
+    await page.waitForFunction(selector => document.querySelector(selector).getAttribute('href') === '/favicon.svg', icon);
 
     if (!phone) {
       const { preview, checking } = await fixture.control({ method: 'dismissed-wait-header' });
@@ -136,7 +176,7 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
 
     const green = await page.request.get(origin + '/favicon.svg');
     assert.equal(green.ok(), true);
-    const assets = ['data:image/svg+xml,' + encodeURIComponent(await green.text()), gold, blue, white];
+    const assets = ['data:image/svg+xml,' + encodeURIComponent(await green.text()), gold, blue, white, redWaiting, red];
     const strip = await browser.newPage({ viewport: { width, height: 844 } });
     await strip.setContent(`<style>
       body{margin:0;background:${scheme === 'dark' ? '#202124' : '#dfe3eb'};padding:8px;display:flex;gap:6px}
@@ -144,13 +184,14 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
         background:${scheme === 'dark' ? '#35363a' : '#f8fafd'}}
       .pinned{width:28px;border-radius:8px}
       img{width:16px;height:16px}
-    </style>${[...assets, white].map((url, index) =>
+    </style>${[...assets, red].map((url, index) =>
       `<span class="${index === assets.length ? 'pinned' : ''}"><img src="${url}"></span>`).join('')}`);
     await strip.locator('img').first().evaluate(async () => {
       await Promise.all([...document.images].map(image => image.decode()));
     });
-    await strip.screenshot({ path: join(output, `${name}-icons.png`), clip: { x: 0, y: 0, width: 212, height: 42 } });
+    await strip.screenshot({ path: join(output, `${name}-icons.png`), clip: { x: 0, y: 0, width: 296, height: 42 } });
     await writeFile(join(output, name + '.json'), JSON.stringify({ width, scheme, engine: engine.name(),
+      hostAlert: { twoTabsMs, replaced: true, restoredWaitingAndIdle: true },
       outsideWait: true, lastAnswerCleared: true, ...(!phone && { hiddenWaitStayedLit: true, repeatedHrefWrites: 0 }),
       staticIconsAndTitle: true, colors: ['gold', 'blue', 'white', 'green fallback', 'invalid', 'very light'] }, null, 2) + '\n');
   } finally {

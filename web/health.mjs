@@ -111,7 +111,7 @@ function mailWatcherPhrase(watcher, now) {
 // What is wrong, as sentences, most urgent first; [] when nothing is.
 // behind: the answer is from before the live feed last came back, and the read after it has not answered.
 export function healthProblems(answer, { now, feed, behind = false } = {}) {
-  const problems = [];
+  const problems = answer.host_attention ? [answer.host_attention] : [];
   const agents = answer.agents ?? [];
   const routedWaiting = agents.filter(agent => agent.route && agent.waiting > 0);
   // The Health link says it could not check, or is checking, by the same rules (health-light.mjs).

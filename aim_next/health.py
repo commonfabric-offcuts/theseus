@@ -53,7 +53,7 @@ import os
 import re
 import uuid
 
-from .contract import ACTOR_SEAT_ENDED, Refusal, _prefix
+from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, _prefix
 from .database_contention import longest_write
 from .query_links import query_link
 from .removal import unsent
@@ -80,6 +80,7 @@ ANNOUNCED_KEY = "health_announced"
 DUE_KEY = "health_due"
 # What is red, kept by every settling with the commit it is true at: {"red": [...], "seq": N}.
 LIGHT_KEY = "health_light"
+HOST_ATTENTION = "host_attention"
 
 
 def _review_role_warnings(db, workspace_id, auditors):
@@ -688,6 +689,10 @@ class Health:
         if asks is None:
             asks = health_watchers.owner_asks(db, release_workspace_id(db))
         reds = {}
+        alert = db.execute("SELECT value FROM metadata WHERE key=?", (HOST_ATTENTION,)).fetchone()
+        if alert is not None:
+            # Only the key travels on the live feed. The full Health view supplies the line.
+            reds[HOST_ATTENTION] = {"kind": HOST_ATTENTION, "posted": False, "text": alert[0]}
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
         if signal_recipients and owner_signal.has_retry(db, signal_recipients):
             reds["owner_signal"] = {"kind": "owner_signal", "posted": False}
@@ -1032,6 +1037,24 @@ class Health:
             return True
         return tuple(row) == ("agent", "Theseus", 0)
 
+    def _command_health_attention(self, db, actor, envelope):
+        if actor != "tony-hands" or self._actor_kind(db, actor) != "agent" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only tony-hands can change the host alert")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"text"}:
+            raise Refusal("INVALID_ARGUMENT", "Give one alert line or null to clear it")
+        text = args["text"]
+        if text is None:
+            db.execute("DELETE FROM metadata WHERE key=?", (HOST_ATTENTION,))
+        else:
+            limit = LIMITS["host_attention_chars"]
+            if (not isinstance(text, str) or len(text) > limit or not text.strip()
+                    or text.splitlines() != [text] or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in text)):
+                raise Refusal("INVALID_ARGUMENT", f"Use one nonempty line of up to {limit} characters for the host alert")
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (HOST_ATTENTION, text))
+        return {"active": text is not None}, []
+
     def _view_health_light(self, db, actor, args):
         """What is red, by key, for the link that heads every page: one read of the rule the page uses."""
         from .delivery import _now_ms
@@ -1259,6 +1282,8 @@ class Health:
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db)}
+        if HOST_ATTENTION in reds:
+            answer[HOST_ATTENTION] = reds[HOST_ATTENTION]["text"]
         if "connector_sign_in" in reds:
             answer["connector_sign_in"] = hosted_connector_health.visible(db, actor)
         seats_by_home = collections.defaultdict(list)
@@ -1319,7 +1344,7 @@ def report_lines(answer, at):
         runner_words = "stopped answering%s" % when(runner.get("since_ms"), "at")
     else:
         runner_words = "never run here"
-    problems = []
+    problems = [answer[HOST_ATTENTION]] if HOST_ATTENTION in answer else []
     if "runner" in red:
         problems.append("The agent runner is %s, so no wakes are going out." % runner_words)
     signal = answer.get("owner_signal") or {}

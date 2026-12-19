@@ -61,6 +61,24 @@ Counters follow the replay and then the live feed. A keyboard-readable
 list summarizes the stations, trays and shelves. Pause holds the frame.
 Reduced motion shows settled positions without spin or pulses.
 
+### Host attention
+
+The agent `tony-hands` can set or replace one board-wide alert with
+`aim-next attention "The runner stopped before it could deliver messages."`
+and remove it with `aim-next attention --clear`. Use one nonblank line of
+at most 160 characters, suitable for everyone who can read Health. Only
+the host agent can write this alert directly. Delegation is unavailable.
+
+The Core command `health.attention` takes an empty target and one argument,
+`text`, a string to set or null to clear. It returns `active`, a boolean.
+The current line lives in the instance's metadata. While set, the `health`
+view includes `host_attention` as text, shown first on the page and in
+`aim-next health`. The committed light and `health_light` carry only the
+`host_attention` key in `red` alongside any other active keys. That key
+turns the board's paper boat tab icon red through the existing live feed.
+Clearing it restores the current waiting highlight or the plain green tile.
+There is no extra poll or automatic message to a team.
+
 ### Codex account quotas
 
 Health groups hosted seats that share a Codex home on one account row. It
