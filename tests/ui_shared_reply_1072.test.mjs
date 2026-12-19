@@ -127,7 +127,12 @@ test('409 a confirmed Set aside lets the originating composer save and send agai
   const earlier = await sender.session.send();
   assert.equal(earlier.status, 'prepared');
   assert.equal(sender.editor.dossierSendPending, true);
-  await sender.registry.setAside(sender.editor, earlier.id, true);
+  // Keep the historic comparison name. The original interruption now
+  // resolves automatically and the page has no Set aside command.
+  assert.equal(await sender.session.reconcile(earlier, { background: true }), 'recorded');
+  assert.equal(earlier.receipt.error.code, 'SEND_NOT_RECEIVED');
+  assert.equal(sender.registry.status(sender.editor), "Didn't send. Send again.");
+  assert.equal(f.writes.includes('submission.set_aside'), false);
   assert.equal(sender.editor.dossierSendPending, false);
   assert.equal(sender.editor.draft.body, 'Kept after an interrupted Send');
   assert.equal((await sender.session.save()).status, 'committed');

@@ -76,19 +76,24 @@ test('item 721 recovery retains the originating request error before transaction
   assert.equal(puts, 1, 'the real journal reached the failed storage boundary');
 });
 
-test('item 721 the real journal adapter stores binary once and reads exact bytes and legacy Blob rows', async t => {
-  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), rows = new Map();
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
-  globalThis.indexedDB = fakeIndexedDB(() => {
+function rowDatabase(rows) {
+  return fakeIndexedDB(() => {
     let pending = 0;
     const tx = { durability: 'strict', error: null, abort() { queueMicrotask(() => tx.onabort?.()); } };
     const schedule = action => { pending++; queueMicrotask(() => { action(); if (!--pending) queueMicrotask(() => { if (!pending) tx.oncomplete?.(); }); }); };
     tx.objectStore = () => ({
       get(id) { const request = {}; schedule(() => request.onsuccess({ target: { result: rows.get(id) } })); return request; },
+      delete(id) { schedule(() => rows.delete(id)); },
       put(row) { const request = {}; schedule(() => { rows.set(row.id, structuredClone(row)); request.onsuccess?.(); }); return request; },
     });
     return tx;
   });
+}
+
+test('item 721 the real journal adapter stores binary once and reads exact bytes and legacy Blob rows', async t => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), rows = new Map();
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
+  globalThis.indexedDB = rowDatabase(rows);
   t.after(() => { Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB; });
   const { openJournal } = await import('../web/journal.mjs'), { editorKey } = await import('../web/editor.mjs');
   const journal = await openJournal({ instanceId: 'i1', actor: 'person', win: fakeWindow() });
@@ -138,4 +143,41 @@ test('the signed-out writer can reopen its journal only in the same confirmed ac
   const returning = await openJournal(options);
   assert.equal(returning.writerId, writer, 'the confirmed returning actor can read the same journal');
   returning.close();
+});
+
+test('1402 a reload can resume only its own interrupted send, without taking an open tab or a plain draft', async t => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), rows = new Map(), hints = new Map();
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
+  globalThis.indexedDB = rowDatabase(rows);
+  t.after(() => { Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB; });
+  const { openJournal } = await import('../web/journal.mjs'), { editorKey } = await import('../web/editor.mjs');
+  const tab = async (storage, type) => {
+    const win = { ...fakeWindow(), performance: { getEntriesByType: () => [{ type }] },
+      sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) } };
+    const journal = await openJournal({ instanceId: 'i1', actor: 'person', win });
+    t.after(() => journal.close());
+    return journal;
+  };
+  const first = await tab(hints, 'navigate');
+  const save = async (id, dispatched) => {
+    const context = { instanceId: 'i1', actor: 'person', kind: 'reply', sourceRef: { kind: 'message', id }, topicId: 'topic' };
+    const key = editorKey(context);
+    await first.save({ format: 1, context, key, draft: { body: id },
+      submissions: dispatched ? [{ id, status: 'prepared', sendOperationId: 'original' }] : [],
+      attempts: dispatched ? [{ envelope: { kind: 'message.send', operation_id: 'original' }, dispatched, submissionId: id }] : [] });
+    return key;
+  };
+  const pending = await save('unsent', true), draft = await save('draft', false);
+  const clone = await tab(new Map(hints), 'reload');
+  assert.equal(await clone.resumeInterruptedSend(pending), null, 'another tab owns the send');
+  first.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const fresh = await tab(new Map(hints), 'navigate');
+  assert.equal(fresh.resumeInterruptedSend, undefined);
+  const reload = await tab(hints, 'reload');
+  assert.equal(await reload.resumeInterruptedSend(draft), null);
+  assert.equal((await reload.resumeInterruptedSend(pending)).snapshot.draft.body, 'unsent');
+  assert.equal((await reload.own(pending)).snapshot.attempts[0].envelope.operation_id, 'original');
+  assert.deepEqual([...rows.keys()].sort(), [first.id(draft), reload.id(pending)].sort());
+  assert.equal(await clone.resumeInterruptedSend(pending), null);
 });

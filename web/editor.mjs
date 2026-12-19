@@ -89,6 +89,9 @@ export class Editor {
     return !message;
   }
 
+  get retryNotice() {
+    return this.restoredVersion === this.localVersion && this.submissions.at(-1)?.receipt?.error?.code === 'SEND_NOT_RECEIVED';
+  }
   get dirty() { return this.localVersion > this.ackVersion; }
   get visibleReply() {
     return this.context.kind === 'reply' && ['message', 'topic'].includes(this.sourceRef.kind) && Number.isSafeInteger(this.draft.reply_through);
@@ -96,7 +99,7 @@ export class Editor {
   get dossierSendPending() {
     return this.sourceRef.kind === 'topic' && this.submissions.some(item => !item.detached &&
       visibleDossier(item) && ['preparing', 'prepared'].includes(item.status) &&
-      !this.isSetAside?.(item.id) && !(item.prepareReceipt?.result?.seq < this.draft.reply_through));
+      !(item.prepareReceipt?.result?.seq < this.draft.reply_through));
   }
   get holdsReplyWriting() {
     return written(this.draft) || this.draft.quotes.length > 0 || currentImages(this).length > 0;
@@ -334,6 +337,7 @@ export class Editor {
     this.localVersion++;
     item.restoredWriting = true;
     this.restoredVersion = this.localVersion;
+    item.restoredVersion = this.localVersion;
     return true;
   }
 
@@ -400,6 +404,10 @@ export function restoreEditor(context, serverDraft, journal) {
   if ((kept || sameSavedDraft) && editor.visibleReply && editor.holdsReplyWriting &&
       journal.replyEdit?.through === editor.draft.reply_through && Number.isSafeInteger(journal.replyEdit.commit)) {
     editor.replyEdit = copy(journal.replyEdit);
+  }
+  const last = editor.submissions.at(-1);
+  if (last?.restoredWriting && last.restoredVersion === editor.localVersion && (kept || sameSavedDraft)) {
+    editor.restoredVersion = editor.localVersion;
   }
   editor.validateComposition();
   return editor;

@@ -400,7 +400,7 @@ export class InlineComposer {
     const editor = this.editor, p = this.presentation;
     const registry = this.callbacks.conversation.replyRegistry();
     const needsReview = e => e.conflict || e.authorityRecovery || e.unavailable || e.journalError || e.dossierSendPending ||
-      e.submissions.some(item => !item.detached && ['preparing', 'prepared', 'refused'].includes(item.status));
+      e.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status));
     const ready = () => registry.ownsInlineDraft(p, editor) && reply.admits(source, from) &&
       !needsReview(editor) && !needsReview(from);
     if (!ready()) {
@@ -1128,7 +1128,7 @@ export class InlineComposer {
     if (!this.admits() || this.state().readOnly || this.conversation.pending || this.conversation.sending ||
         this.conversation.checking || this.postingSelected || this.destinationClearing || this.pageBusy() ||
         editor.dossierSendPending || editor.authorityRecovery || editor.conflict || editor.unavailable || editor.journalError ||
-        editor.submissions.some(item => !item.detached && ['preparing', 'prepared', 'refused'].includes(item.status))) {
+        editor.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) {
       this.notice('Review your current draft or send before changing the destination.');
       return;
     }
@@ -1539,6 +1539,7 @@ export class InlineComposer {
     this.root.inert = !active; this.field.readOnly = state.readOnly;
     if(state.readOnly||!active)this.input?.mentions?.close();
     const unconfirmed = this.presentation.availabilityUnconfirmed;
+    this.$('save-state').dataset.retrySend = editor.retryNotice && !unconfirmed ? 'yes' : '';
     paintSaveStatus(this.$('save-state'), unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign

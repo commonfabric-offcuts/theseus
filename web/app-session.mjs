@@ -1,4 +1,4 @@
-import { isBusy, repeatBusyRead, unconfirmed } from './api.mjs';
+import { isBusy, repeatBusyRead, sessionRefused, unconfirmed } from './api.mjs';
 import { timingCall } from './action-timing.mjs';
 import { Editor, editorKey, restoreEditor, holdsWriting, noWriting, WRITING_FIELDS } from './editor.mjs';
 import { dossierImage, dossierOccupied, dossierWriting } from './dossier-writing.mjs';
@@ -51,10 +51,7 @@ export class EditorRegistry {
     // When this page last saw each writing kept on this device, and saved to Theseus.
     this.savedTimes = new Map();
     this.recoveryTimers = new Map(); this.checkedAttempts = new WeakSet(); this.placingSubmissions = new WeakSet();
-    this.pendingDetails = new Map(); this.pendingReceipts = new Map(); this.registering = new Map();
-    // The replies this page set aside (setAside), which are in doubt no more.
-    this.asides = new Set();
-    this.asideChanges = new Map();
+    this.registering = new Map();
     this.cards = new Map(); this.cardOpenings = new Map();
     this.current = null; this.inline = null; this.generation = 0; this.disposed = false; this.leaving = null; this.closing = null;
     this.neighborGeneration = 0;
@@ -181,7 +178,7 @@ export class EditorRegistry {
     if (p?.surface !== 'card' || !this.isCurrent(p, editor) || !current()) return null;
     const session = this.sessionFor(editor), uploads = session.uploads;
     const hasUnsettledSend = () => session.sends.size || editor.submissions.some(item => !item.detached && item.status === 'preparing') ||
-      this.doubt(editor).label;
+      this.doubt(editor).count;
     const canSave = () => !editor.conflict && !editor.authorityRecovery && !editor.unavailable && !this.peopleSignedOut;
     const cycle = editor.clientCycleId;
     const valid = () => session.registered() && editor.clientCycleId === cycle;
@@ -421,9 +418,7 @@ export class EditorRegistry {
 
   validatePage(page) {
     if (page?.instance_id !== this.bootstrap.instance_id || !Array.isArray(page.items) ||
-        !(page.next_cursor === null || Number.isInteger(page.next_cursor)) || !(page.through === undefined || Number.isSafeInteger(page.through)) ||
-        !(page.aside === undefined || Array.isArray(page.aside) && page.aside.every(item => typeof item?.id === 'string' && typeof item.restored === 'boolean' &&
-          typeof item.body === 'string' && Array.isArray(item.attachments)))) throw Error('The pending reply page could not be confirmed.');
+        !(page.next_cursor === null || Number.isInteger(page.next_cursor)) || !(page.through === undefined || Number.isSafeInteger(page.through))) throw Error('The pending reply page could not be confirmed.');
     return page;
   }
 
@@ -439,7 +434,9 @@ export class EditorRegistry {
 
   async createEditor(context, remote, opening = null) {
     const key = editorKey(context);
-    const row = await this.journal.own(key);
+    let row = await this.journal.own(key);
+    if (!row && context.kind === 'reply' && this.journal.resumeInterruptedSend)
+      row = await this.journal.resumeInterruptedSend(key);
     if (row && (row.scope !== JSON.stringify([context.instanceId, context.actor]) || row.editorKey !== key ||
         row.snapshot?.context?.instanceId !== context.instanceId || row.snapshot.context.actor !== context.actor ||
         editorKey(row.snapshot.context) !== key || row.snapshot.key !== key)) throw Error('Recovery identity does not match this actor and source.');
@@ -450,11 +447,9 @@ export class EditorRegistry {
         Number.isSafeInteger(through)) initial.reply_through = through;
     const editor = row ? restoreEditor(context, initial, row.snapshot) : new Editor(context, initial);
     editor.observedReplyCommit = this.observedReplyCommit;
-    editor.isSetAside = id => this.submissionAside(editor, id);
     let dossierWasPending = editor.dossierSendPending;
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
-      publicationHeld: id => this.publicationHeld(editor, id),
       changed: current => {
         const pending = current.dossierSendPending;
         if (dossierWasPending && !pending && current.dirty && current.restoredVersion !== current.localVersion &&
@@ -514,6 +509,7 @@ export class EditorRegistry {
       session.editor.peopleSignedOut = true;
       return Promise.resolve();
     }
+    this.scheduleRecovery(session);
     return session.resumeHeld().catch(error => { session.editor.journalError = error.message; this.changed(session.editor); });
   }
 
@@ -788,7 +784,7 @@ export class EditorRegistry {
       if (dossierImage(editor)) throw Error('Finish or remove the image in ' + where + ' before starting a new dossier.');
       if (editor.unavailable || editor.conflict || editor.authorityRecovery || session.recovery || editor.journalError ||
           this.serverSaves.has(editor.key) || session.sends.size || session.unsettledSave() ||
-          editor.submissions.some(item => !item.detached && ['preparing', 'prepared', 'refused'].includes(item.status))) {
+          editor.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) {
         throw Error('Finish saving or reviewing ' + where + ' before starting a new dossier.');
       }
     };
@@ -927,16 +923,8 @@ export class EditorRegistry {
     }
     return newest;
   }
-  publicationHeld(editor, id) {
-    return this.asideChanges.has(id) || this.submissionAside(editor, id);
-  }
-
-  submissionAside(editor, id) {
-    return this.asides.has(id) || this.pages.get(editor.key)?.aside?.some(item => item.id === id);
-  }
-
   confirmationWork(session, item) {
-    if (!item || !session.registered?.() || session.recovery || session.editor.unavailable || item.detached || this.publicationHeld(session.editor, item.id) ||
+    if (!item || !session.registered?.() || session.recovery || session.editor.unavailable || item.detached ||
         session.underWay(item.id) || !['preparing', 'prepared'].includes(item.status) ||
         (item.status === 'preparing' && item.blocked?.retryable === false) || item.saveConflict) return null;
     const entry = session.heldAttempt(item);
@@ -968,11 +956,14 @@ export class EditorRegistry {
         else if (work?.kind === 'lookup') {
           try {
             const result = await this.checkConfirmation(editor, work.item, { background: true });
-            if (result === 'recorded') {
+            if (result === 'recorded' || result === 'resume') {
               if (session.registered() && !editor.unavailable) await session.resumeHeld(work.item);
             } else if (result === 'unresolved') this.checkedAttempts.add(work.entry);
           } catch (error) {
-            if (!isBusy(error)) this.checkedAttempts.add(work.entry);
+            // A failed read or lost resolution receipt says nothing about
+            // delivery. Retry the lookup with backoff while disconnected.
+            if (!isBusy(error) && !unconfirmed(error) && !sessionRefused(error) && error.details?.error?.retryable === false)
+              this.checkedAttempts.add(work.entry);
           }
         } else if (saving()) await this.flush(editor);
       } catch (error) {
@@ -1002,6 +993,7 @@ export class EditorRegistry {
     if (this.localWrites.get(editor.key)?.pending) return sign('saving', 'Saving on this device…');
     if (editor.unavailable) return sign('device', 'Source or destination unavailable — writing kept on this device');
     if (editor.authorityRecovery) return sign('attention', 'Runtime changed — review saved version');
+    if (editor.retryNotice && !editor.sendConflict) return sign('attention', "Didn't send. Send again.");
     if (editor.conflict) return editor.sendConflict ? sign('attention', 'Not saved — another version needs review')
       : sign('device', 'Saved on this device');
     if (editor.cleanupError && !editor.dirty) return sign('', editor.cleanupError);
@@ -1210,47 +1202,8 @@ export class EditorRegistry {
     } finally { editor.adopting = false; this.changed(editor); }
   }
 
-  async inspectPending(editor, id) {
-    const item = this.pending(editor).items.find(item => item.id === id);
-    if (!item) throw Error('This pending reply is not on the selected page.');
-    const detail = await this.api.view('submission', { submission_id: id });
-    if (detail?.error || detail.instance_id !== this.bootstrap.instance_id || detail.id !== id ||
-        !same(detail.source_ref, item.source_ref) || detail.topic_id !== editor.context.topicId ||
-        detail.source_ref?.kind !== editor.sourceRef.kind || detail.source_ref?.id !== editor.sourceRef.id ||
-        detail.send_operation_id !== item.send_operation_id || detail.prepare_operation_id !== item.prepare_operation_id ||
-        !same(detail.authority, item.authority)) throw Error('The pending source identity could not be confirmed.');
-    this.pendingDetails.set(id, copy(detail));
-    this.rememberPendingReceipt(editor, item, detail.send_receipt);
-    return detail;
-  }
-
-  async checkPending(editor, id) {
-    this.sessionFor(editor);
-    const local = editor.submissions.find(item => item.id === id);
-    if (local) return this.checkConfirmation(editor, local);
-    const item = this.pending(editor).items.find(item => item.id === id);
-    if (!item) throw Error('This pending reply is not on the selected page.');
-    const receipt = await this.api.view('operation', { operation_id: item.send_operation_id });
-    if (receipt.instance_id !== this.bootstrap.instance_id || receipt.operation_id !== item.send_operation_id ||
-        !['unknown', 'committed', 'rejected'].includes(receipt.status) ||
-        (receipt.status !== 'unknown' && (!receipt.recorded || receipt.kind !== 'message.send')) ||
-        (receipt.status === 'committed' && receipt.result?.submission_id !== id)) throw Error('The confirmation identity could not be established.');
-    const page = this.pending(editor);
-    this.rememberPendingReceipt(editor, item, receipt);
-    this.setPending(editor.key, { ...page, items: page.items.map(entry => entry.id === id ? { ...entry, send_status: receipt.status } : entry) });
-    return receipt;
-  }
-
-  rememberPendingReceipt(editor, item, receipt) {
-    const operation = item.send_operation_id;
-    if (receipt?.recorded === true && receipt.instance_id === editor.context.instanceId && receipt.operation_id === operation &&
-        receipt.kind === 'message.send' && receipt.status === 'rejected' && typeof receipt.error?.message === 'string' && receipt.error.message.trim()) {
-      this.pendingReceipts.set(JSON.stringify([editor.key, item.id, operation]), copy(receipt));
-    }
-  }
-
   pendingError(editor, item) {
-    const receipt = item.receipt ?? this.pendingReceipts.get(JSON.stringify([editor.key, item.id, item.send_operation_id]));
+    const receipt = item.receipt;
     const correct = receipt?.kind === 'submission.prepare' ? receipt.operation_id === item.prepareOperationId
       : receipt?.kind === 'message.send' && receipt.operation_id === (item.sendOperationId ?? item.send_operation_id);
     if (receipt?.recorded === true && correct && receipt.instance_id === editor.context.instanceId && receipt.status === 'rejected') {
@@ -1260,103 +1213,6 @@ export class EditorRegistry {
     return item.blocked?.phase === 'draft.save' && item.blocked.code === 'REVISION_CONFLICT' ? item.blocked : null;
   }
 
-  // Sets one of this writing's replies in doubt aside, or with aside false
-  // puts it back in doubt (Undo). Core records it as the person's own
-  // operation and leaves it out of the replies not sent from then on, here,
-  // after a reload and on another device (docs/replies-in-doubt.md). Its words
-  // are kept: with the writing empty they go back into it as its draft, every
-  // field of it (restored), and Undo takes them out again while they are as
-  // restored; otherwise Core lists the reply under aside, words and all, so its
-  // line keeps them in reach. Core first records it kept on its line and only
-  // then, once the words are in the writing, restored, so a failure between
-  // leaves them in both places, never in neither.
-  async setAside(editor, id, aside) {
-    const session = this.sessionFor(editor);
-    if (session.underWay(id) === true) throw Error('This reply is on its way. Wait for it to finish.');
-    if (this.asideChanges.get(id) === 'pending') throw Error('Wait for the change to this reply to finish.');
-    // Reserve before reading any retained writing or sending to Core. A lost
-    // reply to this request can still mean Core took Set aside.
-    let uncertain = this.asideChanges.has(id);
-    this.asideChanges.set(id, 'pending');
-    const record = async restored => {
-      const { authority_id, authority_epoch } = this.runtime.current;
-      const operation = `aside:${id}:${crypto.randomUUID()}`;
-      let receipt;
-      try {
-        receipt = await this.api.command({ v: 1, instance_id: this.bootstrap.instance_id, operation_id: operation,
-          kind: 'submission.set_aside', target: {}, expected: { authority: { authority_id, authority_epoch } },
-          args: { submission_id: id, aside, ...(restored ? { restored } : {}) } });
-      } catch (error) {
-        if (!restored && unconfirmed(error)) uncertain = true;
-        throw error;
-      }
-      const exact = receipt?.instance_id === this.bootstrap.instance_id && receipt?.operation_id === operation;
-      if (exact && receipt.status === 'committed' && receipt.result?.submission_id === id && receipt.result.aside === aside) {
-        if (!restored) uncertain = false;
-        return;
-      }
-      const refused = receipt?.error?.code !== 'REQUEST_UNCONFIRMED' &&
-        (receipt?.recorded === false || exact && receipt.status === 'rejected');
-      if (!restored && !refused) uncertain = true;
-      throw Object.assign(Error(receipt?.error?.message ?? 'Theseus did not confirm this. Try again.'), { details: receipt });
-    };
-    try {
-      const local = editor.submissions.find(item => item.id === id);
-      const words = aside ? copy(local?.snapshot ?? this.pendingDetails.get(id) ?? await this.inspectPending(editor, id)) : null;
-      await record(false);
-      if (aside) this.asides.add(id); else this.asides.delete(id);
-      const current = this.sessions.get(editor.key) === session;
-      if (aside && current && !holdsWriting(editor.draft) && !currentImages(editor).length && !editor.uploadOpaque && !editor.imageBusy && !editor.imageReservation && !editor.unavailable && !editor.conflict && !editor.authorityRecovery) {
-        // receive, not edit: a name only offered here that the reply does not name is declined, never added to it.
-        editor.receive(writingOf(words));
-        (this.restoredAsides ??= new Map()).set(id, { key: editor.key, version: editor.localVersion, media: (words.attachments ?? []).map(ref => ref.id) });
-        this.edited(editor);
-        // Each image comes back checked and kept on this device, as one the person chose does, so a reload
-        // finds it ready to go and the departure guard does not hold it as an image still being saved.
-        if (words.attachments?.length) {
-          session.uploads.importRetained();
-          const back = new Set(words.attachments.map(ref => ref.id));
-          for (const entry of session.uploads.current().filter(entry => entry.origin === 'retained-ref' && back.has(entry.retained_ref?.id) && !entry.ready_descriptor)) {
-            await session.uploads.checkRetained(entry);
-          }
-        }
-        await record(true);
-      }
-      const kept = this.restoredAsides?.get(id);
-      if (!aside && kept) {
-        this.restoredAsides.delete(id);
-        if (current && kept.key === editor.key && kept.version === editor.localVersion) {
-          for (const entry of (editor.uploadState?.entries ?? []).filter(entry => entry.selected && kept.media.includes(entry.retained_ref?.id ?? entry.association?.media_id))) {
-            await session.uploads.remove(entry.selection_id);
-          }
-          editor.edit(emptyWriting()); this.edited(editor);
-        }
-      }
-    } finally {
-      try { await this.readPending(editor); }
-      finally {
-        if (uncertain && !this.asidesOf(editor).some(item => item.id === id)) this.asideChanges.set(id, 'unconfirmed');
-        else this.asideChanges.delete(id);
-        if (!this.disposed && this.sessions.get(editor.key) === session) {
-          if (aside && !this.publicationHeld(editor, id)) this.scheduleRecovery(session);
-          session.changed(editor);
-        }
-      }
-    }
-  }
-  // This writing's replies set aside, as Core's list of replies not sent last
-  // answered: each with its words and whether they went back into the writing.
-  asidesOf(editor) {
-    const session = this.sessions.get(editor.key);
-    if (editor.context.kind !== 'reply' || session?.editor !== editor) return [];
-    return this.pages.get(editor.key)?.aside ?? [];
-  }
-  // The Set aside chips: one for each registered writing with a reply set aside
-  // whose words are kept only on its line, so they stay one press away.
-  get keptAside() {
-    return [...this.sessions.values()].map(({ editor }) => ({ editor, count: this.asidesOf(editor).filter(item => !item.restored).length }))
-      .filter(entry => entry.count).map(entry => ({ ...entry, kept: true, label: `Set aside ${entry.count}` }));
-  }
   // The first page of this writing's replies not sent, read again.
   async readPending(editor) {
     const page = this.validatePage(await this.api.view('submissions', { source_ref: editor.sourceRef,
@@ -1385,33 +1241,20 @@ export class EditorRegistry {
     const session = this.sessions.get(key); if (session) this.changed(session.editor);
   }
 
-  // The one answer to which of this editor's replies are in doubt (each as
-  // this device holds it, else as the server lists it), and the words of the
-  // button that reviews them (null when none is). A reply is in doubt unless
-  // it is known sent, is on its way, or was replaced by a correction this
-  // device holds, which then answers in its place. Known sent is this device's
-  // confirmation, the server's record of its send, or the server's list of
-  // replies not sent read to its end without it, when that read could see it
-  // (docs/replies-in-doubt.md). A list not read to its end, or not read at
-  // all, is unread: more may be in doubt, so it is never an answer of none.
-  // An editor not registered here has none: it answers for nothing.
+  // Outstanding sends still guard a destructive clear. They never
+  // create a second list of drafts or a manual confirmation task.
   doubt(editor) {
     const session = this.sessions.get(editor.key);
-    if (editor.context.kind !== 'reply' || session?.editor !== editor) return { ids: new Set(), items: [], unread: false, count: 0, label: null };
+    if (session?.editor !== editor) return { ids: new Set(), count: 0 };
     const page = this.pages.get(editor.key), unread = page?.next_cursor !== null;
     const local = new Map(editor.submissions.map(item => [item.id, item])), listed = new Map((page?.items ?? []).map(item => [item.id, item]));
     const sent = id => local.get(id)?.status === 'confirmed' || listed.get(id)?.send_status === 'committed' ||
       !unread && !listed.has(id) && local.get(id)?.status === 'prepared' && local.get(id).prepareReceipt?.result?.seq <= page.through;
     const items = [...new Map([...listed, ...local]).values()].filter(({ id }) => !sent(id) &&
-      !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true && !this.asides?.has(id)), ids = new Set(items.map(item => item.id));
-    const count = unread ? (ids.size ? ids.size + '+' : 'more') : ids.size;
-    return { ids, items, unread, count, label: ids.size || unread ? `Review ${count} ${count === 1 ? 'reply' : 'replies'}` : null };
-  }
-  // The Review buttons: one for each registered writing with a reply in
-  // doubt, in the order the writings registered, with doubt()'s answer. It reads only what the
-  // registry holds now (docs/replies-in-doubt.md).
-  get inDoubt() {
-    return [...this.sessions.values()].map(session => ({ session, editor: session.editor, ...this.doubt(session.editor) })).filter(entry => entry.label);
+      !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true &&
+      !(local.get(id)?.restoredWriting && local.get(id)?.receipt?.error?.code === 'SEND_NOT_RECEIVED') &&
+      listed.get(id)?.send_status !== 'rejected'), ids = new Set(items.map(item => item.id));
+    return { ids, items, unread, count: ids.size + Number(unread) };
   }
   get hasInFlightSend() { return [...this.sessions.values()].some(session => session.sends.size > 0); }
   get hasUnprotectedWriting() {

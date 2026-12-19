@@ -16,7 +16,6 @@ import { paintAddress, visitingAddressTip } from './people.mjs';
 import { appendOutside, paintOutsideWriting } from './outside-agent.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
-import { sendFailureDetail, sendFailureReason } from './send-failure.mjs';
 import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows, openImage } from './image-rows.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
@@ -1068,7 +1067,7 @@ export class Reader {
       return item;
     }
     if (editor.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) {
-      this.notice('A reply is still sending. Use Check confirmation if it stays pending.');
+      this.notice('A reply is still sending.');
       return;
     }
     if (holdsWriting(editor.draft) || editor.draft.intent != null || editor.draft.whisper != null) {
@@ -1408,6 +1407,7 @@ export class Reader {
     const state = writingState(editor, { active: this.admits(editor), writable: this.writes(editor), note: this.mode === 'note', status: this.callbacks.status, sign: this.callbacks.sign });
     const barrier = this.mode === 'note' ? null : imageBarrier(editor), send = this.$('send-reply');
     this.$('save-state').textContent = barrier ? shortBarrier(barrier) : state.message; this.$('save-state').dataset.save = state.sign;
+    this.$('save-state').dataset.retrySend = editor.retryNotice && !barrier ? 'yes' : '';
     if (barrier) this.$('save-state').dataset.blocked = ''; else delete this.$('save-state').dataset.blocked;
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), state.sign ? this.callbacks.savedAt(editor) : null);
     // A blocked image dims Send rather than disabling it: a press says why
@@ -1615,33 +1615,7 @@ export class Reader {
   }
 
   paintPending() {
-    const host = this.$('pending-submissions');
-    if (this.callbacks.renderPending) { this.callbacks.renderPending(host, this.sessions.reply); this.paintStatus(); return; }
-    host.replaceChildren();
-    const names = { preparing: 'Preparing — writing kept here', prepared: 'Confirmation unknown', confirmed: 'Sent to AIM', refused: 'Not sent — writing kept' };
-    for (const item of this.sessions.reply.submissions) {
-      const card = node('details', undefined, 'pending-card');
-      card.open = item.status !== 'confirmed';
-      card.append(node('summary', names[item.status] ?? 'Confirmation unknown'));
-      card.append(node('pre', item.snapshot.body));
-      if (item.receipt?.error) {
-        const reason = sendFailureReason(item.receipt.error, { body: item.snapshot.body });
-        card.append(node('p', reason, 'muted'));
-        const detail = sendFailureDetail(item.receipt.error, reason);
-        if (detail) card.append(node('p', detail, 'muted'));
-      }
-      if (['preparing', 'prepared'].includes(item.status)) {
-        const retry = node('button', 'Check confirmation'); retry.type = 'button';
-        retry.onclick = async () => { retry.disabled = true; try { await this.callbacks.reconcile(this.sessions.reply, item); } finally { if (retry.isConnected) retry.disabled = false; } };
-        card.append(retry);
-      }
-      if (item.status === 'refused' && this.callbacks.recover) {
-        const recover = node('button', 'Recover writing'); recover.type = 'button';
-        recover.onclick = () => this.callbacks.recover(this.sessions.reply, item);
-        card.append(recover);
-      }
-      host.append(card);
-    }
+    this.callbacks.renderPending?.(this.$('pending-submissions'), this.sessions.reply);
     this.paintStatus();
   }
 

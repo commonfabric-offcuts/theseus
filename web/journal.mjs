@@ -8,6 +8,22 @@ const containsBytes = (value, seen = new Set()) => {
   return (value instanceof Map ? [...value.keys(), ...value.values()] : value instanceof Set ? [...value] : Object.values(value)).some(v => containsBytes(v, seen));
 };
 
+function interruptedReply(saved) {
+  if (saved.context.kind !== 'reply' || saved.authorityRecovery || !Array.isArray(saved.submissions) ||
+      (saved.format === 2 && !readableUploads(saved))) return false;
+  return saved.submissions.some(item => {
+    if (!item || item.detached || !item.id) return false;
+    if (item.status === 'refused') return item.restoredWriting && item.restoredVersion === saved.localVersion &&
+      item.receipt?.error?.code === 'SEND_NOT_RECEIVED';
+    const preparing = item.status === 'preparing';
+    if (!preparing && item.status !== 'prepared') return false;
+    const operation = preparing ? item.prepareOperationId : item.sendOperationId;
+    return operation && Array.isArray(saved.attempts) && saved.attempts.some(entry =>
+      entry?.submissionId === item.id && !entry.detached && entry.dispatched && !entry.receipt &&
+      entry.envelope?.operation_id === operation && entry.envelope.kind === (preparing ? 'submission.prepare' : 'message.send'));
+  });
+}
+
 // Unacknowledged browser work, never a replacement for AIM's canonical store.
 export class RecoveryJournal {
   constructor(backend, writerId) {
@@ -246,7 +262,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   // rows without the same scope checks and lifetime ownership as discovery.
   const hintKey = 'aim-next-recovery-hint:' + scope;
   let previousWriter = null;
-  try { previousWriter = sessionStorage.getItem(hintKey); sessionStorage.setItem(hintKey, writerId); } catch { /* hints are optional */ }
+  try { previousWriter = win.sessionStorage.getItem(hintKey); win.sessionStorage.setItem(hintKey, writerId); } catch { /* hints are optional */ }
 
   const scopedKey = key => {
     let parts; try { parts = JSON.parse(key); } catch (error) { throw Error('Invalid recovery editor identity.', { cause: error }); }
@@ -602,6 +618,27 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
     close: () => { database.close(); release(); },
   }, writerId);
   journal.previousWriter = previousWriter;
+  // A reload continues this tab's interrupted send only. The tab hint is
+  // never sufficient to claim another writer's data. Hold both Web Locks
+  // and move the one active row atomically without creating a draft version.
+  if (win.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload' &&
+      previousWriter !== writerId && /^[0-9a-f-]{36}$/.test(previousWriter ?? '')) {
+    journal.resumeInterruptedSend = key => journal.enqueue(scopedKey(key), () => borrow(previousWriter, granted => {
+      if (!granted || !held.has(writerId)) return null;
+      const id = JSON.stringify([key, previousWriter]), own = journal.id(key);
+      return transact('readwrite', (store, finish, get) => get(id, row => {
+        if (!valid(row, key) || row.id !== id || row.active !== 1 || row.superseded_by) return;
+        if (!interruptedReply(row.snapshot)) return;
+        get(own, target => {
+          if (target) return;
+          const resumed = { ...row, id: own, writerId, stamp: crypto.randomUUID() };
+          store.put(resumed);
+          store.delete(id);
+          finish(resumed);
+        });
+      }));
+    }));
+  }
   if (person) journal.keepForSignIn = () => {
     // Retain only this tab's writer ID, never any words or credentials.
     // Confirmed bootstrap and the original writer lock gate opening the rows.

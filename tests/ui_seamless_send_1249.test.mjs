@@ -77,7 +77,7 @@ test('1249 repaint and unknown confirmation keep exact A, nodes and Check confir
   f.editor.draft.body='Changed B';f.item.status='prepared';
   f.paint({underway:()=>false,check:()=>checks++});
   assert.equal(f.card(),card);assert.equal(card.querySelector('.message-preview'),words);assert.equal(card.querySelector('a'),link);assert.equal(f.doc.activeElement,link);
-  assert.match(card.querySelector('.pending-send-state').text,/unknown/);assert.equal(card.querySelector('button').hidden,false);card.querySelector('button').onclick();assert.equal(checks,1);
+  assert.match(card.querySelector('.pending-send-state').text,/unknown/);assert.equal(card.querySelector('button').hidden,true);assert.equal(card.querySelector('button').onclick,null);assert.equal(checks,0);
   assert.equal(card.querySelector('strong').text,'Exact A');assert.equal(f.editor.draft.body,'Changed B');
 });
 
@@ -246,11 +246,8 @@ test('1041 repeated refusals fold only within the same composer and writing', as
   const otherReason = failed('different-reason', { body: 'Other words', code: 'OFFLINE' });
   f.editor.submissions = [first, latest, otherWords, otherReason];
   const secondEditor = { ...f.editor, key: 'another-composer', submissions: [failed('another-composer')] };
-  const opens = [], retargeted = [];
   const paint = () => pending.paintPendingSends(f.host, [f.editor, secondEditor], {
     topicId: 't', failureReason: (_item, error) => error?.code,
-    review: editor => opens.push(editor.key),
-    retargetReview: (old, replacement) => retargeted.push([old, replacement]),
   });
   const receipt = latest.receipt;
   latest.status = 'prepared'; latest.receipt = null;
@@ -263,9 +260,8 @@ test('1041 repeated refusals fold only within the same composer and writing', as
   assert.match(cards[0].querySelector('.pending-send-state').textContent, /Not sent ×2.*11:42\u00a0PM/);
   assert.equal(cards[0].querySelector('.pending-send-reason').textContent, 'FORBIDDEN');
   const action = cards[0].querySelector('.pending-send-check');
-  assert.equal(action.textContent, 'Review replies ›');
-  assert.deepEqual(retargeted, [[originalAction, action]]);
-  action.onclick();
-  assert.deepEqual(opens, [f.editor.key]);
+  assert.equal(action.hidden, true);
+  assert.equal(action.onclick, null);
+  assert.equal(originalAction.hidden, true);
   assert.deepEqual(f.editor.submissions.map(item => item.id), ['first', 'latest', 'different-words', 'different-reason']);
 });

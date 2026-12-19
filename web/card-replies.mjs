@@ -287,7 +287,7 @@ export class CardReplies {
       this.registry.isCurrent(p, editor) && !row.composing && ui.field.value === '' &&
       !holdsWriting(editor.draft) && !uploadWork(editor) &&
       !editor.submissions.some(item => item.status !== 'confirmed' || item.detached) &&
-      this.registry.saveSign(editor).state === 'saved' && !this.registry.doubt(editor).label;
+      this.registry.saveSign(editor).state === 'saved' && !this.registry.doubt(editor).count;
     if (!safe()) return null;
     const { opening } = ui, { localVersion, clientCycleId } = editor;
     return () => {
@@ -359,7 +359,7 @@ export class CardReplies {
     // Draw even a focused old field before hiding; later input was fenced out.
     row.ui.drawEditor();
     const imageWork = editor.visibleReply ? imageBarrier(editor) : uploadWork(editor);
-    if (!row.keepOpen && !holdsWriting(editor.draft) && !imageWork && !this.registry.doubt(editor).label)
+    if (!row.keepOpen && !holdsWriting(editor.draft) && !imageWork && !this.registry.doubt(editor).count)
       this.hide(id, row, { focus: false });
   }
   from(id) {
@@ -377,7 +377,7 @@ export class CardReplies {
       if (!row.p.hidden && !row.clickOpened && !this.registry.current && !this.registry.pendingOpen && !this.registry.disposed &&
           reply.submissions?.length && reply.submissions.every(item => item.status === 'confirmed' && !item.detached) &&
           !reply.dirty && !reply.journalError && !reply.authorityRecovery && !reply.conflict && !reply.unavailable &&
-          !holdsWriting(reply.draft) && !uploadWork(reply) && !this.registry.doubt?.(reply)?.label) {
+          !holdsWriting(reply.draft) && !uploadWork(reply) && !this.registry.doubt?.(reply)?.count) {
         this.hide(id, row, { focus: false }); continue;
       }
       const hidden = row.p.hidden || row.coverOnly || Boolean(this.registry.current);

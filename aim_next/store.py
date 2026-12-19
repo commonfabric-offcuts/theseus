@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from copy import copy
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,7 +24,7 @@ from .authority import Authority, AuthorityError, prepare_authority, publish_ini
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
 from . import initialization, request_trace, runner_faults
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
-from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, record_operation
+from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, operation_fingerprint, record_operation
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
 from .memory_transfer import MEMORY_TRANSFER_SCHEMA
 from .media import Media, MEDIA_SCHEMA
@@ -599,7 +598,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 raise Refusal("INSTANCE_MISMATCH", "Command belongs to another instance")
             envelope = _command_envelope(envelope)
             op_id, kind = envelope["operation_id"], envelope["kind"]
-            fingerprint = hashlib.sha256(_json(envelope).encode("utf-8")).hexdigest()
+            fingerprint = operation_fingerprint(envelope)
             fence = self._authority.shared()
             fence.__enter__()
             operation = 'command/' + kind if kind in COMMANDS else 'command/unknown'

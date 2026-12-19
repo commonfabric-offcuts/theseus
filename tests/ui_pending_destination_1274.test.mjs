@@ -91,7 +91,7 @@ for(const outcome of ['unknown','refused'])test('1274 '+outcome+' outcome retain
  const f=fixture(t,{outcome}),sending=f.send(),item=f.item(),frozen=copy(item.replySource);f.editor.edit({body:'Later B',caret:{start:3,end:4}});f.source.source_ref.id='later-source';f.source.topic_id='other';f.source.whisper=true;
  await settle(f,sending);f.paint();assert.deepEqual(item.replySource,frozen);assert.equal(pending.pendingSendReplyTo(item),'parent');assert.equal(f.editor.draft.body,'Later B');assert.deepEqual(f.editor.draft.caret,{start:3,end:4});assert.equal(item.status,outcome==='unknown'?'prepared':'refused');
  const action=f.card().querySelector('.pending-send-check');
- assert.equal(action.hidden,false);assert.equal(action.textContent,outcome==='refused'?'Review replies ›':'Check confirmation');
+ assert.equal(action.hidden,true);assert.equal(action.onclick,null);
  const saved=await f.journal.own(f.editor.key);assert.deepEqual(saved.snapshot.submissions[0].replySource,frozen);
  const restored=restoreEditor(f.editor.context,null,saved.snapshot);assert.equal(pending.pendingSendReplyTo(restored.submissions[0]),'parent');
 });

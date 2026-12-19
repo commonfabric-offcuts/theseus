@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { readFile } from 'node:fs/promises';
-import { Api } from '../web/api.mjs';
+import { Api, AttemptError } from '../web/api.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { Editor, restoreEditor } from '../web/editor.mjs';
@@ -634,86 +634,83 @@ async function serverReply(f, source, body, { send = true } = {}) {
   return { submission, receipt };
 }
 
-test('server-only pending details are fetched explicitly and confirmation performs no command', async t => {
+test('1402 an unrelated device never resolves another writer’s prepared send', async t => {
   const f = await fixture(t), { submission } = await serverReply(f, f.facts.sources[0], 'Prepared elsewhere. '.repeat(100), { send: false });
-  const commands = f.calls.filter(call => call.type === 'command').length, p = await f.open(0), editor = p.editors.reply;
-  const item = f.registry.pending(editor).items[0];
-  assert.equal(item?.id, submission); assert.equal(f.calls.filter(call => call.name === 'submission').length, 0);
-  assert.equal(typeof f.registry.inspectPending, 'function', 'explicit snapshot inspection must be implemented');
-  const full = await f.registry.inspectPending(editor, item.id);
-  assert.ok(full.body.length > 1024); assert.equal(full.id, item.id);
-  await f.registry.checkPending(editor, item.id);
-  assert.equal(f.calls.filter(call => call.type === 'command').length, commands);
-  assert.equal(f.registry.pending(editor).items[0].send_status, 'unknown', 'its send never landed');
+  const p = await f.open(0), editor = p.editors.reply;
+  assert.equal(f.registry.pending(editor).items[0]?.id, submission);
+  await f.registry.resumeHeld();
+  assert.equal(editor.draft.body, '');
+  assert.equal(f.calls.filter(call => call.name === 'submission' || call.type === 'command').length, 0);
 });
 
-for (const lost of [false, true]) {
-  test('Set aside prevents a scheduled busy send after its Core commit' + (lost ? ' and lost response' : ''), async t => {
-    const timers = new Map(), committed = deferred(), release = deferred();
-    let timer = 0, sends = 0;
+for (const source of ['message', 'topic']) for (const cut of ['before', 'after', 'during lookup', 'resolution lost', 'newer writing']) {
+  test(`1402 ${source} automatic recovery with a connection cut ${cut}`, async t => {
+    const timers = new Map();
+    let serial = 0;
     const f = await fixture(t, { timers: {
-      setTimeout: run => { timers.set(++timer, run); return timer; },
-      clearTimeout: id => timers.delete(id),
-      now: () => 0,
+      setTimeout: run => { timers.set(++serial, run); return serial; }, clearTimeout: id => timers.delete(id), now: () => 0,
     } });
-    t.after(() => release.resolve());
-    const presentation = await f.open(0), editor = presentation.editors.reply;
-    const command = f.transport.command;
-    f.transport.command = async envelope => {
-      if (envelope.kind === 'message.send' && ++sends === 1) return {
-        instance_id: envelope.instance_id, operation_id: envelope.operation_id, kind: envelope.kind,
-        status: 'retryable', recorded: false, error: { code: 'SERVER_BUSY', retryable: true },
-      };
-      const receipt = await command(envelope);
-      if (envelope.kind === 'submission.set_aside') {
-        assert.equal(receipt.status, 'committed');
-        committed.resolve();
-        await release.promise;
-        if (lost) throw Error('The Set aside answer was lost.');
-      }
-      return receipt;
+    const p = source === 'message' ? await f.open(0) :
+      await f.registry.initializeInline((await f.api.view('topic', { topic_id: f.facts.topic_id })).topic);
+    const editor = p.editors.reply, { command, view } = f.transport;
+    let send, offline = true, sends = 0, resolutions = 0;
+    const tick = async () => {
+      const timer = f.registry.recoveryTimers.get(f.registry.sessionFor(editor));
+      assert.ok(timers.has(timer), 'automatic check scheduled');
+      const run = timers.get(timer); timers.delete(timer); await run();
     };
-
-    editor.edit({ body: 'A busy reply to set aside' });
-    const item = await f.registry.send(editor, { presentation, stay: true });
+    f.transport.command = async envelope => {
+      if (envelope.kind === 'message.send' && ++sends === 1) {
+        send = copy(envelope);
+        if (cut === 'after') await command(envelope);
+        throw Error('Connection dropped');
+      }
+      if (envelope.kind === 'submission.resolve') {
+        resolutions++;
+        assert.equal(envelope.args.send_operation_id, send.operation_id);
+        if (cut === 'during lookup') await command(send);
+        const result = await command(envelope);
+        if (cut === 'resolution lost') throw new AttemptError('Lost resolution', 500,
+          { error: { code: 'REQUEST_UNCONFIRMED', retryable: false } });
+        return result;
+      }
+      return command(envelope);
+    };
+    f.transport.view = async (name, args, options) => {
+      if (name === 'operation' && offline) throw Error('Still disconnected');
+      return view(name, args, options);
+    };
+    const words = 'Keep my exact words  📝';
+    editor.edit({ body: words, caret: { start: 3, end: 5 } });
+    const item = await f.registry.send(editor, { presentation: p, stay: true });
     assert.equal(item.status, 'prepared');
-    assert.equal(f.registry.doubt(editor).label, 'Review 1 reply');
-    assert.equal(timers.size, 1, 'the busy send has a retry scheduled');
-    editor.edit({ body: 'Later private writing' });
-
-    const setting = f.registry.setAside(editor, item.id, true);
-    const outcome = setting.then(() => null, error => error.message);
-    await Promise.race([committed.promise, outcome.then(error => assert.fail(error ?? 'Set aside finished without its delayed receipt'))]);
-    try {
-      const [id, retry] = timers.entries().next().value;
-      timers.delete(id);
-      await retry();
-      await f.registry.resumeHeld();
-      assert.equal(sends, 1, 'neither the timer nor reconnect can start a second send during Set aside');
-    } finally { release.resolve(); }
-    assert.equal(await outcome, lost ? 'The Set aside answer was lost.' : null);
-
-    // Reconnect can also see the aside in Core's list without a local receipt.
-    f.registry.asides.clear();
-    await f.registry.resumeHeld();
-    assert.equal(sends, 1);
-    assert.deepEqual(f.registry.asidesOf(editor).map(reply => reply.id), [item.id]);
-    assert.equal((await f.api.view('operation', { operation_id: item.sendOperationId })).status, 'unknown');
-    assert.equal(editor.draft.body, 'Later private writing');
+    if (cut === 'newer writing') editor.edit({ body: 'Later writing' });
+    await tick();
+    assert.equal(item.status, 'prepared');
+    assert.equal(resolutions, 0, 'no decision while offline');
+    offline = false;
+    await tick();
+    if (cut === 'resolution lost') await tick();
+    assert.equal(sends, 1, 'no automatic second public send');
+    assert.equal(resolutions, cut === 'after' ? 0 : 1);
+    const committed = ['after', 'during lookup'].includes(cut);
+    assert.equal(item.status, committed ? 'confirmed' : 'refused');
+    assert.equal(editor.draft.body, committed ? '' : cut === 'newer writing' ? 'Later writing' : words);
+    assert.equal(item.snapshot.body, words);
+    if (!committed && cut !== 'newer writing') {
+      assert.equal(f.registry.status(editor), "Didn't send. Send again.");
+      assert.deepEqual(editor.draft.caret, { start: 3, end: 5 });
+      const restored = restoreEditor(editor.context, null, (await f.journal.own(editor.key)).snapshot);
+      assert.equal(restored.draft.body, words); assert.equal(restored.retryNotice, true);
+      const retry = await f.registry.send(editor, { presentation: p, stay: true });
+      assert.equal(retry.status, 'confirmed'); assert.notEqual(retry.sendOperationId, item.sendOperationId);
+      assert.equal(editor.draft.body, '');
+    }
+    assert.equal((await command(send)).status, committed ? 'committed' : 'rejected', 'late original cannot duplicate a retry');
+    const messages = await f.api.view('topic_messages', { topic_id: f.facts.topic_id, limit: 50 });
+    assert.equal(messages.items.length, cut === 'newer writing' ? 2 : 3);
   });
 }
-
-test('pending detail mismatch cannot disclose another source snapshot', async t => {
-  const f = await fixture(t); await serverReply(f, f.facts.sources[0], 'Prepared elsewhere', { send: false });
-  const p = await f.open(0), editor = p.editors.reply;
-  const item = f.registry.pending(editor).items[0]; assert.ok(item);
-  const real = f.transport.view;
-  f.transport.view = async (name, args) => {
-    const answer = await real(name, args); if (name === 'submission') answer.source_ref = f.facts.sources[1]; return answer;
-  };
-  assert.equal(typeof f.registry.inspectPending, 'function');
-  await assert.rejects(f.registry.inspectPending(editor, item.id), /identity|source|match/i);
-});
 
 test('failed navigation leaves the displayed reader usable and closable', async t => {
   const f = await fixture(t), x = await f.open(0);
@@ -1672,12 +1669,12 @@ test('pending continuation is explicit and scoped, and discovery never sends', a
   assert.equal(first.items.length, 2); assert.notEqual(first.next_cursor, null);
   assert.equal(first.items.some(item => item.id === prepared.at(-1)), false);
   assert.equal(f.calls.filter(call => call.type === 'view' && call.name === 'submissions').length, 0);
-  assert.equal(f.registry.doubt(reply).label, 'Review 2+ replies', 'a list not read to its end says more may be in doubt');
+  assert.equal(f.registry.doubt(reply).unread, true, 'a list not read to its end says more may be in doubt');
   await f.registry.morePending(reply);
   const all = f.registry.pending(reply);
   assert.ok(all.items.some(item => item.id === prepared.at(-1)));
   assert.equal(all.next_cursor, null);
-  assert.equal(f.registry.doubt(reply).label, 'Review 3 replies', 'read to its end, it says how many');
+  assert.equal(f.registry.doubt(reply).count, 3, 'read to its end, it says how many');
   const request = f.calls.find(call => call.type === 'view' && call.name === 'submissions');
   assert.deepEqual(request.args.source_ref, f.facts.sources[0]);
   assert.equal(request.args.topic_id, f.facts.topic_id); assert.equal(request.args.cursor, first.next_cursor);
@@ -1706,7 +1703,7 @@ for (const composer of ['topic', 'message']) test(`a reply in doubt behind repli
   assert.deepEqual(reply.submissions, [], 'this device holds no copy');
   assert.deepEqual(f.registry.pending(reply).items.map(item => item.id), [prepared[2]], 'the list holds only the reply not sent');
   assert.deepEqual([...f.registry.doubt(reply).ids], [prepared[2]]);
-  assert.equal(f.registry.doubt(reply).label, 'Review 1 reply');
+  assert.equal(f.registry.doubt(reply).count, 1);
 });
 
 // Item 118: an open of a message's Reader dropped after its fresh read, by
@@ -1716,9 +1713,8 @@ for (const composer of ['topic', 'message']) test(`a reply in doubt behind repli
 // reply whose send never landed elsewhere gets its button, and one the read
 // shows went loses it. Either way leaving goes at once (item 547).
 for (const doubtCase of ['never landed', 'never landed, first open here', 'answer lost']) for (const drop of ['Escape', 'another message']) test(`an open dropped after its read leaves the Review button showing what the read says, and leaving goes at once: ${doubtCase}, ${drop}`, async t => {
-  // The page draws every button from the registry whenever it is told.
   const painted = new Map();
-  const f = await fixture(t, { changed() { painted.clear(); for (const entry of this.inDoubt) painted.set(entry.editor.key, entry.label); } });
+  const f = await fixture(t, { changed(editor) { painted.set(editor.key, this.doubt(editor).count); } });
   const m1 = () => [...f.registry.sessions.values()].map(session => session.editor)
     .find(editor => editor.context.kind === 'reply' && editor.context.sourceRef.id === f.facts.sources[0].id);
   if (doubtCase !== 'never landed, first open here') await f.open(0);
@@ -1732,13 +1728,13 @@ for (const doubtCase of ['never landed', 'never landed, first open here', 'answe
     m1().edit({ body: 'Went, answer lost' }); await f.registry.edited(m1());
     await f.registry.send(m1(), { stay: true, presentation: f.registry.current });
     f.transport.command = command;
-    assert.equal(painted.get(m1().key), 'Review 1 reply', 'shown while its answer is lost');
+    assert.equal(painted.get(m1().key), 1, 'shown while its answer is lost');
   }
   const second = await f.open(1);
   second.editors.reply.edit({ body: 'Typing in m2' }); await f.registry.edited(second.editors.reply);
   if (doubtCase !== 'answer lost') {
     await serverReply(f, f.facts.sources[0], 'From the phone, never landed', { send: false });
-    assert.equal(m1() && (painted.get(m1().key) ?? null), m1() && null, 'nothing is in doubt for m1 here yet');
+    assert.equal(m1() && painted.get(m1().key), m1() && 0, 'nothing is in doubt for m1 here yet');
   }
   const entered = deferred(), held = deferred(), keep = f.registry.keepEditorsLocal.bind(f.registry);
   let keeps = 0;
@@ -1749,9 +1745,9 @@ for (const doubtCase of ['never landed', 'never landed, first open here', 'answe
   held.resolve();
   assert.equal(await opening, null, 'the open was dropped');
   await newer; await cleanupSettled(f, m1());
-  const answer = f.registry.doubt(m1()).label;
-  assert.equal(answer, doubtCase === 'answer lost' ? null : 'Review 1 reply', 'the fresh read answers');
-  assert.equal(painted.get(m1().key) ?? null, answer, 'the button under the title shows that answer');
+  const answer = f.registry.doubt(m1()).count;
+  assert.equal(answer, doubtCase === 'answer lost' ? 0 : 1, 'the fresh read answers');
+  assert.equal(painted.get(m1().key) ?? null, answer, 'the registry reports that answer');
   const nav = new TopicNavigation({ registry: f.registry, topicId: f.facts.topic_id, navigate: () => {} });
   assert.equal(await nav.open('other').then(() => null, error => error.message), null, 'leaving goes at once, the reply in doubt or not');
 });
@@ -1760,18 +1756,18 @@ for (const doubtCase of ['never landed', 'never landed, first open here', 'answe
 // that writing registered, so the button is told too; leaving still goes.
 test('an open that fails after registering the message\'s writing shows its Review button, and leaving goes at once', async t => {
   const painted = new Map();
-  const f = await fixture(t, { changed() { painted.clear(); for (const entry of this.inDoubt) painted.set(entry.editor.key, entry.label); } });
+  const f = await fixture(t, { changed(editor) { painted.set(editor.key, this.doubt(editor).count); } });
   await serverReply(f, f.facts.sources[0], 'From the phone, never landed', { send: false });
   const candidates = f.journal.candidates.bind(f.journal);
   f.journal.candidates = async () => { f.journal.candidates = candidates; throw Error('This device could not read its saved versions'); };
   await assert.rejects(f.open(0), /could not read its saved versions/);
   const m1 = [...f.registry.sessions.values()].map(session => session.editor).find(editor => editor.context.kind === 'reply');
   assert.ok(m1, 'the writing stays registered');
-  assert.equal(f.registry.doubt(m1).label, 'Review 1 reply');
-  assert.equal(painted.get(m1.key), 'Review 1 reply', 'the button under the title shows it');
+  assert.equal(f.registry.doubt(m1).count, 1);
+  assert.equal(painted.get(m1.key), 1, 'the registry reports it');
   const nav = new TopicNavigation({ registry: f.registry, topicId: f.facts.topic_id, navigate: () => {} });
   assert.equal(await nav.open('other').then(() => null, error => error.message), null, 'leaving goes at once; the reply stays in doubt');
-  assert.equal(f.registry.doubt(m1).label, 'Review 1 reply', 'and is kept');
+  assert.equal(f.registry.doubt(m1).count, 1, 'and is kept');
 });
 
 test('source access refusal still exposes authorized retained writing without old source text', async t => {
