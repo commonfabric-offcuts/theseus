@@ -179,6 +179,8 @@ export class MessageMenu {
     // What was lit when the press began: the press itself focuses the card,
     // which lights it, before its click arrives.
     doc.addEventListener('pointerdown', event => {
+      const pill = event.target.closest?.('[data-reply-pill]');
+      this.pillPress = pill && { pill, edit: pill.hasAttribute('data-edit-pill') };
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
       touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
       if (touchPopPress) event.preventDefault();
@@ -209,8 +211,12 @@ export class MessageMenu {
       const control = event.target.closest?.('[data-react], [data-card-tool], .message-card-reply');
       if (control && cardIn(entry).contains(control)) {
         event.preventDefault(); event.stopPropagation();
+        // Touch releases can flush a repaint before the native click.
+        const edit = event.detail && this.pillPress?.pill === control
+          ? this.pillPress.edit : control.hasAttribute('data-edit-pill');
         this.light(entry);
-        if (control.getAttribute('aria-disabled') !== 'true') this.act(control.dataset.cardTool ?? control.dataset.react ?? 'reply');
+        if (control.getAttribute('aria-disabled') !== 'true')
+          this.act(control.dataset.cardTool ?? control.dataset.react ?? (edit ? 'edit-pill' : 'reply'), entry);
         return;
       }
       const card = cardIn(entry), pill = replyPill(card);
@@ -218,7 +224,8 @@ export class MessageMenu {
           event.target.matches?.('.message-reactions') &&
           event.target.closest('.message-card') === card) {
         event.preventDefault(); event.stopPropagation();
-        this.light(entry); this.act('reply', entry);
+        const action = pill.hasAttribute('data-edit-pill') ? 'edit-pill' : 'reply';
+        this.light(entry); this.act(action, entry);
         return;
       }
       // An earlier message's row shows whole at the first tap (reply-stacks.mjs, item 476); its tab, and the card
@@ -549,6 +556,7 @@ export class MessageMenu {
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
     if (card.dataset.cardEdit !== undefined) {
+      if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, false);
       // The touch toolbar lights the whole card. The open editor already has focus.
       if (this.touch) this.light(null);
       else this.bar.hidden = true;
@@ -559,6 +567,7 @@ export class MessageMenu {
     // The shared menu owns whether Edit exists. Recheck it before deciding
     // where the controls can appear, including on a pressed stale action.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
+    if (card.closest?.('[data-center-dossier]')) paintReplyPill(card, !this.buttons.edit.hidden);
     if (this.lit?.parentElement?.dataset.unframed === 'true') {
       this.bar.hidden = true;
       if (open?.anchor === this.buttons.more) {
@@ -791,7 +800,7 @@ export class MessageMenu {
       }
       reply.dataset.author = this.nameOf?.(item.author_id) ?? item.author_id;
       if (slot.parentElement !== line || tools && slot.nextElementSibling !== tools) line.insertBefore(slot, tools);
-      paintReplyPill(card);
+      paintReplyPill(card, Boolean(card.closest('[data-center-dossier]') && this.editChoice?.(item, card)));
       return;
     }
     const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
@@ -875,14 +884,22 @@ export class MessageMenu {
   act(name, entry = this.lit) {
     if (preparedDossierOf(entry)) return;
     const item = entry && this.item(entry.dataset.id);
-    if (!item) return;
+    if (!item) {
+      // During a post-send refresh only the connected center's own opening
+      // can already have a docked editor. Never edit from a cached descriptor.
+      const id = entry?.dataset.id;
+      if ((name === 'reply' || name === 'edit-pill') && id && entry.isConnected &&
+          entry.closest('[data-center-dossier]')?.dataset.dossier === id)
+        return this.inlineReply(id, cardIn(entry));
+      return;
+    }
     const card = cardIn(entry);
     if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.act();
-    if (name === 'edit') {
+    if (name === 'edit' || name === 'edit-pill') {
       const choice = this.editChoice?.(item, card);
-      if (!choice) { this.paintBar(); return; }
+      if (!choice && name === 'edit') { this.paintBar(); return; }
       this.acted(item.id);
-      return choice.act();
+      return choice ? choice.act() : this.inlineReply(item.id, card);
     }
     if (name === 'update') {
       const choice = this.updateChoice?.(item, card);
