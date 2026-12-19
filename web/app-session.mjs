@@ -484,6 +484,11 @@ export class EditorRegistry {
       session.sharedRefreshDue = true;
     Object.defineProperties(editor, { reviewWriterId: { value: this.journal.writerId }, reviewAuthority: { get: () => session.authority } });
     session.registered = () => this.sessions.get(key) === session && !this.disposed;
+    // The first paint can already show a recovered submission's pictures.
+    if (context.kind === 'reply') {
+      session.uploads = new Uploads(session, this);
+      session.uploads.importRetained();
+    }
     // From here this writing can be in doubt, so the page is told now, as
     // setPending tells it of every later list.
     this.scheduleRecovery(session); this.changed(editor);
@@ -491,8 +496,6 @@ export class EditorRegistry {
       scheduleRetry();
       editor.recoveryDiscovery = true;
       editor.recoveryServerDraft = copy(remote ?? null);
-      session.uploads = new Uploads(session, this);
-      session.uploads.importRetained();
       opening?.editorDone?.();
       if (opening?.deferDiscovery) {
         editor.openingRecovery = 'checking';

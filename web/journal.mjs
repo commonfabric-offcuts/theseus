@@ -1,4 +1,5 @@
 import { timingCall } from './action-timing.mjs';
+import { isBusy } from './api.mjs';
 import { editorKey as keyFor, holdsWriting } from './editor.mjs';
 import { ownsBytes, readableUploads } from './upload-state.mjs';
 const containsBytes = (value, seen = new Set()) => {
@@ -7,6 +8,24 @@ const containsBytes = (value, seen = new Set()) => {
   seen.add(value);
   return (value instanceof Map ? [...value.keys(), ...value.values()] : value instanceof Set ? [...value] : Object.values(value)).some(v => containsBytes(v, seen));
 };
+
+// A committed preparation can already have cleared the server draft. Between
+// that durable receipt and the first dispatch there is no send attempt yet.
+// After an unrecorded busy answer the same reservation is still undelivered.
+function undeliveredReply({ context, attempts }, item) {
+  const receipt = item.prepareReceipt;
+  if (!item.preparationConfirmed || item.receipt || !item.prepareOperationId ||
+      item.topicId !== context.topicId || item.sourceRef?.kind !== context.sourceRef.kind ||
+      item.sourceRef.id !== context.sourceRef.id || receipt?.recorded !== true ||
+      receipt.instance_id !== context.instanceId || receipt.kind !== 'submission.prepare' ||
+      receipt.operation_id !== item.prepareOperationId || receipt.status !== 'committed' ||
+      receipt.result?.submission_id !== item.id || receipt.result.send_operation_id !== item.sendOperationId) return false;
+  const send = attempts.find(entry => entry?.envelope?.operation_id === item.sendOperationId ||
+    entry?.submissionId === item.id && entry.envelope?.kind === 'message.send');
+  if (!send) return true;
+  return send.submissionId === item.id && !send.detached && !send.receipt && send.dispatched === false &&
+    send.envelope.kind === 'message.send' && send.envelope.operation_id === item.sendOperationId && isBusy(send.error);
+}
 
 function interruptedReply(saved) {
   if (saved.context.kind !== 'reply' || saved.authorityRecovery || !Array.isArray(saved.submissions) ||
@@ -18,7 +37,9 @@ function interruptedReply(saved) {
     const preparing = item.status === 'preparing';
     if (!preparing && item.status !== 'prepared') return false;
     const operation = preparing ? item.prepareOperationId : item.sendOperationId;
-    return operation && Array.isArray(saved.attempts) && saved.attempts.some(entry =>
+    if (!operation || !Array.isArray(saved.attempts)) return false;
+    if (!preparing && undeliveredReply(saved, item)) return true;
+    return saved.attempts.some(entry =>
       entry?.submissionId === item.id && !entry.detached && entry.dispatched && !entry.receipt &&
       entry.envelope?.operation_id === operation && entry.envelope.kind === (preparing ? 'submission.prepare' : 'message.send'));
   });

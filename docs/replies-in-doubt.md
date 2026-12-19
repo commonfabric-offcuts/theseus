@@ -23,6 +23,12 @@ instance, author, editor and operation IDs and takes the previous writer's
 lock before moving the active recovery record. A different open tab keeps
 its own record. Reloading an ordinary draft creates no new version.
 
+Preparation can clear a message reply's draft before the browser sends it.
+If the tab reloads after saving the preparation receipt but before the first
+send, it continues with the reserved send ID. It also uses that ID after Core
+answered that it was busy and recorded nothing. If the send may have reached
+Core, the tab checks its receipt before taking any further action.
+
 An unknown ID can still have a request on the way to Core. The sending
 device resolves that exact prepared reply with `submission.resolve`, using
 the original topic, submission ID, send ID and authority. This private

@@ -174,6 +174,13 @@ test('1402 a reload can resume only its own interrupted send, without taking an 
   row.submissions = [{ id: 'first', status: 'refused', snapshot: { body: 'First' }, waitingForBox: true,
     receipt: { error: { code: 'SEND_NOT_RECEIVED' } } }];
   await first.save(row);
+  const invalid = await save('unverified', false);
+  const copy = (await first.own(invalid)).snapshot;
+  copy.submissions = [{ id: 'unverified', status: 'prepared', preparationConfirmed: true, topicId: 'topic',
+    sourceRef: copy.context.sourceRef, prepareOperationId: 'prepare', sendOperationId: 'reserved',
+    prepareReceipt: { recorded: true, instance_id: 'i1', operation_id: 'prepare', kind: 'submission.prepare',
+      status: 'committed', result: { submission_id: 'unverified', send_operation_id: 'different' } } }];
+  await first.save(copy);
   const clone = await tab(new Map(hints), 'reload');
   assert.equal(await clone.resumeInterruptedSend(pending), null, 'another tab owns the send');
   first.close();
@@ -182,11 +189,102 @@ test('1402 a reload can resume only its own interrupted send, without taking an 
   assert.equal(fresh.resumeInterruptedSend, undefined);
   const reload = await tab(hints, 'reload');
   assert.equal(await reload.resumeInterruptedSend(draft), null);
+  assert.equal(await reload.resumeInterruptedSend(invalid), null, 'preparation must reserve this send ID');
   assert.equal((await reload.resumeInterruptedSend(pending)).snapshot.draft.body, 'unsent');
   assert.equal((await reload.own(pending)).snapshot.attempts[0].envelope.operation_id, 'original');
   const deferred = (await reload.resumeInterruptedSend(waiting)).snapshot;
   assert.equal(deferred.draft.body, 'Second');
   assert.equal(deferred.submissions[0].snapshot.body, 'First');
-  assert.deepEqual([...rows.keys()].sort(), [first.id(draft), reload.id(pending), reload.id(waiting)].sort());
+  assert.deepEqual([...rows.keys()].sort(), [first.id(draft), first.id(invalid), reload.id(pending), reload.id(waiting)].sort());
   assert.equal(await clone.resumeInterruptedSend(pending), null);
 });
+
+for (const [cut, picture] of [['prepared', false], ['prepared', true], ['busy', false], ['unknown', false]]) {
+  test(`1402 same-tab reload after ${cut}${picture ? ' with picture' : ''} preserves the reserved message reply and posts once`, async t => {
+    const { spawn } = await import('node:child_process');
+    const { fixtureControl } = await import('./fixture_control.mjs');
+    const { openJournal } = await import('../web/journal.mjs');
+    const { Api } = await import('../web/api.mjs');
+    const { EditorRegistry } = await import('../web/app-session.mjs');
+    const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--media']);
+    const { control, exit, errors } = fixtureControl(child);
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), rows = new Map(), hints = new Map();
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
+    globalThis.indexedDB = rowDatabase(rows);
+    t.after(async () => {
+      Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB;
+      child.stdin.end(); assert.equal((await exit).code, 0, errors());
+    });
+    const facts = await control({ method: 'ready' }), source = facts.sources[0];
+    const sends = [], checks = [], prepares = [];
+    let reloaded = false;
+    const api = new Api(facts.token, async (url, init) => {
+      const envelope = JSON.parse(init.body ?? '{}');
+      if (envelope.kind === 'submission.prepare') prepares.push(envelope.args.send_operation_id);
+      if (envelope.kind === 'message.send') {
+        sends.push(envelope.operation_id);
+        if (!reloaded && cut === 'busy') return Response.json({ recorded: false, status: 'retryable',
+          error: { code: 'SERVER_BUSY', retryable: true } });
+      }
+      const response = await fetch(new URL(url, facts.origin), { ...init, headers: { ...init.headers, Origin: facts.origin } });
+      if (!reloaded && cut === 'unknown' && envelope.kind === 'message.send') throw Error('Lost response');
+      return response;
+    });
+    api.pause = async () => {};
+    const view = api.view.bind(api);
+    api.view = (name, args, options) => {
+      if (name === 'operation') checks.push(args.operation_id);
+      return view(name, args, options);
+    };
+    const bootstrap = await api.bootstrap();
+    const open = async type => {
+      const win = { ...fakeWindow(), performance: { getEntriesByType: () => [{ type }] },
+        sessionStorage: { getItem: key => hints.get(key), setItem: (key, value) => hints.set(key, value) } };
+      const journal = await openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, win });
+      // No other device copies to list. Exercise the real row transaction, writer locks and registry.
+      journal.backend.forEditor = async () => ({ items: [], nextCursor: null });
+      journal.backend.currentCandidates = async () => [];
+      const changed = editor => {
+        if (type !== 'reload') return;
+        for (const item of editor.submissions) for (const attachment of item.snapshot.attachments)
+          registry.sessionFor(editor).uploads.previewSubmissionSize(item, attachment);
+      };
+      const registry = new EditorRegistry({ api, bootstrap, journal, changed, timers: {
+        setTimeout: run => run, clearTimeout: () => {}, now: () => 0,
+      } });
+      const close = () => { registry.dispose(); journal.close(); };
+      t.after(close);
+      const { editors: { reply } } = await registry.initializeCard(source, { id: facts.topic_id });
+      return { reply, session: registry.sessionFor(reply), journal, registry, close };
+    };
+    const first = await open('navigate'), body = 'Keep these exact words ' + cut;
+    first.reply.edit({ body, attachments: picture ? [{ id: facts.media[0].id }] : [] });
+    if (picture) await first.session.uploads.validateRetained();
+    if (cut === 'prepared') first.session.sendPrepared = async () => {}; // stop at the durable preparation
+    const item = await first.session.send({ stay: true });
+    assert.equal(item.status, 'prepared');
+    const id = item.sendOperationId;
+    const row = (await first.journal.own(first.reply.key)).snapshot;
+    assert.equal(row.attempts.find(e => e.envelope.kind === 'message.send')?.dispatched,
+      cut === 'prepared' ? undefined : cut === 'unknown');
+    assert.deepEqual(sends, Array(cut === 'busy' ? 4 : cut === 'prepared' ? 0 : 1).fill(id));
+    first.close();
+    await new Promise(resolve => setImmediate(resolve));
+    reloaded = true;
+    const next = await open('reload');
+    const pending = next.reply.submissions.find(s => s.id === item.id);
+    assert.equal(pending?.sendOperationId, id, 'reload adopts this tab’s reserved reply');
+    // Wait for the registry’s automatic resume. Only the lost response needs the lookup timer.
+    await Promise.all(next.session.sends.values());
+    if (cut === 'unknown') await next.registry.recoveryTimers.get(next.session)();
+    assert.equal(pending.status, 'confirmed');
+    await next.registry.resumeHeld();
+    assert.deepEqual(prepares, [id]);
+    assert.deepEqual(checks, cut === 'unknown' ? [id] : []);
+    assert.deepEqual(sends, Array(cut === 'busy' ? 5 : 1).fill(id));
+    const messages = await api.view('topic_messages', { topic_id: facts.topic_id });
+    const posted = messages.items.filter(message => message.body === body);
+    assert.equal(posted.length, 1);
+    if (picture) assert.equal(posted[0].attachments[0].id, facts.media[0].id);
+  });
+}
