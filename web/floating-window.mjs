@@ -134,9 +134,7 @@ export class FloatingWindow {
         this.resizing = true;
       },
       move: (x, y) => {
-        const ratio = this.aspect;
-        const width = ratio ? initial.width + (x + y / ratio) / (1 + 1 / ratio ** 2) : initial.width + x;
-        this.place({ width, height: initial.height + y, resize: true });
+        this.place({ width: initial.width + x, height: initial.height + y, resize: true });
         changed(false);
       },
       end: () => {
@@ -163,27 +161,22 @@ export class FloatingWindow {
     this.placementStyle[property] = value;
   }
 
+  chromeHeight() {
+    this.footerHeight = this.footer.hidden ? 0 : this.footer.offsetHeight || this.footerHeight || 0;
+    return this.header.offsetHeight + this.footerHeight + 2;
+  }
+
   place({ width = this.state.width, height = this.state.height, resize = false } = {}) {
     const { state, win, margin, minimumWidth } = this;
     const availableWidth = Math.max(0, win.innerWidth - 2 * margin);
     const availableHeight = Math.max(0, win.innerHeight - 2 * margin);
-    this.footerHeight = this.footer.hidden ? 0 : this.footer.offsetHeight || this.footerHeight || 0;
-    const chrome = this.header.offsetHeight + this.footerHeight + 2;
+    const chrome = this.chromeHeight();
     const maxWidth = resize ? availableWidth - state.x : availableWidth;
     const maxHeight = resize ? availableHeight - state.y : availableHeight;
     const minWidth = Math.min(minimumWidth, maxWidth);
     const minHeight = Math.min(Math.max(chrome + 1, this.minimumHeight()), maxHeight);
-    const widthFromHeight = this.aspect ? (maxHeight - chrome) * this.aspect : maxWidth;
-    // Keep full height even when a wide picture hits the horizontal limit.
-    const full = this.aspect && state.beforeFullHeight;
-    if (full) width = maxWidth;
-    width = clamp(width, minWidth, Math.min(maxWidth, Math.max(minWidth, widthFromHeight)));
-    if (this.aspect) height = full ? maxHeight : width / this.aspect + chrome;
-    if (full) {
-      state.x = full.x + (full.width - width) / 2;
-      state.y = 0;
-    }
-    height = clamp(height, minHeight, maxHeight);
+    width = this.maximized ? availableWidth : clamp(width, minWidth, maxWidth);
+    height = this.maximized ? availableHeight : clamp(height, minHeight, maxHeight);
     state.width = width;
     state.height = height;
     // Repositioning from a document mutation observer must settle without writing the same attributes again.

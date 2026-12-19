@@ -136,8 +136,8 @@ try {
     const full = await panel.boundingBox();
     near(full.y, 8);
     near(full.height, 884);
-    near(full.width, (884 - 80) * 2160 / 1500);
-    near(full.x + full.width / 2, original.x + original.width / 2);
+    near(full.width, 1496);
+    near(full.x, 8);
     assert.equal(await button('Back to its size').getAttribute('aria-pressed'), 'true');
     assert.equal(await button('Back to its size').textContent(), '⤡');
     await check('107%', fit);
@@ -219,7 +219,7 @@ try {
     await drag(panel.locator('.floating-window-title'), 60, 0);
     assert.equal(await button('Full height').getAttribute('aria-pressed'), 'false');
     await button('Full height').click();
-    await drag(panel.locator('.floating-window-grip'), -920, -670);
+    await drag(panel.locator('.floating-window-grip'), -1320, -670);
     assert.equal(await button('Full height').getAttribute('aria-pressed'), 'false');
     near((await panel.boundingBox()).width, 288);
     assert.ok(await panel.locator('footer').evaluate(el => el.scrollWidth <= el.clientWidth &&

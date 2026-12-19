@@ -39,7 +39,7 @@ class ImageWindow {
     const frame = this.frame = new FloatingWindow({
       layer, label: ref.attachment.name || 'Image', saved: state,
       onClose: () => owner.close(this), onMore: anchor => this.more(anchor),
-      changed: persist => owner.changed(persist),
+      changed: persist => owner.changed(persist), minimumHeight: () => 120,
     });
     frame.panel.classList.add('image-window');
     frame.more.setAttribute('aria-label', 'More image actions');
@@ -67,7 +67,10 @@ class ImageWindow {
     this.expand = button(doc, '', () => this.toggleHeight());
     this.expand.className = 'floating-window-action image-window-expand';
     frame.header.insertBefore(this.expand, frame.more);
+    let sizeToPicture = !saved;
     frame.undock = () => {
+      sizeToPicture = false;
+      frame.dockedPosition = null;
       delete frame.state.beforeFullHeight;
       this.paintHeight();
     };
@@ -203,15 +206,22 @@ class ImageWindow {
     });
     this.image.onload = () => {
       if (!owner.current() || !this.url) return;
-      if (!this.preserveAspect || !this.frame.aspect)
-        this.frame.aspect = this.image.naturalWidth / this.image.naturalHeight;
       this.dimensions.textContent = `${this.image.naturalWidth} × ${this.image.naturalHeight}`;
       if (this.density > 1) this.dimensions.textContent += ' · ' + Number(this.density.toFixed(2)) + '×';
       this.status.hidden = true;
       this.image.hidden = false;
       for (const control of this.controls) control.disabled = false;
       this.paintAsk();
-      this.frame.place();
+      if (sizeToPicture) {
+        const ratio = this.image.naturalWidth / this.image.naturalHeight;
+        const chrome = frame.chromeHeight();
+        const availableBodyHeight = win.innerHeight - 2 * frame.margin - chrome;
+        // Size the first view around the picture. Subsequent bounds belong to the window.
+        const width = Math.max(frame.minimumWidth, Math.min(frame.state.width, availableBodyHeight * ratio));
+        frame.place({ width, height: width / ratio + chrome });
+        sizeToPicture = false;
+      } else frame.place();
+      frame.dockedPosition = null;
       owner.changed();
     };
     this.image.onerror = () => { if (this.url) this.unavailable(); };
@@ -247,7 +257,6 @@ class ImageWindow {
     if (!next) return;
     this.index = index;
     this.ref = next;
-    this.preserveAspect = true;
     this.star.hidden = true;
     this.media = this.update = null;
     this.ask.hidden = true;
@@ -430,6 +439,7 @@ class ImageWindow {
 
   paintHeight() {
     const full = Boolean(this.frame.state.beforeFullHeight);
+    this.frame.maximized = full;
     this.expand.textContent = full ? '⤡' : '⤢';
     this.expand.setAttribute('aria-label', full ? 'Back to its size' : 'Full height');
     this.expand.setAttribute('aria-pressed', String(full));
@@ -540,11 +550,9 @@ export class ImageWindows {
       if (this.windows.has(key)) item.openingKey = Symbol(key);
       this.windows.set(item.openingKey, item);
       if (bottomRight) {
-        item.frame.dockedPosition = (width, height) => {
-          // A portrait picture can change both dimensions once decoded.
-          if (item.frame.aspect) item.frame.dockedPosition = null;
-          return { x: this.win.innerWidth - width - 24, y: this.win.innerHeight - height - 24 };
-        };
+        item.frame.dockedPosition = (width, height) => ({
+          x: this.win.innerWidth - width - 24, y: this.win.innerHeight - height - 24,
+        });
       }
       this.layer.append(item.frame.panel);
       item.frame.place();

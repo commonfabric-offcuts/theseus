@@ -115,7 +115,9 @@ export class ImagePage {
       download.textContent = 'Download';
       download.setAttribute('aria-label', 'Download ' + media.attachment.name);
       const source = doc.createElement('a'); source.href = messageLink(media.source.topic_id, this.ref.source_ref.id); source.textContent = 'Open message ›';
-      const actions = doc.createElement('p'); actions.append(source, ' · ', download, zoom);
+      const actions = doc.createElement('p');
+      actions.className = 'image-page-actions';
+      actions.append(source, download, zoom);
       const notice = doc.createElement('span');
       notice.className = 'image-page-notice';
       notice.setAttribute('role', 'status');
