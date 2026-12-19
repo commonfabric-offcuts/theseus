@@ -9,8 +9,10 @@ export async function mentionWarnings({ browser, control, facts, openComposer, e
     if (filter.test(key)) cases.push({ width, look, surface, key });
   }
   if (!cases.length) return;
-  const cynthia = 'p-' + '1'.repeat(32), twin = 'p-' + '2'.repeat(32);
-  for (const [actor_id, name] of [[cynthia, 'Cynthia'], [twin, 'Twin'], ['fixture-other-person', 'tWin'],
+  // The preceding duplicate-name case also renames the person outside
+  // the topic. Directory-wide labels depend on that person's name too.
+  const outside = 'p-' + '0'.repeat(32), cynthia = 'p-' + '1'.repeat(32), twin = 'p-' + '2'.repeat(32);
+  for (const [actor_id, name] of [[outside, 'Avery'], [cynthia, 'Cynthia'], [twin, 'Twin'], ['fixture-other-person', 'tWin'],
     ['fixture-outside-agent', 'Outside Guide'], ['fixture-planning-agent', 'Planning Guide']]) {
     await control({ method: 'actor_name', actor_id, name });
   }
@@ -40,29 +42,36 @@ export async function mentionWarnings({ browser, control, facts, openComposer, e
       const list = page.getByRole('listbox', { name: 'People to mention' });
       const issue = field.locator('..').locator('.mention-issue');
       const warning = async () => await issue.isVisible() ? issue.locator('span').innerText() : '';
-      const offered = name => list.getByRole('option', { name: '@' + name, exact: true }).waitFor();
+      const offered = async (name, actor) => {
+        const row = list.getByRole('option', { name: '@' + name, exact: true });
+        await row.waitFor();
+        assert.equal(await row.innerText(), '@' + name);
+        assert.equal(await row.getAttribute('data-actor-id'), actor);
+        return row;
+      };
       await field.fill('');
       await field.pressSequentially('@fix');
-      await offered('Mention Guide');
+      await offered('Mention Guide', facts.agent);
       result.handle = await warning();
       await page.screenshot({ path: `${evidence}/${key}-handle.png` });
       await field.press('Escape');
       assert.equal(await warning(), '@fix isn’t anyone in this topic.');
       await field.fill('');
       await field.pressSequentially('@cy');
-      await offered('Cynthia');
+      await offered('Cynthia', cynthia);
       result.person = await warning();
       await page.screenshot({ path: `${evidence}/${key}-person.png` });
       await field.evaluate(el => el.setSelectionRange(0, 0));
       await issue.waitFor();
       assert.equal(await warning(), '@cy isn’t anyone in this topic.');
       for (let i = 0; i < 3; ++i) await field.press('ArrowRight');
-      await offered('Cynthia');
+      const selected = await offered('Cynthia', cynthia);
+      assert.equal(await selected.getAttribute('aria-selected'), 'true');
       await field.press('Tab');
       assert.equal(await field.inputValue(), '@Cynthia ');
       assert.equal(await warning(), '');
       await field.fill('@cy @cy');
-      await offered('Cynthia');
+      await offered('Cynthia', cynthia);
       assert.equal(await warning(), '@cy isn’t anyone in this topic.');
       await field.fill('@no-such-person');
       assert.equal(await list.isVisible(), false);
@@ -81,7 +90,7 @@ export async function mentionWarnings({ browser, control, facts, openComposer, e
       // Keep focus on the query through keyboard Send. Observe the warning
       // before the successful send resets the field or removes the reply.
       await field.fill('@cy');
-      await offered('Cynthia');
+      await offered('Cynthia', cynthia);
       result.beforeSend = await warning();
       await issue.evaluate(node => {
         window.revealedOnSend = !node.hidden;
