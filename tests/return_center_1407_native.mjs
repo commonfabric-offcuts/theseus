@@ -149,8 +149,22 @@ try {
         await page.locator('#messages .one-dossier-loading:visible').waitFor();
         assert.equal(await caught.count(), 0);
         await page.unroute(viewRead, failList);
+        // The list can recover while the member page is still unavailable.
+        phase = 'retry failed dossier contents';
+        const failMembers = route => {
+          const { name, args } = route.request().postDataJSON();
+          if (name !== 'topic_messages' || args.dossier_id !== first) return route.continue();
+          return route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED' } } });
+        };
+        await page.route(viewRead, failMembers);
         await press(retry);
+        const notice = page.locator('.read-notice').filter({ hasText: 'Couldn’t refresh the feed.' });
+        await notice.waitFor();
+        assert.equal(await caught.count(), 0);
+        await page.unroute(viewRead, failMembers);
+        await press(notice.getByRole('button', { name: 'Try again' }));
         await check(first, body);
+        await notice.waitFor({ state: 'hidden' });
       }
       const reselect = !phone && look === 'paper';
       phase = reselect ? 'reselect current topic during return' : 'switch tabs during return';

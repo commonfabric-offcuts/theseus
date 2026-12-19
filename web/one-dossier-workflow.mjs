@@ -483,7 +483,10 @@ export class OneDossierWorkflow {
       this.restoreSource();
       this.postDuringDeparture = null;
       const followUp = this.followUp;
-      view.putAwayRoot = this.pendingRoot = this.pendingClear = null;
+      // A tab change can supersede Close before pagehide saves the center.
+      // Keep its confirmed marker unless a real selection already cleared it.
+      if (!confirmed || view.root !== root || view.putAwayRoot !== root) view.putAwayRoot = null;
+      this.pendingRoot = this.pendingClear = null;
       this.discardFollowUp();
       this.pendingPreview = null;
       if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {

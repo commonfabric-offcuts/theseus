@@ -8881,11 +8881,18 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
   { background = false, pin = null, stopAt = null, keepPage = false, batch = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
-  const epoch = views.windowEpoch, frontier = background ? null : registry.cleanup.foreground();
+  const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
+  const epoch = views.windowEpoch, frontier = background || returning ? null : registry.cleanup.foreground();
   const readCurrent = () => current() && openDossierPage(paging, access);
   try {
     const readPage = async args => {
       const read = options => api.view('topic_messages', args, options);
+      // The Dock can succeed before the saved dossier's own page fails.
+      // Give each retry a fresh deadline and release the slot between attempts.
+      if (returning) return checkedView(await displayRead(api, 'topic_messages', args, async () => {
+        const attempt = registry.cleanup.foreground();
+        try { return await attempt.read(read); } finally { attempt.release(); }
+      }, { whileBusy: readCurrent }), bootstrap.instance_id);
       return checkedView(await (frontier ? frontier.read(read) :
         read({ readClass: 'background', whileBusy: readCurrent, batch })), bootstrap.instance_id);
     };
@@ -9143,24 +9150,22 @@ async function startSingleDossier({ serial = ++landingSerial, saved = null, expl
     const held = view.openingRoot(openingPage, { explicit, saved });
     if (held && still() && await view.openRestored(held, { still, serial, explicit, saved })) return;
     if (!still()) return;
-    let loaded;
-    try { loaded = await openDossiers.loadFullRows(); }
-    catch (error) {
-      // The Dock's Try again reloads the list, not the whole topic.
-      // Resume only this failed landing on the next successful refill.
-      if (pending && still()) pending.retry = () => {
-        if (still()) run(() => startSingleDossier({ serial, saved, explicit, current }));
-      };
-      throw error;
-    }
+    const loaded = await openDossiers.loadFullRows();
     if (!still()) return;
     if (document.visibilityState !== 'visible') { whenVisible(); return; }
     if (saved && (topicAgents || topicKnowledgeHost)) return;
     await view.restore(loaded, { still, serial, explicit, saved });
     // A hidden document, failed read or superseded landing has not ruled
     // the saved dossier out. Only a completed search can settle on empty.
-    if (still() && view.returning === pending && !topicAgents && !topicKnowledgeHost)
+    if (pending && still() && view.returning === pending && !topicAgents && !topicKnowledgeHost)
       view.returning = null;
+  } catch (error) {
+    // A refill can follow either a failed Dock read or a failed member
+    // read. Only the visit that still owns this saved place may resume.
+    if (pending && view.starting === visit && view.returning === pending && still()) pending.retry = () => {
+      if (view.returning === pending && still()) run(() => startSingleDossier({ serial, saved, explicit, current }));
+    };
+    throw error;
   } finally {
     if (view.starting === visit) {
       view.starting = null;

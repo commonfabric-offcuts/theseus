@@ -196,3 +196,51 @@ test('1407 reopening the same root during Close keeps it across a topic switch',
   saving.resolve(3);
   assert.equal(await done, true);
 });
+
+test('1407 a confirmed Close still counts when navigation starts before its receipt', async () => {
+  const visit = visits(), leaving = visit(), view = leaving.view;
+  const saving = Promise.withResolvers();
+  let switching = false;
+  Object.assign(view, { root: 'read', lastMessage: () => 'card' });
+  const flow = new OneDossierWorkflow({ view, topic: 'plans', queue: new OneDossierQueue(),
+    clearNew: () => saving.promise, undo: () => () => {}, failed: error => assert.fail(error),
+    sameSelection: () => () => !switching });
+  const done = flow.putAway({ advance: false });
+  switching = true;
+  saving.resolve(3);
+  assert.equal(await done, true);
+  leaving.leave(view.root);
+  assert.equal(visit().saved, null);
+});
+
+test('1407 a failed member read retries on refill only while it still owns the visit', async () => {
+  for (const superseded of [false, true]) {
+    const saved = { root: 'off-page', single: true };
+    let restores = 0, resumed;
+    const view = { enabled: true, returning: { place: saved }, notify() {}, openingRoot: () => null,
+      async restore(rows, options) {
+        assert.equal(options.saved, saved);
+        assert.equal(rows[0].root_id, saved.root);
+        if (++restores === 1) throw Error('member unavailable');
+        view.root = saved.root;
+        view.returning = null;
+      } };
+    const scope = { singleDossier: view, landingSerial: 7, listAccessEpoch: 1, canReadOpenDossiers: () => true,
+      topicAgents: null, topicKnowledgeHost: null, run: action => { resumed = action(); },
+      document: { visibilityState: 'visible' }, openDossiers: { loadFullRows: async () => [{ root_id: saved.root }] } };
+    const open = runInNewContext(start + '\nstartSingleDossier', scope);
+    await assert.rejects(open({ saved }), /member unavailable/);
+    const retry = view.returning.retry;
+    assert.equal(typeof retry, 'function');
+    if (superseded) {
+      scope.landingSerial++;
+      view.root = 'newer';
+      view.returning = null;
+    }
+    retry();
+    await resumed;
+    assert.equal(restores, superseded ? 1 : 2);
+    assert.equal(view.root, superseded ? 'newer' : saved.root);
+    assert.equal(view.returning, null);
+  }
+});
