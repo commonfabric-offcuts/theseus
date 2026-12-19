@@ -15,6 +15,7 @@ import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { placementWords } from './folder-selection.mjs';
 import { noteAt } from './press-note.mjs';
 
+import { starredPictureMenu } from './image-rail-menu.mjs';
 import { menuDoor as railMenuDoor } from './menu-door.mjs';
 
 export const menuDoor = railMenuDoor;
@@ -42,7 +43,7 @@ export class OutlineMenus {
   }
   row(target) {
     if (!this.outline.handles || target.closest?.('[inert], input, textarea, select, [contenteditable]')) return null;
-    const row = target.closest?.('a.ol-name, button.ol-folder-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], button.reference[data-page-id]');
+    const row = target.closest?.('a.ol-name, button.ol-folder-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], a.ol-image[data-image-key], button.reference[data-page-id]');
     return row && this.outline.list.contains(row) ? row : null;
   }
   reset() {
@@ -290,6 +291,11 @@ export class OutlineMenus {
     const folder = this.folderAt(row, outcome);
     const current = () => serial === this.serial && outline.handles === handles && handles.readable?.() !== false && row.isConnected !== false &&
       (workspaceId ? row.dataset.workspaceId === workspaceId : topicId ? row.dataset.topicId === topicId : row.pageTarget === target && row.dataset.pageId === pageId);
+    if (row.starredPicture) {
+      const items = starredPictureMenu(outline.doc, handles, row.starredPicture, current, words => this.notice(words, row));
+      this.showFolderMenu(row, at, items, 'Image');
+      return;
+    }
     const selection = outline.folderSelection;
     if (row.matches?.('button.ol-folder-name') && folder?.button === row) {
       const disabled = !selection.ready(handles);

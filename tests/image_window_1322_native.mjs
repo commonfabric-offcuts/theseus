@@ -124,7 +124,7 @@ try {
     await check('59%', fit);
     assert.deepEqual(await panel.locator('header .floating-window-action').evaluateAll(items =>
       items.map(el => el.getAttribute('aria-label'))),
-    ['Ask for update', 'Copy image', 'Full height', 'More image actions', 'Close window']);
+    ['Star picture', 'Ask for update', 'Copy image', 'Full height', 'More image actions', 'Close window']);
     const original = await panel.boundingBox();
     const restored = async (expected = original) => {
       const box = await panel.boundingBox();

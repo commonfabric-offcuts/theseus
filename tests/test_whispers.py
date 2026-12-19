@@ -1099,6 +1099,8 @@ VIEW_PATHS = {
     "dossier_cover_revisions": "the named root must pass _acted_message visibility and the current StackRoots check; only its own cover acts are read",
     "dossier_cover_revision": "uses the same root and visibility checks as the list and returns only the words of those cover acts",
     "cover_trial": "the outcome owner or coordinator reads aggregate counts for an agent on that team; only public replies are counted and no message words or references are returned",
+    "image_stars": "the reader's private index, checked against _topic and visible() for each message before paging",
+    "outline_star_pages": "batches the same scoped dossier, notebook and picture star views for the reader",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",
@@ -1130,6 +1132,8 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/image_stars.py": ("_topic admits the reader, then visible() checks each current message before its "
+                                "picture, removal or star can be returned or changed", 1),
     "aim_next/pulse_cadence.py": ("the last sequence is an internal watermark only. A refresh requires a public, "
                                   "active message outside its hold. No message or watermark is projected", 2),
     "aim_next/topic_pulse.py": ("VISIBLE and recipient check before the activity cap, visible effective parents "
