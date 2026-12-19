@@ -1877,12 +1877,18 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-card:has(>.card-images[data-whole-pictures]>.card-image[data-picture-loaded])>.message-author .carry-image{display:none}
 @media (max-width:760px){.card-images[data-whole-pictures]{--picture-minimum:100px}}
 
+#main:has(>#image-page:not([hidden])){max-width:none;min-height:100dvh;margin:0;padding:0;border-radius:0;box-shadow:none}
+#main:has(>#image-page:not([hidden]))>.topic-header{margin:0;padding:.5rem max(.75rem,env(safe-area-inset-right)) .35rem max(.75rem,env(safe-area-inset-left))}
+.image-page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .6rem;
+  margin:0;padding:0 max(.75rem,env(safe-area-inset-right)) .5rem max(.75rem,env(safe-area-inset-left))}
 .image-page-view{max-width:100%;overflow:auto;touch-action:pan-x pan-y pinch-zoom}
+.image-page-view:has(>img){background:#000}
+.image-page-view:not([data-actual-size])>img{margin-inline:auto}
 .image-page-view>img{display:block;max-width:100%;height:auto}
 .image-page-view[data-actual-size]{max-height:80dvh}
 .image-page-view[data-actual-size]>img{max-width:none}
 .image-page-zoom{display:none}
-@media (max-width:760px),(pointer:coarse){.image-page-zoom:not([hidden]){display:inline-block;margin-inline-start:.65rem;min-height:2.75rem}}
+@media (max-width:760px),(pointer:coarse){.image-page-zoom:not([hidden]){display:inline-block;min-height:2.75rem}}
 
 /* "Theseus updated" (a move that found a new build while writing was not yet safe, in-place-navigation.mjs): one line, with Reload in it, a finger's size on a phone. */
 .updated-reload{margin-left:.35rem;padding:.15rem .6rem}

@@ -2937,7 +2937,7 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 .floating-window-body:hover>.picture-arrow:disabled,.image-page-frame:hover>.picture-arrow:disabled{opacity:.38}
 @media(pointer:coarse){.picture-arrow{opacity:1}.picture-arrow:disabled{opacity:.38}}
 .picture-run-position{margin-inline-end:.5rem;font-variant-numeric:tabular-nums;white-space:nowrap}
-#image-page .picture-run-position{display:block;margin-block:.35rem}
+#image-page .picture-run-position{display:block;margin:.35rem .75rem}
 .image-window .floating-window-header>.picture-star{font-size:15px}
 .image-window .floating-window-header>.picture-star[aria-pressed=true],#image-page .picture-star[aria-pressed=true]{color:var(--warn)}
 .image-window [data-pannable]{cursor:grab;touch-action:none}

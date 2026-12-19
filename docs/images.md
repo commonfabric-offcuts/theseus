@@ -61,7 +61,8 @@ finger; without one, the row lays out as it did before thumbnails.
 
 A message image opens in a floating window on a desktop with a fine pointer.
 This works from a message or its Reader, a cover, Files, and an agent’s Outputs.
-A phone or coarse pointer opens the full-screen image page. **Actual size**
+A phone or coarse pointer opens the full-screen image page. The image canvas
+spans the viewport with the title and actions above it. **Actual size**
 appears if the picture was scaled to fit. Scroll the picture to see the rest,
 and choose **Fit** to see the whole picture again. Command-click,
 Ctrl-click, Shift-click, Option-click, and middle-click open that page in a
@@ -71,12 +72,13 @@ A picture inside an active composer sheet opens in a new tab, leaving the
 composer open with its writing.
 
 Click the window’s header to fold or unfold it. Drag the header to move it and
-drag the lower-right grip to resize it. A press raises the window, and the page
+drag the lower-right grip to change its width and height independently.
+A press raises the window, and the page
 remembers its size, position and fold. Double-click the picture to switch
 between **Fit** (0) and **Screen size** (1). Drag a zoomed picture to pan it.
 Use + or − to zoom. Choose **Fit** to see the whole picture. Choose it again
-to fit the picture in a full-height window. The height button restores the
-previous window size.
+to fit the picture in a window that fills the available viewport. The height
+button restores the previous window size.
 
 **Copy image** puts a PNG on the clipboard. On an agent’s public picture,
 **Ask for update** posts a reply naming the picture and asking its author

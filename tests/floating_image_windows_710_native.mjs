@@ -112,7 +112,9 @@ try {
         larger.x + larger.width <= width - 7 && larger.y + larger.height <= height - 7);
       const body = window.locator('.floating-window-body');
       const stage = await body.boundingBox();
-      assert.ok(Math.abs(stage.width / stage.height - 1600 / 1100) < .02);
+      const fitted = await image.boundingBox();
+      assert.ok(Math.abs(fitted.width / fitted.height - 1600 / 1100) < .02);
+      assert.ok(fitted.width <= stage.width + 1 && fitted.height <= stage.height + 1);
       await body.dblclick({ position: { x: stage.width * .55, y: stage.height * .52 } });
       assert.equal(await window.getByText('100%', { exact: true }).count(), 1);
       const left = await image.evaluate(node => node.getBoundingClientRect().x);
