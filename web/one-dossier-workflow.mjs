@@ -288,12 +288,16 @@ export class OneDossierWorkflow {
       // Keep the existing modifier actions limited to the automatic preview.
       if (!advance || root === this.pendingPreview || (root !== this.pendingRoot && !archived && !trash)) {
         this.discardFollowUp();
+        view.putAwayRoot = root;
         const queued = this.followUp = {
           root, archived, trash, advance, departure, observedMessage: through, still: this.sameInteraction(),
         };
         // Until this Close starts saving, Undo cancels just the queued act.
         if (!advance) queued.undo = this.undo(() => {
-          if (this.followUp === queued) this.followUp = null;
+          if (this.followUp === queued) {
+            this.followUp = null;
+            view.putAwayRoot = null;
+          }
         });
       }
       return false;
@@ -320,7 +324,9 @@ export class OneDossierWorkflow {
       }
     }
     const removed = Boolean(trash);
-    this.pendingRoot = root;
+    // A topic switch can happen before the receipt. A later open,
+    // even of this same root, supersedes the intention to put it away.
+    view.putAwayRoot = this.pendingRoot = root;
     let preview, previewing, stillPreviewing, pendingUndo, restoreQueue;
     let confirmed = false, undoRequested = false;
     const restoreDossier = () => {
@@ -341,12 +347,14 @@ export class OneDossierWorkflow {
         const reserveUndo = () => this.undo(restoreDossier, () => {
           if (restoreQueue) return true;
           this.discardFollowUp();
+          view.putAwayRoot = null;
           undoRequested = true;
           stillPreviewing = this.sameInteraction();
           return false;
         });
         let closeCurrent;
         this.pendingClear = (boundary, flight) => {
+          view.putAwayRoot = root;
           advance = false;
           // An outgoing swipe has already launched its one copy at lift.
           if (!departure?.swipe) departure = flight;
@@ -451,7 +459,7 @@ export class OneDossierWorkflow {
       this.restoreSource();
       this.postDuringDeparture = null;
       const followUp = this.followUp;
-      this.pendingRoot = this.pendingClear = null;
+      view.putAwayRoot = this.pendingRoot = this.pendingClear = null;
       this.discardFollowUp();
       this.pendingPreview = null;
       if (confirmed && followUp && followUp.still() && this.centered(followUp.root)) {
