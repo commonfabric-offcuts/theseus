@@ -127,7 +127,12 @@ test('409 a confirmed Set aside lets the originating composer save and send agai
   const earlier = await sender.session.send();
   assert.equal(earlier.status, 'prepared');
   assert.equal(sender.editor.dossierSendPending, true);
-  await sender.registry.setAside(sender.editor, earlier.id, true);
+  // Keep the historic comparison name. The original interruption now
+  // resolves automatically and the page has no Set aside command.
+  assert.equal(await sender.session.reconcile(earlier, { background: true }), 'recorded');
+  assert.equal(earlier.receipt.error.code, 'SEND_NOT_RECEIVED');
+  assert.equal(sender.registry.status(sender.editor), "Didn't send. Send again.");
+  assert.equal(f.writes.includes('submission.set_aside'), false);
   assert.equal(sender.editor.dossierSendPending, false);
   assert.equal(sender.editor.draft.body, 'Kept after an interrupted Send');
   assert.equal((await sender.session.save()).status, 'committed');
@@ -136,6 +141,32 @@ test('409 a confirmed Set aside lets the originating composer save and send agai
   assert.equal(next.receipt.status, 'committed', JSON.stringify(next.receipt));
   const source = await f.api.view('source', { kind: 'message', id: next.receipt.result.message_id });
   assert.equal(source.body, 'Kept after an interrupted Send');
+});
+
+for (const competing of [false, true]) test(`1402 a restored reply respects another tab's draft (competing save: ${competing})`, async t => {
+  const f = await fixture(t), { a } = f, original = a.editor.draft.body;
+  const command = f.api.command.bind(f.api);
+  f.api.command = async (envelope, options) => {
+    if (envelope.kind === 'message.send') throw Error('Connection lost before delivery');
+    return command(envelope, options);
+  };
+  const item = await a.session.send();
+  assert.equal(await a.session.reconcile(item, { background: true }), 'recorded');
+  assert.equal(a.registry.scheduled.has(a.editor.key), true);
+  if (competing) {
+    const other = await f.tab('other');
+    other.editor.edit({ body: 'Newer words from another tab' });
+    assert.equal((await other.registry.flush(other.editor)).status, 'committed');
+  }
+  const answer = await a.registry.flush(a.editor);
+  if (competing) assert.equal(answer.error.code, 'REVISION_CONFLICT');
+  else assert.equal(answer.status, 'committed');
+  assert.equal(a.editor.draft.body, original);
+  assert.equal(a.registry.status(a.editor), "Didn't send. Send again.");
+  const fresh = await f.tab('fresh');
+  assert.equal(fresh.editor.draft.body, competing ? 'Newer words from another tab' : original);
+  assert.equal(fresh.registry.doubt(fresh.editor, { localOnly: true }).count, 0);
+  assert.equal(f.writes.filter(kind => kind === 'submission.resolve').length, 1);
 });
 
 // Keep the historical case names for release comparisons. Item 1401 retires

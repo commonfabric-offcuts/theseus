@@ -1689,6 +1689,7 @@ export class InlineComposer {
     this.root.inert = !active; this.field.readOnly = state.readOnly;
     if(state.readOnly||!active)this.input?.mentions?.close();
     const unconfirmed = this.presentation.availabilityUnconfirmed;
+    this.$('save-state').dataset.retrySend = editor.retryNotice && !unconfirmed ? 'yes' : '';
     paintSaveStatus(this.$('save-state'), unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign

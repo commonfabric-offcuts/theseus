@@ -301,3 +301,31 @@ test('1404 retry after the Dossier emptied but its save or flush failed', async 
     assert.equal(f.from.draft.body, 'Daily  log');
   }
 });
+
+test('1402 a restored Reply can move to Dossier once its send is conclusively refused', async () => {
+  const f = transfer();
+  f.from.bindDraftIdentity({ id: 'draft', revision: 0, generation: 'first' });
+  const send = f.from.beginPrepare({ submissionId: 'attempt', prepareOperationId: 'prepare', sendOperationId: 'send' });
+  for (const status of ['preparing', 'prepared']) {
+    send.status = status;
+    await f.pick();
+    assert.deepEqual(f.saves, []);
+    assert.match(f.notices.pop(), /Review your drafts/);
+  }
+  f.from.bindDraftIdentity({ id: 'draft', revision: 1, generation: 'next' });
+  send.status = 'refused';
+  send.receipt = { error: { code: 'SEND_NOT_RECEIVED' } };
+  send.waitingForBox = true;
+  f.from.edit({ body: 'Newer #r writing' });
+  await f.pick();
+  assert.deepEqual(f.saves, []);
+  assert.equal(f.from.draft.body, 'Newer #r writing');
+  f.from.edit(noWriting());
+  assert.ok(f.from.restoreRefused(send));
+  assert.equal(f.from.retryNotice, true);
+  await f.pick();
+  assert.deepEqual(f.saves, [['Dossier', 'Daily  log'], ['Reply', '']]);
+  assert.deepEqual(f.to.draft.pencil_destination, target);
+  assert.equal(f.from.retryNotice, false);
+  assert.equal(send.snapshot.body, 'Daily #r log');
+});
