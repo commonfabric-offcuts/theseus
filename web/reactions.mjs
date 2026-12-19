@@ -89,8 +89,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   const key = JSON.stringify([value.version, item.edited_ms, goAhead, currentOnly, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, reactionName(t, nameOf)]), value.answers.map(a => reactionName(a, nameOf)), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
-  const chips = line?.querySelector(':scope > .message-reaction-chips');
-  const strip = (chips ?? line)?.querySelector(':scope > .message-emoji') ?? null;
+  const strip = line?.querySelector(':scope > .message-emoji') ?? null;
   const reply = line?.querySelector(':scope > .message-card-reply') ?? null;
   const tools = line?.querySelector(':scope > .message-card-tools') ?? null;
   const current = currentThumbs(item), earlier = currentOnly ? [] : earlierThumbs(item);
@@ -103,10 +102,9 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   const answerFocus = (react === 'yes' || react === 'no') && line.contains(active);
   const focus = (react === 'thumb' || thumbsOnly && react === 'thumb-again') && line.contains(active);
   line.dataset.key = key;
-  const host = chips ?? line;
-  for (const child of [...host.children]) if (child !== strip && child !== tools && child !== reply) child.remove();
-  const before = chips ? strip : line.firstElementChild;
-  const append = (...parts) => { for (const part of parts) host.insertBefore(part, before); };
+  for (const child of [...line.children]) if (child !== strip && child !== tools && child !== reply) child.remove();
+  const before = line.children[0] ?? null;
+  const append = (...parts) => { for (const part of parts) line.insertBefore(part, before); };
   let count;
   if (current.length || first) {
     const names = thumbNames(current, viewer, nameOf).join(', '), mine = thumbed(item, viewer);

@@ -130,8 +130,7 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
 export function paintMessageEmoji(card, item, viewer, controls) {
   const doc = card.ownerDocument;
   let foot = card.querySelector(':scope > .message-reactions');
-  const chips = foot?.querySelector(':scope > .message-reaction-chips');
-  let line = (chips ?? foot)?.querySelector(':scope > .message-emoji');
+  let line = foot?.querySelector(':scope > .message-emoji');
   if (!line && !mayReact(item, viewer) && !item?.reactions?.emoji?.length) return;
   if (!foot) {
     foot = doc.createElement('span');
@@ -141,8 +140,7 @@ export function paintMessageEmoji(card, item, viewer, controls) {
   if (!line) {
     line = doc.createElement('span');
     line.className = 'message-emoji';
-    const host = chips ?? foot;
-    host.insertBefore(line, host.querySelector(':scope > :is(.message-card-tools, .message-card-reply)'));
+    foot.insertBefore(line, foot.querySelector(':scope > :is(.message-card-tools, .message-card-reply)'));
   }
   paintEmojiChips(line, item, viewer, controls);
 }

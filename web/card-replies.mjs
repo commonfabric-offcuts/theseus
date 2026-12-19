@@ -292,8 +292,12 @@ export class CardReplies {
     row.ui.bar.setTall(false);
     this.syncPill(row);
     if (focus) {
-      row.opener?.focus({ preventScroll: true });
-      if (!row.opener || row.card.ownerDocument.activeElement !== row.opener) row.card.focus({ preventScroll: true });
+      const pill = row.opener?.hasAttribute('data-reply-pill') ? replyPill(row.card) : null;
+      const opener = pill ?? row.opener;
+      pill?.setAttribute('data-reply-focus-return', '');
+      opener?.focus({ preventScroll: true });
+      pill?.removeAttribute('data-reply-focus-return');
+      if (!opener || row.card.ownerDocument.activeElement !== opener) row.card.focus({ preventScroll: true });
     }
     this.changed(id);
     return true;

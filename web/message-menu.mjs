@@ -214,8 +214,8 @@ export class MessageMenu {
         return;
       }
       const card = cardIn(entry), pill = replyPill(card);
-      if (pill && !card.hasAttribute('data-card-reply') &&
-          event.target.matches?.('.message-reactions, .message-reaction-chips') &&
+      if (pill && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
+          event.target.matches?.('.message-reactions') &&
           event.target.closest('.message-card') === card) {
         event.preventDefault(); event.stopPropagation();
         this.light(entry); this.act('reply', entry);
@@ -738,7 +738,8 @@ export class MessageMenu {
   }
   paintCardReactions(card, item) {
     paintReactions(card, item, this.viewer, this.kind, this.doc, this.pending?.(item.id) ?? null, { nameOf: this.nameOf });
-    const byline = card.closest('.reply-stack[data-unframed=true]')?.querySelector(':scope > .stack-tools');
+    const unframed = card.closest('.reply-stack[data-unframed=true]');
+    const byline = unframed?.querySelector(':scope > .stack-tools');
     if (byline) {
       let thumb = byline.querySelector('[data-tool=thumb]');
       if (mayThumb(item, this.viewer)) {
@@ -754,7 +755,7 @@ export class MessageMenu {
       } else thumb?.remove();
     }
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
-    const feedPill = this.host.contains(card) && !item.withheld && !item.removal && !item.withdrawal;
+    const feedPill = this.host.contains(card) && !unframed && !item.withheld && !item.removal && !item.withdrawal;
     let line = card.querySelector(':scope > .message-reactions');
     if (!line && feedPill) {
       line = this.doc.createElement('span');
@@ -763,12 +764,7 @@ export class MessageMenu {
     }
     if (!line) return;
     let reply = line.querySelector(':scope > .message-card-reply');
-    let chips = line.querySelector(':scope > .message-reaction-chips');
     if (!feedPill) {
-      if (chips) {
-        for (const child of [...chips.children]) line.insertBefore(child, chips);
-        chips.remove();
-      }
       if (!mayReact(item, this.viewer)) { reply?.remove(); return; }
       if (reply?.hasAttribute('data-reply-pill')) { reply.remove(); reply = null; }
     }
@@ -780,12 +776,6 @@ export class MessageMenu {
     }
     if (feedPill) {
       const tools = line.querySelector(':scope > .message-card-tools');
-      if (!chips) {
-        chips = this.doc.createElement('span');
-        chips.className = 'message-reaction-chips';
-        chips.append(...[...line.children].filter(child => child !== tools && child !== reply));
-        line.prepend(chips);
-      }
       if (!reply.hasAttribute('data-reply-pill')) {
         const label = this.doc.createElement('span'), key = this.doc.createElement('kbd');
         label.className = 'message-reply-label';

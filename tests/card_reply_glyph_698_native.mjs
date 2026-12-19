@@ -25,17 +25,22 @@ async function checkRow(card, phone) {
     const box = reply.getBoundingClientRect();
     const chips = [...row.querySelectorAll('[data-react="thumb"], .emoji-add, .emoji-chip')].filter(chip => chip.getClientRects().length);
     const tools = row.querySelector('.message-card-tools');
+    const overlapsRow = other => other.bottom > box.top + 1 && other.top < box.bottom - 1;
+    const chipRects = chips.map(chip => chip.getBoundingClientRect()).filter(overlapsRow);
+    const toolRect = tools?.getClientRects().length ? tools.getBoundingClientRect() : null;
+    const toolsShareRow = toolRect && overlapsRow(toolRect);
     return {
       centerGap: bounds.left + bounds.width / 2 - box.left - box.width / 2,
-      chipsEnd: Math.max(...chips.map(chip => chip.getBoundingClientRect().right)),
+      chipsEnd: Math.max(bounds.left, ...chipRects.map(rect => rect.right)),
       start: box.left,
       end: box.right,
-      toolsStart: tools?.getClientRects().length ? tools.getBoundingClientRect().left : bounds.right,
+      toolsStart: toolsShareRow ? toolRect.left : bounds.right,
+      separateLine: !chipRects.length && !toolsShareRow,
       chips: chips.length,
       width: box.width, height: box.height, border: getComputedStyle(reply).borderTopStyle,
     };
   });
-  assert.ok(Math.abs(geometry.centerGap) <= 1, JSON.stringify(geometry));
+  if (geometry.separateLine) assert.ok(Math.abs(geometry.centerGap) <= 1, JSON.stringify(geometry));
   assert.ok(geometry.chips >= 1 && geometry.chipsEnd <= geometry.start && geometry.end <= geometry.toolsStart, JSON.stringify(geometry));
   assert.equal(geometry.border, 'solid');
   if (phone) assert.ok(geometry.width >= 44 && geometry.height >= 44, JSON.stringify(geometry));
@@ -60,6 +65,7 @@ try {
     await commit({ method: 'stack_act', sender: agent, kind: 'stack.cover', message_id: root,
       operation_id: topic + '-cover', args: { nature: 'Build', stands: 'North room workshop' } });
     const dossierMessage = await post('-dossier-message', 'I can bring the printed agenda.', agent, root);
+    const unframedMessage = await post('-unframed-message', 'I left the sign by the door.', 'person');
     const feedMessage = await post('-feed-message', 'Please meet at the garden gate.', other);
     const reducedMotion = phone || colorScheme === 'light' ? 'reduce' : 'no-preference';
     const context = await browser.newContext({
@@ -89,8 +95,28 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const card = shownCard(feedMessage), reply = rowReply(card);
       await card.waitFor();
+      const unframed = shownCard(unframedMessage);
+      await unframed.waitFor();
+      assert.equal(await unframed.evaluate(node => node.closest('.reply-stack')?.dataset.unframed), 'true');
+      assert.equal(await rowReply(unframed).count(), 0, 'a bare single-message dossier keeps its original reply tool');
+      assert.equal(await unframed.evaluate(node => {
+        const foot = node.querySelector(':scope > .message-reactions');
+        return Boolean(foot && getComputedStyle(foot).display === 'grid');
+      }), false, 'the bare dossier keeps its existing footer layout');
       assert.equal(await card.locator('.emoji-chip, .reaction-number').count(), 0);
-      if (phone && !await reply.isVisible()) await card.locator('.message-author').tap();
+      if (phone) {
+        await card.scrollIntoViewIfNeeded();
+        assert.equal(await reply.isVisible(), false, 'the pill is hidden on the unlit phone card');
+        const footPoint = await card.locator(':scope > .message-reactions').evaluate(foot => {
+          const box = foot.getBoundingClientRect();
+          const x = box.left + box.width / 2, y = box.top + box.height / 2;
+          return foot.ownerDocument.elementFromPoint(x, y) === foot ? { x, y } : null;
+        });
+        assert.ok(footPoint, 'the phone footer has an exposed blank hit target');
+        await page.touchscreen.tap(footPoint.x, footPoint.y);
+        await reply.waitFor();
+        assert.equal(await card.locator('.card-reply-composer:visible').count(), 0, 'the first blank tap only lights the card');
+      }
       if (!phone) {
         assert.equal(await reply.isVisible(), false, 'an idle card has no empty reply control showing');
         await card.focus();
@@ -124,8 +150,13 @@ try {
       await field.waitFor();
       assert.equal(await field.inputValue(), 'A draft kept exactly here.');
       await field.fill('');
+      if (!phone) await page.mouse.move(4, 4);
       await field.press('Escape');
       await field.waitFor({ state: 'hidden' });
+      if (!phone) {
+        await page.waitForFunction(node => document.activeElement === node, await reply.elementHandle());
+        assert.equal(await reply.isVisible(), true, 'empty Escape returns focus to the visible pill');
+      }
       const strip = await reply.boundingBox();
       assert.ok(strip);
       const x = strip.x - 2, y = strip.y + strip.height / 2;
@@ -138,10 +169,43 @@ try {
         operation_id: topic + '-' + emoji, emoji });
       await card.locator('.reaction-number').waitFor({ state: 'attached' });
       await card.locator('[data-emoji="✅"]').waitFor();
+      if (phone) await page.touchscreen.tap(4, 4);
+      else {
+        await page.mouse.move(4, 4);
+        await page.locator('body').evaluate(node => node.ownerDocument.activeElement.blur());
+      }
+      await reply.waitFor({ state: 'hidden' });
+      assert.equal(await reply.evaluate(node => getComputedStyle(node).display), 'none', 'the idle pill occupies no footer width');
+      const chipWidths = () => card.locator('.emoji-chip').evaluateAll(chips => chips.map(chip => chip.getBoundingClientRect().width));
+      const idleChipWidths = await chipWidths();
+      assert.equal(idleChipWidths.length, 4);
+      const rest = await card.locator(':scope > .message-reactions').evaluate(foot => ({
+        height: foot.getBoundingClientRect().height,
+        chipWidths: [...foot.querySelectorAll('.emoji-chip')].map(chip => chip.getBoundingClientRect().width),
+      }));
+      await card.screenshot({ path: join(output, variant + '-rest.png') });
+      if (phone) await card.locator('.message-author').tap();
+      else await card.locator('.message-preview').hover();
+      await reply.waitFor();
+      assert.deepEqual(await chipWidths(), idleChipWidths, 'showing Reply keeps each emoji chip its full width');
       const reacted = await checkRow(card, phone);
       await card.screenshot({ path: join(output, variant + '-reacted.png') });
-      if (!phone) await reply.scrollIntoViewIfNeeded();
-      await press(card.getByRole('button', { name: 'Add emoji reaction' }));
+      const addReaction = card.getByRole('button', { name: 'Add emoji reaction' });
+      if (!phone) {
+        await reply.scrollIntoViewIfNeeded();
+        const hoverCue = () => reply.evaluate(node => ({
+          caret: getComputedStyle(node.querySelector('.message-reply-label'), '::after').content,
+          shadow: getComputedStyle(node).boxShadow,
+        }));
+        await reply.hover();
+        const onPill = await hoverCue();
+        assert.notEqual(onPill.caret, 'none');
+        await addReaction.hover();
+        const onReaction = await hoverCue();
+        assert.equal(onReaction.caret, 'none', 'the reaction button does not show the Reply caret');
+        assert.notEqual(onReaction.shadow, onPill.shadow, 'the reaction button does not show the Reply hover ring');
+      }
+      await press(addReaction);
       const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
       await picker.waitFor();
       if (phone) {
@@ -155,7 +219,7 @@ try {
           const y = bounds.top + bounds.height / 2;
           for (let x = bounds.left + 8; x < bounds.right; x += 8) {
             const target = button.ownerDocument.elementFromPoint(x, y);
-            if (button.contains(target) || target === strip || target?.matches('.message-reaction-chips') && strip.contains(target)) {
+            if (button.contains(target) || target === strip) {
               return { x, y };
             }
           }
@@ -207,7 +271,7 @@ try {
 
       assert.equal(await page.locator('#reader').evaluate(node => node.open), false);
       assert.deepEqual(errors, []);
-      results.push({ variant, empty, reacted, dossierRow, coverFooter });
+      results.push({ variant, empty, rest, reacted, dossierRow, coverFooter });
       console.log(variant);
     } finally {
       await context.close();
