@@ -4,11 +4,13 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile, readFile, rm, access } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
+import { mentionWarnings } from './fixtures/mention_warning_1430_browser.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 const engines = await import(process.env.AIM_PLAYWRIGHT_CORE), engine = process.env.AIM_BROWSER ?? 'chromium';
 const evidence = process.argv[2]; await mkdir(evidence, { recursive: true });
 const filter = new RegExp(process.argv[3] ?? '');
-const sourceFiles = ['web/app.mjs', 'web/at-names.mjs', 'web/actor-names.mjs', 'web/people.mjs', 'web/mention-pick.mjs', 'web/writing-input.mjs', 'web/inline-composer.mjs', 'web/reader.mjs', 'web/aim.css', new URL(import.meta.url)];
+const sourceFiles = ['web/app.mjs', 'web/at-names.mjs', 'web/actor-names.mjs', 'web/people.mjs', 'web/mention-pick.mjs', 'web/writing-input.mjs', 'web/inline-composer.mjs', 'web/reader.mjs', 'web/aim.css', new URL(import.meta.url),
+  new URL('./fixtures/mention_warning_1430_browser.mjs', import.meta.url)];
 const hashes = Object.fromEntries(await Promise.all(sourceFiles.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])));
 await writeFile(`${evidence}/source.json`, JSON.stringify({ base: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), hashes }, null, 2));
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person', '--opaque-people-637']);
@@ -527,6 +529,7 @@ try {
       }
     }
   }
+  await mentionWarnings({ browser, control, facts, openComposer, evidence, results, filter, retainChildren });
 } catch (error) {
   failure = error;
   if (activePage && !activePage.isClosed()) {

@@ -1589,8 +1589,8 @@ export class InlineComposer {
       return;
     }
     const day = this.agentDay;
-    const report = problem => this.input?.paintMentionProblem(readOnly ? null : problem,
-      matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
+    const report = (problem, start) => this.input?.paintMentionProblem(readOnly ? null : problem,
+      matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }), start);
     const names = this.names(editor, report);
     const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
@@ -1916,6 +1916,7 @@ export class InlineComposer {
     return this.send(current);
   }
   async send(pencilCurrent = null) {
+    this.input?.mentions?.close();
     const p = this.presentation, editor = this.editor, opening = this.opening;
     if (this.mode === 'search' || this.mode === 'dossier-reply' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
     const openSent = this.popSent;

@@ -49,18 +49,28 @@ export class WritingInput {
     field.addEventListener('input',event=>{
       const current=this.currentEditor();
       if(this.readOnly()) { if(current)field.value=current.draft.body;this.mentions?.close();return; }
-      this.beforeEdit();current.edit({body:field.value,caret:this.caret()});this.changed(current);
+      this.beforeEdit();current.edit({body:field.value,caret:this.caret()});
       if(!event?.isComposing)this.mentions?.update();
+      this.changed(current);
     });
     field.addEventListener('select',()=>{
       const current=this.currentEditor();
       if(current&&this.admits())current.draft.caret=this.caret();
       if(this.mentions?.open)this.mentions.update();
     });
-    if(members)this.mentions=new MentionPick({field,members,broadcast,admits:()=>!this.readOnly()&&mentions(),insert:text=>this.insertText(text)});
+    if (members) this.mentions = new MentionPick({ field, members, broadcast,
+      admits: () => !this.readOnly() && mentions(), insert: text => this.insertText(text),
+      onQueryChange: () => {
+        if (this.mentionProblem?.kind === 'unmatched') this.mentionStatus.hidden = this.editingMention();
+      } });
   }
-  paintMentionProblem(problem, openChoices) {
+  // Use the picker's actual results, including late roster changes and dismissal.
+  editingMention() {
+    return this.mentions?.open && this.mentions.query.start === this.mentionStart;
+  }
+  paintMentionProblem(problem, openChoices, start) {
     this.mentionProblem = problem;
+    this.mentionStart = start;
     const editor = this.currentEditor(), choice = this.mentionChoice;
     if (problem?.kind === 'ambiguous' && !problem.leading && editor && choice?.editor === editor &&
         choice.token === problem.token.toLowerCase() && problem.matches.includes(choice.name)) {
@@ -85,12 +95,12 @@ export class WritingInput {
     const words = !problem ? '' : problem.kind === 'ambiguous'
       ? `More than one person matches ${problem.token}.${problem.leading ? ' Remove the earlier leading names to choose a recipient.' : ''}`
       : `${problem.token} isn’t anyone in this topic.`;
+    status.hidden = !words || (problem.kind === 'unmatched' && this.editingMention());
     if (this.mentionWords.textContent !== words) this.mentionWords.textContent = words;
     this.mentionButton.hidden = !(problem?.kind === 'ambiguous' && !problem.leading && openChoices);
     this.mentionButton.onclick = () => {
       if (!this.readOnly() && !this.mentionButton.hidden) openChoices(problem.matches);
     };
-    status.hidden = !words;
   }
   chooseMention(name, kept) {
     const problem = this.mentionProblem;
