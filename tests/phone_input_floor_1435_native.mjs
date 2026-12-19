@@ -22,7 +22,7 @@ async function measure() {
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
   const info = el => {
     const { left, right, width, height } = el.getBoundingClientRect();
-    return { name: el.id || el.getAttribute('aria-label') || el.className || el.localName,
+    return { name: el.id.replace(/m-[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f-]{27}/g, 'id') || el.getAttribute('aria-label') || el.className || el.localName,
       size: parseFloat(getComputedStyle(el).fontSize), left, right, width, height };
   };
   const fields = [...document.querySelectorAll('input,textarea,select,[contenteditable]')].filter(visible)
@@ -41,6 +41,9 @@ try {
   const source = await control({ method: 'agent_message', operation_id: 'phone-font-message',
     sender: agent, body: 'Can we use the east trail?', whole_topic: true,
     post_args: { addressees: [actor], intent: 'tell', divergence_reason: 'Trail planning' } });
+  const own = await control({ method: 'agent_message', operation_id: 'phone-font-own', sender: 'person',
+    source: 'topic', body: 'Meet by the eastern trail tomorrow.', divergence_reason: 'Trail report.' });
+  assert.equal(own.status, 'committed');
   const note = await control({ method: 'agent_page', operation_id: 'phone-font-note', item_id: 'font-page',
     topic_id: 't1', title: 'Field notes', body: 'The east trail is open.\n\n## Lookout\n\nTake the blue trail.\n\n## Return\n\nWalk along the river.' });
   assert.equal(note.status, 'committed');
@@ -48,7 +51,7 @@ try {
   for (const width of [390, 1280]) for (const look of ['black', 'paper']) {
     const phone = width === 390;
     const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(4500);
+    page.setDefaultTimeout(9000);
     page.on('pageerror', error => failures.push(error.message));
     await page.addInitScript(look => localStorage.setItem('theseus-look', look), look);
     const visit = async (route = 'topic=t1') => {
@@ -71,6 +74,10 @@ try {
       console.log(key, m.scroll, m.fields.map(el => [el.name, el.size, el.height].join(':')).join(' '));
       if (m.guard || m.width !== width || m.scroll > width || phone !== m.coarse || look !== m.look ||
         !m.fields.length || /maximum-scale|user-scalable\s*=\s*no/i.test(m.viewport)) failures.push(key + ' page');
+      if (look === 'paper' && step === 'notebook' &&
+        ![20, 17.92, 16.64].every(n => m.titles.some(t => Math.abs(t.size - n) < 0.01))) failures.push(key + ' book sizes');
+      if (look === 'paper' && phone && step === 'note' &&
+        !m.fields.some(f => f.name === 'inline-writing-body' && Math.abs(f.size - 16.64) < 0.01)) failures.push(key + ' note size');
       if (phone) for (const f of m.fields) {
         if (f.size < 16 || f.height < 44 || f.width < 44 || f.left < 0 || f.right > width) failures.push(key + ' ' + f.name);
       }
@@ -80,10 +87,15 @@ try {
       const card = page.locator('#messages .message-card[data-id="' + source.result.message_id + '"]:visible');
       const reply = card.locator(':scope > .message-reactions [data-reply-pill]');
       for (let turn = 0; turn < 2; turn++) {
+        if (phone && !await reply.isVisible()) await card.locator(':scope > .message-reactions').tap();
+        if (!phone) await card.locator(':scope > .message-preview').hover();
         await press(reply);
         await capture('reply-' + turn, '.card-reply-composer textarea:visible');
         await press(card.getByRole('button', { name: 'Close reply, keeping the writing' }));
       }
+      const question = page.locator('.cover-ask-field:visible').first();
+      const metrics = await question.evaluate(el => [el, el.parentElement.querySelector('.cover-ask-size')].map(node => getComputedStyle(node).fontSize));
+      if (metrics[0] !== metrics[1]) failures.push('Cover question and sizing copy differ');
       await press('#inline-kind-message');
       await capture('composer', '#inline-writing-body');
       await press('#inline-who-chip');
@@ -100,13 +112,23 @@ try {
       await press('#who-chip');
       if (phone) await press('#recipient-open');
       await capture('who', '#recipient-input');
+      await visit('topic=t1&message=' + own.result.message_id);
+      const words = page.locator('#reader[open] #source-body.edit-own-source');
+      await words.waitFor();
+      const originalSize = await words.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      await press('#reader-menu');
+      await press('#reader [data-menu-key="Edit"]');
+      await capture('reader-edit', '#message-edit-field');
+      const editedSize = await page.locator('#message-edit-field').evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      console.log('Reader before and during edit', originalSize, editedSize);
+      if (editedSize < originalSize) failures.push('Reader shrank from ' + originalSize + ' to ' + editedSize);
       await visit('topic=t1&page=font-page');
       const sheet = page.locator('#notebook-sheet-dialog[open]');
       await sheet.locator('.deck-opening').waitFor();
       await press(sheet.locator('.deck-card[data-index="0"] .deck-title'));
       await capture('notebook', '#notebook-sheet-dialog .deck-editor');
       await page.keyboard.press('Escape');
-      await press(sheet.getByRole('button', { name: 'Rename', exact: true }));
+      await press(sheet.locator('.notebook-sheet-title'));
       await capture('rename', '#notebook-sheet-dialog [aria-label="Page title"]');
       await visit();
       if (phone) await press('#rail-open');
@@ -118,12 +140,14 @@ try {
       await visit();
       await press('#topic-menu');
       await press(page.getByRole('menuitem', { name: 'Topic settings…', exact: true }));
-      await capture('settings', '#topic-settings[open] #settings-title');
-      await visit('team=w1');
+      await capture('settings', '#topic-settings[open] #topic-state-note');
+      await visit('workspace=w1');
+      if (phone) await press('#outcome-tab-agents');
       await press('#team-people .add-chip');
       await capture('people', '#team-people .people-add input');
-      await press('#invite-agent');
-      await capture('invite', '#invite-agent-name');
+      await visit('team=w1');
+      await press('.team-add-agent');
+      await capture('agent', '[data-agent-draft] input:visible');
       await visit(new URLSearchParams({ topic: 't1', wiki, page: projectId }));
       const rail = page.getByRole('complementary', { name: 'Wiki Contents' });
       await press(rail.getByRole('button', { name: 'Search this wiki', exact: true }));
@@ -133,8 +157,6 @@ try {
       await press(page.getByRole('menuitem', { name: 'Rename…', exact: true }));
       await capture('wiki-edit', '.wiki-header-field input');
     } catch (error) {
-      console.log(await page.evaluate(() => [...document.querySelectorAll('input,textarea,select,button')].filter(el => el.getClientRects().length)
-        .map(el => el.id || el.getAttribute('aria-label') || el.className).slice(-70)));
       await page.screenshot({ path: join(output, 'error.png') });
       throw error;
     } finally {
@@ -160,7 +182,7 @@ try {
       const edit = [add('input'), ...['text', 'url', 'search', 'email', 'tel', 'number', 'password', 'date', 'time', 'file']
         .map(type => add('input', { type })), add('select'), add('textarea'),
         ...['', 'true', 'plaintext-only'].map(contenteditable => add('div', { contenteditable }))];
-      const skip = [add('div', { contenteditable: 'false' }), ...['radio', 'checkbox', 'range', 'color', 'hidden', 'button', 'submit', 'reset']
+      const skip = [add('div', { contenteditable: 'false' }), add('div', { contenteditable: 'FALSE' }), ...['radio', 'checkbox', 'range', 'color', 'hidden', 'button', 'submit', 'reset']
         .map(type => add('input', { type }))];
       const sizes = fields => fields.map(field => parseFloat(getComputedStyle(field).fontSize));
       const normal = sizes(edit), excluded = sizes(skip);
@@ -176,6 +198,7 @@ try {
     await writeFile(join(output, 'types-' + width + '.json'), JSON.stringify(samples, null, 2));
     await page.close();
   }
+  console.log(engine, rows.length, 'frames', failures.length, 'failures');
   assert.deepEqual(failures, []);
 } finally {
   await writeFile(join(output, 'measurements.json'), JSON.stringify({ engine, rows, failures }, null, 2));

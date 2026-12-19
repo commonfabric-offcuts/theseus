@@ -130,13 +130,14 @@
 
 /* Safari zooms into small fields on focus. Cover narrow windows and touch tablets,
    including compact pickers and the Terminal look's important 13px text rule.
-   Keep larger inherited type and let writing surfaces specify a larger size. */
+   Keep larger inherited type and the Paper note size. The cover question
+   uses a hidden copy to measure the height of the same wrapped text. */
 @media (pointer: coarse), (max-width: 760px) {
   :root body :is(
     input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=hidden], [type=button], [type=submit], [type=reset]),
-    textarea, select, [contenteditable]:not([contenteditable=false])
+    textarea, select, [contenteditable]:not([contenteditable=false i]), .cover-ask-size
   ) {
     font-size: max(16px, var(--writing-size, 1em)) !important;
-    &:not(textarea) { min-height: 44px; }
+    &:is(input:not([type=file], [type=image]), select, .message-edit-field) { min-height: 44px; }
   }
 }
