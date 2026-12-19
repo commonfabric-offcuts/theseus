@@ -40,14 +40,16 @@ first.edit({title:'Wire topic',body:'Opening words'});first.setParticipants([mem
 await saved(first,1);
 assert.deepEqual(await unfinished(),[['o-wire','t-wire',1,'Wire topic']]);
 
-// Another device resumes the opening; the first device's stale save conflicts.
+// Another device resumes the opening; the first device saves last using a fresh operation.
 const other=draft('o-wire','t-wire');
 assert.equal(await other.load(),'editing');
 assert.deepEqual([other.base,other.writing.title,other.writing.participants],[1,'Wire topic',[member]]);
 other.edit({body:'Edited on another device'});await saved(other,2);
-first.edit({body:'Edited here'});await first.save();await settle(first);
-assert.equal(first.conflict?.remote?.revision,2);assert.equal(first.conflict.remote.body,'Edited on another device');
-await first.resolve('mine');await settle(first);assert.equal(first.conflict,null);assert.equal(first.base,3);
+first.edit({body:'Edited here'});await saved(first,3);
+const [staleSave,retry]=sent.filter(e=>e.kind==='opening.save').slice(-2);
+assert.deepEqual([staleSave.expected.opening_revision,retry.expected.opening_revision],[1,2]);
+assert.notEqual(staleSave.operation_id,retry.operation_id);
+assert.equal(await other.follow(),true);assert.deepEqual(other.writing,first.writing);
 
 // An image goes through media.begin and the upload route, then is saved by reference.
 const image=await first.attach(new File([await readFile(imagePath)],'one.png',{type:'image/png'}));

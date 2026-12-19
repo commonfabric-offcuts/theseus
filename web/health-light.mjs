@@ -1,4 +1,5 @@
 import { refreshesContent } from './live.mjs';
+import { boardFavicon } from './waiting-favicon.mjs';
 
 // The Health link that heads every page (docs/health.md): quiet while Core
 // says nothing is red, and lit, in words and the alert colour, while Core says
@@ -48,6 +49,7 @@ export class HealthLight {
   // read: the health_light view; feed: the live feed's state ('live', 'down', or null).
   constructor({ link, read, feed = () => null, observe = null, held = null }) {
     Object.assign(this, { link, read, feed, observe, held });
+    this.favicon = boardFavicon(link.ownerDocument);
     this.best = null; this.known = -1; this.floor = -1; this.failed = false;
     this.running = null; this.again = false; this.asking = -1;
   }
@@ -115,6 +117,7 @@ export class HealthLight {
 
   paint() {
     if (this.held?.()) return;
+    if (this.best) this.favicon?.attention(this.best.red.includes('host_attention'), this.best.seq);
     const said = standing(this.facts());
     const red = said === 'lit' || said === 'unread';
     if (this.link.classList.contains('red') !== red) this.link.classList.toggle('red', red);

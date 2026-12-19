@@ -323,9 +323,12 @@ an upgrade is activated by the code of its own version and then migrated.
 - A resumed opening (from an outcome's unfinished list) keeps the full page
   below. It preallocates opening and topic IDs and saves revision 1 on the
   first change, then saves on edits with the expected revision. The status
-  shows Saving, Saved, or Not saved yet. A `REVISION_CONFLICT` keeps the
-  person's writing visible and offers the server's current revision; it
-  never overwrites either side silently.
+  shows Saving, Saved, or Not saved yet. The latest whole save wins. On a
+  recorded `REVISION_CONFLICT` with a newer opening revision, the editor
+  saves the current fields together against that revision with a fresh
+  operation ID. After three consecutive stale saves, autosave waits for
+  its usual timer. Publish and discard still require the saved revision
+  and never retry on a newer one.
 - Writing that Core has not acknowledged is kept on this device until a
   save is acknowledged. It is labelled as on this device only. Until Core
   has saved an opening, no page lists it, so leaving the page or closing it
@@ -353,12 +356,18 @@ The browser client (`web/opening.mjs`, `web/opening-view.mjs`,
   acknowledged, the status reads Not saved yet.
 - The device copy lives in its own IndexedDB database, `aim-next-openings`,
   keyed by instance, actor and opening. Each row records the revision its
-  writing was based on and, while one is unconfirmed, the exact save whose
-  answer was lost. On load, a kept lost save captured under the current
-  authority is re-sent first with its operation ID, and its receipt decides
-  whether Core's newer revision was this device's own. Otherwise the device
-  writing is restored only when that base equals Core's current revision.
-  If Core has moved on, the conflict view opens. If the opening is already
+  writing was based on. Before dispatch, the editor also keeps the exact
+  pending save, including any new operation on a later revision. On load,
+  it replays an unconfirmed save from the current authority with its original
+  operation ID before saving newer writing. This also covers typing back to
+  the previously saved text while a change is in flight. If the device
+  cannot store the request, Web can still save online when it confirms
+  there is no local row that could later replay old text. Background reads
+  follow Core without scheduling another tab's device writing. Until the
+  person edits, a tab can only resave the exact device row it recovered.
+  Replacing that row and clearing acknowledged writing each compare the
+  stored row in the same transaction, preserving newer writing in other tabs.
+  If the opening is already
   published or discarded, the writing stays visible as leftover until the
   person removes it. Rows written before the lost save was kept omit it.
 - A save whose answer was lost is re-sent with the same operation ID before
@@ -370,8 +379,6 @@ The browser client (`web/opening.mjs`, `web/opening-view.mjs`,
   from the retired prepared-opening flow. That is not a conflict: the page
   says the link can no longer start a topic, sends nothing more, and offers
   to move the writing to a new opening with fresh opening and topic IDs.
-- Keep my writing saves over the exact revision the person was shown. Use
-  the saved version takes Core's writing without sending a command.
 - A publish whose committed result names a different opening, topic or
   message is treated as unknown, and its envelope is kept.
 - Images are attached with `media.begin` and then published through the
