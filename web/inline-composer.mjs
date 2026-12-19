@@ -71,6 +71,51 @@ function paintSaveStatus(node, message, sign) {
   node.replaceChildren(message.slice(0, split), detail);
 }
 
+// The docked pencil can grow above the writing when a tab reveals recovery,
+// people or attachments. Watch the whole grid, including the hosted Reply.
+function watchDockedGrowth(root) {
+  const doc = root.ownerDocument, win = doc.defaultView;
+  const docked = () => root.matches('#messages > #new-message-sheet:not([open]) > #inline-composer');
+  let height = 0, frame, pressed;
+  // WebKit can leave focus on the page after a button or file picker.
+  const activate = event => {
+    if (!docked()) return;
+    // A fast file selection can replace the taller + panel in one layout.
+    // Compare with the folded composer just before the new files arrive.
+    if (event.type === 'change' && event.target.type === 'file') height = root.getBoundingClientRect().height;
+    pressed?.();
+    pressed = afterPaint(win, () => { pressed = null; });
+  };
+  root.addEventListener('click', activate, true);
+  root.addEventListener('change', activate, true);
+  const observer = new win.ResizeObserver(([entry]) => {
+    const previous = height;
+    height = docked() ? entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height : 0;
+    if (!previous || height <= previous || !(root.contains(doc.activeElement) || pressed)) return;
+    // Measure after the hosted Reply has anchored its own image strip.
+    win.cancelAnimationFrame(frame);
+    frame = win.requestAnimationFrame(() => {
+      if (!docked() || root.inert || !root.getClientRects().length || doc.querySelector('dialog:modal')) return;
+      const box = root.getBoundingClientRect(), viewport = win.visualViewport;
+      const top = viewport?.offsetTop ?? 0, bottom = top + (viewport?.height ?? win.innerHeight);
+      if (box.top >= bottom || box.top + previous <= top) return;
+      // Leave space below the controls without losing the top of a box that fits.
+      const spare = bottom - top - box.height;
+      const gap = spare < 0 ? 24 : Math.min(24, spare);
+      const by = Math.ceil(box.bottom + gap - bottom);
+      if (by > 0) win.scrollBy({ top: by, behavior: 'instant' });
+    });
+  });
+  observer.observe(root);
+  return () => {
+    observer.disconnect();
+    root.removeEventListener('click', activate, true);
+    root.removeEventListener('change', activate, true);
+    pressed?.();
+    win.cancelAnimationFrame(frame);
+  };
+}
+
 // The inline DOM adapter shares the existing registry/session/upload owners.
 // It has no source body, note editor or retry scheduler of its own.
 export class InlineComposer {
@@ -174,6 +219,7 @@ export class InlineComposer {
     // place in the feed, just above More (reply-stacks.mjs), its writing kept. Shown only where the composer is
     // (aim.css), so it is never one more row of buttons.
     this.sheet = cardReply ? null : document.querySelector('#new-message-sheet');
+    if (!cardReply && !outcome) this.stopDockedGrowth = watchDockedGrowth(root);
     if (callbacks.designAuthor) {
       this.designPicker = new CardDesignPicker({
         toggle: this.$('design'), panel: this.$('design-options'), mobile: this.$('design-mobile'),
@@ -368,6 +414,7 @@ export class InlineComposer {
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.dispose();
     this.dossier?.dispose(); this.destinationPick?.dispose();
     this.designPicker?.dispose();
+    this.stopDockedGrowth?.();
     this.sheetHeight?.dispose();
     this.bar.dispose(); this.images.close(); this.input?.mentions?.dispose();
   }
