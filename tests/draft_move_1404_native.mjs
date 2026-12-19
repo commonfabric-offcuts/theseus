@@ -74,6 +74,17 @@ try {
   assert.equal(await undo.count(), 1);
   assert.match(await undo.innerText(), /To:/);
   await shot('removed');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const undoButton = undo.getByRole('button', { name: 'Undo', exact: true });
+  await undoButton.waitFor();
+  const hit = await undoButton.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+  assert.ok(hit, 'Undo can be tapped on a phone');
+  assert.equal(await undo.evaluate(line => line.scrollWidth > line.clientWidth), false);
+  await shot('phone');
+  await page.setViewportSize({ width: 1360, height: 900 });
   await field.fill('Carry my note and this edit');
   await undo.getByRole('button', { name: 'Undo', exact: true }).click();
   await chip.waitFor({ state: 'hidden' });
@@ -119,19 +130,21 @@ try {
   console.log(engine, 'Whisper, missing name, later typing, repeated move, silent file move and one post passed');
 
   // Use the served sheet and its actual journal with two suggestion identities.
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  await page.locator('#topic-knowledge .topic-knowledge-home').waitFor();
   await page.evaluate(async ({ instance_id, actor, source }) => {
     const app = document.querySelector('script[type=module][src$="/app.mjs"]').src;
     const { NewWikiSheet, loadNewWikiStyle } = await import(new URL('wiki-new-wiki.mjs', app));
     await loadNewWikiStyle(document);
     window.openSuggestion = async id => {
-      const box = new NewWikiSheet({ host: document.body, opener: document.body, topic: { id: source },
+      const box = new NewWikiSheet({ host: document.querySelector('#topic-knowledge'), opener: document.body, topic: { id: source },
         bootstrap: { instance_id, actor }, read: async () => ({ can_create: true, topic_id: source, keepers: [] }),
         suggestion: { wikiId: 'wiki-trail', id, name: 'Trail records' }, current: () => true, closed() {} });
       await box.show();
       window.box = box;
     };
     await openSuggestion('first');
-  }, { instance_id, actor, source });
+  }, { instance_id, actor, source: quiet });
   const dialog = page.locator('dialog.new-wiki[open]');
   const keeps = dialog.getByLabel('Keeps', { exact: true });
   await keeps.fill('Trail maps');
@@ -143,6 +156,7 @@ try {
   });
   assert.equal(await keeps.inputValue(), 'Trail maps');
   assert.equal(await page.evaluate(() => box.row.fromSuggestion.suggestion_id), 'second');
+  assert.notEqual(await dialog.evaluate(form => getComputedStyle(form).backgroundColor), 'rgba(0, 0, 0, 0)');
   await shot('wiki-suggestion');
   await keeps.fill('Trail maps and distances');
   await dialog.getByRole('button', { name: 'Undo', exact: true }).click();

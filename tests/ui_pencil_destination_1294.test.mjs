@@ -47,10 +47,15 @@ test('A Reply pick keeps chosen recipients and declines unrelated names offered 
   }
 });
 
-test('A destination cannot overwrite occupied, unresolved upload or conflicted writing', async () => {
+test('A destination cannot overwrite occupied, private, quoted, attached or conflicted writing', async () => {
   for (const change of [
     f => f.to.edit({ body: 'My draft' }), f => f.to.edit({ pencil_destination: target }),
-    f => f.to.edit({ intent: 'tell' }),
+    f => f.to.edit({ intent: 'tell' }), f => f.to.edit({ whisper: true }),
+    f => f.to.edit({ quotes: [{ excerpt: 'Keep this quote' }] }), f => f.to.edit({ attachments: [{ id: 'held' }] }),
+    // A private or quoted Reply can move into a blank Dossier only.
+    f => { f.from.edit({ whisper: true }); f.to.edit({ body: 'My draft' }); },
+    f => { f.reply.presentation.source.whisper = true; f.to.edit({ body: 'My draft' }); },
+    f => { f.from.edit({ quotes: [{}] }); f.to.edit({ body: 'My draft' }); },
     f => f.from.edit({ attachments: [{}] }), f => { f.from.imageReservation = {}; },
     f => { f.from.conflict = {}; }, f => { f.to.authorityRecovery = {}; },
   ]) {
