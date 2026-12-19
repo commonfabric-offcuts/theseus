@@ -4914,6 +4914,7 @@ function registerOneDossierWorkflow(view) {
   let replyRoot = null, replyOpening = null, caught, caughtKey, dockDrafts = false;
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
   view.wheelhouse = new TopicWheelhouse({
+    authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, open, read: readRecordCover, nameOf: displayActor,
     openDock: opener => openDossiers.open(openDossiers.heading, opener),
     current: () => target() && view.enabled && !view.root && !feed.noticePage,
@@ -10271,7 +10272,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     },
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
     keys: item => {
-      if (item.resource_kind === 'topic_pulse') return [{ key: 'wheelhouse', version: item.version }];
+      if (item.resource_kind === 'topic_pulse' || item.resource_kind === 'topic_pulse_refresh')
+        return [{ key: 'wheelhouse', version: item.seq }];
       topicPins?.changed(item);
       if (item.resource_kind === 'topic_knowledge') {
         if (topicKnowledge) {

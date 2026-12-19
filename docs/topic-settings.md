@@ -192,7 +192,22 @@ Repeat the same operation to recover the original receipt. A stale revision
 returns `REVISION_CONFLICT` with the current `pulse_revision`. Unchanged
 words and moves at the current revision keep the original writer and time.
 
-Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, relevant_versions}`.
+**Update now** on an empty or populated Wheelhouse sends `topic.pulse_refresh`
+with target `{topic_id}` and empty arguments. The card supplies the displayed
+`expected.pulse_revision` (zero when empty) to avoid requesting an update
+after newer words have arrived. Without that field Core uses the current revision.
+Theseus privately asks the last writer, falling back to the outcome coordinator.
+The recipient must be an enabled agent who can read this topic and receive
+a private notice. If neither qualifies, the command returns `PULSE_NO_RECIPIENT`.
+
+The receipt contains `{topic_id, revision, requested, refresh}`. Only the first
+request for that revision sets `requested` to true and wakes the agent. Every
+reader sees the same `refresh` object with `pending` and `requested_ms` (null
+when idle). The dots remain through a repeated write with identical content.
+A changed summary clears them. The request leaves the reader's feed and
+attention counts alone.
+
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, refresh, relevant_versions}`.
 `relevant_versions.topic_pulse` tracks the stored revision, starting at zero.
 A dossier move, join or unsend can change which links are visible without
 changing that revision. Before the first write, `pulse` is null.

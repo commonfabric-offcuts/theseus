@@ -37,7 +37,8 @@ keeps the newer position.
 
 The signed-in person's `capabilities` view and HTTP bootstrap include
 `steady_dossier_order`, with `enabled` (boolean) and `revision` (integer).
-The default is disabled at revision zero. A client sends
+Registration saves One dossier at revision one for a new person. A person
+without a saved preference still gets Feed at revision zero. A client sends
 `dossier_order.set` with an empty target, `args.enabled`, and
 `expected.order_revision` from that read. Core sends a private actor change
 of kind `steady_dossier_order`, with the actor's ID and the new revision,

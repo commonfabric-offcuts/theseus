@@ -24,6 +24,7 @@ try {
     kind: 'dossier_order.set', target: {}, args: { enabled: true },
     expected: { order_revision: 0, authority: { authority_id, authority_epoch } } });
   assert.equal(order.status, 'committed');
+  await control({ method: 'coordinator', operation_id: 'trail-coordinator', coordinator: agent });
   const target = 'The trail map reaches every ranger before the morning briefing.';
   for (const [kind, args] of [['target.propose', { text: target + '\nCheck again on Friday.' }],
     ['check.define', { check: { check_id: 'map', name: 'Map delivery', kind: 'pass', source: 'reported', position: 1, group_name: 'Checks' } }]]) {
@@ -76,8 +77,9 @@ try {
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       revision = receipt.result.revision;
     };
-    const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1100 },
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 1100 },
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(9000);
@@ -85,6 +87,14 @@ try {
     const caught = page.locator('#messages .one-dossier-caught-up'), card = page.locator('#messages .wheelhouse');
     const center = id => page.locator(`#messages [data-center-dossier][data-dossier="${id}"]`);
     const press = button => phone ? button.tap() : button.click();
+    const request = card.getByRole('button', { name: 'Update now', exact: true });
+    const dots = card.locator('.wh-update .item-waiting');
+    const revisions = [];
+    page.on('request', entry => {
+      if (new URL(entry.url()).pathname !== '/api/command') return;
+      const command = entry.postDataJSON();
+      if (command?.kind === 'topic.pulse_refresh') revisions.push(command.expected.pulse_revision);
+    });
     const shot = phase => page.screenshot({ path: join(out, `${topic}-${phase}.png`), animations: 'disabled' });
     const putAway = async id => {
       await press(caught.locator('[data-dossier-arrival]'));
@@ -99,9 +109,61 @@ try {
       await verifyPencilBuild(page, build);
       await card.locator('.wh-empty').waitFor();
       await shot('empty');
+      // The initial live reread can replace the whole card. Measure the
+      // mounted button and its glyph together, in the same browser frame.
+      const size = await page.waitForFunction(() => {
+        const el = document.querySelector('#messages .wheelhouse .wh-update');
+        if (!el?.getClientRects().length) return null;
+        const { width, height } = el.getBoundingClientRect();
+        return [width, height, el.querySelector('svg')?.getAttribute('width')];
+      });
+      assert.deepEqual(await size.jsonValue(), [36, 36, '15']);
+      await press(request);
+      await dots.waitFor();
+      await shot('empty-waiting');
+      assert.equal((await api.view('topic_pulse', { topic_id: topic })).refresh.pending, true);
       const headline = 'The footbridge is open again and two trail decisions are ready for you.';
       await update(headline);
       await card.getByText(headline, { exact: true }).waitFor();
+      await request.waitFor();
+      const secondTab = phone ? null : await context.newPage();
+      try {
+        if (secondTab) {
+          secondTab.setDefaultTimeout(9000);
+          secondTab.on('pageerror', error => errors.push(error.message));
+          await secondTab.goto(page.url());
+          await secondTab.locator('.wheelhouse .wh-update svg').waitFor();
+          await page.bringToFront();
+        }
+        if (phone) await press(request);
+        else {
+          // Return belongs to the composer until a keyboard user sees a ring.
+          const tab = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
+          if (await request.evaluate(el => el === document.activeElement)) await page.keyboard.press('Shift+' + tab);
+          for (let i = 0; i < 60 && !await request.evaluate(el => el.matches(':focus-visible')); ++i)
+            await page.keyboard.press(tab);
+          assert.ok(await request.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+          await page.keyboard.press('Enter');
+        }
+        await dots.waitFor();
+        if (secondTab) {
+          await secondTab.bringToFront();
+          await secondTab.locator('.wheelhouse .wh-update .item-waiting').waitFor();
+          await page.bringToFront();
+        }
+        const pending = (await api.view('topic_pulse', { topic_id: topic })).refresh;
+        assert.ok(pending.pending && pending.requested_ms);
+        if (!phone) {
+          assert.ok(await card.locator('.wh-update').evaluate(el => el === document.activeElement));
+          await page.keyboard.press('Enter');
+        }
+        await update(headline);
+        assert.equal(revision, 1);
+        assert.deepEqual((await api.view('topic_pulse', { topic_id: topic })).refresh, pending);
+        assert.deepEqual(revisions, [0, 1]);
+        await dots.waitFor();
+        await shot('card-waiting');
+      } finally { await secondTab?.close(); }
       assert.equal(await page.locator('#topic-target').isVisible(), false);
       assert.equal(await card.locator('.wh-goal').evaluate(el => el.firstChild.textContent), target);
       assert.equal(await card.locator('.wh-checks').textContent(), '1 not run yet');
@@ -135,6 +197,8 @@ try {
         { root_id: first, words: 'The north trail reopened at noon after the team cleared the last fallen tree.' },
       ];
       await update(headline, moves);
+      await request.waitFor();
+      assert.equal((await api.view('topic_pulse', { topic_id: topic })).refresh.pending, false);
       await card.locator('.wh-move').nth(1).waitFor();
       await card.locator('.wh-wait').nth(1).waitFor();
       await card.locator('.cover-answer[data-answer="yes"]').waitFor();
@@ -263,9 +327,10 @@ try {
       console.log(topic, 'passed');
     } catch (error) {
       await shot('failed');
+      console.error('Update requests', revisions, 'current mark', (await api.view('topic_pulse', { topic_id: topic })).refresh);
       console.error(topic, await caught.allTextContents(), await card.allTextContents(), errors);
       throw error;
-    } finally { await page.close(); }
+    } finally { await context.close(); }
   }
 } finally {
   await browser?.close();
