@@ -4,6 +4,7 @@ import { revealCardReply } from './compose-bar.mjs';
 import { holdsWriting } from './editor.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { uploadWork, currentImages, imageBarrier } from './upload-state.mjs';
+import { morphReply, paintReplyPill, replyMorphStart, replyPill } from './reply-pill.mjs';
 
 export function cloneInlineReply(template, prefix) {
   const root = template.cloneNode(true);
@@ -84,6 +85,7 @@ export class CardReplies {
     this.loads.delete(id); this.queue.delete(id);
     const row = this.rows.get(id); if (!row) return;
     row.stopRecipients?.();
+    if (row.pill) row.card.removeAttribute('data-reply-draft');
     row.observer?.disconnect(); row.ui.dispose(); row.ui.root.remove(); this.rows.delete(id);
   }
   dispose() { this.disposed = true; for (const id of this.rows.keys()) this.retire(id); this.queue.clear(); }
@@ -109,6 +111,7 @@ export class CardReplies {
   async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false, opener = null,
     destination = null, recipientScope = null, keepOpen = false } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
+    const origin = opener === replyPill(card) && opener && !this.shown(id) ? replyMorphStart(opener) : null;
     let row = this.rows.get(id);
     if (!row) {
       let load = this.loads.get(id);
@@ -150,7 +153,17 @@ export class CardReplies {
           });
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
           close.textContent = '×'; close.setAttribute('aria-label', 'Close and clear the reply');
-          close.onclick = () => this.clear(id).catch(error => ui.notice(error)); root.append(close);
+          close.onclick = () => (row.pill ? this.close(id) : this.clear(id)).catch(error => ui.notice(error));
+          root.append(close);
+          const clear = root.ownerDocument.createElement('button');
+          clear.type = 'button'; clear.className = 'tile';
+          clear.textContent = 'Clear reply'; clear.hidden = true;
+          clear.onclick = () => {
+            ui.bar.close();
+            this.clear(id).catch(error => ui.notice(error));
+          };
+          root.querySelector('.plus-panel .tiles')?.append(clear);
+          row.close = close; row.clear = clear;
           ui.$('taller-field').classList.add('reply-height');
           ui.bar.setTall(false);
           ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
@@ -190,6 +203,7 @@ export class CardReplies {
     if (recipientScope) Object.assign(row.ui.callbacks, recipientScope);
     if (row.card !== card && (inlineHost || (row.inlineHost && focus))) {
       row.card.removeAttribute('data-card-reply');
+      if (row.pill) row.card.removeAttribute('data-reply-draft');
       row.card = card;
       row.inlineHost = inlineHost;
       this.place(id, row);
@@ -224,6 +238,7 @@ export class CardReplies {
       row.ui.bar.expand(); row.ui.field.focus({ preventScroll: true }); revealCardReply(row.ui.field);
       if (timing && row.ui.field.ownerDocument.activeElement === row.ui.field) timingCall(timing, 'endpoint', 'reply_focused');
     }
+    if (row.pill && !row.ui.root.hidden) morphReply(origin, row.ui.root, true);
     return row.p;
   }
   async close(id, { focus = true, releaseHost = false, finish = null } = {}) {
@@ -232,12 +247,16 @@ export class CardReplies {
     const opening = row.ui.opening;
     const current = () => this.rows.get(id) === row && row.ui.opening === opening && !this.disposed;
     const hide = () => {
+      const from = focus && row.pill ? replyMorphStart(row.ui.root) : null;
       if (releaseHost) row.keepOpen = false;
-      return this.hide(id, row, { focus });
+      const hidden = this.hide(id, row, { focus });
+      if (hidden) morphReply(from, replyPill(row.card), false);
+      return hidden;
     };
     // The registry's activity repaint observes the hidden presentation. Fold
     // the card with the reply still in layout before that repaint can run.
     if (finish) return this.registry.hideCard(row.p, { current, finish: () => finish(hide) });
+    if (focus && row.pill) return this.registry.hideCard(row.p, { current, finish: hide });
     if (!await this.registry.hideCard(row.p, { current }) || !current()) return false;
     return hide();
   }
@@ -271,6 +290,7 @@ export class CardReplies {
     row.p.hidden = true;
     this.closed.add(id); row.ui.bar.close(); row.ui.root.hidden = true; row.card.removeAttribute('data-card-reply');
     row.ui.bar.setTall(false);
+    this.syncPill(row);
     if (focus) {
       row.opener?.focus({ preventScroll: true });
       if (!row.opener || row.card.ownerDocument.activeElement !== row.opener) row.card.focus({ preventScroll: true });
@@ -367,6 +387,19 @@ export class CardReplies {
     const row = this.rows.get(id);
     return row && this.shown(id) ? { wide: replyNeedsWide(row.ui.field, row.p.editors.reply.draft) } : false;
   }
+  syncPill(row) {
+    const { card, ui } = row;
+    const wasPill = row.pill;
+    row.pill = Boolean(replyPill(card) && ui.root.parentElement === card && !row.keepOpen);
+    if (!wasPill && !row.pill) return;
+    const editor = row.p.editors.reply;
+    const draft = holdsWriting(editor.draft) || uploadWork(editor);
+    card.toggleAttribute('data-reply-draft', row.pill && draft);
+    ui.root.toggleAttribute('data-reply-pill-composer', row.pill);
+    if (row.close) row.close.setAttribute('aria-label', row.pill ? 'Close reply, keeping the writing' : 'Close and clear the reply');
+    if (row.clear) row.clear.hidden = !row.pill || !draft;
+    paintReplyPill(card);
+  }
   paint(editor = null) {
     for (const [id, row] of this.rows) {
       if (editor && row.p.editors.reply !== editor) continue;
@@ -387,6 +420,7 @@ export class CardReplies {
       }
       const shownAgain = !hidden && row.ui.root.hidden;
       row.ui.root.hidden = hidden; row.card.toggleAttribute('data-card-reply', !hidden);
+      this.syncPill(row);
       if (!hidden && row.ui.field.value !== reply.draft.body && row.ui.root.ownerDocument.activeElement !== row.ui.field) row.ui.drawEditor();
       else if (shownAgain && row.ui.bar.state === 'writing') row.ui.bar.fit();
       row.ui.paintStatus(); if (!hidden) row.ui.bar.expand();

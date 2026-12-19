@@ -168,6 +168,7 @@ export const KEY_WORDS = [
 // The same keys on a message, as the outline's legend lists them under "In the messages" (docs/reply-stacks.md).
 export const MESSAGE_KEY_WORDS = [
   ['↑ ↓', 'move the light from message to message, down a stack to its newer replies and on to the stack below'],
+  ['R', 'opens the focused message’s inline reply'],
   ['⌘↑', 'move the message\'s stack up; your order is yours, kept wherever you sign in'],
   ['⌘↓', 'move the message\'s stack down; your order is yours, kept wherever you sign in'],
   ['⌘→', 'close a dossier into Dossiers from its chevron or one of its messages'],

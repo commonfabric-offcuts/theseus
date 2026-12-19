@@ -265,7 +265,7 @@ try {
             await press(picker.getByRole('button', { name: 'Search emoji' }));
             await picker.getByRole('searchbox').fill('thumbs up');
             await press(picker.getByRole('button', { name: 'Add 👍 (thumbs up)', exact: true }));
-            const acknowledgement = card(opening).locator('.message-reactions > [data-react=thumb][aria-pressed=true]');
+            const acknowledgement = card(opening).locator('.message-reactions [data-react=thumb][aria-pressed=true]');
             await acknowledgement.waitFor();
             await press(acknowledgement);
             await acknowledgement.waitFor({ state: 'hidden' });

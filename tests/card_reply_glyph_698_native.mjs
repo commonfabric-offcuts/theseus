@@ -17,29 +17,26 @@ async function commit(request) {
   return receipt.result;
 }
 
-async function checkRow(card, phone, allowWrap = false) {
+async function checkRow(card, phone) {
   const geometry = await card.evaluate(node => {
-    const bounds = node.getBoundingClientRect(), style = getComputedStyle(node);
     const row = node.querySelector(':scope > .message-reactions');
+    const bounds = row.getBoundingClientRect();
     const reply = row.querySelector('.message-card-reply');
     const box = reply.getBoundingClientRect();
-    const chips = [...row.querySelectorAll('[data-react="thumb"], .emoji-add, .emoji-chip')];
+    const chips = [...row.querySelectorAll('[data-react="thumb"], .emoji-add, .emoji-chip')].filter(chip => chip.getClientRects().length);
+    const tools = row.querySelector('.message-card-tools');
     return {
-      rightGap: bounds.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight) - box.right,
-      centerGaps: chips.map(chip => {
-        const rect = chip.getBoundingClientRect();
-        return rect.top + rect.height / 2 - box.top - box.height / 2;
-      }),
-      clippedNames: [...row.querySelectorAll('.reaction-who, .emoji-chip')]
-        .filter(chip => chip.getClientRects().length && chip.scrollWidth > chip.clientWidth)
-        .map(chip => chip.textContent),
+      centerGap: bounds.left + bounds.width / 2 - box.left - box.width / 2,
+      chipsEnd: Math.max(...chips.map(chip => chip.getBoundingClientRect().right)),
+      start: box.left,
+      end: box.right,
+      toolsStart: tools?.getClientRects().length ? tools.getBoundingClientRect().left : bounds.right,
+      chips: chips.length,
       width: box.width, height: box.height, border: getComputedStyle(reply).borderTopStyle,
     };
   });
-  assert.ok(Math.abs(geometry.rightGap) <= 1, JSON.stringify(geometry));
-  assert.ok(geometry.centerGaps.length >= 2, JSON.stringify(geometry));
-  assert.ok(geometry.centerGaps.every(difference => allowWrap ? difference <= 1 : Math.abs(difference) <= 1), JSON.stringify(geometry));
-  assert.deepEqual(geometry.clippedNames, []);
+  assert.ok(Math.abs(geometry.centerGap) <= 1, JSON.stringify(geometry));
+  assert.ok(geometry.chips >= 1 && geometry.chipsEnd <= geometry.start && geometry.end <= geometry.toolsStart, JSON.stringify(geometry));
   assert.equal(geometry.border, 'solid');
   if (phone) assert.ok(geometry.width >= 44 && geometry.height >= 44, JSON.stringify(geometry));
   return geometry;
@@ -49,7 +46,7 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) {
+  for (const width of [390, 1440]) for (const colorScheme of ['light', 'dark']) {
     const phone = width === 390, variant = `${width}-${colorScheme}`;
     if (!new RegExp(variants).test(variant)) continue;
     const topic = 'card-reply-' + variant, other = 'aim-ux';
@@ -64,8 +61,9 @@ try {
       operation_id: topic + '-cover', args: { nature: 'Build', stands: 'North room workshop' } });
     const dossierMessage = await post('-dossier-message', 'I can bring the printed agenda.', agent, root);
     const feedMessage = await post('-feed-message', 'Please meet at the garden gate.', other);
+    const reducedMotion = phone || colorScheme === 'light' ? 'reduce' : 'no-preference';
     const context = await browser.newContext({
-      viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone, colorScheme, reducedMotion: 'reduce',
+      viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone, colorScheme, reducedMotion,
     });
     try {
       if (colorScheme === 'light') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
@@ -74,7 +72,7 @@ try {
       page.on('pageerror', error => errors.push(error.message));
       const press = control => phone ? control.tap() : control.click();
       const shownCard = id => page.locator(`#messages .message-card[data-id="${id}"]:visible`);
-      const rowReply = card => card.locator(':scope > .message-reactions').getByRole('button', { name: /^Reply to / });
+      const rowReply = card => card.locator(':scope > .message-reactions [data-reply-pill]');
       const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const assertReplyFocus = async card => {
         const field = card.locator('.card-reply-composer').getByRole('textbox', { name: 'Reply', exact: true });
@@ -92,6 +90,7 @@ try {
       const card = shownCard(feedMessage), reply = rowReply(card);
       await card.waitFor();
       assert.equal(await card.locator('.emoji-chip, .reaction-number').count(), 0);
+      if (phone && !await reply.isVisible()) await card.locator('.message-author').tap();
       if (!phone) {
         assert.equal(await reply.isVisible(), false, 'an idle card has no empty reply control showing');
         await card.focus();
@@ -104,25 +103,76 @@ try {
       assert.equal(await reply.getAttribute('aria-label'), 'Reply to ' + author);
       const empty = await checkRow(card, phone);
       await card.screenshot({ path: join(output, variant + '-empty.png') });
+      await page.evaluate(() => {
+        window.replyMorphs = 0;
+        new MutationObserver(records => {
+          window.replyMorphs += records.flatMap(record => Array.from(record.addedNodes))
+            .filter(node => node.classList?.contains('reply-pill-transition')).length;
+        }).observe(document.body, { childList: true });
+      });
       await press(reply);
+      const field = card.locator('.card-reply-composer').getByRole('textbox', { name: 'Reply', exact: true });
+      await field.waitFor();
+      assert.equal(await page.evaluate(() => window.replyMorphs), reducedMotion === 'reduce' ? 0 : 1);
+      await field.fill('A draft kept exactly here.');
+      await press(card.getByRole('button', { name: 'Close reply, keeping the writing' }));
+      await field.waitFor({ state: 'hidden' });
+      assert.match(await reply.getAttribute('aria-label'), /^Draft reply to /);
+      await page.waitForFunction(() => !document.querySelector('.reply-pill-transition'));
+      if (phone) await press(reply);
+      else { await card.focus(); await page.keyboard.press('r'); }
+      await field.waitFor();
+      assert.equal(await field.inputValue(), 'A draft kept exactly here.');
+      await field.fill('');
+      await field.press('Escape');
+      await field.waitFor({ state: 'hidden' });
+      const strip = await reply.boundingBox();
+      assert.ok(strip);
+      const x = strip.x - 2, y = strip.y + strip.height / 2;
+      if (phone) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
       await assertReplyFocus(card);
 
       await commit({ method: 'agent_thumb', sender: actor, message_id: feedMessage, operation_id: topic + '-thumb' });
-      for (const emoji of ['🚀', '🎉']) await commit({ method: 'agent_react', sender: agent, message_id: feedMessage,
+      for (const emoji of ['🚀', '🎉', '😄', '✅']) await commit({ method: 'agent_react', sender: agent, message_id: feedMessage,
         operation_id: topic + '-' + emoji, emoji });
       await card.locator('.reaction-number').waitFor({ state: 'attached' });
-      await card.locator('[data-emoji="🎉"]').waitFor();
-      const reacted = await checkRow(card, phone, phone);
+      await card.locator('[data-emoji="✅"]').waitFor();
+      const reacted = await checkRow(card, phone);
       await card.screenshot({ path: join(output, variant + '-reacted.png') });
+      if (!phone) await reply.scrollIntoViewIfNeeded();
       await press(card.getByRole('button', { name: 'Add emoji reaction' }));
       const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
       await picker.waitFor();
-      await press(reply);
+      if (phone) {
+        const sheet = await picker.boundingBox();
+        assert.ok(sheet && sheet.y > 0);
+        await page.touchscreen.tap(16, sheet.y / 2);
+      } else {
+        const point = await reply.evaluate(button => {
+          const strip = button.closest('.message-reactions');
+          const bounds = strip.getBoundingClientRect();
+          const y = bounds.top + bounds.height / 2;
+          for (let x = bounds.left + 8; x < bounds.right; x += 8) {
+            const target = button.ownerDocument.elementFromPoint(x, y);
+            if (button.contains(target) || target === strip || target?.matches('.message-reaction-chips') && strip.contains(target)) {
+              return { x, y };
+            }
+          }
+          return null;
+        });
+        assert.ok(point, 'the reply strip has an exposed hit target outside the picker');
+        await page.mouse.click(point.x, point.y);
+      }
       await picker.waitFor({ state: 'hidden' });
       await frames();
       assert.equal(await card.locator('.card-reply-composer:visible').count(), 0, 'the dismissing gesture does not open a reply');
-      if (phone) await press(reply);
-      else await reply.press('Enter');
+      if (phone) {
+        if (!await reply.isVisible()) await card.locator('.message-author').tap();
+        await press(reply);
+      } else {
+        await reply.press('Enter');
+      }
       await assertReplyFocus(card);
 
       let coverFooter;
@@ -149,6 +199,7 @@ try {
       const dossierWords = dossierCard.locator(':scope > .message-preview');
       if (!await dossierWords.isVisible()) await press(dossierCard.locator(':scope > .message-folded'));
       if (!phone) await dossierWords.hover();
+      else if (!await rowReply(dossierCard).isVisible()) await dossierCard.locator('.message-author').tap();
       await rowReply(dossierCard).waitFor();
       const dossierRow = await checkRow(dossierCard, phone);
       await press(rowReply(dossierCard));
