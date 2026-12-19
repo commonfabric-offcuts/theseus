@@ -56,6 +56,23 @@ test('no summary, wrong topic and superseded reads do not fan out into message o
   }
 });
 
+test('Course preserves Core order, titles and missing count without requesting dossier records', async () => {
+  const course = Array.from({ length: 6 }, (_, i) => ({
+    root_id: 'd-' + i, title: 'Trail ' + i, next: 'Print map ' + i,
+    source: i < 2 ? 'wait' : 'next', waits_on: ['reader', 'other'][i] ?? null,
+  }));
+  for (const extra of [{ course, course_missing: 7 }, { course: [], course_missing: 1 }, {}]) {
+    const calls = [];
+    const result = await readWheelhouse({ ...options, read: async name => {
+      calls.push(name);
+      return name === 'topic_pulse' ? { ...answer, asks: [], ...extra } : { items: [] };
+    } });
+    assert.deepEqual(calls, ['topic_pulse', 'releases']);
+    assert.deepEqual(result.course, extra.course?.slice(0, 5) ?? []);
+    assert.equal(result.missing, extra.course_missing ?? 0);
+  }
+});
+
 test('only the reader’s visible asks get named reads, and foreign or removed messages grant no controls', async () => {
   for (const change of [{}, { topic_id: 'elsewhere' }, { removal: {} }, { withdrawal: {} }, { withheld: true }, { id: 'theirs' }]) {
     const result = await readWheelhouse({ ...options, read: async (name, args) => {

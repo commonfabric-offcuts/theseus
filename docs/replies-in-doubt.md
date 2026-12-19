@@ -4,13 +4,11 @@ The new-dossier box starts a root message in the current topic. Its Send also
 freezes the writing shown on that device, including when another device saved
 a different version. Saving while typing still checks the draft revision.
 Core keeps the shared draft readable and writable through preparation. On
-publication it clears the matching slot and retains the displaced saved words
-in private draft history, including a save made while publication was pending.
-A refused publication leaves the slot intact. The sending device keeps its
-visible words for retry, and another device clears its matching editor only
-after confirming the publication and keeping any displaced local words.
-Draft history is available from that topic's new-dossier box. The history and
-refresh are scoped to the writer and topic.
+publication it clears the matching slot, including a save made while
+publication was pending. A refused publication leaves the slot intact.
+The sending device keeps its visible words for retry. Other devices clear
+the matching editor only after confirming publication and checking that
+the editor has not changed during the read.
 
 A reply the person sent is in doubt while nobody can say it went: its send was
 not confirmed, or it was refused. The page shows a "Review N replies" button
@@ -205,25 +203,21 @@ that won on the other device moves the sequence forward, so a later Send
 from the old composer cannot prepare a second submission.
 
 The exact send still uses the reserved submission and operation identities.
-The other composer clears after it reads the committed send and Core has
-confirmed that its unsaved words are kept. **Discarded reply drafts** in the
-source message's menu shows the person's saved and unsaved versions. The
-history view and the send fence both read by the person, source message and
-destination topic.
+The other composer adopts the current draft after verifying the committed
+send, its source, destination and the editor generation. No device sends
+displaced writing back to Core. If the other composer missed multiple
+sends, it checks both the send that displaced its draft and the one that
+created the current slot. Writing begun between the two sends clears when
+the later send is confirmed. Writing begun in an empty composer after it
+saw the latest send stays in the box. The composer uses that send’s prior
+sequence so Core still checks the notice and rejects duplicate content.
 
-## Clearing Draft history
+## Older clients
 
-`reply_draft_history.clear` takes an empty target and args `source_ref` and
-`topic_id`. Core saves the latest accepted submission sequence as the caller's
-cutoff for this source and destination. The receipt gives `cleared_through`,
-`previous_cleared_through`, and `history_revision`. It also gives
-`published_through` and `previous_published_through`, the message sequence
-cutoffs. A send accepted later appears in Draft history even if somebody
-prepared it before a cleared send. All submission and send receipts stay
-available.
-
-Undo uses `reply_draft_history.restore` with the same target and args plus
-`clear_operation_id`, the operation ID from the clear receipt. Core restores
-that receipt's previous cutoff if it is still the latest change in this scope.
-A stale Undo returns `REVISION_CONFLICT`. Other sources, destinations and
-readers each have their own history.
+The `reply_draft_history` view and the `reply_draft_history.clear`,
+`reply_draft_history.restore` and `submission.keep_discarded_reply` commands
+return `DRAFT_HISTORY_RETIRED` for new requests. The page offers no Draft
+history. Core keeps the prepared submission and its receipt for exact
+retries. It stores no extra copy of the words or attachments displaced
+by a send. Existing immutable records stay in place, and previous history
+marks no longer affect editor or message reads.

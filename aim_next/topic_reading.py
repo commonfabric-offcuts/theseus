@@ -22,14 +22,13 @@ from their own rows only, keyed by the message as a source:
   A send is accepted when it made its message, which carries the send's
   operation id; a reply prepared again from a refused one and accepted
   answers for it.
-- `version`: grows with saves, preparations, accepted sends and Draft history
-  changes (writing_version), so a page keeps the newer of two reads.
+- `version`: grows with saves, preparations and accepted sends
+  (writing_version), so a page keeps the newer of two reads.
 """
 from __future__ import annotations
 
 import json
 
-from . import reply_draft_history
 from .contract import _json
 from .delegation import SUBMISSION_AUTHOR
 from .whispers import VISIBLE
@@ -152,12 +151,15 @@ def message_key(message_id):
 # Whether a prepared reply's send was accepted: its message is the author's with the send's operation id.
 SENT_MESSAGE = "m.author_id=" + SUBMISSION_AUTHOR + " AND m.operation_id=s.send_operation_id"
 SENT = "EXISTS(SELECT 1 FROM messages m WHERE " + SENT_MESSAGE + ")"
-DISCARDED_OPS = ("a.actor_id=s.actor_id AND a.id>='discarded:'||s.id||':' AND a.id<'discarded:'||s.id||';'"
-                 " AND a.kind='submission.keep_discarded_reply' AND json_type(a.outcome,'$.result.writing')='object'"
-                 " AND json_extract(a.outcome,'$.result.submission_id')=s.id")
-DISCARDED_COUNT = ("CASE WHEN json_type(s.metadata,'$.reply_through')='integer' THEN"
-                   " (SELECT COUNT(*) FROM operations a WHERE " + DISCARDED_OPS + ") ELSE 0 END")
-DISCARDED_SAVED = "json_type(s.metadata,'$.discarded_reply')='object'"
+
+
+def _announced_versions(db, actor, message_ids):
+    # Earlier releases counted private history updates too. A tab may still
+    # hold that higher version. Read only the last change per requested card.
+    return dict(db.execute(
+        "SELECT m.value, COALESCE((SELECT version FROM changes INDEXED BY source_cover_changes "
+        "WHERE scope_kind='actor' AND scope_id=? AND resource_kind='yours' AND resource_id=m.value "
+        "ORDER BY seq DESC LIMIT 1),0) FROM json_each(?) m", (actor, _json(list(message_ids)))))
 
 
 def writing_fields(db, actor, items, *, reply_topic=None):
@@ -165,9 +167,6 @@ def writing_fields(db, actor, items, *, reply_topic=None):
     keys = {message_key(item["id"]): item["id"] for item in items}
     found = {mid: {"note": False, "reply": False, "version": 0} for mid in keys.values()}
     if keys:
-        history = reply_draft_history.marks_for_sources(db, actor, keys)
-        for key, destinations in history.items():
-            found[keys[key]]["version"] += sum(mark.revision for mark in destinations.values())
         marks = ",".join("?" * len(keys))
         for table, field in (("notes", "note"), ("drafts", "reply")):
             scope = " AND topic_id=?" if field == "reply" and reply_topic is not None else ""
@@ -186,36 +185,31 @@ def writing_fields(db, actor, items, *, reply_topic=None):
         newest = {}
         scope = " AND s.topic_id=?" if reply_topic is not None else ""
         binds = [actor] + list(keys) + ([reply_topic] if scope else [])
-        for row in db.execute("SELECT s.source_key,s.topic_id,s.seq,m.seq AS published,%s AS kept,%s AS saved"
+        for row in db.execute("SELECT s.source_key,m.seq AS published"
                               " FROM submissions s INDEXED BY editor_submissions"
                               " LEFT JOIN messages m ON %s"
                               " WHERE s.actor_id=? AND s.source_key IN (%s)%s ORDER BY s.seq"
-                              % (DISCARDED_COUNT, DISCARDED_SAVED, SENT_MESSAGE, marks, scope), binds):
+                              % (SENT_MESSAGE, marks, scope), binds):
             yours = found[keys[row["source_key"]]]
             sent = row["published"] is not None
-            yours["version"] += sent + row["kept"]
-            if sent and (row["kept"] or row["saved"]):
-                mark = history.get(row["source_key"], {}).get(row["topic_id"])
-                if mark is None or row["seq"] > mark.cleared_through or row["published"] > mark.published_through:
-                    topics = yours.setdefault("discarded_reply_topics", [])
-                    if row["topic_id"] not in topics:
-                        topics.append(row["topic_id"])
+            yours["version"] += sent
             newest[row["source_key"]] = sent
         for key, sent in newest.items():
             if not sent:
                 found[keys[key]]["reply"] = True
+        for mid, version in _announced_versions(db, actor, found).items():
+            found[mid]["version"] = max(found[mid]["version"], version)
     for item in items:
         item["yours"] = found[item["id"]]
 
 
 def writing_version(db, actor, message_id):
-    """The version grows on writing and Draft history changes.
-    As in the page's read, every lookup is scoped to this person and source message."""
+    """Advance the version even if an old history change raised it above the current count."""
     key = message_key(message_id)
-    history = reply_draft_history.marks_for_sources(db, actor, [key])
-    history_version = sum(mark.revision for mark in history.get(key, {}).values())
-    return history_version + db.execute("SELECT COALESCE((SELECT revision FROM notes WHERE actor_id=? AND source_key=?),0)+"
-                      "COALESCE((SELECT SUM(revision) FROM drafts WHERE actor_id=? AND source_key=?),0)+"
-                      "(SELECT COALESCE(SUM(" + SENT + "+" + DISCARDED_COUNT + "),0)"
-                      " FROM submissions s INDEXED BY editor_submissions WHERE s.actor_id=? AND s.source_key=?)",
-                      (actor, key, actor, key, actor, key)).fetchone()[0]
+    count = db.execute(
+        "SELECT COALESCE((SELECT revision FROM notes WHERE actor_id=? AND source_key=?),0)+"
+        "COALESCE((SELECT SUM(revision) FROM drafts WHERE actor_id=? AND source_key=?),0)+"
+        "(SELECT COALESCE(SUM(" + SENT + "),0)"
+        " FROM submissions s INDEXED BY editor_submissions WHERE s.actor_id=? AND s.source_key=?)",
+        (actor, key, actor, key, actor, key)).fetchone()[0]
+    return max(count, _announced_versions(db, actor, [message_id])[message_id] + 1)
