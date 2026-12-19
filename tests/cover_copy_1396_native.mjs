@@ -166,7 +166,15 @@ try {
         await copy(message, expected, true);
         if (kind === 'payload-same') {
           const stands = page.locator('#messages .cover-stands');
-          assert.equal(await stands.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
+          // WebKit shows literal source when it cannot isolate the preview's network.
+          const html = stands.locator('.html-block');
+          await html.locator('iframe[style*="height"], .html-refusal').waitFor({ state: 'attached' });
+          if (await html.locator('.html-refusal').count()) {
+            assert.equal(engine, 'webkit');
+            assert.equal(await html.locator('iframe, button').count(), 0);
+            assert.match(await html.textContent(), /cannot isolate/);
+            assert.equal(await html.locator('.md-pre').textContent(), '~~~html\n<button>Run</button>\n~~~');
+          } else assert.equal(await html.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
           assert.match(await stands.textContent(), /Before \*\*literal\*\*/);
           assert.match(await stands.textContent(), /After \*literal\*/);
           const alongside = stands.locator('.md-fence').filter({ hasText: 'Copy beside HTML' });
