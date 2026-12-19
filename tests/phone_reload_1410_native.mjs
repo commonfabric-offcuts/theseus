@@ -145,7 +145,7 @@ try {
     // Pan twice at the bottom of the feed. The shorter scroll range can
     // move the page while WebKit is placing the fixed sheet and notice.
     const pan = [[512, 0, 'resize'], [512, 34, 'scroll']];
-    for (const [height, offsetTop, event] of [...pan, ...pan, [320, 0, 'resize'], [844, 0, 'resize']]) {
+    for (const [height, offsetTop, event] of [...pan, ...pan, [320, 0, 'resize'], [220, 0, 'resize'], [844, 0, 'resize']]) {
       await page.evaluate(({ height, offsetTop, event }) => {
         Object.defineProperties(visualViewport, {
           height: { configurable: true, value: height }, offsetTop: { configurable: true, value: offsetTop },
@@ -173,6 +173,32 @@ try {
         assert.ok((await last.boundingBox()).y >= top, 'footer clears the pinned header');
       }
       await measure('keyboard-' + height + '-' + offsetTop, true);
+      if (height === 220) {
+        // Both rows of writing controls must still scroll into reach.
+        for (const selector of ['#inline-send', '#inline-writing-body']) {
+          const control = sheet.locator(selector);
+          await control.evaluate(el => el.scrollIntoView({ block: 'center' }));
+          await settle();
+          assert.ok(await control.evaluate(el => {
+            const r = el.getBoundingClientRect(), box = el.closest('dialog').getBoundingClientRect();
+            const y = (Math.max(box.top, r.top) + Math.min(box.bottom, r.bottom)) / 2;
+            return el.contains(document.elementFromPoint(r.left + r.width / 2, y));
+          }), selector + ' scrolls into reach');
+        }
+        // Reproduce the former 9rem floor. The row fits above the sheet
+        // only when the tray can use the last few pixels of top inset.
+        const composer = sheet.locator('#inline-composer');
+        await composer.evaluate(el => el.style.setProperty('--pencil-height-limit', '9rem'));
+        await settle();
+        const box = await sheet.boundingBox(), row = await notice.boundingBox();
+        assert.ok(row.y >= 0 && row.y < 16 && Math.abs(box.y - row.y - row.height - 8) < 1);
+        assert.ok(await notice.evaluate(el => [...el.querySelectorAll('a,button')].every(control => {
+          const r = control.getBoundingClientRect();
+          return r.height >= 44 && [r.top + 1, r.bottom - 1].every(y =>
+            control.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+        })), 'the tray exposes the full height of every reload action');
+        await composer.evaluate(el => el.style.removeProperty('--pencil-height-limit'));
+      }
     }
     await notice.getByRole('button', { name: 'Dismiss update notice' }).tap();
     await bottom();

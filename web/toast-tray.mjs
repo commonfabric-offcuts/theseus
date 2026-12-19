@@ -98,9 +98,12 @@ function positionTray(tray, doc, host) {
       // The open phone sheet is fixed to the visible bottom. WebKit can
       // still report its old scroll offset while the feed gets shorter after
       // a keyboard pan. Match the rounded viewport used by trackKeyboard.
-      const above = (local && reload ? visibleBottom - box.height : box.top) - gap;
-      const room = above - (win.visualViewport?.offsetTop ?? 0) - inset;
-      if (!box.height || room < height() || (reload && above > visibleBottom)) return false;
+      const raised = local && reload;
+      const above = (raised ? visibleBottom - box.height : box.top) - gap;
+      // Above the raised sheet the top inset is optional. If several
+      // notices need to scroll, keep their scrollport outside the writing.
+      const room = above - (win.visualViewport?.offsetTop ?? 0) - (raised ? 0 : inset);
+      if (!box.height || (raised ? room <= 0 : room < height()) || (reload && above > visibleBottom)) return false;
       placeAt(edge, win.innerHeight - above, room);
       return true;
     };

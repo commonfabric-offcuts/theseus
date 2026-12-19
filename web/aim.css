@@ -2315,9 +2315,10 @@ html[data-things-open] body>.message-menu-list{z-index:26}
     margin-top:calc(max(2rem,var(--phone-notice-room,0px)) + var(--arrival-room,0px));
   }
   /* Keep the footer scrollable between the pinned header and the notice,
-     even when the keyboard leaves very little space. */
+     even when the keyboard leaves very little space. On the shortest
+     screens keep one row of the scrollable composer visible. */
   #new-message-sheet[open]:has(> .toast-tray > [data-reload]) > #inline-composer {
-    --pencil-height-limit:max(9rem,calc(var(--vv-height,100dvh) - var(--phone-notice-room,0px) - var(--topic-bar-clearance,3rem) - 3rem));
+    --pencil-height-limit:max(4.5rem,calc(var(--vv-height,100dvh) - var(--phone-notice-room,0px) - var(--topic-bar-clearance,3rem) - 3rem));
     max-height:var(--pencil-height-limit);
   }
   #messages:has(> #new-message-sheet[open]) {
