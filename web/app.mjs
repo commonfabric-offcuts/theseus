@@ -6135,6 +6135,13 @@ function paintCardAuthor(author, item) {
 }
 // Who the composers may whisper to, and who everyone in this topic is: the
 // topic's participants and the outcome's team, by kind, never the reader.
+function mentionIdentity(person, label = actorLabel) {
+  return {
+    id: person.actor_id, name: person.name ?? null,
+    ...(person.kind === 'agent' || opaquePersonId(person.actor_id) ? { choiceLabel: () => label(person.actor_id) } : {}),
+    preferName: person.kind === 'human' && !person.name_truncated,
+  };
+}
 function whisperPeople() {
   const kinds = new Map();
   for (const person of [...outcomeMembers ?? [], ...views?.participants ?? []]) {
@@ -6144,18 +6151,14 @@ function whisperPeople() {
   // Who a prose @name can name (at-names.mjs), as Core reads them (aim_next/addressing.py):
   // the topic's participants and the outcome's team, switched on, never the reader. Writing
   // moved to the outcome's conversation goes to its team.
-  // Until the announced changes have been read, a new member could claim the name.
-  const rosterIsCurrent = () => outcomeMembers !== null && freshness?.enabled && !freshness.stopped &&
-    typeof freshness.hasUnclassifiedContent === 'function' && typeof freshness.dirty?.has === 'function' &&
-    !freshness.hasUnclassifiedContent() && !['topic', 'workspace_members', 'actors', 'availability'].some(key => freshness.dirty.has(key));
+  // Completion only edits the draft. Use the authorized names we know even
+  // while refreshing. Picking and sending each check the roster again.
   const members = topicId => [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
     .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor &&
       (person.outside !== true || person.receiving !== false))
     .map(person => ({
-      id: person.actor_id, name: person.name ?? null,
+      ...mentionIdentity(person),
       ...(person.outside === true ? { outside: true, outside_owner: person.outside_owner } : {}),
-      ...(person.kind === 'agent' || opaquePersonId(person.actor_id) ? { choiceLabel: () => actorLabel(person.actor_id) } : {}),
-      preferName: person.kind === 'human' && !person.name_truncated && rosterIsCurrent(),
       ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
     }));
   return { kindOf: name => kinds.get(name), everyone, members };
@@ -12171,8 +12174,9 @@ async function initialize() {
     }) };
     openingNotebook = optional.view('memory_items', { owner_scope: views.scope, limit: 20 })
       .then(answer => checkedView(answer, bootstrap.instance_id)).catch(() => null);
-    // These reads can make their own controls useful after the first card.
-    // Use one optional request at a time and stop with its page.
+    // The composer is already usable. Start its roster without waiting on
+    // notebook or workspace data, using the same page-scoped cancellation.
+    const openingMembers = run(() => refreshMembers(optional));
     run(async () => {
       const memory = await openingNotebook;
       if (!current()) return;
@@ -12185,7 +12189,7 @@ async function initialize() {
         .then(answer => validate(answer).workspace).catch(() => null);
       if (!current()) return;
       keepListAnchor(() => paintWorkspace(workspace));
-      await refreshMembers(optional);
+      await openingMembers;
       if (!current()) return;
       await (colorsRead ?? colors.load().catch(() => {}));
       if (current()) await wakeLights.load();
@@ -12590,17 +12594,18 @@ function topicVisitingAgents() {
 function paintVisitorRecipients() {
   if (reader?.sessions) {
     reader.paintRecipients(); reader.paintChoice?.();
-    if (reader.input?.mentions?.open) reader.input.mentions.update();
+    reader.input?.mentions?.refresh();
   }
   if (inline?.editor) {
     inline.paintRecipients(); inline.paintChoice?.();
-    if (inline.input?.mentions?.open) inline.input.mentions.update();
+    inline.input?.mentions?.refresh();
   }
   cardReplies?.paint();
+  for (const { ui } of cardReplies?.rows.values() ?? []) ui.input?.mentions?.refresh();
   for (const ui of wikiReplyComposers) if (ui.editor) {
     ui.paintRecipients();
     ui.paintChoice();
-    if (ui.input?.mentions?.open) ui.input.mentions.update();
+    ui.input?.mentions?.refresh();
   }
 }
 // The topic's people a message can be to, as names tapped once: everyone in it but the reader.
@@ -14964,10 +14969,17 @@ async function scopedReplyRecipients(opened, read, owns) {
     projection = records;
     participants = records.filter(person => person.actor_id !== bootstrap.actor && person.enabled &&
       (person.outside !== true || person.receiving !== false));
-    roster = new Map([...members, ...participants].filter(person => person.actor_id !== bootstrap.actor)
+    roster = new Map(members.filter(person => person.actor_id !== bootstrap.actor)
       .map(person => [person.actor_id, person]));
-    offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended)
-      .map(person => ({ ...person, id: person.actor_id }));
+    // A topic participant can lack the registered name supplied by the team.
+    for (const person of participants) {
+      const member = roster.get(person.actor_id);
+      roster.set(person.actor_id, !person.name && member?.name
+        ? { ...person, name: member.name, name_truncated: member.name_truncated } : person);
+    }
+    offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended &&
+      (person.outside !== true || person.receiving !== false))
+      .map(person => ({ ...person, ...mentionIdentity(person, () => personChoice(person, [...roster.values()])) }));
   };
   project(opened.participants);
   return {
@@ -14988,7 +15000,9 @@ async function scopedReplyRecipients(opened, read, owns) {
         if (!current()) return;
         const next = checkedView(await read('topic', { topic_id: destination.id }, { readClass: 'background' }), bootstrap.instance_id);
         if (!current() || next.topic.id !== destination.id || !Array.isArray(next.participants)) return;
-        if (next.topic.dossier_wake && next.topic.dossier_wake_team !== wakeTeam) {
+        // A scoped reply does not watch its destination's workspace.
+        // Without a wake revision, a team-only change leaves the topic unchanged.
+        if (next.topic.dossier_wake_team == null || next.topic.dossier_wake_team !== wakeTeam) {
           const latestTeam = await readTeam();
           if (!current()) return;
           members = latestTeam;
@@ -15001,7 +15015,7 @@ async function scopedReplyRecipients(opened, read, owns) {
         if (ui.editor && !ui.root.hidden) {
           ui.paintRecipients();
           ui.paintChoice();
-          if (ui.input?.mentions?.open) ui.input.mentions.update();
+          ui.input?.mentions?.refresh();
         }
       });
       const stop = live?.listen(event => {

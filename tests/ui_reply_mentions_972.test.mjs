@@ -198,3 +198,71 @@ test('999 closed, modified and composing Tab retains the native key',()=>{
   }
   const f=fixture();f.type('Ask @a');f.key('Escape');assert.equal(f.key('Tab').handled,false);assert.equal(f.field.value,'Ask @a');
 });
+
+const cynthia = { id: 'p-' + '1'.repeat(32), name: 'Cynthia', preferName: true };
+
+test('1429 an unmatched query follows the roster without another keystroke or a draft edit', () => {
+  const f = fixture();
+  f.field.focus();
+  f.type('@cy');
+  assert.equal(f.picker.open, false);
+  f.state.members.push(cynthia);
+  f.picker.refresh();
+  assert.equal(f.picker.open, true);
+  assert.equal(f.picker.list.children[0].textContent, '@Cynthia');
+  assert.deepEqual(f.state.edits, []);
+  assert.equal(f.key('Tab').handled, true);
+  assert.deepEqual(f.state.edits, ['@Cynthia ']);
+  assert.deepEqual(addressedTo(f.field.value, f.state.members, []), [cynthia.id]);
+});
+
+test('1429 roster arrival respects dismissal, lost focus, composition and a moved caret', () => {
+  for (const dismiss of [f => f.key('Escape'), f => f.field.listeners.blur({ relatedTarget: null }),
+    f => f.field.listeners.compositionstart(), f => f.field.setSelectionRange(0, 0)]) {
+    const f = fixture();
+    f.field.focus();
+    f.type('Ask @cy');
+    dismiss(f);
+    f.state.members.push(cynthia);
+    f.picker.refresh();
+    assert.equal(f.picker.open, false);
+    assert.equal(f.key('Tab').handled, false);
+    assert.deepEqual(f.state.edits, []);
+  }
+});
+
+test('1429 a live collision blocks an already painted choice and never suggests an opaque token', () => {
+  const f = fixture();
+  f.field.focus();
+  f.state.members = [cynthia];
+  f.type('@cy');
+  assert.equal(f.picker.open, true);
+  f.state.members.push({ ...cynthia, id: 'p-' + '2'.repeat(32), name: 'cYnThIa' });
+  f.key('Tab');
+  assert.equal(f.picker.open, false);
+  f.picker.refresh();
+  assert.equal(f.key('Tab').handled, false);
+  let problem;
+  assert.deepEqual(addressedTo('@Cynthia ', f.state.members, [], issue => { problem = issue; }), []);
+  assert.equal(problem.kind, 'ambiguous', 'a previously completed draft needs a choice in To');
+  f.state.members = [{ ...cynthia, name: cynthia.id }];
+  f.type('@p-');
+  assert.equal(f.picker.open, false);
+  assert.deepEqual(f.state.edits, []);
+});
+
+test('1429 refreshing preserves a highlighted actor or clears it when that name becomes ambiguous', () => {
+  const f = fixture();
+  f.state.members = [cynthia];
+  f.type('@cy');
+  f.state.members.push({ id: 'a-guide', name: 'Cyril', preferName: true });
+  f.picker.refresh();
+  assert.equal(f.picker.list.children[f.picker.active].dataset.actorId, cynthia.id);
+  f.state.members.push({ ...cynthia, id: 'p-' + '2'.repeat(32) });
+  f.picker.refresh();
+  f.picker.refresh();
+  assert.equal(f.picker.list.children.length, 1);
+  assert.equal(f.picker.list.children[0].getAttribute('aria-selected'), 'false');
+  assert.equal(f.key('Tab').handled, false);
+  assert.equal(f.field.value, '@cy');
+});

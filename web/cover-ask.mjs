@@ -370,6 +370,8 @@ export class CoverAsks {
       const name = keeper ? this.nameOf(keeper) : '';
       // Participant reads also arrive after unrelated acts. Avoid rewriting
       // the field, its sizing mirror and attachments on every visible cover.
+      // A teammate may now match even when the keeper is unchanged.
+      if (recipientsOnly) controls.mention?.refresh();
       const previous = controls.recipient;
       if (recipientsOnly && previous && previous.keeper === keeper &&
           previous.name === name && previous.mayReply === mayReply) continue;
