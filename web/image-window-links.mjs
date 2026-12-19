@@ -51,10 +51,11 @@ export function pictureArrows(view, step) {
   return {
     previous, next,
     paint(index, length, busy = false) {
-      previous.hidden = next.hidden = length < 2;
       const start = index === 0 || busy, end = index >= length - 1 || busy;
       if ((start && doc.activeElement === previous) || (end && doc.activeElement === next))
         view.focus({ preventScroll: true });
+      previous.hidden = length < 2 || index === 0;
+      next.hidden = length < 2 || index >= length - 1;
       previous.disabled = start;
       next.disabled = end;
     },
