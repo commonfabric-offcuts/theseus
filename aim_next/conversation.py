@@ -5,7 +5,7 @@ from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, rec
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
-from . import addressing, dossier_wakes
+from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects
@@ -984,6 +984,7 @@ class Conversation:
                         "delivery": {"queued": len(audience), "unavailable_subscribers": []}, "whisper": True, "reply_basis": basis, **advisory}, [
                             {"kind": "message", "id": message_id, "version": 1}]
         else:
+            pulse_cadence.published(db, topic_id, sent_ms)
             # Who wrote the latest message before this one decides whether it is now the latest by someone else (work.py).
             # A whisper never moves these: they point at the message, which nobody else can open.
             db.execute("UPDATE topic_summaries SET message_count=message_count+1," + OTHER_MESSAGE + ",latest_message_id=?2 WHERE topic_id=?3",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from shlex import quote
 
-from . import delivery
+from . import delivery, pulse_cadence
 from .agent_tldr import headline_has_sentence_break
 from .contract import LIMITS, Refusal, _identifier, _json, _revision
 from .cover_echo import cover_next_step
@@ -185,6 +185,23 @@ class TopicPulse:
             return recipient
         raise Refusal("PULSE_NO_RECIPIENT", "No writer or coordinator can update this Wheelhouse right now.")
 
+    def _command_topic_pulse_cadence(self, db, actor, envelope):
+        args = envelope["args"]
+        if (set(envelope["target"]) != {"topic_id"} or set(args) != {"cadence"} or
+                args["cadence"] not in ("hand", "after_activity", "morning")):
+            raise Refusal("INVALID_ARGUMENT", "Choose a Wheelhouse schedule for one topic.")
+        topic_id = envelope["target"]["topic_id"]
+        topic = self._topic(db, actor, topic_id, manage=True)
+        self._refuse_if_closed(db, actor, topic["workspace_id"])
+        if topic["archived"] or topic["replaced_by"] is not None:
+            raise Refusal("PULSE_TOPIC_UNAVAILABLE", "Choose an open topic for the Wheelhouse schedule.")
+        result = pulse_cadence.configure(db, topic_id, args["cadence"], envelope["expected"],
+                                        _latest(db, topic_id), delivery._now_ms())
+        if not result["changed"]:
+            return result, []
+        self._change(db, "topic", topic_id, "topic_pulse_cadence", topic_id, result["revision"])
+        return result, [{"kind": "topic_pulse_cadence", "id": topic_id, "version": result["revision"]}]
+
     def _command_topic_pulse_refresh(self, db, actor, envelope):
         if set(envelope["target"]) != {"topic_id"} or envelope["args"]:
             raise Refusal("INVALID_ARGUMENT", "Choose one topic for the Wheelhouse update")
@@ -264,6 +281,7 @@ class TopicPulse:
         revision += 1
         db.execute("INSERT INTO topic_pulses(topic_id,revision,headline,moves,writer_id,written_ms,operation_id) "
                    "VALUES (?,?,?,?,?,?,?)", (topic_id, revision, headline, encoded, actor, now, envelope["operation_id"]))
+        pulse_cadence.written(db, topic_id, now)
         self._change(db, "topic", topic_id, "topic_pulse", topic_id, revision)
         return {"topic_id": topic_id, "revision": revision, "changed": True, "writer_id": actor, "written_ms": now}, [
             {"kind": "topic_pulse", "id": topic_id, "version": revision}]
@@ -290,6 +308,7 @@ class TopicPulse:
         revision = row["revision"] if row else 0
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "pulse": pulse,
                 "refresh": _refresh(db, topic["id"], revision),
+                "heartbeat": pulse_cadence.project(self, db, topic, actor, row),
                 "course": course, "course_missing": missing,
                 "activity": _activity(db, actor, topic["id"], delivery._now_ms()),
                 "asks": [ask for ask in asks if ask["actor_id"] == actor],

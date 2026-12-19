@@ -8,7 +8,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
-const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-activity.mjs', 'wheelhouse.css', 'app.mjs']);
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse-heartbeat.mjs', 'wheelhouse-activity.mjs', 'wheelhouse.css', 'app.mjs']);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
@@ -92,7 +92,28 @@ try {
       await caught.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
       await verifyPencilBuild(page, build);
       await card.locator('.wh-empty').waitFor();
+      const chip = card.locator('.wh-heartbeat');
+      const menu = card.getByRole('menu', { name: 'Keep this Wheelhouse current' });
+      const choice = name => menu.getByRole('menuitemradio', { name });
+      // Measure the live menu and card in one frame across freshness repaints.
+      const fits = async () => {
+        const bounds = await page.evaluate(() => {
+          const el = document.querySelector('#messages .wheelhouse .wh-heartbeat-menu');
+          const box = el.getBoundingClientRect(), outer = el.closest('.wheelhouse').getBoundingClientRect();
+          const chip = el.closest('.wheelhouse').querySelector('.wh-heartbeat').getBoundingClientRect();
+          return [el.clientWidth - el.scrollWidth, box.left - outer.left, outer.right - box.right,
+            outer.bottom - box.bottom, box.top - chip.bottom, innerHeight - box.bottom];
+        });
+        assert.ok(bounds.every(gap => gap >= 0), JSON.stringify(bounds));
+      };
+      await card.getByRole('button', { name: /Wheelhouse updates · By hand/ }).waitFor();
       await shot('empty');
+      await press(chip);
+      await choice('By hand').waitFor();
+      await fits();
+      assert.equal(await choice('By hand').getAttribute('aria-checked'), 'true');
+      await press(card.locator('.wh-mark'));
+      await menu.waitFor({ state: 'detached' });
       // The initial live reread can replace the whole card. Measure the
       // mounted button and its glyph together, in the same browser frame.
       const size = await page.waitForFunction(() => {
@@ -182,6 +203,42 @@ try {
         assert.ok(log[index].text.endsWith(move.words));
         assert.ok(log[index].fits && (!phone || log[index].wrapped), 'The full Log move must be readable on the card');
       }
+      for (let round = 0; round < 2; ++round) {
+        await press(chip);
+        await choice('By hand').waitFor();
+        if (phone) await press(choice('After activity'));
+        else {
+          await page.keyboard.press('ArrowDown');
+          assert.ok(await choice('After activity').evaluate(el => el === document.activeElement));
+          await page.keyboard.press('Enter');
+        }
+        await card.getByRole('button', { name: /After activity · hourly/ }).waitFor();
+        await card.locator('.wh-next time').waitFor();
+        assert.match(await card.locator('.wh-next').textContent(), /^Next update after new activity, not before /);
+        await press(chip);
+        await choice('After activity').waitFor();
+        assert.equal(await choice('After activity').getAttribute('aria-checked'), 'true');
+        assert.match(await menu.locator('.wh-writer').textContent(), /coordinator/);
+        assert.doesNotMatch(await menu.textContent(), /pulse|· change/i);
+        assert.equal(await chip.locator('svg').getAttribute('width'), '15');
+        await fits();
+        await shot('schedule');
+        if (!phone) {
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'detached' });
+          assert.ok(await chip.evaluate(el => el === document.activeElement));
+          await press(chip);
+        }
+        await press(choice('Every morning'));
+        await card.getByText('Next update at 7 AM Pacific if anything moved').waitFor();
+        await press(chip);
+        await press(choice('By hand'));
+        await card.locator('.wh-next').filter({ hasText: 'Updates by hand' }).waitFor();
+        assert.equal((await api.view('topic_pulse', { topic_id: topic })).heartbeat.revision, 3 * (round + 1));
+      }
+      await press(chip);
+      await press(choice('After activity'));
+      await card.locator('.wh-next time').waitFor();
       await shot('card');
       const whole = () => card.screenshot({ path: join(out, `${topic}-whole.png`), animations: 'disabled' });
       // The activity read can replace the card while Playwright scrolls it
