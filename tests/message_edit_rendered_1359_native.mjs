@@ -165,23 +165,42 @@ try {
       assert.equal(acts.filter(kind => kind === 'message.edit_close').length, 1);
       // Repainting Markdown replaces the native selection. A long draft
       // must still show the caret after an insertion and after reopening.
+      // At the end of a link, rule or fence the browser can expose a
+      // zero-height range. Check the actual bottom of the final block too.
+      const [suffix, selector] = {
+        '1440-paper': ['\n\n```\n' + 'long example\n'.repeat(60) + '```', '.md-pre'],
+        '1440-black': ['', null],
+        '390-paper': ['\nSee [the station map](https://example.com)', '.words-link[contenteditable=false]'],
+        '390-black': ['\n\n---', '.md-rule'],
+      }[key];
       const checkVisibleCaret = async () => {
+        if (selector) assert.equal(await field.locator(selector).count(), 1);
         const place = await field.evaluate(async el => {
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          const rect = getSelection().getRangeAt(0).getBoundingClientRect();
-          return { top: rect.top, bottom: rect.bottom, height: innerHeight,
-            visible: el.contains(document.elementFromPoint(rect.x, rect.y + rect.height / 2)) };
+          const caret = getSelection().getRangeAt(0).getBoundingClientRect();
+          const last = el.lastElementChild.getBoundingClientRect();
+          // Sample inside the final line, away from rounded block corners.
+          const top = caret.height ? caret.top : last.bottom - Math.min(16, last.height);
+          const bottom = caret.height ? caret.bottom : last.bottom;
+          const x = caret.height ? caret.left : last.left + last.width / 2;
+          const hit = document.elementFromPoint(x, (top + bottom) / 2);
+          return { top, bottom, height: innerHeight, last: el.lastElementChild.className,
+            visible: el.contains(hit), hit: hit?.className };
         });
         assert.ok(place.visible && place.top >= 0 && place.bottom <= place.height + 1, JSON.stringify(place));
+        console.log(key, selector ?? 'text', 'caret bottom', place.bottom, 'viewport', place.height);
       };
       await open();
-      const more = '\nA second stop on the way.'.repeat(38);
+      const more = '\nA second stop on the way.'.repeat(38) + suffix;
       await page.keyboard.insertText(more);
+      const end = (picked + 'today' + more).length;
+      assert.deepEqual(await caret(), [end, end]);
       await checkVisibleCaret();
       await field.press('Escape');
       await field.waitFor({ state: 'detached' });
       await open();
       assert.equal(await value(), picked + 'today' + more);
+      assert.deepEqual(await caret(), [end, end]);
       await checkVisibleCaret();
       await field.press('Escape');
       await field.waitFor({ state: 'detached' });

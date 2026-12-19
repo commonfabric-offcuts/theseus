@@ -120,6 +120,7 @@ export class MessageEdit {
       // A rendered replacement can leave the caret offscreen. Wait for
       // the feed's resize observers to settle before scrolling the range.
       const reveal = () => {
+        if (!doc.defaultView) return;
         this.cancelReveal ??= afterPaint(doc.defaultView, () => {
           this.cancelReveal = null;
           const selection = doc.getSelection();
@@ -127,9 +128,17 @@ export class MessageEdit {
               !field.contains(selection.focusNode)) return;
           const range = selection.getRangeAt(0);
           let rect = range.getBoundingClientRect();
-          // A blank line has a decorated break and no text box.
-          if (!rect.height) rect = range.startContainer.childNodes[range.startOffset]?.getBoundingClientRect?.();
-          if (rect?.height) return () => revealSelection(field, { selectionRect: rect, margin: 0,
+          if (!rect.height) {
+            // A boundary after the last link, rule or fence has no next
+            // child. Reveal just the adjacent edge, even for a tall block.
+            const { startContainer: parent, startOffset: at } = range;
+            const next = parent.childNodes[at];
+            const edge = (next ?? parent.lastChild ?? parent).getBoundingClientRect?.();
+            if (!edge?.height) return;
+            const height = Math.min(edge.height, parseFloat(doc.defaultView.getComputedStyle(field).lineHeight) || 1);
+            rect = new doc.defaultView.DOMRect(edge.left, next ? edge.top : edge.bottom - height, edge.width, height);
+          }
+          return () => revealSelection(field, { selectionRect: rect, margin: 0,
             bottomGap: 8, viewport: doc.defaultView.visualViewport });
         });
       };
