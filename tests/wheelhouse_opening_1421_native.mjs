@@ -166,6 +166,15 @@ try {
           if (before) {
             assert.equal(await page.locator('.one-dossier-caught-up h2:focus').count(), 1);
             await page.screenshot({ path: join(out, preview + '-complete.png') });
+            // This archive reaches the activity cap. Even the trailing + belongs on the figure's line.
+            const stats = await page.locator('.wh-counts .wh-box').evaluateAll(boxes => boxes.map(box => {
+              const figure = box.querySelector('b');
+              return { text: figure.textContent, fits: box.scrollWidth <= box.clientWidth,
+                lines: Math.round(figure.getBoundingClientRect().height / parseFloat(getComputedStyle(figure).lineHeight)) };
+            }));
+            assert.equal(stats.length, 3);
+            assert.match(stats[0].text, /^3\D?000\+$/);
+            assert.ok(stats.every(stat => stat.lines === 1 && stat.fits), JSON.stringify(stats));
             assert.equal(await page.locator('.wh-map a.wh-tile').count(), 9);
             assert.deepEqual(await positions(), before);
             // A manual move can put the tallest dossier in the last slot.
