@@ -43,7 +43,7 @@ import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-panel.mjs';
 import { feedDossierSwipe } from './feed-dossier-swipe.mjs';
 import { oneDossierSwipe } from './one-dossier-swipe.mjs';
-import { afterPaint } from './after-paint.mjs';
+import { afterPaint, holdAfterPaint } from './after-paint.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 
 // The line a card is pressed by and read from: its title bar on a dossier's
@@ -445,10 +445,12 @@ export class StackFeed {
     const previousStacks = this.state.stacks;
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     const workflow = this.singleDossierWorkflow;
-    const preview = workflow?.pendingPreview;
+    const outgoing = workflow?.promotingArchive;
+    const preview = outgoing ? this.singleDossierRoot : workflow?.pendingPreview;
     // Only the initial selection skips the anchor. A slow clear can still
     // own pendingPreview when the full arrangement runs at landing.
-    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries && !this.pending.size &&
+    if (!keepAnchor && !this.noticePage && preview && preview === this.singleDossierRoot && !reading && !arrivals && !firstEntries &&
+        (!this.pending.size || outgoing && this.pending.size === 1 && this.pending.has(outgoing)) &&
         this.sameReadingMembers(messages) &&
         repaintStackReading(this.list, [preview], this.shownMessages(), { center: preview, records: messages,
           activateCenter: section => this.releasePreparedLayout(section) })) {
@@ -947,6 +949,7 @@ export class StackFeed {
   // One the page has not loaded (the Reader's, opened alone) is shown too by
   // what else shows its acts.
   settled(id) {
+    if (this.singleDossierWorkflow?.defer('settled:' + id, () => this.settled(id))) return;
     if (!this.messages().has(id)) this.redrawn();
     const changed = this.messages().has(id) ? this.drawn.get(id) !== JSON.stringify(this.actsOf(id)) : this.standIns.has(id);
     if (changed) this.press.after('stacks', () => this.arrange());
@@ -2493,7 +2496,7 @@ export class StackFeed {
         keep: position.aside_keep === true, focus: !reopen, at, undoRevision: asideRevision,
         committed: result => {
           if (result.through !== position.through) return;
-          fold?.restore();
+          fold?.restore(result);
           reopen?.();
         },
       });
@@ -2507,7 +2510,7 @@ export class StackFeed {
         if (!this.gone && result.changed) {
           if (result.through === null) {
             if (landInRail) finishSwipe();
-            fold?.restore();
+            fold?.restore(result);
             this.shelf?.broughtBack(stack.id);
           } else if (!done) {
             this.shelf?.putAway(stack.id);
@@ -2566,7 +2569,7 @@ export class StackFeed {
         } else undo.discard();
       };
       callbacks.committed = result => {
-        fold?.confirmed();
+        if (fold) fold.confirmed(result, this.rootOf(stack)?.position);
         railArrival?.confirmed();
         // The existing position refresh can see a star changed after the
         // action. Keep is quiet while the archive leaves the dossier in view.
@@ -2579,7 +2582,13 @@ export class StackFeed {
           if (below && (done ? matchesDone(latest, doneMark) || unconfirmed
                            : archived || noticeWhenKept && current && latest.below ||
                              unconfirmed && (!kept || noticeWhenKept))) {
-            dismiss = this.showDossierUndo(`${done ? 'Marked done' : keep ? 'Closed' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
+            // The toast measures the Send button. A quick receipt can
+            // enable keyboard Undo now without measuring a moving center.
+            const show = () => {
+              if (this.gone || !this.undos.includes(undoEntry)) return;
+              dismiss = this.showDossierUndo(`${done ? 'Marked done' : keep ? 'Closed' : 'Archived'} “${title}”`, undo, title, root, done, result.wiki_offer);
+            };
+            if (!toShelf || !this.singleDossierWorkflow?.defer('archive-notice:' + root, show)) show();
           } else if (!below) {
             this.dossierNotices?.get(root)?.();
           }
@@ -2590,11 +2599,9 @@ export class StackFeed {
       };
     }
     if (undo || moveFocus || landInRail || dock || refused) callbacks.refused = error => {
+      if (archiving) this.shelf?.land(stack.id);
       fold?.restore();
-      if (archiving) {
-        this.shelf?.land(stack.id);
-        center?.restored();
-      }
+      if (archiving) center?.restored();
       refused?.(error);
       undo?.discard();
       const restoreFocus = !landInRail || railArrival?.refused();
@@ -2610,7 +2617,20 @@ export class StackFeed {
       } else if (landInRail && activeDossier === root) this.focusOn(stack.id);
     };
     this.act('stack.aside', item, args, [], callbacks);
-    if (dock || (keep && railRow)) {
+    const local = toShelf && !phoneSwipe && section?.isConnected && this.shelf?.addReplica;
+    if (local && this.singleDossierRoot === root && (center || restoreCenter)) {
+      this.shelf.addReplica(stack, section);
+    } else if (local && this.singleDossierRoot === undefined && !this.noticePage && !this.state.moreOpen &&
+        !shownView(this.state).only && this.state.stacks.every(other => other === stack || dossierOf(other) !== root)) {
+      // One ordinary Feed section can leave in place. Keep the gap slide,
+      // then reconcile ordering and More once, unless another paint did it.
+      const before = this.arrangement;
+      this.shelf.addReplica(stack, section);
+      closeUp(this.list, () => { section.hidden = true; });
+      afterPaint(this.doc.defaultView, () => () => {
+        if (!this.gone && before === this.arrangement) this.press.after('stacks', () => this.arrange());
+      });
+    } else if (dock || (keep && railRow)) {
       // The swipe already has a flying copy. Suppress the separate fade
       // for a dossier closed by a quiet placement update.
       closeUp(this.list, () => this.arrange(undefined, false));
@@ -2646,8 +2666,14 @@ export class StackFeed {
       if (landed) displaced = railArrival.land() ?? displaced;
       else railArrival.cancel();
     });
-    const landed = flight && this.shelf.fly(flight, stack.id, railRow, finishRailArrival,
+    let finishArchive;
+    const landing = toShelf && !phoneSwipe && flight && new Promise(resolve => { finishArchive = resolve; });
+    const landed = flight && this.shelf.fly(flight, stack.id, railRow, finishArchive ?? finishRailArrival,
       { allowCorner: toShelf && !phoneSwipe });
+    if (landing && landed) {
+      holdAfterPaint(this.doc.defaultView, landing);
+      this.singleDossierWorkflow?.holdFlight(landing);
+    }
     if (archiving) center?.preview(flight);
     if (!landed) finishRailArrival?.(true);
     if (swipeFlight) {

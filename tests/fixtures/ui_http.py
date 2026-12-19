@@ -2277,6 +2277,19 @@ def main():
                         assert kind in ("folder.create", "folder.rename", "folder.place", "folder.delete"), kind
                         answer = command(kind, request["operation_id"], request["args"],
                                          request["target"], request.get("expected", {}))
+                    elif freshness and request["method"] == "archive_history":
+                        # Use real posts, batching fixture construction only. The opening
+                        # and two subsequent Asks bring this to 657 dossiers / 4298 messages.
+                        from fixtures.scale_1250 import construction_batch
+                        target = {"topic_id": request["topic_id"]}
+                        with construction_batch(path):
+                            for n in range(654):
+                                root_id = command("message.post", "trail-%d" % n,
+                                                  {"body": "Trail report %d" % n}, target)["result"]["message_id"]
+                                for i in range(6 if n < 371 else 5):
+                                    command("message.post", "trail-%d-%d" % (n, i),
+                                            {"body": "Field note %d" % i, "reply_to": root_id}, target)
+                        answer = True
                     elif freshness and request["method"] == "navigation_topics":
                         # Isolated fixture setup through real creation commands; each topic
                         # in w1, or in the outcome its "workspace_id" names.

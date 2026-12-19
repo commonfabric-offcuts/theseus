@@ -779,9 +779,30 @@ export class OpenDossiers {
   }
 
   invalidate() {
+    this.localArchive = null;
     this.unfiltered.dirty = true;
     if (this.narrowed) this.narrowed.dirty = true;
     this.shown();
+  }
+
+  // The reader's changes stream echoes the Archive as an act and, for
+  // questions, a waiting change. Only this exact pair is already applied.
+  archivedChange(topic, version) {
+    const saved = this.localArchive;
+    return Boolean(saved && topic === saved.topic_id && version === saved.acts_version);
+  }
+
+  archiveReadingCurrent(answer, trigger, windows) {
+    if (!this.localArchive) return false;
+    if (windows) return windows.some(({ items }) => items.length) && windows.every(({ scope, items }) =>
+      !items.length || scope.kind === 'actor' && items.every(item =>
+        ['acts', 'waiting'].includes(item.resource_kind) && this.archivedChange(item.resource_id, item.version)));
+    // A reading-only notification can follow the Archive even when the
+    // changes cursor was just opened. An all-read topic has no unread dots
+    // to reconcile. Live content, membership and forced reads stay separate.
+    return (trigger === 'reading' || trigger === 'commit') &&
+      answer.oldest_unread === null && answer.commit_seq >= this.countAt && !this.narrowed &&
+      this.count === this.unfiltered.items.size && ![...this.unfiltered.items.values()].some(row => row.unread);
   }
 
   shown({ deferVisibility = false } = {}) {
@@ -1237,9 +1258,10 @@ export class OpenDossiers {
   }
 
   // The center and the rail swipe share one reversible removal. Keep both
-  // copies hidden through intervening paints until a fresh page confirms it.
+  // copies hidden until a matching position or a fresh page confirms it.
   foldArchive(id, row = null, focus = null) {
     const epoch = this.epoch;
+    const page = this.unfiltered, items = page.items, saved = items.get(id), countAt = this.countAt;
     const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
     const hold = this.holdScroll();
     const restores = rows.map(button => foldDossierRow(button, focus));
@@ -1249,12 +1271,50 @@ export class OpenDossiers {
     this.archiveFolds.set(id, fold);
     const current = () => this.epoch === epoch && this.readCurrent() && this.archiveFolds.get(id) === fold;
     return {
-      confirmed: () => {
+      confirmed: (result, latest) => {
         if (!current()) return;
+        // Only consume a known row in a stable projection. A concurrent
+        // reply, star, tag filter or list read still needs server ordering.
+        if (saved?.placement && !saved.kept && !saved.notice && !this.narrowed && page === this.unfiltered &&
+            !page.busy && !page.dirty && page.items === items && items.get(id) === saved &&
+            Number.isSafeInteger(page.listCount) && page.listCount >= items.size &&
+            result?.changed && result.message_id === id && Number.isSafeInteger(result.acts_version) &&
+            Number.isSafeInteger(result.through) && latest?.through === result.through &&
+            saved.placement.observed_through <= result.through && saved.placement.aside_revision < result.aside_revision &&
+            latest?.root_id === id && latest.aside_revision === result.aside_revision && latest.below && !latest.trashed &&
+            !latest.aside_keep && !latest.starred?.length && latest.at?.messages <= result.through) {
+          this.localArchive = { topic_id: result.topic_id, acts_version: result.acts_version };
+          fold.index = [...items.keys()].indexOf(id);
+          items.delete(id);
+          this.archiveFolds.delete(id);
+          page.listCount = Math.max(0, page.listCount - 1);
+          if (countAt === this.countAt) this.count = page.listCount;
+          afterPaint(this.win, () => () => {
+            if (this.epoch !== epoch || this.unfiltered !== page || page.items !== items || !this.readCurrent()) return;
+            this.setCount(this.count, this.countAt);
+            this.rowsChanged?.();
+          });
+          return;
+        }
         fold.settled = true;
         this.invalidate();
       },
-      restore: () => {
+      restore: result => {
+        if (fold.index !== undefined && result?.through === null && result.message_id === id && this.epoch === epoch &&
+            this.readCurrent() && this.unfiltered === page && page.items === items &&
+            !this.archiveFolds.has(id) && !items.has(id)) {
+          // Undo restores the old rank until the next authoritative read.
+          // Archive cleared New, so never resurrect its unread badge.
+          const rows = [...items];
+          rows.splice(fold.index, 0, [id, { ...saved, unread: 0, unread_through: null,
+            placement: { ...saved.placement, aside_revision: result.aside_revision } }]);
+          page.items = new Map(rows);
+          this.localArchive = null;
+          page.listCount++;
+          this.setCount(countAt === this.countAt ? page.listCount : this.count, this.countAt);
+          this.rowsChanged?.();
+          return;
+        }
         if (!current()) return;
         this.archiveFolds.delete(id);
         // Leave a later scroll alone when the write returns.
@@ -1932,6 +1992,7 @@ export class OpenDossiers {
     this.ringRailDossier(null);
     this.archivedFromRail.clear();
     this.archiveFolds.clear();
+    this.localArchive = null;
     this.placements.clear();
     this.count = undefined;
     this.countAt = -1;

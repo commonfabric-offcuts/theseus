@@ -14,6 +14,13 @@ flight. Single Dossier shows the next question, then unread work, or Caught
 up while the save runs. A refused save or Undo restores the row and the
 previous dossier unless the reader has since selected another dossier.
 
+Single Dossier reuses the prepared next dossier and puts a copy of the
+outgoing one on the shelf. Layout and live refreshes can wait for landing.
+If the saved position still matches the Dock row, the Dock removes that row
+and adjusts its count locally. A new reply, changed star, filtered list or
+newer position still goes through the normal refresh. Undo restores the
+old rank until the next read, keeping any newer count and leaving New cleared.
+
 Read Archive candidates through the existing reader-act index. In topics and Conversations,
 dossiers with one of the reader's stars are kept in the Dock, leaving
 the Archived page and its remaining count. The dossier menu’s Mark done

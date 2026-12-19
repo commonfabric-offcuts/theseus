@@ -111,16 +111,22 @@ export class OneDossierWorkflow {
 
   // Scroll, intersection observers and live reads can all request the
   // same work. Keep the last request per kind, scoped to this page.
+  holdFlight(landing) {
+    if (!landing) return;
+    if (this.flight) landing = Promise.all([this.flight, landing]);
+    this.flight = landing;
+    landing.then(() => {
+      if (this.flight !== landing) return;
+      this.flight = null;
+      const jobs = this.deferred;
+      this.deferred = null;
+      if (jobs) for (const job of jobs.values()) if (!this.disposed) job();
+    });
+  }
+
   defer(key, work) {
     if (!this.flight) return false;
-    if (!this.deferred) {
-      this.deferred = new Map();
-      this.flight.then(() => {
-        const jobs = this.deferred;
-        this.deferred = null;
-        for (const job of jobs.values()) if (!this.disposed) job();
-      });
-    }
+    this.deferred ??= new Map();
     this.deferred.set(key, work);
     return true;
   }
@@ -133,9 +139,9 @@ export class OneDossierWorkflow {
 
   changed() {
     if (this.hiddenSource && !this.centered(this.pendingRoot)) this.restoreSource();
-    if (this.disposed || this.defer('changed', () => this.changed())) return;
+    if (this.disposed || !this.promotingArchive && this.defer('changed', () => this.changed())) return;
     const { view } = this;
-    if (view.enabled && view.root && view.root === this.pendingPreview) {
+    if (view.enabled && view.root && (view.root === this.pendingPreview || this.promotingArchive)) {
       this.preloading = null;
       // Retarget Reply now. Rebuilding the full choice list can follow the
       // first frame and the clear receipt.
@@ -184,7 +190,13 @@ export class OneDossierWorkflow {
         still = this.sameSelection();
         return;
       }
-      const opening = this.advance(root, destination, departure, true);
+      // Only the synchronous selection can promote an already painted
+      // neighbor. A cold load still owns the ordinary clear and refill.
+      let opening;
+      try {
+        if (result.pending && this.preloaded(destination, departure)) this.promotingArchive = root;
+        opening = this.advance(root, destination, departure, true);
+      } finally { this.promotingArchive = null; }
       // A cold read can outlast the entire Archive flight. Retire the
       // original and its Reply target while the new selection loads.
       cleared = result.pending && this.centered(root);
@@ -252,7 +264,7 @@ export class OneDossierWorkflow {
     if (follow) post.current = this.sameSelection();
     // A resident selection paints synchronously. Start its fade before the
     // outgoing copy moves, without waiting for the clear receipt.
-    const ready = departure?.swipe && this.centered(next);
+    const ready = (departure?.swipe || this.promotingArchive) && this.centered(next);
     if (ready) this.arrived(departure);
     if (await opening === false) return false;
     if (!this.centered(next)) return true;
@@ -391,8 +403,7 @@ export class OneDossierWorkflow {
             this.previousVisibility = departure.swipe.style.visibility;
             departure.swipe.style.visibility = 'hidden';
           }
-          this.flight = this.leaving(root, departure);
-          this.flight?.then(() => { this.flight = null; });
+          this.holdFlight(this.leaving(root, departure));
         }
         let observed;
         try { observed = await saving; }

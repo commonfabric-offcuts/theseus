@@ -809,3 +809,17 @@ test('1005 initial failure and first retry stay quiet; exhausted retry recovers 
   fail = false; await f.request(); assert.equal(states.at(-1).kind,'current'); assert.equal(f.failures,0);
   const before = states.length; fail = true; await f.request(); assert.equal(states.length,before); f.dispose();
 });
+
+test('a combined or forced refresh never inherits a local Archive event', () => {
+  const { f } = fixture();
+  f.invalidate('acts', 3);
+  assert.equal(f.dirty.get('acts').actsVersion, 3);
+  f.invalidate('acts', 3, true);
+  assert.equal(f.dirty.get('acts').actsVersion, undefined);
+  f.invalidate('acts', 4);
+  assert.equal(f.dirty.get('acts').actsVersion, undefined);
+  f.invalidate('topic', 0, false, 3);
+  assert.equal(f.dirty.get('topic').actsVersion, 3);
+  f.invalidate('topic');
+  assert.equal(f.dirty.get('topic').actsVersion, undefined);
+});

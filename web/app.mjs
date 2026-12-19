@@ -9206,7 +9206,10 @@ function paintSingleDossier({ modeChanged = false } = {}) {
     freshness?.request();
   }
   // Keep the row and its counts together at the old position until landing.
-  if (!stackFeed?.singleDossierWorkflow?.promotingSwipe) openDossiers.setCurrent(root ?? null, true);
+  const workflow = stackFeed?.singleDossierWorkflow;
+  if (!workflow?.promotingSwipe && !(workflow?.promotingArchive &&
+      workflow.defer('current', () => openDossiers.setCurrent(singleDossier.root ?? null, true))))
+    openDossiers.setCurrent(root ?? null, true);
   if (!stackFeed) return;
   if (root) stackFeed.state.waiting.delete(root);
   const refreshArrivals = root !== stackFeed.singleDossierRoot && singleDossier.enabled &&
@@ -10032,7 +10035,7 @@ async function landUnreadMessage(wanted, { root: dossier = null, still = () => t
 // line follows it only to show more unread; placed afresh (the person's
 // explicit Mark read) it goes wherever it is. Settles
 // true when it was read, false when it was not, as the marks do.
-function loadUnread(openingTrigger) {
+function loadUnread(openingTrigger, windows) {
   if (!views || topicUnavailable) return Promise.resolve(true);
   if (authorityReviewPending()) return Promise.resolve(false);
   const source = views, paging = source.dossierPaging, accessEpoch = listAccessEpoch;
@@ -10062,7 +10065,7 @@ function loadUnread(openingTrigger) {
         }
         if (changed) paintNewBelow();
       }
-      openDossiers?.invalidate();
+      if (!openDossiers?.archiveReadingCurrent(answer, openingTrigger, windows)) openDossiers?.invalidate();
       if (paging && current()) paintAgentAttention(answer.agent_attention, paging, answer.commit_seq);
       await stackFeed?.shelf?.trash?.refreshUnread();
     }
@@ -10425,7 +10428,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       return registry.parkAuthority(binding, failure.code);
     }, denied: checkAvailability,
     rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
-    refresh: async (key, version, read, current) => {
+    refresh: async (key, version, read, current, actsVersion) => {
       if (key === 'dossier_view') {
         const answer = checkedView(await read('capabilities', {}), bootstrap.instance_id);
         if (!current() || !canReadOpenDossiers() || (answer.steady_dossier_order?.revision ?? -1) < version)
@@ -10458,7 +10461,12 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
         }
         return result !== false;
       }
-      if (key === 'topic' || key === 'acts' || key === 'dossier_move' && version > 0 ||
+      if (actsVersion && stackFeed?.singleDossierWorkflow?.flight) {
+        await stackFeed.singleDossierWorkflow.flight;
+        if (!current()) return false;
+      }
+      if ((key === 'topic' || key === 'acts') && !openDossiers?.archivedChange(topic.id, actsVersion) ||
+          key === 'dossier_move' && version > 0 ||
           /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
       if (key === 'topic_links') { topicSharedLinks?.refresh(); return true; }
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
@@ -12877,7 +12885,7 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
     const dirty = full || !batch ? null : batch.dirty;
     full = false;
     try {
-      if (!dirty || dirty.size) owed = await load(dirty, outlineReturn && dirty !== null, openingTrigger) === false;
+      if (!dirty || dirty.size) owed = await load(dirty, outlineReturn && dirty !== null, openingTrigger, batch?.windows) === false;
       else owed = Boolean(outlineReturn) && await changes.notify(dirty, true) === false;
     }
     finally { if (!dirty && owed) full = true; }
