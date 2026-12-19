@@ -16,9 +16,9 @@ const SHAPED_ROW = '.cover-slot-box,.cover-track-step,.cover-bar-readout';
 const PASSAGE_CONTEXT = '.cover-section,.cover-criterion';
 const CONTROL = 'button,input,textarea,select,[contenteditable],[role=button]';
 const RETURN_CONTROL = CONTROL + ',summary,a[href]';
-// Evidence controls carry the authored link range. They can be crossed by a
-// row quote and still take their own pointer and keyboard activation.
-const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle)';
+// Evidence toggles carry the authored link range and a fence's Copy glyph
+// has zero source length. A selection can cross both without activating them.
+const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle):not(.fence-copy)';
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
 const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload', decision: 'Decided' };
 

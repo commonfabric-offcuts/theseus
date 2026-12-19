@@ -225,7 +225,7 @@ export class ArchiveShelf {
     const look = view.getComputedStyle(things);
     return look.visibility === 'visible' && look.display !== 'none' && look.position !== 'fixed';
   }
-  // The shelf is drawn, the feed's Archived (N) hidden and the flights run only where the rail is beside the page;
+  // The shelf is drawn and the feed's Archived (N) hidden only where the rail is beside the page;
   // everywhere else the feed keeps Archived (N), as before the shelf.
   inPanel() { return Boolean(this.read && this.doc.documentElement?.hasAttribute?.('data-things-open')); }
   update(notify) {
@@ -576,7 +576,7 @@ export class ArchiveShelf {
     for (const id of this.flights.keys()) this.land(id);
   }
   visibleReplica(replica) {
-    if (!this.beside()) return null;
+    if (!replica || !this.beside()) return null;
     const rail = replica.closest?.('.open-dossiers-popup') ?? this.root.parentElement ?? this.doc.getElementById('things');
     const at = box(replica), view = this.doc.defaultView;
     if (!at?.height || !at.width) return null;
@@ -686,7 +686,7 @@ export class ArchiveShelf {
   // The flight: a copy of the dossier as it sat in the feed shrinks along a
   // short arc into its replica (or the lower right corner should the replica
   // still be out of the window), and the replica settles in as it lands.
-  fly(departure, id, railRow = null, arrived = null, { dock = null, viewport = false } = {}) {
+  fly(departure, id, railRow = null, arrived = null, { dock = null, viewport = false, allowCorner = false } = {}) {
     const view = this.doc.defaultView;
     if (!view) return false;
     const replica = dock ? railRow : railRow ?? this.replicas.get(id);
@@ -697,7 +697,10 @@ export class ArchiveShelf {
       if (!at && !departure?.swipe) return false;
       if (at && reduced && typeof replica.animate === 'function') flashKeptRow(replica);
     } else {
-      if (reduced || !this.beside() || (!railRow && !this.drawn) || !box(replica)) return false;
+      // Explicit Archive also flies on a phone, where the shelf is tucked
+      // away. Use the same corner as an offscreen replica.
+      const phone = allowCorner && view.matchMedia?.('(max-width: 760px)').matches;
+      if (reduced || !phone && (!this.beside() || !railRow && !this.drawn || !box(replica))) return false;
       at = this.visibleReplica(replica);
     }
     if (reduced || typeof departure?.ghost?.animate !== 'function') return false;
