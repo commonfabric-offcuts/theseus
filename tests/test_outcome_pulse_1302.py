@@ -1,9 +1,12 @@
 """Outcome Wheelhouse exercises public commands and reads in a disposable instance."""
 
+from contextlib import closing
 import json
 import sqlite3
 
 from aim_next.contract import LIMITS
+from aim_next.health import HEALTH_ACTOR
+from aim_next.store import _connect
 from reader_fixture import ReaderCase
 import test_agent_verbs
 import test_for_you_721
@@ -114,13 +117,17 @@ class OutcomePulseCase(ReaderCase):
         self.assertTrue(self.store.view("owner", "topic_pulse", self.chat)["refresh"]["pending"])
         self.assertTrue(self.committed(self.refresh(2))["requested"])
 
-    def test_custom_topic_id_cannot_control_its_namesake_outcome(self):
+    def custom_topic(self):
         target = {"topic_id": "outcome:w1"}
         self.committed(self.command("opening.save", dict(target, workspace_id="w1", title="Named topic",
                                                           participants=[], body="", attachments=[]),
                                     {"opening_id": "reserved"}, {"opening_revision": 0}))
         self.committed(self.command("opening.publish", target={"opening_id": "reserved"},
                                     expected={"opening_revision": 1}))
+        return target
+
+    def test_custom_topic_id_cannot_control_its_namesake_outcome(self):
+        target = self.custom_topic()
         with clock(START):
             self.committed(self.command("topic.pulse_cadence", {"cadence": "morning"}, target,
                                         {"cadence_revision": 0}))
@@ -130,6 +137,69 @@ class OutcomePulseCase(ReaderCase):
             self.assertTrue(self.committed(self.refresh())["requested"])
             self.assertTrue(self.read()["refresh"]["pending"])
             self.assertTrue(self.store.view("owner", "topic_pulse", target)["refresh"]["pending"])
+
+    def legacy_request(self, target, *, save_mark=True):
+        # Release 1011 wrote the topic ID verbatim, even for custom IDs
+        # beginning with "outcome:". Seed a real private message and delivery.
+        connection, _ = _connect(self.path, write=True)
+        with closing(connection) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            topic = self.store._topic(db, "owner", target["topic_id"])
+            self.assertTrue(self.store._health_author(db))
+            notice, _ = self.store._publish(
+                db, HEALTH_ACTOR, "pulse-refresh:outcome:w1:0", topic["id"],
+                {"body": "Update this topic.", "attachments": [], "quotes": [],
+                 "addressees": ["agent-a"], "whisper": True},
+                topic=topic, record_only=True, private_agent_notice=True)
+            if save_mark:
+                mark = {"observed_revision": 0, "message_id": notice["message_id"],
+                        "requester_id": "owner", "requested_ms": START}
+                db.execute("INSERT INTO metadata(key,value) VALUES ('pulse_request:outcome:w1',?)", (json.dumps(mark),))
+
+    def test_upgrade_preserves_pending_topic_and_one_wake_per_scope(self):
+        target = self.custom_topic()
+        with clock(START):
+            self.legacy_request(target)
+            self.post(target)
+            self.committed(self.command("topic.pulse_cadence", {"cadence": "after_activity"}, target,
+                                        {"cadence_revision": 0}))
+            self.committed(self.schedule("after_activity"))
+        pending = {"pending": True, "requested_ms": START}
+        self.assertEqual(self.store.view("owner", "topic_pulse", target)["refresh"], pending)
+        self.assertFalse(self.read()["refresh"]["pending"])
+        self.assertFalse(self.committed(self.command("topic.pulse_refresh", target=target))["requested"])
+        self.heartbeat(START + 1000)
+        self.assertEqual(self.read()["refresh"], {"pending": True, "requested_ms": START + 1000})
+        self.assertFalse(self.committed(self.refresh())["requested"])
+        self.assertEqual(self.store.view("owner", "topic_pulse", target)["refresh"], pending)
+        self.assertEqual(self.sql("SELECT m.topic_id,m.operation_id,d.recipient_id FROM messages m JOIN deliveries d "
+                                  "ON d.message_id=m.id WHERE m.author_id='theseus' ORDER BY m.seq"),
+                         [("outcome:w1", "pulse-refresh:outcome:w1:0", "agent-a"),
+                          (self.conversation, "pulse-outcome-refresh:w1:0", "agent-a")])
+        self.committed(self.command("topic.pulse", {"headline": "Topic updated."}, target,
+                                    {"pulse_revision": 0}, actor="agent-a"))
+        self.assertFalse(self.store.view("owner", "topic_pulse", target)["refresh"]["pending"])
+        self.assertTrue(self.read()["refresh"]["pending"])
+        self.assertTrue(self.committed(self.command("topic.pulse_refresh", target=target))["requested"])
+        self.committed(self.write())
+        self.assertFalse(self.read()["refresh"]["pending"])
+        self.assertTrue(self.store.view("owner", "topic_pulse", target)["refresh"]["pending"])
+        self.assertTrue(self.committed(self.refresh(1))["requested"])
+        self.assertFalse(self.committed(self.refresh(1))["requested"])
+        self.assertEqual(self.sql("SELECT operation_id FROM messages WHERE author_id='theseus' ORDER BY seq DESC LIMIT 2"),
+                         [("pulse-outcome-refresh:w1:1",), ("pulse-refresh:outcome:w1:1",)])
+
+    def test_legacy_operation_alone_cannot_block_manual_outcome_refresh(self):
+        target = self.custom_topic()
+        with clock(START):
+            self.legacy_request(target, save_mark=False)
+            self.assertTrue(self.committed(self.refresh())["requested"])
+            self.assertFalse(self.committed(self.refresh())["requested"])
+            self.assertTrue(self.read()["refresh"]["pending"])
+            self.assertFalse(self.store.view("owner", "topic_pulse", target)["refresh"]["pending"])
+            self.committed(self.schedule("after_activity"))
+        self.heartbeat(START + 1000)
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE author_id='theseus'"), [(2,)])
 
     def test_request_changes_only_shared_dots_for_everyone_but_the_recipient(self):
         def view(name, args, reader="owner"):
