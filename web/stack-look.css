@@ -2932,10 +2932,9 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 .picture-next{inset-inline-end:.5rem}
 .picture-arrow[hidden]{display:none}
 .floating-window-body:hover>.picture-arrow,.image-page-frame:hover>.picture-arrow,
-.floating-window-body:focus-within>.picture-arrow,.image-page-frame:focus-within>.picture-arrow{opacity:1}
-.picture-arrow:disabled{cursor:default}
-.floating-window-body:hover>.picture-arrow:disabled,.image-page-frame:hover>.picture-arrow:disabled,
-.floating-window-body:focus-within>.picture-arrow:disabled,.image-page-frame:focus-within>.picture-arrow:disabled{opacity:.38}
+.picture-arrow:focus-visible{opacity:1}
+.picture-arrow:disabled{cursor:default;opacity:0}
+.floating-window-body:hover>.picture-arrow:disabled,.image-page-frame:hover>.picture-arrow:disabled{opacity:.38}
 @media(pointer:coarse){.picture-arrow{opacity:1}.picture-arrow:disabled{opacity:.38}}
 .picture-run-position{margin-inline-end:.5rem;font-variant-numeric:tabular-nums;white-space:nowrap}
 #image-page .picture-run-position{display:block;margin-block:.35rem}

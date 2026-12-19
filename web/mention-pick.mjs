@@ -135,6 +135,17 @@ export class MentionPick {
       this.field.setAttribute('aria-expanded', 'false');
     }
   }
+  replace(start, end, text) {
+    this.close();
+    this.field.focus({preventScroll:true});
+    // Keep the caret at the query for Undo in a rendered field.
+    if (this.field.applyRangeEdit) this.field.applyRangeEdit(text, start, end);
+    else {
+      this.field.setSelectionRange(start, end);
+      this.insert(text);
+    }
+    this.close();
+  }
   pick(row) {
     const query = this.current();
     if (!query || !this.query || query.start !== this.query.start) { this.close(); return; }
@@ -144,10 +155,8 @@ export class MentionPick {
       if (!this.broadcastMatch(query)) { this.paint(); return; }
       const tail = this.field.value.slice(0, query.start) + this.field.value.slice(query.end);
       const body = broadcasts(tail) ? tail : tail ? '@everyone\n\n' + tail : '@everyone ';
-      this.close(); this.field.focus({ preventScroll: true });
-      this.field.setSelectionRange(0, this.field.value.length);
-      this.insert(body);
-      this.close(); return;
+      this.replace(0, this.field.value.length, body);
+      return;
     }
     const person = mentionChoices(members, query.filter).find(person => person.id === actorId);
     if (!person || mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) !== token || (person.choiceLabel?.() ?? token) !== label) {
@@ -158,9 +167,7 @@ export class MentionPick {
     }
     const tail = this.field.value.slice(query.end);
     const text = `@${token}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
-    this.close(); this.field.focus({preventScroll:true});
-    this.field.setSelectionRange(query.start, query.end); this.insert(text);
-    this.close();
+    this.replace(query.start, query.end, text);
   }
   key(event) {
     if (!this.open || event.defaultPrevented || event.isComposing || this.composing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
