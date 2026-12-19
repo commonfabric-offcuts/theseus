@@ -47,7 +47,8 @@ const answer = { topic_id: 'trail', activity: day, pulse: { revision: 1 }, asks:
 
 test('no summary, wrong topic and superseded reads do not fan out into message or release reads', async () => {
   const refresh = { pending: true, requested_ms: 127 };
-  for (const [data, current, expected] of [[{ ...answer, pulse: null, refresh }, true, { pulse: null, refresh }],
+  const heartbeat = { cadence: 'morning', revision: 2 };
+  for (const [data, current, expected] of [[{ ...answer, pulse: null, refresh, heartbeat }, true, { pulse: null, refresh, heartbeat }],
     [{ ...answer, topic_id: 'elsewhere' }, true, null], [answer, false, null]]) {
     const result = await readWheelhouse({ ...options, current: () => current, read: async (name, args) => {
       assert.deepEqual([name, args], ['topic_pulse', { topic_id: 'trail' }]);
@@ -243,4 +244,63 @@ test('only a matching recorded Wheelhouse revision conflict silently rereads an 
   assert.deepEqual(errors, ['Writing changed.', 'Writing changed.']);
   assert.equal(new Set(attempts).size, 3);
   assert.equal(attempts[2], attempts[3]);
+});
+
+test('1300 a lost schedule response keeps the exact choice and operation until a matching receipt arrives', async () => {
+  const authority = { authority_id: 'a', authority_epoch: 'one' };
+  const attempts = [], errors = [];
+  const card = new TopicWheelhouse({ ...options, bootstrap: { instance_id: 'demo', actor: 'reader', authority },
+    context: () => ({}), status: err => errors.push(err.message), authority: () => authority,
+    command: async request => {
+      attempts.push(request);
+      const receipt = { ...request, recorded: true, status: 'committed',
+        result: { topic_id: 'trail', cadence: 'morning', revision: 8 } };
+      if (attempts.length === 1) throw Error('offline');
+      if (attempts.length === 2) receipt.result.topic_id = 'other';
+      return receipt;
+    } });
+  const heartbeat = { revision: 7, cadence: 'hand', can_change: true };
+  for (let i = 0; i < 4; ++i) await card.setCadence('morning', heartbeat, () => true, authority);
+  assert.equal(attempts.length, 4);
+  assert.deepEqual(attempts.slice(1, 3), [attempts[0], attempts[0]]);
+  assert.notEqual(attempts[3].operation_id, attempts[0].operation_id);
+  assert.deepEqual(attempts[0], { v: 1, instance_id: 'demo', operation_id: attempts[0].operation_id,
+    kind: 'topic.pulse_cadence', args: { cadence: 'morning' }, target: { topic_id: 'trail' },
+    expected: { cadence_revision: 7, authority } });
+  assert.deepEqual(errors, ['offline', 'The Wheelhouse schedule was not confirmed.']);
+});
+
+test('1300 stale visits, concurrent choices and readers without permission cannot change the schedule', async () => {
+  const authority = { authority_id: 'a', authority_epoch: 'one' };
+  let readOnly = false, end;
+  const attempts = [];
+  const card = new TopicWheelhouse({ ...options, bootstrap: { instance_id: 'demo', actor: 'reader', authority },
+    context: () => ({ readOnly }), status: () => {}, authority: () => authority,
+    command: request => { attempts.push(request); return new Promise(resolve => { end = resolve; }); } });
+  const heartbeat = { revision: 2, cadence: 'hand', can_change: true };
+  const states = [];
+  card.menu = { setSaving: saving => states.push(saving) };
+  const save = (h = heartbeat, current = true, pin = authority) => card.setCadence('morning', h, () => current, pin);
+  await save({ ...heartbeat, can_change: false });
+  await save(heartbeat, false);
+  await save(heartbeat, true, { ...authority, authority_epoch: 'old' });
+  await save({ ...heartbeat, cadence: 'morning' });
+  readOnly = true;
+  await save();
+  readOnly = false;
+  assert.equal(attempts.length, 0);
+  const first = save();
+  assert.deepEqual(states, [true]);
+  await save();
+  assert.equal(attempts.length, 1);
+  end({ ...attempts[0], status: 'rejected', recorded: true, error: { code: 'REVISION_CONFLICT' } });
+  await first;
+  assert.deepEqual(states, [true, false]);
+  const again = save({ ...heartbeat, revision: 3 });
+  assert.notEqual(attempts[0].operation_id, attempts[1].operation_id);
+  assert.equal(attempts[1].expected.cadence_revision, 3);
+  end({ ...attempts[1], status: 'committed', recorded: true,
+    result: { topic_id: 'trail', cadence: 'morning', revision: 4 } });
+  await again;
+  assert.deepEqual(states, [true, false, true, false]);
 });

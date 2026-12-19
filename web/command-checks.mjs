@@ -9,6 +9,7 @@ const changes = {
   'stack.place': 'moving the dossier', 'stack.move': 'moving the dossier', 'stack.hide': 'hiding dossiers',
   'stack.tag': 'changing the dossier tag', 'stack.batch_undo': 'undoing the dossier changes',
   'stack.clear_new': 'docking the dossier',
+  'topic.pulse_cadence': 'saving the Wheelhouse schedule',
   'topic.pulse_refresh': 'requesting a Wheelhouse update',
   'message.fold_through': 'folding earlier messages', 'message.thumb': 'changing your thumbs-up',
   'message.answer': 'sending your answer', 'message.choose': 'sending your choice', 'message.react': 'changing your reaction',
