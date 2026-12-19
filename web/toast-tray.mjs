@@ -93,9 +93,12 @@ function positionTray(tray, doc, host) {
     const reload = update && phone.matches && sheet && (!local || host === sheet);
     reserve(reload ? (local ? feed : sheet) : null, reload ? height() + 2 * gap : 0);
     const visibleBottom = win.visualViewport
-      ? win.visualViewport.offsetTop + win.visualViewport.height : win.innerHeight;
+      ? Math.round(win.visualViewport.offsetTop) + Math.round(win.visualViewport.height) : win.innerHeight;
     const placeAbove = (box, edge) => {
-      const above = box.top - gap;
+      // The open phone sheet is fixed to the visible bottom. WebKit can
+      // still report its old scroll offset while the feed gets shorter after
+      // a keyboard pan. Match the rounded viewport used by trackKeyboard.
+      const above = (local && reload ? visibleBottom - box.height : box.top) - gap;
       const room = above - (win.visualViewport?.offsetTop ?? 0) - inset;
       if (!box.height || room < height() || (reload && above > visibleBottom)) return false;
       placeAt(edge, win.innerHeight - above, room);

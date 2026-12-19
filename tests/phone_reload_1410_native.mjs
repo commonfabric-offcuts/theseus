@@ -142,7 +142,10 @@ try {
     await sheet.locator('#inline-writing-body').fill('The footbridge is open.\nBring the map.\nMeet by the gate.');
     await bottom();
     await measure('taller', true);
-    for (const [height, offsetTop, event] of [[512, 0, 'resize'], [512, 34, 'scroll'], [320, 0, 'resize'], [844, 0, 'resize']]) {
+    // Pan twice at the bottom of the feed. The shorter scroll range can
+    // move the page while WebKit is placing the fixed sheet and notice.
+    const pan = [[512, 0, 'resize'], [512, 34, 'scroll']];
+    for (const [height, offsetTop, event] of [...pan, ...pan, [320, 0, 'resize'], [844, 0, 'resize']]) {
       await page.evaluate(({ height, offsetTop, event }) => {
         Object.defineProperties(visualViewport, {
           height: { configurable: true, value: height }, offsetTop: { configurable: true, value: offsetTop },
