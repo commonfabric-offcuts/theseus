@@ -131,6 +131,10 @@ try {
       await page.close();
     }
   }
+  if (!failures.length && (!process.argv[3] || process.argv[3] === 'outside')) {
+    await checkOutsideSummary(browser);
+    console.log('Outside recipient name, warning and remove target passed at 390 and 320 px');
+  }
 } finally {
   await browser?.close();
   fixture.stdin.end();
@@ -139,11 +143,53 @@ try {
   assert.equal(ended.code, 0, errors());
 }
 assert.deepEqual(failures, []);
-assert.equal(results.length, process.argv[3] ? 3 : 30);
+assert.equal(results.length, process.argv[3] === 'outside' ? 0 : process.argv[3] ? 3 : 30);
 for (const row of results) {
   assert.ok(row.fits && row.titled && row.accessible && row.oneLine, JSON.stringify(row));
   if (row.id === 'fixture-notebook-agent') assert.ok(!row.clipped);
   else assert.ok(row.length === 300 && row.clipped && row.ellipsis, JSON.stringify(row));
 }
 for (let i = 0; i < results.length; i += 3) assert.notEqual(results[i].top, results[i + 1].top);
-console.log('Pencil To row passed', results.length, 'recipient checks');
+if (results.length) console.log('Pencil To row passed', results.length, 'recipient checks');
+
+// An outside agent also has an OUTSIDE mark and owner. Neither can displace
+// the displayed name or the separate remove target in the phone's To row.
+async function checkOutsideSummary(browser) {
+  const server = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/outside_agent_1226.py']);
+  const { control, exit, errors } = fixtureControl(server);
+  try {
+    const { origin } = await control({ method: 'ready' });
+    const { id } = await control({ method: 'outside_invite', serial: 1 });
+    await control({ method: 'outside_connect', agent_id: id });
+    for (const width of [390, 320]) {
+      const page = await browser.newPage({ viewport: { width, height: 844 },
+        hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+      page.setDefaultTimeout(5000);
+      try {
+        await page.goto(origin + '/?topic=t1');
+        await page.locator('body[data-ready=true]').waitFor();
+        for (const selector of ['#phone-note', '#inline-kind-message', '#inline-who-chip', '#inline-recipient-open'])
+          await page.locator(selector).tap();
+        const name = 'Gideon agent 1 · OUTSIDE · Gideon’s agent';
+        await page.locator('#inline-recipient-chips').getByRole('button', { name, exact: true }).tap();
+        await page.locator('#inline-recipient-done').tap();
+        const chip = page.locator('#inline-recipient-named').getByRole('group', { name, exact: true });
+        await chip.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(output, 'outside-' + width + '.png') });
+        assert.ok(await chip.evaluate(chip => {
+          const bounds = selector => chip.querySelector(selector).getBoundingClientRect();
+          const label = bounds('.recipient-name'), mark = bounds('.outside-provenance'), remove = bounds('button');
+          return label.width > 0 && mark.width > 0 && mark.right <= remove.left + 1 &&
+            label.right <= remove.left + 1 && remove.right <= chip.parentElement.getBoundingClientRect().right + 1;
+        }), 'the name, outside mark and remove target all fit at ' + width);
+        await chip.getByRole('button', { name: 'Remove Gideon agent 1', exact: true }).tap();
+        await chip.waitFor({ state: 'detached' });
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    server.stdin.end();
+    assert.equal((await exit).code, 0, errors());
+  }
+}

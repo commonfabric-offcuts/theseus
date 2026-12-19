@@ -1504,8 +1504,12 @@ button.sent-file-tile:hover{border-color:var(--muted)}
   .who-panel .named-chips>.chip{flex:none;white-space:nowrap}
   .who-panel .named-chips+.recipient-everyone{flex:none}
   /* Below the space for all three controls, keep the selected name and × together. */
-  .who-panel .audience:has(.named-chips:not(:empty)+.recipient-everyone:not([hidden])){flex-wrap:wrap}
-  .who-panel .named-chips:not(:empty):has(+.recipient-everyone:not([hidden])){flex:1 1 6rem;max-width:max-content}
+  .who-panel .audience:has(.named-chips:not(:empty)+.recipient-everyone:not([hidden]),.named-chips .outside-provenance){flex-wrap:wrap}
+  .who-panel .named-chips:where(:not(:empty):has(+.recipient-everyone:not([hidden]))){flex:1 1 6rem;max-width:max-content}
+  .who-panel .named-chips:has(.outside-provenance){flex:0 1 100%;max-width:100%}
+  .who-panel .named-chips .recipient-actor:has(.outside-provenance){flex-wrap:wrap}
+  .who-panel .named-chips .outside-provenance{white-space:normal;overflow-wrap:anywhere}
+  .who-panel .named-chips .outside-tag{flex:none}
   .who-panel .someone{display:inline-flex;flex:none;align-items:center;padding:.2rem .8rem;border:1px dashed var(--line);border-radius:1.2rem;background:var(--paper);font-size:.85rem}
   dialog.naming-sheet:not([open]){display:none}
   .reader-end{display:flex;justify-content:center;gap:.5rem;margin:1.2rem 0 .2rem;white-space:normal;user-select:none;-webkit-user-select:none}
