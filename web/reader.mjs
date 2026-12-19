@@ -1332,8 +1332,8 @@ export class Reader {
       this.paintLine();
       return;
     }
-    const names = this.names(editor, problem => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem,
-      matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); })));
+    const names = this.names(editor, (problem, start) => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem,
+      matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); }), start));
     const privateMessage = whisperDraft(editor.draft, Boolean(this.source?.whisper));
     const wake = privateMessage ? null : wakeAudience(this, editor, this.source, editor.draft, names);
     const outside = this.callbacks.outsideAudience?.(editor.context?.topicId) ?? [];
@@ -1698,6 +1698,7 @@ export class Reader {
   }
 
   async send(stay) {
+    this.input?.mentions?.close();
     if (this.sessions?.reply?.peopleSignedOut) return;
     if (!this.admits(this.sessions?.reply)) { if (this.writes(this.sessions?.reply)) this.notice(STEP_WAITS); return; }
     this.disarm();
