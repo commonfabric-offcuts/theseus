@@ -11,7 +11,7 @@ import { foregroundRead } from '../web/cleanup.mjs';
 // proves calls, receipt compatibility and current-page fences, not native UI.
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const start = app.indexOf('function placeSubmittedWriting(editor, item) {');
-const end = app.indexOf('\nfunction paintReview()', start);
+const end = app.indexOf('\nconst checkedReplacedReplies', start);
 assert.ok(start > 0 && end > start);
 const owner = app.slice(start, end);
 function fixture(seq, {loaded = false, source = {}, block = null, admit = true} = {}) {

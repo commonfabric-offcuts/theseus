@@ -193,8 +193,7 @@ try {
         if (folded) await card(next, nextReply).waitFor();
         if (scenario === 'last') {
           assert.equal(await page.locator('#messages [data-center-dossier]:visible').count(), 0);
-          // An empty Dock now omits the count. Any remaining row adds a second sentence.
-          assert.equal(await page.locator('.one-dossier-caught-up p').innerText(), 'Nothing new in Trail plans.');
+          assert.deepEqual(await page.locator('.one-dossier-caught-up > *').allTextContents(), ['You’re all caught up']);
         }
         if (['next', 'last'].includes(scenario)) await page.screenshot({ path: join(out, key + '.png') });
         row.phase = 'undo';

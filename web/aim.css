@@ -251,6 +251,10 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 .topic-marks{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:0 0 .75rem;color:var(--muted);font-size:.9rem}.topic-marks button{font-size:.85rem}
 #mark-unread[aria-pressed=true]{border-color:var(--accent);background:var(--soft)}
 /* The saving sign: a small mark before the save status. A ring while the writing is being saved, a dot once this device holds it, the accent once Theseus does, the warning colour when it needs attention. */
+/* The recovery instruction must fit the pencil's narrow status column. */
+:is(#inline-composer,#reader-composer,.card-reply-composer) .save-status>[data-retry-send=yes][data-save=attention]{
+  color:var(--ink);white-space:normal;overflow-wrap:anywhere;line-height:1.25;
+}
 .save-status>span::before{content:'';display:inline-block;width:.5em;height:.5em;margin-right:.4em;border:1px solid transparent;border-radius:50%;vertical-align:.05em}.save-status>[data-save=saving]::before{border-color:var(--muted)}.save-status>[data-save=device]::before{background:var(--muted);border-color:var(--muted)}.save-status>[data-save=saved]::before{background:var(--accent);border-color:var(--accent)}.save-status>[data-save=attention]::before{background:var(--warn);border-color:var(--warn)}
 /* Ask beside a reply's names: an asking reply waits on them until they write in the topic. */
 /* Work observed on a topic: a small hollow ring in the quiet text color, never the filled accent dot of presence and unread; its words in the row title and for screen readers, and in the key under the topics. */.topic-work{display:inline-block;width:.5rem;height:.5rem;margin-left:.45rem;border:1.5px solid var(--muted);border-radius:50%;background:transparent;vertical-align:middle}@media (forced-colors:active){.topic-work{border-color:CanvasText}}
@@ -1884,13 +1888,6 @@ textarea.message-edit-field:focus-visible{outline:none}
 .updated-reload{margin-left:.35rem;padding:.15rem .6rem}
 @media(pointer:coarse),(max-width:760px){.updated-reload{min-height:2.75rem;min-width:2.75rem}}
 
-/* A reply set aside (item 548): Set aside, Copy, Undo and its image's Open are short words, each 44px to touch on a phone; its
-   image opens within its line; its chip is quiet, not a warning, since nothing is in doubt. */
-@media(max-width:760px),(pointer:coarse){#review-content .aside-act,#review-content .pending-card .attachment-label button,.review-chips button.kept,#topic-pending button.kept{min-height:44px;min-width:44px}}
-#review-content .pending-card .attachment-label{display:block}
-#review-content .pending-card .attachment-label img{display:block;max-width:min(16rem,100%);max-height:12rem;object-fit:contain;border-radius:.4rem;margin:.4rem 0}
-.review-chips button.kept,#topic-pending button.kept{color:var(--muted);background:var(--panel);border-color:var(--line)}
-
 /* Skills and tools (item 17, skills.mjs; docs/skills-and-tools.md): the tool page, the outcome page's section, Topic
    settings' chips. Plain lines, no cards and no coloured edges; the check word is words, never a colour alone. A glyph
    button (×) is 2.75rem square, a target a finger can hit; a quiet line opened from a button is about a sentence wide. */
@@ -1955,8 +1952,6 @@ textarea.message-edit-field:focus-visible{outline:none}
 .reader-picture>button:hover{background:var(--soft);color:var(--ink)}
 .reader-picture>button.reader-picture-open:hover{background:var(--row-hover);box-shadow:0 0 0 1px var(--muted)}
 @media(pointer:coarse),(max-width:760px){.reader-picture>button{min-width:44px;min-height:44px}}
-/* Override the Review list's larger passive-image result, only for thumbnails. */
-#review-content .pending-card .attachment-control>img.image-thumb{width:3rem;height:3rem;object-fit:contain;margin:0}
 /* Item 649: the corner owns a row after the content, before the card's normal
    padding (including a covered sheet's overlap allowance). Flow also keeps a
    static dossier root's corner on its own card without moving the folder tab. */
@@ -2304,9 +2299,38 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray > .connection-toast-fade { opacity:0; transition:opacity 180ms ease-out; pointer-events:none; }
 .connection-toast small { color:var(--muted); font-size:inherit; }
 .connection-toast button:last-child[aria-label="Dismiss update notice"] { border-color:transparent; }
-.connection-phone-copy { display:none; }
+.connection-phone-copy, .connection-link-prefix { display:none; }
+.toast-tray:has(> [data-reload]) { height:max-content; align-content:start; max-width:min(30rem,calc(100vw - 2rem)); }
+.toast-tray > [data-reload] { flex-wrap:nowrap; white-space:nowrap; }
+.toast-tray > [data-reload] > .connection-copy { flex:none; white-space:nowrap; }
+.toast-tray > [data-reload] > :is(button,a) { min-height:44px; min-width:44px; }
+.toast-tray > [data-reload] > a { display:inline-flex; align-items:center; }
 @media (max-width:760px) {
+  #messages > #new-message-sheet:not([open]):has(> #inline-composer:not([hidden])) {
+    margin-top:calc(max(2rem,var(--phone-notice-room,0px)) + var(--arrival-room,0px));
+  }
+  /* Keep the footer scrollable between the pinned header and the notice,
+     even when the keyboard leaves very little space. */
+  #new-message-sheet[open]:has(> .toast-tray > [data-reload]) > #inline-composer {
+    --pencil-height-limit:max(9rem,calc(var(--vv-height,100dvh) - var(--phone-notice-room,0px) - var(--topic-bar-clearance,3rem) - 3rem));
+    max-height:var(--pencil-height-limit);
+  }
+  #messages:has(> #new-message-sheet[open]) {
+    margin-block-end:max(0px,calc(var(--phone-sheet-tail,0px) + var(--phone-notice-room,0px)
+      + 100dvh - var(--vv-height,100dvh) - var(--vv-top,0px)));
+  }
+  /* Keep the reload row measurable so the same offer can return on resize. */
+  .toast-tray[data-defer-reload] > [data-reload] { visibility:hidden; }
+  .toast-tray[data-defer-reload] > [data-reload]:not(:only-child) { position:absolute; bottom:0; }
+  .toast-tray[data-defer-reload]:has(> [data-reload]:only-child) { pointer-events:none; }
   .toast-tray { justify-items:stretch; }
+  .toast-tray:not([data-local]):has(> [data-reload]) {
+    bottom:var(--toast-bottom,calc(4rem + env(safe-area-inset-bottom)));
+  }
+  /* The phone drawer covers the resting sheet. Leave its actions reachable. */
+  [data-things-open] .toast-tray:not([data-local]):has(> [data-reload]) {
+    top:max(.5rem,env(safe-area-inset-top)); bottom:auto;
+  }
   .toast-tray:not([data-local]) {
     left:1rem; right:1rem; bottom:max(calc(4rem + env(safe-area-inset-bottom)), var(--toast-bottom, 0px)); width:auto; max-width:none;
   }
@@ -2316,6 +2340,13 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .toast-tray kbd { display:none; }
   .connection-desktop-copy { display:none; }
   .connection-phone-copy { display:inline; }
+  .toast-tray > [data-reload] { gap:.4rem; padding-inline:.55rem; }
+  .toast-tray > [data-reload] > button { padding-inline:.4rem; }
+}
+@media (width < 420px) {
+  .toast-tray > [data-reload] > .connection-copy { display:none; }
+  .connection-link-prefix { display:inline; white-space:pre; }
+  .toast-tray > [data-reload] { gap:.25rem; padding-inline:.375rem; font-size:clamp(.8125rem,4vw,.9375rem); }
 }
 @media (prefers-reduced-motion:reduce) {
   .connection-toast[data-connecting]::after { animation:none; }

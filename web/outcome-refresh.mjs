@@ -30,6 +30,7 @@ export function outcomeInvalidation(workspace, actor) {
     if (kind === 'topic_order') add('topics');
     if (['acts', 'dossier_move', 'edit'].includes(kind)) add('stars', 'counts');
     if (kind === 'acts' || kind === 'dossier_move') add('tags');
+    if (['image_star', 'removal', 'file_carriers'].includes(kind)) add('stars');
     if (kind === 'memory_star') add('pages');
     if (kind === 'memory_read') add('references', 'pages');
     // Drafts, preparations and other private writing do not change these lists.

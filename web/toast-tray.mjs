@@ -9,21 +9,39 @@ function positionTray(tray, doc, host) {
   const windows = local ? null : doc.getElementById('message-windows');
   const phone = win.matchMedia('(max-width:760px)');
   const sendButton = local ? host.querySelector('.compose-send') : doc.getElementById('inline-send');
+  const sheet = doc.getElementById('new-message-sheet');
+  const feed = sheet?.parentElement;
   const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
-  let panel, frame;
+  let panel, frame, reservation;
   const schedule = () => { frame ??= win.requestAnimationFrame(place); };
   const sizes = new win.ResizeObserver(schedule);
   const moves = new win.MutationObserver(schedule);
   const children = new win.MutationObserver(schedule);
   sizes.observe(tray);
   if (windows) children.observe(windows, { childList: true });
-  if (local) {
-    sizes.observe(host);
-    children.observe(tray, { childList: true });
-  }
+  children.observe(tray, { childList: true });
+  if (local) sizes.observe(host);
   if (sendButton) sizes.observe(sendButton);
   win.addEventListener('scroll', schedule, true);
   win.addEventListener('resize', schedule);
+  win.visualViewport?.addEventListener('resize', schedule);
+  win.visualViewport?.addEventListener('scroll', schedule);
+
+  // At rest the sheet already occupies its own height in the feed. When
+  // raised, its holder does. Reserve only the notice and its two gaps.
+  function reserve(node, pixels) {
+    if (node !== reservation) {
+      reservation?.style.removeProperty('--phone-notice-room');
+      if (feed && !local) {
+        if (node) sizes.observe(feed);
+        else sizes.unobserve(feed);
+      }
+      reservation = node;
+    }
+    if (node && node.style.getPropertyValue('--phone-notice-room') !== pixels + 'px') {
+      node.style.setProperty('--phone-notice-room', pixels + 'px');
+    }
+  }
 
   function place() {
     frame = null;
@@ -69,17 +87,44 @@ function positionTray(tray, doc, host) {
       // Keep the corner and limit the scrollport to the space under Send.
       return placeAt(right, bottom, belowRoom);
     };
+    const update = tray.querySelector('[data-reload]');
+    // A reload row can be wider than the For you panel or the dialog.
+    const fitRight = edge => update ? Math.min(edge, win.innerWidth - inset - tray.offsetWidth) : edge;
+    const reload = update && phone.matches && sheet && (!local || host === sheet);
+    const raised = local && reload;
+    const visibleTop = win.visualViewport?.offsetTop ?? 0;
+    const visibleBottom = win.visualViewport
+      ? Math.round(win.visualViewport.offsetTop) + Math.round(win.visualViewport.height) : win.innerHeight;
+    // Leave the 9rem writing box intact. On very short screens wait until
+    // the row fits below the pinned bar with room for the feed footer.
+    const bar = raised && doc.querySelector('.topic-header-bar[data-pinned]');
+    const clearTop = bar ? Math.max(visibleTop, bar.getBoundingClientRect().bottom) + 2 * inset : visibleTop;
+    const defer = raised && visibleBottom - host.getBoundingClientRect().height - gap - clearTop < update.offsetHeight;
+    tray.toggleAttribute('data-defer-reload', !!defer);
+    // Retain the measured height for the composer while deferred, without
+    // reserving an invisible row at the end of the feed.
+    reserve(reload ? (raised && !defer ? feed : sheet) : null, reload ? height() + 2 * gap : 0);
+    const placeAbove = (box, edge) => {
+      // The open phone sheet is fixed to the visible bottom. WebKit can
+      // still report its old scroll offset while the feed gets shorter after
+      // a keyboard pan. Match the rounded viewport used by trackKeyboard.
+      const above = (raised ? visibleBottom - box.height : box.top) - gap;
+      // Above the raised sheet the top inset is optional. If several
+      // notices need to scroll, keep their scrollport outside the writing.
+      const room = above - visibleTop - (raised ? 0 : inset);
+      if (!box.height || (raised ? room <= 0 : room < height()) || (reload && above > visibleBottom)) return false;
+      placeAt(edge, win.innerHeight - above, room);
+      return true;
+    };
     if (local) {
       const { right, bottom, width } = host.getBoundingClientRect();
-      const edge = Math.max(inset, win.innerWidth - right + inset);
+      const edge = fitRight(Math.max(inset, win.innerWidth - right + inset));
       const base = Math.max(inset, win.innerHeight - bottom + inset);
       set('--toast-width', Math.max(0, width - inset * 2));
-      if (tray.querySelector('.draft-move-notice')) {
+      if (reload || tray.querySelector('.draft-move-notice')) {
         // Keep the writing and actions visible during the Undo window.
         // A full-height Wiki may only have space above its sticky footer.
-        const above = host.getBoundingClientRect().top - gap;
-        const room = above - (win.visualViewport?.offsetTop ?? 0) - inset;
-        if (room >= height()) return placeAt(edge, win.innerHeight - above, room);
+        if (placeAbove(host.getBoundingClientRect(), edge)) return;
         const footer = host.querySelector('.new-wiki-actions');
         if (footer) return placeAt(edge, win.innerHeight - footer.getBoundingClientRect().top + gap);
       }
@@ -88,24 +133,26 @@ function positionTray(tray, doc, host) {
     }
     if (!panel || panel.hidden || phone.matches) {
       for (const name of positionProperties) tray.style.removeProperty(name);
+      if (reload && placeAbove(sheet.getBoundingClientRect(), inset)) return;
       const base = parseFloat(win.getComputedStyle(tray).bottom);
-      placeClearOfSend(inset, base);
+      placeClearOfSend(inset, reload ? Math.max(base, win.innerHeight - visibleBottom + inset) : base);
       return;
     }
 
     const box = panel.getBoundingClientRect();
     const width = Math.min(box.width, win.innerWidth - inset * 2);
     const right = win.innerWidth - box.right;
+    const aligned = fitRight(right);
     const above = win.innerHeight - box.top + gap;
     const beside = win.innerHeight - box.bottom;
     set('--toast-width', width);
-    if (box.top - gap - height() >= inset && avoidsSend(right, above)) {
-      placeAt(right, above);
+    if (box.top - gap - height() >= inset && avoidsSend(aligned, above)) {
+      placeAt(aligned, above);
       return;
     }
     const leftRoom = box.left - gap - inset, rightRoom = win.innerWidth - box.right - gap - inset;
     for (const [room, left] of [[leftRoom, true], [rightRoom, false]]) {
-      if (room < 120) continue;
+      if (room < 120 || (update && room < tray.offsetWidth)) continue;
       set('--toast-width', Math.min(width, room));
       const edge = left ? win.innerWidth - box.left + gap : right - gap - tray.offsetWidth;
       const bottom = Math.max(inset, Math.min(beside, win.innerHeight - inset - height()));
@@ -116,8 +163,8 @@ function positionTray(tray, doc, host) {
     }
     set('--toast-width', width);
     const below = beside - gap - height();
-    if (below >= inset && avoidsSend(right, below)) {
-      placeAt(right, below);
+    if (below >= inset && avoidsSend(aligned, below)) {
+      placeAt(aligned, below);
       return;
     }
     // A window expanded to the viewport can leave no space outside it.
@@ -129,7 +176,10 @@ function positionTray(tray, doc, host) {
   return () => {
     if (frame != null) win.cancelAnimationFrame(frame);
     win.removeEventListener('resize', schedule);
+    win.visualViewport?.removeEventListener('resize', schedule);
+    win.visualViewport?.removeEventListener('scroll', schedule);
     win.removeEventListener('scroll', schedule, true);
+    reserve(null);
     sizes.disconnect();
     moves.disconnect();
     children.disconnect();

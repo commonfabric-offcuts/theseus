@@ -63,8 +63,10 @@ test('1233 exact submitted words and images stay in a separate topic card throug
   editor.edit({ body: 'New writing' }); active = false; item.status = 'prepared'; paint();
   assert.equal(host.querySelector('[data-pending-send]'), card, 'same pending card and exact snapshot');
   assert.match(card.querySelector('.pending-send-state').textContent, /unknown/);
-  assert.equal(card.querySelector('button').hidden, false); card.querySelector('button').onclick(); assert.equal(checks, 1);
+  assert.equal(card.querySelector('button').hidden, true);
+  assert.equal(card.querySelector('button').onclick, null, 'unknown sends have no manual confirmation action');
   item.status = 'confirmed'; item.receipt = { result: { message_id: 'real-message' } }; paint();
+  assert.equal(card.querySelector('button').hidden, false); card.querySelector('button').onclick(); assert.equal(checks, 1);
   assert.equal(host.querySelector('[data-pending-send]'), card, 'receipt alone does not retire pending writing');
   placed = true; paint(); assert.equal(host.querySelector('[data-pending-send]'), null);
   assert.equal(editor.draft.body, 'New writing');

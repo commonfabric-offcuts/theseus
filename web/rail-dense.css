@@ -1,23 +1,27 @@
-/* The dense side rail (designer prototype, "A · Ledger"): one line per outcome and per topic, wherever there
-   is a fine pointer and the window is wider than a phone. "Roomy" at the rail's foot puts today's spacing back
-   (data-rail-roomy on <html>, rail-density.mjs). A phone and a touch screen keep today's targets. */
+/* Compact and Regular share the same hierarchy on desktop and in the drawer.
+   Only a wide, fine-pointer layout gets the desktop grid and resize handle.
+   Roomy keeps its own spacing (data-rail-roomy on <html>, rail-density.mjs). */
 /* A released list loses its ids; keep the adopted list's legend hidden. */
 .ol-adopted>.topics-key{display:none!important}
 .workspace-layout:not(:has(>.rail:not([hidden])))>main{margin-inline:auto}
-@media (pointer:fine) and (min-width:761px){
+@media (pointer:fine) and (min-width:761px), (pointer:coarse), (max-width:760px){
 :root:not([data-rail-roomy]){
   --rail-ink-2:color-mix(in srgb,var(--ink) 78%,var(--paper));
   --rail-hair:color-mix(in srgb,var(--line) 75%,var(--paper));
   --rail-hover:color-mix(in srgb,var(--ink) 5%,var(--paper));
 
-  /* Keep rail grid tracks off pages whose left rail is hidden. */
-  .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
-  @media (min-width:1181px){
-    &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr) 18rem}
-    &[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge] .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
+  @media (pointer:fine) and (min-width:761px){
+    /* Keep rail grid tracks off pages whose left rail is hidden. */
+    .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
+    @media (min-width:1181px){
+      &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr) 18rem}
+      &[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge] .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
+    }
   }
-  /* Leave room for the 2px row outline and its 2px offset. */
-  .rail{padding:1rem .55rem 1rem max(.2rem,4px)}
+  /* Leave 4px for the focus outline. Keep the drawer's safe-area insets
+     when open and its zero padding when closed. */
+  .rail.open{padding-inline:max(.2rem,4px) .55rem}
+  @media (min-width:761px){ .rail:not(.open){padding:1rem .55rem 1rem max(.2rem,4px)} }
   .rail .brand{margin:0 0 .7rem .35rem;gap:.25rem}
   .rail .wordmark{font-size:1.05rem}
   .rail .presence-dot{width:.38rem;height:.38rem}
@@ -37,9 +41,11 @@
   .ol-row{position:relative;grid-template-columns:.85rem minmax(0,max-content) auto minmax(0,1fr) auto auto;align-items:center;border-radius:.4rem}
   .ol-row:hover{background:var(--rail-hover)}
   .ol-row:has(>:is(.ol-name,.ol-conversation-control)[aria-current=page]){background:var(--row-current);color:var(--ink)}
-  .ol-disclosure{width:.85rem;height:1.625rem;min-height:0;border-radius:.3rem;justify-self:end}
-  .ol-disclosure:hover{background:transparent}
-  .ol-disclosure svg{width:.7rem;height:.7rem;transition:transform .12s}
+  @media (pointer:fine) and (min-width:761px){
+    .ol-disclosure{width:.85rem;height:1.625rem;min-height:0;border-radius:.3rem;justify-self:end}
+    .ol-disclosure:hover{background:transparent}
+    .ol-disclosure svg{width:.7rem;height:.7rem;transition:transform .12s}
+  }
   .ol-name{display:flex;align-items:center;min-height:1.625rem;padding:0 .4rem 0 .25rem;border:0;font-size:.85rem;overflow-wrap:normal;background:transparent!important;position:static}
   .ol-name[aria-current=page]{border:0}
   .ol-name-line{display:flex;align-items:center;min-width:0;width:100%;font-weight:660;color:var(--ink)}
@@ -60,10 +66,12 @@
 
   /* A New topic or New outcome title line: one quiet field the height of a row, under the name. */
   .ol-outcome>.rail-line,.ol-folder>.rail-line,.outline>.rail-line,.ol-heading~.rail-line{margin:.1rem .3rem .3rem 1.1rem;gap:.15rem}
-  .rail-line input{max-width:none;min-height:0;height:1.6rem;padding:0 .5rem;border-radius:.35rem;font-size:.78rem;background:var(--panel);border-color:var(--line)}
-  .rail-line input:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)}
-  .rail-line input::placeholder{color:var(--muted)}
-  .rail-line .one-line-state{font-size:.7rem;padding-left:.1rem}
+  @media (pointer:fine) and (min-width:761px){
+    .rail-line input{max-width:none;min-height:0;height:1.6rem;padding:0 .5rem;border-radius:.35rem;font-size:.78rem;background:var(--panel);border-color:var(--line)}
+    .rail-line input:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)}
+    .rail-line input::placeholder{color:var(--muted)}
+    .rail-line .one-line-state{font-size:.7rem;padding-left:.1rem}
+  }
   .ol-outcome>.rail-line[data-pending-topic]{min-block-size:1.6rem}
   .rail-topic-pending{block-size:1.5rem;line-height:1.5rem;font-size:.77rem}
   /* The pencil whose line is open: its glyph in the accent, no box. */
@@ -105,11 +113,13 @@
   .ol-keys>summary{min-height:0;padding:.2rem 0}
   .ol-key{display:none!important}
 
-  /* The foot: one quiet line. */
-  .rail-foot{flex-direction:row;flex-wrap:wrap;align-items:center;gap:.2rem .8rem;margin:.9rem .4rem 0;padding-top:.6rem;border-top:1px solid var(--rail-hair);font-size:.72rem}
-  .rail-foot>*{margin:0}.rail-foot #instance-label{flex:1 0 100%}
-  .rail-foot #instance-label,.rail-foot a,.rail-foot button{font-size:.72rem;min-height:0;padding:0}
-  .rail-foot .rail-density button{padding:0 .45rem;font-size:.68rem}
+  @media (pointer:fine) and (min-width:761px){
+    /* The foot: one quiet line. */
+    .rail-foot{flex-direction:row;flex-wrap:wrap;align-items:center;gap:.2rem .8rem;margin:.9rem .4rem 0;padding-top:.6rem;border-top:1px solid var(--rail-hair);font-size:.72rem}
+    .rail-foot>*{margin:0}.rail-foot #instance-label{flex:1 0 100%}
+    .rail-foot #instance-label,.rail-foot a,.rail-foot button{font-size:.72rem;min-height:0;padding:0}
+    .rail-foot .rail-density button{padding:0 .45rem;font-size:.68rem}
+  }
 }
 }
 @media (pointer:fine) and (min-width:761px){
@@ -243,7 +253,7 @@
   background:var(--highlight-ink);color:var(--highlight)
 }
 @media(pointer:coarse),(max-width:760px){
-  .topic-rail-title~.topic-state[data-state=waiting]:not(.mine){
+  #outline .topic-rail-title~.topic-state[data-state=waiting]:not(.mine){
     display:inline-grid;place-items:center;width:.95rem;height:.95rem;padding:0;border-radius:50%;
     box-sizing:border-box;border:1.2px solid var(--muted);background:transparent;font-size:0;line-height:1
   }
@@ -255,13 +265,6 @@
 }
 @media(forced-colors:active){
   :is(.topic-rail-title~.topic-state.mine,.ol-folder-marks>.topic-state.mine)::before{forced-color-adjust:none;background:Highlight;color:HighlightText}
-}
-/* The drawer keeps its two-row outcome layout at every density. */
-@media (pointer:coarse), (max-width:760px) {
-  :root { --rail-touch-row: 44px; }
-  :root[data-rail-regular] { --rail-touch-row: 48px; }
-  :root[data-rail-roomy] { --rail-touch-row: 54px; }
-  #outline :is(.ol-name, .ol-folder-name, a.nav-item) { min-height: var(--rail-touch-row); }
 }
 /* Density is selectable on any device. The drag handle is desktop only. */
   .rail-density{display:inline-flex;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
@@ -298,15 +301,18 @@
 }
 
 /* Regular: Compact's one-line rows at a size between Compact and Roomy (Discord-like: ~32px rows, 14.4px names). */
-@media (pointer:fine) and (min-width:761px){
+@media (pointer:fine) and (min-width:761px), (pointer:coarse), (max-width:760px){
 :root[data-rail-regular]:not([data-rail-roomy]){
-  /* Width: Compact's three grid rules at 17.5rem; a dragged width (data-rail-w) still wins. */
-  &:not([data-rail-w]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
-  @media (min-width:1181px){
-    &:not([data-rail-w])[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr) 18rem}
-    &:not([data-rail-w])[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge] .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
+  @media (pointer:fine) and (min-width:761px){
+    /* Width: Compact's three grid rules at 17.5rem; a dragged width (data-rail-w) still wins. */
+    &:not([data-rail-w]) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
+    @media (min-width:1181px){
+      &:not([data-rail-w])[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr) 18rem}
+      &:not([data-rail-w])[data-rails] :is(.workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards), body[data-topic-knowledge] .workspace-layout):where(:has(>.rail:not([hidden]))){grid-template-columns:17.5rem minmax(0,1fr)}
+    }
   }
-  .rail{padding:1.1rem .6rem 1rem .3rem}
+  .rail.open{padding-inline:.3rem .6rem}
+  @media (min-width:761px){ .rail:not(.open){padding:1.1rem .6rem 1rem .3rem} }
   .rail .wordmark{font-size:1.12rem}
   .ol-sums .chip{height:1.6rem;font-size:.78rem}
   .ol-heading{min-height:1.75rem}
@@ -315,8 +321,10 @@
   .ol-heading .ol-pencil svg{width:.9rem;height:.9rem}
   /* An outcome: one 34px line, 15.2px name. */
   .ol-row{grid-template-columns:1rem minmax(0,max-content) auto minmax(0,1fr) auto auto;border-radius:.45rem}
-  .ol-disclosure{width:1rem;height:2.125rem}
-  .ol-disclosure svg{width:.8rem;height:.8rem}
+  @media (pointer:fine) and (min-width:761px){
+    .ol-disclosure{width:1rem;height:2.125rem}
+    .ol-disclosure svg{width:.8rem;height:.8rem}
+  }
   .ol-name{min-height:2.125rem;padding:0 .5rem 0 .35rem;font-size:.95rem}
   .ol-row>.ol-conversation-control{min-height:2.125rem}
   .ol-row>.ol-name{padding-inline-end:.15rem}
@@ -331,15 +339,14 @@
   .ol-topics :is(.topic-list,#topics) a.nav-item:has(.unread-count){padding-right:2.2rem}
   .ol-topics :is(.topic-list,#topics) a.nav-item:has(.topic-state:not(.mine)){padding-right:7rem}
   .ol-topics button.ol-topic-more{height:2rem;padding:0 .5rem 0 1.15rem;font-size:.84rem}
-  /* Folders: 30px, a step heavier than topics. */
-  .ol-folder-name{min-height:1.875rem!important;padding-block:0!important;font-size:.9rem}
-  .ol-folder-name svg{width:1rem;height:1rem}
+  /* Folders: 30px, with label size relative to the row. */
+  .ol-folder-name{min-height:1.875rem;padding-block:0!important;font-size:.9rem}
   /* Stars and pages under a topic: 30px. */
   .ol-dossier{height:1.875rem;line-height:1.875rem;font-size:.86rem;padding:0 .55rem}
   .ol-dossiers>button{height:1.875rem;font-size:.8rem}
   .ol-topics .topic-group>summary{height:1.75rem;font-size:.78rem;padding-left:1.15rem}
   .ol-keys{font-size:.8rem}
-  .rail-line input{height:2rem;font-size:.9rem}
+  @media (pointer:fine) and (min-width:761px){ .rail-line input{height:2rem;font-size:.9rem} }
   .ol-outcome>.rail-line[data-pending-topic]{min-block-size:2.1rem}
   .rail-topic-pending{block-size:2rem;line-height:2rem;font-size:.9rem}
 }
@@ -348,6 +355,44 @@
 :root[data-rail-regular]:not([data-rail-roomy]) .ol-topics a.nav-item .topic-state{height:1.1rem;font-size:.68rem}
 }
 @media (pointer:fine) and (min-width:1280px){:root[data-rail-regular]:not([data-rail-roomy]):not([data-rail-w]){--rail-col:17.5rem}}
+
+/* The drawer uses the desktop type sizes with taller rows. Only Roomy
+   needs a second line for status and creation controls on a phone. */
+@media (pointer:coarse), (max-width:760px) {
+  :root { --rail-touch-row: 44px; }
+  :root[data-rail-roomy] { --rail-touch-row: 54px; }
+  #outline :is(.ol-name, .ol-folder-name, a.nav-item) { min-height: var(--rail-touch-row); }
+
+  :root:not([data-rail-roomy]) #outline {
+    .ol-row {
+      grid-template-columns:1.75rem minmax(0,max-content) auto minmax(0,1fr) auto auto;
+      grid-template-rows:minmax(var(--rail-touch-row),auto);
+    }
+    /* The right sheet also uses ol-disclosure. Keep its larger button. */
+    .ol-disclosure { width:1.75rem;height:var(--rail-touch-row) }
+    .ol-disclosure svg { width:.7rem;height:.7rem }
+    .ol-row>.ol-conversation-control { min-width:44px;min-height:var(--rail-touch-row) }
+    .ol-row>:is(.ol-new-folder,.ol-new-topic) {
+      place-self:center;min-inline-size:0;min-block-size:0;
+      width:2.5rem;height:2.25rem;margin:0 0 0 .2rem;
+    }
+    .ol-row>.ol-new-folder { grid-area:1 / 5 }
+    .ol-row>.ol-new-topic { grid-area:1 / 6 }
+    .ol-heading .ol-pencil { width:2.75rem;height:2.75rem }
+    /* Match the borderless topic rows so folder and topic badges line up. */
+    .ol-folder-name { border-inline-end:0 }
+    .ol-topics { margin-left:1.75rem }
+    .ol-topics::before { left:-.85rem }
+    .ol-topics :is(.topic-list,#topics) a.nav-item, .ol-dossier {
+      height:auto;min-height:var(--rail-touch-row);line-height:var(--rail-touch-row);
+    }
+    .ol-dossiers>button, .ol-topics .topic-group>summary, .ol-topics button.ol-topic-more, .rail-line input {
+      min-height:var(--rail-touch-row);
+    }
+    .ol-topics a.nav-item .topic-work { display:none }
+  }
+  :root[data-rail-regular]:not([data-rail-roomy]) #outline .ol-disclosure svg { width:.8rem;height:.8rem }
+}
 
 /* A topic pencil occupies the first link's slot. Only refusal text gets
    another line. Progress uses the space normally occupied by badges. */
@@ -384,13 +429,13 @@
   display:block;grid-row:1;grid-column:2;padding:0 .35rem;white-space:nowrap;font-size:.7rem;
 }
 #outline .rail-topic-line:has(.quiet:not([hidden])) :is(input,.rail-topic-pending) { padding-inline-end:4.5rem }
-@media (pointer:fine) and (min-width:761px) {
+@media (pointer:fine) and (min-width:761px), (pointer:coarse), (max-width:760px){
   :root:not([data-rail-roomy]) #outline :is(.rail-topic-line,.ol-folder-rename.rail-line) {
-    --topic-height:1.5rem;--topic-size:.77rem;--topic-start:1.05rem;--topic-gap:0px;
+    --topic-height:var(--rail-touch-row,1.5rem);--topic-size:.77rem;--topic-start:1.05rem;--topic-gap:0px;
     --topic-line:var(--topic-height);--topic-top:0px;--topic-bottom:0px;
     --topic-weight:500;--topic-trim:0px;
   }
   :root[data-rail-regular]:not([data-rail-roomy]) #outline :is(.rail-topic-line,.ol-folder-rename.rail-line) {
-    --topic-height:2rem;--topic-size:.9rem;--topic-start:1.15rem;
+    --topic-height:var(--rail-touch-row,2rem);--topic-size:.9rem;--topic-start:1.15rem;
   }
 }

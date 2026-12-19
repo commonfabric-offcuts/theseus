@@ -77,7 +77,8 @@ test('1135 actual shared health read paints Starting, confirmed Live, Releases f
   f.owner.offerReload(() => reloads++, build);
   f.owner.recovered();
   const toast = f.toast(), link = toast.querySelector('a'), buttons = toast.querySelectorAll('button');
-  assert.equal(link.text, 'What changed');
+  assert.equal(link.textContent, 'What changed');
+  assert.equal(link.querySelector('.connection-link-prefix').textContent, 'Updated. ');
   assert.equal(parseRoute(new URL(link.href, 'https://fixture')).id, RELEASES_TOPIC);
   served = answer(live({ dossier, build }), 11);
   await health.heard({ kind: 'commit', seq: 11, health: { seq: 11, red: [] } });

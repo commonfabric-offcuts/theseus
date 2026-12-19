@@ -15,7 +15,7 @@ function caughtUp(passed, arrival) {
     else rows.push({ root_id: arrival, title: arrival, unread: 1 });
   }
   const page = caughtUpDossierPage(miniDocument(), {
-    title: 'Trail', count: rows.length, choices: queue.choose('trail', rows),
+    choices: queue.choose('trail', rows),
     open: id => opened.push(id), openDock: () => opened.push('Dock'),
   });
   const buttons = page.querySelectorAll('button');
@@ -49,6 +49,6 @@ test('without arrivals Caught up still offers passed questions or the Dock', () 
     lines: ['Nothing else is new', 'One question still waits for you.', 'Ridge'], opened: ['Ridge'], arrivals: [],
   });
   assert.deepEqual(caughtUp({}), {
-    lines: ['You’re all caught up', 'Nothing new in Trail.', 'Open Dossiers'], opened: ['Dock'], arrivals: [],
+    lines: ['You’re all caught up', 'Open Dossiers'], opened: ['Dock'], arrivals: [],
   });
 });

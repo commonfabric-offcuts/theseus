@@ -19,7 +19,7 @@ function guarded(page = complete) {
   const visits = [], navigation = new TopicNavigation({ registry, topicId: 't', navigate: id => visits.push(id) });
   // What leaving says: null when it left.
   const leave = async () => { try { await navigation.open('b'); return null; } catch (error) { return error.message; } };
-  return { registry, editor, session, visits, leave, label: () => registry.doubt(editor).label };
+  return { registry, editor, session, visits, leave, count: () => registry.doubt(editor).count };
 }
 
 test('registry unload protection follows active sends, not settled or historical submissions', () => {
@@ -42,13 +42,13 @@ test('while a reply is on its way leaving waits and points at no Review button; 
   f.editor.edit({ body: 'Exact send' });
   const item = f.editor.beginPrepare({ prepareOperationId: 'p', sendOperationId: 's', submissionId: 'sub' });
   f.session.sends.set(item.id, new Promise(() => {}));
-  assert.equal(f.label(), null, 'no Review button while it goes');
+  assert.equal(f.count(), 0, 'no Review button while it goes');
   assert.equal(await f.leave(), 'Wait for the send to finish before changing topics.', 'leaving waits, and names no button');
   assert.deepEqual(f.visits, [], 'and stays');
   f.session.sends.clear();
-  assert.equal(f.label(), 'Review 1 reply', 'its send ended unanswered: it is in doubt');
+  assert.equal(f.count(), 1, 'its send ended unanswered: it is in doubt');
   assert.equal(await f.leave(), null, 'the first choice leaves'); assert.deepEqual(f.visits, ['b']);
-  assert.deepEqual([f.label(), f.editor.submissions.map(each => [each.id, each.status])], ['Review 1 reply', [[item.id, item.status]]], 'nothing sent or discarded: still in doubt');
+  assert.deepEqual([f.count(), f.editor.submissions.map(each => [each.id, each.status])], [1, [[item.id, item.status]]], 'nothing sent or discarded: still in doubt');
 });
 
 // Item 547: in every state of the Review button, a reply in doubt or none,
@@ -56,26 +56,26 @@ test('while a reply is on its way leaving waits and points at no Review button; 
 test('leaving goes at once whatever the Review button shows, and the button keeps its answer', async () => {
   const held = { id: 'a', status: 'prepared', preparationConfirmed: true, prepareReceipt: { result: { seq: 7 } } };
   const states = [
-    ['a reply confirmed here', [{ id: 'a', status: 'confirmed' }], complete, null],
-    ['a reply held here as prepared, its send answer lost, that the server lists as sent', [held], { ...complete, items: [{ id: 'a', send_status: 'committed' }], through: 9 }, null],
-    ['a reply prepared here that a whole read of the list after it does not hold, so it went', [held], { ...complete, through: 9 }, null],
-    ['the same reply, read before it was prepared', [held], { ...complete, through: 6 }, 'Review 1 reply'],
-    ['the same reply, listed as not sent', [held], { ...complete, items: [{ id: 'a', send_status: 'unknown' }], through: 9 }, 'Review 1 reply'],
-    ['the same reply, the list not read to its end', [held], { ...complete, next_cursor: 3, through: 9 }, 'Review 1+ replies'],
-    ['a reply prepared here with no answer for it', [{ id: 'a', status: 'prepared', preparationConfirmed: true }], { ...complete, through: 9 }, 'Review 1 reply'],
-    ['a refused reply', [{ id: 'a', status: 'refused' }], complete, 'Review 1 reply'],
-    ['an earlier runtime’s reply', [{ id: 'a', status: 'prepared', detached: true }], complete, 'Review 1 reply'],
-    ['a refusal whose correction went', [{ id: 'a', status: 'refused', correctedBy: 'b' }, { id: 'b', status: 'confirmed' }], complete, null],
-    ['a reply only the server lists, not sent', [], { ...complete, items: [{ id: 's', send_status: 'unknown' }], through: 3 }, 'Review 1 reply'],
-    ['a reply only the server lists, checked as sent', [], { ...complete, items: [{ id: 's', send_status: 'committed' }], through: 3 }, null],
-    ['two replies, one more unread', [], { ...complete, items: [{ id: 's', send_status: 'unknown' }, { id: 't', send_status: 'rejected' }], next_cursor: 9, through: 30 }, 'Review 2+ replies'],
-    ['a list never read', [], null, 'Review more replies'],
+    ['a reply confirmed here', [{ id: 'a', status: 'confirmed' }], complete, 0],
+    ['a reply held here as prepared, its send answer lost, that the server lists as sent', [held], { ...complete, items: [{ id: 'a', send_status: 'committed' }], through: 9 }, 0],
+    ['a reply prepared here that a whole read of the list after it does not hold, so it went', [held], { ...complete, through: 9 }, 0],
+    ['the same reply, read before it was prepared', [held], { ...complete, through: 6 }, 1],
+    ['the same reply, listed as not sent', [held], { ...complete, items: [{ id: 'a', send_status: 'unknown' }], through: 9 }, 1],
+    ['the same reply, the list not read to its end', [held], { ...complete, next_cursor: 3, through: 9 }, 2],
+    ['a reply prepared here with no answer for it', [{ id: 'a', status: 'prepared', preparationConfirmed: true }], { ...complete, through: 9 }, 1],
+    ['a refused reply', [{ id: 'a', status: 'refused' }], complete, 1],
+    ['an earlier runtime’s reply', [{ id: 'a', status: 'prepared', detached: true }], complete, 1],
+    ['a refusal whose correction went', [{ id: 'a', status: 'refused', correctedBy: 'b' }, { id: 'b', status: 'confirmed' }], complete, 0],
+    ['a reply only the server lists, not sent', [], { ...complete, items: [{ id: 's', send_status: 'unknown' }], through: 3 }, 1],
+    ['a reply only the server lists, checked as sent', [], { ...complete, items: [{ id: 's', send_status: 'committed' }], through: 3 }, 0],
+    ['two replies, one more unread', [], { ...complete, items: [{ id: 's', send_status: 'unknown' }, { id: 't', send_status: 'rejected' }], next_cursor: 9, through: 30 }, 2],
+    ['a list never read', [], null, 1],
   ];
-  for (const [name, submissions, page, label] of states) {
+  for (const [name, submissions, page, count] of states) {
     const f = guarded(page); f.editor.submissions = submissions;
-    assert.equal(f.label(), label, name + ': the button');
+    assert.equal(f.count(), count, name + ': outstanding sends');
     assert.equal(await f.leave(), null, name + ': leaving goes at once'); assert.deepEqual(f.visits, ['b'], name);
-    assert.equal(f.label(), label, name + ': and the button keeps its answer');
+    assert.equal(f.count(), count, name + ': navigation preserves the count');
   }
 });
 
