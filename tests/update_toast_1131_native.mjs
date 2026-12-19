@@ -35,6 +35,15 @@ try {
     const record = (event, detail) => report.recovery.push({ event, detail, at: Date.now() });
     evidence.cases.push(report);
     const page = await context.newPage();
+    // Keep the real script policy during recovery. A retried waitForFunction
+    // can evaluate a string in the page and be refused by that policy.
+    const waitForPage = async (predicate, value, timeout = 30000) => {
+      const deadline = performance.now() + timeout;
+      while (!await page.evaluate(predicate, value)) {
+        assert.ok(performance.now() < deadline, 'timed out waiting for ' + predicate);
+        await wait(50);
+      }
+    };
     let opening = true, down = false;
     page.on('request', request => {
       const path = new URL(request.url()).pathname;
@@ -105,7 +114,7 @@ try {
       assert.equal(live, true);
       const reading = page.locator('#outline .ol-row').first();
       const health = page.locator('#health-link');
-      await page.waitForFunction(() => document.querySelector('#health-link').textContent === 'Health');
+      await waitForPage(() => document.querySelector('#health-link').textContent === 'Health');
       await page.waitForLoadState('networkidle');
       const oldHealth = await health.getAttribute('class');
       const oldRail = await reading.evaluate(row => row.getBoundingClientRect().top);
@@ -202,7 +211,7 @@ try {
         await page.clock.resume();
       }
       if (mode !== 'unannounced') {
-        await page.waitForFunction(token => document.querySelector('meta[name=aim-next-session]').content !== token, token, { timeout: 35000 });
+        await waitForPage(token => document.querySelector('meta[name=aim-next-session]').content !== token, token, 35000);
       }
       await page.locator('html:not([data-reconnecting])').waitFor({ state: 'attached' });
       if (real) {
@@ -239,10 +248,10 @@ try {
         await page.screenshot({ path: join(output, name + '-updated.png') });
         await press(reload);
         await page.locator('body[data-ready=true]').waitFor();
-        await page.waitForFunction(() => !globalThis.keptDocument);
+        await waitForPage(() => !globalThis.keptDocument);
         assert.notEqual(await page.locator('script[type=module][src]').first().getAttribute('src'), oldBuild);
         const review = page.locator('#inline-review-versions');
-        await page.waitForFunction(words =>
+        await waitForPage(words =>
           document.querySelector('#inline-writing-body').value === words ||
           !document.querySelector('#inline-review-versions').hidden, words);
         if (await writing.inputValue() !== words) {
@@ -255,7 +264,7 @@ try {
           await press(restore);
           report.restoredFromDevice = true;
         }
-        await page.waitForFunction(words => document.querySelector('#inline-writing-body').value === words, words);
+        await waitForPage(words => document.querySelector('#inline-writing-body').value === words, words);
       } else await notice.waitFor({ state: 'detached' });
       report.passed = true;
       console.log(engine, width, look, name, 'passes');

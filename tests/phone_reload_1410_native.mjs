@@ -110,8 +110,14 @@ try {
       await measure('desktop', true, 1440);
       await shot('desktop');
       await page.setViewportSize({ width: 820, height: 844 });
-      await last.evaluate(el => { el.style.cssText += ';inset:12px auto auto 12px;width:344px'; });
+      await settle();
+      await last.evaluate(el => {
+        el.style.transform = 'translate(12px, 12px)';
+        el.style.width = '344px';
+      });
       await measure('beside', true, 820);
+      const panel = await last.boundingBox(), toast = await notice.boundingBox();
+      assert.ok(panel.x < 20 && panel.y < 20 && toast.x >= panel.x + panel.width + 8, 'the row fits beside the panel');
       assert.deepEqual(errors, []);
       await page.close();
       continue;
@@ -143,12 +149,17 @@ try {
         });
         visualViewport.dispatchEvent(new Event(event));
       }, { height, offsetTop, event });
-      await settle();
-      await page.waitForFunction(() => {
-        const box = document.querySelector('#new-message-sheet').getBoundingClientRect();
-        const toast = document.querySelector('.connection-toast').getBoundingClientRect();
-        return Math.abs(box.top - toast.bottom - 8) < 1 && toast.top >= visualViewport.offsetTop;
-      }, null, { timeout: 1500 });
+      const clear = await page.evaluate(async () => {
+        for (let i = 0; i < 60; i++) {
+          await new Promise(requestAnimationFrame);
+          const box = document.querySelector('#new-message-sheet').getBoundingClientRect();
+          const toast = document.querySelector('.connection-toast').getBoundingClientRect();
+          if (Math.abs(box.bottom - visualViewport.offsetTop - visualViewport.height) < 1 &&
+              Math.abs(box.top - toast.bottom - 8) < 1 && toast.top >= visualViewport.offsetTop) return true;
+        }
+        return false;
+      });
+      assert.ok(clear, 'notice follows the keyboard before any page scroll');
       await bottom();
       if (wheelhouse) {
         const top = await page.evaluate(() => Math.max(visualViewport.offsetTop,
