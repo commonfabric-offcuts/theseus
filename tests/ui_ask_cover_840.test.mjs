@@ -7,7 +7,7 @@ import { StackFeed } from '../web/stack-feed.mjs';
 import { openLinksWith } from '../web/links.mjs';
 
 // Actual dossier renderer, menu and request owner. No native layout/input claim.
-function fixture(t, { partial = false, cover = null } = {}) {
+function fixture(t, { partial = false, cover = null, noStorage = false } = {}) {
   const r = renderer799('owner'), doc = r.list.ownerDocument, storage = new Map(), sent = [];
   const opened = [], make = doc.createElement;
   doc.createElement = tag => {
@@ -20,6 +20,7 @@ function fixture(t, { partial = false, cover = null } = {}) {
   doc.querySelectorAll = selector => r.list.querySelectorAll(selector);
   doc.defaultView = { localStorage: { getItem: key => storage.get(key) ?? null,
     setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } };
+  if (noStorage) delete doc.defaultView.localStorage;
   const bootstrap = { instance_id: 'ask-cover840-' + crypto.randomUUID(), actor: 'owner',
     authority: { authority_id: 'authority', authority_epoch: 1 } };
   const response = { run: async () => { throw Error('interrupted'); } };
@@ -43,14 +44,17 @@ test('840 bare original offers Ask for a cover in More and draws the four dossie
   const f = fixture(t), tools = f.tools();
   const offer = f.menu(false).first.find(item => item.label === 'Ask for a cover');
   assert.equal(offer.glyph, 'coverplus');
-  assert.deepEqual(tools.children.map(node => node.dataset.tool), ['reply', 'archive', 'menu', 'keep']);
+  assert.deepEqual(tools.children.map(node => node.dataset.tool), ['reply', 'update', 'archive', 'menu', 'keep']);
+  assert.equal(tools.children[1].getAttribute('aria-label'), offer.label);
   assert.equal(f.section().querySelector('.dossier-cover'), null);
 });
 
 test('840 existing cover and unloaded original offer no first-cover control or menu act', t => {
   for (const options of [{ cover }, { partial: true }]) {
     const f = fixture(t, options);
-    assert.ok(f.tools().querySelector('[data-tool=cover]') === null);
+    const update = f.tools().querySelector('[data-tool=update]');
+    if (options.partial) assert.equal(update, null);
+    else assert.equal(update.getAttribute('aria-label'), 'Ask the writer to refresh this cover');
     assert.equal(f.menu(false).first.some(item => item.label === 'Ask for a cover'), false);
   }
 });
@@ -116,6 +120,7 @@ test('840 authority changes preserve the unconfirmed first-cover request and sen
 test('840 the dossier bar gives its four controls room independently of cover activity', () => {
   const css = readFileSync(new URL('../web/stack-look.css', import.meta.url), 'utf8');
   assert.match(css, /--stack-tools-w:calc\(4 \* var\(--stack-tool-size\) \+ 3 \* var\(--stack-tool-gap\)/);
+  assert.match(css, /:has\(>\.stack-tools>\[data-tool=update\]\)\s*\{\s*--stack-tools-w:calc\(5 \* var\(--stack-tool-size\) \+ 4 \* var\(--stack-tool-gap\)/);
   assert.match(css, /\.reply-stack>\.stack-tools>\*\{pointer-events:auto;opacity:var\(--stack-tools-shown\);clip-path:inset/);
   assert.match(css, /\.reply-stack\{[^}]*--stack-tools-shown:0;/);
   assert.match(css, /\.reply-stack\{[^}]*--stack-tools-held:var\(--stack-tools-shown\)/);
@@ -128,9 +133,77 @@ test('840 a recorded first-cover request has one status line and does not offer 
     cover_refresh: { state: 'pending', by: 'owner', recipient: 'writer', request_id: 'kept-request', observed_revision: 0, at_ms: 1780000000000 } };
   f.state.again();
   assert.equal(f.section().querySelectorAll('.refresh-request-line').length, 1);
-  assert.equal(f.tools().querySelector('.cover-refresh-glyph'), null);
+  const update = f.tools().querySelector('[data-tool=update]');
+  assert.equal(update.disabled, true);
+  assert.equal(update.getAttribute('aria-label'), 'Asked writer to write a cover');
   assert.equal(f.menu(false).first.some(row => row.label === 'Ask for a cover'), false);
   assert.equal(f.sent.length, 0);
+});
+
+test('1375 missing storage reports a first-cover error only on use and sends nothing', async t => {
+  const f = fixture(t, { noStorage: true });
+  assert.equal(f.section().querySelector('.cover-refresh-status'), null);
+  const update = f.tools().querySelector('[data-tool=update]');
+  await update.onclick({ stopPropagation() {} });
+  assert.equal(f.sent.length, 0);
+  assert.match(f.section().querySelector('.cover-refresh-status').text, /storage is unavailable/);
+});
+
+test('1375 a first-cover failure appears once and retries the same operation from More', async t => {
+  const f = fixture(t);
+  const update = f.tools().querySelector('[data-tool=update]');
+  await update.onclick({ stopPropagation() {} });
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent[0].expected.cover_revision, 0);
+  assert.match(f.section().querySelector('.cover-refresh-status').text, /not confirmed/);
+  const ask = f.menu(false).first.find(item => item.label === 'Ask for a cover');
+  const retry = ask.act();
+  assert.equal(update.getAttribute('aria-label'), 'Requesting an update');
+  assert.equal(f.section().querySelector('.cover-refresh-status'), null);
+  await retry;
+  assert.deepEqual(f.sent[1], f.sent[0]);
+  assert.equal(f.section().querySelectorAll('.cover-refresh-status').length, 1);
+});
+
+test('1375 header and corner share busy, refusal, pending and completion on the same opening', async t => {
+  const f = fixture(t, { cover });
+  const update = f.tools().querySelector('[data-tool=update]');
+  const corner = () => f.section().querySelector('.cover-refresh-glyph');
+  const check = (label, disabled) => {
+    assert.equal(update.getAttribute('aria-label'), label);
+    assert.equal(corner().getAttribute('aria-label'), label);
+    assert.equal(update.disabled, disabled);
+    assert.equal(update.dataset.pending, corner().dataset.pending);
+  };
+  const click = { stopPropagation() {} };
+  check('Ask the writer to refresh this cover', false);
+  const sending = update.onclick(click);
+  check('Requesting an update', true);
+  await corner().onclick(click);
+  await sending;
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent[0].expected.cover_revision, 1);
+  assert.deepEqual(f.sent[0].target, { message_id: 'root' });
+  check('Ask the writer to refresh this cover', false);
+  assert.equal(f.section().querySelectorAll('.cover-refresh-status').length, 1);
+  assert.match(f.section().querySelector('.cover-refresh-status').text, /not confirmed/);
+  f.response.run = async e => ({ instance_id: e.instance_id, operation_id: e.operation_id,
+    kind: e.kind, status: 'committed', recorded: true, result: { refresh_revision: 1,
+      refresh: { state: 'pending', recipient: 'writer', by: 'owner', observed_revision: 1, request_id: 'ask' } } });
+  const retry = corner().onclick(click);
+  check('Requesting an update', true);
+  await retry;
+  assert.deepEqual(f.sent[1], f.sent[0]);
+  check('Awaiting writer’s new cover', true);
+  await update.onclick(click);
+  assert.equal(f.sent.length, 2);
+  f.state.again();
+  check('Awaiting writer’s new cover', true);
+  const updated = { ...cover, revision: 2, refresh_revision: 2, refresh: { state: 'completed' } };
+  f.messages.get('root').acts = { cover: updated, cover_revision: 2, cover_refresh_revision: 2, cover_refresh: updated.refresh };
+  f.state.again();
+  assert.equal(f.tools().querySelector('[data-tool=update]'), update);
+  check('Ask the writer to refresh this cover', false);
 });
 
 test('840 pending menu opens the dots canonical request through the shared link owner', async t => {

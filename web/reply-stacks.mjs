@@ -44,7 +44,7 @@ import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { glyph, showGlyph, tagMark } from './glyphs.mjs';
 import { cardRevisionTime, makeDossierEditEcho, placeDossierEditEcho } from './edit-echo.mjs';
-import { firstCoverTarget, refreshLine } from './cover-refresh.mjs';
+import { coverRefreshTool, coverRequestError, firstCoverTarget, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
 
@@ -864,7 +864,7 @@ function makeStack(doc, id) {
 }
 
 // The title bar's glyphs (item 473), at the right of the dossier's title bar:
-// Ask for a cover when offered, Reply, Pop out, More, and Close.
+// Reply, request a cover or refresh, Archive, More, and Close.
 // More opens the same menu as right-clicking the first message. Each tool is
 // a button of its own beside the head's card, never inside it (a card is
 // itself a button), so Tab reaches it; it is named, with that name as its
@@ -891,6 +891,29 @@ function makeTools(doc) {
 
 function nameTool(button, words) {
   if (button.getAttribute('aria-label') !== words) button.setAttribute('aria-label', words);
+}
+
+function paintHeaderRefresh(doc, section, p, cover, first, context, offered) {
+  // With a sheet the corner already announces errors. Without one, show
+  // the same status under the tab, outside the row of tool hit areas.
+  const showError = error => {
+    if (cover || !error) {
+      p.requestError?.remove();
+      p.requestError = null;
+      return;
+    }
+    if (!p.requestError) {
+      p.requestError = coverRequestError(doc);
+      section.insertBefore(p.requestError, section.firstChild);
+    }
+    if (p.requestError.textContent !== error) p.requestError.textContent = error;
+  };
+  const update = offered && coverRefreshTool(doc, cover, first, context, p.update, showError);
+  if (!update) {
+    p.update?.remove();
+    showError('');
+  } else if (!p.update) p.tools.insertBefore(update, p.tools.querySelector('[data-tool=archive]'));
+  p.update = update || null;
 }
 
 export function toggleDossierArchive(state, stack) {
@@ -2751,11 +2774,13 @@ function paintStack(section, stack, byId, context) {
   paintTools(p.tools, stack, shown, context, p.cover);
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
+  paintHeaderRefresh(doc, section, p, cover, firstTarget, coverContext, !unframed && stack.id === stack.dossier);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
   paintFolderColor(section, stack, colorOf);
   reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
-    ...(recordEdits ? [recordEdits.rows] : []), ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
+    ...(recordEdits ? [recordEdits.rows] : []), ...(p.requestError ? [p.requestError] : []),
+    ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
     ...(headRevision ? [headRevision] : []),
     ...(pendingPeek === head ? [pendingPair] : []),
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []), ...(answerRevision ? [answerRevision] : []),

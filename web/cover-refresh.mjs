@@ -31,7 +31,9 @@ export function refreshRequest(doc, target) {
   if (!local) {
     local = { busy: false, request: null, confirmed: null, seen: -1, value: null, targetRevision: 0, error: '' };
     try {
-      const kept = JSON.parse(doc.defaultView.localStorage.getItem(key) ?? 'null');
+      const storage = doc.defaultView?.localStorage;
+      if (!storage) local.storageFailed = true;
+      const kept = JSON.parse(storage?.getItem(key) ?? 'null');
       if (kept) {
         if (kept.instance_id !== bootstrap.instance_id || kept.kind !== commandKind(target) ||
             kept.target?.message_id !== target.id || typeof kept.operation_id !== 'string' ||
@@ -136,6 +138,8 @@ export function refreshRequest(doc, target) {
 const requestLink = (doc, topicId, messageId, words = '') => linkNode(doc, words,
   { route: { kind: 'topic', id: topicId, message: messageId }, written: true });
 
+const requestLineClass = 'refresh-request-line';
+
 // One latest line per target, from the same monotonic state as its control.
 // Old request messages keep their links and get no retrospective line.
 export function refreshLine(doc, target, context) {
@@ -143,7 +147,7 @@ export function refreshLine(doc, target, context) {
   if (!request) return null;
   if (!request.state().refresh?.request_id) return null;
   let drawn = null;
-  const line = doc.createElement('span'); line.className = 'refresh-request-line'; line.dataset.coverRefresh = request.key;
+  const line = doc.createElement('span'); line.className = requestLineClass; line.dataset.coverRefresh = request.key;
   const draw = () => {
     const { refresh } = request.state(), completed = refresh?.state === 'completed';
     if (target.type === 'message') {
@@ -183,7 +187,7 @@ function windowUpdateState({ refresh, pending, busy }, nameOf, writer, field = '
   return until > Date.now() ? { label: 'Updated', until } : { label: 'Ask for update' };
 }
 
-function activity(doc, target, context, existing = null) {
+function activity(doc, target, context, existing = null, header = null) {
   let request = refreshRequest(doc, target);
   if (!request) return null;
   const { windowStatus } = context;
@@ -195,8 +199,11 @@ function activity(doc, target, context, existing = null) {
   let drawn = null, windowTimer;
   // A new window starts without the prior notice. The request keeps its retry data.
   let priorError = inWindow ? request.state().error : '';
-  const host = doc.createElement('span');
-  host.className = isCover ? 'cover-refresh' : inWindow ? 'message-window-update-control' : 'message-update';
+  // The title bar keeps a stable button in its Tab order, even while
+  // the corner swaps its button for a status or a legacy request link.
+  const host = header ? existing ?? doc.createElement('button') : doc.createElement('span');
+  host.className = header ? 'stack-tool' : isCover ? 'cover-refresh' : inWindow ? 'message-window-update-control' : 'message-update';
+  if (header) host.dataset.tool = 'update';
   host.dataset.coverRefresh = request.key;
   const draw = () => {
     const state = request.state();
@@ -204,7 +211,7 @@ function activity(doc, target, context, existing = null) {
     if (!requestError) priorError = '';
     const error = requestError === priorError ? '' : requestError;
     const windowState = inWindow ? windowUpdateState(state, context.nameOf, context.writer, target.type) : null;
-    const legacy = pending && Boolean(refresh.request_message_id), open = legacy ? '. Open the request' : '';
+    const legacy = !header && pending && Boolean(refresh.request_message_id), open = legacy ? '. Open the request' : '';
     if (inWindow || !isCover) {
       const snapshot = inWindow ? [windowState, error, legacy && refresh.request_message_id, context.topicId]
         : [refresh, pending, busy, error, context.topicId,
@@ -216,9 +223,9 @@ function activity(doc, target, context, existing = null) {
     const label = pending ? (isCover ? (target.first ? `Asked ${context.nameOf(refresh.recipient)} to write a cover${open}` : `Awaiting ${context.nameOf(refresh.recipient)}’s new cover${open}`)
       : `Asked ${context.nameOf(refresh.recipient)} to update this message${open}`)
       : busy ? 'Requesting an update' : target.first ? 'Ask for a cover' : 'Ask the writer to refresh this cover';
-    const control = legacy ? requestLink(doc, context.topicId, refresh.request_message_id)
+    const control = header ? host : legacy ? requestLink(doc, context.topicId, refresh.request_message_id)
       : doc.createElement(pending && !inWindow ? 'span' : 'button');
-    control.className = isCover ? 'cover-refresh-glyph' : inWindow ? 'message-window-update' : 'message-update-activity';
+    if (!header) control.className = isCover ? 'cover-refresh-glyph' : inWindow ? 'message-window-update' : 'message-update-activity';
     const name = windowState ? windowState.label + open : label;
     control.setAttribute('aria-label', name);
     control.dataset.pending = String(pending || busy);
@@ -233,8 +240,11 @@ function activity(doc, target, context, existing = null) {
       if (until) windowTimer = doc.defaultView.setTimeout(() => {
         if (host.isConnected) { draw(); runtime()?.paintWindowUpdate?.(); }
       }, until - Date.now() + 1);
-    } else control.append(pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17));
-    if (!legacy && (!pending || inWindow)) {
+    } else if (!header || drawn !== label) {
+      control.replaceChildren(pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17));
+      if (header) drawn = label;
+    }
+    if (header || (!legacy && (!pending || inWindow))) {
       control.type = 'button';
       const disabled = pending || busy || Boolean(windowState?.until);
       control.setAttribute('aria-disabled', String(disabled));
@@ -243,11 +253,12 @@ function activity(doc, target, context, existing = null) {
         if (!disabled) await request.send();
       };
     }
-    const status = windowStatus ?? doc.createElement('span');
-    if (!windowStatus) {
-      status.className = 'cover-refresh-status';
-      status.setAttribute('role', 'status');
+    if (header) {
+      control.disabled = pending || busy;
+      header.showError(error);
+      return;
     }
+    const status = windowStatus ?? activityStatus(doc);
     const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;
     if (status.textContent !== statusText) status.textContent = statusText;
     const focused = host.contains(doc.activeElement);
@@ -264,6 +275,24 @@ function activity(doc, target, context, existing = null) {
     target = nextTarget; context = nextContext; request = nextRequest; draw();
   });
   painters.set(host, draw); draw(); return host;
+}
+
+function activityStatus(doc) {
+  const status = doc.createElement('span');
+  status.className = 'cover-refresh-status';
+  status.setAttribute('role', 'status');
+  return status;
+}
+
+export function coverRefreshTool(doc, cover, first, context, existing, showError) {
+  const target = cover ? coverTarget(cover) : first;
+  return target && activity(doc, target, context, existing, { showError });
+}
+
+export function coverRequestError(doc) {
+  const status = activityStatus(doc);
+  status.classList.add(requestLineClass);
+  return status;
 }
 
 export function refreshControl(doc, cover, context, existing) {
