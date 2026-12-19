@@ -168,7 +168,8 @@ try {
           assert.equal(await stands.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
           assert.match(await stands.textContent(), /Before \*\*literal\*\*/);
           assert.match(await stands.textContent(), /After \*literal\*/);
-          await copy(await check(stands.locator('.md-fence'), key + '-stands'), 'Copy beside HTML');
+          const alongside = stands.locator('.md-fence').filter({ hasText: 'Copy beside HTML' });
+          await copy(await check(alongside, key + '-stands'), 'Copy beside HTML');
         }
         if (!phone && kind === 'ask') {
           await page.emulateMedia({ colorScheme: 'dark' });
