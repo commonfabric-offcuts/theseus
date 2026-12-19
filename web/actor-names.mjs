@@ -69,8 +69,8 @@ export function actorChoice(person, people, colorOf = defaultColor) {
   return name;
 }
 
-export function paintActorChoice(node, id, label) {
-  if (node.textContent !== label) node.textContent = label;
+export function paintActorChoice(node, id, label, textNode = node) {
+  if (textNode.textContent !== label) textNode.textContent = label;
   if (!opaquePersonId(id)) return;
   const colors = label?.split(' · ').at(-1)?.replace(/ \(\d+\)$/, '').split(' / ');
   const color = colors?.every(value => AGENT_PALETTE.includes(value)) && label.includes(' · ') ? colors[0] : null;
