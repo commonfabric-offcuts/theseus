@@ -1391,11 +1391,12 @@ export class WikiPageFrame {
     return { ...first, items, next_cursor: cursor };
   }
 
-  async loadConfiguredSection({ page, section, list, cursor, depth, read, backgroundRead, current, status, timing }) {
+  async loadConfiguredSection({ page, scope, list, cursor, depth, read, backgroundRead, current, status, timing }) {
+    const { section } = scope;
     const now = new Date();
     const today = (cursor ? this.sectionView?.timelineDay : null) ??
       Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today };
+    const args = { ...scope, timeline_day_ms: today };
     const readPage = async (next, limit) => {
       const response = await this.readSectionView(read, { ...args, ...(next ? { cursor: next } : {}),
         ...(limit ? { limit } : {}) }, current);
@@ -1491,7 +1492,9 @@ export class WikiPageFrame {
     if (this.commentDeadline && !await this.canPaintWikiList(this.commentDeadline.root, current)) return true;
     status.remove();
     view.page = this.page;
-    await view.update(answer, Boolean(cursor), current, backgroundRead, today);
+    const sectionFacts = view.update(answer, Boolean(cursor), current, backgroundRead, today);
+    if (!cursor) void this.commentDeadline?.load(scope, sectionFacts);
+    await sectionFacts;
     if (current()) {
       if (cursor) this.sectionRowPages += 1;
       this.restoreFactOpener(list, opener);
@@ -1684,10 +1687,9 @@ export class WikiPageFrame {
       }
       if (!fieldMode && (!cursor || this.sectionView) &&
           await this.loadConfiguredSection({
-            page, section, list, cursor, depth, read: readSection, backgroundRead: read, current: canPaint, status, timing,
+            page, scope: deadlineScope, list, cursor, depth, read: readSection, backgroundRead: read, current: canPaint, status, timing,
           })) {
         if (canPaint()) {
-          if (!cursor) void this.commentDeadline?.load(deadlineScope);
           if (placed) placed.hidden = false;
           if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
         }
