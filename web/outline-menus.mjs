@@ -57,6 +57,10 @@ export class OutlineMenus {
     finish?.(handles);
   }
   notice(words, anchor) {
+    if (words instanceof Error) {
+      if (reportScriptFault(words)) return;
+      words = words.message;
+    }
     if (anchor && noteAt(anchor, words)) return;
     this.outline.message.textContent = words;
     this.outline.message.hidden = !words;

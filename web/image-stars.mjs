@@ -68,7 +68,7 @@ export function pictureStarItem(doc, handles, star, current, notice, paint) {
           removed: () => { entry.dismiss = null; release(); },
         });
     } catch (error) {
-      if (valid()) notice(error.message);
+      if (valid()) notice(error);
     } finally {
       entry.flights--;
       release();

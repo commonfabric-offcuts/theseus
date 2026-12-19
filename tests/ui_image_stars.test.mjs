@@ -63,7 +63,8 @@ test('1416 a picture retry keeps the same request, revision and message and igno
   const item = pictureStarItem({}, handles, state, () => active, text => errors.push(text));
   assert.equal(item.label, 'Unstar picture');
   await item.act();
-  assert.match(errors[0], /retry the same request/);
+  assert.ok(errors[0] instanceof Error);
+  assert.match(errors[0].message, /retry the same request/);
   await item.act();
   assert.equal(sent[0], sent[1]);
   assert.equal(sent[1].expected.star_revision, 3);

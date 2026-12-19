@@ -19,7 +19,7 @@ function fixture() {
   link.dataset.topicId='kept-topic';link.textContent='The retained topic';topics.append(link);own.append(topics);host.append(own);aside.append(host);doc.body.append(aside);
   const oldPage=make('div','topic-navigation'),oldTopics=make('div','topics');oldPage.append(oldTopics);aside.append(oldPage);
   const calls=[],rail=Object.assign(Object.create(OutlineRail.prototype),{host,doc,run:0,
-    menus:{reset:()=>calls.push('menus')},dossiers:{begin:()=>calls.push('dossiers')},notebookStars:{begin:()=>calls.push('stars')},
+    menus:{reset:()=>calls.push('menus')},dossiers:{begin:()=>calls.push('dossiers')},notebookStars:{begin:()=>calls.push('stars')},imageStars:{begin:()=>calls.push('pictures')},
     outcomes:new Map([['w1',{own,rail:{invalidate:()=>calls.push('invalidate')}}]]),paintHeader:()=>calls.push('header')});
   return{doc,make,host,aside,own,topics,link,oldPage,oldTopics,rail,calls};
 }
@@ -35,5 +35,5 @@ test('1005/976 page ID retirement excludes retained outline rows and late callba
  const fresh=f.make('div','topics'),nav=f.make('div','topic-navigation');nav.append(fresh);f.aside.append(nav);
  assert.equal(f.doc.getElementById('topics'),fresh);retired.get('topics').textContent='late old response';
  assert.equal(f.link.textContent,'The retained topic');assert.equal(fresh.textContent,'');assert.equal(f.link.parent,f.topics);
- assert.deepEqual(f.calls,['menus','dossiers','stars','invalidate','header']);
+ assert.deepEqual(f.calls,['menus','dossiers','stars','pictures','invalidate','header']);
 });
