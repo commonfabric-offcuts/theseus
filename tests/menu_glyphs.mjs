@@ -83,6 +83,8 @@ export const APPROVED = Object.freeze({
   stack: { vb: '3 15 56 39', sw: '1.6', d: 'M10.6 37.4 4 40 26 53 54 43 47.4 38.8 M13.4 31.7 6 35 29 47 56 35 50.1 31.9 M8 29 32 41 58 28 34 16Z M21.5 29.6 35 23.2 M26.5 32.2 36 27.6' },
   // Item 676's shipped drawing, independently rendered from its pinned module.
   unwatched: shippedUnwatched,
+  // Wheelhouse schedule chip, from the v5 heartbeat drawing.
+  heartbeat: { vb: '0 0 16 16', sw: '1.6', d: 'M1 8.5h3l1.6-3.5 2.4 7 2-5 1.2 1.5H15' },
   // Item 738's approved cover refresh drawing, frozen independently of its implementation.
   refresh: { d: 'M20 10a8 8 0 1 0-1.8 7 M20 4v6h-6' },
   'still-needed': { d: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z M9 9a3 3 0 1 1 5.2 2c-1.2 1.3-2.2 1.4-2.2 3 M12 17.5h.01' },

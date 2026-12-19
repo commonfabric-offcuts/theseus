@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-"""The command journal's optional Core timestamp."""
+"""Command fingerprints, stored receipts and optional Core timestamps."""
 
+import hashlib
 import json
 
 from .contract import _identifier, _json
@@ -14,6 +15,10 @@ OPERATION_TIME_DOWN = ("DROP INDEX operations_recorded", "ALTER TABLE operations
 OPERATION_TIME_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM operations WHERE recorded_ms IS NOT NULL)"
 OPERATION_ACTOR_TIME_UP = ["CREATE INDEX operations_actor_recorded ON operations(actor_id, recorded_ms)"]
 OPERATION_ACTOR_TIME_DOWN = ("DROP INDEX operations_actor_recorded",)
+
+
+def operation_fingerprint(envelope):
+    return hashlib.sha256(_json(envelope).encode("utf-8")).hexdigest()
 
 
 def record_operation(db, actor, operation, fingerprint, kind, receipt, ms, *, writer=None):

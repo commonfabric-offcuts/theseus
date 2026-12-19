@@ -3,6 +3,7 @@ import { imageDensity, stepZoom, zoomKey } from './image-view.mjs';
 import { wheelDeltas } from './window-scroll.mjs';
 import { imageKey, imageTabGesture, imageWindowHref, messagePictures, openImageTab, pictureArrowKey, pictureArrows, pictureRun } from './image-window-links.mjs';
 import { attachmentMenuItems, imageAddress, verifiedImage } from './image-rail-menu.mjs';
+import { paintPictureStar } from './image-stars.mjs';
 import { imageUpdate } from './image-update.mjs';
 import { glyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -42,16 +43,19 @@ class ImageWindow {
     });
     frame.panel.classList.add('image-window');
     frame.more.setAttribute('aria-label', 'More image actions');
+    this.star = button(doc, '', null, 'Star picture');
+    this.star.hidden = true;
     this.askOrigin = {}; // Survives live media reloads, never a close and reopen.
     this.ask = button(doc, '', () => this.askForUpdate(), 'Ask for update');
     this.ask.hidden = true;
     this.copy = button(doc, '', () => this.copyImage.act(), 'Copy image');
     this.copy.title = 'Copy image';
     this.copy.append(glyph('copy', doc));
-    for (const control of [this.ask, this.copy]) {
+    for (const control of [this.star, this.ask, this.copy]) {
       control.className = 'floating-window-action';
       frame.header.insertBefore(control, frame.more);
     }
+    this.star.classList.add('picture-star');
     const current = () => this.current() && Boolean(this.media);
     this.readImage = () => verifiedImage(owner.handles, this.ref, current, this.media);
     [this.copyLink, this.copyImage, this.download] = attachmentMenuItems({
@@ -244,6 +248,7 @@ class ImageWindow {
     this.index = index;
     this.ref = next;
     this.preserveAspect = true;
+    this.star.hidden = true;
     this.media = this.update = null;
     this.ask.hidden = true;
     this.askOrigin = {};
@@ -268,6 +273,11 @@ class ImageWindow {
       const density = unchanged ? this.density : await imageDensity(media.blob);
       if (!current()) return;
       this.media = media;
+      const key = imageKey(this.ref), pressed = this.star.getAttribute('aria-pressed');
+      paintPictureStar(this.star, this.owner.handles, media,
+        () => this.current() && imageKey(this.ref) === key && this.media?.source.topic_id === media.source.topic_id,
+        this.owner.notice);
+      if (pressed !== this.star.getAttribute('aria-pressed')) this.menu?.close(false);
       this.density = density;
       const { source, attachment } = media;
       if (this.ref.useMessagePictures) this.setPictureRun(this.ref, source);
@@ -308,6 +318,7 @@ class ImageWindow {
   }
 
   unavailable() {
+    this.star.hidden = true;
     this.media = this.update = null;
     this.ask.hidden = true;
     this.menu?.close(false);
@@ -398,6 +409,7 @@ class ImageWindow {
     this.menu = openMessageMenu({ anchor, label: 'Image', selectRow: false, items: [
       ...(!this.ask.hidden ? [item(this.ask, this.ask.getAttribute('aria-label'), 'refresh')] : []),
       ...[this.copyImage, this.copyLink, this.download].map(action => ({ ...action, disabled: this.copy.disabled })),
+      ...(!this.star.hidden ? [{ label: this.star.title, glyph: 'star', act: this.star.onclick }] : []),
       { label: 'Open in new tab', keys: '⌘-click', glyph: 'openpage', disabled: !this.media,
         act: () => this.owner.win.open(imageWindowHref(this.ref), '_blank', 'noopener') },
       { label: 'Open message ›', glyph: 'chevron', disabled: !this.media,
@@ -515,7 +527,7 @@ export class ImageWindows {
 
   useWindows() { return this.desktop.matches && this.current(); }
 
-  open(ref, opener, saved = null) {
+  open(ref, opener, saved = null, { bottomRight = false } = {}) {
     if (!this.useWindows()) return;
     const key = imageKey(ref);
     let item = [...this.windows.values()].find(window => imageKey(window.ref) === key);
@@ -527,6 +539,13 @@ export class ImageWindows {
       item = new ImageWindow(this, ref, saved, opener);
       if (this.windows.has(key)) item.openingKey = Symbol(key);
       this.windows.set(item.openingKey, item);
+      if (bottomRight) {
+        item.frame.dockedPosition = (width, height) => {
+          // A portrait picture can change both dimensions once decoded.
+          if (item.frame.aspect) item.frame.dockedPosition = null;
+          return { x: this.win.innerWidth - width - 24, y: this.win.innerHeight - height - 24 };
+        };
+      }
       this.layer.append(item.frame.panel);
       item.frame.place();
       void item.load();

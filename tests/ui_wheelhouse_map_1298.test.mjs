@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dossierTiles, dossierMap } from '../web/wheelhouse-map.mjs';
+import { readWheelhouse } from '../web/wheelhouse.mjs';
 
 const rows = Array.from({ length: 12 }, (_, i) => ({
   root_id: 'm-' + i, title: 'Trail ' + i, stage: null, unread: 0, waits: false,
@@ -43,7 +44,7 @@ test('1298 wait, work and new states can coexist and clear independently', () =>
   assert.deepEqual(states({ waits: false, stage: null, unread: 0 }), [0, false, 0]);
 });
 
-test('1298 live map changes reuse only the supplied rows and preserve focus without repainting unchanged tiles', () => {
+function mapFixture() {
   const doc = {};
   const node = (tag, className, textContent) => ({
     tag, className, textContent, dataset: {}, ownerDocument: doc, children: [],
@@ -52,7 +53,11 @@ test('1298 live map changes reuse only the supplied rows and preserve focus with
     replaceChildren(...items) { this.children = items; },
     focus() { doc.activeElement = this; },
   });
-  const section = node('section'), openCount = node('span');
+  return { doc, node, section: node('section'), openCount: node('span') };
+}
+
+test('1298 live map changes reuse only the supplied rows and preserve focus without repainting unchanged tiles', () => {
+  const { doc, node, section, openCount } = mapFixture();
   let opener;
   const update = dossierMap(section, { node, openCount, link: (id, label, kind) => node('a', kind, label),
     current: () => true, openDock: button => { opener = button; } });
@@ -80,4 +85,47 @@ test('1298 live map changes reuse only the supplied rows and preserve focus with
   update([]);
   assert.equal(openCount.textContent, ' · 0 open dossiers');
   assert.equal(section.children.length, 0);
+});
+
+test('1409 reads tile activity with the summary and matches by root across a local reorder', async () => {
+  const { node, section, openCount } = mapFixture();
+  const asOf = 100_000_000;
+  const details = [
+    { root_id: 'm-1', now: 'Checking **weather**', replies: 41, last_ms: asOf - 360_000 },
+    { root_id: 'm-0', now: null, replies: 0, last_ms: asOf - 3_600_000 },
+    { root_id: 'm-4', now: 'Old entry', replies: 8, last_ms: asOf },
+  ];
+  const reads = [];
+  const result = await readWheelhouse({ topicId: 'trail', viewer: 'reader', current: () => true,
+    read: async name => {
+      reads.push(name);
+      if (name === 'topic_pulse') return { topic_id: 'trail', pulse: { revision: 1 }, asks: [],
+        activity: { end_ms: asOf }, tiles: details };
+      return { items: [] };
+    } });
+  const update = dossierMap(section, { node, openCount, link: (id, label, kind) => node('a', kind, label),
+    details: result.tiles, asOf: result.activity.end_ms });
+  const lines = () => section.children[1].children.map(el => el.children.slice(1).map(line => line.textContent));
+  const working = { ...rows[1], unread: 2, stage: 'Working' };
+  const pending = { ...rows[2], unread: 3, stage: 'Checking' };
+  update([rows[0], working]);
+  assert.deepEqual(lines(), [['Open', '0 · 1 h'], ['Checking weather', '41 · 6 min']]);
+  assert.match(section.children[1].children[1]['aria-label'], /2 unread · 41 replies · Last activity 6 min ago/);
+  update([pending, working, rows[0]]);
+  assert.deepEqual(lines(), [['Checking', '3 unread'], ['Checking weather', '41 · 6 min'], ['Open', '0 · 1 h']]);
+  assert.deepEqual(reads, ['topic_pulse', 'releases']);
+});
+
+test('1409 untimed messages keep the count without inventing a time, and recent and older ages stay compact', () => {
+  const { node, section, openCount } = mapFixture();
+  const asOf = 200_000_000;
+  const details = [null, asOf, asOf - 2 * 86400000].map((last_ms, i) => ({
+    root_id: rows[i].root_id, now: null, replies: 1, last_ms,
+  }));
+  const update = dossierMap(section, { node, openCount, link: () => node('a'), details, asOf });
+  update(rows.slice(0, 3));
+  const entries = section.children[1].children;
+  assert.deepEqual(entries.map(el => el.children.at(-1).textContent), ['1', '1 · now', '1 · 2 d']);
+  assert.doesNotMatch(entries[0].title, /Last activity/);
+  assert.match(entries[1].title, /1 reply · Last activity just now/);
 });

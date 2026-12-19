@@ -5,7 +5,7 @@ from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, rec
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
-from . import addressing, dossier_wakes
+from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects
@@ -988,6 +988,7 @@ class Conversation:
             # A whisper never moves these: they point at the message, which nobody else can open.
             db.execute("UPDATE topic_summaries SET message_count=message_count+1," + OTHER_MESSAGE + ",latest_message_id=?2 WHERE topic_id=?3",
                        (actor, message_id, topic_id))
+            pulse_cadence.published(db, topic_id, sent_ms)
         question_back = not record_only and record_question_back(
             db, message_id, parent, actor, private, intent, snapshot["addressees"])
         settles = not record_only and not question_back and self._reply_settles_ask(
@@ -1235,6 +1236,8 @@ class Conversation:
         from .ask_choice_views import reply_choice
         ref = args.get("source_ref", args)
         source = self._source(db, actor, ref, include_edit_echo=True)
+        if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal")):
+            self._source_image_stars(db, actor, source)
         if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal") or source.get("withdrawal")):
             current = source["revision"]
             if "edit_history_before" in ref:

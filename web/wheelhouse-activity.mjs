@@ -33,7 +33,7 @@ export function activityPlot(activity, asks, deployments, looked) {
 }
 
 let nextChart = 0;
-export function activityChart(doc, plot, working) {
+export function activityChart(doc, plot, working, compact = false) {
   const node = (tag, className, text = '') => {
     const el = doc.createElement(tag);
     el.className = className;
@@ -47,13 +47,14 @@ export function activityChart(doc, plot, working) {
   };
   const chart = node('div', 'wh-chart'), graph = node('div', 'wh-graph');
   const image = svg('svg', { viewBox: '-5 -2 490 92', preserveAspectRatio: 'none', role: 'img',
-    'aria-label': `Messages per hour over 24 hours, ${plot.questions.length} open asks for you, ${plot.releasesKnown ? plot.releases.length + ' releases' : 'releases unavailable'}, ${plot.births} new dossiers` });
+    'aria-label': compact ? `Messages per hour over 24 hours, ${plot.questions.length} open asks for you` :
+      `Messages per hour over 24 hours, ${plot.questions.length} open asks for you, ${plot.releasesKnown ? plot.releases.length + ' releases' : 'releases unavailable'}, ${plot.births} new dossiers` });
   const id = 'wheelhouse-fill-' + ++nextChart;
   const fill = svg('linearGradient', { id, x2: '0%', y2: '100%' });
   for (const [offset, opacity] of [[0, .26], [1, .02]])
     fill.append(svg('stop', { offset, 'stop-color': 'var(--accent)', 'stop-opacity': opacity }));
   image.append(fill);
-  if (plot.shade < 479) {
+  if (!compact && plot.shade < 479) {
     image.append(svg('rect', { x: plot.shade, y: 0, width: 480 - plot.shade, height: 80, fill: 'var(--accent)', opacity: .07 }));
     const label = svg('text', { x: Math.min(386, plot.shade + 4), y: 75, fill: 'var(--muted)', 'font-size': 10 });
     label.textContent = 'since you looked';
@@ -64,12 +65,13 @@ export function activityChart(doc, plot, working) {
   for (const at of plot.releases)
     image.append(svg('path', { d: `M${at} 8 V80`, stroke: 'var(--muted)', opacity: .45, 'stroke-dasharray': '1 3' }),
       svg('path', { d: `M${at} 2 l5 5 -5 5 -5 -5 Z`, fill: 'var(--ink)' }));
-  for (const at of plot.ticks)
+  if (!compact) for (const at of plot.ticks)
     image.append(svg('path', { d: `M${at} 80 v6`, stroke: 'var(--muted)', 'stroke-width': 1.5 }));
   image.append(svg('path', { d: plot.line, stroke: 'var(--accent)', 'stroke-width': 2.5, fill: 'none' }),
     svg('circle', { cx: 480, cy: plot.last, r: 3, fill: 'var(--accent)' }));
   for (const [cx, cy] of plot.questions)
     image.append(svg('circle', { cx, cy, r: 5, fill: 'var(--highlight)', stroke: 'var(--paper)', 'stroke-width': 2 }));
+  if (compact) return image;
   const axis = node('div', 'wh-axis');
   for (const hour of plot.hours) axis.append(node('span', '', new Date(hour).toLocaleTimeString([], { hour: 'numeric' })));
   axis.append(node('span', '', 'now'));

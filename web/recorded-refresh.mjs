@@ -16,7 +16,7 @@ export function recordedInvalidation(windows) {
       if (['workspace', 'participation'].includes(kind)) return all();
       if (['actors', 'draft', 'submission', 'note', 'edit_session', 'yours', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'reaction', 'edit', 'message_design'].includes(kind)) continue;
       if (kind === 'memory_read') add('read', 'shown');
-      else if (['memory_star', 'outcome_order', 'outcome_color', 'unfollowed_outcomes'].includes(kind)) continue; // Shell owns these projections.
+      else if (['image_star', 'memory_star', 'outcome_order', 'outcome_color', 'unfollowed_outcomes'].includes(kind)) continue; // Shell owns these projections.
       else if (kind === 'topic_order') add('topics');
       else if (kind === 'mark') add('marks', 'unread', 'tagRows', 'read', 'topics', 'conversation');
       else if (kind === 'delivery') add('marks', 'unread', 'tagRows', 'read', 'topics', 'conversation', 'wakes');
@@ -111,21 +111,22 @@ export class RecordedActionChanges {
     // A Reader source can live outside the open topic/outcome. Keep its
     // current-revision check rather than infer absence from these scopes.
     if (this.shown()) dirty.add('shown');
-    return { dirty, accept: () => { if (this.current() && identity === this.identity()) this.cursors = checkpoints; } };
+    return { dirty, windows, accept: () => { if (this.current() && identity === this.identity()) this.cursors = checkpoints; } };
   }
 }
 
 export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, owners, checkpoints, onMemoryStars = null }) {
   const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, onMemoryStars });
   const before = changes.baseline(checkpoints).catch(() => false);
-  const reload = follow(async (dirty, _outlineReturn, openingTrigger) => {
+  const reload = follow(async (dirty, _outlineReturn, openingTrigger, windows) => {
     if (!current()) return false;
     const selected = dirty ?? recordedReads(), results = [];
     if (selected.has('pipeline') || selected.has('topics')) results.push(await owners.sections(dirty, openingTrigger));
     for (const name of ['conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']) {
       if (!current()) return false;
       if (selected.has(name)) results.push(await (name === 'participants'
-        ? owners.participants(!dirty || selected.has('seatPeople')) : owners[name](openingTrigger)));
+        ? owners.participants(!dirty || selected.has('seatPeople')) : name === 'unread'
+          ? owners.unread(openingTrigger, windows) : owners[name](openingTrigger)));
     }
     return current() && results.every(value => value !== false);
   }, changes, before, false, !checkpoints);

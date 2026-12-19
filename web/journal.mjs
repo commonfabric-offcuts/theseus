@@ -1,4 +1,5 @@
 import { timingCall } from './action-timing.mjs';
+import { isBusy } from './api.mjs';
 import { editorKey as keyFor, holdsWriting } from './editor.mjs';
 import { ownsBytes, readableUploads } from './upload-state.mjs';
 const containsBytes = (value, seen = new Set()) => {
@@ -7,6 +8,42 @@ const containsBytes = (value, seen = new Set()) => {
   seen.add(value);
   return (value instanceof Map ? [...value.keys(), ...value.values()] : value instanceof Set ? [...value] : Object.values(value)).some(v => containsBytes(v, seen));
 };
+
+// A committed preparation can already have cleared the server draft. Between
+// that durable receipt and the first dispatch there is no send attempt yet.
+// After an unrecorded busy answer the same reservation is still undelivered.
+function undeliveredReply({ context, attempts }, item) {
+  const receipt = item.prepareReceipt;
+  if (!item.preparationConfirmed || item.receipt || !item.prepareOperationId ||
+      item.topicId !== context.topicId || item.sourceRef?.kind !== context.sourceRef.kind ||
+      item.sourceRef.id !== context.sourceRef.id || receipt?.recorded !== true ||
+      receipt.instance_id !== context.instanceId || receipt.kind !== 'submission.prepare' ||
+      receipt.operation_id !== item.prepareOperationId || receipt.status !== 'committed' ||
+      receipt.result?.submission_id !== item.id || receipt.result.send_operation_id !== item.sendOperationId) return false;
+  const send = attempts.find(entry => entry?.envelope?.operation_id === item.sendOperationId ||
+    entry?.submissionId === item.id && entry.envelope?.kind === 'message.send');
+  if (!send) return true;
+  return send.submissionId === item.id && !send.detached && !send.receipt && send.dispatched === false &&
+    send.envelope.kind === 'message.send' && send.envelope.operation_id === item.sendOperationId && isBusy(send.error);
+}
+
+function interruptedReply(saved) {
+  if (saved.context.kind !== 'reply' || saved.authorityRecovery || !Array.isArray(saved.submissions) ||
+      (saved.format === 2 && !readableUploads(saved))) return false;
+  return saved.submissions.some(item => {
+    if (!item || item.detached || !item.id) return false;
+    if (item.status === 'refused') return item.receipt?.error?.code === 'SEND_NOT_RECEIVED' &&
+      (item.waitingForBox || item.restoredWriting && item.restoredVersion === saved.localVersion && holdsWriting(saved.draft));
+    const preparing = item.status === 'preparing';
+    if (!preparing && item.status !== 'prepared') return false;
+    const operation = preparing ? item.prepareOperationId : item.sendOperationId;
+    if (!operation || !Array.isArray(saved.attempts)) return false;
+    if (!preparing && undeliveredReply(saved, item)) return true;
+    return saved.attempts.some(entry =>
+      entry?.submissionId === item.id && !entry.detached && entry.dispatched && !entry.receipt &&
+      entry.envelope?.operation_id === operation && entry.envelope.kind === (preparing ? 'submission.prepare' : 'message.send'));
+  });
+}
 
 // Unacknowledged browser work, never a replacement for AIM's canonical store.
 export class RecoveryJournal {
@@ -246,7 +283,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   // rows without the same scope checks and lifetime ownership as discovery.
   const hintKey = 'aim-next-recovery-hint:' + scope;
   let previousWriter = null;
-  try { previousWriter = sessionStorage.getItem(hintKey); sessionStorage.setItem(hintKey, writerId); } catch { /* hints are optional */ }
+  try { previousWriter = win.sessionStorage.getItem(hintKey); win.sessionStorage.setItem(hintKey, writerId); } catch { /* hints are optional */ }
 
   const scopedKey = key => {
     let parts; try { parts = JSON.parse(key); } catch (error) { throw Error('Invalid recovery editor identity.', { cause: error }); }
@@ -602,6 +639,27 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
     close: () => { database.close(); release(); },
   }, writerId);
   journal.previousWriter = previousWriter;
+  // A reload continues this tab's interrupted send only. The tab hint is
+  // never sufficient to claim another writer's data. Hold both Web Locks
+  // and move the one active row atomically without creating a draft version.
+  if (win.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload' &&
+      previousWriter !== writerId && /^[0-9a-f-]{36}$/.test(previousWriter ?? '')) {
+    journal.resumeInterruptedSend = key => journal.enqueue(scopedKey(key), () => borrow(previousWriter, granted => {
+      if (!granted || !held.has(writerId)) return null;
+      const id = JSON.stringify([key, previousWriter]), own = journal.id(key);
+      return transact('readwrite', (store, finish, get) => get(id, row => {
+        if (!valid(row, key) || row.id !== id || row.active !== 1 || row.superseded_by) return;
+        if (!interruptedReply(row.snapshot)) return;
+        get(own, target => {
+          if (target) return;
+          const resumed = { ...row, id: own, writerId, stamp: crypto.randomUUID() };
+          store.put(resumed);
+          store.delete(id);
+          finish(resumed);
+        });
+      }));
+    }));
+  }
   if (person) journal.keepForSignIn = () => {
     // Retain only this tab's writer ID, never any words or credentials.
     // Confirmed bootstrap and the original writer lock gate opening the rows.

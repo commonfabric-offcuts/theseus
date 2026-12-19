@@ -100,8 +100,12 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-folder-name[hidden]~.ol-folder-actions{display:none}
 .ol-folder>.rail-line{margin:.1rem .3rem .3rem 1.15rem}
 .ol-folder-name:hover{background:var(--rail-hover,var(--row-hover))}
-.ol-folder-name>.glyph{flex:none;color:var(--muted)}
-.ol-folder-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ol-folder-name>.glyph{flex:none;width:.85rem;height:.85rem;color:var(--muted)}
+.ol-folder-name>.ol-folder-title{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:.72em;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)
+}
+.ol-folder-name[aria-selected=true]>:is(.ol-folder-title,.glyph){color:inherit}
 .ol-folder-marks{display:inline-flex;align-items:center;gap:.25rem;flex:none;margin-inline-start:auto;opacity:var(--folder-badge-opacity)}
 .ol-folder-marks>.unread-count{margin:0}
 .ol-folder-marks>.unread-count:has(~.topic-state.mine){margin-inline-end:.2rem}
@@ -262,7 +266,8 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .ol-own{position:relative}
 .ol-topics a.nav-item[hidden],.ol-topics .ol-dossiers[hidden],.ol-topic-list>[data-rail-fold=folded],
 .ol-own[data-rail-folded] .ol-core-more,
-.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers,.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers{display:none!important}
+.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers,.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers,
+.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers+.ol-dossiers{display:none!important}
 .ol-topics button.ol-topic-more{display:flex;align-items:center;width:100%;min-height:28px;height:28px;margin:.1rem 0;padding:0 .65rem 0 calc(.65rem + 1px);border:0;border-radius:.5rem;background:transparent;color:var(--muted);font-size:12.5px;font-weight:400;line-height:1.2;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
 .ol-topics button.ol-topic-more:hover{background:var(--rail-hover,var(--row-hover));color:var(--ink)}
 @media(prefers-color-scheme:light){:root[data-look=paper] .ol-topics button.ol-topic-more:not(:hover){color:#535b61}}
@@ -439,6 +444,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 }
 #outline .ol-dossier[data-dossier-id]>.unread-count{order:1;flex:none;margin:0}
 .ol-dossier:hover{background:var(--soft)}
+.ol-image>.glyph{width:.9em;height:.9em;vertical-align:-.08em;color:inherit}
 .ol-dossiers>button{display:block;min-height:44px;padding:.35rem .5rem;color:var(--accent);background:transparent;border:0;text-align:left;font-size:.8rem;max-width:100%}
 .ol-dossiers>[role=status]{display:block;font-size:.8rem;overflow-wrap:anywhere}
 .ol-dossiers:empty{margin-bottom:0}
