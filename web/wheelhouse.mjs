@@ -11,6 +11,7 @@ import { mayAnswer, reactionsOf } from './reactions.mjs';
 import { groupCounts, WORD } from './targets-words.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { pair, samePin } from './upload-state.mjs';
 import { activityChart, activityPlot } from './wheelhouse-activity.mjs';
 
 export function workers(topic, participants, end) {
@@ -256,22 +257,18 @@ export class TopicWheelhouse {
     if (visit?.pending || visit?.askIds?.has(id)) this.refresh();
   }
 
-  async update(button, revision, current) {
+  async update(button, revision, current, pin) {
     const { authority, bootstrap, topicId, command, status } = this.options;
     if (this.sending || !current() || this.options.context().readOnly) return;
-    const { authority_id, authority_epoch } = authority();
-    // A retry keeps the captured request. A new summary is a new destination.
-    if (this.request?.expected.pulse_revision !== revision) {
+    // Never send from a card read on an earlier connection. A fresh card
+    // can start a new request, but must never rebind an unconfirmed one.
+    if (!samePin(pin, authority())) return this.refresh();
+    if (this.request?.expected.pulse_revision !== revision || !samePin(pin, this.request.expected.authority)) {
       this.request = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
         kind: 'topic.pulse_refresh', target: { topic_id: topicId }, args: {},
-        expected: { pulse_revision: revision, authority: { authority_id, authority_epoch } } };
+        expected: { pulse_revision: revision, authority: pair(pin) } };
     }
     const request = this.request;
-    if (request.expected.authority.authority_id !== authority_id ||
-        request.expected.authority.authority_epoch !== authority_epoch) {
-      status(Error('The unconfirmed Wheelhouse request belongs to an earlier connection.'));
-      return;
-    }
     this.sending = true;
     button.setAttribute('aria-disabled', 'true');
     const settle = receipt => {
@@ -281,7 +278,9 @@ export class TopicWheelhouse {
         receipt.result.revision === revision;
       if (!committed && receipt.status !== 'rejected') return false;
       if (this.request === request) this.request = null;
-      return committed;
+      // A matching recorded conflict means the requested update arrived
+      // first. Reread it without showing a writing error to the reader.
+      return committed || receipt.error?.code === 'REVISION_CONFLICT';
     };
     try {
       const receipt = await command(request, { onChecked: answer => {
@@ -290,8 +289,7 @@ export class TopicWheelhouse {
       } });
       if (!settle(receipt)) throw Error(receipt?.error?.message || 'The Wheelhouse update request was not confirmed.');
     } catch (error) {
-      settle(error.details);
-      if (current()) status(error);
+      if (!settle(error.details) && current()) status(error);
     } finally {
       this.sending = false;
       // Only a fresh read can turn the glyph into dots. A changed summary
@@ -309,11 +307,13 @@ export class TopicWheelhouse {
     const current = () => this.visit === visit && host.isConnected && this.options.current();
     if (!current()) return;
     visit.pending = true;
+    const pin = pair(this.options.authority());
     readWheelhouse({ ...this.options, current }).then(data => {
       if (!current() || !data || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       visit.askIds = new Set(data.asks?.map(ask => ask.message_id));
-      const update = button => this.update(button, data.pulse?.revision ?? 0, current);
+      if (data.refresh?.pending) this.request = null;
+      const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
       const context = { ...this.options, ...this.options.context(), looked, current,
         sending: this.sending, update,
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };

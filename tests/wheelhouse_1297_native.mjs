@@ -93,9 +93,15 @@ try {
       await verifyPencilBuild(page, build);
       await card.locator('.wh-empty').waitFor();
       await shot('empty');
-      assert.equal(await request.locator('svg').getAttribute('width'), '15');
-      const size = await request.boundingBox();
-      assert.deepEqual([size.width, size.height], [36, 36]);
+      // The initial live reread can replace the whole card. Measure the
+      // mounted button and its glyph together, in the same browser frame.
+      const size = await page.waitForFunction(() => {
+        const el = document.querySelector('#messages .wheelhouse .wh-update');
+        if (!el?.getClientRects().length) return null;
+        const { width, height } = el.getBoundingClientRect();
+        return [width, height, el.querySelector('svg')?.getAttribute('width')];
+      });
+      assert.deepEqual(await size.jsonValue(), [36, 36, '15']);
       await press(request);
       await dots.waitFor();
       await shot('empty-waiting');
