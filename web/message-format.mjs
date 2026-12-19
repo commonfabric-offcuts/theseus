@@ -951,8 +951,8 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
   return sentencePart(el(doc, 'span', 'md-block md-p', inline(block.words), span), block);
 }
 
-export function sourceSpan(node) { return SOURCE.get(node); }
-export { sourceSpan as tableSourceSpan, sourceSpan as listItemSourceSpan };
+export function tableSourceSpan(node) { return SOURCE.get(node); }
+export function listItemSourceSpan(node) { return SOURCE.get(node); }
 
 export function inheritSourceSpan(node, source, through = source) {
   const span = SOURCE.get(source);
@@ -1651,6 +1651,9 @@ export function passageSpans(text, doc = globalThis.document, displayRules = [])
   SPANS.delete(key); SPANS.set(key, spans);
   return spans;
 }
+
+// Source intervals for the editor's blocks and inline delimiters.
+export function sourceSpan(node) { return SOURCE.get(node); }
 
 // A displayed label is one editing unit, even when it contains nested marks.
 export function atomicLinkSpan(node) {
