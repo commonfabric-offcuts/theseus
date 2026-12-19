@@ -120,6 +120,7 @@ try {
           window.watchReturn.disconnect();
           return window.caughtDuringReturn;
         }), false, 'Caught up appeared while restoring');
+        await page.locator('#inline-center-dossier-reply textarea:visible').first().waitFor();
         await shot('return-' + turn);
       }
       const viewRead = url => url.pathname === '/api/view';
@@ -141,7 +142,8 @@ try {
         await press(retry);
         await check(first, body);
       }
-      phase = 'switch tabs during return';
+      const reselect = !phone && look === 'paper';
+      phase = reselect ? 'reselect current topic during return' : 'switch tabs during return';
       await visit(away);
       await caught.waitFor();
       const gate = Promise.withResolvers();
@@ -159,15 +161,18 @@ try {
         reading.catch(() => {});
         await visit(topic);
         await reading;
-        await press(page.getByRole('tab', { name: tab, exact: true }));
+        if (reselect) await visit(topic);
+        else {
+          await press(page.getByRole('tab', { name: tab, exact: true }));
+          await page.locator('body[data-topic-' + tab.toLowerCase() + ']').waitFor();
+        }
         assert.ok(held.length, 'the returning list must still be pending');
-        await page.locator('body[data-topic-' + tab.toLowerCase() + ']').waitFor();
       } finally {
         gate.resolve();
         await Promise.all(held);
         await page.unroute(viewRead, holdList);
       }
-      await press(page.getByRole('tab', { name: 'Feed', exact: true }));
+      if (!reselect) await press(page.getByRole('tab', { name: 'Feed', exact: true }));
       await check(first, body);
       phase = 'explicit link';
       const second = await post('Pack a spare water bottle.');

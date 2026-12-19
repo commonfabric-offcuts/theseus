@@ -9230,7 +9230,9 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
     anchor === strip ? Math.min(landingTop, bounds.top + window.scrollY) : landingTop;
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   if (roomy) roomy.scrollY = window.scrollY;
-  if (focus && !(fromPost && inline?.writingDossier)) {
+  // Like an automatic queue choice, a topic return must not focus
+  // a card and open its tools over the first line of the message.
+  if (focus && !savedPlace?.single && !(fromPost && inline?.writingDossier)) {
     title.tabIndex = -1;
     (atCard ? cardIn(oldEntry) ?? title : title).focus({ preventScroll: true });
   }
@@ -13322,10 +13324,17 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   const serial = topicNavigation.serial;
   // A press on a rail row whose move went nowhere (the place being read, or a
   // move the guard refused) lands as a move does (in-place-navigation.mjs).
-  try { const moved = await pending; if (!moved) shell.stayed(); return moved; }
+  const stayed = () => {
+    shell.stayed();
+    // Re-selecting the same row superseded the pending landing, but
+    // no new page will arrive to resume its saved center.
+    if (landing === landingSerial && singleDossier?.returning && !topicAgents && !topicKnowledgeHost)
+      resumeDossierReturn();
+  };
+  try { const moved = await pending; if (!moved) stayed(); return moved; }
   catch(error) {
     if(serial!==topicNavigation.serial)return;
-    shell.stayed();
+    stayed();
     stayedWhy(error);
   }
 }
