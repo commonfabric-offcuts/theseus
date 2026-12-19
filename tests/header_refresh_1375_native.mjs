@@ -54,7 +54,7 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
   try {
     page.setDefaultTimeout(8000);
     page.on('pageerror', e => result.errors.push(e.message));
-    await page.addInitScript(look => {
+    await page.addInitScript(({ look, savedName, title }) => {
       localStorage.setItem('theseus-look', look);
       const set = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
@@ -71,16 +71,14 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
             await new Promise(resolve => { window.releaseRefresh = resolve; });
           }
         }
-        return send.call(this, input, init);
+        const response = await send.call(this, input, init);
+        // Core accepts at most 200 characters. Also stress the real renderer
+        // with a 300-character name in the fixture's read responses only.
+        if (!title || !String(input).endsWith('/api/view')) return response;
+        const body = (await response.text()).replaceAll(JSON.stringify(savedName), JSON.stringify(title));
+        return new Response(body, { status: response.status, headers: response.headers });
       };
-    }, look);
-    // Core accepts at most 200 characters. Also stress the real renderer
-    // with a 300-character name in the fixture's read responses only.
-    if (from === 'header') await page.route('**/api/view*', async route => {
-      const response = await route.fetch();
-      const body = (await response.text()).replaceAll(JSON.stringify(savedName), JSON.stringify(title));
-      await route.fulfill({ response, body });
-    });
+    }, { look, savedName, title: from === 'header' ? title : null });
     await page.goto(origin + '/?topic=refresh-' + key);
     await page.locator('body[data-ready=true]').waitFor();
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
@@ -127,7 +125,10 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
     const source = from === 'corner' ? corner : update;
     const activate = async () => {
       await show();
-      if (!phone && from === 'header') await update.press('Enter');
+      if (!phone && from === 'header') {
+        await page.mouse.move(1, 1);
+        await update.press('Enter');
+      }
       else {
         if (!phone && from === 'corner') await section.locator(':scope > .dossier-cover').hover({ position: { x: 8, y: 12 } });
         await press(source);
@@ -157,9 +158,15 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
     assert.equal(answer.status, 'committed', JSON.stringify(answer));
     await page.waitForFunction(id => {
       const b = document.querySelector('[data-dossier="' + id + '"] .stack-tools [data-tool=update]');
-      return b?.disabled && /^(Asked|Awaiting) /.test(b.getAttribute('aria-label'));
+      return b?.getAttribute('aria-disabled') === 'true' && /^(Asked|Awaiting) /.test(b.getAttribute('aria-label'));
     }, id);
     result.pending = await update.getAttribute('aria-label');
+    if (!phone && from === 'header') {
+      assert.ok(await update.evaluate(b => b === document.activeElement && getComputedStyle(b).opacity === '1'));
+      await page.keyboard.press('Space');
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.tool), 'archive');
+    }
     if (!bare) assert.equal(await corner.getAttribute('aria-label'), result.pending);
     const sends = await page.evaluate(() => window.sends);
     assert.equal(sends.length, 1);
@@ -168,7 +175,7 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
     await show();
     await page.screenshot({ path: join(out, key + '-pending.png') });
     await cover('The signs are at the workshop.');
-    await tools.locator('[data-tool=update]:enabled').waitFor();
+    await tools.locator('[data-tool=update][aria-disabled=false]').waitFor();
     assert.equal(await update.getAttribute('aria-label'), idle);
     assert.equal(await corner.getAttribute('aria-label'), idle);
     assert.deepEqual(result.errors, []);
@@ -178,10 +185,7 @@ async function check(browser, { origin, agent, actor }, width, look, from) {
     result.failure = error.stack;
     await page.screenshot({ path: join(out, key + '-failure.png') });
     throw error;
-  } finally {
-    await page.unrouteAll({ behavior: 'wait' });
-    await page.close();
-  }
+  } finally { await page.close(); }
 }
 let browser;
 try {

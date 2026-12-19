@@ -134,7 +134,8 @@ test('840 a recorded first-cover request has one status line and does not offer 
   f.state.again();
   assert.equal(f.section().querySelectorAll('.refresh-request-line').length, 1);
   const update = f.tools().querySelector('[data-tool=update]');
-  assert.equal(update.disabled, true);
+  assert.equal(update.getAttribute('aria-disabled'), 'true');
+  assert.ok(!update.disabled, 'pending stays in keyboard order');
   assert.equal(update.getAttribute('aria-label'), 'Asked writer to write a cover');
   assert.equal(f.menu(false).first.some(row => row.label === 'Ask for a cover'), false);
   assert.equal(f.sent.length, 0);
@@ -147,6 +148,22 @@ test('1375 missing storage reports a first-cover error only on use and sends not
   await update.onclick({ stopPropagation() {} });
   assert.equal(f.sent.length, 0);
   assert.match(f.section().querySelector('.cover-refresh-status').text, /storage is unavailable/);
+});
+
+test('1375 a first-cover error stays after the separate title bar, including before repaint', async t => {
+  const f = fixture(t);
+  f.state.singleDossierRoot = 'root';
+  f.state.again();
+  const header = f.section().querySelector('.stack-frame-head');
+  assert.ok(header);
+  await f.tools().querySelector('[data-tool=update]').onclick({ stopPropagation() {} });
+  const error = f.section().querySelector('.cover-refresh-status');
+  assert.ok(error);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(f.section().children.slice(0, 2).map(node => node === header ? 'header' : node === error ? 'error' : '?'),
+      ['header', 'error']);
+    f.state.again();
+  }
 });
 
 test('1375 a first-cover failure appears once and retries the same operation from More', async t => {
@@ -172,7 +189,7 @@ test('1375 header and corner share busy, refusal, pending and completion on the 
   const check = (label, disabled) => {
     assert.equal(update.getAttribute('aria-label'), label);
     assert.equal(corner().getAttribute('aria-label'), label);
-    assert.equal(update.disabled, disabled);
+    assert.equal(update.getAttribute('aria-disabled'), String(disabled));
     assert.equal(update.dataset.pending, corner().dataset.pending);
   };
   const click = { stopPropagation() {} };
@@ -197,7 +214,10 @@ test('1375 header and corner share busy, refusal, pending and completion on the 
   check('Awaiting writer’s new cover', true);
   await update.onclick(click);
   assert.equal(f.sent.length, 2);
+  const dots = update.children[0];
+  assert.ok(dots);
   f.state.again();
+  assert.ok(update.children[0] === dots, 'live repaint keeps the waiting animation');
   check('Awaiting writer’s new cover', true);
   const updated = { ...cover, revision: 2, refresh_revision: 2, refresh: { state: 'completed' } };
   f.messages.get('root').acts = { cover: updated, cover_revision: 2, cover_refresh_revision: 2, cover_refresh: updated.refresh };

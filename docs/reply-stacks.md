@@ -1053,8 +1053,10 @@ its byline tools.
 
 Each glyph is a real button beside the first message's card, after its
 chevron, so Tab reaches them in order (Reply, cover request, Archive, ⋯,
-Close), skipping disabled or unavailable controls, then the
-dossier's messages (an open dossier's earlier-messages row first), and
+Close), skipping unavailable controls. A pending cover request remains
+focusable so its status is readable, but pressing it sends nothing.
+Tab then reaches the dossier's messages (an open dossier's earlier-messages
+row first), and
 Shift-Tab goes back. Each button has an accessible name, a tooltip and
 a 44px square touch target. They stand in a row with the
 chevron, as a message bar's buttons stand with each other, so ← and → go along

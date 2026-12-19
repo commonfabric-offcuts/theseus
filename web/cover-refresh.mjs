@@ -227,7 +227,8 @@ function activity(doc, target, context, existing = null, header = null) {
       : doc.createElement(pending && !inWindow ? 'span' : 'button');
     if (!header) control.className = isCover ? 'cover-refresh-glyph' : inWindow ? 'message-window-update' : 'message-update-activity';
     const name = windowState ? windowState.label + open : label;
-    control.setAttribute('aria-label', name);
+    const sameGlyph = header && control.getAttribute('aria-label') === name;
+    if (!sameGlyph) control.setAttribute('aria-label', name);
     control.dataset.pending = String(pending || busy);
     if (windowState) {
       const { waiting, until } = windowState;
@@ -240,9 +241,10 @@ function activity(doc, target, context, existing = null, header = null) {
       if (until) windowTimer = doc.defaultView.setTimeout(() => {
         if (host.isConnected) { draw(); runtime()?.paintWindowUpdate?.(); }
       }, until - Date.now() + 1);
-    } else if (!header || drawn !== label) {
-      control.replaceChildren(pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17));
-      if (header) drawn = label;
+    } else if (!sameGlyph) {
+      const icon = pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17);
+      if (header) control.replaceChildren(icon);
+      else control.append(icon);
     }
     if (header || (!legacy && (!pending || inWindow))) {
       control.type = 'button';
@@ -254,7 +256,8 @@ function activity(doc, target, context, existing = null, header = null) {
       };
     }
     if (header) {
-      control.disabled = pending || busy;
+      // Keep keyboard focus on the waiting dots. The click guard above
+      // enforces aria-disabled for pointer and keyboard activations.
       header.showError(error);
       return;
     }

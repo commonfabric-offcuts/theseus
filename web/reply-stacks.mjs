@@ -893,7 +893,7 @@ function nameTool(button, words) {
   if (button.getAttribute('aria-label') !== words) button.setAttribute('aria-label', words);
 }
 
-function paintHeaderRefresh(doc, section, p, cover, first, context, offered) {
+function paintHeaderRefresh(doc, section, p, cover, first, context, offered, bodyStart) {
   // With a sheet the corner already announces errors. Without one, show
   // the same status under the tab, outside the row of tool hit areas.
   const showError = error => {
@@ -904,7 +904,8 @@ function paintHeaderRefresh(doc, section, p, cover, first, context, offered) {
     }
     if (!p.requestError) {
       p.requestError = coverRequestError(doc);
-      section.insertBefore(p.requestError, section.firstChild);
+      const before = p.requestLine ?? bodyStart;
+      if (before.parentElement === section) section.insertBefore(p.requestError, before);
     }
     if (p.requestError.textContent !== error) p.requestError.textContent = error;
   };
@@ -2774,7 +2775,8 @@ function paintStack(section, stack, byId, context) {
   paintTools(p.tools, stack, shown, context, p.cover);
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
-  paintHeaderRefresh(doc, section, p, cover, firstTarget, coverContext, !unframed && stack.id === stack.dossier);
+  paintHeaderRefresh(doc, section, p, cover, firstTarget, coverContext,
+    !unframed && stack.id === stack.dossier, headEcho ?? head);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
   paintFolderColor(section, stack, colorOf);
   reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle ? [recordToggle] : []),
