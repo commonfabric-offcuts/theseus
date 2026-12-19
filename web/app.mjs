@@ -5089,6 +5089,7 @@ function registerOneDossierWorkflow(view) {
   const open = id => { if (target() && view.enabled) void Promise.resolve(view.open(id)).catch(status); };
   view.wheelhouse = new TopicWheelhouse({
     bootstrap, topicId, viewer: bootstrap.actor, open, read: readRecordCover, nameOf: displayActor,
+    openDock: opener => openDossiers.open(openDossiers.heading, opener),
     current: () => target() && view.enabled && !view.root && !feed.noticePage,
     pill: id => participantPill(views.participants.find(person => person.actor_id === id) ?? { actor_id: id }),
     context: () => ({ topic, title: topicDisplayTitle(topic), target: views.outcomeTarget,
