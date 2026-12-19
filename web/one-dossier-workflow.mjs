@@ -174,6 +174,7 @@ export class OneDossierWorkflow {
   // Only the automatic destination (including Caught up) belongs to this Undo.
   dismissal(root) {
     if (!this.centered(root)) return null;
+    const allowKept = this.view.inspectingKept;
     const current = this.sameSelection();
     let result, destination, still, preview, cleared;
     const selectNext = async departure => {
@@ -231,7 +232,7 @@ export class OneDossierWorkflow {
         if (this.dismissed.get(root) === result) this.dismissed.delete(root);
         if (still?.() && (this.centered(destination) || this.centered(root) || cleared && this.centered(null))) {
           // Opening the original also supersedes an unfinished advance.
-          void Promise.resolve(this.view.open(root)).catch(this.failed);
+          void Promise.resolve(this.view.open(root, { allowKept })).catch(this.failed);
         } else this.view.notify();
       },
     };
@@ -268,6 +269,7 @@ export class OneDossierWorkflow {
 
   async putAway({ archived = false, trash = null, advance = true, departure = null, observedMessage } = {}) {
     const { view } = this;
+    const allowKept = view.inspectingKept;
     const root = view.root, through = observedMessage ?? view.lastMessage();
     if (!root || !through || !this.centered(root)) return false;
     if (!advance) {
@@ -324,7 +326,7 @@ export class OneDossierWorkflow {
     const restoreDossier = () => {
       restoreQueue();
       restoreQueue = null;
-      return view.open(root);
+      return view.open(root, { allowKept });
     };
     try {
       if (trash) {
@@ -440,7 +442,7 @@ export class OneDossierWorkflow {
       // A fresh trackpad swipe can commit on the preview without changing
       // the pointer or keyboard reading-intent counter.
       if (preview && this.centered(preview) && stillPreviewing() && !this.followUp?.still()) {
-        try { await view.open(root, { focus: false }); }
+        try { await view.open(root, { focus: false, allowKept }); }
         catch { /* The failed clear still needs its own notice. */ }
       }
       if (!this.disposed && view.enabled) this.failed(error);

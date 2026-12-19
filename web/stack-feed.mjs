@@ -2330,12 +2330,21 @@ export class StackFeed {
     return [...this.messages().values()]
       .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
   }
+  // A live read can remove the old section before a positions read can
+  // project showingDoneAnswer. The pending choice still owns its Undo.
+  holdingDoneChoice(root) {
+    const choice = this.centerChoice;
+    if (!choice || choice.root !== root) return false;
+    const feedback = answerFeedback(this.doc, choice.askId, this.viewer, choice.revision);
+    return feedback?.phase === 'sending' || Boolean(feedback?.showingSaved);
+  }
   prepareDoneChoice(askId, group, current) {
     const stack = this.stackFor(askId), before = stack && positionOf(stack);
     if (!before || before.trashed) return null;
     const root = before.root_id;
     const center = this.singleDossierWorkflow?.dismissal(root);
     if (before.below && !center) return null;
+    if (center) this.centerChoice = { root, askId, revision: this.messages().get(askId)?.revision ?? 1 };
     const focus = this.doc.activeElement;
     const handOff = group?.contains(focus) && this.list.contains(group) ? this.focusAfterDossier(root) : null;
     const departure = this.archiveShelf()?.departing(this.state.sections?.get(stack.id));
