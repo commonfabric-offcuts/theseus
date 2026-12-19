@@ -72,7 +72,7 @@ function app({loaded=false, readerOpen=false}={}) {
         attention: { refresh: () => calls.push(['attention']) }, inline: { field: null }, writeTopicOnArrival: () => {} });
       const anchors = between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')");
       const notice = between('  const linkedFeed = openingMessageLink', '  if (dossierPaging) admitDossierPage');
-      const arrival = between('  finishWritingArrival = () => {', '  if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();');
+      const arrival = between('  const finishDossierArrival = () => {', '  if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();');
       await vm.runInContext(`(async () => {
         const arrivalNavigation = landingSerial;
         let finishWritingArrival;
@@ -206,6 +206,19 @@ for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-
   const f=app();const route={kind:'topic',id:'t',message:'root'};
   await (initial?f.initial(route):f.open(route));
   assert.equal(f.scope.reader.dialog.open,true);assert.equal(f.calls.filter(c=>c[0]==='openSource').length,1);
+});
+
+test('1406 a new destination clears the old dossier arrival during writing recovery', async () => {
+  const f = app();
+  const arrivals = [];
+  await f.initial({ kind: 'topic', id: 't', message: 'root' }, {
+    beforeRecovery: chooseNewDestination => {
+      f.scope.singleDossier = { arriving: () => true, notify() { arrivals.push(this.arriving); } };
+      chooseNewDestination();
+    },
+  });
+  assert.deepEqual(arrivals, [null]);
+  assert.equal(f.calls.some(call => call[0] === 'openSource'), false);
 });
 
 test('446 a superseded linked message clears its opening notice when writing recovers', async () => {

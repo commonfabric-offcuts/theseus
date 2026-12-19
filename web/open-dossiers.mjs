@@ -542,6 +542,9 @@ export class OpenDossiers {
 
   get railPage() { return this.singleDossier ? this.unfiltered : this.narrowed ?? this.unfiltered; }
 
+  // An empty Map is also the initial state while the first list is in flight.
+  get hasFullRows() { return this.unfiltered.listCount !== undefined; }
+
   fullRows() {
     const rows = [];
     for (const row of this.unfiltered.items.values()) {
