@@ -40,11 +40,12 @@ try {
         localStorage.setItem('theseus-rail-spacing', spacing);
         if (savedWidth) localStorage.setItem('theseus-rail-width', String(savedWidth));
       }, { look, spacing, savedWidth });
-      // New page lives in the Feed's Notebook section. The draft stays beside
+      // New page lives in the Knowledge resources. The draft stays beside
       // Knowledge without setting the body class used by saved pages.
       await page.goto(origin + '/?topic=t1' + (draft ? '' : '&page=' + note));
       if (draft) {
-        await page.locator('#things').getByRole('button', { name: '+ New page', exact: true }).click();
+        await page.getByRole('tab', { name: /^Knowledge/ }).click();
+        await page.locator('.knowledge-resources [data-key=notebook] .notebook-create').click();
       }
       const sheet = page.locator(draft ? '.notebook-draft-sheet[open]' : '#notebook-sheet-dialog[open]');
       await sheet.waitFor();
@@ -64,7 +65,7 @@ try {
         const rail = await page.locator('#rail').boundingBox();
         assert.equal(rail.width, savedWidth || { compact: 264, regular: 280, roomy: 288 }[spacing]);
       }
-      await press(page.getByRole('tab', { name: /^Knowledge/ }));
+      if (!draft) await press(page.getByRole('tab', { name: /^Knowledge/ }));
       await press(page.getByRole('button', { name: 'Harbor Field Guide Learns' }));
       const frame = page.locator('.wiki-page-frame');
       const contents = frame.getByRole('complementary', { name: 'Wiki Contents' });
@@ -95,9 +96,30 @@ try {
         await press(link);
         await page.waitForURL(url.href);
         click.route = new URL(page.url()).search;
-        await frame.getByRole('heading', { name: title, exact: true }).waitFor();
-        await frame.getByText(fact, { exact: true }).waitFor();
+        const heading = frame.getByRole('heading', { name: title, exact: true });
+        await heading.waitFor();
+        if (!phone) {
+          click.titleLines = await heading.evaluate(node =>
+            Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight)));
+          assert.ok(click.titleLines <= (title === project ? 5 : 1), JSON.stringify(click));
+        }
+        const sentence = frame.getByRole('button', { name: fact + '.', exact: true });
+        await sentence.waitFor();
         await page.screenshot({ path: join(output, name + '-' + record.clicks.length + '.png') });
+        if (!phone && title === project) {
+          await frame.getByRole('button', { name: 'Page actions', exact: true }).click();
+          const menu = page.getByRole('menu', { name: 'Page actions', exact: true });
+          await menu.waitFor();
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'hidden' });
+          await sentence.click();
+          const card = frame.locator('.wiki-fact-card-host[open]');
+          await card.waitFor();
+          const box = await card.boundingBox();
+          assert.ok(box.x + box.width <= click.rail.x);
+          await page.keyboard.press('Escape');
+          await card.waitFor({ state: 'hidden' });
+        }
       }
       if (!phone) {
         if (draft) {

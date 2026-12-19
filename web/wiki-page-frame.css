@@ -99,6 +99,20 @@
   border-color: var(--knowledge-line);
   color: var(--knowledge-ink);
 }
+/* A dock can leave only 16rem for the article. Keep tools beside the
+   avatar and give the title and actions their own full-width rows. */
+@media (min-width: 1280px) and (pointer: fine) {
+  body:is(.notebook-docked, :has(> .notebook-draft-sheet.notebook-docked[open])) .wiki-page-body {
+    container: docked-wiki-page / inline-size;
+  }
+}
+@container docked-wiki-page (max-width: 23rem) {
+  .wiki-page-header { padding-inline-end: 0; }
+  .wiki-page-headline { flex-direction: column; align-items: stretch; min-inline-size: 100%; }
+  .wiki-page-avatar[hidden] + .wiki-page-name { padding-block-start: 2.5rem; }
+  .wiki-page-header:not([data-long-title]) > .wiki-page-actions { max-inline-size: 100%; }
+  .wiki-page-header .wiki-page-title { font-size: 1.5rem; }
+}
 .wiki-copy-notice {
   position: absolute;
   inset-block-start: calc(100% + 6px);
