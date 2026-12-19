@@ -177,13 +177,16 @@ try {
         await press(outcome.locator(`a[data-topic-id="${id}"]`));
         await page.waitForURL(url => url.searchParams.get('topic') === id);
       };
-      const quiet = page.waitForResponse(response => {
-        if (!response.url().endsWith('/api/view')) return false;
-        const { name, args } = response.request().postDataJSON();
-        return name === 'topic_pulse' && args.topic_id === nearby;
-      });
-      await switchTopic(nearby);
-      await (await quiet).finished();
+      if (phone && await page.locator('#things-close').isVisible()) await press(page.locator('#things-close'));
+      const [quiet] = await Promise.all([
+        page.waitForResponse(response => {
+          if (!response.url().endsWith('/api/view')) return false;
+          const { name, args } = response.request().postDataJSON();
+          return name === 'topic_pulse' && args.topic_id === nearby;
+        }, { timeout: 15000 }),
+        switchTopic(nearby),
+      ]);
+      await quiet.finished();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(await page.locator('#feed-wheelhouse > *').count(), 0);
       await switchTopic(topic);
