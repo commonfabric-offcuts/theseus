@@ -40,7 +40,7 @@ function lineOf(words, cut) {
   return null;
 }
 
-// A block's first line of words: a list by its first item, a table by its head.
+// A block's first line of words, skipping empty items or table headings.
 function blockLine(block, cut) {
   if (block.kind === 'list') {
     for (const item of block.items) {
@@ -50,7 +50,10 @@ function blockLine(block, cut) {
     return null;
   }
   if (block.kind === 'table') {
-    const text = plainLine(block.head.cells.map(cell => cell.text).filter(Boolean).join(' | '));
+    const row = block.head.cells.some(cell => cell.text) ? block.head :
+      block.rows.find(line => line.cells.some(cell => cell.text));
+    if (!row) return null;
+    const text = plainLine(row.cells.map(cell => cell.text).filter(Boolean).join(' | '));
     return text ? { text, partial: false } : null;
   }
   return block.words ? lineOf(block.words, cut) : null;
