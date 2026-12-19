@@ -448,6 +448,8 @@ export class TopicWheelhouse {
       const details = this.options.context(feed);
       // An empty card belongs only on a writable caught-up page.
       if (!data.pulse && (feed || details.readOnly)) {
+        // Closing the schedule menu can remove the focused option.
+        const focused = !feed && this.card?.contains(host.ownerDocument.activeElement);
         visit.expanded = false;
         this.menu?.close();
         this.menu = null;
@@ -455,7 +457,6 @@ export class TopicWheelhouse {
         if (feed) {
           if (this.card) this.options.hold(() => this.card.remove());
         } else {
-          const focused = this.card?.contains(host.ownerDocument.activeElement);
           this.card?.remove();
           if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
           if (focused) host.querySelector('h2')?.focus({ preventScroll: true });

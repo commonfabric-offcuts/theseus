@@ -94,7 +94,11 @@ try {
             if (written) await card.getByRole('heading', { name: headline }).waitFor();
             else await card.locator('.wh-empty').waitFor();
             await card.getByRole('button', { name: 'Update now', exact: true }).waitFor();
-            await heading.focus();
+            if (!written && width === 390) {
+              await card.getByRole('button', { name: 'Wheelhouse updates · By hand' }).press('ArrowDown');
+              const option = card.getByRole('menuitemradio', { name: /^By hand/ });
+              assert.equal(await option.evaluate(node => document.activeElement === node), true);
+            } else await heading.focus();
             releaseLight();
           }
           if (written) {
@@ -109,7 +113,10 @@ try {
             await card.waitFor({ state: 'detached' });
             assert.equal(await heading.evaluate(node => getComputedStyle(node).clipPath), 'none');
           }
-          if (state === 'reached') assert.equal(await heading.evaluate(node => document.activeElement === node), true);
+          if (state === 'reached') {
+            assert.equal(await heading.evaluate(node => document.activeElement === node), true,
+              'focus belongs on the caught-up heading after the reached response');
+          }
           await heading.focus();
           assert.equal(await heading.evaluate(node => document.activeElement === node), true);
           assert.ok(reads.pulse >= 1);
