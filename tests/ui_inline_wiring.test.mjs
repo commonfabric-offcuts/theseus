@@ -234,7 +234,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
-    get defaultView() { return { ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
+    get defaultView() { return { ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
   const phoneForYou = get('phone-for-you');
   phoneForYou.hidden = true;
@@ -5323,14 +5323,14 @@ test('on the conversation page a folded context reply is never reported read whi
 
 // This suite's old sheet double only toggled `open`. 1026 waits for the
 // browser's queued close event; preserve its installed handler and once waiter.
-function closeSheet673(sheet) {
+function closeSheet673(sheet, schedule = queueMicrotask) {
   const installed = sheet.handlers.close, add = sheet.addEventListener.bind(sheet), waiters = [];
   sheet.addEventListener = (type, fn, options) => {
     if (type === 'close' && options?.once) waiters.push(fn); else add(type, fn, options);
   };
   sheet.close = function () {
     this.open = false;
-    queueMicrotask(() => { installed?.(); for (const fn of waiters.splice(0)) fn(); });
+    schedule(() => { installed?.(); for (const fn of waiters.splice(0)) fn(); });
   };
 }
 
@@ -7093,7 +7093,7 @@ function pencil894(answer, { popped = true } = {}) {
   f.inline.callbacks.edit = e => { saved.push(e.draft.body); return Promise.resolve(); };
   const sheet = f.inline.sheet; sheet.open = false;
   sheet.showModal = () => { sheet.open = true; };
-  sheet.close = () => { sheet.open = false; sheet.handlers.close?.(); };
+  closeSheet673(sheet, run => run());
   sheet.getBoundingClientRect = () => ({ height: 80 }); sheet.before = () => {};
   sheet.style.removeProperty = name => delete sheet.style[name]; sheet.style.setProperty = (name, value) => { sheet.style[name] = value; };
   f.document.defaultView.getComputedStyle = () => ({ marginTop: '0px', marginBottom: '0px' });
@@ -7154,6 +7154,19 @@ test('1007 supplies a new prefill to an empty Tell and preserves writing already
   f.sheet.close();
   assert.equal(f.editor.draft.body, 'Ask about Jordan.');
   assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
+});
+
+test('1404 changing the Wiki subject keeps writing and uses the new keeper instead of a prefill', () => {
+  const f = pencil894(null, { popped: false });
+  f.write('');
+  const wiki = { id: 'wiki-records', name: 'Records', topic_id: 't1', keeper: { id: 'keeper' } };
+  f.inline.popWikiMessage(wiki, null);
+  f.write('Keep my note about the harbor.');
+  const other = { ...wiki, id: 'wiki-maps', keeper: { id: 'maps' } };
+  f.inline.popWikiMessage(other, null, { prefill: 'A default question.' });
+  assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: other.id });
+  assert.deepEqual(f.editor.draft.addressees, ['maps']);
+  assert.equal(f.editor.draft.body, 'Keep my note about the harbor.');
 });
 
 test('1237 Tell from a Wiki front page keeps the Wiki subject and existing writing', () => {

@@ -159,12 +159,16 @@ export class Freshness {
     this.reads.delete(old);
     this.dirty.delete(key);
   }
-  invalidate(key, version = 0, force = false) {
+  invalidate(key, version = 0, force = false, actsVersion = key === 'acts' ? version : null) {
     const old = this.dirty.get(key);
-    if (!old || force || version > old.version) {
+    // Waiting carries the same actor version as the act that changed it.
+    // A mixed or forced refresh must still check every dependent list.
+    const combined = old?.actsVersion && old.actsVersion !== actsVersion;
+    if (!old || force || combined || version > old.version) {
       this.reads.get(old)?.stop();
       this.reads.delete(old);
-      this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial });
+      this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial,
+        ...(!old && !force && actsVersion && { actsVersion }) });
     }
   }
   // Live announces a commit before the scoped reads can say what changed.
@@ -258,7 +262,7 @@ export class Freshness {
           this.invalidate('actors', item.version);
         if (item.resource_kind === 'dossier_move' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('dossier_move', item.version);
         // Archive and Trash change which of this reader's asks can be reached from the topic bar.
-        if (item.resource_kind === 'waiting' && item.resource_id === this.topicId) this.invalidate('topic');
+        if (item.resource_kind === 'waiting' && item.resource_id === this.topicId) this.invalidate('topic', 0, false, item.version);
         if (item.resource_kind === 'whisper' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('whisper:' + item.version, item.version);
         if (item.resource_kind === 'topic_links' && item.resource_id === this.topicId) this.invalidate('topic_links', item.seq);
         // A thumbs-up or go-ahead answer on a message (docs/thumbs.md): its key names the message.
@@ -337,14 +341,14 @@ export class Freshness {
     if (failure.kind === 'defer' || failure.kind === 'retry' && this.failures >= 3) this.status(failure);
   }
   async refreshResource(key, captured, read, current) {
-    if (!this.api?.readNotices) return this.refresh(key, captured.version, read, current);
+    if (!this.api?.readNotices) return this.refresh(key, captured.version, read, current, captured.actsVersion);
     let reads = this.reads.get(captured);
     if (!reads) {
       reads = new LiveReads(this.api.readNotices, read, () => current() && this.dirty.get(key) === captured);
       this.reads.set(captured, reads);
     }
     try {
-      return await reads.run(view => this.refresh(key, captured.version, view, () => reads.active()));
+      return await reads.run(view => this.refresh(key, captured.version, view, () => reads.active(), captured.actsVersion));
     } finally {
       if (!reads.waiting.size || this.dirty.get(key) !== captured || !current()) {
         reads.stop();

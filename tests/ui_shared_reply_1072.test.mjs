@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { Api } from '../web/api.mjs';
+import { EditorSession } from '../web/session.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { restoreEditor } from '../web/editor.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
@@ -18,6 +19,12 @@ async function fixture(t) {
   });
   const facts = await control({ method: 'ready' });
   const api = new Api(facts.token, (url, init) => fetch(new URL(url, facts.origin), { ...init, headers: { ...init.headers, Origin: facts.origin } }));
+  const writes = [];
+  const command = api.command.bind(api);
+  api.command = (envelope, ...options) => {
+    writes.push(envelope.kind);
+    return command(envelope, ...options);
+  };
   const bootstrap = await api.bootstrap(), source = facts.sources[0];
   const observed = new Map();
   const reader = async (name, args) => { reads.push({ name, args: copy(args) }); return name === 'bootstrap' ? api.bootstrap() : api.view(name, args); };
@@ -45,7 +52,7 @@ async function fixture(t) {
   const state = ref => api.view('editor_state', { source_ref: ref ?? source, topic_id: 't1' });
   const refresh = (read = reader, current = () => true) => b.registry.refreshSharedReply(source.id, read, current);
   const send = async () => { const item = await a.session.send(); assert.equal(item.receipt.status, 'committed'); return item; };
-  return { api, facts, source, bootstrap, a, b, tab, state, refresh, send, reads, reader, observed };
+  return { api, writes, facts, source, bootstrap, a, b, tab, state, refresh, send, reads, reader, observed };
 }
 
 test('1072 real Core sent generation retires only the shared clean card writing and keeps its successor', async t => {
@@ -131,6 +138,25 @@ test('409 a confirmed Set aside lets the originating composer save and send agai
   assert.equal(source.body, 'Kept after an interrupted Send');
 });
 
+// Keep the historical case names for release comparisons. Item 1401 retires
+// history in each of these same scenarios: no displaced words are uploaded.
+function noHistory(f) {
+  assert.equal(f.writes.includes('submission.keep_discarded_reply'), false);
+  assert.equal(f.reads.some(({ name }) => name === 'reply_draft_history'), false);
+}
+
+test('1401 old journal history attempts never replay or block confirmation of a sent reply', async t => {
+  const f = await fixture(t), { editor, session, journal } = f.b;
+  const snapshot = session.snapshot();
+  snapshot.attempts.push({ envelope: { kind: 'submission.keep_discarded_reply', operation_id: 'discarded:old:pending' },
+    dispatched: true, receipt: null });
+  const restored = new EditorSession(editor, { api: f.api, runtime: session.runtime, authority: session.authority,
+    journal, snapshot });
+  assert.deepEqual(restored.attempts, session.attempts);
+  assert.ok(restored.sharedReplyFence());
+  noHistory(f);
+});
+
 test('409 a composer that missed two sends keeps old words against the send that displaced them', async t => {
   const f = await fixture(t), topic = { kind: 'topic', id: 't1' };
   const sender = await f.tab('dossier-sender', topic), peer = await f.tab('dossier-offline', topic);
@@ -149,9 +175,8 @@ test('409 a composer that missed two sends keeps old words against the send that
   assert.equal(result.retired, true);
   assert.equal(peer.editor.draft.body, 'Current draft after both sends');
   assert.equal(peer.editor.draft.reply_through, second.receipt.result.next_draft.reply_through);
-  const history = await f.api.view('reply_draft_history', { source_ref: topic, topic_id: 't1' });
-  assert.deepEqual(history.items.filter(entry => entry.versions.some(version => version.body === offline))
-    .map(entry => entry.replaced_by.id), [first.receipt.result.message_id]);
+  assert.notEqual(first.receipt.result.message_id, second.receipt.result.message_id);
+  noHistory(f);
 });
 
 test('1072 prepared but unsent is not a committed send', async t => {
@@ -175,9 +200,9 @@ test('383 newer local B words move into reply history after a committed send in 
   const f = await fixture(t); f.b.editor.edit({ body: 'Newer B words while A sends' });
   const sent = await f.send(); assert.equal((await f.refresh()).retired, true);
   assert.equal(f.b.editor.draft.body, ''); assert.equal(f.b.editor.dirty, false);
-  const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
-  assert.equal(history.items[0].id, sent.id);
-  assert.deepEqual(history.items[0].versions.map(version => version.body), ['Newer B words while A sends']);
+  assert.equal(sent.receipt.status, 'committed');
+  assert.equal((await f.b.journal.own(f.b.editor.key)).snapshot.draft.body, '');
+  noHistory(f);
 });
 
 test('383 an uploaded image and phone-only words move into history when the Mac sends', async t => {
@@ -194,20 +219,17 @@ test('383 an uploaded image and phone-only words move into history when the Mac 
   assert.deepEqual(f.b.editor.draft.attachments, []);
   assert.equal(uploads.current().length, 0);
   assert.equal(uploads.find(selection).selected, false);
-  const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
-  assert.equal(history.items[0].id, sent.id);
-  const [kept] = history.items[0].versions;
-  assert.equal(kept.saved, false);
-  assert.equal(kept.body, 'These words have never autosaved');
-  assert.equal(kept.attachments[0].id, media_id);
+  assert.ok(media_id);
+  assert.deepEqual((await f.api.view('submission', { submission_id: sent.id })).attachments, []);
+  noHistory(f);
 });
 
 test('383 older B words move into reply history when A sends different words', async t => {
   const f = await fixture(t);
   f.a.editor.edit({ body: 'Different A words sent instead' }); await f.a.registry.flush(f.a.editor); await f.send();
   assert.equal((await f.refresh()).retired, true); assert.equal(f.b.editor.draft.body, '');
-  const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
-  assert.deepEqual(history.items[0].versions.map(version => version.body), ['1072 exact shared writing']);
+  assert.equal((await f.state()).draft.body, '');
+  noHistory(f);
 });
 
 test('383 a second Send from the same open reply cannot post again', async t => {
@@ -216,13 +238,15 @@ test('383 a second Send from the same open reply cannot post again', async t => 
   f.b.editor.edit({ body: 'The second tap keeps these words' });
   const sent = await f.send();
   f.observed.set('B', sent.receipt.result.reply_commit_seq);
+  const published = (await f.state()).submissions.items;
+  assert.equal(published.at(-1).id, sent.id);
   const later = await f.b.session.send();
   assert.equal(later.receipt.error.code, 'REPLY_ALREADY_PREPARED');
   assert.equal((await f.refresh()).retired, true);
   assert.equal(f.b.editor.draft.body, '');
   assert.equal(f.b.editor.submissions.length, 0);
-  const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
-  assert.deepEqual(history.items[0].versions.map(version => version.body), ['The second tap keeps these words']);
+  assert.deepEqual((await f.state()).submissions.items, published);
+  noHistory(f);
 });
 
 test('392 writing begun after the editor hears the earlier send can post once', async t => {
@@ -230,12 +254,89 @@ test('392 writing begun after the editor hears the earlier send can post once', 
   f.observed.set('B', first.receipt.result.reply_commit_seq);
   f.b.editor.edit({ body: '' });
   f.b.editor.edit({ body: 'Written after the earlier send' });
+  assert.notEqual((await f.refresh())?.retired, true);
+  assert.equal(f.b.editor.draft.body, 'Written after the earlier send');
   const next = await f.b.session.send();
   assert.equal(next.receipt.status, 'committed');
   const message = await f.api.view('source', { kind: 'message', id: next.receipt.result.message_id });
   assert.equal(message.body, 'Written after the earlier send');
   assert.equal(message.reply_to, f.source.id);
 });
+
+test('409 a late peer refresh leaves writing begun after the dossier send available to send once', async t => {
+  const f = await fixture(t), topic = { kind: 'topic', id: 't1' };
+  const peer = await f.tab('dossier-peer', topic), sender = await f.tab('dossier-sender', topic);
+  sender.editor.edit({ body: 'Earlier dossier' });
+  const first = await sender.session.send();
+  assert.equal(first.receipt.status, 'committed');
+  f.observed.set('dossier-peer', first.receipt.result.reply_commit_seq);
+  peer.editor.edit({ body: 'New dossier after seeing the earlier send' });
+  const result = await peer.registry.refreshSharedReply('t1', f.reader, () => true, true);
+  assert.notEqual(result?.retired, true);
+  assert.equal(peer.editor.draft.body, 'New dossier after seeing the earlier send');
+  const next = await peer.session.send();
+  assert.equal(next.receipt.status, 'committed');
+  assert.equal((await f.state(topic)).submissions.items.length, 2);
+  noHistory(f);
+});
+
+for (const composer of [false, true]) {
+  const kind = composer ? 'dossier' : 'reply';
+  for (const timing of ['between', 'after', 'during refresh', 'duplicate']) {
+    test(`1401 delayed ${kind} refresh across two peer sends, ${timing}`, async t => {
+      const f = await fixture(t), ref = composer ? { kind: 'topic', id: 't1' } : f.source;
+      const sender = composer ? await f.tab('sender', ref) : f.a;
+      const peer = composer ? await f.tab('phone', ref) : f.b;
+      const refresh = () => peer.registry.refreshSharedReply(ref.id, f.reader, () => true, composer);
+      const initial = peer.editor.draft.reply_through;
+      const prior = (await f.state(ref)).submissions.items;
+      peer.editor.edit({ body: '' });
+      const send = async body => {
+        sender.editor.edit({ body });
+        const item = await sender.session.send();
+        assert.equal(item.receipt.status, 'committed');
+        f.observed.set(composer ? 'phone' : 'B', item.receipt.result.reply_commit_seq);
+        return item;
+      };
+      await send('First on the Mac');
+      const words = timing === 'duplicate' ? 'Second on the Mac' : 'Different words on the phone';
+      if (timing === 'between') peer.editor.edit({ body: words });
+      const second = await send('Second on the Mac');
+      if (timing === 'during refresh') {
+        const delayed = async (name, args) => {
+          const answer = await f.reader(name, args);
+          if (name === 'editor_state') peer.editor.edit({ body: words });
+          return answer;
+        };
+        assert.equal(await peer.registry.refreshSharedReply(ref.id, delayed, () => true, composer), false,
+          'a changed editor must not consume the refresh');
+      } else if (timing !== 'between') peer.editor.edit({ body: words });
+      assert.equal(peer.editor.draft.reply_through, initial);
+      const result = await refresh();
+      if (timing === 'between') {
+        assert.equal(result.retired, true);
+        assert.equal(peer.editor.draft.body, '');
+        assert.equal(peer.editor.draft.reply_through, second.prepareReceipt.result.seq);
+      } else {
+        assert.notEqual(result?.retired, true);
+        assert.equal(peer.editor.draft.body, words);
+        await refresh();
+        const next = await peer.session.send();
+        if (timing === 'duplicate') assert.equal(next.receipt.error?.code, 'REPLY_ALREADY_PREPARED');
+        else {
+          assert.equal(next.receipt.status, 'committed', JSON.stringify(next.receipt));
+          const sent = await f.api.view('source', { kind: 'message', id: next.receipt.result.message_id });
+          assert.equal(sent.body, words);
+          if (!composer) assert.equal(sent.reply_to, f.source.id);
+        }
+      }
+      const page = (await f.state(ref)).submissions;
+      assert.deepEqual(page.items.slice(0, prior.length), prior);
+      assert.deepEqual(page.items.slice(prior.length).map(row => row.send_status), Array(['after', 'during refresh'].includes(timing) ? 3 : 2).fill('committed'));
+      noHistory(f);
+    });
+  }
+}
 
 test('392 an image selected before the other device sent stays in history even when it uploads later', async t => {
   const f = await fixture(t), uploads = f.b.session.uploads;
@@ -253,9 +354,10 @@ test('392 an image selected before the other device sent stays in history even w
   assert.equal(phone.receipt.error?.code, 'REPLY_ALREADY_PREPARED');
   await uploads.validateRetained();
   assert.equal((await f.refresh()).retired, true);
-  const args = { source_ref: f.source, topic_id: 't1' };
-  const history = await f.api.view('reply_draft_history', args);
-  assert.ok(history.items[0].versions.some(version => version.attachments.some(media => media.id === mediaId)));
+  assert.ok(mediaId);
+  assert.deepEqual((await f.api.view('submission', { submission_id: mac.id })).attachments, []);
+  assert.deepEqual(f.b.editor.draft.attachments, []);
+  noHistory(f);
 });
 
 test('392 an image selected after the other device sent can publish in a new reply', async t => {
@@ -266,6 +368,9 @@ test('392 an image selected after the other device sent can publish in a new rep
   f.observed.set('B', mac.receipt.result.reply_commit_seq);
   const selection = await uploads.add(new File([bytes], 'new-phone-image.png', { type: 'image/png' }));
   const mediaId = uploads.find(selection).ready_descriptor.media_id;
+  await uploads.validateRetained();
+  assert.notEqual((await f.refresh())?.retired, true);
+  assert.equal(uploads.find(selection).ready_descriptor.media_id, mediaId);
   const phone = await f.b.session.send();
   assert.equal(phone.receipt.status, 'committed');
   const sent = await f.api.view('source', { kind: 'message', id: phone.receipt.result.message_id });

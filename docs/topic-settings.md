@@ -170,12 +170,12 @@ The page fences each line on its own field, Your part on its
 state tap on `state` and `waiting_on`, and the note as well when the topic
 was reopened by a message, since Core then clears it.
 
-## Topic Pulse
+## Wheelhouse
 
-An enabled agent that can post in the topic can write its Pulse while
+An enabled agent that can post in the topic can write its Wheelhouse summary while
 the outcome is open and the topic is neither archived nor replaced.
-Readers can still see the last Pulse after writing closes. Write only
-what the whole topic can see. A Pulse is separate from a topic's state,
+Readers can still see the last summary after writing closes. Write only
+what the whole topic can see. The summary is separate from a topic's state,
 waits and messages. It sends no deliveries and leaves activity alone.
 
 Send `topic.pulse` with target `{topic_id}`, `expected.pulse_revision`
@@ -227,7 +227,7 @@ a public message still readable since the latest summary can prompt an
 update. Whispers, unsent messages and a private update notice never count.
 The same pending request covers both scheduled and manual updates.
 
-Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, refresh, heartbeat, relevant_versions}`.
+Read `topic_pulse {topic_id}` for `{instance_id, topic_id, pulse, activity, asks, course, course_missing, refresh, heartbeat, tiles, relevant_versions}`.
 The `heartbeat` object gives `cadence`, `revision`, `can_change`, the eligible
 `writer_id` (null if none), whether that writer is the outcome coordinator
 (`coordinator`), and `next_due_ms`. This time is the earliest eligible update
@@ -245,7 +245,7 @@ dossier. Core keeps the original revisions in the append-only
 
 The same read returns live `activity`, `asks`, `course` and `course_missing`, even before
 the first written summary. These fields belong to the current reader and
-can change without a new Pulse revision.
+can change without a new summary revision.
 
 - `activity.start_ms` and `activity.end_ms` span the last 24 elapsed hours
   through the instant of the read. `activity.buckets` holds 24 message
@@ -273,3 +273,15 @@ can change without a new Pulse revision.
   its participants. The activity chart's 24-hour window does not apply.
 - `course_missing` counts dossiers in the same 50 that have no cover or no
   actionable step. Steps beyond the five shown still count as present.
+- `tiles` gives details for the first nine open dossiers in the reader’s
+  Dossiers order. Closed stars and the Notices group are skipped. A lone
+  notice stays in place. Each entry gives `root_id`, visible `replies`,
+  the latest visible message time `last_ms` (null if untimed), and the
+  cover’s `now` text (null if absent). A held root has no detail entry.
+  The map matches by ID and keeps stage and unread for unmatched rows,
+  so neither the rail nor a separate request needs to count replies.
+
+In One dossier at a time, the Wheelhouse card shows Course between
+Waiting on you and Log. A dot marks a wait and the text names who can
+answer it. Open a step to bring its dossier to the center. Press the
+count of dossiers without a next step to open the Dock.

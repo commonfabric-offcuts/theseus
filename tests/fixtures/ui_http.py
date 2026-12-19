@@ -2251,25 +2251,12 @@ def main():
                         assert kind in ("folder.create", "folder.rename", "folder.place", "folder.delete"), kind
                         answer = command(kind, request["operation_id"], request["args"],
                                          request["target"], request.get("expected", {}))
+                    elif freshness and request["method"] == "archive_history":
+                        from fixtures.topic_history import archive_history
+                        answer = archive_history(request, command, path)
                     elif freshness and request["method"] == "navigation_topics":
-                        # Isolated fixture setup through real creation commands; each topic
-                        # in w1, or in the outcome its "workspace_id" names.
-                        created = []
-                        for item in request["topics"]:
-                            sender = item.get("sender", actor)
-                            topic_id, workspace = item["id"], item.get("workspace_id", "w1")
-                            prefix = "navigation-" + topic_id
-                            draft_id = prefix + "-draft"
-                            command("draft.save", prefix + "-save", {
-                                "source_ref": {"kind": "new_topic", "id": prefix, "workspace_id": workspace},
-                                "topic_id": topic_id, "generation": prefix + "-generation", "body": "Fixture conversation " + topic_id,
-                                "opening": {"workspace_id": workspace, "title": item["title"], "participants": item.get("participants", [])}},
-                                {"draft_id": draft_id}, {"draft_revision": 0}, sender=sender)
-                            command("submission.prepare", prefix + "-prepare", {
-                                "draft_id": draft_id, "submission_id": prefix + "-submission", "send_operation_id": prefix + "-send"},
-                                {"topic_id": topic_id}, {"draft_revision": 1}, sender=sender)
-                            created.append(command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=sender))
-                        answer = created
+                        from fixtures.topic_history import navigation_topics
+                        answer = navigation_topics(request, command, actor)
                     elif freshness and request["method"] == "wiki_filing_1024":
                         topics = request["topics"]
                         agent = on_team("wiki-filing")

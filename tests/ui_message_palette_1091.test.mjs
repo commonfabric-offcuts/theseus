@@ -181,9 +181,9 @@ test('1260 a reply card offers Pin and Unpin alongside Reader, with no dossier a
 test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds the selected Layout pair', t => {
   const order = ['reply', 'retract-message', 'star', 'Mark unread', 'Ask for update', 'Edit', 'Copy Link', 'Copy text',
     'floating-window', 'open-tab', 'open-window', 'pin-message', 'Start a new dossier', 'Start a topic from this',
-    'File to wiki…', 'layout-wide', 'layout-stacked', 'Quote selection', 'Discarded reply drafts', 'Withdraw question',
+    'File to wiki…', 'layout-wide', 'layout-stacked', 'Quote selection', 'Withdraw question',
     'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold'];
-  const excluded = ['keep-dossier', 'mark-done', 'aside', 'trash', 'Tags…', 'pin-dossier', 'pin-cover',
+  const excluded = ['Discarded reply drafts', 'keep-dossier', 'mark-done', 'aside', 'trash', 'Tags…', 'pin-dossier', 'pin-cover',
     'Move dossier to a new topic', 'Move to topic…', 'Add to pipeline', 'Mark topic done', 'Archive topic', 'split', 'rename'];
   const labels = { 'pin-message': 'This message' };
   const keys = { 'reader-above': '↑', 'reader-below': '↓', 'reader-close': 'esc', 'reader-reply': '⌘↵', fold: 'x' };

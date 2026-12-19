@@ -36,6 +36,7 @@ export class SingleDossierView {
     this.positions = new Map();
   }
 
+  get loading() { return Boolean(this.starting || this.arriving?.() || !this.dock.hasFullRows); }
   get available() { return Boolean(this.workflow && this.preference); }
   get enabled() { return this.available && this.preference.enabled; }
 
@@ -82,6 +83,49 @@ export class SingleDossierView {
     return allowKept && !placement.aside_done?.ask_id && Boolean(placement.aside_keep || position.starred?.length);
   }
 
+  // The opening is a prefix of the same open roots in the same order as
+  // the Dock. Use only a choice proved by that prefix. In particular, a
+  // missing saved root or an omitted wait map needs the complete list.
+  openingRoot(page, { explicit, saved }) {
+    if (!page?.dossiers?.length) return null;
+    const { wait_counts: counts, waiting_roots: waits } = page.counts ?? {};
+    // A lone public agent post can now belong to grouped Notices, even
+    // when a previous visit saved it as an individual dossier.
+    const individual = root => {
+      if (!page.dossiers.some(row => row.root_id === root) || !this.canCenter(root)) return false;
+      const record = this.dossierRecord(root);
+      return record.author_kind !== 'agent' || record.whisper || record.intent === 'ask' ||
+        waits?.some(row => row.root_id === root) ||
+        page.items.some(item => item.id !== root && item.stack_position?.root_id === root);
+    };
+    const preferred = explicit ?? saved?.root;
+    if (preferred) return individual(preferred) ? preferred : null;
+    if (!counts) return null;
+    if (counts.questions > 0) {
+      if (!Array.isArray(waits) || waits.length !== counts.questions + counts.to_accept) return null;
+      // A mixed list can include acceptance-only roots with no question.
+      const questions = new Set(waits.filter(row => !counts.to_accept || row.answers?.asks?.length)
+        .map(row => row.root_id));
+      if (questions.size !== counts.questions) return null;
+      const rows = [];
+      for (const { root_id } of page.dossiers) {
+        if (!questions.has(root_id) || !this.canCenter(root_id)) continue;
+        const row = { root_id, waits: true, wait_counts: { questions: 1 } };
+        rows.push(this.dock.projectWait?.(row) ?? row);
+      }
+      return this.workflow.next(rows);
+    }
+    // The oldest unread message alone does not establish Dock order.
+    const first = page.dossiers[0].root_id;
+    if (counts.questions !== 0 || page.unread_dossier_id !== first || !individual(first)) return null;
+    return this.workflow.next([{ root_id: first, unread: 1, unread_through: page.oldest_unread?.seq }]);
+  }
+
+  openRestored(root, { still, serial, explicit, saved }) {
+    const options = root === explicit ? { restore: false } : root === saved?.root ? { savedPlace: saved } : { focus: false };
+    return this.open(root, { still, serial, ...options });
+  }
+
   // Saved places and prefetched pages may predate the open list. A member
   // refill can then retire another candidate. Never retry that same row.
   async restore(loaded, { still, serial, explicit, saved }) {
@@ -92,8 +136,7 @@ export class SingleDossierView {
       const next = eligible(explicit) ? explicit : eligible(saved?.root) ? saved.root :
         this.workflow.next ? this.workflow.next(rows) : (rows.find(row => row.waits) ?? rows.find(row => row.unread))?.root_id;
       if (!next || tried.has(next)) return;
-      const options = next === explicit ? { restore: false } : next === saved?.root ? { savedPlace: saved } : { focus: false };
-      if (await this.open(next, { still, serial, ...options }) || !still()) return;
+      if (await this.openRestored(next, { still, serial, explicit, saved }) || !still()) return;
       tried.add(next);
       rows = this.rows().filter(row => !tried.has(row.root_id));
     }
