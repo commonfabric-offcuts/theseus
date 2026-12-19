@@ -10,8 +10,8 @@ const EMPTY_UPLOADS = { current: () => [] };
 const TEXT = 'input, textarea, select, [contenteditable]';
 
 export class OutcomePencil {
-  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live }) {
-    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live });
+  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live, starCallbacks }) {
+    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live, starCallbacks });
     this.document = button.ownerDocument;
     button.setAttribute('data-outcome-pencil', '');
     sheet.setAttribute('data-outcome-pencil', '');
@@ -77,6 +77,7 @@ export class OutcomePencil {
     const composer = new InlineComposer({
       instanceId,
       search: this.search,
+      ...this.starCallbacks,
       conversation: { api, bootstrap, workspaceId: workspace.id, sourceTopicId: topicId ?? workspace.id,
         title: () => this.workspace()?.title ?? workspace.title,
         live: this.live, replyRegistry: () => this.registry, seen: (topicId, item) => readThrough.seenMessage(topicId, item), actorName: this.actorName, displayRules: this.displayRules,

@@ -250,3 +250,24 @@ test('1404 Undo cancels a second people lookup even if the answer arrives after 
     assert.equal(editor.draft.whisper, true);
   }
 });
+
+test('1402 restored writing can change destination twice while pending sends still block it', async () => {
+  const { editor, choose } = writing();
+  editor.bindDraftIdentity({ id: 'draft', revision: 0, generation: 'first' });
+  const send = editor.beginPrepare({ submissionId: 'attempt', prepareOperationId: 'prepare', sendOperationId: 'send' });
+  for (const status of ['preparing', 'prepared']) {
+    send.status = status;
+    await choose(target);
+    assert.equal(editor.draft.pencil_destination, undefined);
+  }
+  editor.bindDraftIdentity({ id: 'draft', revision: 1, generation: 'next' });
+  send.status = 'refused';
+  send.receipt = { error: { code: 'SEND_NOT_RECEIVED' } };
+  assert.ok(editor.restoreRefused(send));
+  for (const topicId of ['one', 'two']) {
+    await choose({ ...target, topicId });
+    assert.equal(editor.draft.pencil_destination?.topicId, topicId);
+    assert.equal(editor.draft.body, 'Keep this draft');
+    assert.deepEqual(editor.draft.addressees, ['colleague']);
+  }
+});

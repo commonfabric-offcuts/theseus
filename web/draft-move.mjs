@@ -5,10 +5,12 @@ import { checkedView } from './freshness.mjs';
 import { readMembers } from './people.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 
+// Clearing the source of a move would bring a waiting reply back into
+// the slot reserved for Undo. A reply already restored can move normally.
 export function needsReview(editor, { retryJournal = false } = {}) {
   return editor.conflict || editor.authorityRecovery || editor.unavailable || (!retryJournal && editor.journalError) ||
     editor.dossierSendPending || editor.submissions.some(item =>
-      !item.detached && ['preparing', 'prepared', 'refused'].includes(item.status));
+      !item.detached && (item.waitingForBox || ['preparing', 'prepared'].includes(item.status)));
 }
 
 export async function destinationPeople({ api, bootstrap }, target, names) {

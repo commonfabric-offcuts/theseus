@@ -115,7 +115,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
   windowTarget = () => null,
   check = () => {}, underway = () => false, checking = () => false, restored = () => {}, current = () => true,
   errorOf = (_editor, item) => item.status === 'refused' ? item.receipt?.error ?? null : null,
-  failureReason = () => '', review = () => {}, retargetReview = () => {}, hidden = () => false,
+  failureReason = () => '',
   visual = (editor, item) => pendingSendVisual(editor, item), nameOf = id => id,
   author = (node, item) => paintAuthor(node, nameOf(item.author_id), null, false),
   readImage = async () => null, pictureLayout = null, displayRules = [], editableCode = () => false, end = null } = {}) {
@@ -127,7 +127,15 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
     const rows = [];
     for (const item of editor.submissions ?? []) {
       if (item.topicId !== topicId) continue;
-      if (!item.presentPending || item.detached || adopted.has(item) || hidden(editor, item) ||
+      // Keep a specific refusal visible only until the person edits or
+      // sends again. Recovery from a lost reply already has its own notice.
+      if (item.restoredWriting && (item.receipt?.error?.code === 'SEND_NOT_RECEIVED' ||
+          item.restoredVersion !== editor.localVersion || item !== editor.submissions.at(-1))) {
+        const card = cards.get(item.id);
+        if (card) restored(editor, item, card);
+        continue;
+      }
+      if (!item.presentPending || item.detached || adopted.has(item) ||
           item.status === 'confirmed' && placed(item.receipt?.result?.message_id)) {
         if (rows.length) rows.at(-1).key = null;
         continue;
@@ -149,7 +157,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
         card = doc.createElement('div'); card.tabIndex = -1; card.setAttribute('role', 'article');
         card.dataset.pendingSend = id;
         const heading = doc.createElement('span'); heading.className = 'message-author'; card.append(heading);
-        const retry = doc.createElement('button'); retry.type = 'button'; retry.className = 'pending-send-check'; retry.textContent = 'Check confirmation';
+        const retry = doc.createElement('button'); retry.type = 'button'; retry.className = 'pending-send-check'; retry.textContent = 'Show sent reply';
         card.append(retry); cards.set(id, card);
       }
       const message = visual(editor, item);
@@ -188,20 +196,12 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
         reason.textContent = failureReason(item, error);
       } else reason?.remove();
       if (folded.some(id => cards.get(id)?.contains(doc.activeElement))) {
-        const focused = doc.activeElement;
-        restoreFocus = () => {
-          if (focused.classList.contains('pending-send-check')) card.querySelector('.pending-send-check').focus({ preventScroll: true });
-          else card.focus({ preventScroll: true });
-        };
+        restoreFocus = () => card.focus({ preventScroll: true });
       }
       if (item.restoredWriting) restored(editor, item, card);
-      const action = card.querySelector('.pending-send-check'); action.hidden = active && !refused;
-      action.textContent = refused ? 'Review replies ›' : item.status === 'confirmed' ? 'Show sent reply' : 'Check confirmation';
-      action.onclick = event => { event?.stopPropagation(); return refused ? review(editor, action) : check(editor, item); };
-      for (const foldedId of folded) {
-        const oldAction = cards.get(foldedId)?.querySelector('.pending-send-check');
-        if (oldAction) retargetReview(oldAction, action);
-      }
+      const action = card.querySelector('.pending-send-check');
+      action.hidden = active || item.status !== 'confirmed';
+      action.onclick = action.hidden ? null : event => { event?.stopPropagation(); return check(editor, item); };
       // The frozen reply destination resolves a dossier container, never the
       // immediate parent card. Canonical records and local submissions stay apart.
       const offered = target(message.reply_to ? { kind: 'message', id: message.reply_to } : null, item);

@@ -2873,6 +2873,8 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 @media(pointer:coarse){.picture-arrow{opacity:1}.picture-arrow:disabled{opacity:.38}}
 .picture-run-position{margin-inline-end:.5rem;font-variant-numeric:tabular-nums;white-space:nowrap}
 #image-page .picture-run-position{display:block;margin-block:.35rem}
+.image-window .floating-window-header>.picture-star{font-size:15px}
+.image-window .floating-window-header>.picture-star[aria-pressed=true],#image-page .picture-star[aria-pressed=true]{color:var(--warn)}
 .image-window [data-pannable]{cursor:grab;touch-action:none}
 .image-window .image-window-panning{cursor:grabbing}
 .image-window-expand[aria-pressed=true]{box-shadow:inset 0 0 0 1px #565b5c}

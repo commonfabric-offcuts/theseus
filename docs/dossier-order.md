@@ -97,6 +97,16 @@ indicator for this topic. Those extra fields let the Dock show a pencil
 before the dossier is loaded and let the queue ignore New marks already
 cleared by putting it away.
 
+On opening a topic, the center can use a choice established by the held
+dossiers or the first Dossiers page. A visible question has priority over
+any question further down. A New row needs confirmation that there are no
+later questions. A missing link target, a saved dossier outside the page,
+or a possible grouped notice still needs the complete list. When the
+choice is known, the reader can use the center before the rest of the
+list loads. Dossiers publishes the complete list together, keeping the
+remaining pages out of the first frame. Wheelhouse waits for a confirmed
+caught-up page to paint.
+
 In Single Dossier, this tab remembers the dossier you left open for each
 topic, reader and instance. Returning to the topic restores it even after
 you have read it or posted it yourself. A direct link takes priority.
