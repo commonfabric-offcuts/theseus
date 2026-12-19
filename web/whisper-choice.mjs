@@ -290,20 +290,19 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     to.hidden = Boolean(projection) && !label;
   }
   if (chip) {
+    const parts = chipParts(state, shownNames, shownEveryone, audience);
+    const words = parts.join('');
     const label = chip.firstElementChild;
     if (label?.classList.contains('who-chip-label')) {
-      const parts = chipParts(state, shownNames, shownEveryone, audience);
       parts.forEach((part, index) => {
         const word = label.children[index];
         if (word.textContent !== part) word.textContent = part;
       });
-    } else {
-      const words = chipWords(state, shownNames, shownEveryone, audience);
-      if (chip.textContent !== words) chip.textContent = words;
-    }
+    } else if (chip.textContent !== words) chip.textContent = words;
+    if (chip.title !== words) chip.title = words;
     if (projection) {
       chip.dataset.dossierWake = '';
-      const spoken = [chipWords(state, shownNames, shownEveryone, audience), wakeDetail(projection, shownNames)].filter(Boolean).join(' · ');
+      const spoken = [words, wakeDetail(projection, shownNames)].filter(Boolean).join(' · ');
       if (chip.getAttribute('aria-label') !== spoken) chip.setAttribute('aria-label', spoken);
     } else {
       delete chip.dataset.dossierWake;

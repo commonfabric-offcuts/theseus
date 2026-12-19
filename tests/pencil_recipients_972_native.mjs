@@ -16,7 +16,7 @@ const people = [
 ];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const results = [], failures = [];
+const results = [], headers = [], failures = [];
 let browser;
 try {
   const { origin, token, instance_id } = await control({ method: 'ready' });
@@ -123,6 +123,7 @@ try {
         await press(remove);
         await summary.waitFor({ state: 'detached' });
       }
+      await checkRecipientHeader(page, { key, phone, press, choice });
       assert.deepEqual(pageErrors, []);
     } catch (error) {
       failures.push(key + ' ' + error.message);
@@ -148,11 +149,21 @@ try {
   await browser?.close();
   fixture.stdin.end();
   const ended = await exit;
-  await writeFile(join(output, 'results.json'), JSON.stringify({ results, failures, ended }, null, 2));
+  await writeFile(join(output, 'results.json'), JSON.stringify({ results, headers, failures, ended }, null, 2));
   assert.equal(ended.code, 0, errors());
 }
 assert.deepEqual(failures, []);
 assert.equal(results.length, process.argv[3] === 'outside' ? 0 : process.argv[3] ? 3 : 30);
+assert.equal(headers.length, results.length * 2);
+for (const row of headers) {
+  assert.ok(row.fits && row.titled && row.accessible && row.ellipsis, JSON.stringify(row));
+  assert.equal(row.clipped, row.length === 300, JSON.stringify(row));
+  if ('sendFits' in row) assert.ok(row.sendFits, row.key + ' keeps Send inside the narrow desktop feed');
+  if (row.key.endsWith('-sheet') || row.key.endsWith('-docked')) {
+    assert.ok(row.audienceFits, JSON.stringify(row));
+  }
+}
+if (headers.length) console.log('Pencil Ask and Tell passed', headers.length, 'header checks');
 for (const row of results) {
   assert.ok(row.fits && row.titled && row.accessible && row.oneLine, JSON.stringify(row));
   if (row.id === 'fixture-notebook-agent') assert.ok(!row.clipped);
@@ -160,6 +171,59 @@ for (const row of results) {
 }
 for (let i = 0; i < results.length; i += 3) assert.notEqual(results[i].top, results[i + 1].top);
 if (results.length) console.log('Pencil To row passed', results.length, 'recipient checks');
+
+// The header is a different button from the choices in the To row (1432).
+async function checkRecipientHeader(page, { key, phone, press, choice }) {
+  const chip = page.locator('#inline-who-chip');
+  for (const [id, name] of people) {
+    if (phone) await press(page.locator('#inline-recipient-open'));
+    for (const [actor] of people) {
+      const button = choice(actor);
+      if ((await button.getAttribute('aria-pressed') === 'true') !== (actor === id)) await press(button);
+    }
+    if (phone) await press(page.locator('#inline-recipient-done'));
+    for (const action of ['Ask', 'Tell']) {
+      await press(page.locator('#inline-intent-row').getByRole('button', { name: action, exact: true }));
+      const expected = action + ' ' + name + ' · everyone here';
+      assert.equal(await chip.textContent(), expected);
+      const titled = await chip.getAttribute('title') === expected;
+      const accessible = await chip.and(page.getByRole('button', { name: expected, exact: true })).count() === 1;
+      const layout = await chip.evaluate(button => {
+        const label = button.querySelector('.who-chip-name'), verb = button.querySelector('.who-chip-action');
+        if (!label || !verb) return { fits: false };
+        const style = getComputedStyle(label), arrow = getComputedStyle(button, '::before');
+        const box = button.getBoundingClientRect(), text = label.getBoundingClientRect();
+        const words = label.parentElement, composer = button.closest('.composer');
+        const audience = button.querySelector('.who-chip-audience');
+        // The button's touch target extends beyond its border. Measure the label against the arrow.
+        const arrowSpace = box.right - words.getBoundingClientRect().right;
+        return {
+          width: box.width, nameWidth: text.width, clipped: label.scrollWidth > label.clientWidth,
+          audienceFits: audience.clientWidth > 0 && audience.scrollWidth <= audience.clientWidth + 1,
+          ellipsis: style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && style.overflow === 'hidden',
+          fits: text.width >= 18 && text.left >= verb.getBoundingClientRect().right - 1 &&
+            arrowSpace >= parseFloat(arrow.width) && arrow.content !== 'none' &&
+            verb.scrollWidth <= verb.clientWidth + 1 && words.scrollWidth <= words.clientWidth + 1 &&
+            composer.scrollWidth <= composer.clientWidth + 1 &&
+            label.scrollHeight <= label.clientHeight + 1 && box.right <= innerWidth && box.left >= 0,
+        };
+      });
+      await page.screenshot({ path: join(output, [key, id, action].join('-') + '.png') });
+      // At 1200 px both side rails still show, leaving less room than at 1280.
+      if (key.endsWith('-inline') && id === people[0][0] && action === 'Ask') {
+        const viewport = page.viewportSize();
+        await page.setViewportSize({ ...viewport, width: 1200 });
+        // WebKit can report the previous scroll width until it paints the resized grid.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        layout.sendFits = await page.locator('#inline-composer').evaluate(form =>
+          form.scrollWidth <= form.clientWidth + 1 &&
+          form.querySelector('#inline-send').getBoundingClientRect().right <= form.getBoundingClientRect().right);
+        await page.setViewportSize(viewport);
+      }
+      headers.push({ key, action, id, length: name.length, titled, accessible, ...layout });
+    }
+  }
+}
 
 // The picker and the selected summary use different markup. Exercise both
 // with the normal invite and with the longest owner allowed by the form.
