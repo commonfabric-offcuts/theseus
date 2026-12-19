@@ -984,11 +984,11 @@ class Conversation:
                         "delivery": {"queued": len(audience), "unavailable_subscribers": []}, "whisper": True, "reply_basis": basis, **advisory}, [
                             {"kind": "message", "id": message_id, "version": 1}]
         else:
-            pulse_cadence.published(db, topic_id, sent_ms)
             # Who wrote the latest message before this one decides whether it is now the latest by someone else (work.py).
             # A whisper never moves these: they point at the message, which nobody else can open.
             db.execute("UPDATE topic_summaries SET message_count=message_count+1," + OTHER_MESSAGE + ",latest_message_id=?2 WHERE topic_id=?3",
                        (actor, message_id, topic_id))
+            pulse_cadence.published(db, topic_id, sent_ms)
         question_back = not record_only and record_question_back(
             db, message_id, parent, actor, private, intent, snapshot["addressees"])
         settles = not record_only and not question_back and self._reply_settles_ask(
