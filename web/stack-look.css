@@ -2218,7 +2218,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   visibility:hidden;opacity:0
 }
 #messages .message-reply-label{position:relative}
-#messages .message-card-reply[data-reply-pill] kbd{
+#messages .message-card-reply[data-reply-pill] kbd:not([hidden]){
   display:grid;place-items:center;width:1rem;height:1rem;border:1px solid #455052;border-radius:.2rem;
   font:inherit;font-size:.64rem
 }
@@ -2253,7 +2253,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 @media(hover:none),(pointer:coarse){
   #messages .message-card:not([data-card-reply]).lit [data-reply-pill]{display:inline-flex;visibility:visible;opacity:1}
   #messages .message-card-reply[data-reply-pill]{width:7.25rem;height:44px}
-  #messages .message-card-reply[data-reply-pill] kbd,
+  #messages .message-card-reply[data-reply-pill] kbd:not([hidden]),
   #messages .message-card-reply[data-reply-pill] .message-reply-label::after{display:none}
   #messages .message-reactions:has(>.message-reply-slot)>.message-emoji>:is(.emoji-chip,.emoji-add){min-width:44px;min-height:44px}
 }
@@ -2932,10 +2932,9 @@ button.ask-review-trigger.ask-review-fresh{display:grid;place-items:center;paddi
 .picture-next{inset-inline-end:.5rem}
 .picture-arrow[hidden]{display:none}
 .floating-window-body:hover>.picture-arrow,.image-page-frame:hover>.picture-arrow,
-.floating-window-body:focus-within>.picture-arrow,.image-page-frame:focus-within>.picture-arrow{opacity:1}
-.picture-arrow:disabled{cursor:default}
-.floating-window-body:hover>.picture-arrow:disabled,.image-page-frame:hover>.picture-arrow:disabled,
-.floating-window-body:focus-within>.picture-arrow:disabled,.image-page-frame:focus-within>.picture-arrow:disabled{opacity:.38}
+.picture-arrow:focus-visible{opacity:1}
+.picture-arrow:disabled{cursor:default;opacity:0}
+.floating-window-body:hover>.picture-arrow:disabled,.image-page-frame:hover>.picture-arrow:disabled{opacity:.38}
 @media(pointer:coarse){.picture-arrow{opacity:1}.picture-arrow:disabled{opacity:.38}}
 .picture-run-position{margin-inline-end:.5rem;font-variant-numeric:tabular-nums;white-space:nowrap}
 #image-page .picture-run-position{display:block;margin-block:.35rem}

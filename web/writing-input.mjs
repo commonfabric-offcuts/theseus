@@ -34,6 +34,7 @@ function lineEndAt(value, at) {
 export class WritingInput {
   constructor({field,editor=null,admits=()=>true,readOnly=()=>false,beforeEdit=()=>{},changed=()=>{},members=null,mentions=()=>true,broadcast=null,mac=onMac()}) {
     Object.assign(this,{field,currentEditor:editor??(()=>null),editorless:!editor,admits,surfaceReadOnly:readOnly,beforeEdit,changed,mac});
+    field.setReadOnlyCheck?.(() => this.readOnly());
     // Each line move as the field's Undo has it: Undo of a move puts the
     // cursor back where it was (the browser would select both blocks), Redo
     // where the move left it. Any other edit ends what Redo could bring back.
@@ -130,7 +131,9 @@ export class WritingInput {
     }
     const from=event.key==='u'?lineStart:event.key==='w'?start-(value.slice(lineStart,start).match(/\S+\s*$|\s+$/)?.[0].length??0):start;
     const to=event.key==='k'?lineEnd:end;
-    this.field.setSelectionRange(from,to);this.deleteSelection();return true;
+    if(this.field.applyRangeEdit)this.field.applyRangeEdit('',from,to);
+    else {this.field.setSelectionRange(from,to);this.deleteSelection();}
+    return true;
   }
   // ⌥↑ and ⌥↓ (Alt elsewhere): the line, list item or paragraph the cursor is
   // on, or those selected, moved past its neighbour (line-move.mjs), as one
@@ -168,6 +171,11 @@ export class WritingInput {
   // A line edit uses one insertion, the normal input/save path, and the field's existing Undo/Redo caret record.
   lineEdit(move) {
     const field=this.field,value=field.value,start=field.selectionStart,end=field.selectionEnd;
+    if(field.applySourceEdit) {
+      field.applySourceEdit({body:value.slice(0,move.from)+move.text+value.slice(move.to),
+        caret:{start:move.start,end:move.end}});
+      return true;
+    }
     field.setSelectionRange(move.from,move.to);
     this.moving=true;
     try{this.insertText(move.text);}finally{this.moving=false;}

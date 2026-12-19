@@ -740,11 +740,44 @@ The isolated editor in `web/rendered-input.mjs` draws an Editor draft with
 Call `renderedInput(host, draft)` on a dedicated element and give the returned
 field to `WritingInput`. The field's value and selection use the original
 Markdown and UTF-16 offsets, just like a textarea. The DOM only supplies
-selection boundaries. The field cancels browser edits, changes the source,
-restores the selection and emits one input so the usual Editor path owns
-the draft. Named links are indivisible. Display rules and change marks stay
-out of the drawing. Call `field.dispose()` when the host goes away.
+selection boundaries. For regular typing the field cancels the browser edit,
+changes the source, restores the selection and emits one input so the
+usual Editor path owns the draft. Named links are indivisible. Display
+rules and change marks stay out of the drawing. Call `field.dispose()` when
+the host goes away.
+
+Each rendered field keeps the last 50 edits in memory. A word takes its
+trailing space with it. Punctuation, moving the caret, paste and line edits
+start separate steps. Undo (Cmd-Z or Ctrl-Z) and redo (Shift-Cmd-Z, Ctrl-Y
+or Shift-Ctrl-Z) restore both Markdown and the selection. The browser's
+`historyUndo` and `historyRedo` requests use the same steps. A new edit
+after undo replaces the redo branch. Loading different source through
+`field.value` clears both stacks. A temporary lock from `WritingInput`
+leaves the draft and both stacks intact.
+
+For a formatting, line or table command, call
+`field.applySourceEdit({body, caret}, inputType)` once with the complete
+Markdown and final `{start, end}` selection. The field paints the result
+and emits one input event. The optional type defaults to
+`insertReplacementText`. The command always takes a separate step.
+Mention completion and terminal deletion use `field.applyRangeEdit(text,
+start, end)` so undo can restore the original caret even when a command
+replaces more than the selected text.
 
 Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
-field without a live card or a server. Undo history and composition have
-separate slices and are outside this fixture's contract.
+field without a live card or a server. During composition the browser owns
+the provisional drawing. The field keeps the original Markdown and selection
+until the keyboard confirms a phrase. Confirmation passes one edit through
+the same path as typing. Cancellation restores the original selection.
+Dictation and autocorrect can supply a replacement range independent of
+the visible selection. Only plain text enters the draft. Undo and redo
+leave an active composition alone.
+
+The native fixture drives Chromium's composition protocol and replays input
+events in both engines. Before the in-place card editor reaches live cards, repeat these checks
+in Safari on a physical iPhone with a pre-release preview. Select a word inside bold text
+and replace it with Japanese, then Chinese. Cancel a third conversion.
+Dictate a phrase after the bold text and accept an autocorrection. Compare
+each result with direct typing, recording the Markdown and UTF-16 caret
+before and after. Confirm that one Undo restores the original text and
+selection and Redo restores the committed phrase. Repeat the sequence.

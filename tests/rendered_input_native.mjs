@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {compositionChecks} from './rendered_composition_native.mjs';
 
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const engine = process.env.AIM_BROWSER ?? 'chromium';
@@ -79,6 +80,137 @@ try {
     await press('Backspace');
     await press('Delete');
     await check('**bX** text', 4);
+
+    // The rendered editor, not the browser's DOM undo stack, owns the source.
+    await reset('');
+    await type('one two');
+    await press('Meta+z');
+    await check('one ');
+    await press('Meta+z');
+    await check('');
+    await press('Meta+Shift+z');
+    await check('one ');
+    await press('Meta+Shift+z');
+    await check('one two');
+    await press('Control+z');
+    await check('one ');
+    await press('Control+y');
+    await check('one two');
+    await press('Control+z');
+    await type('new');
+    await press('Control+y');
+    await check('one new');
+    await press('ArrowLeft');
+    await press('ArrowRight');
+    await type('er');
+    await press('Meta+z');
+    await check('one new');
+    await press('Control+Shift+z');
+    await check('one newer');
+
+    const history = inputType => page.evaluate(inputType => {
+      const event = new InputEvent('beforeinput', {inputType, cancelable:true, bubbles:true});
+      if (fixture.field.dispatchEvent(event)) throw Error('uncanceled ' + inputType);
+    }, inputType);
+    await reset('**first** and second', 2, 7);
+    await type('third');
+    await check('**third** and second', 7);
+    await history('historyUndo');
+    await check('**first** and second', 2, 7);
+    await history('historyRedo');
+    await check('**third** and second', 7);
+    assert.deepEqual(await page.evaluate(() => fixture.events.slice(-2)), ['historyUndo', 'historyRedo']);
+
+    // Later toolbar and table commands commit one complete Markdown edit.
+    const command = (body, start, end, type) => page.evaluate(({body, start, end, type}) => {
+      fixture.field.applySourceEdit({body, caret:{start, end}}, type);
+    }, {body, start, end, type});
+    await reset('name', 0, 4);
+    await command('**name**', 2, 6, 'formatBold');
+    await check('**name**', 2, 6);
+    const table = '| **name** | age |\n| --- | --- |\n| Ada | 36 |';
+    const cell = table.indexOf('Ada');
+    await command(table, cell, cell + 3, 'insertReplacementText');
+    await check(table, cell, cell + 3);
+    await press('Meta+z');
+    await check('**name**', 2, 6);
+    await press('Meta+z');
+    await check('name', 0, 4);
+    await press('Meta+Shift+z');
+    await check('**name**', 2, 6);
+    await press('Meta+Shift+z');
+    await check(table, cell, cell + 3);
+    assert.deepEqual(await page.evaluate(() => fixture.events.slice(2)),
+      ['historyUndo', 'historyUndo', 'historyRedo', 'historyRedo']);
+
+    await reset('one\r\ntwo\r\nthree', 6, 8);
+    await press('Alt+ArrowUp');
+    await check('two\r\none\r\nthree', 1, 3);
+    await press('Meta+z');
+    await check('one\r\ntwo\r\nthree', 6, 8);
+    await press('Meta+Shift+z');
+    await check('two\r\none\r\nthree', 1, 3);
+    await type('op');
+    await press('Meta+z');
+    await check('two\r\none\r\nthree', 1, 3);
+    await press('Meta+z');
+    await check('one\r\ntwo\r\nthree', 6, 8);
+    await press('Meta+Shift+z');
+    await check('two\r\none\r\nthree', 1, 3);
+    await press('Meta+Shift+z');
+    await check('top\r\none\r\nthree', 3);
+    await reset('first\r\nsecond', 1, 9);
+    await press('Tab');
+    await check('  first\r\n  second', 3, 13);
+    await press('Meta+z');
+    await check('first\r\nsecond', 1, 9);
+    await press('Meta+Shift+z');
+    await check('  first\r\n  second', 3, 13);
+    await reset('**bold** rest', 4);
+    await press('Control+k');
+    await check('**bo**', 4);
+    await press('Meta+z');
+    await check('**bold** rest', 4);
+
+    // A writing surface can be locked while the host itself stays enabled.
+    await reset('draft ');
+    await type('one two');
+    await press('Meta+z');
+    await check('draft one ');
+    await page.evaluate(() => { fixture.editor.adopting = true; });
+    await history('historyUndo');
+    await press('Meta+Shift+z');
+    await type('x');
+    await check('draft one ');
+    assert.deepEqual(await page.evaluate(() => fixture.events.slice(-2)), ['insertText', 'historyUndo']);
+    await page.evaluate(() => { fixture.editor.adopting = false; });
+    await press('Meta+Shift+z');
+    await check('draft one two');
+    await press('Meta+z');
+    await press('Meta+z');
+    await check('draft ');
+
+    await reset('saved ');
+    await type('x');
+    await page.evaluate(() => { fixture.field.readOnly = true; });
+    await press('Meta+z');
+    await history('historyUndo');
+    await check('saved x');
+    await page.evaluate(() => {
+      fixture.field.readOnly = false;
+      fixture.field.dispatchEvent(new CompositionEvent('compositionstart'));
+    });
+    await press('Meta+z');
+    await history('historyUndo');
+    await check('saved x');
+    await page.evaluate(() => fixture.field.dispatchEvent(new CompositionEvent('compositionend')));
+    await press('Meta+z');
+    await check('saved ');
+    await reset('another draft');
+    await press('Meta+z');
+    await history('historyRedo');
+    await check('another draft');
+    assert.deepEqual(await page.evaluate(() => fixture.events), []);
 
     await reset('**strong**', 2);
     await press('Backspace');
@@ -264,6 +396,22 @@ try {
     await check('**Hi** @river ');
     assert.equal(await page.locator('.mention-pick [role=option]').count(), 0);
 
+    await press('Meta+z');
+    await check('**Hi** @ri');
+    await press('Meta+Shift+z');
+    await check('**Hi** @river ');
+
+    await page.evaluate(() => { fixture.input.mentions.broadcast = () => ({count: 2}); });
+    await reset('Good morning ');
+    await type('@ev');
+    await press('Enter');
+    await check('@everyone\n\nGood morning ');
+    await press('Meta+z');
+    await check('Good morning @ev');
+    await press('Meta+Shift+z');
+    await check('@everyone\n\nGood morning ');
+    await page.evaluate(() => { fixture.input.mentions.broadcast = null; });
+
     await reset('old tail', 0, 3);
     await page.evaluate(() => {
       const data = new DataTransfer();
@@ -275,6 +423,10 @@ try {
     await check('<em>typed</em>\nnew tail', 18);
     assert.equal(await page.locator('#field em, #field b').count(), 0);
     assert.equal(await page.evaluate(() => fixture.events.length), 1);
+    await press('Meta+z');
+    await check('old tail', 0, 3);
+    await press('Meta+Shift+z');
+    await check('<em>typed</em>\nnew tail', 18);
     await press('Meta+a');
     await type('ok');
     await check('ok');
@@ -306,9 +458,21 @@ try {
         await page.emulateMedia({colorScheme: look === 'paper' ? 'light' : 'dark'});
         await page.evaluate(look => { document.documentElement.dataset.look = look; }, look);
         await page.screenshot({path:join(process.argv[2], [engine, look, width].join('-') + '.png')});
+        const capture = step => page.screenshot({
+          path:join(process.argv[2], [engine, look, width, step].join('-') + '.png'),
+        });
+        await type(' today');
+        await capture('typed');
+        await press('Meta+z');
+        await capture('undo');
+        await press('Meta+Shift+z');
+        await capture('redo');
+        await press('Meta+z');
+        await press('Meta+z');
       }
     }
   }
+  await compositionChecks({page, engine, reset, output:process.argv[2]});
   await page.evaluate(() => { fixture.input.mentions.dispose(); fixture.field.dispose(); });
   assert.deepEqual(errors, []);
 } finally {

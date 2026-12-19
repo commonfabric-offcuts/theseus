@@ -110,6 +110,13 @@ the usual marks and waits. Follow restores the global counts immediately.
   Press the pill, its surrounding strip, the Reply tool, or R with focus in
   the card to open the inline reply. Escape and × fold it and keep drafts.
   A closed draft shows as Draft and the add panel offers Clear reply.
+  In Single Dossier the centered card’s pill and strip offer the same
+  pencil and Edit action as the bar when you can edit your message.
+  R still replies. The pill keeps its width and holds its label under
+  the pointer. If Edit becomes unavailable, pressing it replies.
+  Reply on the opening message brings the existing docked sheet into
+  view, focuses its field and draws a ring around the sheet. Replies to
+  other messages keep their own inline editor.
   On a phone the lit card shows the touch-sized pill. Reduced motion opens
   and folds the reply immediately.
   On a lit message the passage under the pointer lights too, as in the Reader,

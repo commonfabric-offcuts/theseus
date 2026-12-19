@@ -1,14 +1,41 @@
+import { glyph } from './glyphs.mjs';
+
 export function replyPill(card) {
   const foot = card?.querySelector?.(':scope > .message-reactions');
   const slot = foot?.querySelector(':scope > .message-reply-slot');
   return slot?.firstElementChild ?? null;
 }
 
-export function paintReplyPill(card) {
+export function paintReplyPill(card, edit) {
   const pill = replyPill(card);
   if (!pill) return;
   const draft = card.hasAttribute('data-reply-draft');
   const label = pill.querySelector('.message-reply-label');
+  const pencil = pill.hasAttribute('data-edit-pill');
+  // A draft repaint does not decide edit rights. Keep the action under a
+  // stationary pointer until it leaves, even if the next paint changes it.
+  if (edit !== undefined) {
+    pill.onpointerleave = null;
+    // A touch browser can keep :hover long after the finger lifted.
+    if (edit !== pencil && label.textContent && (pill.matches(':active') ||
+        pill.matches(':hover') && pill.ownerDocument.defaultView.matchMedia('(hover: hover)').matches)) {
+      pill.onpointerleave = () => paintReplyPill(card, edit);
+      return;
+    }
+  }
+  if (edit !== undefined && edit !== pencil) {
+    pill.toggleAttribute('data-edit-pill', edit);
+    const key = pill.querySelector('kbd');
+    key.hidden = edit;
+    pill.replaceChildren(glyph(edit ? 'pencil' : 'reply', pill.ownerDocument, 14), label, key);
+    if (edit) {
+      pill.removeAttribute('aria-keyshortcuts');
+      pill.removeAttribute('aria-expanded');
+      pill.setAttribute('aria-label', 'Edit');
+      label.textContent = 'Edit';
+    } else pill.setAttribute('aria-keyshortcuts', 'R');
+  }
+  if (edit ?? pencil) return;
   const words = draft ? 'Draft' : 'Reply';
   const accessible = (draft ? 'Draft reply to ' : 'Reply to ') + pill.dataset.author;
   const expanded = String(card.hasAttribute('data-card-reply'));
