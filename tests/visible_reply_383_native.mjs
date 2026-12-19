@@ -9,6 +9,18 @@ const fixture = spawn('/usr/bin/python3', ['tests/fixtures/ui_http.py', '--fresh
 const { control, exit, errors } = fixtureControl(fixture);
 const browsers = [];
 const live = new WeakMap();
+const historyRequests = [];
+
+const viewRequest = url => url.pathname === '/api/view';
+async function waitForWriting(field, words, allowClosed = false) {
+  const deadline = Date.now() + 8000;
+  do {
+    if (allowClosed && !await field.isVisible()) return;
+    if (await field.inputValue() === words) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  } while (Date.now() < deadline);
+  assert.equal(await field.inputValue(), words);
+}
 
 function followLive(page) {
   page.on('websocket', socket => {
@@ -58,13 +70,17 @@ try {
   const reopened = await source('Reopen the earlier saved phone draft');
   const desktopBrowser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   browsers.push(desktopBrowser);
-  const phoneBrowser = await webkit.launch();
+  const phoneBrowser = await webkit.launch({ executablePath: process.env.AIM_WEBKIT });
   browsers.push(phoneBrowser);
 
   const open = async (browser, width) => {
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 760 });
     const page = await context.newPage();
     followLive(page);
+    page.on('request', request => {
+      if (request.method() === 'POST' && /reply_draft_history|keep_discarded_reply/.test(request.postData() ?? ''))
+        historyRequests.push(request.url());
+    });
     page.setDefaultTimeout(15000);
     await page.goto(facts.origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
@@ -73,7 +89,9 @@ try {
   const desktop = await open(desktopBrowser, 1280), phone = await open(phoneBrowser, 390);
   const field = (page, id) => page.locator(`#reply-${id}-writing-body`);
   const openReply = async (page, id) => {
-    await page.locator(`#messages [data-id="${id}"] > .message-preview`).click();
+    const button = page.locator(`#messages .reply-stack[data-dossier="${id}"] [data-tool=reply]:visible`).first();
+    if (page.viewportSize().width < 760) await button.tap();
+    else await button.click();
     await field(page, id).waitFor();
   };
   const save = async (page, id, words, status, code) => {
@@ -84,10 +102,11 @@ try {
     if (code) assert.equal(result.error?.code, code);
   };
   const viewArgs = id => ({ source_ref: { kind: 'message', id }, topic_id: 't1' });
-  const history = async id => {
-    const page = await core('reply_draft_history', viewArgs(id));
-    assert.ok(Array.isArray(page.items), JSON.stringify(page));
-    return page.items.flatMap(item => item.versions.map(version => version.body));
+  const checkCleared = async id => {
+    const state = await core('editor_state', viewArgs(id));
+    assert.equal(state.draft.body, '');
+    assert.equal(Object.hasOwn(state.submissions, 'discarded_reply'), false);
+    assert.deepEqual(historyRequests, []);
   };
   const send = async (page, id, words) => {
     const receipt = writeReceipt(page, 'message.send');
@@ -106,7 +125,7 @@ try {
   await phone.locator(`#reply-${reopened}-save-state[data-save="saved"]`).waitFor();
   await phone.goto(facts.origin + '/?topic=t1&message=' + reopened);
   const savedPhoneField = phone.locator('#reader[open] #writing-body');
-  await phone.waitForFunction(words => document.querySelector('#reader[open] #writing-body')?.value === words, savedWords);
+  await waitForWriting(savedPhoneField, savedWords);
   const heldReopenReads = [];
   let holdReopenReads = true;
   const reopenedPhoneRead = async route => {
@@ -119,8 +138,7 @@ try {
       if (!error.message.includes('Route is already handled!')) throw error;
     }
   };
-  await phone.route('**/api/view', reopenedPhoneRead);
-  let keptPunctuation;
+  await phone.route(viewRequest, reopenedPhoneRead);
   try {
     await field(desktop, reopened).fill('The Mac sent different words.');
     const sent = await send(desktop, reopened, 'The Mac sent different words.');
@@ -128,9 +146,6 @@ try {
     const punctuated = savedWords + '.';
     await savedPhoneField.fill(punctuated);
     const prepare = writeReceipt(phone, 'submission.prepare', punctuated);
-    keptPunctuation = writeReceipt(phone, 'submission.keep_discarded_reply', punctuated);
-    // If the preparation assertion fails, closing the fixture cancels this pending check.
-    keptPunctuation.catch(() => {});
     await phone.locator('#reader[open] #send-reply').click();
     const result = await prepare;
     assert.equal(result.status, 'rejected', JSON.stringify(result));
@@ -142,10 +157,9 @@ try {
     for (const resume of heldReopenReads) resume();
     await phone.unrouteAll({ behavior: 'wait' });
   }
-  assert.equal((await keptPunctuation).status, 'committed');
-  await phone.waitForFunction(() => !document.querySelector('#reader[open] #writing-body')?.value);
-  assert.deepEqual(new Set(await history(reopened)), new Set([savedWords, savedWords + '.']));
-  console.log('An earlier saved phone draft was reopened and edited after the Live notice. One reply published, and both phone versions stayed in history.');
+  await waitForWriting(savedPhoneField, '', true);
+  await checkCleared(reopened);
+  console.log('An earlier saved phone draft was reopened and edited after the Live notice. One reply published and the phone draft cleared.');
   await phone.goto(facts.origin + '/?topic=t1');
 
   await openReply(desktop, separate);
@@ -155,7 +169,7 @@ try {
   await save(phone, first, 'Send the words shown on the phone.', 'rejected', 'REVISION_CONFLICT');
   await send(phone, first, 'Send the words shown on the phone.');
   await field(desktop, first).waitFor({ state: 'hidden' });
-  assert.deepEqual(await history(first), ['These desktop words are kept.']);
+  await checkCleared(first);
   assert.equal((await core('editor_state', viewArgs(separate))).draft.body, 'This writing belongs to another reply.');
   console.log('Phone sent its conflicted writing. Desktop cleared and the other reply stayed intact.');
 
@@ -179,13 +193,13 @@ try {
   await send(desktop, second, desktopWords);
   assert.equal(seenSaves.length, 0, 'The desktop did not need to autosave first');
   await field(phone, second).waitFor({ state: 'hidden' });
-  assert.deepEqual(new Set(await history(second)), new Set(['This was saved on the phone.', phoneWords]));
+  await checkCleared(second);
   for (const id of [first, second]) {
     const page = await core('submissions', viewArgs(id));
     assert.equal(page.items.length, 1);
     assert.equal(page.items[0].send_status, 'committed');
   }
-  console.log('Desktop sent before autosave. Phone cleared and both discarded versions survived.');
+  console.log('Desktop sent before autosave. Phone cleared without uploading displaced writing.');
 
   await Promise.all([openReply(desktop, sentFirst), openReply(phone, sentFirst)]);
   const heldPhoneReads = [];
@@ -197,7 +211,7 @@ try {
     }
     await route.continue();
   };
-  await phone.route('**/api/view', phoneEditorRead);
+  await phone.route(viewRequest, phoneEditorRead);
   try {
     await field(desktop, sentFirst).fill('Mac sent this first.');
     const macSent = await send(desktop, sentFirst, 'Mac sent this first.');
@@ -211,20 +225,17 @@ try {
     const phoneReply = 'Send these visible phone words after the Mac reply.';
     await field(phone, sentFirst).fill(phoneReply);
     await send(phone, sentFirst, phoneReply);
-    await desktop.waitForFunction(() => {
-      const reader = document.querySelector('#reader');
-      return !reader.open || document.querySelector('#writing-body').value === '';
-    });
-    assert.deepEqual(await history(sentFirst), ['This later Mac draft is kept.']);
+    await waitForWriting(macDraft, '', true);
+    await checkCleared(sentFirst);
     const page = await core('submissions', viewArgs(sentFirst));
     assert.deepEqual(page.items.map(item => item.send_status), ['committed', 'committed']);
     assert.equal(page.items[1].reply_through, macThrough);
   } finally {
     holdPhoneReads = false;
     for (const resume of heldPhoneReads) resume();
-    await phone.unroute('**/api/view', phoneEditorRead);
+    await phone.unroute(viewRequest, phoneEditorRead);
   }
-  console.log('After Mac sent first, one phone Send posted the visible words and moved the new Mac draft to history.');
+  console.log('After Mac sent first, one phone Send posted the visible words and cleared the Mac draft.');
 
   await Promise.all([desktop.goto(facts.origin + '/?topic=t1'), phone.goto(facts.origin + '/?topic=t1&message=' + readerSource)]);
   const readerField = phone.locator('#reader[open] #writing-body');
@@ -235,34 +246,19 @@ try {
   assert.equal((await keptReader).status, 'committed');
   await field(desktop, readerSource).fill('The desktop sends while Reader is open.');
   await send(desktop, readerSource, 'The desktop sends while Reader is open.');
-  await phone.waitForFunction(() => document.querySelector('#reader[open] #writing-body')?.value === '');
-  assert.deepEqual(await history(readerSource), ['Words from the open Reader']);
+  await waitForWriting(readerField, '');
+  await checkCleared(readerSource);
 
   const previews = process.env.AIM_PREVIEWS;
   if (previews) await mkdir(previews, { recursive: true });
   for (const [page, width] of [[desktop, 1280], [phone, 390]]) {
-    await page.goto(facts.origin + '/?topic=t1&message=' + separate);
-    await page.locator('#reader[open] #reader-menu').click();
-    await page.getByRole('menu', { name: 'This message' }).waitFor();
-    assert.equal(await page.getByRole('menuitem', { name: 'Discarded reply drafts' }).count(), 0);
-    await page.goto(facts.origin + '/?topic=t1&message=' + second);
-    const menu = page.locator('#reader[open] #reader-menu');
-    await menu.waitFor();
-    const immediate = await menu.evaluate(button => {
-      button.click();
-      return document.querySelector('[role="menu"]')?.textContent.includes('Discarded reply drafts');
-    });
-    assert.equal(immediate, true, 'The history entry is present on the first frame of the menu');
-    await page.getByRole('menuitem', { name: 'Discarded reply drafts' }).click();
-    const panel = page.getByRole('dialog', { name: 'Discarded reply drafts' });
-    await panel.getByText(phoneWords, { exact: true }).waitFor();
-    await panel.getByText('This was saved on the phone.', { exact: true }).waitFor();
-    await panel.getByText(/Saved draft · replaced by/).waitFor();
-    await panel.getByText(/Unsaved words · replaced by/).waitFor();
-    const [firstLink, secondLink] = await panel.getByRole('link', { name: 'your reply' }).all();
-    assert.equal(await firstLink.getAttribute('href'), await secondLink.getAttribute('href'));
-    const bounds = await panel.boundingBox();
-    assert.ok(bounds.height < 420, `Short history at ${width}px is ${bounds.height}px high`);
+    for (const id of [separate, second]) {
+      await page.goto(facts.origin + '/?topic=t1&message=' + id);
+      await page.locator('#reader[open] #reader-menu').click();
+      const menu = page.locator('#reader .reader-palette');
+      await menu.waitFor();
+      assert.equal(await menu.getByText('Discarded reply drafts').count(), 0);
+    }
     if (previews) {
       for (const colorScheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme });
@@ -270,7 +266,8 @@ try {
       }
     }
   }
-  console.log('Both devices read the discarded words from the source message menu.');
+  assert.deepEqual(historyRequests, []);
+  console.log('Both Reader menus omit discarded drafts.');
 } finally {
   await Promise.allSettled(browsers.map(browser => browser.close()));
   assert.ok(browsers.every(browser => !browser.isConnected()));

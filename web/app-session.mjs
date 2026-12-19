@@ -126,7 +126,7 @@ export class EditorRegistry {
       if (this.disposed) return null;
       reply.unavailable = !state.source_available || !state.destination_available;
       this.inline = { surface: 'inline', initialized: true, topic: copy(topic), editors: { reply }, mode: 'reply',
-        destinationAvailable: !reply.unavailable, replyDraftHistory: state.submissions.discarded_reply === true };
+        destinationAvailable: !reply.unavailable };
       editorDone?.();
       await this.present(this.inline, timing); this.activity(); return this.inline;
     };
@@ -342,11 +342,6 @@ export class EditorRegistry {
     if (composer && held() && !same(session.sharedReplyFence(), fence)) return false;
     if (!held() || !same(session.sharedReplyFence(), fence) || !state.source_available || !state.destination_available ||
         !state.draft) return true;
-    const hasHistory = state.submissions.discarded_reply === true;
-    if (p.replyDraftHistory !== hasHistory) {
-      p.replyDraftHistory = hasHistory;
-      if (composer) this.changed(editor);
-    }
     const previous = fence.snapshot.draft.reply_through;
     const through = state.submissions.reply_through;
     const visible = Number.isSafeInteger(previous) && Number.isSafeInteger(through);
@@ -379,7 +374,7 @@ export class EditorRegistry {
     const latest = forCycle === item ? submission : await readExact(item);
     if (!held() || !bound(await read('bootstrap', {})) || !held() || !submission || !latest) return true;
     if (!await session.acceptSharedSend(state.draft, submission, fence, held, visible
-      ? { previous, through, replacedThrough: forCycle.reply_through, latest } : null)) {
+      ? { previous, through, latest } : null)) {
       return !composer || !held() || same(session.sharedReplyFence(), fence);
     }
     session.sharedThrough = page.through;
@@ -666,7 +661,6 @@ export class EditorRegistry {
     const source = sourceUnavailable ? { instance_id: this.bootstrap.instance_id, source_ref: copy(sourceRef),
       topic_id: topicId ?? null, title: 'Source unavailable', body: '', attachments: [] } : sourceAnswer;
     const presentation = { token, source, sourceAuthority, sourceUnavailable, destinationAvailable: state.destination_available,
-      replyDraftHistory: state.submissions.discarded_reply === true,
       editors: { reply, note }, mode, opener, mark: state.mark ?? null, replyCard, fromCardReply, timing };
     this.pendingOpen = null;
     this.current = presentation; await this.present(presentation);
