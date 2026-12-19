@@ -128,7 +128,7 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
   if (basePixels) {
     // The card toolbar sits between byline and words. Compare the same
     // band of ink relative to the field, including every literal blank line.
-    const newPixels = await page.screenshot({ clip: { ...clip, y: Math.floor(after.y) } });
+    const newPixels = await page.screenshot({ clip: reader ? clip : { ...clip, y: Math.floor(after.y) } });
     const baseRows = inkBands(basePixels, color), editRows = inkBands(newPixels, color);
     assert.ok(baseRows.length >= 2, JSON.stringify({ key, before, after, color, baseRows }));
     assert.equal(editRows.length, baseRows.length, JSON.stringify({ key, before, after, color, baseRows, editRows }));

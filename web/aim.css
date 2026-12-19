@@ -1818,6 +1818,9 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-edit-in-card .message-edit-bar .message-edit-status{max-block-size:none;overflow:visible}
 .message-edit-in-card .message-edit-actions{align-items:center;gap:.55rem}
 .message-edit-hint{color:var(--muted)}
+@media(hover:none),(pointer:coarse){
+  .message-edit-in-card :is(.message-edit-hint,.message-edit-shortcut){display:none}
+}
 .message-edit-hint kbd{font:650 .75rem/1.3 ui-monospace,monospace;color:var(--ink)}
 .message-edit-in-card .message-edit-actions button{
   min-height:1.9rem;padding:0 .75rem;font:inherit;font-size:.8rem;font-weight:600;
