@@ -638,19 +638,19 @@ export class OpenDossiers {
     if (this.hasFullRows) return this.loadFullRows();
     const page = this.unfiltered;
     let select;
-    const opened = new Promise((resolve, reject) => {
-      select = async (answer, current) => {
+    // This promise reports the center choice. The list read keeps its
+    // own lifetime and error display even when the choice is ready early.
+    const selection = new Promise((resolve, reject) => {
+      select = page.openFirst = async (answer, current) => {
         try {
           if (!await openFirst(answer, current)) return;
-          // Release the opening (including writing recovery) immediately.
-          // Start page two or paint a one-page rail after the center frame.
           resolve(null);
           await new Promise(painted => afterPaint(this.win, painted));
         } catch (error) { reject(error); }
       };
+      this.loadFullRows().then(resolve, reject);
     });
-    page.openFirst = select;
-    try { return await Promise.race([opened, this.loadFullRows()]); }
+    try { return await selection; }
     finally { if (page.openFirst === select) page.openFirst = null; }
   }
 
