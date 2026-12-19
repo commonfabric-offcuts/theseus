@@ -159,7 +159,8 @@ export class MessageEdit {
     this.cancel = control(cardMembers ? 'Cancel' : 'Esc Cancel', 'cancel');
     this.cancel.setAttribute('aria-label', 'Cancel');
     this.cancel.onclick = cancel;
-    this.save = control(cardMembers ? 'Done ⌘↵' : '⌘↵ Save', 'save');
+    this.save = control(cardMembers ? 'Done' : '⌘↵ Save', 'save');
+    if (cardMembers) this.save.append(node('span', 'message-edit-shortcut', ' ⌘↵'));
     this.save.setAttribute('aria-label', cardMembers ? 'Done' : 'Save the edit');
     if (cardMembers) this.save.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
     this.save.onclick = () => { beforeSave(this.field); return writing.save(); };

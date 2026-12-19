@@ -74,12 +74,16 @@ try {
         assert.equal(await undo.isDisabled(), true);
         assert.equal(await redo.isDisabled(), true);
       };
+      const bylineTools = page.locator('.reply-stack[data-unframed=true]').filter({ has: page.locator('.message-card[data-id="' + id + '"]') }).locator(':scope > .stack-tools');
+      assert.equal(await bylineTools.isVisible(), true);
       const before = await words.evaluate(font);
       await open();
       assert.deepEqual(await field.evaluate(font), before);
       assert.equal(await value(), original);
       assert.equal(await card.locator('.message-edit-status').textContent(), 'Editing in place · saved as you type');
-      assert.equal(await done.textContent(), 'Done ⌘↵');
+      assert.equal(await done.innerText(), phone ? 'Done' : 'Done ⌘↵');
+      assert.equal(await card.locator('.message-edit-hint').isVisible(), !phone);
+      assert.equal(await bylineTools.isVisible(), false);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       if (phone) for (const control of [undo, redo, done, button('Cancel')]) {
         const { width, height } = await control.boundingBox();
@@ -153,6 +157,7 @@ try {
       await open();
       await press(done);
       await field.waitFor({ state: 'detached' });
+      assert.equal(await bylineTools.isVisible(), true);
       assert.equal((await source(agent)).withheld, false);
       assert.equal((await source(actor)).revision, 2);
       assert.equal(acts.filter(kind => kind === 'message.edit_open').length, 3);
