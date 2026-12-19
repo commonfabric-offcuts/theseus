@@ -161,6 +161,30 @@ test('Whisper greys out unless exactly one known recipient is named, and Ask whi
   assert.deepEqual(f.chosenBy.at(-1), 'whisper', 'the arrow can choose Whisper for a person');
 });
 
+test('Pencil and Reader keep the whole recipient in the title when their label shrinks or changes', t => {
+  const f = painted(t), chip = f.document.createElement('button');
+  const label = f.document.createElement('span');
+  label.className = 'who-chip-label';
+  label.append(...['action', 'name', 'audience'].map(() => f.document.createElement('span')));
+  chip.append(label);
+  chip.firstElementChild = label; // The small DOM only exposes children.
+  const long = 'CoordinationNotes'.repeat(17);
+  for (const [intent, name] of [['ask', long], ['tell', 'Rowan'], ['whisper', long]]) {
+    f.paint(chosen(intent), ['fable'], { chip, nameOf: () => name });
+    const verb = { ask: 'Ask', tell: 'Tell', whisper: 'Whisper to' }[intent];
+    const audience = intent === 'whisper' ? 'only you two' : 'everyone here';
+    assert.equal(label.children[1].textContent.trim(), name);
+    assert.equal(chip.title, `${verb} ${name} · ${audience}`);
+    assert.equal(label.text, chip.title);
+  }
+  f.paint(chosen('ask'), ['fable'], { chip, wake: { agents: ['warp'] } });
+  assert.equal(chip.title, 'Ask fable');
+  assert.equal(chip.getAttribute('aria-label'), 'Ask fable · and one agent in this dossier');
+  f.paint({}, [], { chip });
+  assert.equal(chip.title, 'Everyone here');
+  assert.equal(label.children[1].textContent, '');
+});
+
 test('the who chip says in words what Send does and who sees it, in the short form of the line the panel shows, and a whisper\'s chip is dashed', t => {
   const f = painted(t);
   const chip = f.document.createElement('button');
