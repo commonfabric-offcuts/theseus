@@ -309,3 +309,149 @@ test('the Dock shortcut follows the live center before the swipe updates the row
   }
   assert.deepEqual(calls, [['close', 'new'], ['quiet', 'old']]);
 });
+
+test('an Archive follows a newly selected tag through refill and recovers both copies on refusal', async () => {
+  const doc = miniDocument(), page = { items: new Map([['a', { root_id: 'a' }]]) };
+  const list = () => {
+    const item = doc.createElement('li'), button = doc.createElement('button');
+    Object.defineProperty(button, 'parentElement', { value: item });
+    button.ownerDocument = doc;
+    item.append(button);
+    return { rows: new Map([['a', { button }]]), item };
+  };
+  const popList = list(), railList = list();
+  const dock = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, unfiltered: page, popList, popup: { open: false }, archiveFolds: new Map(),
+    rail: { list: railList, part: { details: {}, paintDisclosure() {} } },
+    readCurrent: () => true, holdScroll: () => ({ unchanged: () => true, restore() {} }),
+    shown() {}, paint() {}, holdLoading() {}, read: async () => ({ items: [], counts: { open: 0 }, next_cursor: null }),
+  });
+  const first = dock.foldArchive('a');
+  assert.deepEqual(dock.fullRows(), []);
+  for (const view of [popList, railList]) assert.equal(view.item.hidden, true);
+  first.restore();
+  assert.deepEqual(dock.fullRows(), [{ root_id: 'a' }]);
+  for (const view of [popList, railList]) assert.equal(view.item.hidden, false);
+  const second = dock.foldArchive('a');
+  dock.setTag({ key: 'trail' });
+  first.restore();
+  assert.equal(railList.item.hidden, true, 'the earlier refusal cannot undo a later Archive');
+  second.confirmed();
+  await dock.readRows(dock.railPage);
+  assert.equal(dock.archiveFolds.size, 0, 'a tagged refill releases the row for Undo');
+});
+
+function archiving() {
+  const dock = roster(assert.fail, false);
+  dock.holdScroll = () => ({ restore() {}, unchanged: () => true });
+  const id = 'm-4', page = dock.unfiltered;
+  const saved = { root_id: id, unread: 2, unread_through: 10, placement: { observed_through: 10, aside_revision: 2 } };
+  page.items.set(id, saved);
+  page.listCount = dock.count = page.items.size;
+  const receipt = { message_id: id, topic_id: 't', through: 10, changed: true, aside_revision: 3, acts_version: 12 };
+  const latest = { root_id: id, through: 10, below: true, aside_revision: 3, at: { messages: 10 } };
+  return { dock, id, page, saved, receipt, latest, fold: dock.foldArchive(id) };
+}
+
+test('Archive commits just its row and Undo restores its rank once without resurrecting New', async () => {
+  const { dock, id, page, receipt, latest, fold } = archiving();
+  const before = [...page.items.keys()];
+  fold.confirmed(receipt, latest);
+  await Promise.resolve();
+  assert.equal(page.dirty, false);
+  assert.deepEqual([...page.items.keys()], before.filter(key => key !== id));
+  assert.equal(dock.count, before.length - 1);
+  assert.equal(page.listCount, dock.count);
+  assert.equal(dock.archiveFolds.size, 0);
+  const event = { resource_id: 't', resource_kind: 'acts', version: 12 };
+  assert.ok(dock.archivedChange('t', 12));
+  const read = { oldest_unread: null, commit_seq: 7 };
+  const changes = (...items) => [{ scope: { kind: 'actor' }, items }];
+  assert.ok(dock.archiveReadingCurrent(read, 'commit', changes(event)));
+  assert.ok(dock.archiveReadingCurrent(read, 'reading'));
+  assert.ok(!dock.archiveReadingCurrent(read, 'commit', changes(event, { ...event, version: 13 })));
+  assert.ok(!dock.archiveReadingCurrent(read, 'reading', []));
+  assert.ok(!dock.archiveReadingCurrent(read, 'manual'));
+  assert.ok(!dock.archiveReadingCurrent({ ...read, oldest_unread: 8 }, 'reading'));
+  assert.ok(dock.archiveReadingCurrent(read, 'commit', changes(event, { ...event, resource_kind: 'waiting' })));
+  for (const update of [{ resource_id: 'other' }, { version: 13 }, { resource_kind: 'mark' }])
+    assert.equal(dock.archiveReadingCurrent(read, 'commit', changes({ ...event, ...update })), false);
+  const undo = { ...receipt, through: null, aside_revision: 4 };
+  fold.restore(undo);
+  fold.restore(undo);
+  assert.deepEqual([...page.items.keys()], before);
+  assert.equal(page.items.get(id).placement.aside_revision, 4);
+  assert.equal(page.items.get(id).unread, 0);
+  assert.equal(page.listCount, before.length);
+  assert.equal(dock.count, before.length);
+  assert.equal(dock.archivedChange('t', 12), false);
+  dock.foldArchive(id).restore();
+  assert.deepEqual([...page.items.keys()], before);
+  assert.equal(dock.count, before.length);
+});
+
+test('a superseding position or filtered Dock keeps the server refill on Archive', () => {
+  for (const change of [
+    ({ latest }) => { latest.starred = ['me']; },
+    ({ latest }) => { latest.at.messages++; },
+    ({ latest }) => { latest.aside_revision++; },
+    ({ latest }) => { latest.through++; },
+    ({ dock }) => { dock.narrowed = {}; },
+    ({ page }) => { page.busy = true; },
+    ({ page }) => { page.items = new Map(page.items); },
+    ({ receipt }) => { receipt.message_id = 'elsewhere'; },
+  ]) {
+    const state = archiving();
+    const { page, id, receipt, latest, fold, dock } = state;
+    change(state);
+    fold.confirmed(receipt, latest);
+    assert.equal(page.dirty, true, String(change));
+    assert.ok(page.items.has(id));
+    assert.equal(dock.count, firstPage.length);
+  }
+});
+
+test('late Archive and Undo keep a newer count and a replacement row', async () => {
+  const { dock, page, id, fold, receipt, latest } = archiving();
+  dock.setCount(83, 18);
+  fold.confirmed(receipt, latest);
+  await Promise.resolve();
+  assert.equal(dock.count, 83);
+  fold.restore({ ...receipt, through: null, aside_revision: 4 });
+  assert.equal(dock.count, 83);
+  const other = archiving();
+  other.fold.confirmed(receipt, latest);
+  other.page.items = new Map(page.items).set(id, { root_id: id, unread: 4 });
+  other.fold.restore({ ...receipt, through: null, aside_revision: 4 });
+  assert.equal(other.page.items.get(id).unread, 4);
+});
+
+test('an early Archive echo waits for its receipt, but a different change still refreshes the Dock', () => {
+  const pending = () => {
+    const state = archiving();
+    state.dock.win = { setTimeout(callback) { state.expire = callback; } };
+    const event = { resource_id: 't', resource_kind: 'acts', version: 12 };
+    const changes = [{ scope: { kind: 'actor' }, items: [event, { ...event, resource_kind: 'waiting' }] }];
+    assert.ok(state.dock.archiveReadingCurrent({}, 'commit', changes));
+    assert.ok(state.dock.archivedChange('t', 12));
+    assert.ok(!state.dock.archivedChange('t', 13));
+    assert.ok(!state.dock.archivedChange('t', undefined));
+    assert.ok(!state.dock.archivedChange('other', 12));
+    assert.equal(state.page.dirty, false);
+    return state;
+  };
+  const ok = pending();
+  ok.fold.confirmed(ok.receipt, ok.latest);
+  ok.expire();
+  assert.equal(ok.page.dirty, false);
+  assert.equal(ok.page.items.has(ok.id), false);
+  const newer = pending();
+  newer.fold.confirmed({ ...newer.receipt, acts_version: 13 }, newer.latest);
+  assert.equal(newer.page.dirty, true);
+  const refused = pending();
+  refused.fold.restore();
+  assert.equal(refused.page.dirty, true);
+  const late = pending();
+  late.expire();
+  assert.equal(late.page.dirty, true);
+});

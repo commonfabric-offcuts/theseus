@@ -215,7 +215,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| pulse TOPIC --headline T [--move ROOT=WORDS]... --expected N [--operation ID] "
          "| state TOPIC active|waiting|review|done [--note TEXT] [--waiting-on A,B] | responsible TOPIC TEXT|- | rename TOPIC TITLE "
          "| archive TOPIC | unarchive TOPIC "
-         "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health | opens [--reader ACTOR] "
+         "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health | attention TEXT | attention --clear | opens [--reader ACTOR] "
          "| attachment ATTACHMENT (--message MESSAGE | --page PAGE) --out FILE "
          "| notes SCOPE [--topic] | note new SCOPE [--topic] --title TITLE [--attach FILE]... FILE|- "
          "| note revise ITEM --expected N [--title TITLE] [--attach FILE]... FILE|- "
@@ -533,6 +533,9 @@ def _parser(verbs_out=None):
     verb("reconcile").add_argument("operation")
     verb("releases").add_argument("--limit", type=int)
     verb("health")
+    attention = verb("attention").add_mutually_exclusive_group(required=True)
+    attention.add_argument("text", nargs="?")
+    attention.add_argument("--clear", action="store_true")
     verb("opens").add_argument("--reader", metavar="ACTOR")
     attachment = verb("attachment")
     attachment.add_argument("attachment")
@@ -1615,6 +1618,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if not items:
             self.out.plain("no releases recorded")
 
+    def do_attention(self):
+        result = self.command("health.attention", {}, {"text": None if self.options.clear else self.options.text})
+        self.out.plain("Host alert set." if result["active"] else "Host alert cleared.")
+
     def do_health(self):
         """What is healthy and what is not, from Core's facts, in the Health page's words (docs/health.md)."""
         answer = self.view("health", {})
@@ -2565,8 +2572,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if error and error.get("code") in ("AUTHORITY_CHANGED", "BINDING_MISMATCH"):
             if before:
                 self.fail(error)
-            self.out.problem("The post was recorded. Its edit fence could not be read (%s): %s" %
-                             (error["code"], error.get("message", "")))
+            saved = "edit" if args.get("include_open_ask") else "post"
+            self.out.problem("The %s was recorded. Its edit fence could not be read (%s): %s" %
+                             (saved, error["code"], error.get("message", "")))
+        if args.get("include_open_ask"):
+            if found.get("open_ask"):
+                self.out.plain("Only the body changes. The question heading, choices and default stay the same. "
+                               f"To change them, run aim-next withdraw {args['message_id']} and send a new Ask.")
+            return
         hint = found.get("edit")
         if hint:
             command = "aim-next edit %s --expected %s -" % (hint["message_id"], hint["revision"])
@@ -2769,6 +2782,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             result = self.command("message.edit", target, {"body": self.text()}, {"message_revision": options.expected})
         self.out.plain("edited %s to revision %s (corrections: %s; unread again: %s)" % (
             result["message_id"], result["revision"], result["corrections"], result.get("unread_again", 0)))
+        self.post_edit_hint({"message_id": result["message_id"], "include_open_ask": True})
 
     def do_whisper(self):
         """A person's whisper to one other actor, or an agent's reply to a person's whisper (--reply-to)."""

@@ -5,7 +5,7 @@ from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, rec
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import agent_tldr, reply_passages
-from . import addressing, dossier_wakes
+from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects
@@ -437,7 +437,7 @@ class Conversation:
             # feed shows. A device can use it to fence the next writing.
             result["reply_commit_seq"] = self._commit_seq(db) + 1
             if visible_dossier:
-                self._finish_visible_dossier(db, draft_owner, submission, snapshot, metadata, result, affected)
+                self._finish_visible_dossier(db, draft_owner, submission, snapshot, result, affected)
         return dict(result, submission_id=snapshot["id"]), affected
 
     def _resolve_reply(self, db, snapshot, topic_id):
@@ -988,6 +988,7 @@ class Conversation:
             # A whisper never moves these: they point at the message, which nobody else can open.
             db.execute("UPDATE topic_summaries SET message_count=message_count+1," + OTHER_MESSAGE + ",latest_message_id=?2 WHERE topic_id=?3",
                        (actor, message_id, topic_id))
+            pulse_cadence.published(db, topic_id, sent_ms)
         question_back = not record_only and record_question_back(
             db, message_id, parent, actor, private, intent, snapshot["addressees"])
         settles = not record_only and not question_back and self._reply_settles_ask(

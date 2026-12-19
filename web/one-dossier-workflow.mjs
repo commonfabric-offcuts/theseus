@@ -56,7 +56,7 @@ export class OneDossierQueue {
 }
 
 export class OneDossierWorkflow {
-  constructor({ view, topic, queue, clearNew, archive, undo, leaving, trashedRoots, arrived = () => {},
+  constructor({ view, topic, queue, clearNew, archive, undo, leaving, trashedRoots, resumeSelection, arrived = () => {},
     preloaded = () => false, prepareLayout = () => {}, sameInteraction = () => () => true,
     sameSelection = () => () => true, cancelLanding = () => {}, onChange, failed }) {
     this.view = view;
@@ -65,6 +65,7 @@ export class OneDossierWorkflow {
     this.clearNew = clearNew;
     this.archive = archive;
     this.trashedRoots = trashedRoots;
+    this.resumeSelection = resumeSelection;
     this.undo = undo;
     this.leaving = leaving;
     this.arrived = arrived;
@@ -90,14 +91,15 @@ export class OneDossierWorkflow {
   rows(rows = this.view.rows()) {
     const trashed = this.trashedRoots?.();
     if (trashed?.size) rows = rows.filter(row => !trashed.has(row.root_id));
-    if (!this.dismissed.size) return rows;
+    // Until the first list arrives, missing rows cannot confirm a dismissal.
+    if (!this.dismissed.size || this.view.dock?.hasFullRows === false) return rows;
     const stale = new Map();
     const visible = rows.filter(({ root_id, placement, kept }) => {
       const result = this.dismissed.get(root_id);
       if (!result) return true;
-      if (result.trashed ? placement?.trash_revision > result.trash_revision :
+      if (!result.pending && (result.trashed ? placement?.trash_revision > result.trash_revision :
         kept || placement?.aside_revision >= result.aside_revision ||
-        placement?.observed_through > result.through) return true;
+        placement?.observed_through > result.through)) return true;
       stale.set(root_id, result);
       return false;
     });
@@ -111,16 +113,22 @@ export class OneDossierWorkflow {
 
   // Scroll, intersection observers and live reads can all request the
   // same work. Keep the last request per kind, scoped to this page.
+  holdFlight(landing) {
+    if (!landing) return;
+    if (this.flight) landing = Promise.all([this.flight, landing]);
+    this.flight = landing;
+    landing.then(() => {
+      if (this.flight !== landing) return;
+      this.flight = null;
+      const jobs = this.deferred;
+      this.deferred = null;
+      if (jobs) for (const job of jobs.values()) if (!this.disposed) job();
+    });
+  }
+
   defer(key, work) {
     if (!this.flight) return false;
-    if (!this.deferred) {
-      this.deferred = new Map();
-      this.flight.then(() => {
-        const jobs = this.deferred;
-        this.deferred = null;
-        for (const job of jobs.values()) if (!this.disposed) job();
-      });
-    }
+    this.deferred ??= new Map();
     this.deferred.set(key, work);
     return true;
   }
@@ -133,9 +141,9 @@ export class OneDossierWorkflow {
 
   changed() {
     if (this.hiddenSource && !this.centered(this.pendingRoot)) this.restoreSource();
-    if (this.disposed || this.defer('changed', () => this.changed())) return;
+    if (this.disposed || !this.promotingArchive && this.defer('changed', () => this.changed())) return;
     const { view } = this;
-    if (view.enabled && view.root && view.root === this.pendingPreview) {
+    if (view.enabled && view.root && (view.root === this.pendingPreview || this.promotingArchive)) {
       this.preloading = null;
       // Retarget Reply now. Rebuilding the full choice list can follow the
       // first frame and the clear receipt.
@@ -174,45 +182,80 @@ export class OneDossierWorkflow {
   // Only the automatic destination (including Caught up) belongs to this Undo.
   dismissal(root) {
     if (!this.centered(root)) return null;
+    const allowKept = this.view.inspectingKept;
     const current = this.sameSelection();
-    let result, destination, still;
+    let result, destination, still, preview, cleared;
+    const selectNext = async departure => {
+      if (!current() || !this.centered(root)) return this.view.notify();
+      destination = this.choices().next?.root_id ?? null;
+      if (!destination) {
+        // A held center can leave before its original address finishes.
+        if (this.view.arriving?.()) this.cancelLanding();
+        this.view.clear();
+        still = this.sameSelection();
+        if (this.view.dock?.hasFullRows === false) {
+          // Keep Undo able to supersede a cold advance, including while
+          // the first list still has no destination to name.
+          cleared = true;
+          await this.resumeSelection();
+          if (still()) destination = this.view.root;
+        }
+        return;
+      }
+      // Only the synchronous selection can promote an already painted
+      // neighbor. A cold load still owns the ordinary clear and refill.
+      let opening;
+      try {
+        if (result.pending && this.preloaded(destination, departure)) this.promotingArchive = root;
+        opening = this.advance(root, destination, departure, true);
+      } finally { this.promotingArchive = null; }
+      // A cold read can outlast the entire Archive flight. Retire the
+      // original and its Reply target while the new selection loads.
+      cleared = result.pending && this.centered(root);
+      if (cleared) this.view.clear();
+      // open starts navigation synchronously, even for a cold dossier.
+      still = this.sameSelection();
+      const advance = this.advancing = { root, still };
+      let opened = false;
+      try { opened = await opening; }
+      finally {
+        if (this.advancing === advance) this.advancing = null;
+        if (still() && !this.disposed && this.view.enabled) {
+          // A stale destination can be missing even after selection. A
+          // successful Notices landing intentionally has no dossier root.
+          if (!opened && (this.centered(root) || this.centered(destination))) this.view.clear();
+          destination = this.view.root;
+          cleared = false;
+        }
+      }
+    };
     return {
+      // Archive starts the same navigation as a committed dismissal. The
+      // receipt only fences stale rows, even if a newer selection now owns the page.
+      preview: departure => {
+        // A second Archive can start before this receipt. The starred row
+        // can stay visible in Dossiers but must leave the question queue.
+        result = { pending: true };
+        this.dismissed.set(root, result);
+        preview = selectNext(departure).catch(this.failed);
+      },
       commit: async (receipt, departure = null) => {
         if (this.disposed) return;
         const { through, aside_revision, trashed, trash_revision } = receipt;
         result = { through, aside_revision, trashed, trash_revision };
         this.dismissed.set(root, result);
-        if (!current() || !this.centered(root)) return this.view.notify();
-        destination = this.choices().next?.root_id ?? null;
-        if (!destination) {
-          this.view.clear();
-          still = this.sameSelection();
-          return;
+        if (preview) {
+          this.view.notify();
+          return preview;
         }
-        // Keep the departing selection through a cold read, including Undo
-        // while the old section is gone and the new one is still loading.
-        const opening = this.advance(root, destination, departure, true);
-        // open starts navigation synchronously, even for a cold dossier.
-        still = this.sameSelection();
-        const advance = this.advancing = { root, still };
-        let opened = false;
-        try { opened = await opening; }
-        finally {
-          if (this.advancing === advance) this.advancing = null;
-          if (still() && !this.disposed && this.view.enabled) {
-            // A stale destination can be missing even after selection. A
-            // successful Notices landing intentionally has no dossier root.
-            if (!opened && (this.centered(root) || this.centered(destination))) this.view.clear();
-            destination = this.view.root;
-          }
-        }
+        return selectNext(departure);
       },
       restored: () => {
         if (this.disposed) return;
         if (this.dismissed.get(root) === result) this.dismissed.delete(root);
-        if (still?.() && (this.centered(destination) || this.centered(root))) {
+        if (still?.() && (this.centered(destination) || this.centered(root) || cleared && this.centered(null))) {
           // Opening the original also supersedes an unfinished advance.
-          void Promise.resolve(this.view.open(root)).catch(this.failed);
+          void Promise.resolve(this.view.open(root, { allowKept })).catch(this.failed);
         } else this.view.notify();
       },
     };
@@ -233,7 +276,7 @@ export class OneDossierWorkflow {
     if (follow) post.current = this.sameSelection();
     // A resident selection paints synchronously. Start its fade before the
     // outgoing copy moves, without waiting for the clear receipt.
-    const ready = departure?.swipe && this.centered(next);
+    const ready = (departure?.swipe || this.promotingArchive) && this.centered(next);
     if (ready) this.arrived(departure);
     if (await opening === false) return false;
     if (!this.centered(next)) return true;
@@ -249,6 +292,7 @@ export class OneDossierWorkflow {
 
   async putAway({ archived = false, trash = null, advance = true, departure = null, observedMessage } = {}) {
     const { view } = this;
+    const allowKept = view.inspectingKept;
     const root = view.root, through = observedMessage ?? view.lastMessage();
     if (!root || !through || !this.centered(root)) return false;
     if (!advance) {
@@ -267,34 +311,54 @@ export class OneDossierWorkflow {
       // Keep the existing modifier actions limited to the automatic preview.
       if (!advance || root === this.pendingPreview || (root !== this.pendingRoot && !archived && !trash)) {
         this.discardFollowUp();
+        view.putAwayRoot = root;
         const queued = this.followUp = {
           root, archived, trash, advance, departure, observedMessage: through, still: this.sameInteraction(),
         };
         // Until this Close starts saving, Undo cancels just the queued act.
         if (!advance) queued.undo = this.undo(() => {
-          if (this.followUp === queued) this.followUp = null;
+          if (this.followUp === queued) {
+            this.followUp = null;
+            view.putAwayRoot = null;
+          }
         });
       }
       return false;
     }
-    const removed = archived || Boolean(trash);
-    this.pendingRoot = root;
+    // Archive owns a reversible selection and a revision-fenced write.
+    // Keep the next dossier interactive while that write is in flight.
+    if (archived) {
+      if (this.pendingDeparture) return false;
+      const dismissal = this.dismissal(root);
+      let receipt;
+      try {
+        const saving = this.archive(root, departure, dismissal.restored);
+        if (!saving) return false;
+        dismissal.preview(departure);
+        receipt = await saving;
+        if (!receipt) return false;
+        await dismissal.commit(receipt);
+        return true;
+      } catch (error) {
+        if (!this.disposed && view.enabled) this.failed(error);
+        return false;
+      } finally {
+        if (!receipt) dismissal.restored();
+      }
+    }
+    const removed = Boolean(trash);
+    // A topic switch can happen before the receipt. A later open,
+    // even of this same root, supersedes the intention to put it away.
+    view.putAwayRoot = this.pendingRoot = root;
     let preview, previewing, stillPreviewing, pendingUndo, restoreQueue;
     let confirmed = false, undoRequested = false;
     const restoreDossier = () => {
       restoreQueue();
       restoreQueue = null;
-      return view.open(root);
+      return view.open(root, { allowKept });
     };
     try {
-      if (archived) {
-        const dismissal = this.dismissal(root);
-        const receipt = await this.archive(root, departure, dismissal.restored);
-        if (!receipt) return false;
-        confirmed = true;
-        await dismissal.commit(receipt, departure);
-        return true;
-      } else if (trash) {
+      if (trash) {
         // A swipe waits on setTrash's own receipt and Undo. Only the
         // shared put-away step below should advance this selection.
         if (!await trash()) return false;
@@ -306,12 +370,14 @@ export class OneDossierWorkflow {
         const reserveUndo = () => this.undo(restoreDossier, () => {
           if (restoreQueue) return true;
           this.discardFollowUp();
+          view.putAwayRoot = null;
           undoRequested = true;
           stillPreviewing = this.sameInteraction();
           return false;
         });
         let closeCurrent;
         this.pendingClear = (boundary, flight) => {
+          view.putAwayRoot = root;
           advance = false;
           // An outgoing swipe has already launched its one copy at lift.
           if (!departure?.swipe) departure = flight;
@@ -358,8 +424,7 @@ export class OneDossierWorkflow {
             this.previousVisibility = departure.swipe.style.visibility;
             departure.swipe.style.visibility = 'hidden';
           }
-          this.flight = this.leaving(root, departure);
-          this.flight?.then(() => { this.flight = null; });
+          this.holdFlight(this.leaving(root, departure));
         }
         let observed;
         try { observed = await saving; }
@@ -398,8 +463,10 @@ export class OneDossierWorkflow {
       const next = advance && this.choices().next;
       if (next) await this.advance(root, next.root_id, departure, removed);
       else {
+        if (advance && view.arriving?.()) this.cancelLanding();
         view.clear();
         if (!removed && !departure?.swipe) this.leaving(root, departure);
+        if (advance && view.dock?.hasFullRows === false) await this.resumeSelection();
       }
       return true;
     } catch (error) {
@@ -407,7 +474,7 @@ export class OneDossierWorkflow {
       // A fresh trackpad swipe can commit on the preview without changing
       // the pointer or keyboard reading-intent counter.
       if (preview && this.centered(preview) && stillPreviewing() && !this.followUp?.still()) {
-        try { await view.open(root, { focus: false }); }
+        try { await view.open(root, { focus: false, allowKept }); }
         catch { /* The failed clear still needs its own notice. */ }
       }
       if (!this.disposed && view.enabled) this.failed(error);
@@ -416,6 +483,9 @@ export class OneDossierWorkflow {
       this.restoreSource();
       this.postDuringDeparture = null;
       const followUp = this.followUp;
+      // A tab change can supersede Close before pagehide saves the center.
+      // Keep its confirmed marker unless a real selection already cleared it.
+      if (!confirmed || view.root !== root || view.putAwayRoot !== root) view.putAwayRoot = null;
       this.pendingRoot = this.pendingClear = null;
       this.discardFollowUp();
       this.pendingPreview = null;
@@ -433,6 +503,7 @@ export class OneDossierWorkflow {
   dispose() {
     this.restoreSource();
     this.disposed = true;
+    this.view.wheelhouse?.clear();
     this.preloading = null;
     this.prepareLayout(null);
   }

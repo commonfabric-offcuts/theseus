@@ -82,12 +82,18 @@ export class CardScroll {
       if (!next) cancelRest();
       pointerCover = next;
       pointer = { x: event.clientX, y: event.clientY };
-      rest();
+      // Resume a partially read cover on deliberate movement. Pointerover
+      // alone can also come from the page moving under a stationary pointer.
+      if (event.type === 'pointermove' && next !== box && next?.scrollTop > 0) {
+        cancelRest();
+        activate(next);
+      } else rest();
     };
     doc.addEventListener('pointermove', event => {
       if (event.pointerType === 'touch') return;
-      const still = lastMove?.x === event.screenX && lastMove?.y === event.screenY;
-      lastMove = { x: event.screenX, y: event.screenY };
+      // WebKit can report new screen coordinates at the same viewport point after a scroll.
+      const still = lastMove?.x === event.clientX && lastMove?.y === event.clientY;
+      lastMove = { x: event.clientX, y: event.clientY };
       if (!still) point(event);
     }, { passive: true });
     doc.addEventListener('pointerover', event => {

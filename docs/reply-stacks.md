@@ -1022,58 +1022,50 @@ The dossier's title bar puts its tools beside the tab, in this order:
 
 - Reply focuses the cover's Ask field when available and otherwise opens a
   reply to the latest message. More offers the same action on a narrow page.
-- Move below More (a tray, the arrow going down), or Bring back above More
-  (the arrow coming up) once the dossier is below More; none on a dossier
-  Core has no place for yet.
-- Pop out opens a covered dossier in its cover window. A coverless dossier
-  offers Pop out when all its messages are loaded. Its window puts the first
-  message above the Record and new replies, including messages joined into
-  the dossier. When restoring a saved whole coverless window, load the
-  earlier pages for that dossier until all of its messages are loaded. Stop
-  when access changes or the paging cursor stops advancing. As with the card's
-  Pop out, a finger press hides the tool,
-  and mouse or keyboard use restores it on desktop.
-- ⋯: the menu a right-click on the first message gives, opened under it.
-  Item1091 gives it the same message palette: marks, action rows, separate
-  Topic/Dossier starts, the offered destructive action and grouped key
-  buttons. Rename stays on the dossier pencil.
+- Ask the writer to refresh this cover, or Ask for a cover on an opening
+  without one. The header and the cover corner share one request. Both show
+  dots while waiting. An error appears once, beside the cover control or
+  under the tab when there is no cover. A reply heading a partial dossier
+  has no update button.
+- Archive, or Bring back for an archived dossier, when Core has a place
+  for the dossier.
+- ⋯ opens the first message's menu. Close (✕) puts the dossier in the Dock.
 
-They show while a pointer is over the dossier, and are there to be found
-(invisible, never gone) as the pointer crosses to them; by touch, once the
-dossier or one of its messages is selected; by the keys, as soon as one of
-them holds the focus, or the dossier or one of its messages is selected. They
-stand at the folder's right edge, on the paper past the tab's curved corner,
-which holds no name and no mark, and never past the folder's edge into the
-page's margin. Under a pointer their place is kept while they are hidden (the
-pointer finds them there), so showing them moves nothing, and their room costs
-the tab nothing: the tab reaches as far as it does without them (70% of the
-folder in a wide window, 85% in a narrow one), its name and its marks as they
-were. Hidden by touch they reserve nothing: the tab reaches its whole 85%, and
-the name has that width. Once they show they take the room they need, and
-where the folder's paper past the tab's corner is narrower than they are (a
-phone's ⋯, 44px to touch, beside a tab of 85% of a 288 to 358px folder) the
-tab gives it back: 14px at 320, 6px at 375, 4px at 390, so ⋯ stands on the
-folder, inside its right edge. An agent-only dossier's one quiet row keeps no
-room for ⋯ at its end either until ⋯ shows there.
-Hidden by touch they take no press: a tap where ⋯ sits lands on the page beneath it, not on ⋯, until the dossier is
-selected; the keys still reach them. However they come to show (the pointer, a selected dossier or message, the
-focus, ⋯'s menu open), they show, take a press and take their room together: one switch holds all three. A message on its own has no title bar and no
-glyphs; a dossier being renamed and Only new show none.
+Pop out beside the title opens a covered dossier in its cover window.
+A coverless dossier offers Pop out when all its messages are loaded. Its
+window puts the first message above the Record and new replies, including
+messages joined into the dossier. When restoring a saved whole coverless
+window, load the earlier pages for that dossier until all of its messages
+are loaded. Stop when access changes or the paging cursor stops advancing.
+A finger press hides Pop out. Mouse or keyboard use restores it on desktop.
+
+More offers the same palette as right-clicking the first message, with
+marks, action rows, separate Topic and Dossier starts, the offered
+destructive action and grouped key buttons. Rename stays on the pencil.
+
+The tools appear on hover, selection, focus and while More is open.
+They sit inside the folder’s right edge, beside the tab’s curved corner.
+With a mouse the tab reserves their space even when they are hidden.
+On touch the hidden tools take no space or taps. Selecting a dossier
+reveals them and shortens the title to fit. The keys still reach them.
+Renaming temporarily removes them. A single unframed message keeps
+its byline tools.
 
 Each glyph is a real button beside the first message's card, after its
-chevron, so Tab reaches them in order (Ask for a cover when offered, Reply,
-Pop out when offered, ⋯, Close), then the
-dossier's messages (an open dossier's earlier-messages row first), and
-Shift-Tab comes back; each has its name as its accessible name and its
-tooltip, and by touch each is 44px square. They stand in a row with the
+chevron, so Tab reaches them in order (Reply, cover request, Archive, ⋯,
+Close), skipping unavailable controls. A pending cover request remains
+focusable so its status is readable, but pressing it sends nothing.
+Tab then reaches the dossier's messages (an open dossier's earlier-messages
+row first), and
+Shift-Tab goes back. Each button has an accessible name, a tooltip and
+a 44px square touch target. They stand in a row with the
 chevron, as a message bar's buttons stand with each other, so ← and → go along
 that row to the nearest control that way and past its end on to the pane
 beside, as from the messages.
 ↑ and ↓ stay the messages' keys there.
 
-On a phone, and in any window 760px or narrower, selecting a dossier shows
-Reply and ⋯. Each has a 44px target on touch. The tab reserves room for both
-when the tools show. Close is in ⋯. Reply is the first menu action at every
+On a phone, selecting a dossier shows the available header tools.
+Each has a 44px target on touch. Reply is the first menu action at every
 width and focuses the composer beneath the dossier's head. The phone's Reply
 glyph does the same. Where a cover offers an Ask, its field remains reachable
 through the cover and the phone menu.
@@ -1082,10 +1074,6 @@ Close uses the ✕ glyph on both the dossier tools and the card hover bar.
 It leaves a starred or unstarred dossier in the Dock as the feed closes
 the gap. Press a kept row or swipe it left to return it to the feed. Close is
 available in topics.
-Tab reaches the visible controls and Return opens the menu on Reply. The tab
-gives the controls the room they need only when they show on a touch screen.
-A wider window, where the tab reaches 70% of the folder, keeps the three
-glyphs.
 
 The open card's header shows the fold glyph in the center, 12 pixels down
 from the card's top, when the header shades on hover. The glyph is 14 pixels

@@ -1,5 +1,6 @@
 // A cover selection opens the existing reply under the dossier's root.
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
+import { swipeLanding } from './after-paint.mjs';
 import { coverPeekSpan, coverQuoteSource } from './dossier-cover.mjs';
 import { paintLitField, passageAt } from './feed-passages.mjs';
 import { drawnText, sourcePosition, tableSourceSpan } from './message-format.mjs';
@@ -16,9 +17,9 @@ const SHAPED_ROW = '.cover-slot-box,.cover-track-step,.cover-bar-readout';
 const PASSAGE_CONTEXT = '.cover-section,.cover-criterion';
 const CONTROL = 'button,input,textarea,select,[contenteditable],[role=button]';
 const RETURN_CONTROL = CONTROL + ',summary,a[href]';
-// Evidence controls carry the authored link range. They can be crossed by a
-// row quote and still take their own pointer and keyboard activation.
-const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle)';
+// Evidence toggles carry the authored link range and a fence's Copy glyph
+// has zero source length. A selection can cross both without activating them.
+const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle):not(.fence-copy)';
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
 const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload', decision: 'Decided' };
 
@@ -176,6 +177,9 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
         doc.getSelection()?.isCollapsed === false) { clear(); return; }
     const surface = activeHost(target);
     if (!surface?.contains(cover)) { clear(); return; }
+    // WebKit can report a pointer move when the next cover slides under
+    // a stationary pointer. Do not hit-test a passage in the moving feed.
+    if (!pressing && surface === host && swipeLanding(win)) { clear(); return; }
     if (lit && lit.cover !== cover) clear();
     const words = target.closest(FIELD + ',' + PEEK);
     if (!words) {

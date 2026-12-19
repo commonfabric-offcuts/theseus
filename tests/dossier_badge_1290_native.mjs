@@ -111,7 +111,7 @@ async function check(browser, engine, width, look, action, touch, origin, actor,
     assert.ok(m.badge.left >= m.tab.left && m.badge.right <= m.tab.right && m.tab.right <= m.tools.reply.left,
       'the badge fits the tab and stays clear of Reply');
     if (touch) assert.ok(m.badge.width >= 44 && m.badge.height >= 44, 'badge touch area');
-    assert.deepEqual(Object.keys(m.tools), ['reply', 'archive', 'menu', 'keep']);
+    assert.deepEqual(Object.keys(m.tools), ['reply', 'update', 'archive', 'menu', 'keep']);
     checkTools(m.tools);
     if (action === 'new') {
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, root);

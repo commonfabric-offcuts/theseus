@@ -225,12 +225,12 @@ export class ArchiveShelf {
     const look = view.getComputedStyle(things);
     return look.visibility === 'visible' && look.display !== 'none' && look.position !== 'fixed';
   }
-  // The shelf is drawn, the feed's Archived (N) hidden and the flights run only where the rail is beside the page;
+  // The shelf is drawn and the feed's Archived (N) hidden only where the rail is beside the page;
   // everywhere else the feed keeps Archived (N), as before the shelf.
   inPanel() { return Boolean(this.read && this.doc.documentElement?.hasAttribute?.('data-things-open')); }
-  update(notify) {
+  update(notify, beside = this.beside()) {
     const hasRows = !this.unavailable && Boolean(this.list.length || this.cursor || this.pageError);
-    const beside = this.beside(), drawn = hasRows && beside, was = this.drawn;
+    const drawn = hasRows && beside, was = this.drawn;
     const panel = this.inPanel();
     const visible = !this.unavailable && (beside || panel);
     const emptyTrash = this.trashEmpty || this.trash?.confirmedEmpty;
@@ -295,6 +295,13 @@ export class ArchiveShelf {
   }
   // Archived here, now: first on the shelf. Brought back: it leaves the list.
   putAway(id) { this.here = [...this.here.filter(each => each !== id), id]; }
+  // The outgoing section already has everything needed for its replica.
+  // The next feed arrangement will supply the complete projection again.
+  addReplica(stack, section) {
+    const suppress = new Set(this.suppress);
+    suppress.delete(dossierOf(stack));
+    this.paint([{ stack, section, starred: false }, ...this.given.filter(row => row.stack.id !== stack.id)], suppress);
+  }
   broughtBack(id) { this.here = this.here.filter(each => each !== id); }
   // Latest on top: a dossier archived while the page is open goes first on the shelf, before those already on it,
   // so the flight down always lands where the shelf begins. The first drawing keeps Core's order.
@@ -389,6 +396,7 @@ export class ArchiveShelf {
     const list = archiveOrder(ordered, each => each.starred);
     const live = new Set();
     // Every look read before any is written, so the page lays out once.
+    const beside = this.beside();
     const looks = list.map(({ stack, section, starred, projected }) => this.look(stack, section, starred, projected));
     list.forEach(({ stack }, index) => {
       live.add(stack.id); this.stacks.set(stack.id, stack);
@@ -418,7 +426,7 @@ export class ArchiveShelf {
         this.root.parentElement?.querySelector('.rail-tag-clear') : this.trash?.summary;
       (this.row.querySelector('.shelf-dossier') ?? fallback)?.focus({ preventScroll: true });
     }
-    this.list = list; this.paintPaging(); this.update(notify);
+    this.list = list; this.paintPaging(); this.update(notify, beside);
     const fresh = looks.reduce((sum, look) => sum + look.fresh, 0);
     const total = (this.pickedTag ? null : this.dossierCount) ?? (!this.read ? list.length : this.remaining === null ? null :
       [...this.projected.keys()].filter(id => !suppress.has(id)).length + this.remaining);
@@ -576,7 +584,7 @@ export class ArchiveShelf {
     for (const id of this.flights.keys()) this.land(id);
   }
   visibleReplica(replica) {
-    if (!this.beside()) return null;
+    if (!replica || !this.beside()) return null;
     const rail = replica.closest?.('.open-dossiers-popup') ?? this.root.parentElement ?? this.doc.getElementById('things');
     const at = box(replica), view = this.doc.defaultView;
     if (!at?.height || !at.width) return null;
@@ -686,7 +694,7 @@ export class ArchiveShelf {
   // The flight: a copy of the dossier as it sat in the feed shrinks along a
   // short arc into its replica (or the lower right corner should the replica
   // still be out of the window), and the replica settles in as it lands.
-  fly(departure, id, railRow = null, arrived = null, { dock = null, viewport = false } = {}) {
+  fly(departure, id, railRow = null, arrived = null, { dock = null, viewport = false, allowCorner = false } = {}) {
     const view = this.doc.defaultView;
     if (!view) return false;
     const replica = dock ? railRow : railRow ?? this.replicas.get(id);
@@ -697,7 +705,10 @@ export class ArchiveShelf {
       if (!at && !departure?.swipe) return false;
       if (at && reduced && typeof replica.animate === 'function') flashKeptRow(replica);
     } else {
-      if (reduced || !this.beside() || (!railRow && !this.drawn) || !box(replica)) return false;
+      // Explicit Archive also flies on a phone, where the shelf is tucked
+      // away. Use the same corner as an offscreen replica.
+      const phone = allowCorner && view.matchMedia?.('(max-width: 760px)').matches;
+      if (reduced || !phone && (!this.beside() || !railRow && !this.drawn || !box(replica))) return false;
       at = this.visibleReplica(replica);
     }
     if (reduced || typeof departure?.ghost?.animate !== 'function') return false;
@@ -710,9 +721,9 @@ export class ArchiveShelf {
       overflow: tabShift ? 'visible' : 'hidden' });
     ghost.classList.add('shelf-ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
     this.doc.body.append(ghost);
-    // A One dossier swipe uses the Dock position at lift. Recomputing the
-    // curve on a scroll or resize both forces layout and jumps the copy.
-    const fixed = Boolean(departure.swipe);
+    // Single Dossier swipes and explicit Archive use the target at lift.
+    // Recomputing on scroll or resize forces layout and jumps the copy.
+    const fixed = Boolean(departure.swipe || allowCorner);
     const frames = path(rect, end, tabShift);
     if (fixed) {
       for (const frame of frames) delete frame.borderRadius;
@@ -738,7 +749,7 @@ export class ArchiveShelf {
       flying.flight = ghost.animate(frames, { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
       flying.flight.finished.then(finish, () => { if (this.flights.get(id) === flying) this.land(id); });
     };
-    if (fixed) {
+    if (departure.swipe) {
       // Let the browser paint the copy at its release position first. The
       // lift and its layout must not steal the first frame of the curve.
       flying.frame = view.requestAnimationFrame(() => {
