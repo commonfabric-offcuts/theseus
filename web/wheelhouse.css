@@ -300,6 +300,18 @@
   font-size: .75rem;
   line-height: 1.25;
 }
+/* Two title lines plus stage and activity, including padding and edges.
+   Reserve the same tracks while the full list is still arriving. */
+#messages > .wheelhouse .wh-map:has(> :nth-child(9)) {
+  grid-auto-rows: minmax(calc(3.625rem + 16px), auto);
+}
+/* A manually reordered, tall tile at the end would otherwise spill
+   onto another row. Leave room for it at the end of the same grid. */
+#messages > .wheelhouse .wh-map:has(> :nth-child(9)) > [data-size="large"]:nth-child(n+8) {
+  grid-column: -3 / -1;
+  grid-row: 2 / span 2;
+}
+.wh-map[aria-hidden="true"] { pointer-events: none; }
 .wh-tile[data-size="large"] { grid-row: span 2; }
 .wh-tile:not([data-size="small"]) { grid-column: span 2; }
 .wh-tile-top { display: flex; gap: 5px; align-items: flex-start; }
@@ -336,6 +348,9 @@
   .wh-map { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(3.5rem, auto); }
   .wh-tile[data-size="small"] { grid-column: span 2; }
   .wh-tile.wh-more { grid-column: 1 / -1; }
+  #messages > .wheelhouse .wh-map:has(> :nth-child(9)) > [data-size="large"]:nth-child(n+8) {
+    grid-row: 4 / span 2;
+  }
 }
 
 /* The three-bar Feed owns this slot above private Pins. */

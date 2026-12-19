@@ -199,7 +199,9 @@ function cardFor(doc, data, context) {
     avatar.setAttribute('aria-hidden', 'true');
     return avatar;
   };
-  const titles = new Map(rows.map(row => [row.root_id, row.title]));
+  // A caught-up opening can paint before the complete list. Supply
+  // titles and counts together when that list arrives.
+  const labels = [];
   const link = (id, label, style) => {
     const a = node('a', style, label);
     a.href = routeHref(topicTarget(topicId, id));
@@ -224,9 +226,11 @@ function cardFor(doc, data, context) {
     const entry = node('div', 'wh-wait');
     entry.dataset.ask = ask.message_id;
     const description = node('div', 'wh-question', words);
-    const from = titles.get(root);
     const detail = node('div', 'wh-detail');
-    if (from && from !== words) detail.append(from, ' · ');
+    labels.push(titles => {
+      const from = titles.get(root);
+      if (from && from !== words) detail.prepend(from, ' · ');
+    });
     detail.append('asked by ', nameOf(ask.by), ' · ', timeNode(ask.since_ms, doc));
     description.append(detail);
     const actions = node('div', 'wh-actions');
@@ -286,18 +290,29 @@ function cardFor(doc, data, context) {
       const row = link(move.root_id, '', 'wh-move');
       row.dataset.whFocus = move.root_id;
       const text = node('span', 'wh-move-words');
-      const name = titles.get(move.root_id);
-      if (name && !move.words.startsWith(name)) text.append(node('strong', '', name), ' · ');
       text.append(move.words);
-      row.title = text.textContent;
+      row.title = move.words;
+      labels.push(titles => {
+        const name = titles.get(move.root_id);
+        if (name && !move.words.startsWith(name)) text.prepend(node('strong', '', name), ' · ');
+        row.title = text.textContent;
+      });
       row.append(text);
       card.append(row);
     }
   }
   const section = node('section', 'wh-dossiers');
-  const updateMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
+  const paintMap = dossierMap(section, { node, link, current, openCount, openDock: context.openDock,
     more: context.mapOpener, details: data.tiles, asOf: activity.end_ms });
-  updateMap(rows);
+  const updateMap = list => {
+    if (labels.length) {
+      const titles = new Map(list.map(row => [row.root_id, row.title]));
+      for (const label of labels.splice(0)) label(titles);
+    }
+    paintMap(list);
+  };
+  if (rows) updateMap(rows);
+  else paintMap(null, context.openingCount);
   card.append(section);
   const people = node('div', 'wh-people');
   if (active.length) people.append(node('span', 'wh-label', 'At work'));
@@ -331,18 +346,32 @@ export class TopicWheelhouse {
   }
 
   showFeed(host) {
-    if (this.visit?.host !== host) this.show(host, host, true);
+    if (this.visit?.host !== host) this.show(host, host, { feed: true });
   }
 
-  show(host, page = host, feed = false) {
+  show(host, page = host, { feed = false, opening = false } = {}) {
     if (this.visit?.host === host) {
-      this.visit.fallback = [...page.childNodes];
+      // An unchanged caught-up heading can own focus while the list finishes.
+      const sameHeading = page.childNodes.length === 1 && page.firstChild?.matches?.('h2') && page.isEqualNode(host);
+      this.visit.fallback = [...(sameHeading ? host : page).childNodes];
+      if (this.visit.opening && !opening) {
+        this.visit.opening = false;
+        if (host.firstChild !== this.visit.fallback[0]) host.replaceChildren(...this.visit.fallback);
+        this.updateMap?.(this.options.context().rows);
+        // A failed or superseded opening read must get the same chance
+        // the ordinary completed landing would have had.
+        if (!this.visit.pending && (this.visit.again || !this.card && !this.visit.emptyReadOnly)) {
+          this.visit.again = false;
+          this.refresh();
+        }
+        return;
+      }
       return this.refresh();
     }
     this.clear();
     let looked;
     try { looked = Number(localStorage.getItem(this.key)); } catch {}
-    this.visit = { host, looked, feed, expanded: false, fallback: [...host.childNodes] };
+    this.visit = { host, looked, feed, opening, expanded: false, fallback: [...host.childNodes] };
     this.refresh();
   }
 
@@ -436,11 +465,12 @@ export class TopicWheelhouse {
     if (!visit) return;
     if (visit.holding) { visit.afterAnswer = true; return; }
     if (visit.pending) { visit.again = true; return; }
-    const { host, looked, fallback, feed, expanded } = visit;
+    const { host, looked, opening, feed, expanded } = visit;
     const compact = feed && !expanded;
     const current = () => this.visit === visit && host.isConnected && this.options.current(feed);
     if (!current()) return;
     visit.pending = true;
+    visit.emptyReadOnly = false;
     const pin = pair(this.options.authority());
     readWheelhouse({ ...this.options, current, compact }).then(async data => {
       if (!current() || visit.again) return;
@@ -457,7 +487,9 @@ export class TopicWheelhouse {
         if (feed) {
           if (this.card) this.options.hold(() => this.card.remove());
         } else {
+          visit.emptyReadOnly = true;
           this.card?.remove();
+          const { fallback } = visit;
           if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
           if (focused) host.querySelector('h2')?.focus({ preventScroll: true });
         }
@@ -472,7 +504,7 @@ export class TopicWheelhouse {
       if (data.refresh?.pending) this.request = null;
       const update = button => this.update(button, data.pulse?.revision ?? 0, current, pin);
       const context = { ...this.options, ...details, looked, current, compact,
-        mapOpener: this.card?.querySelector('.wh-more'),
+        mapOpener: this.card?.querySelector('button.wh-more'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
@@ -498,6 +530,7 @@ export class TopicWheelhouse {
       this.menu?.close();
       const { card, updateMap } = cardFor(doc, data, context);
       this.menu = context.menu;
+      const { fallback } = visit;
       this.observer?.disconnect();
       if (feed) {
         this.options.hold(() => host.replaceChildren(card));
@@ -568,10 +601,16 @@ export class TopicWheelhouse {
       this.card?.remove();
       this.card = null;
       this.updateMap = null;
+      const { fallback } = visit;
       if (host.firstChild !== fallback[0]) host.replaceChildren(...fallback);
     }).finally(() => {
       visit.pending = false;
-      if (visit.again && current()) { visit.again = false; this.refresh(); }
+      // If the list won the race, give a failed early read its one
+      // ordinary attempt now. A second failure keeps the fallback.
+      if ((visit.again || opening && !visit.opening && !this.card && !visit.emptyReadOnly) && current()) {
+        visit.again = false;
+        this.refresh();
+      }
     });
   }
 }
