@@ -457,7 +457,9 @@ apply the same rule. If the selected agent becomes unavailable before
 preparation, the send is refused and the draft remains available.
 
 Choosing a person in the @ picker inserts their registered one-word name
-when it uniquely names them and the team and topic membership are current.
+when it uniquely names them among known participants and team members.
+You can keep typing while the team loads. Suggestions update when it arrives,
+and sending checks the recipients again.
 Choose in To when people share a name or their names cannot be entered as
 one @word. The To picker uses the directory’s colors for people with the
 same name. If a selected suggestion changes during a roster refresh, choose

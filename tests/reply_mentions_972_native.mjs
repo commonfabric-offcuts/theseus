@@ -11,7 +11,7 @@ const filter = new RegExp(process.argv[3] ?? '');
 const sourceFiles = ['web/app.mjs', 'web/at-names.mjs', 'web/actor-names.mjs', 'web/people.mjs', 'web/mention-pick.mjs', 'web/writing-input.mjs', 'web/inline-composer.mjs', 'web/reader.mjs', 'web/aim.css', new URL(import.meta.url)];
 const hashes = Object.fromEntries(await Promise.all(sourceFiles.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])));
 await writeFile(`${evidence}/source.json`, JSON.stringify({ base: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), hashes }, null, 2));
-const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--other-person', '--opaque-people-637']);
+const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person', '--opaque-people-637']);
 const { control, exit, errors } = fixtureControl(child);
 const results = [], cleanup = {}; let browser, origin, profile, activePage, failure;
 const owned = new Set();
@@ -44,9 +44,22 @@ try {
   assert.equal((await control({method:'agent_message',operation_id:'972-human-member',sender:'fixture-other-person',join:true,whole_topic:true,post_args:{divergence_reason:'Picker human member fixture'},body:'A second person in this topic'})).status,'committed');
   await control({method:'actor_name',actor_id:facts.agent,name:'Mention Guide'});
   profile = await mkdtemp(`${evidence}/${engine}-profile-`);
-  const persistent = await engines[engine].launchPersistentContext(profile, { headless: true,
-    ...(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {}) });
-  browser = persistent.browser(); retainChildren(); assert.ok(owned.size);
+  if (engine === 'webkit') {
+    // WebKit has no default persistent context. Keep its temporary profile
+    // under the same run-owned directory for the process and cleanup checks.
+    const temp = process.env.TMPDIR;
+    process.env.TMPDIR = profile;
+    try {
+      browser = await engines.webkit.launch();
+      for (const p of processes()) if (p.ppid === process.pid && /MiniBrowser|pw_run|Playwright|WebKit/i.test(p.command)) owned.add(p.pid);
+    }
+    finally { if (temp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = temp; }
+  } else {
+    const persistent = await engines[engine].launchPersistentContext(profile, { headless: true,
+      ...(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {}) });
+    browser = persistent.browser();
+  }
+  retainChildren(); assert.ok(owned.size);
   for (const width of [1280,390]) for (const look of ['bookends','paper']) for (const surface of ['inline','reader','topic','pencil']) {
     const key=`${width}-${look}-${surface}`;if(!filter.test(key))continue;
     const made=await control({method:'agent_message',operation_id:`972-parent-${key}`,sender:facts.agent,whole_topic:true,post_args:{divergence_reason:'Independent native mention case'},body:`Mention parent ${key}`});
@@ -101,6 +114,114 @@ try {
     }catch(error){result.error=error.stack;await page.screenshot({path:`${evidence}/${key}-failure.png`,fullPage:true});await writeFile(`${evidence}/${key}-failure.html`,await page.content());}
     results.push(result);await writeFile(`${evidence}/observations.json`,JSON.stringify(results,null,2));retainChildren();await context.close();
   }
+  if (filter.test('1429-person-mentions')) {
+    const cynthia = 'p-' + '1'.repeat(32), other = 'p-' + '2'.repeat(32);
+    const team = async (member, present) => {
+      const receipt = await control({ method: 'outcome_change', sender: facts.actor, workspace_id: 'w1',
+        member, present, operation_id: '1429-' + member + '-' + present });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    };
+    await team(cynthia, true);
+    let otherJoined = false;
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = activePage = await context.newPage();
+    page.setDefaultTimeout(5000);
+    const result = { key: '1429-person-mentions', errors: [], sends: 0, drafts: {} };
+    page.on('pageerror', error => result.errors.push(error.message));
+    page.on('request', request => {
+      if (request.postData()?.includes('"message.send"')) ++result.sends;
+    });
+    const gate = Promise.withResolvers();
+    result.views = [];
+    let requested = false;
+    await page.route('**/api/view', async route => {
+      result.views.push(route.request().postDataJSON().name);
+      if (route.request().postDataJSON().name === 'workspace_members') { requested = true; await gate.promise; }
+      await route.continue();
+    });
+    const field = page.locator('#inline-writing-body');
+    const list = page.getByRole('listbox', { name: 'People to mention' });
+    const row = list.getByRole('option', { name: '@Cynthia', exact: true });
+    const offered = id => page.locator('#addressable-names option[data-actor-id="' + id + '"]');
+    try {
+      await page.goto(origin + '/?topic=t1');
+      await page.locator('body[data-ready=true]').waitFor();
+      await field.pressSequentially('@cy');
+      result.rosterRequestedAtTyping = requested;
+      assert.equal(await list.isVisible(), false);
+      gate.resolve();
+      await offered(cynthia).waitFor({ state: 'attached' });
+      const complete = async stage => {
+        await row.waitFor();
+        assert.equal(await field.inputValue(), '@cy');
+        assert.equal(await list.getByRole('option').count(), 1);
+        if (['startup', 'stopped'].includes(stage)) await page.screenshot({ path: evidence + '/1429-' + stage + '.png' });
+        await field.press('Tab');
+        result.drafts[stage] = await field.inputValue();
+        assert.equal(result.drafts[stage], '@Cynthia ', stage);
+        if (stage === 'startup') await page.screenshot({ path: evidence + '/1429-completed.png' });
+      };
+      await complete('startup');
+      // Capture the real topic controller on its next online signal. Hold its
+      // scheduler still to exercise each transient state across real keypresses.
+      const live = await page.evaluateHandle(async () => {
+        const app = document.querySelector('script[src$="/app.mjs"]').src;
+        const { Freshness } = await import(new URL('./freshness.mjs', app));
+        const request = Freshness.prototype.request;
+        let topic;
+        try {
+          Freshness.prototype.request = function(...args) {
+            if (this.topicId === 't1') topic = this;
+            return request.apply(this, args);
+          };
+          window.dispatchEvent(new Event('online'));
+        } finally { Freshness.prototype.request = request; }
+        topic.setVisible(false);
+        await topic.running;
+        return topic;
+      });
+      for (const stage of ['workspace_members', 'topic', 'actors', 'availability', 'announced', 'stopped']) {
+        await live.evaluate((fresh, key) => {
+          if (key === 'stopped') fresh.stopped = true;
+          else if (key === 'announced') fresh.request({ contentChanged: true });
+          else fresh.invalidate(key, 0, true);
+        }, stage);
+        await field.fill('');
+        await field.pressSequentially('@cy');
+        await complete(stage);
+        await live.evaluate((fresh, key) => {
+          if (key === 'stopped') fresh.stopped = false;
+          else if (key !== 'announced') fresh.forget(key);
+        }, stage);
+      }
+      await field.fill('@cy');
+      await row.waitFor();
+      await control({ method: 'actor_name', actor_id: other, name: 'cYnThIa' });
+      await team(other, true);
+      otherJoined = true;
+      await live.evaluate(fresh => fresh.setVisible(true, { refresh: true }));
+      await offered(other).waitFor({ state: 'attached' });
+      await list.waitFor({ state: 'hidden' });
+      await field.press('Tab');
+      result.duplicate = await field.inputValue();
+      assert.equal(result.duplicate, '@cy');
+      assert.equal(result.sends, 0);
+      assert.deepEqual(result.errors, []);
+      result.pass = true;
+    } catch (error) {
+      result.error = error.stack;
+      await page.screenshot({ path: evidence + '/1429-failure.png' });
+    } finally {
+      gate.resolve();
+      results.push(result);
+      await writeFile(evidence + '/observations.json', JSON.stringify(results, null, 2));
+      retainChildren();
+      await context.close();
+      await team(cynthia, false);
+      if (otherJoined) await team(other, false);
+      await control({ method: 'actor_name', actor_id: other, name: 'Morgan' });
+    }
+  }
   const names = [
     { key: '550-unique-laptop-topic', width: 1280, surface: 'topic', name: 'Cynthia', teamName: 'Cedar Guide' },
     { key: '550-unique-laptop-inline', width: 1280, surface: 'inline', name: 'Cynthia', teamName: 'Cedar Guide' },
@@ -136,7 +257,7 @@ try {
       try {
         await page.goto(origin + '/?topic=t1');
         await page.locator('body[data-ready=true]').waitFor();
-        await page.locator(`#addressable-names option[value="${teammate}"]`).waitFor({ state: 'attached' });
+        await page.locator(`#addressable-names option[data-actor-id="${teammate}"]`).waitFor({ state: 'attached' });
         const { field, send } = await openComposer(page, surface, parent);
         await field.waitFor();
         const list = page.getByRole('listbox', { name: 'People to mention' });
@@ -165,13 +286,16 @@ try {
           assert.equal(await list.getByRole('option').count(), 1, 'only the original match is cached');
           assert.equal(await row.innerText(), '@Cynthia · fixture-other-person', 'the menu was already open');
           await field.press('Tab');
-          assert.equal(await field.inputValue(), '@cY', 'the stale row refreshes without changing the writing');
+          assert.equal(await field.inputValue(), '@Cynthia ', 'the name is still unique in the draft roster');
+          await field.fill('@cY');
+          await row.waitFor();
+          releaseTeamRead();
+          await page.locator(`#addressable-names option[data-actor-id="${newcomer}"]`).waitFor({ state: 'attached' });
+          assert.equal(await field.inputValue(), '@cY', 'a new collision never changes the writing');
           assert.equal(await row.innerText(), '@fixture-other-person · Cynthia');
           assert.equal(await row.getAttribute('aria-selected'), 'true');
           await row.click();
           assert.equal(await field.inputValue(), '@fixture-other-person ', 'choosing the refreshed row uses the ID');
-          releaseTeamRead();
-          await page.locator(`#addressable-names option[value="${newcomer}"]`).waitFor({ state: 'attached' });
         }
         await field.fill('');
         await field.pressSequentially('@cY');

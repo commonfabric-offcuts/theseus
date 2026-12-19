@@ -36,6 +36,7 @@ import { Reader as RealReader } from '../web/reader.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 import { coverSheet, paintSharedCoverLinks } from '../web/dossier-cover.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { MentionPick } from '../web/mention-pick.mjs';
 import * as answerFeedbackModule from '../web/answer-feedback.mjs';
 import { MessageEdit as RealMessageEdit } from '../web/message-edit.mjs';
 import { MessageEditWriting as RealMessageEditWriting } from '../web/message-edit-writing.mjs';
@@ -9582,4 +9583,55 @@ test('a consumed Reader swipe keeps its latch over the feed and leaves vertical 
   assert.deepEqual(acts, [[reader, -85]]);
   assert.equal(send(feed, 85, 0, 448), true);
   assert.deepEqual(acts, [[reader, -85], [feed, 85]]);
+});
+
+test('1429 only known eligible people supply draft names, even before team load and while freshness is dirty or stopped', () => {
+  const f = fixture();
+  const cynthia = { actor_id: 'p-' + '1'.repeat(32), kind: 'human', name: 'Cynthia' };
+  f.views.participants = [cynthia, { ...cynthia, actor_id: f.bootstrap.actor },
+    { ...cynthia, actor_id: 'off', enabled: false },
+    { ...cynthia, actor_id: 'departed', outside: true, receiving: false }];
+  const people = f.runObservation('whisperPeople()');
+  assert.equal(people.members('another-topic').length, 0);
+  assert.deepEqual(Array.from(people.members(f.topic.id), p => [p.id, p.preferName]), [[cynthia.actor_id, true]]);
+  f.views.participants = [];
+  f.inject({ ...f, freshness: f.fresh, outcomeMembers: [cynthia, { ...cynthia, actor_id: 'short', name_truncated: true }] });
+  for (const state of ['topic', 'workspace_members', 'actors', 'availability', 'announced', 'disabled', 'stopped']) {
+    Object.assign(f.fresh, { enabled: state !== 'disabled', stopped: state === 'stopped',
+      hasUnclassifiedContent: () => state === 'announced', dirty: new Map([[state, 1]]) });
+    assert.deepEqual(Array.from(people.members(f.topic.id), p => [p.id, p.preferName]),
+      [[cynthia.actor_id, true], ['short', false]], state);
+  }
+});
+
+test('1429 an open cross-topic reply refreshes a pending mention from the destination roster', async () => {
+  const f = fixture(), doc = miniDocument(), field = doc.createElement('textarea');
+  const person = { actor_id: 'p-' + '1'.repeat(32), name: 'Cynthia', kind: 'human', enabled: true };
+  const topic = { ...f.topic, id: 'elsewhere', version: 2 };
+  let notify, participants = [person];
+  f.useLive({ listen(fn) { notify = fn; } });
+  f.inject({ ...f, freshness: f.fresh, outcomeMembers: [] });
+  const scope = await f.runObservation('scopedReplyRecipients')({ topic, participants: [] },
+    async name => {
+      assert.equal(name, 'topic');
+      return { instance_id: 'fixture', topic, participants };
+    }, () => true);
+  field.ownerDocument = doc;
+  field.after = node => doc.byId('composer').append(node);
+  field.focus();
+  field.value = '@cy';
+  field.selectionStart = field.selectionEnd = 3;
+  const mentions = new MentionPick({ field, members: scope.people().members, admits: () => true });
+  mentions.update();
+  assert.equal(mentions.open, false);
+  scope.followRecipients({ editor: {}, root: {}, input: { mentions }, paintRecipients() {}, paintChoice() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(mentions.open, true);
+  assert.equal(mentions.list.children[0].dataset.token, 'Cynthia');
+  assert.equal(mentions.list.children[0].textContent, '@Cynthia');
+  participants = [person, { ...person, actor_id: 'p-' + '2'.repeat(32) }];
+  notify({ kind: 'commit' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(mentions.open, false);
+  assert.equal(field.value, '@cy');
 });
