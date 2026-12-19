@@ -237,7 +237,8 @@ test('1254 two registered editors keep first-handed submission order when the ol
 test('1041 repeated refusals fold only within the same composer and writing', async t => {
   const f = fixture(t);
   const failed = (id, { body = 'Same words', code = 'FORBIDDEN', minute = 41 } = {}) => ({
-    ...structuredClone(f.item), id, status: 'refused', restoredWriting: true,
+    // The box holds later writing, so each failure still owns its words.
+    ...structuredClone(f.item), id, status: 'refused',
     attemptedMs: new Date(2026, 10, 5, 23, minute).getTime(),
     snapshot: { body, attachments: [] }, receipt: { error: { code, message: code } },
   });
@@ -264,4 +265,39 @@ test('1041 repeated refusals fold only within the same composer and writing', as
   assert.equal(action.onclick, null);
   assert.equal(originalAction.hidden, true);
   assert.deepEqual(f.editor.submissions.map(item => item.id), ['first', 'latest', 'different-words', 'different-reason']);
+});
+
+for (const change of ['edit', 'send']) {
+  test(`1402 a restored refusal explains the failure only until the next ${change}`, t => {
+    const f = fixture(t);
+    f.editor.localVersion = 4;
+    f.editor.draft = structuredClone(f.item.snapshot);
+    Object.assign(f.item, {
+      status: 'refused', restoredWriting: true, restoredVersion: 4,
+      receipt: { error: { code: 'FORBIDDEN' } },
+    });
+    f.paint();
+    assert.equal(f.card().dataset.pendingSend, f.item.id);
+    if (change === 'edit') {
+      f.editor.draft.body += ' more';
+      f.editor.localVersion++;
+    } else {
+      f.editor.submissions.push({ ...f.item, id: 'retry', status: 'preparing', restoredWriting: false, receipt: null });
+    }
+    f.paint();
+    const ids = f.host.querySelectorAll('[data-pending-send]').map(card => card.dataset.pendingSend);
+    assert.deepEqual(ids, change === 'edit' ? [] : ['retry']);
+  });
+}
+
+test('1402 a connection failure leaves the pending list only once its words are back in the box', t => {
+  const f = fixture(t);
+  Object.assign(f.item, { status: 'refused', receipt: { error: { code: 'SEND_NOT_RECEIVED' } } });
+  f.paint();
+  assert.equal(f.card().dataset.pendingSend, f.item.id);
+  f.editor.draft = structuredClone(f.item.snapshot);
+  f.editor.localVersion = 4;
+  Object.assign(f.item, { restoredWriting: true, restoredVersion: 4 });
+  f.paint();
+  assert.equal(f.card(), null);
 });
