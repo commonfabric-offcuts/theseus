@@ -49,10 +49,11 @@ function draw(field, value) {
     while (from < until) {
       const newline = value.indexOf('\n', from);
       const to = newline < 0 ? value.length : newline;
+      const lineEnd = newline > from && value[newline - 1] === '\r' ? newline - 1 : to;
       const line = doc.createElement('span');
       line.className = 'md-block md-p';
-      if (to > from) line.append(literalTextAt(doc, value.slice(from, to), from));
-      line.append(markSourceDecoration(doc.createElement('br'), to));
+      if (lineEnd > from) line.append(literalTextAt(doc, value.slice(from, lineEnd), from));
+      line.append(markSourceDecoration(doc.createElement('br'), lineEnd));
       field.insertBefore(line, before);
       from = to + 1;
     }
@@ -82,6 +83,10 @@ function draw(field, value) {
 function bounds(value, units, start, end) {
   end = Math.max(0, Math.min(end, value.length));
   start = Math.max(0, Math.min(start, end));
+  // Restored draft offsets can fall between CR and LF even though the
+  // browser only shows one break. Keep a caret before it or select it whole.
+  if (value[end] === '\n' && value[end - 1] === '\r') end += start === end ? -1 : 1;
+  if (value[start] === '\n' && value[start - 1] === '\r') start--;
   for (const unit of units) {
     if (end <= unit.start) break;
     if (start >= unit.end) continue;
@@ -99,7 +104,9 @@ function inlineEdit(field, {start, end}, text) {
   let close = '', open = '';
   if (start !== end) {
     const value = field.value;
-    for (const mark of field.querySelectorAll('strong,em,s,code')) {
+    // Expand an emptied inner run before testing its parent. At a
+    // crossing, close inside out and reopen outside in.
+    for (const mark of [...field.querySelectorAll('strong,em,s,code')].reverse()) {
       const span = sourceSpan(mark);
       if (!span || span.end <= start || span.start >= end) continue;
       const first = sourceSpan(mark.firstChild), last = sourceSpan(mark.lastChild);
@@ -108,9 +115,9 @@ function inlineEdit(field, {start, end}, text) {
         start = Math.min(start, span.start);
         end = Math.max(end, span.end);
       } else if (start > left && start <= right && end >= span.end) {
-        close = value.slice(right, span.end) + close;
+        close += value.slice(right, span.end);
       } else if (start <= span.start && end >= left && end < right) {
-        open += value.slice(span.start, left);
+        open = value.slice(span.start, left) + open;
       }
     }
   }

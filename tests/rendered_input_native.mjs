@@ -89,6 +89,19 @@ try {
     await reset('**x**');
     await press('Backspace');
     await check('');
+    for (const [nested, from, to] of [['***both***', 3, 7], ['**one *two***', 2, 10]]) {
+      await reset(nested, from, to);
+      await press('Backspace');
+      await check('');
+      assert.equal(await page.locator('#field .md-rule').count(), 0);
+    }
+    // Mixed delimiters make a reversed closing or reopening order visible.
+    await reset('**a ~~bc~~ d** tail', 7, 14);
+    await type('X');
+    await check('**a ~~bX~~** tail', 8);
+    await reset('head **a ~~bc~~ d**', 5, 12);
+    await press('Delete');
+    await check('head **~~c~~ d**', 5);
     await reset('**two** cat', 3, 9);
     await type('X');
     await check('**tX**at', 4);
@@ -100,6 +113,19 @@ try {
     await check('> first\n> econd', 10);
     await press('Backspace');
     await check('> firstecond', 7);
+
+    // A source selection can arrive between CR and LF. It must snap
+    // before the entire break, as the visible blank line does.
+    for (const [source, at] of [['one\r\n\r\ntwo', 5], ['\r\n', 0], ['x\r\n  \r\ny', 5]]) {
+      await reset(source, at + 1);
+      await check(source, at);
+      assert.ok(!(await page.locator('#field').textContent()).includes('\r'));
+      await type('a');
+      await check(source.slice(0, at) + 'a' + source.slice(at), at + 1);
+    }
+    await reset('one\r\n\r\ntwo', 5, 6);
+    await press('Delete');
+    await check('one\r\ntwo', 5);
 
     await reset('# Header');
     await press('Enter');

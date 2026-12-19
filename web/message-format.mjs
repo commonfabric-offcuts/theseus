@@ -983,9 +983,14 @@ function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false)
     tick(meter, cells.length);
     return el(doc, 'tr', '', cells, { start: line.start, end: line.end });
   };
-  const head = el(doc, 'thead', '', [tr('th', block.head)], { start: block.head.start, end: block.head.end });
-  const body = el(doc, 'tbody', '', block.rows.map(line => tr('td', line)), block.rows.length ? { start: block.rows[0].start, end: block.rows.at(-1).end } : null);
-  const table = el(doc, 'table', 'md-table', [head, body], { start: block.start, end: block.end });
+  // An all-empty heading carries the column count without a visible band.
+  const bands = [];
+  if (block.head.cells.some(cell => cell.text)) {
+    bands.push(el(doc, 'thead', '', [tr('th', block.head)], { start: block.head.start, end: block.head.end }));
+  }
+  bands.push(el(doc, 'tbody', '', block.rows.map(line => tr('td', line)),
+    block.rows.length ? { start: block.rows[0].start, end: block.rows.at(-1).end } : null));
+  const table = el(doc, 'table', 'md-table', bands, { start: block.start, end: block.end });
   if (!scrolling) return table;
   const wrap = el(doc, 'span', 'md-block md-table-wrap', [table], { start: block.start, end: block.end });
   edgeFades(wrap, table);

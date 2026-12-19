@@ -97,10 +97,12 @@ export function drawBarTable(doc, node, block, rawGoal) {
     chart.append(item);
   }
   const caption = doc.createElement('figcaption');
-  const headers = node.querySelector('thead').querySelectorAll('.md-cell');
-  const label = doc.createElement('span');
-  label.append(headers[0], ' · ', headers[1]);
-  caption.append(label);
+  const headers = node.querySelector('thead')?.querySelectorAll('.md-cell');
+  if (headers) {
+    const label = doc.createElement('span');
+    label.append(headers[0], ' · ', headers[1]);
+    caption.append(label);
+  }
   if (goal !== null) {
     unit ||= '';
     const key = markSourceDecoration(doc.createElement('span'));
@@ -108,7 +110,8 @@ export function drawBarTable(doc, node, block, rawGoal) {
     key.textContent = rawGoal + (unit && unit !== '%' ? ' ' : '') + unit + ' goal';
     caption.append(key);
   }
-  figure.append(chart, caption);
+  figure.append(chart);
+  if (headers || goal !== null) figure.append(caption);
   return rowsFor(figure, Array.from(chart.children));
 }
 
