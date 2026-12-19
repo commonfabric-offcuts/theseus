@@ -213,6 +213,8 @@ async function checkRecipientHeader(page, { key, phone, press, choice }) {
       if (key.endsWith('-inline') && id === people[0][0] && action === 'Ask') {
         const viewport = page.viewportSize();
         await page.setViewportSize({ ...viewport, width: 1200 });
+        // WebKit can report the previous scroll width until it paints the resized grid.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         layout.sendFits = await page.locator('#inline-composer').evaluate(form =>
           form.scrollWidth <= form.clientWidth + 1 &&
           form.querySelector('#inline-send').getBoundingClientRect().right <= form.getBoundingClientRect().right);
