@@ -10,6 +10,7 @@ import { Marks } from '../web/marks.mjs';
 import { VisitNew } from '../web/visit-new.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { revisionOf } from '../web/message-edit-writing.mjs';
+import { replyPill } from '../web/reply-pill.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const file = new URL('../web/reply-stacks.mjs', import.meta.url);
@@ -361,8 +362,8 @@ test('781 actual phone capture listener permits first New tap, ordinary cards st
   const header = doc.createElement('span'); header.className = 'stack-head'; header.append(mark); entry.append(header);
   let stopped = false, lights = 0; const acted = [];
   const menu = { acted: id => acted.push(id), touch: true, before: null, entryOf: () => entry, light: () => { lights++; } };
-  const listener = new Function('onEarlierRow', 'cardIn', menuSource.slice(begin, end) + 'return cardClick;')
-    .call(menu, () => false, each => each);
+  const listener = new Function('onEarlierRow', 'cardIn', 'replyPill', menuSource.slice(begin, end) + 'return cardClick;')
+    .call(menu, () => false, each => each, replyPill);
   const event = target => ({ target, preventDefault() {}, stopPropagation() { stopped = true; } });
   listener(event(mark)); assert.equal(stopped, false, 'first native tap must reach the header action');
   assert.deepEqual(acted, [], 'New keeps its receipt-confirmed clearing path');

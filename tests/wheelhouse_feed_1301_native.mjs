@@ -34,8 +34,9 @@ try {
   for (const width of [1440, 390]) for (const look of ['black', 'paper']) {
     const phone = width === 390, topic = `trail-${look}-${width}`;
     const nearby = topic + '-weather';
+    const title = 'Week of Dec 14 • Trail repairs along the northern ridgeline and beyond the last trailhead before the river crossing';
     const [seed, weather] = await control({ method: 'navigation_topics', topics: [
-      { id: topic, title: 'Trail plans', participants: [agent, other] },
+      { id: topic, title, participants: [agent, other] },
       { id: nearby, title: 'Weather', participants: [agent] },
     ] });
     assert.equal(seed.status, 'committed');
@@ -195,6 +196,13 @@ try {
       const gap = await card.evaluate(el => el.querySelector('.wh-heartbeat').getBoundingClientRect().left -
         el.querySelector('.wh-toggle').getBoundingClientRect().right);
       assert.equal(gap, 8, 'Show less sits 8 px before the schedule');
+      assert.ok(await card.locator('.wh-top').evaluate(top => {
+        const mark = top.querySelector('.wh-mark').getBoundingClientRect();
+        const controls = top.querySelector('.wh-controls').getBoundingClientRect();
+        const title = top.querySelector('.wh-title');
+        return mark.top >= controls.top && mark.bottom <= controls.bottom &&
+          title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis';
+      }), 'Show less and the update controls stay beside the mark while the long title truncates');
       await shot('whole');
       await update(changed);
       await card.getByText(changed, { exact: true }).waitFor();
