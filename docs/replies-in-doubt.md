@@ -207,8 +207,10 @@ The other composer adopts the current draft after verifying the committed
 send, its source, destination and the editor generation. No device sends
 displaced writing back to Core. If the other composer missed multiple
 sends, it checks both the send that displaced its draft and the one that
-created the current slot. Writing begun in an empty composer after it saw
-the first send stays in the box if that send’s refresh arrives late.
+created the current slot. Writing begun between the two sends clears when
+the later send is confirmed. Writing begun in an empty composer after it
+saw the latest send stays in the box. The composer uses that send’s prior
+sequence so Core still checks the notice and rejects duplicate content.
 
 ## Older clients
 

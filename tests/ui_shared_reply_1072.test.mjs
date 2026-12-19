@@ -280,6 +280,64 @@ test('409 a late peer refresh leaves writing begun after the dossier send availa
   noHistory(f);
 });
 
+for (const composer of [false, true]) {
+  const kind = composer ? 'dossier' : 'reply';
+  for (const timing of ['between', 'after', 'during refresh', 'duplicate']) {
+    test(`1401 delayed ${kind} refresh across two peer sends, ${timing}`, async t => {
+      const f = await fixture(t), ref = composer ? { kind: 'topic', id: 't1' } : f.source;
+      const sender = composer ? await f.tab('sender', ref) : f.a;
+      const peer = composer ? await f.tab('phone', ref) : f.b;
+      const refresh = () => peer.registry.refreshSharedReply(ref.id, f.reader, () => true, composer);
+      const initial = peer.editor.draft.reply_through;
+      const prior = (await f.state(ref)).submissions.items;
+      peer.editor.edit({ body: '' });
+      const send = async body => {
+        sender.editor.edit({ body });
+        const item = await sender.session.send();
+        assert.equal(item.receipt.status, 'committed');
+        f.observed.set(composer ? 'phone' : 'B', item.receipt.result.reply_commit_seq);
+        return item;
+      };
+      await send('First on the Mac');
+      const words = timing === 'duplicate' ? 'Second on the Mac' : 'Different words on the phone';
+      if (timing === 'between') peer.editor.edit({ body: words });
+      const second = await send('Second on the Mac');
+      if (timing === 'during refresh') {
+        const delayed = async (name, args) => {
+          const answer = await f.reader(name, args);
+          if (name === 'editor_state') peer.editor.edit({ body: words });
+          return answer;
+        };
+        assert.equal(await peer.registry.refreshSharedReply(ref.id, delayed, () => true, composer), false,
+          'a changed editor must not consume the refresh');
+      } else if (timing !== 'between') peer.editor.edit({ body: words });
+      assert.equal(peer.editor.draft.reply_through, initial);
+      const result = await refresh();
+      if (timing === 'between') {
+        assert.equal(result.retired, true);
+        assert.equal(peer.editor.draft.body, '');
+        assert.equal(peer.editor.draft.reply_through, second.prepareReceipt.result.seq);
+      } else {
+        assert.notEqual(result?.retired, true);
+        assert.equal(peer.editor.draft.body, words);
+        await refresh();
+        const next = await peer.session.send();
+        if (timing === 'duplicate') assert.equal(next.receipt.error?.code, 'REPLY_ALREADY_PREPARED');
+        else {
+          assert.equal(next.receipt.status, 'committed', JSON.stringify(next.receipt));
+          const sent = await f.api.view('source', { kind: 'message', id: next.receipt.result.message_id });
+          assert.equal(sent.body, words);
+          if (!composer) assert.equal(sent.reply_to, f.source.id);
+        }
+      }
+      const page = (await f.state(ref)).submissions;
+      assert.deepEqual(page.items.slice(0, prior.length), prior);
+      assert.deepEqual(page.items.slice(prior.length).map(row => row.send_status), Array(['after', 'during refresh'].includes(timing) ? 3 : 2).fill('committed'));
+      noHistory(f);
+    });
+  }
+}
+
 test('392 an image selected before the other device sent stays in history even when it uploads later', async t => {
   const f = await fixture(t), uploads = f.b.session.uploads;
   const bytes = await readFile(new URL('./fixtures/media/screen.png', import.meta.url));

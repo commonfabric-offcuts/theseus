@@ -15,8 +15,12 @@ const viewRequest = url => url.pathname === '/api/view';
 async function waitForWriting(field, words, allowClosed = false) {
   const deadline = Date.now() + 8000;
   do {
-    if (allowClosed && !await field.isVisible()) return;
-    if (await field.inputValue() === words) return;
+    if (allowClosed) {
+      if (await field.page().evaluate(value => {
+        const reader = document.querySelector('#reader[open]');
+        return !reader || reader.querySelector('#writing-body')?.value === value;
+      }, words)) return;
+    } else if (await field.inputValue() === words) return;
     await new Promise(resolve => setTimeout(resolve, 50));
   } while (Date.now() < deadline);
   assert.equal(await field.inputValue(), words);

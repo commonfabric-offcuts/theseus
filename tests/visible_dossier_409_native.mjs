@@ -75,7 +75,7 @@ try {
           const staleSave = commandReceipt(sender, 'draft.save', visible);
           await field(sender).fill(visible);
           assert.equal((await staleSave).error?.code, 'REVISION_CONFLICT');
-          await sender.locator('#inline-save-state').filter({ hasText: 'Saved on this device' }).waitFor();
+          await sender.locator('#inline-save-state').filter({ hasText: /^Saved on this device$/ }).waitFor();
           assert.equal(await sender.locator('#inline-send').isEnabled(), true);
           await sender.screenshot({ path: join(folder, 'visible-draft.png') });
 

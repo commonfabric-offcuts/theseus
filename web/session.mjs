@@ -143,18 +143,27 @@ export class EditorSession {
           !same(remote.source_ref, e.context.sourceRef) || !isCommittedSend(submission) ||
           (latest !== submission && !isCommittedSend(latest))) return false;
       if (visible) {
-        // A live notice can arrive before this refresh. Writing started in
-        // an empty box after that notice belongs to the next reply.
-        const sentAt = submission.send_receipt.result.reply_commit_seq;
-        if (e.holdsReplyWriting && e.replyEdit?.through === visible.previous &&
-            Number.isSafeInteger(e.replyEdit.commit) && Number.isSafeInteger(sentAt) &&
-            e.replyEdit.commit >= sentAt) return false;
         const successor = e.sourceRef.kind === 'topic' ? latest.send_receipt.result.next_draft : null;
-        const slot = e.sourceRef.kind === 'topic' ? successor?.id : submission.draft_id;
+        const slot = e.sourceRef.kind === 'topic' ? successor?.id : latest.draft_id;
         if (!e.visibleReply || visible.previous !== old.reply_through || visible.through <= visible.previous ||
             remote.id !== slot || remote.generation === latest.draft_generation ||
             remote.revision <= latest.draft_revision ||
             (successor && (remote.generation !== successor.generation || successor.reply_through !== visible.through))) return false;
+        // A delayed refresh can span several sends. Only writing begun
+        // after the latest confirmation is still fresh. Retain its images
+        // and local draft identity. Advance to the immediate predecessor
+        // so Core must still check the notice and reject duplicate content.
+        const sentAt = latest.send_receipt.result.reply_commit_seq;
+        if (e.holdsReplyWriting && e.replyEdit?.through === visible.previous &&
+            Number.isSafeInteger(e.replyEdit.commit) && Number.isSafeInteger(sentAt) &&
+            e.replyEdit.commit >= sentAt) {
+          if (visible.predecessor > visible.previous) {
+            e.draft.reply_through = visible.predecessor;
+            e.replyEdit.through = visible.predecessor;
+            await this.persist();
+          }
+          return false;
+        }
       } else if (remote.id !== old.id || remote.generation === old.generation || !(remote.revision > old.revision) ||
           submission.draft_id !== old.id || submission.draft_generation !== old.generation ||
           !same(sharedWriting(submission), sharedWriting(old)) || !(submission.draft_revision >= old.revision)) return false;
