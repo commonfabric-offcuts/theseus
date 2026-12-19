@@ -78,12 +78,11 @@ class OutcomePulse:
         return result, [{"kind": "outcome_pulse_cadence", "id": workspace_id, "version": result["revision"]}]
 
     def _outcome_pulse_asks(self, db, actor, workspace_id):
-        dossiers = self._waiting_dossiers(db, actor, workspace_id=workspace_id)
+        # Use the current Ask indices, skipping unrelated payload and cover history.
+        dossiers = self._waiting_dossiers(db, actor, workspace_id=workspace_id, asks_only=True)
         asks = []
         for dossier, (source, wait, _), confirmation in self._for_you_sources(
                 db, actor, Routes(db, actor), dossiers, workspace_id):
-            if not wait.get("ask_id"):
-                continue
             message_id = wait["ask_id"]
             preview = db.execute("SELECT CASE WHEN m.private_to IS NULL THEN " + words("m", chars=1024, plain=True)
                                  + " ELSE '' END AS body," + revision("m") + " AS revision FROM messages m WHERE m.id=?",
@@ -92,7 +91,9 @@ class OutcomePulse:
                    "actor_id": actor, "by": source["author_id"], "since_ms": source["sent_ms"],
                    "excerpt": mark(message_id, preview["revision"], excerpt(preview["body"])),
                    "withheld": withheld(message_id)}
-            asks.append((confirmation or (source["sent_ms"], source["seq"]), ask))
+            # For you orders questions by the triggering sequence, which
+            # remains available on older messages with no timestamp.
+            asks.append((confirmation[1] if confirmation else source["seq"], ask))
         return [ask for _, ask in sorted(asks, key=lambda pair: pair[0], reverse=True)]
 
     def _view_outcome_pulse(self, db, actor, args):
@@ -105,7 +106,7 @@ class OutcomePulse:
         topics = db.execute(RECENT_TOPICS, {"actor": actor, "workspace": workspace_id, "start": now - 24 * HOUR_MS})
         return {"instance_id": self.instance_id, "workspace_id": workspace_id,
                 "pulse": self._pulse_summary(db, actor, row, workspace_id, StackRoots(db, actor)),
-                "refresh": _refresh(db, pulse_cadence.scope_key(workspace_id, True), revision),
+                "refresh": _refresh(db, workspace_id, revision, outcome=True),
                 "heartbeat": pulse_cadence.project(self, db, topic, actor, row, workspace=workspace),
                 "activity": _activity(db, actor, (t["id"] for t in topics), now),
                 "asks": self._outcome_pulse_asks(db, actor, workspace_id),

@@ -1140,7 +1140,8 @@ MESSAGE_READS = {
     "aim_next/outcome_pulse.py": ("an indexed tail seek only selects candidate topics before per-reader filtering. "
                                   "For you asks are reader-scoped and project no private text", 2),
     "aim_next/topic_pulse.py": ("VISIBLE and recipient check before the activity cap, visible effective parents "
-                                "for births, no projection of the old cutoff row, visible messages and parents before the Course limit", 4),
+                                "for births, no projection of the old cutoff row, visible Course messages and parents. "
+                                "A legacy notice collision check selects no content", 5),
     "aim_next/team.py": ("card topic reads recheck topic access and choose public, visible posts before the page limit; excerpts use only selected sequence IDs; last-writing and delivery holds use readable public messages; captured delivery range fences private or unreadable hosted turns", 7),
     "aim_next/file_tags.py": ("carrier bookkeeping uses already recorded attachment sources; tag writes apply topic access and visible carriers; availability notifications reach only current public readers or the exact authorized whisper pair", 8),
     "aim_next/dossier_tags.py": ("tag views admit the person and topic and use only the reader's visible dossier roots; "

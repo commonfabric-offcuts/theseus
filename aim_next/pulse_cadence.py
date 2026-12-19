@@ -18,32 +18,33 @@ HOUR = 3_600_000
 MORNING = {"kind": "daily", "timezone": "America/Los_Angeles", "at": "07:00:00"}
 
 
-def scope_key(identity, outcome=False):
-    # Custom topic IDs are allowed. Escape reserved prefixes while keeping
-    # existing topic keys and the Conversation's own schedule independent.
-    if outcome:
-        return "outcome:" + identity
-    return "topic:" + identity if identity.startswith(("outcome:", "topic:")) else identity
+# Control characters cannot occur in a topic ID. Existing custom topic
+# schedules (even a topic called "outcome:w1") must keep their original keys.
+OUTCOME = "\x01"
 
 
-def _read(db, topic_id):
-    row = db.execute("SELECT value FROM metadata WHERE key=?", (STATE + topic_id,)).fetchone()
+def _scope(identity, outcome):
+    return OUTCOME + identity if outcome else identity
+
+
+def _read(db, scope):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (STATE + scope,)).fetchone()
     return json.loads(row[0]) if row else {"cadence": "hand", "revision": 0}
 
 
-def _key(topic_id, due):
-    return f"{QUEUE}{due:020d}:{topic_id}"
+def _key(scope, due):
+    return f"{QUEUE}{due:020d}:{scope}"
 
 
-def _save(db, topic_id, prior, state):
+def _save(db, scope, prior, state):
     before, due = prior.get("due"), state.get("due")
     if before != due:
         if before is not None:
-            db.execute("DELETE FROM metadata WHERE key=?", (_key(topic_id, before),))
+            db.execute("DELETE FROM metadata WHERE key=?", (_key(scope, before),))
         if due is not None:
-            db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_key(topic_id, due), topic_id))
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_key(scope, due), scope))
     db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-               (STATE + topic_id, _json(state)))
+               (STATE + scope, _json(state)))
 
 
 def _morning(now):
@@ -55,7 +56,7 @@ def _earliest(current):
 
 
 def configure(db, identity, cadence, expected, current, now, *, outcome=False):
-    key = scope_key(identity, outcome)
+    key = _scope(identity, outcome)
     prior = _read(db, key)
     _revision(expected, "cadence_revision", prior["revision"])
     changed = prior["cadence"] != cadence
@@ -76,7 +77,7 @@ def configure(db, identity, cadence, expected, current, now, *, outcome=False):
 def written(db, identity, now, *, outcome=False):
     # Global sequence is a private watermark. Only later public messages in
     # the chosen scope can trigger an update, even within the same millisecond.
-    key = scope_key(identity, outcome)
+    key = _scope(identity, outcome)
     row = db.execute("SELECT seq FROM messages ORDER BY seq DESC LIMIT 1").fetchone()
     prior = _read(db, key)
     state = dict(prior, through=row[0] if row else 0, after=now + HOUR)
@@ -87,7 +88,7 @@ def written(db, identity, now, *, outcome=False):
 
 def published(db, topic_id, workspace_id, now):
     # Two indexed lookups on public posts. Quiet scopes have no hourly job.
-    for key in (scope_key(topic_id), scope_key(workspace_id, True)):
+    for key in (topic_id, _scope(workspace_id, True)):
         prior = _read(db, key)
         if prior["cadence"] == "after_activity" and "due" not in prior:
             _save(db, key, prior, dict(prior, due=max(now, prior.get("after", 0))))
@@ -95,7 +96,7 @@ def published(db, topic_id, workspace_id, now):
 
 def project(store, db, topic, actor, current, *, workspace=None):
     outcome = workspace is not None
-    state = _read(db, scope_key(workspace["id"] if outcome else topic["id"], outcome))
+    state = _read(db, _scope(workspace["id"] if outcome else topic["id"], outcome))
     try:
         writer = store._pulse_recipient(db, topic, current, outcome=outcome) if topic else None
     except Refusal as error:
@@ -115,10 +116,10 @@ def project(store, db, topic, actor, current, *, workspace=None):
 
 def _check(store, db, key, state, now):
     from .topic_pulse import _latest, _refresh
-    outcome = key.startswith("outcome:")
-    identity = key.partition(":")[2] if outcome or key.startswith("topic:") else key
+    outcome = key.startswith(OUTCOME)
+    identity = key[len(OUTCOME):] if outcome else key
     current = _latest(db, identity, outcome=outcome)
-    if _refresh(db, key, current["revision"] if current else 0)["pending"]:
+    if _refresh(db, identity, current["revision"] if current else 0, outcome=outcome)["pending"]:
         return None
     if state["cadence"] == "after_activity" and _earliest(current) > now:
         return _earliest(current)
@@ -150,19 +151,19 @@ def _check(store, db, key, state, now):
 
 
 def tick(store, db, now):
-    # The primary-key range is empty when no topic is due. No seed scan.
-    rows = db.execute("SELECT key,value AS topic_id FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT ?",
+    # The primary-key range is empty when no schedule is due. No seed scan.
+    rows = db.execute("SELECT key,value AS scope FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT ?",
                       (QUEUE, f"{QUEUE}{now + 1:020d}:", BATCH)).fetchall()
-    for key, topic_id in rows:
-        prior = _read(db, topic_id)
-        if "due" not in prior or key != _key(topic_id, prior["due"]):
+    for key, scope in rows:
+        prior = _read(db, scope)
+        if "due" not in prior or key != _key(scope, prior["due"]):
             db.execute("DELETE FROM metadata WHERE key=?", (key,))
             continue
         state = dict(prior)
         state.pop("due")
         db.execute("SAVEPOINT heartbeat")
         try:
-            retry = _check(store, db, topic_id, prior, now)
+            retry = _check(store, db, scope, prior, now)
         except Refusal:
             # An unavailable recipient cannot block other topics or leave a
             # partially published notice in the runner's lease transaction.
@@ -176,4 +177,4 @@ def tick(store, db, now):
             state["due"] = min(morning, retry) if retry is not None else morning
         elif retry is not None:
             state["due"] = retry
-        _save(db, topic_id, prior, state)
+        _save(db, scope, prior, state)

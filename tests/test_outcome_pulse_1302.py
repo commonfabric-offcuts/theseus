@@ -2,11 +2,11 @@
 
 import json
 import sqlite3
-from unittest.mock import patch
 
 from aim_next.contract import LIMITS
 from reader_fixture import ReaderCase
 import test_agent_verbs
+import test_for_you_721
 from test_topic_pulse_cadence_1300 import clock, HOUR, START
 
 
@@ -114,6 +114,66 @@ class OutcomePulseCase(ReaderCase):
         self.assertTrue(self.store.view("owner", "topic_pulse", self.chat)["refresh"]["pending"])
         self.assertTrue(self.committed(self.refresh(2))["requested"])
 
+    def test_custom_topic_id_cannot_control_its_namesake_outcome(self):
+        target = {"topic_id": "outcome:w1"}
+        self.committed(self.command("opening.save", dict(target, workspace_id="w1", title="Named topic",
+                                                          participants=[], body="", attachments=[]),
+                                    {"opening_id": "reserved"}, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target={"opening_id": "reserved"},
+                                    expected={"opening_revision": 1}))
+        with clock(START):
+            self.committed(self.command("topic.pulse_cadence", {"cadence": "morning"}, target,
+                                        {"cadence_revision": 0}))
+            self.assertEqual(self.read()["heartbeat"]["cadence"], "hand")
+            self.assertTrue(self.committed(self.command("topic.pulse_refresh", target=target))["requested"])
+            self.assertFalse(self.read()["refresh"]["pending"])
+            self.assertTrue(self.committed(self.refresh())["requested"])
+            self.assertTrue(self.read()["refresh"]["pending"])
+            self.assertTrue(self.store.view("owner", "topic_pulse", target)["refresh"]["pending"])
+
+    def test_request_changes_only_shared_dots_for_everyone_but_the_recipient(self):
+        def view(name, args, reader="owner"):
+            result = self.store.view(reader, name, args)
+            self.assertNotIn("error", result, result)
+            result.pop("commit_seq", None)
+            return result
+
+        def visible_state():
+            return {
+                "owner_feed": view("topic_messages", self.chat)["items"],
+                "other_feed": view("topic_messages", self.chat, "agent-a")["items"],
+                "unread": view("topic_unread", dict(self.chat, agent_attention=True)),
+                "attention": view("attention", {}),
+                "for_you": view("for_you", dict(WORKSPACE, window=True)),
+                "inbox": view("deliveries", {}),
+                "other_inbox": view("deliveries", {}, "agent-a"),
+                "chart": self.read()["activity"],
+                "chat": view("topic_pulse", self.chat),
+            }
+
+        with clock(START):
+            self.post(self.chat)
+            self.committed(self.write())
+            view("topic_messages", self.chat, "agent-a")
+            before = visible_state()
+            scope = {"kind": "workspace", "id": "w1"}
+            cursor = view("changes", {"scope": scope})["checkpoint"]
+            self.committed(self.refresh(1))
+            self.assertEqual(visible_state(), before)
+            changes = view("changes", {"scope": scope, "cursor": cursor})["items"]
+            self.assertEqual(changes, [{"seq": changes[0]["seq"], "resource_kind": "outcome_pulse_refresh",
+                                        "resource_id": "w1", "version": 2}])
+            self.assertEqual(sum(self.read("agent-b")["activity"]["buckets"]),
+                             sum(before["chart"]["buckets"]) + 1)
+
+    def test_no_notice_without_an_eligible_agent_or_conversation(self):
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+        self.rejected(self.refresh(), "PULSE_NO_RECIPIENT")
+        self.assertFalse(self.read()["refresh"]["pending"])
+        self.sql("UPDATE topics SET kind='topic' WHERE id=?", (self.conversation,))
+        self.rejected(self.refresh(), "PULSE_NOTICE_UNAVAILABLE")
+        self.assertIsNone(self.read()["heartbeat"]["writer_id"])
+        self.assertFalse(self.sql("SELECT id FROM messages WHERE operation_id LIKE 'pulse-refresh:outcome:%'"))
 
     def test_activity_and_questions_are_local_to_reader_and_outcome(self):
         with clock(START - 1):
@@ -248,6 +308,43 @@ class OutcomePulseCase(ReaderCase):
             if query == RECENT_TOPICS:
                 self.assertTrue(any("workspace_topics" in step for step in plan), plan)
             self.assertFalse(any("TEMP B-TREE" in step or "SCAN m" in step for step in plan), plan)
+
+
+class OutcomeQuestionCase(ReaderCase):
+    post = test_for_you_721.ForYouCase.post
+    ask = test_for_you_721.ForYouCase.ask
+    cover = test_for_you_721.ForYouCase.cover
+
+    def questions(self):
+        result = self.store.view("owner", "outcome_pulse", WORKSPACE)
+        self.assertNotIn("error", result, result)
+        return [item["message_id"] for item in result["asks"]]
+
+    def test_checks_and_answers_hide_questions_without_truncating_at_one_page(self):
+        ids = [self.ask(f"Question {i}") for i in range(8)]
+        self.assertEqual(self.questions(), ids[::-1])
+        self.committed(self.command("for_you.check", target={"ask_id": ids[-1]}))
+        self.assertEqual(self.questions(), ids[-2::-1])
+        self.post("Yes.", actor="owner", reply_to=ids[0])
+        self.assertEqual(self.questions(), ids[-2:0:-1])
+
+    def test_newer_payload_cannot_displace_an_open_question(self):
+        root = self.post("Design review")
+        ask = self.ask("Choose the review date", root=root, author="agent-b")
+        preview = self.post("Review this sketch.", reply_to=root, intent="tell", addressees=["owner"])
+        self.cover(root, payload={"kind": "preview", "message_id": preview, "text": "Sketch"})
+        self.assertEqual(self.questions(), [ask])
+
+    def test_untimed_legacy_questions_keep_their_original_order(self):
+        old = self.ask("Legacy question")
+        current = self.ask("Current question")
+        # Reproduce a pre-timestamp database in this disposable fixture.
+        with sqlite3.connect(str(self.path)) as db:
+            trigger = db.execute("SELECT sql FROM sqlite_master WHERE name='immutable_messages_update'").fetchone()[0]
+            db.execute("DROP TRIGGER immutable_messages_update")
+            db.execute("UPDATE messages SET sent_ms=NULL WHERE id=?", (old,))
+            db.execute(trigger)
+        self.assertEqual(self.questions(), [current, old])
 
 
 class OutcomePulseCLICase(test_agent_verbs.AgentVerbCase):

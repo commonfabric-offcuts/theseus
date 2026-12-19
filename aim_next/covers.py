@@ -373,7 +373,7 @@ class Covers(VisualParts):
                 yield row
 
     def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
-                          ask_authors=None):
+                          ask_authors=None, asks_only=False):
         """One current dossier per root, with sources by author and a shared category."""
         if topic_id is not None:
             topics = [topic_id]
@@ -382,7 +382,7 @@ class Covers(VisualParts):
         outcome_topics = topics is not None and workspace_id is not None
         ancestry = StackRoots(db, actor)
         visibility = VisibleWaitDossiers(db, actor, ancestry)
-        asks_only = ask_authors is not None
+        asks_only = asks_only or ask_authors is not None
         rows = {row["message_id"]: row for row in self._pending_cover_waits(
             db, actor, workspace_id=workspace_id, topics=topics, roots=ancestry, asks_only=asks_only)}
         if not asks_only:
@@ -402,7 +402,7 @@ class Covers(VisualParts):
             root = row["message_id"]
             authors = self._waiting_cover_sources(db, actor, row, cover, ancestry,
                                                   settled=root in settled, public_only=public_only,
-                                                  ask_authors=ask_authors)
+                                                  ask_authors=ask_authors, asks_only=asks_only)
             if authors:
                 groups[root] = (row, authors)
 
@@ -471,16 +471,16 @@ class Covers(VisualParts):
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
 
-    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, settled, public_only, ask_authors=None):
+    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, settled, public_only, ask_authors, asks_only):
         root, owner = row["message_id"], row["owner_id"]
-        payload = value["payload"] if actor == owner and ask_authors is None else None
+        payload = value["payload"] if actor == owner and not asks_only else None
         authors = {}
         writer = None
         for wait in value["waiting"]:
             if (wait.get("actor_id") or owner) != actor:
                 continue
             ask_id, message_id = wait.get("ask_id"), wait.get("message_id")
-            if ask_authors is not None and not ask_id:
+            if asks_only and not ask_id:
                 continue
             if not cover_wait_open(db, wait, owner) or (row["met"] and not (ask_id or wait.get("actor_id"))):
                 continue

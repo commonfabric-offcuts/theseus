@@ -172,10 +172,22 @@ def _latest(db, identity, *, outcome=False):
     return db.execute(sql, (identity,)).fetchone()
 
 
-def _refresh(db, key, revision):
-    row = db.execute("SELECT value FROM metadata WHERE key=?", ("pulse_request:" + key,)).fetchone()
+def _request_keys(identity, revision, outcome):
+    # A caller can choose a topic ID with the reserved outcome prefix.
+    # Keep that case outside both standard request namespaces.
+    if not outcome and identity.startswith("outcome:"):
+        return "pulse_topic_request:" + identity, f"pulse-topic-refresh:{identity}:{revision}"
+    key = "outcome:" + identity if outcome else identity
+    return "pulse_request:" + key, f"pulse-refresh:{key}:{revision}"
+
+
+def _refresh(db, identity, revision, *, outcome=False):
+    key, _ = _request_keys(identity, revision, outcome)
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
     mark = json.loads(row[0]) if row else None
-    pending = mark is not None and mark["observed_revision"] == revision
+    # A pre-outcome topic mark at a reserved key belongs to that topic.
+    pending = (mark is not None and mark["observed_revision"] == revision
+               and (not outcome or mark.get("workspace_id") == identity))
     return {"pending": pending, "requested_ms": mark["requested_ms"] if pending else None}
 
 
@@ -250,12 +262,11 @@ class TopicPulse:
             raise Refusal("PULSE_TOPIC_UNAVAILABLE", "Choose an open topic for the Wheelhouse update")
         topic_id = topic["id"]
         identity = topic["workspace_id"] if outcome else topic_id
-        key = pulse_cadence.scope_key(identity, outcome)
         current = _latest(db, identity, outcome=outcome)
         revision = current["revision"] if current else 0
         if expected and "pulse_revision" in expected:
             _revision(expected, "pulse_revision", revision)
-        refresh = _refresh(db, key, revision)
+        refresh = _refresh(db, identity, revision, outcome=outcome)
         result = {"workspace_id" if outcome else "topic_id": identity, "revision": revision, "refresh": refresh, "requested": False}
         if refresh["pending"]:
             return result, []
@@ -268,15 +279,21 @@ class TopicPulse:
         body = (f"{name} asked for a Wheelhouse update. Read the {scope} and write the new summary with "
                 f"`aim-next {verb} {quote(identity)} --expected {revision} --headline \"Your summary\"`. "
                 "Include the current moves. Only changed words or moves clear the waiting dots.")
-        notice, _ = self._publish(db, HEALTH_ACTOR, f"pulse-refresh:{key}:{revision}", topic_id,
+        key, operation = _request_keys(identity, revision, outcome)
+        if outcome and db.execute("SELECT 1 FROM messages WHERE author_id=? AND operation_id=?",
+                                  (HEALTH_ACTOR, operation)).fetchone():
+            raise Refusal("PULSE_NOTICE_UNAVAILABLE", "Theseus couldn’t send the Wheelhouse update request.")
+        notice, _ = self._publish(db, HEALTH_ACTOR, operation, topic_id,
                                   {"body": body, "attachments": [], "quotes": [],
                                    "addressees": [recipient], "whisper": True},
                                   topic=topic, record_only=True, private_agent_notice=True)
         now = delivery._now_ms()
         mark = {"observed_revision": revision, "message_id": notice["message_id"],
                 "requester_id": requester, "requested_ms": now}
+        if outcome:
+            mark["workspace_id"] = identity
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   ("pulse_request:" + key, _json(mark)))
+                   (key, _json(mark)))
         # Only the dots change in shared scope. Message and delivery stay private.
         kind = "outcome_pulse_refresh" if outcome else "topic_pulse_refresh"
         self._change(db, "workspace" if outcome else "topic", identity, kind, identity, revision + 1)
@@ -372,7 +389,7 @@ class TopicPulse:
         course, missing = _course(db, actor, topic, roots)
         revision = row["revision"] if row else 0
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "pulse": pulse,
-                "refresh": _refresh(db, pulse_cadence.scope_key(topic["id"]), revision),
+                "refresh": _refresh(db, topic["id"], revision),
                 "heartbeat": pulse_cadence.project(self, db, topic, actor, row),
                 "course": course, "course_missing": missing,
                 "tiles": self._pulse_tiles(db, actor, topic),
