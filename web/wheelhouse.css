@@ -214,7 +214,7 @@
 }
 .wh-tile[data-size="large"] .wh-tile-name { font-size: .875rem; -webkit-line-clamp: 3; }
 .wh-tile-stage, .wh-tile-meta { color: var(--muted); font-size: .6875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wh-tile[data-size="large"] .wh-tile-stage { font-size: .75rem; white-space: normal; }
+.wh-tile[data-size="large"] .wh-tile-stage { font-size: .75rem; }
 .wh-tile-meta { margin-top: auto; font-variant-numeric: tabular-nums; }
 .wh-tile[data-working] { box-shadow: inset 0 -3px var(--outcome-green, var(--accent)); }
 .wh-tile[data-waiting] {

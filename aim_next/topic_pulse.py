@@ -3,15 +3,17 @@ from __future__ import annotations
 """The latest shared topic summary, separate from messages, waits and activity."""
 
 import json
+from itertools import islice
 
 from . import delivery
 from .agent_tldr import headline_has_sentence_break
 from .contract import LIMITS, Refusal, _identifier, _json, _revision
-from .cover_echo import cover_next_step
-from .dossier_feed import VisibleWaitDossiers, dossier_openings
+from .cover_echo import cover_next_step, cover_step_words
+from .dossier_feed import OPEN_LIST_SIZE, VisibleWaitDossiers, dossier_openings, lone_notice_roots, page_roots
 from .message_edit import held_refusal, is_held, withheld
 from .source_item_covers import project, sources_by_root, wait_reference
 from .stacks import StackRoots, VISIBLE_STACK_PARENT, current_acts
+from .topic_pins import _reply_counts
 from .whispers import VISIBLE
 
 
@@ -132,6 +134,25 @@ def _course(db, actor, topic, roots):
     return lines, missing
 
 
+TILE_LIMIT = 9
+
+
+def _tile_roots(db, actor, topic, ordered, waits):
+    # A lone notice keeps its position. A second one, even on another
+    # Dossiers page, moves both into the group omitted by the map.
+    first = ordered[:TILE_LIMIT]
+    notices = lone_notice_roots(db, actor, topic, first, waits)
+    if not notices:
+        return first
+    for start in range(TILE_LIMIT, len(ordered), OPEN_LIST_SIZE):
+        if len(notices) > 1 and start - len(notices) >= TILE_LIMIT:
+            break
+        notices.update(lone_notice_roots(db, actor, topic, ordered[start:start + OPEN_LIST_SIZE], waits))
+    if len(notices) == 1:
+        return first
+    return list(islice((root for root in ordered if root not in notices), TILE_LIMIT))
+
+
 def _latest(db, topic_id):
     return db.execute(LATEST, (topic_id,)).fetchone()
 
@@ -160,6 +181,21 @@ def _words(args):
 
 
 class TopicPulse:
+    def _pulse_tiles(self, db, actor, topic):
+        # Reuse the reader's open order, without the closed stars retained
+        # in the rail. Only the selected roots need member counts and times.
+        ordered = []
+        page_roots(db, actor, topic, binding=self.binding, collect_open=ordered)
+        if len(ordered) > 1:
+            waits = self._dossier_wait_kinds(db, actor, topic["id"])
+            ordered = _tile_roots(db, actor, topic["id"], ordered, waits)
+        ids = [root for root in ordered if not withheld(root)]
+        counts = _reply_counts(db, actor, [{"id": root} for root in ids], {})
+        acts = current_acts(db, actor, ids, source_items=False, section_times=False)
+        return [{"root_id": root, "replies": counts[root]["replies"], "last_ms": counts[root]["last_ms"],
+                 "now": cover_step_words(acts.get(root, {}).get("cover") or {}).get("now")}
+                for root in ids]
+
     def _pulse_root(self, db, actor, topic, roots, root):
         message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
         if message["private_to"] is not None:
@@ -221,6 +257,7 @@ class TopicPulse:
         course, missing = _course(db, actor, topic, roots)
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "pulse": pulse,
                 "course": course, "course_missing": missing,
+                "tiles": self._pulse_tiles(db, actor, topic),
                 "activity": _activity(db, actor, topic["id"], delivery._now_ms()),
                 "asks": [ask for ask in asks if ask["actor_id"] == actor],
                 "relevant_versions": {"topic_pulse": row["revision"] if row else 0}}
