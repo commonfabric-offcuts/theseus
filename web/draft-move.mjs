@@ -5,8 +5,8 @@ import { checkedView } from './freshness.mjs';
 import { readMembers } from './people.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 
-export function needsReview(editor) {
-  return editor.conflict || editor.authorityRecovery || editor.unavailable || editor.journalError ||
+export function needsReview(editor, { retryJournal = false } = {}) {
+  return editor.conflict || editor.authorityRecovery || editor.unavailable || (!retryJournal && editor.journalError) ||
     editor.dossierSendPending || editor.submissions.some(item =>
       !item.detached && ['preparing', 'prepared', 'refused'].includes(item.status));
 }

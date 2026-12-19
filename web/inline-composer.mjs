@@ -410,7 +410,7 @@ export class InlineComposer {
     const owned = () => available() && this.opening === opening && from.clientCycleId === cycle &&
       editor.clientCycleId === destinationCycle &&
       !this.conversation.pending && !this.conversation.result;
-    const current = () => owned() && !needsReview(editor) && !needsReview(from);
+    const current = options => owned() && !needsReview(editor, options) && !needsReview(from, options);
     const before = draft.body;
     const work = reply.callbacks.uploads?.(from)?.selectionWork?.();
     if (work) await Promise.allSettled(work.tasks);
@@ -525,15 +525,20 @@ export class InlineComposer {
     // only our own two versions, without reapplying the move over new edits.
     const cleared = from.localVersion;
     let undo;
-    const canReturn = () => current() && !this.postingSelected && !this.conversation.sending &&
+    const canReturn = options => current(options) && !this.postingSelected && !this.conversation.sending &&
       (undo ? from.localVersion === undo.reply && editor.localVersion === undo.dossier :
         from.localVersion === cleared && !dossierImage(from) && editor.draft.pencil_destination?.topicId === target.topicId);
     if (!canReturn()) return;
     offerMove(this, losses, async () => {
-      if (!canReturn()) return;
+      if (!canReturn({ retryJournal: Boolean(undo) })) return;
       this.cancelDestinationLookup?.();
       hold(true);
       try {
+        // Only a successful journal write clears the storage error. No
+        // further transfer is allowed until both drafts are recoverable.
+        const retry = [from, editor].filter(e => e.journalError);
+        if (retry.length) await Promise.all(retry.map(e => registry.persistLocal(e)));
+        if (!canReturn()) return;
         const uploading = this.callbacks.uploads?.(editor)?.selectionWork?.();
         if (uploading) await Promise.allSettled(uploading.tasks);
         if (!canReturn()) return;

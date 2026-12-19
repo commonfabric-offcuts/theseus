@@ -14,6 +14,7 @@ function transfer() {
   const saves = [], notices = [];
   const registry = {
     ownsInlineDraft: () => true,
+    persistLocal: async editor => { editor.journalError = null; },
     edited: async editor => saves.push([editor === to ? 'Dossier' : 'Reply', editor.draft.body]),
     flush: async editor => { editor.ackVersion = editor.localVersion; },
   };
@@ -252,7 +253,7 @@ test('1404 retry a failed Undo save without overwriting edits in either box', as
     const undo = doc.body.querySelector('.draft-move-notice').querySelector('button');
     const save = f.registry.edited;
     f.registry.edited = async editor => {
-      if (editor === f.from) throw Error('Storage full');
+      if (editor === f.from) { editor.journalError = 'Storage full'; throw Error(editor.journalError); }
       return save(editor);
     };
     await undo.onclick();
@@ -267,6 +268,7 @@ test('1404 retry a failed Undo save without overwriting edits in either box', as
     if (edit === 'neither') {
       assert.equal(f.pencil.mode, 'dossier-reply');
       assert.equal(doc.body.querySelector('.draft-move-notice'), null);
+      assert.equal(f.from.journalError, null);
       assert.deepEqual(f.saves.slice(-2), [['Reply', 'Daily  log'], ['Dossier', '']]);
     }
     f.pencil.dismissMove?.();
@@ -283,7 +285,7 @@ test('1404 retry after the Dossier emptied but its save or flush failed', async 
     const undo = doc.body.querySelector('.draft-move-notice').querySelector('button');
     const save = f.registry[method];
     f.registry[method] = async editor => {
-      if (editor === f.to) throw Error('Dossier not saved');
+      if (editor === f.to) { editor.journalError = 'Dossier not saved'; throw Error(editor.journalError); }
       return save(editor);
     };
     await undo.onclick();
@@ -294,6 +296,7 @@ test('1404 retry after the Dossier emptied but its save or flush failed', async 
     await undo.onclick();
     assert.equal(f.pencil.mode, 'dossier-reply');
     assert.equal(doc.body.querySelector('.draft-move-notice'), null);
+    assert.equal(f.to.journalError, null);
     assert.equal(f.to.ackVersion, f.to.localVersion);
     assert.equal(f.from.draft.body, 'Daily  log');
   }
